@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture(autouse=True)
-def _retype_impact_without_a_wall_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+def _retype_impact_without_a_wall_clock() -> Iterator[None]:
     """Give the retype impact check of a write an hour of wall clock in tests, not 2 s.
 
     A write in a run that retypes a column asks the graph what other repositories use it,
@@ -49,12 +49,18 @@ def _retype_impact_without_a_wall_clock(monkeypatch: pytest.MonkeyPatch) -> None
     graph computes shares of it (`_MaskFields`: time left minus half the budget), and with an
     infinite one that is ``inf - inf``, NaN, which would skip every mask read.
 
-    Parameters
-    ----------
-    monkeypatch
-        Pytest's monkeypatch fixture.
+    The fixture patches with a `MonkeyPatch` of its own, never the test's `monkeypatch`: an
+    autouse fixture that asked for that would set it up before `tmp_path`, so the test's own
+    patches (of `os.scandir`, say) would still be in place while `tmp_path` is removed.
+
+    Yields
+    ------
+    None
+        Control to the test.
     """
-    monkeypatch.setattr(retype_impact, "RETYPE_BUDGET_SECONDS", 3600.0)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(retype_impact, "RETYPE_BUDGET_SECONDS", 3600.0)
+        yield
 
 
 @pytest.fixture
