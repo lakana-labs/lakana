@@ -59,7 +59,11 @@ and its files count against the scope's memory cap, so kept for every test they 
 in a run over all packages at `-n 3`; with the workers' 1.3 GB each and the controller's 1.1 GB
 that ran into a 6G cap (the kernel's reclaim made the run crawl, then killed a worker). A test that
 patches `os.open`, `os.lstat` or a similar function must forward every argument (`dir_fd`
-included): the removal runs while a test's `monkeypatch` may still be in place.
+included): the removal runs while a test's `monkeypatch` may still be in place. `shutil.rmtree` lists by
+descriptor, so an `os.scandir` fake passes an `int` through to the real one, and a fake that
+refuses every call is set inside `monkeypatch.context()` around the call it is for. An autouse
+fixture never asks for `monkeypatch` (it uses `pytest.MonkeyPatch.context()`): asked first, it
+keeps every patch of the test in place until after `tmp_path` is removed (#875).
 
 **Git providers are emulated in the unit tier (M5b).** `packages/lakana-worker/tests/worker_git_helpers.py`
 serves bare repositories with `git http-backend` behind an in-process HTTPS server (self-signed
