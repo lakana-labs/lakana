@@ -297,10 +297,11 @@ def test_a_directory_that_cannot_be_listed_names_it(
     def refuse(fd: int) -> object:
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(os, "scandir", refuse)
-
-    with pytest.raises(DirectoryError, match=r"'\.' cannot be listed .*read access"):
-        walk(str(tree), "exports", "*.csv", max_files=10)
+    # Only around the walk: the fake refuses every listing, `tmp_path`'s removal's too.
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", refuse)
+        with pytest.raises(DirectoryError, match=r"'\.' cannot be listed .*read access"):
+            walk(str(tree), "exports", "*.csv", max_files=10)
 
 
 def test_a_file_that_grows_while_it_is_read_stops_at_the_cap(
@@ -532,10 +533,11 @@ def test_an_io_error_while_listing_a_directory_may_be_retried(
     def refuse(fd: int) -> object:
         raise OSError(5, "Input/output error")
 
-    monkeypatch.setattr(os, "scandir", refuse)
-
-    with pytest.raises(DirectoryError) as caught:
-        walk(str(tree), "exports", "*.csv", max_files=10)
+    # Only around the walk: the fake refuses every listing, `tmp_path`'s removal's too.
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", refuse)
+        with pytest.raises(DirectoryError) as caught:
+            walk(str(tree), "exports", "*.csv", max_files=10)
     assert caught.value.retryable is None
 
 

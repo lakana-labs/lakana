@@ -585,9 +585,11 @@ def test_an_entry_that_vanishes_during_the_walk_is_named(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by_descriptor: bool
 ) -> None:
     monkeypatch.setattr(artifact_manifest, "BY_DESCRIPTOR", by_descriptor)
-    monkeypatch.setattr(artifact_manifest.os, "scandir", lambda _path: _Listing([_Entry()]))
-    with pytest.raises(ManifestError) as caught:
-        scan(tmp_path)
+    # Only around the scan: `os` is the module itself, and pytest lists `tmp_path` to remove it.
+    with monkeypatch.context() as patch:
+        patch.setattr(artifact_manifest.os, "scandir", lambda _path: _Listing([_Entry()]))
+        with pytest.raises(ManifestError) as caught:
+            scan(tmp_path)
     assert str(caught.value).startswith("vanished.bin could not be read:") or str(
         caught.value
     ).startswith(". could not be read:")
@@ -603,9 +605,11 @@ def test_a_directory_that_cannot_be_listed_is_reported_with_its_name(
     def refuse(_path: object) -> object:
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(artifact_manifest.os, "scandir", refuse)
-    with pytest.raises(ManifestError, match=r"^\. could not be read: Permission denied"):
-        scan(tmp_path)
+    # Only around the scan: `os` is the module itself, and pytest lists `tmp_path` to remove it.
+    with monkeypatch.context() as patch:
+        patch.setattr(artifact_manifest.os, "scandir", refuse)
+        with pytest.raises(ManifestError, match=r"^\. could not be read: Permission denied"):
+            scan(tmp_path)
 
 
 def test_a_root_directory_that_is_swapped_or_locked_when_it_is_opened_is_reported(
