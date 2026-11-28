@@ -1033,45 +1033,52 @@ export const SUB_PIXEL = 0.02;
 const OWN_HOST = String.raw`(?:127\.0\.0\.1|localhost):4173/`;
 
 /**
- * The errors a browser reports for one of the page's own loads that a navigation cut off.
+ * WebKit's error for a fetch of the page's own origin that failed: "Fetch API cannot load … due to
+ * access control checks" (a same-origin request has none to fail).
  *
- * Neither is a fault the suite looks for: WebKit rejects a fetch of the page's own origin that a
- * navigation cancels with "Fetch API cannot load … due to access control checks" (a same-origin
- * request has none to fail), and the rejection reaches the page as an uncaught error; Firefox
- * logs a font download a navigation cancels with status 2152398850 (0x804B0002,
- * NS_BINDING_ABORTED). Both match only the page's own origin and that exact wording, so a CORS
- * refusal of another origin, a missing font (404) or any other error still counts.
+ * WebKit uses this wording for any failed same-origin fetch, not only for one a navigation
+ * cancelled, so the wording alone could hide a real API failure. `consoleErrors` therefore leaves
+ * it out only while the page is navigating: from the main frame's navigation request until the
+ * new document's DOMContentLoaded. That is when a navigation cuts off the old document's fetches,
+ * and the rejection reaches the old document as an uncaught error (a `pageerror`): the interface's
+ * request code does not catch it. A fetch that fails at any other time still counts, as does every
+ * such failure in Chromium ("Failed to fetch").
  */
-const ABORTED_BY_NAVIGATION: readonly RegExp[] = [
-  new RegExp(
-    String.raw`^Fetch API cannot load http://${OWN_HOST}\S* due to access control checks\.$`,
-  ),
-  new RegExp(
-    String.raw`downloadable font: download failed \(.*\): status=2152398850 source: http://${OWN_HOST}assets/`,
-  ),
-];
+const WEBKIT_FETCH_FAILED = new RegExp(
+  String.raw`^Fetch API cannot load http://${OWN_HOST}\S* due to access control checks\.$`,
+);
 
 /**
- * Tells whether an error is a load a navigation cut off (`ABORTED_BY_NAVIGATION`).
- *
- * @param text - A console message, or an uncaught error's first line.
- * @returns Whether to leave it out.
+ * Firefox's error for a font download a navigation cancelled: status 2152398850 (0x804B0002,
+ * NS_BINDING_ABORTED), for one of the page's own fonts. It can arrive as a console message or as
+ * a page error ("[JavaScript Error: \"downloadable font: …\"]"), so both are checked. A missing
+ * font (404) or any other status still counts.
  */
-function abortedByNavigation(text: string): boolean {
-  return ABORTED_BY_NAVIGATION.some((aborted) => aborted.test(text));
-}
+const FIREFOX_FONT_ABORTED = new RegExp(
+  String.raw`downloadable font: download failed \(.*\): status=2152398850 source: http://${OWN_HOST}assets/`,
+);
 
 /**
- * Collects the console errors and page errors of a page, without the loads a navigation cut off.
+ * Collects the console errors and page errors of a page, without the two errors of a load a
+ * navigation cut off (`WEBKIT_FETCH_FAILED`, `FIREFOX_FONT_ABORTED`).
  *
  * @param page - The page to listen to.
  * @returns The list, filled as errors arrive.
  */
 export function consoleErrors(page: Page): string[] {
   const errors: string[] = [];
+  let navigating = false;
+  page.on("request", (request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+      navigating = true;
+    }
+  });
+  page.on("domcontentloaded", () => {
+    navigating = false;
+  });
   page.on("console", (message) => {
     const text = message.text();
-    if (message.type() === "error" && !abortedByNavigation(text)) {
+    if (message.type() === "error" && !FIREFOX_FONT_ABORTED.test(text)) {
       errors.push(text);
     }
   });
@@ -1079,7 +1086,10 @@ export function consoleErrors(page: Page): string[] {
   // name, "/localhost:4173/… due to access control checks." as the message); the stack's first
   // line holds it whole.
   page.on("pageerror", (error) => {
-    if (!abortedByNavigation(error.stack?.split("\n")[0] ?? "")) {
+    const aborted =
+      FIREFOX_FONT_ABORTED.test(error.message) ||
+      (navigating && WEBKIT_FETCH_FAILED.test(error.stack?.split("\n")[0] ?? ""));
+    if (!aborted) {
       errors.push(error.message);
     }
   });
@@ -1087,19 +1097,22 @@ export function consoleErrors(page: Page): string[] {
 }
 
 /**
- * Moves the focus with Tab until it reaches the element, or with Shift+Tab when Tab does not.
+ * Moves the focus with Tab until it reaches the element; in Firefox, with Shift+Tab when Tab does
+ * not.
  *
  * Tab past the last element wraps to the first in Chromium and WebKit, so going forwards reaches
  * every element. Firefox wraps to `<body>`, and its next Tab need not start at the top: the
  * diagnosis of 0.23.0 saw it go on at the main area's first field, so the elements before that
- * were never reached forwards. Going backwards from there reaches them.
+ * were never reached forwards. Going backwards from there reaches them. Only Firefox goes back:
+ * in Chromium and WebKit a component that swallows Tab (a keyboard trap) still fails here.
  *
  * @param page - The page.
  * @param target - The element.
  */
 export async function tabTo(page: Page, target: Locator): Promise<void> {
+  const firefox = page.context().browser()?.browserType().name() === "firefox";
   // Enough to come round the page once: Settings lists sixteen places beside the sidebar.
-  for (const key of ["Tab", "Shift+Tab"]) {
+  for (const key of firefox ? ["Tab", "Shift+Tab"] : ["Tab"]) {
     for (let step = 0; step < 60; step += 1) {
       if (await target.evaluate((node) => node === document.activeElement)) {
         return;
@@ -1107,5 +1120,7 @@ export async function tabTo(page: Page, target: Locator): Promise<void> {
       await page.keyboard.press(key);
     }
   }
-  throw new Error("Neither Tab nor Shift+Tab reached the element");
+  throw new Error(
+    firefox ? "Neither Tab nor Shift+Tab reached the element" : "Tab never reached the element",
+  );
 }

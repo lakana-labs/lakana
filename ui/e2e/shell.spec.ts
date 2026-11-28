@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 import { runAxe } from "./axe";
-import { signInAsAdmin, STUBBED, violations } from "./session";
+import { consoleErrors, signInAsAdmin, STUBBED, violations } from "./session";
 
 const KEY = "lakana.preferences";
 
@@ -14,23 +14,6 @@ const AREAS = [
   ["Connections", "/connections", "Connections"],
   ["Settings", "/settings", "Status"],
 ] as const;
-
-/**
- * Collects the console errors and page errors of a page.
- *
- * @param page - The page to listen to.
- * @returns The list, filled as errors arrive.
- */
-function consoleErrors(page: Page): string[] {
-  const errors: string[] = [];
-  page.on("console", (message) => {
-    if (message.type() === "error") {
-      errors.push(message.text());
-    }
-  });
-  page.on("pageerror", (error) => errors.push(error.message));
-  return errors;
-}
 
 for (const theme of ["light", "dark"] as const) {
   test.describe(theme, () => {

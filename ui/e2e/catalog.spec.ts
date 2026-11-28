@@ -185,7 +185,7 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
-test.describe("the Catalog in real Chromium", () => {
+test.describe("the Catalog", () => {
   test.beforeEach(async ({ page }) => {
     await signInAsAdmin(page);
   });

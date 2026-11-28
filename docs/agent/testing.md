@@ -1417,14 +1417,19 @@ five).
   null, so axe reads the attributes: Playwright's Firefox 159 crashes the page ("Page crashed") when
   axe 4.14 reads `ariaLabelledByElements` of an element React rendered (#700). Remove it once a
   Firefox update reads the property without crashing. The suite has to pass in all three
-  browsers, not only in the Chromium a pull request runs: `tabTo` (`ui/e2e/session.ts`) goes back
-  with Shift+Tab when Tab does not reach an element (Firefox wraps Tab to `<body>` and goes on
-  part-way down the page); a measured length is compared within `SUB_PIXEL` (0.02 px, as Firefox
-  and WebKit report 24 px as 23.99998 and cut to 1/64 px); `consoleErrors` leaves out only the two
-  errors of a load that a navigation cut off (WebKit's same-origin "Fetch API cannot load … due to
-  access control checks", Firefox's font download with status 2152398850); the stubbed identity
+  browsers, not only in the Chromium a pull request runs: in Firefox, `tabTo` (`ui/e2e/session.ts`)
+  goes back with Shift+Tab when Tab does not reach an element (Firefox wraps Tab to `<body>` and
+  goes on part-way down the page; Chromium and WebKit go forwards only, so a keyboard trap still
+  fails there); a measured length is compared within `SUB_PIXEL` (0.02 px, as Firefox reports
+  24 px as 23.99998 and WebKit cuts a length to 1/64 px); `consoleErrors` leaves out two errors of
+  a load a navigation cut off: Firefox's font download with status 2152398850, and WebKit's
+  same-origin "Fetch API cannot load … due to access control checks", but the latter only while
+  the page navigates (from the main frame's navigation request to the new document's
+  DOMContentLoaded), as WebKit words every failed same-origin fetch that way. That one arrives as
+  an uncaught rejection (`pageerror`) from the interface's request code, which does not catch an
+  aborted fetch. The stubbed identity
   provider answers with a page that calls `location.replace`, as WebKit cannot fulfil a stubbed
-  303; and a WebKit test has 60 s instead of 30, as its axe checks run two to three times as
+  303, and a WebKit test has 60 s instead of 30, as its axe checks run two to three times as
   slowly. `e2e:server` runs the sign-in,
   Home, Catalog, table page, Queries and profile picture tests against a real `lakana-server` instead (Chromium per pull
   request, Firefox and WebKit nightly); its tests share one server and one database and run one
