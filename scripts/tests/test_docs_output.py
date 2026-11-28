@@ -12,6 +12,7 @@ from scripts.docs_blocks import (
     console_width,
     find_blocks,
     fix,
+    is_build_note,
     is_progress,
     main,
     mask,
@@ -343,6 +344,72 @@ def test_fix_drops_the_lines_a_run_no_longer_prints_and_keeps_the_progress(tmp_p
     fix(root, root / "docs/site", None, captures)
     text = (root / "docs/site/p.md").read_text(encoding="utf-8")
     assert "```text\nsilver.clean  pending\nRun 22222222 failed\n```" in text
+    assert check(root, root / "docs/site", None, captures) == ([], 0)
+
+
+DEV_NOTE = (
+    "Note: lakana 0.22.1.dev70+ga2057228a is a development build, so the CI install "
+    "`lakana==0.22.1.dev70+ga2057228a` can't be installed from PyPI. Ignore this until you use "
+    "CI; then edit the pinned version in .github/workflows/lakana-deploy.yml and .gitlab-ci.yml, "
+    "or set LAKANA_INDEX_URL to an index that has it.\n"
+)
+DEV_PIN = (
+    "pyproject.toml pins lakana[assets]==0.22.1.dev70+ga2057228a too, so `uv lock` fails until "
+    "it finds that version: add an index that has it to pyproject.toml ([[tool.uv.index]], such "
+    "as a flat folder with the wheel), or pin a released version.\n"
+)
+INIT_PAGE = "Created a Lakana project in /home/you/analytics.\nNext:\n  cd /home/you/analytics\n"
+
+
+@pytest.mark.parametrize("line", [DEV_NOTE.rstrip(), DEV_PIN.rstrip()])
+def test_the_note_only_a_development_build_prints_is_a_build_note(line: str) -> None:
+    """`lakana init` prints these on a development build only (`_is_dev_build`)."""
+    assert is_build_note(line)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Note: the CI files deploy without a stored Lakana token.",
+        "Created a Lakana project in /home/you/analytics.",
+        "pyproject.toml pins lakana[assets]==0.23.0.",
+        "  Note: lakana 0.22.1.dev7 is a development build, indented in a table",
+    ],
+)
+def test_other_lines_are_no_build_note(line: str) -> None:
+    """Only the development build's own note is left out of a comparison."""
+    assert not is_build_note(line)
+
+
+def test_a_release_run_matches_a_page_that_shows_the_development_build_note(
+    tmp_path: Path,
+) -> None:
+    """On the release commit the version is the tag's, a release: `lakana init` has no note."""
+    root, captures = _tree(tmp_path, BLOCK, INIT_PAGE + DEV_NOTE + DEV_PIN, INIT_PAGE)
+    assert check(root, root / "docs/site", None, captures) == ([], 0)
+
+
+def test_a_development_run_matches_a_page_without_the_note(tmp_path: Path) -> None:
+    """Every other commit is a development build, whose run adds the note."""
+    root, captures = _tree(tmp_path, BLOCK, INIT_PAGE, INIT_PAGE + DEV_NOTE)
+    assert check(root, root / "docs/site", None, captures) == ([], 0)
+
+
+def test_a_difference_beside_the_build_note_is_still_found(tmp_path: Path) -> None:
+    """Only the note is left out; the lines around it count."""
+    printed = INIT_PAGE.replace("Next:", "Then:")
+    root, captures = _tree(tmp_path, BLOCK, INIT_PAGE + DEV_NOTE, printed)
+    (problem,), _ = check(root, root / "docs/site", None, captures)
+    assert "Then:" in problem
+
+
+def test_fix_from_a_release_run_keeps_the_note_the_page_shows(tmp_path: Path) -> None:
+    """A page shows what a reader from a checkout sees; a release run does not take it away."""
+    page = INIT_PAGE.replace("Next:", "Old:") + DEV_NOTE
+    root, captures = _tree(tmp_path, BLOCK, page, INIT_PAGE)
+    fix(root, root / "docs/site", None, captures)
+    text = (root / "docs/site/p.md").read_text(encoding="utf-8")
+    assert "```text\n" + INIT_PAGE + DEV_NOTE + "```" in text
     assert check(root, root / "docs/site", None, captures) == ([], 0)
 
 
