@@ -39,20 +39,22 @@ if TYPE_CHECKING:
 
 @pytest.fixture(autouse=True)
 def _retype_impact_without_a_wall_clock(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Give the retype impact check of a write no wall-clock budget in tests.
+    """Give the retype impact check of a write an hour of wall clock in tests, not 2 s.
 
     A write in a run that retypes a column asks the graph what other repositories use it,
     within `RETYPE_BUDGET_SECONDS` (2 s) of the real clock, and records "could not check in
     time" past it. The check takes milliseconds, but a test worker on a busy CI runner can
     stall for longer, and a test that expects the uses then fails (#868's 3.11 shards). A test
-    of the budget itself sets it back and passes its own clock.
+    of the budget itself sets it back and passes its own clock. The budget stays finite: the
+    graph computes shares of it (`_MaskFields`: time left minus half the budget), and with an
+    infinite one that is ``inf - inf``, NaN, which would skip every mask read.
 
     Parameters
     ----------
     monkeypatch
         Pytest's monkeypatch fixture.
     """
-    monkeypatch.setattr(retype_impact, "RETYPE_BUDGET_SECONDS", float("inf"))
+    monkeypatch.setattr(retype_impact, "RETYPE_BUDGET_SECONDS", 3600.0)
 
 
 @pytest.fixture
