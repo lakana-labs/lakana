@@ -539,13 +539,16 @@ def test_an_unreadable_root_a_linked_glossary_and_an_unreadable_folder(
     (tmp_path / "glossary").mkdir()
     real = os.scandir
 
-    def scandir(path: Path) -> Iterator[os.DirEntry[str]]:
+    def scandir(path: int | str | os.PathLike[str]) -> Iterator[os.DirEntry[str]]:
         """Refuse to list `glossary/`, as a folder without read permission would.
+
+        A descriptor goes straight to the real `os.scandir`: `shutil.rmtree` lists by
+        descriptor when pytest removes `tmp_path`, and the fake may still be in place then.
 
         Parameters
         ----------
         path
-            The folder.
+            The folder, or a descriptor of one.
 
         Returns
         -------
@@ -557,7 +560,7 @@ def test_an_unreadable_root_a_linked_glossary_and_an_unreadable_folder(
         PermissionError
             For `glossary/`.
         """
-        if Path(path).name == "glossary":
+        if not isinstance(path, int) and Path(path).name == "glossary":
             raise PermissionError(13, "Permission denied")
         return real(path)
 
