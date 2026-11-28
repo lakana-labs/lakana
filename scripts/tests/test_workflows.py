@@ -569,13 +569,24 @@ def test_the_release_builds_the_interface_before_the_wheels() -> None:
 
 
 def test_the_release_runs_every_browser_before_the_approval() -> None:
-    """The full Playwright suite runs in Chromium, Firefox and WebKit on the release's tag."""
+    """The full Playwright suite runs in Chromium, Firefox and WebKit on the release's tag.
+
+    One browser per matrix leg, none cancelling the others: the three in one job outgrew 30
+    minutes at 0.23.0. WebKit has 45 minutes (it alone takes 20 to 26, with 60 s per test),
+    Chromium and Firefox 30. ``approve`` needs the job, so it waits for every leg.
+    """
     jobs = _jobs("release.yml")
     job = jobs["ui-browsers"]
     assert job["needs"] == "release-please"
     assert job["if"] == "needs.release-please.outputs.released == 'true'"
     assert job["runs-on"] == "ubuntu-latest"
     assert job["permissions"] == {"contents": "read"}
+    assert job["timeout-minutes"] == "${{ matrix.browser == 'webkit' && 45 || 30 }}"
+    assert job["strategy"] == {
+        "fail-fast": False,
+        "matrix": {"browser": ["chromium", "firefox", "webkit"]},
+    }
+    assert job["name"] == "ui-browsers (${{ matrix.browser }})"
     steps = job["steps"]
     checkout = _step_index(
         steps, lambda s: str(s.get("uses", "")).startswith("actions/checkout@"), "checkout"
@@ -588,10 +599,14 @@ def test_the_release_runs_every_browser_before_the_approval() -> None:
         _step_index(steps, _runs("npm --prefix ui run build"), "the interface's build"),
         _step_index(
             steps,
-            _runs("npx --prefix ui playwright install --with-deps chromium firefox webkit"),
-            "the three browsers",
+            _runs("npx --prefix ui playwright install --with-deps ${{ matrix.browser }}"),
+            "the leg's browser",
         ),
-        _step_index(steps, _runs("npm --prefix ui run e2e:all"), "the full suite"),
+        _step_index(
+            steps,
+            _runs("npm --prefix ui run e2e:all -- --project=${{ matrix.browser }}"),
+            "the full suite in the leg's browser",
+        ),
     ]
     assert order == sorted(order)
     assert "ui-browsers" in jobs["approve"]["needs"]
@@ -2447,11 +2462,12 @@ def test_the_macos_job_runs_the_unit_suite_and_the_getting_started_example() -> 
     macOS users run local mode, so the job runs what they use: the unit suite, and the tutorial's
     example (which ends with ``lakana server reset --local``). It is pinned to GitHub's runner,
     never the ``CI_RUNNER`` switch, and it is not a required check yet. Since the suite passes on
-    macOS (#153) a failure fails the run like any other job's.
+    macOS (#153) a failure fails the run like any other job's. Five shards: with four, shard
+    1/4 took 15.2 and 15.4 minutes of its 15 on main's runs for 0.23.0, and others 14.3 to 14.8.
     """
     job = _jobs("ci.yml")[MACOS_JOB]
-    assert job["name"] == "unit (macos, ${{ matrix.shard }}/4)"
-    assert job["strategy"]["matrix"]["shard"] == [1, 2, 3, 4]
+    assert job["name"] == "unit (macos, ${{ matrix.shard }}/5)"
+    assert job["strategy"]["matrix"]["shard"] == [1, 2, 3, 4, 5]
     assert "continue-on-error" not in job
     assert job["runs-on"] == "macos-latest"
     assert "CI_RUNNER" not in str(job)
@@ -2466,9 +2482,9 @@ def test_the_macos_job_runs_the_unit_suite_and_the_getting_started_example() -> 
     assert setup["with"]["python-version"] == "3.14"
     assert any("run_docs_examples.sh getting-started" in c for c in commands)
     example = next(s for s in job["steps"] if "getting-started" in s.get("run", ""))
-    assert example["if"].endswith("&& matrix.shard == 4")
+    assert example["if"].endswith("&& matrix.shard == 5")
     tests = next(s for s in job["steps"] if s.get("name") == "Unit tests")
-    assert tests["env"] == {"LAKANA_TEST_SHARD": "${{ matrix.shard }}/4"}
+    assert tests["env"] == {"LAKANA_TEST_SHARD": "${{ matrix.shard }}/5"}
     assert (
         (ROOT / "docs/examples/getting-started/run.sh")
         .read_text()
@@ -2502,7 +2518,7 @@ def test_the_macos_job_runs_for_a_pull_request_only_when_packages_change() -> No
         assert step["if"].startswith("steps.scope.outputs.run == 'true'"), step
 
 
-def test_the_macos_check_collects_all_four_shards() -> None:
+def test_the_macos_check_collects_all_five_shards() -> None:
     """``test (macos)`` is the check the maintainer will make required (#148)."""
     job = _jobs("ci.yml")["test-macos"]
     assert job["name"] == "test (macos)"
@@ -2618,9 +2634,40 @@ def test_the_ui_browser_canary_has_the_least_privilege_on_github_s_runner() -> N
     job = _canary_job("ui-browsers")
     assert job["permissions"] == {"contents": "read"}
     assert job["runs-on"] == "ubuntu-latest"
-    assert isinstance(job["timeout-minutes"], int)
+    assert job["timeout-minutes"]  # per browser: see the next test
     checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout@"))
     assert checkout["with"]["persist-credentials"] is False
+
+
+def test_the_ui_browser_canary_runs_both_suites_in_firefox_and_webkit_one_per_leg() -> None:
+    """Each of Firefox and WebKit runs the real-server tests, then the release's mocked suite.
+
+    The mocked suite runs in those browsers nowhere else before a release, so without it a test
+    that fails in one browser alone shows up only when a release is cut (0.23.0 did). It runs
+    after a failed server run as well, so one red night reports both.
+    """
+    job = _canary_job("ui-browsers")
+    assert job["strategy"] == {"fail-fast": False, "matrix": {"browser": ["firefox", "webkit"]}}
+    assert job["timeout-minutes"] == "${{ matrix.browser == 'webkit' && 60 || 45 }}"
+    assert job["name"] == "ui-browsers (${{ matrix.browser }})"
+    steps = job["steps"]
+    install = _step_index(
+        steps,
+        _runs("npx --prefix ui playwright install --with-deps ${{ matrix.browser }}"),
+        "the leg's browser",
+    )
+    server = _step_index(
+        steps,
+        _runs("npm --prefix ui run e2e:server -- --project=${{ matrix.browser }}"),
+        "the real-server tests",
+    )
+    mocked = _step_index(
+        steps,
+        _runs("npm --prefix ui run e2e:all -- --project=${{ matrix.browser }}"),
+        "the mocked suite",
+    )
+    assert install < server < mocked
+    assert steps[mocked]["if"] == "${{ !cancelled() }}"
 
 
 def test_every_canary_action_is_pinned_by_commit() -> None:
@@ -2914,6 +2961,7 @@ def test_every_ci_job_has_a_time_budget() -> None:
     budgets = read_budgets(ROOT / BUDGETS)
     names = [name for name in _check_names() if name != "time budgets"]
     assert "unit (3.14, 4/4)" in names
+    assert "unit (macos, 5/5)" in names
     assert "test (3.11)" in names
     assert "integration (services, 2/2)" in names
     assert "docs-examples (4/4)" in names

@@ -855,7 +855,7 @@ def _width(lines: Sequence[str], columns: int | None) -> int:
 
 
 def _compared(text: str) -> list[str]:
-    """Return the lines of an output that a comparison reads: no progress lines.
+    """Return the lines of an output that a comparison reads: no progress lines, no build note.
 
     Parameters
     ----------
@@ -865,9 +865,9 @@ def _compared(text: str) -> list[str]:
     Returns
     -------
     list of str
-        The lines, as `_lines` returns them, without progress lines.
+        The lines, as `_lines` returns them, without the lines `_left_out` names.
     """
-    return [x for x in _lines(text) if not is_progress(x)]
+    return [x for x in _lines(text) if not _left_out(x)]
 
 
 def _masked(lines: Sequence[str]) -> list[str]:
@@ -958,6 +958,49 @@ def is_progress(line: str) -> bool:
     return _PROGRESS.match(line) is not None
 
 
+_BUILD_NOTE = re.compile(
+    r"^(?:Note: lakana \S+ is a development build, "
+    r"|pyproject\.toml pins lakana\[assets\]==\S+ too, )"
+)
+
+
+def is_build_note(line: str) -> bool:
+    """Say whether a line is the note `lakana init` prints on a development build only.
+
+    Every commit but a release's is a development build (hatch-vcs: ``0.23.1.dev4+g…``), and
+    there ``lakana init`` says its version is on no package index. On the release commit the
+    version is the tag's, a release, and the note is not printed. A page shows the note (a
+    reader from a checkout sees it), so the note is not compared with a run either way.
+
+    Parameters
+    ----------
+    line
+        One line of an output.
+
+    Returns
+    -------
+    bool
+        ``True`` for a line of the development build's note.
+    """
+    return _BUILD_NOTE.match(line) is not None
+
+
+def _left_out(line: str) -> bool:
+    """Say whether a line is not compared with a run: a progress line or the build note.
+
+    Parameters
+    ----------
+    line
+        One line of an output.
+
+    Returns
+    -------
+    bool
+        ``True`` for a line that `is_progress` or `is_build_note` names.
+    """
+    return is_progress(line) or is_build_note(line)
+
+
 def _lines(text: str) -> list[str]:
     """Split output into lines whose trailing space and final blank lines do not count.
 
@@ -1042,8 +1085,8 @@ def _merge(shown: str, printed: str, columns: int | None = None) -> str:
         The new body, each line ending in a newline.
     """
     page, run = _lines(shown), _lines(redact(printed))
-    page_rest = [x for x in page if not is_progress(x)]
-    run_rest = [x for x in run if not is_progress(x)]
+    page_rest = [x for x in page if not _left_out(x)]
+    run_rest = [x for x in run if not _left_out(x)]
     width = _width(page_rest + run_rest, columns)
     matcher = difflib.SequenceMatcher(
         None,
@@ -1074,11 +1117,11 @@ def _merge(shown: str, printed: str, columns: int | None = None) -> str:
             changed_table.update(range(start, end))
         start = end
     out = [run_rest[j] if j in changed_table else text for text, j, _ in entries]
-    source = page if any(is_progress(x) for x in page) else run
+    source = page if any(_left_out(x) for x in page) else run
     merged: list[str] = []
     taken = 0
     for line in source:
-        if is_progress(line):
+        if _left_out(line):
             merged.append(line)
         else:
             if taken < len(out):
@@ -1121,7 +1164,8 @@ def _output_problem(
     )
     return (
         f"{where}: this output block differs from what {value} printed "
-        f"(parts that differ per run are masked, progress lines left out):\n{diff}\n"
+        "(parts that differ per run are masked, progress lines and the development "
+        f"build's note left out):\n{diff}\n"
         "Run the examples with "
         f"LAKANA_DOCS_CAPTURE={captured} and `uv run python scripts/docs_blocks.py --fix "
         f"--captured {captured}` to copy the run into the page, or change the CLI back."

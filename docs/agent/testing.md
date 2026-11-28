@@ -59,7 +59,11 @@ and its files count against the scope's memory cap, so kept for every test they 
 in a run over all packages at `-n 3`; with the workers' 1.3 GB each and the controller's 1.1 GB
 that ran into a 6G cap (the kernel's reclaim made the run crawl, then killed a worker). A test that
 patches `os.open`, `os.lstat` or a similar function must forward every argument (`dir_fd`
-included): the removal runs while a test's `monkeypatch` may still be in place.
+included): the removal runs while a test's `monkeypatch` may still be in place. `shutil.rmtree` lists by
+descriptor, so an `os.scandir` fake passes an `int` through to the real one, and a fake that
+refuses every call is set inside `monkeypatch.context()` around the call it is for. An autouse
+fixture never asks for `monkeypatch` (it uses `pytest.MonkeyPatch.context()`): asked first, it
+keeps every patch of the test in place until after `tmp_path` is removed (#875).
 
 **Git providers are emulated in the unit tier (M5b).** `packages/lakana-worker/tests/worker_git_helpers.py`
 serves bare repositories with `git http-backend` behind an in-process HTTPS server (self-signed
@@ -79,7 +83,7 @@ files, spread over the shards by the seconds in `scripts/test-durations.json`, t
 each to the shard with the least time so far; a file without an entry counts one second. Every
 shard and every xdist worker computes the same split from the same collection, so the shards
 together run every test once. When the shards drift apart (a budget failure shows it), refresh the
-file from the junit artifacts of a green run (`junit-unit-*`, `junit-integration-*`); a test checks that at most a tenth of the test files lack an entry, because a file without one counts one second and a stale file skews the shards (in November 2026 a quarter had none, and the three shards summed to 1082, 1429 and 1396 s of measured test time; with a fresh file they sum to 1302 s each). The macOS run and the Linux run both use four shards: three shards of balanced files still took 13 to 14 minutes each (on Linux 3.14, 9 to 16 minutes in the ten runs before November 13, 2026, with up to 6 minutes between runs of the same shard), too close to the 15-minute budget. Each coverage shard uploads `.coverage.shard-N`; `test (3.14)` downloads them all by the `coverage-data-*` pattern, so a further shard needs no change there.
+file from the junit artifacts of a green run (`junit-unit-*`, `junit-integration-*`); a test checks that at most a tenth of the test files lack an entry, because a file without one counts one second and a stale file skews the shards (in November 2026 a quarter had none, and the three shards summed to 1082, 1429 and 1396 s of measured test time; with a fresh file they sum to 1302 s each). The Linux run uses four shards: three shards of balanced files still took 13 to 14 minutes each (on Linux 3.14, 9 to 16 minutes in the ten runs before November 13, 2026, with up to 6 minutes between runs of the same shard), too close to the 15-minute budget. The macOS run uses five: with four, `unit (macos, 1/4)` took 15.2 and 15.4 minutes on main's runs for 0.23.0 (November 28, 2026), and the other shards 14.3 to 14.8. Each coverage shard uploads `.coverage.shard-N`; `test (3.14)` downloads them all by the `coverage-data-*` pattern, so a further shard needs no change there.
 
 ```bash
 gh run download RUN_ID -p 'junit-*' -D ~/.cache/lakana-junit
@@ -364,12 +368,12 @@ every missing output of it means "run everything".
   because one job ran over its 10 minutes, and the proofs split off `ui (gates)` when the two
   together took up to 10.3 minutes).
 - **`test (macos)`** (job `test-macos`) is the macOS check: Lakana's local mode supports macOS
-  (Python 3.13 and later), and the four shards it collects, `unit (macos, 1/4)` to `(macos, 4/4)`
+  (Python 3.13 and later), and the five shards it collects, `unit (macos, 1/5)` to `(macos, 5/5)`
   (job `unit-macos`), run what a macOS user runs, on GitHub's `macos-latest`
   (Apple Silicon, 3 cores, 7 GB) with Python 3.14. They run the `packages/` unit suite (not
   `scripts/`, which is Linux tooling whose tests need GNU tools) with
   `pytest packages -m "not integration" -n 2`, without coverage (the ratchet stays on the Linux 3.14 job), and
-  the fourth shard runs `scripts/run_docs_examples.sh getting-started`, which ends with `lakana server reset --local`.
+  the fifth shard runs `scripts/run_docs_examples.sh getting-started`, which ends with `lakana server reset --local`.
   Docker-based tests (`integration`, `five-minute`, `compose-smoke`) do not run: macOS runners
   have no Docker. `scripts/pytest_memory_limit.py` needs `/proc`, so on macOS it does nothing and
   the limit's 6 GB default (below the runner's 7 GB) is not enforced; two workers fit. The example
@@ -403,7 +407,13 @@ every missing output of it means "run everything".
   pull-request jobs cannot. A failure is a failed scheduled run, which `scheduled-failure.yml`
   turns into an issue (the canary job itself has `contents: read` only); the step summary lists the resolved
   versions (`pip freeze`) so the run names the release that broke it. It is outside `ci.yml` and
-  its `changes` gating, and on GitHub's runner whatever `CI_RUNNER` says.
+  its `changes` gating, and on GitHub's runner whatever `CI_RUNNER` says. Its second job,
+  `ui-browsers`, runs the interface's end-to-end tests in Firefox and WebKit, one browser per
+  matrix leg (`fail-fast: false`; 45 minutes for Firefox, 60 for WebKit): first `e2e:server`
+  against a real `lakana-server`, then the
+  whole mocked suite (`e2e:all`) that the release's `ui-browsers` runs, also after a failed server
+  run. A pull request runs both in Chromium only, so this is where a failure in one other browser
+  shows up, within a day instead of at release time.
 - **`security-deep.yml`** runs semgrep and Trivy weekly. The semgrep scan (a pinned image, no write
   scope, no token in the workspace) keeps its SARIF as an artifact; `semgrep-upload` alone has
   `security-events: write` and does nothing but upload it to code scanning. Dependabot does not
@@ -590,6 +600,7 @@ lakana sql "SELECT * FROM gold.station_ranking ORDER BY warmth_rank"
   still shows the output in the log. Unset, nothing is captured; there is no default directory.
   The example's own `capture_start`/`capture_end` redirects nest inside and are unaffected.
 - **Progress lines are not compared.** `lakana run` prints `ASSET  STATUS ...` (two spaces; the status one of `pending`, `ready`, `running`, `succeeded`, `failed`, `cancelled`, `upstream_failed`, `setting the table back`) whenever a poll sees a task change, so which lines appear and in what order depends on timing. `is_progress` in `scripts/docs_blocks.py` drops them from both sides; a page still shows the ones a reader sees, and `--fix` keeps the page's. The summary after them (three spaces, or a table) is compared.
+- **The development build's note is not compared.** `lakana init` says `Note: lakana <version> is a development build, ...` (and, for some templates, `pyproject.toml pins lakana[assets]==<version> too, ...`) only on a development build. Every commit but a release's is one; on the release commit hatch-vcs takes the version from its tag, a release, and the note is not printed. `is_build_note` in `scripts/docs_blocks.py` drops these lines from both sides, so a page shows the note a reader from a checkout sees and still matches the release commit's run; `--fix` keeps the page's. A check of a build's own version must likewise hold on both: `ui/e2e-server/home.spec.ts` expects the update note on a release and none on a development build.
 - **The checker compares.** `scripts/docs_blocks.py --captured DIR` (or the same variable)
   compares each tied block with its file after both are masked (below); a mismatch names the
   page and line and prints a diff of the masked texts. Without a capture it checks only that the
@@ -847,7 +858,7 @@ maintainer who wants to run CI on a runner of their own.
 - **What moves:** every job of `ci.yml`, `security.yml`, `conventional.yml`, `mutation.yml` and
   `security-deep.yml`, and the `release-please` job of `release.yml`, which only opens and merges
   the release pull request.
-- **What never moves:** the macOS shards `unit (macos, N/4)` (macOS runs only on GitHub's own runners) and every job
+- **What never moves:** the macOS shards `unit (macos, N/5)` (macOS runs only on GitHub's own runners) and every job
   that builds or publishes a release. What users install is
   built on GitHub's runners, not on someone's machine.
 - **A pull request from a fork always uses GitHub's runner.** The `runs-on` expression honours
@@ -1409,14 +1420,21 @@ five).
     so it would flag every `{name}` that already went through `t()` or miss one passed through
     a local variable.
 - **Playwright.** Pull requests that touch `ui/` run the smoke test on Chromium; the full
-  three-browser suite (`npm --prefix ui run e2e:all`) runs on release. The tests run against
+  three-browser suite (`npm --prefix ui run e2e:all`) runs on release, one browser per job, and
+  every night in Firefox and WebKit (`canary.yml`). The tests run against
   `vite preview` of the production build, which sends the content security policy of
   `ui/csp.ts`, so a CSP violation shows as a console error. Every axe check runs through `runAxe`
   (`ui/e2e/axe.ts`: the WCAG 2.2 AA tags, without React Aria's live announcer). In Firefox it first
   makes ARIA element reflection (`ariaLabelledByElements` and the other `aria*Elements`) answer
   null, so axe reads the attributes: Playwright's Firefox 159 crashes the page ("Page crashed") when
   axe 4.14 reads `ariaLabelledByElements` of an element React rendered (#700). Remove it once a
-  Firefox update reads the property without crashing. The suite has to pass in all three
+  Firefox update reads the property without crashing. The same Firefox bug (Mozilla bug 2090055:
+  a read of the property in two script worlds, Playwright's own and the page's, ends the content
+  process on signal 11; stock Firefox 161 too) is hit by Playwright 1.65 itself when a locator
+  built from a named `getByRole` or `getByLabel` runs in the page, through `evaluate`,
+  `evaluateAll` or `allTextContents`, after an assertion read it (Playwright #43967, fixed by its
+  Firefox build 1575). Such a read goes through a CSS locator instead, with a comment saying why;
+  the page itself never reads the property. The suite has to pass in all three
   browsers, not only in the Chromium a pull request runs: in Firefox, `tabTo` (`ui/e2e/session.ts`)
   goes back with Shift+Tab when Tab does not reach an element (Firefox wraps Tab to `<body>` and
   goes on part-way down the page; Chromium and WebKit go forwards only, so a keyboard trap still

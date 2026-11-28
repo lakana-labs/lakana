@@ -22,6 +22,7 @@ from test_projects_deploys import _deployed, _repo
 
 import lakana_core.runs.tasks as tasks_module
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef
+from lakana_core.catalog import retype_impact
 from lakana_core.catalog.service import CatalogService
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine
@@ -34,6 +35,32 @@ from lakana_core.storage.resolver import StorageResolver
 
 if TYPE_CHECKING:
     from graph_test_helpers import StarWorld
+
+
+@pytest.fixture(autouse=True)
+def _retype_impact_without_a_wall_clock() -> Iterator[None]:
+    """Give the retype impact check of a write an hour of wall clock in tests, not 2 s.
+
+    A write in a run that retypes a column asks the graph what other repositories use it,
+    within `RETYPE_BUDGET_SECONDS` (2 s) of the real clock, and records "could not check in
+    time" past it. The check takes milliseconds, but a test worker on a busy CI runner can
+    stall for longer, and a test that expects the uses then fails (#868's 3.11 shards). A test
+    of the budget itself sets it back and passes its own clock. The budget stays finite: the
+    graph computes shares of it (`_MaskFields`: time left minus half the budget), and with an
+    infinite one that is ``inf - inf``, NaN, which would skip every mask read.
+
+    The fixture patches with a `MonkeyPatch` of its own, never the test's `monkeypatch`: an
+    autouse fixture that asked for that would set it up before `tmp_path`, so the test's own
+    patches (of `os.scandir`, say) would still be in place while `tmp_path` is removed.
+
+    Yields
+    ------
+    None
+        Control to the test.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(retype_impact, "RETYPE_BUDGET_SECONDS", 3600.0)
+        yield
 
 
 @pytest.fixture
