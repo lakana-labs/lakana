@@ -405,7 +405,8 @@ every missing output of it means "run everything".
   versions (`pip freeze`) so the run names the release that broke it. It is outside `ci.yml` and
   its `changes` gating, and on GitHub's runner whatever `CI_RUNNER` says. Its second job,
   `ui-browsers`, runs the interface's end-to-end tests in Firefox and WebKit, one browser per
-  matrix leg (`fail-fast: false`): first `e2e:server` against a real `lakana-server`, then the
+  matrix leg (`fail-fast: false`; 45 minutes for Firefox, 60 for WebKit): first `e2e:server`
+  against a real `lakana-server`, then the
   whole mocked suite (`e2e:all`) that the release's `ui-browsers` runs, also after a failed server
   run. A pull request runs both in Chromium only, so this is where a failure in one other browser
   shows up, within a day instead of at release time.

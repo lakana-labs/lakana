@@ -45,7 +45,8 @@ jobs:
   ui-browsers:
     name: ui-browsers (${{ matrix.browser }})
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Both suites one after the other: the mocked one alone takes WebKit 20 to 26 minutes.
+    timeout-minutes: ${{ matrix.browser == 'webkit' && 60 || 45 }}
     strategy:
       fail-fast: false
       matrix:

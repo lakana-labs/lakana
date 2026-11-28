@@ -106,14 +106,15 @@ jobs:
 
   # The interface's full end-to-end suite in Chromium, Firefox and WebKit, on the release's tag
   # (a pull request runs Chromium only), one browser per job: the three in one job outgrew its
-  # 30 minutes (WebKit alone takes about 20), and a failure in one browser still lets the other
-  # two report. Read-only; the approval waits for every leg.
+  # 30 minutes, and a failure in one browser still lets the other two report. WebKit has 45
+  # minutes, as it alone takes 20 to 26 and gives each test 60 s (playwright.config.ts);
+  # Chromium and Firefox have 30. Read-only; the approval waits for every leg.
   ui-browsers:
     name: ui-browsers (${{ matrix.browser }})
     needs: release-please
     if: needs.release-please.outputs.released == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.browser == 'webkit' && 45 || 30 }}
     strategy:
       fail-fast: false
       matrix:

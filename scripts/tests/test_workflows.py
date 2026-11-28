@@ -571,8 +571,9 @@ def test_the_release_builds_the_interface_before_the_wheels() -> None:
 def test_the_release_runs_every_browser_before_the_approval() -> None:
     """The full Playwright suite runs in Chromium, Firefox and WebKit on the release's tag.
 
-    One browser per matrix leg, each in its own 30 minutes, none cancelling the others: the three
-    in one job outgrew 30 minutes at 0.23.0. ``approve`` needs the job, so it waits for every leg.
+    One browser per matrix leg, none cancelling the others: the three in one job outgrew 30
+    minutes at 0.23.0. WebKit has 45 minutes (it alone takes 20 to 26, with 60 s per test),
+    Chromium and Firefox 30. ``approve`` needs the job, so it waits for every leg.
     """
     jobs = _jobs("release.yml")
     job = jobs["ui-browsers"]
@@ -580,7 +581,7 @@ def test_the_release_runs_every_browser_before_the_approval() -> None:
     assert job["if"] == "needs.release-please.outputs.released == 'true'"
     assert job["runs-on"] == "ubuntu-latest"
     assert job["permissions"] == {"contents": "read"}
-    assert job["timeout-minutes"] == 30
+    assert job["timeout-minutes"] == "${{ matrix.browser == 'webkit' && 45 || 30 }}"
     assert job["strategy"] == {
         "fail-fast": False,
         "matrix": {"browser": ["chromium", "firefox", "webkit"]},
@@ -2632,7 +2633,7 @@ def test_the_ui_browser_canary_has_the_least_privilege_on_github_s_runner() -> N
     job = _canary_job("ui-browsers")
     assert job["permissions"] == {"contents": "read"}
     assert job["runs-on"] == "ubuntu-latest"
-    assert isinstance(job["timeout-minutes"], int)
+    assert job["timeout-minutes"]  # per browser: see the next test
     checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout@"))
     assert checkout["with"]["persist-credentials"] is False
 
@@ -2646,6 +2647,7 @@ def test_the_ui_browser_canary_runs_both_suites_in_firefox_and_webkit_one_per_le
     """
     job = _canary_job("ui-browsers")
     assert job["strategy"] == {"fail-fast": False, "matrix": {"browser": ["firefox", "webkit"]}}
+    assert job["timeout-minutes"] == "${{ matrix.browser == 'webkit' && 60 || 45 }}"
     assert job["name"] == "ui-browsers (${{ matrix.browser }})"
     steps = job["steps"]
     install = _step_index(
