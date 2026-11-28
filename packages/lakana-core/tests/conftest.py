@@ -22,6 +22,7 @@ from test_projects_deploys import _deployed, _repo
 
 import lakana_core.runs.tasks as tasks_module
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef
+from lakana_core.catalog import retype_impact
 from lakana_core.catalog.service import CatalogService
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine
@@ -34,6 +35,24 @@ from lakana_core.storage.resolver import StorageResolver
 
 if TYPE_CHECKING:
     from graph_test_helpers import StarWorld
+
+
+@pytest.fixture(autouse=True)
+def _retype_impact_without_a_wall_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give the retype impact check of a write no wall-clock budget in tests.
+
+    A write in a run that retypes a column asks the graph what other repositories use it,
+    within `RETYPE_BUDGET_SECONDS` (2 s) of the real clock, and records "could not check in
+    time" past it. The check takes milliseconds, but a test worker on a busy CI runner can
+    stall for longer, and a test that expects the uses then fails (#868's 3.11 shards). A test
+    of the budget itself sets it back and passes its own clock.
+
+    Parameters
+    ----------
+    monkeypatch
+        Pytest's monkeypatch fixture.
+    """
+    monkeypatch.setattr(retype_impact, "RETYPE_BUDGET_SECONDS", float("inf"))
 
 
 @pytest.fixture
