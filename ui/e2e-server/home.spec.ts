@@ -170,12 +170,14 @@ test("hidden Get started stays hidden after a reload and comes back from Help", 
   await page.context().close();
 });
 
-test("no update note on a development build, even after a version was seen", async ({
+test("the update note follows the build: none on a development build, shown on a release", async ({
   browser,
   request,
 }) => {
-  // A release would show "Lakana was updated to …" now; the e2e server runs a development
-  // build, which has no release notes to point to (the shown and hidden note: Vitest).
+  // The e2e server runs a development build, which has no release notes to point to, so it
+  // shows no note. On the release commit itself hatch-vcs takes the version from the commit's
+  // tag (0.23.0, a release), and there the note shows, since 0.0.1 was seen before (the
+  // shown and hidden note in detail: Vitest).
   await interfaceState(request, { tour_seen: true, update_note_seen: "0.0.1" });
   const page = await freshPage(browser);
   const read = nextState(page, "GET");
@@ -186,10 +188,12 @@ test("no update note on a development build, even after a version was seen", asy
   await page.getByRole("button", { name: "Help" }).click();
   const version = page.getByText(/^Lakana \S+$/);
   await expect(version).toBeVisible();
-  expect(await version.textContent()).not.toMatch(/^Lakana \d+\.\d+\.\d+$/);
+  const running = ((await version.textContent()) ?? "").replace(/^Lakana /, "");
   await page.keyboard.press("Escape");
-  await expect(page.getByText(/Lakana was updated to/)).toHaveCount(0);
-  await expect(page.getByRole("link", { name: /what's new/ })).toHaveCount(0);
+  const notes = /^\d+\.\d+\.\d+$/.test(running) ? 1 : 0;
+  await expect(page.getByText(`Lakana was updated to ${running}:`)).toHaveCount(notes);
+  await expect(page.getByText(/Lakana was updated to/)).toHaveCount(notes);
+  await expect(page.getByRole("link", { name: /what's new/ })).toHaveCount(notes);
   await page.context().close();
 });
 

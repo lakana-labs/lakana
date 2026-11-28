@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import uuid
 from pathlib import Path
 
@@ -221,6 +222,21 @@ def test_the_graph_service_of_the_check_answers_visibility_and_permits_no_action
     assert not sees.permits(principal, Action.MANAGE_POLICY, Securable.instance_scope())
     with pytest.raises(PermissionDenied):
         sees.authorize(principal, Action.READ_ENVIRONMENT, scope)
+
+
+def test_a_check_past_its_budget_records_each_column_as_unchecked(
+    star: StarWorld, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # conftest lifts the budget for every other test; this one runs out of the real 2 s.
+    monkeypatch.setattr(retype_impact_module, "RETYPE_BUDGET_SECONDS", 2.0)
+    ticks = itertools.count(0.0, 3.0)
+    bound = dataclasses.replace(
+        principal, run_context=RunContext(task_run_id=uuid.uuid4(), claim=1)
+    )
+    found = retype_impact_module.retype_impact(
+        star.session, bound, "dev", _DIM, ["store_name"], clock=lambda: next(ticks)
+    )
+    assert found == ({"table": _DIM, "column": "store_name", "unchecked": True},)
 
 
 def test_a_column_name_the_graph_cannot_read_is_recorded_as_unchecked(
