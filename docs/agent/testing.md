@@ -492,7 +492,16 @@ a new setting there), and `reference/openapi.json`, the OpenAPI document of the 
 parameters, request body and answers), and the list of those pages in `reference/rest-api.md` is
 the generated region between the `generated:begin rest-pages` and `generated:end rest-pages`
 markers; the rest of `rest-api.md` is written by hand. A route's text on those pages is its
-summary and description in the OpenAPI document, so write them for a user. The Python SDK
+summary and description in the OpenAPI document, so write them for a user. So are the docstrings
+of the request and response models and a route's `Returns` text: `describe_openapi`
+(`lakana_server.api.routing`) makes a model's text before its first section the model's
+description, each `Parameters` entry its field's (a base's entry for an inherited field, the
+field's name for an alias), and the `Returns` text the successful answer's, instead of
+FastAPI's "Successful Response" (a 422 says what it means instead of "Validation Error"). Keep a
+note for maintainers in a `Notes` section, which stays out;
+`test_no_model_field_or_answer_description_shows_maintainer_text` fails on a service method, an
+internal module or a numpydoc heading in any of them. The `authorization` header is stated once
+per page, not in every route's table. The Python SDK
 reference, `reference/sdk/`, is generated from the docstrings of the `lakana` package: `index.md`
 lists every name of `lakana.__all__` and every resource the client's constructor sets,
 `client.md` is the client, `errors.md` the exported errors, one page per module of the exported
