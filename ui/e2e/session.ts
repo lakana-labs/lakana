@@ -30,7 +30,13 @@ const SIGN_IN_SETTINGS = {
     idle_timeout_minutes_max: 1440,
     absolute_lifetime_minutes_min: 60,
     absolute_lifetime_minutes_max: 43200,
+    token_max_days_min: 1,
+    token_max_days_max: 365,
   },
+  default_token_days: 90,
+  person_token_max_days: 90,
+  service_account_token_max_days: 90,
+  allow_no_expiry: false,
 };
 
 const AT = "2026-11-10T08:00:00Z";
