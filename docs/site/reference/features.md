@@ -151,6 +151,9 @@ A value holds from its time on. These are the rules a read "as of" a moment `t` 
 - A version of a history feature table holds from `valid_from` up to, not including, `valid_to`:
   it is valid at `t` when `valid_from <= t < valid_to`. Between a closed version and the entity's
   return there is no value.
+  The join adds no spine row and drops none, except when versions of one entity overlap, which
+  can happen when the history key checks are set to `warn`: the interval join then adds a row for
+  each version valid at `t`.
 - An outcome ("churned within 30 days") counts when it is after `t` and at most the window
   later: in `(t, t + within]`. An outcome at exactly `t` does not count.
 - A date, a timestamp and a timestamp with time zone are compared as instants in UTC, so the

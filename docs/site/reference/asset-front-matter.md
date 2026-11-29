@@ -256,7 +256,7 @@ asset's block:
 kind: fact                            # fact | dimension | wide | staging | feature
 grain: One row per store and calendar day.
 key: [date, store_id]                 # one column may be written as a plain string
-time: ordered_at                      # fact or feature only; optional on a fact
+time: date                            # fact or feature only; optional on a fact
 references:
   store_id: gold.dim_store            # short form: that table's single key column
   product_sku: gold.dim_product.sku   # long form: a column you name

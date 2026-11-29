@@ -938,6 +938,10 @@ def test_a_fact_may_say_when_each_row_happened() -> None:
             "time= column 't' is also in key=; key= names the entity alone, so remove it from key=",
         ),
         (
+            {"kind": "feature", "grain": "g", "key": ["id", "T"], "time": "t"},
+            "time= column 't' is also in key=; key= names the entity alone, so remove it from key=",
+        ),
+        (
             {"kind": "feature", "grain": "g", "key": "id", "time": "t", "write": "merge"},
             'write="merge" would overwrite a feature table\'s earlier values; use '
             'write="append" with watermark="t", or write="replace"',

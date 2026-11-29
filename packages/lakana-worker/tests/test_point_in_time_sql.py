@@ -131,20 +131,33 @@ def test_no_spine_row_sees_a_value_from_after_its_time(tmp_path: Path) -> None:
     assert list(rows[0]) == ["customer_id", "as_of", "spend"]
 
 
+NAIVE = pa.timestamp("us")
+
+
 @pytest.mark.parametrize("time_zone", ["UTC", "America/Los_Angeles", "Asia/Tokyo"])
+@pytest.mark.parametrize(
+    ("spine_time", "feature_time"),
+    [
+        pytest.param(None, None, id="date-spine-aware-feature"),
+        pytest.param("naive", None, id="naive-spine"),
+        pytest.param(None, "naive", id="naive-feature"),
+        pytest.param("naive", "naive", id="naive-both"),
+    ],
+)
 def test_a_feature_at_the_spine_time_is_seen_in_every_time_zone(
-    tmp_path: Path, time_zone: str
+    tmp_path: Path, time_zone: str, spine_time: str | None, feature_time: str | None
 ) -> None:
-    spine = pa.table(
-        {"customer_id": [1, 2], "as_of": pa.array([date(2026, 1, 10), date(2026, 1, 10)])}
-    )
-    feature = pa.table(
-        {
-            "customer_id": [1, 2],
-            "event_time": pa.array([_at(2026, 1, 10), _at(2026, 1, 10, microsecond=1)], TZ),
-            "spend": [1.0, 2.0],
-        }
-    )
+    if spine_time == "naive":
+        spine_values = pa.array([datetime(2026, 1, 10)] * 2, NAIVE)
+    else:
+        spine_values = pa.array([date(2026, 1, 10), date(2026, 1, 10)])
+    spine = pa.table({"customer_id": [1, 2], "as_of": spine_values})
+    instants = [_at(2026, 1, 10), _at(2026, 1, 10, microsecond=1)]
+    if feature_time == "naive":
+        event_times = pa.array([i.replace(tzinfo=None) for i in instants], NAIVE)
+    else:
+        event_times = pa.array(instants, TZ)
+    feature = pa.table({"customer_id": [1, 2], "event_time": event_times, "spend": [1.0, 2.0]})
     sql = point_in_time_sql(
         "gold.spine", "as_of", [FeatureJoin("gold.f", ("customer_id",), "event_time")]
     )

@@ -14,9 +14,11 @@ The meaning, which the worker's tests pin on DuckDB:
 - times are compared as ``epoch_us(...)``, never cast: a read query does not set the session
   time zone, and ``epoch_us`` gives the same instant for a ``DATE``, a ``TIMESTAMP`` and a
   ``TIMESTAMPTZ`` in every time zone;
-- the join never adds or drops a spine row, and the result is ordered ``ORDER BY ALL``, so the
-  same inputs always give the same rows in the same order when key and time are unique in each
-  event-time feature table, which its generated ``key_unique`` check enforces unless set to warn.
+- the join never adds or drops a spine row, except for overlapping history versions, which can
+  happen when the history key checks are set to ``warn`` and make the interval join add rows;
+  the result is ordered ``ORDER BY ALL``, so the same inputs always give the same rows in the
+  same order when key and time are unique in each event-time feature table, which its generated
+  ``key_unique`` check enforces unless set to warn.
 
 The builders quote every identifier and check their arguments, not names against a catalog: the
 deploy does that.

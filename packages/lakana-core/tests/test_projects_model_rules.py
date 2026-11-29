@@ -402,6 +402,11 @@ def test_the_time_in_the_key_is_refused() -> None:
     assert TIME_IN_KEY.format(time="event_time") == model_issues(meta, table="gold.f")[0]
 
 
+def test_the_time_in_the_key_in_another_case_is_refused() -> None:
+    meta = _feature(key=["customer_id", "Event_Time"], time="event_time")
+    assert model_issues(meta, table="gold.f") == [TIME_IN_KEY.format(time="event_time")]
+
+
 def test_merge_on_an_event_time_feature_is_refused() -> None:
     assert model_issues(_feature(time="t", write="merge"), table="gold.f") == [
         "`write: merge` merges on `key:` alone, which would overwrite a feature table's earlier "

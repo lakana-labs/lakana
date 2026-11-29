@@ -297,7 +297,7 @@ def _time_issues(metadata: AssetMetadata, *, table: str) -> list[str]:
         issues.append(TIME_NEEDS_KIND)
     if feature and write == "history":
         issues.append(TIME_WITH_HISTORY)
-    if feature and time in key_columns(metadata.key):
+    if feature and time.casefold() in {c.casefold() for c in key_columns(metadata.key)}:
         issues.append(TIME_IN_KEY.format(time=time))
     if feature and write == "merge":
         issues.append(FEATURE_NO_MERGE.format(time=time))

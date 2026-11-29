@@ -422,6 +422,7 @@ _ARGUMENT_CASES: dict[str, str] = {
     "feature-key-none": 'kind="feature", grain="g", key="none", time="day"',
     "feature-without-key": 'kind="feature", grain="g", time="day"',
     "feature-time-in-key": 'kind="feature", grain="g", key=["id", "day"], time="day"',
+    "feature-time-in-key-other-case": 'kind="feature", grain="g", key=["id", "Day"], time="day"',
     "feature-time-with-history": 'kind="feature", grain="g", key="id", time="day", write="history"',
     "feature-time-with-merge": 'kind="feature", grain="g", key="id", time="day", write="merge"',
     "fact-with-time": 'kind="fact", grain="g", key="id", time="day"',
@@ -958,6 +959,10 @@ _FEATURE_RULES = {
     "time-without-kind": (sdk_assets._TIME_NEEDS_KIND, TIME_NEEDS_KIND),
     "feature-time-with-history": (sdk_assets._TIME_WITH_HISTORY, TIME_WITH_HISTORY),
     "feature-time-in-key": (
+        sdk_assets._TIME_IN_KEY.format(time="day"),
+        TIME_IN_KEY.format(time="day"),
+    ),
+    "feature-time-in-key-other-case": (
         sdk_assets._TIME_IN_KEY.format(time="day"),
         TIME_IN_KEY.format(time="day"),
     ),

@@ -817,7 +817,7 @@ def _check_kind_rules(
             raise ValueError(_TIME_NEEDS_KIND)
         if feature and mode == "history":
             raise ValueError(_TIME_WITH_HISTORY)
-        if feature and key != _KEY_NONE and time in key:
+        if feature and key != _KEY_NONE and time.casefold() in {c.casefold() for c in key}:
             raise ValueError(_TIME_IN_KEY.format(time=time))
         if feature and mode == "merge":
             raise ValueError(_FEATURE_NO_MERGE.format(time=time))
