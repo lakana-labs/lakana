@@ -1,0 +1,342 @@
+"""The point-in-time join and the outcome window, as SQL building blocks.
+
+A training set joins a **spine** (entity key and time per row) to feature tables "as of" each
+spine row's time, so no row sees a value from after its time; an outcome ("churned within 30
+days") is the first outcome row after the spine time and at most `within` later.
+
+The meaning, which the worker's tests pin on DuckDB:
+
+- a spine row at time ``t`` sees an event-time feature row with time ``<= t`` (the latest one,
+  through ``ASOF LEFT JOIN``);
+- it sees a history table's version when ``valid_from <= t < valid_to`` (an interval join, not
+  ``ASOF``: ``ASOF`` would hand a closed version to a time inside a gap between versions);
+- an outcome counts in ``(t, t + within]``;
+- times are compared as ``epoch_us(...)``, never cast: a read query does not set the session
+  time zone, and ``epoch_us`` gives the same instant for a ``DATE``, a ``TIMESTAMP`` and a
+  ``TIMESTAMPTZ`` in every time zone;
+- the join never adds or drops a spine row, and the result is ordered ``ORDER BY ALL``, so the
+  same inputs always give the same rows in the same order.
+
+The builders quote every identifier and check their arguments, not names against a catalog: the
+deploy does that.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import timedelta
+
+from lakana_core.errors import ValidationError
+from lakana_core.identifiers import shown
+from lakana_core.projects.history_columns import VALID_FROM, VALID_TO, added_columns
+from lakana_core.projects.project_config import IDENTIFIER_MESSAGE, unsafe_identifier
+from lakana_core.projects.sql_names import quote_identifier, quote_table
+
+MAX_WITHIN = timedelta(days=3660)
+"""The longest outcome window."""
+
+NO_FEATURE_MESSAGE = "a training set needs at least one feature: add a feature table or column"
+"""The refusal of a join with no feature table."""
+
+WITHIN_MESSAGE = (
+    "`within` must be more than zero and at most 3660 days: "
+    "set `within` to a value between 1 second and 3660 days"
+)
+"""The refusal of an outcome window that is empty, negative or longer than `MAX_WITHIN`."""
+
+_MICROSECOND = timedelta(microseconds=1)
+
+
+@dataclass(frozen=True)
+class FeatureJoin:
+    """One feature table joined to the spine.
+
+    Parameters
+    ----------
+    table
+        The feature table's dotted name.
+    key
+        Its entity key columns; the spine has columns of the same names.
+    time
+        Its event-time column; None for a table that keeps history (valid_from/valid_to).
+    columns
+        The columns to take, in order; None takes every column but the key, the time and, for
+        history, `added_columns(table)`.
+    """
+
+    table: str
+    key: tuple[str, ...]
+    time: str | None
+    columns: tuple[str, ...] | None = None
+
+
+def _key_match(left: str, right: str, key: Sequence[str]) -> str:
+    """Match two aliases on every key column.
+
+    Parameters
+    ----------
+    left
+        The alias written first in each comparison.
+    right
+        The alias written second.
+    key
+        The key columns, the same name on both sides.
+
+    Returns
+    -------
+    str
+        ``left."k" = right."k"`` per column, joined by ``AND``.
+    """
+    return " AND ".join(
+        f"{left}.{quote_identifier(c)} = {right}.{quote_identifier(c)}" for c in key
+    )
+
+
+def _epoch(alias: str, column: str) -> str:
+    """Write a column's instant in microseconds since the epoch.
+
+    Parameters
+    ----------
+    alias
+        The table alias.
+    column
+        The time column.
+
+    Returns
+    -------
+    str
+        ``epoch_us(alias."column")``.
+    """
+    return f"epoch_us({alias}.{quote_identifier(column)})"
+
+
+def _check_columns(spine: str, spine_time: str, features: Sequence[FeatureJoin]) -> None:
+    """Refuse a column the result would hold twice, among the names the arguments give.
+
+    The spine keeps every column; of a feature table, the named columns can be checked against
+    the spine's key and time and against each other. Columns taken by ``*`` are not known here:
+    the deploy, which knows the tables, checks them.
+
+    Parameters
+    ----------
+    spine
+        The spine's dotted name.
+    spine_time
+        The spine's time column.
+    features
+        The feature tables.
+
+    Raises
+    ------
+    ValidationError
+        If two sources give a column of the same name.
+    """
+    sources = {spine_time: f"the spine {shown(spine)}"}
+    for feature in features:
+        sources.update(dict.fromkeys(feature.key, f"the spine {shown(spine)}"))
+    for feature in features:
+        here = f"the feature table {shown(feature.table)}"
+        for column in feature.columns or ():
+            if column in sources:
+                raise ValidationError(
+                    f"the column {shown(column)} comes from both {sources[column]} and {here}: "
+                    "rename one of the columns in a feature asset"
+                )
+            sources[column] = here
+
+
+def _check_key(key: Sequence[str], message: str) -> None:
+    """Refuse an empty key.
+
+    Parameters
+    ----------
+    key
+        The key columns.
+    message
+        The refusal.
+
+    Raises
+    ------
+    ValidationError
+        If `key` is empty.
+    """
+    if not key:
+        raise ValidationError(message)
+
+
+def _taken(alias: str, feature: FeatureJoin) -> str:
+    """Write the select-list part that takes a feature table's columns.
+
+    Parameters
+    ----------
+    alias
+        The feature table's alias.
+    feature
+        The feature table.
+
+    Returns
+    -------
+    str
+        The named columns, or ``alias.* EXCLUDE (...)`` without the key, the time and a history
+        table's added columns.
+    """
+    if feature.columns is not None:
+        return ", ".join(f"{alias}.{quote_identifier(c)}" for c in feature.columns)
+    left_out = (
+        (*feature.key, feature.time)
+        if feature.time is not None
+        else (*feature.key, *added_columns(feature.table))
+    )
+    return f"{alias}.* EXCLUDE ({', '.join(quote_identifier(c) for c in left_out)})"
+
+
+def _join(alias: str, feature: FeatureJoin, spine_time: str) -> str:
+    """Write the join of one feature table to the spine.
+
+    Parameters
+    ----------
+    alias
+        The feature table's alias.
+    feature
+        The feature table.
+    spine_time
+        The spine's time column.
+
+    Returns
+    -------
+    str
+        An ``ASOF LEFT JOIN`` for an event-time table, an interval ``LEFT JOIN`` for a history
+        table.
+    """
+    table, keys, at = (
+        quote_table(feature.table),
+        _key_match("s", alias, feature.key),
+        _epoch("s", spine_time),
+    )
+    if feature.time is not None:
+        return (
+            f"ASOF LEFT JOIN {table} AS {alias}\n"
+            f"  ON {keys} AND {at} >= {_epoch(alias, feature.time)}"
+        )
+    valid_to = f"{alias}.{quote_identifier(VALID_TO)}"
+    return (
+        f"LEFT JOIN {table} AS {alias}\n"
+        f"  ON {keys} AND {_epoch(alias, VALID_FROM)} <= {at}\n"
+        f"  AND ({valid_to} IS NULL OR {at} < {_epoch(alias, VALID_TO)})"
+    )
+
+
+def point_in_time_sql(spine: str, spine_time: str, features: Sequence[FeatureJoin]) -> str:
+    """Join feature tables to a spine as of each spine row's time.
+
+    Parameters
+    ----------
+    spine
+        The spine's dotted name.
+    spine_time
+        The spine's time column.
+    features
+        The feature tables, aliased ``f0``, ``f1``, … in this order.
+
+    Returns
+    -------
+    str
+        A read query: every spine column, then each feature table's columns, one row per spine
+        row, ``ORDER BY ALL``.
+
+    Raises
+    ------
+    ValidationError
+        If there is no feature table, a feature table has no key column or takes no column, or
+        two sources give a column of the same name.
+    """
+    if not features:
+        raise ValidationError(NO_FEATURE_MESSAGE)
+    for feature in features:
+        _check_key(
+            feature.key,
+            f"the feature table {shown(feature.table)} has no key column: "
+            "name its entity key in `key:`",
+        )
+        if feature.columns == ():
+            raise ValidationError(
+                f"the feature table {shown(feature.table)} takes no column: name at least one "
+                "column to take, or leave the columns out to take them all"
+            )
+    _check_columns(spine, spine_time, features)
+    aliases = [f"f{index}" for index in range(len(features))]
+    taken = ", ".join(_taken(a, f) for a, f in zip(aliases, features, strict=True))
+    joins = "\n".join(_join(a, f, spine_time) for a, f in zip(aliases, features, strict=True))
+    return (
+        f"SELECT s.*, {taken}\n"  # nosec B608 -- identifiers quoted
+        f"FROM {quote_table(spine)} AS s\n"
+        f"{joins}\n"
+        "ORDER BY ALL"
+    )
+
+
+def outcome_window_sql(
+    spine: str,
+    spine_time: str,
+    key: Sequence[str],
+    outcome: str,
+    outcome_time: str,
+    *,
+    within: timedelta,
+    name: str,
+) -> str:
+    """Find each spine row's first outcome after its time and at most `within` later.
+
+    Parameters
+    ----------
+    spine
+        The spine's dotted name.
+    spine_time
+        The spine's time column.
+    key
+        The entity key columns, the same names in the spine and the outcome table.
+    outcome
+        The outcome table's dotted name.
+    outcome_time
+        The outcome table's time column.
+    within
+        How long after the spine time an outcome counts: the window is ``(t, t + within]``.
+    name
+        The outcome's name; the result column is ``<name>_at``, NULL when nothing happened.
+
+    Returns
+    -------
+    str
+        A read query: every spine column, then ``<name>_at``, one row per spine row,
+        ``ORDER BY ALL``.
+
+    Raises
+    ------
+    ValidationError
+        If `key` is empty, `within` is not more than zero or exceeds `MAX_WITHIN`, or `name`
+        has a character an identifier may not hold.
+    """
+    _check_key(
+        key,
+        f"the outcome {shown(outcome)} has no key column: "
+        "name the entity key the spine and the outcome table share",
+    )
+    if not timedelta(0) < within <= MAX_WITHIN:
+        raise ValidationError(WITHIN_MESSAGE)
+    if unsafe_identifier(name):
+        raise ValidationError(
+            f"the outcome name {shown(name)} {IDENTIFIER_MESSAGE}: "
+            "remove that character from the name"
+        )
+    at, happened = _epoch("s", spine_time), _epoch("o", outcome_time)
+    window = within // _MICROSECOND
+    after = f"{happened} > {at} AND {happened} <= {at} + {window}"
+    first = (
+        f"SELECT min(o.{quote_identifier(outcome_time)}) FROM {quote_table(outcome)} AS o"  # nosec B608 -- identifiers quoted
+        f" WHERE {_key_match('o', 's', key)} AND {after}"
+    )
+    return (
+        f"SELECT s.*, ({first}) AS {quote_identifier(f'{name}_at')}"  # nosec B608 -- identifiers quoted
+        f" FROM {quote_table(spine)} AS s ORDER BY ALL"
+    )

@@ -21,6 +21,7 @@ from lakana_core.projects.discovery import _fold
 from lakana_core.projects.history_columns import IS_CURRENT, VALID_FROM, VALID_TO, surrogate_column
 from lakana_core.projects.issues import ProjectIssue
 from lakana_core.projects.measures import MEASURES_CHECK
+from lakana_core.projects.sql_names import quote_identifier, quote_table
 
 KEY_UNIQUE = "key_unique"
 """The check that returns the rows whose key appears more than once."""
@@ -38,38 +39,6 @@ GENERATED_MARK = " (generated)"
 """What the CLI shows after a generated check's name; no hand-written check's name may end in it."""
 
 
-def _quote(identifier: str) -> str:
-    """Quote one identifier for DuckDB.
-
-    Parameters
-    ----------
-    identifier
-        A table part or a column name.
-
-    Returns
-    -------
-    str
-        The identifier in double quotes, inner quotes doubled.
-    """
-    return '"' + identifier.replace('"', '""') + '"'
-
-
-def _table(dotted: str) -> str:
-    """Quote a dotted table name part by part.
-
-    Parameters
-    ----------
-    dotted
-        ``ns.table`` or a deeper namespace.
-
-    Returns
-    -------
-    str
-        The quoted name.
-    """
-    return ".".join(_quote(part) for part in dotted.split("."))
-
-
 def key_unique_sql(table: str, key: Sequence[str]) -> str:
     """Select the rows whose key appears more than once.
 
@@ -85,8 +54,8 @@ def key_unique_sql(table: str, key: Sequence[str]) -> str:
     str
         One SELECT.
     """
-    columns = ", ".join(_quote(c) for c in key)
-    return f"SELECT * FROM {_table(table)} QUALIFY count(*) OVER (PARTITION BY {columns}) > 1"  # nosec B608 -- identifiers quoted
+    columns = ", ".join(quote_identifier(c) for c in key)
+    return f"SELECT * FROM {quote_table(table)} QUALIFY count(*) OVER (PARTITION BY {columns}) > 1"  # nosec B608 -- identifiers quoted
 
 
 def key_not_null_sql(table: str, key: Sequence[str]) -> str:
@@ -104,8 +73,8 @@ def key_not_null_sql(table: str, key: Sequence[str]) -> str:
     str
         One SELECT.
     """
-    nulls = " OR ".join(f"{_quote(c)} IS NULL" for c in key)
-    return f"SELECT * FROM {_table(table)} WHERE {nulls}"  # nosec B608 -- identifiers quoted
+    nulls = " OR ".join(f"{quote_identifier(c)} IS NULL" for c in key)
+    return f"SELECT * FROM {quote_table(table)} WHERE {nulls}"  # nosec B608 -- identifiers quoted
 
 
 def reference_sql(table: str, column: str, target: str, target_column: str) -> str:
@@ -127,9 +96,9 @@ def reference_sql(table: str, column: str, target: str, target_column: str) -> s
     str
         One SELECT: a ``LEFT JOIN … WHERE target IS NULL``.
     """
-    own, other = _quote(column), _quote(target_column)
-    source = f"SELECT s.* FROM {_table(table)} AS s"  # nosec B608 -- identifiers quoted
-    join = f" LEFT JOIN {_table(target)} AS t ON s.{own} = t.{other}"
+    own, other = quote_identifier(column), quote_identifier(target_column)
+    source = f"SELECT s.* FROM {quote_table(table)} AS s"  # nosec B608 -- identifiers quoted
+    join = f" LEFT JOIN {quote_table(target)} AS t ON s.{own} = t.{other}"
     return f"{source}{join} WHERE s.{own} IS NOT NULL AND t.{other} IS NULL"
 
 
@@ -160,12 +129,12 @@ def valid_at_reference_sql(
     str
         One SELECT: a ``LEFT JOIN … WHERE target IS NULL``.
     """
-    own, other = _quote(column), _quote(target_column)
-    start, end = _quote(VALID_FROM), _quote(VALID_TO)
-    moment = f"CAST(s.{_quote(at)} AS TIMESTAMPTZ)"
-    source = f"SELECT s.* FROM {_table(table)} AS s"  # nosec B608 -- identifiers quoted
+    own, other = quote_identifier(column), quote_identifier(target_column)
+    start, end = quote_identifier(VALID_FROM), quote_identifier(VALID_TO)
+    moment = f"CAST(s.{quote_identifier(at)} AS TIMESTAMPTZ)"
+    source = f"SELECT s.* FROM {quote_table(table)} AS s"  # nosec B608 -- identifiers quoted
     join = (
-        f" LEFT JOIN {_table(target)} AS t ON s.{own} = t.{other} AND t.{start} <= {moment}"
+        f" LEFT JOIN {quote_table(target)} AS t ON s.{own} = t.{other} AND t.{start} <= {moment}"
         f" AND (t.{end} IS NULL OR {moment} < t.{end})"
     )
     return f"{source}{join} WHERE s.{own} IS NOT NULL AND t.{other} IS NULL"
@@ -184,7 +153,7 @@ def measures_sql(table: str) -> str:
     str
         One SELECT that returns nothing; the worker's pre-check decides the outcome.
     """
-    return f"SELECT * FROM {_table(table)} WHERE false"  # nosec B608 -- identifiers quoted
+    return f"SELECT * FROM {quote_table(table)} WHERE false"  # nosec B608 -- identifiers quoted
 
 
 def _generated(
@@ -255,10 +224,14 @@ def history_key_unique_sql(table: str, key: Sequence[str]) -> str:
     str
         One SELECT.
     """
-    columns = ", ".join(_quote(c) for c in key)
-    start, end, current = _quote(VALID_FROM), _quote(VALID_TO), _quote(IS_CURRENT)
+    columns = ", ".join(quote_identifier(c) for c in key)
+    start, end, current = (
+        quote_identifier(VALID_FROM),
+        quote_identifier(VALID_TO),
+        quote_identifier(IS_CURRENT),
+    )
     return (
-        f"SELECT * FROM {_table(table)} QUALIFY lead({start}) OVER (PARTITION BY {columns} "  # nosec B608 -- identifiers quoted
+        f"SELECT * FROM {quote_table(table)} QUALIFY lead({start}) OVER (PARTITION BY {columns} "  # nosec B608 -- identifiers quoted
         f"ORDER BY {start}) < coalesce({end}, 'infinity'::TIMESTAMPTZ) OR {end} <= {start} "
         f"OR {current} IS DISTINCT FROM ({end} IS NULL)"
     )
