@@ -385,6 +385,36 @@ def _column_problem(parameter: str, table: _Table, column: str) -> str | None:
     return None
 
 
+def _named_again(parameter: str, table: _Table, column: str) -> str | None:
+    """Refuse a column of a feature table that an earlier name took in another case.
+
+    The same name twice is refused when the decorator is read; ``gold.f.a`` and ``gold.f.A``
+    are one column too, as DuckDB binds names.
+
+    Parameters
+    ----------
+    parameter
+        The training set's parameter.
+    table
+        The feature table, with the columns taken so far.
+    column
+        The column, as written.
+
+    Returns
+    -------
+    str or None
+        The message, or `None` when no earlier name took the column.
+    """
+    folded = column.casefold()
+    first = next((c for c in table.columns if c.casefold() == folded), None)
+    if first is None:
+        return None
+    return (
+        f"Training set `{parameter}`: `{table.table}.{first}` and `{table.table}.{column}` name "
+        f"one column of `{table.table}` (names are compared ignoring case); list it once."
+    )
+
+
 def _taken(table: _Table) -> tuple[str, ...]:
     """Name the columns a feature table adds to the result, as far as they are known.
 
@@ -530,6 +560,8 @@ def _resolve_one(
             table.whole = True
             continue
         problem = _column_problem(parameter, table, column)
+        if problem is None:
+            problem = _named_again(parameter, table, column)
         if problem is not None:
             told.append(_Told(problem, (name,), missing))
         else:

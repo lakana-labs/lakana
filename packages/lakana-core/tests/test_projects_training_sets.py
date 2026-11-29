@@ -178,6 +178,21 @@ def test_two_columns_of_one_table_make_one_join() -> None:
     )
 
 
+def test_one_column_named_twice_in_two_cases_is_refused() -> None:
+    """`gold.f.a` and `gold.f.A` are one column, as DuckDB binds names: one name is enough."""
+    message = (
+        "Training set `train`: `gold.f.a` and `gold.f.A` name one column of `gold.f` (names "
+        "are compared ignoring case); list it once."
+    )
+    known = dataclasses.replace(_F, columns=("customer_id", "day", "a", "revenue"))
+    for f in (known, dataclasses.replace(_F, columns=None)):
+        issues = _issues(
+            ("gold.f.a", "gold.f.revenue", "gold.f.A"), {"gold.s": _SPINE, "gold.f": f}
+        )
+        assert issues == _at(message)
+        assert issues[0].targets == ("gold.f",)
+
+
 def test_tables_join_in_the_order_each_first_appears() -> None:
     g = dataclasses.replace(_F, columns=("customer_id", "day", "score"))
     resolved, issues = resolve_training_sets(
