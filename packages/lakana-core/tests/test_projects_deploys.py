@@ -58,7 +58,7 @@ from lakana_core.models import (
     TableType,
 )
 from lakana_core.pagination import encode_key_cursor
-from lakana_core.projects.asset_model import ResolvedReference
+from lakana_core.projects.asset_model import ResolvedReference, TrainingSetDecl
 from lakana_core.projects.checks import ParsedCheck, checks_listing
 from lakana_core.projects.dag import build_graph
 from lakana_core.projects.definition import RESTRICTED_MESSAGE
@@ -617,6 +617,35 @@ def test_external_inputs_unreadable_equals_missing(session: Session, env: None) 
     )
     assert [(i.path, i.message) for i in issues] == [
         ("assets/silver/b.sql", "table 'bronze.ghost' not found")
+    ]
+
+
+def test_a_missing_spine_is_left_to_the_training_set_resolver(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """A table read only as a training set's spine gets no "not found" here: one issue, its own.
+
+    The resolver (`resolve_training_sets`) says the spine does not exist; a plain input of the
+    same name, in another asset, is still "not found".
+    """
+    repo = _repo(session)
+    trains = dataclasses.replace(
+        _python("gold.m", {}),
+        references=("gold.ghost",),
+        training_sets=(("train", TrainingSetDecl("gold.ghost", ("gold.f",))),),
+    )
+    service = DeployService(session, AllowAllAuthorization())
+    alone = service.validate_against_environment(
+        principal, "dev", repo.id, [trains], build_graph([trains])
+    )
+    assert alone == []
+    reads = _python("gold.n", {"df": "gold.ghost"})
+    both = [trains, reads]
+    issues = service.validate_against_environment(
+        principal, "dev", repo.id, both, build_graph(both)
+    )
+    assert [(i.path, i.message) for i in issues] == [
+        ("assets/gold/n.py", "table 'gold.ghost' not found")
     ]
 
 

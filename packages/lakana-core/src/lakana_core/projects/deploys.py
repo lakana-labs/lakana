@@ -778,6 +778,25 @@ def _visible_checks(
     return visible
 
 
+def _plain_reads(asset: ParsedAsset) -> tuple[str, ...]:
+    """Name the tables an asset reads other than through a training set.
+
+    Parameters
+    ----------
+    asset
+        The asset.
+
+    Returns
+    -------
+    tuple of str
+        A SQL asset's `references`; a Python asset's plain inputs, leaving out the tables only
+        its training sets read (`references` holds those too).
+    """
+    if asset.kind != "python":
+        return asset.references
+    return tuple(table for _, table in asset.inputs)
+
+
 def _artifact_parameter_issues(
     asset: ParsedAsset, artifacts: set[str], own: frozenset[str] | set[str] = frozenset()
 ) -> list[tuple[str, tuple[str, ...]]]:
@@ -3792,10 +3811,11 @@ class DeployService:
         list of ProjectIssue
             A file read (``FROM 'x.csv'``) is never a table and is "not
             found"; so is an external input that neither exists readably nor
-            is produced by another repository's current project version; an asset
-            targeting a table another repository produces is refused. A SQL asset
-            that reads an artifact is refused: an artifact asset of the project,
-            a catalog artifact `p` may read, or an input that another
+            is produced by another repository's current project version (a table only
+            a training set reads is left to `resolve_training_sets`, whose text names the
+            spine or feature); an asset targeting a table another repository produces is
+            refused. A SQL asset that reads an artifact is refused: an artifact asset of
+            the project, a catalog artifact `p` may read, or an input that another
             repository's deploy produces as an artifact, whether
             its row is missing or unreadable. An artifact asset whose name is a
             readable table, view or external table, a table or SQL asset whose
@@ -3813,11 +3833,15 @@ class DeployService:
         for asset in ordered:
             for name in sorted(file_references(asset)):
                 files.setdefault(name, asset)
-            for reference in asset.references:
+            for reference in _plain_reads(asset):
                 first_reader.setdefault(reference, asset)
         for name, reader in files.items():
             issues.append(ProjectIssue(reader.path, reader.body_line, f"table {name!r} not found"))
         for name in graph.external_inputs:
+            # A table only a training set reads is the training-set resolver's to report, in
+            # words that say which spine or feature is missing: one issue, not two.
+            if name not in first_reader:
+                continue
             if name in files or name in elsewhere or self._readable_table(p, environment, name):
                 continue
             reader = first_reader[name]

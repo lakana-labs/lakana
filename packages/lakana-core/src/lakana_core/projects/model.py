@@ -58,6 +58,11 @@ class TargetInfo:
         Whether it is an artifact: a versioned file with no rows, which nothing can point at.
     history
         Whether it keeps history (`write: history`): a reference to it must say `at:`.
+    time
+        Its declared `time:` column (a feature table's or a fact's), or `None`.
+    key_checks
+        The failure mode its `checks: key` sets (``block``, ``keep`` or ``warn``), or `None`
+        when it sets none or it is not known.
     """
 
     kind: str | None
@@ -66,6 +71,8 @@ class TargetInfo:
     columns: tuple[str, ...] | None
     artifact: bool = False
     history: bool = False
+    time: str | None = None
+    key_checks: str | None = None
 
 
 class AmbiguousReference(Exception):
@@ -223,21 +230,46 @@ def _split(
     try:
         split = split_reference(raw, is_table)
     except AmbiguousReference as exc:
-        shorter = lookup(exc.prefix)
-        known = shorter.columns if shorter is not None else None
-        if known is not None and exc.column not in known:
+        text = ambiguity_text(raw, exc, lookup)
+        if text is None:
             return raw, None
-        reading = (
-            f"which has a column `{exc.column}`"
-            if known is not None
-            else f"which would read `{exc.column}` as its column"
-        )
-        return _Told(
-            f"Reference `{column}: {raw}`: `{raw}` is a table, and so is `{exc.prefix}`, "
-            f"{reading}; rename one of them so that the reference names one thing.",
-            (raw, exc.prefix),
-        )
+        return _Told(f"Reference `{column}: {raw}`: {text}", (raw, exc.prefix))
     return split if split is not None else _Told(missing_target_message(raw, environment))
+
+
+def ambiguity_text(
+    raw: str, exc: AmbiguousReference, lookup: Callable[[str], TargetInfo | None]
+) -> str | None:
+    """Settle a name that reads as a table and as a column of a shorter table, or say why not.
+
+    Parameters
+    ----------
+    raw
+        The name as written.
+    exc
+        The two readings.
+    lookup
+        Finds a table's info.
+
+    Returns
+    -------
+    str or None
+        `None` when the shorter table's columns are known and lack the column, so `raw` is the
+        table; otherwise the text after the problem's prefix, naming both tables.
+    """
+    shorter = lookup(exc.prefix)
+    known = shorter.columns if shorter is not None else None
+    if known is not None and exc.column not in known:
+        return None
+    reading = (
+        f"which has a column `{exc.column}`"
+        if known is not None
+        else f"which would read `{exc.column}` as its column"
+    )
+    return (
+        f"`{raw}` is a table, and so is `{exc.prefix}`, {reading}; rename one of them so that "
+        "the reference names one thing."
+    )
 
 
 def _resolve_one(
