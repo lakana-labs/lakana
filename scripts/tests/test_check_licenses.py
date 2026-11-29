@@ -121,7 +121,7 @@ def test_non_allowlisted_name_with_forbidden_license_is_reported() -> None:
     ]
 
 
-def _lock(packages: dict[str, dict[str, str]], version: int = 3) -> dict[str, object]:
+def _lock(packages: dict[str, dict[str, object]], version: int = 3) -> dict[str, object]:
     """Build a minimal package-lock.json document.
 
     Parameters
