@@ -632,3 +632,101 @@ def test_a_filter_on_a_timestamptz_column_selects_the_same_rows_in_every_time_zo
 
     assert unfiltered == {"Asia/Tokyo": [2, 3, 4], "America/Los_Angeles": [4]}
     assert filtered == {"Asia/Tokyo": [3, 4], "America/Los_Angeles": [3, 4]}
+
+
+def test_a_mask_written_as_a_moment_reads_the_same_instant_in_every_time_zone(
+    session: Session,
+    principal: PrincipalRef,
+    catalog: CatalogService,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The mask's cast to TIMESTAMPTZ keeps the literal's instant in Tokyo and Los Angeles (#175).
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The acting principal.
+    catalog
+        The catalog.
+    tmp_path
+        The environment's storage root.
+    monkeypatch
+        Sets the host's time zone for each read.
+    """
+    _events(catalog, principal)
+    ColumnMaskService(session, AllowAllAuthorization(), catalog).create(
+        principal,
+        principal="admin",
+        environment="dev",
+        namespace="gold",
+        table="events",
+        column="seen",
+        expression="TIMESTAMPTZ '2026-01-01 09:00:00+09:00'",
+    )
+    seen: dict[str, list[datetime]] = {}
+    for zone in ("Asia/Tokyo", "America/Los_Angeles"):
+        monkeypatch.setenv("TZ", zone)
+        run = _query(session, principal, "SELECT id, seen FROM gold.events ORDER BY id")
+        seen[zone] = _result(tmp_path, run).column("seen").to_pylist()
+
+    moment = datetime(2026, 1, 1, tzinfo=UTC)
+    assert seen == {"Asia/Tokyo": [moment] * 4, "America/Los_Angeles": [moment] * 4}
+
+
+def test_a_moment_is_refused_on_a_csv_table_whose_reads_move_with_the_time_zone(
+    session: Session,
+    principal: PrincipalRef,
+    catalog: CatalogService,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A CSV's timestamps have no zone: the same comparison keeps other rows in another zone.
+
+    So a filter that compares them with a moment is refused when it is created (#175).
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The acting principal.
+    catalog
+        The catalog.
+    tmp_path
+        The environment's storage root.
+    monkeypatch
+        Sets the host's time zone for each read.
+    """
+    directory = tmp_path / "raw" / "events"
+    directory.mkdir(parents=True)
+    (directory / "a.csv").write_text(
+        "id,seen\n1,2025-12-31 20:00:00\n2,2026-01-01 03:00:00\n3,2026-01-01 12:00:00\n"
+    )
+    catalog.create_namespace(principal, "dev", NamespacePath.from_parts(["raw"]))
+    catalog.create_external_table(
+        principal,
+        TableRef(environment="dev", namespace=NamespacePath.from_parts(["raw"]), name="events"),
+        location_pattern="raw/events/*.csv",
+        format="csv",
+    )
+    moment = "TIMESTAMPTZ '2026-01-01 00:00:00+00:00'"
+    read: dict[str, list[int]] = {}
+    for zone in ("Asia/Tokyo", "America/Los_Angeles"):
+        monkeypatch.setenv("TZ", zone)
+        read[zone] = _ids(
+            session, principal, tmp_path, f"SELECT id FROM raw.events WHERE seen >= {moment}"
+        )
+
+    assert read == {"Asia/Tokyo": [3], "America/Los_Angeles": [1, 2, 3]}
+    with pytest.raises(ValidationError, match=r"raw\.events is a CSV or JSON file"):
+        RowFilterService(session, AllowAllAuthorization(), catalog).create(
+            principal,
+            principal="admin",
+            environment="dev",
+            namespace="raw",
+            table="events",
+            expression=f"seen >= {moment}",
+        )

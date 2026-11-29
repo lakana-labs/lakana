@@ -24,7 +24,10 @@ from lakana_core.policy.columns import (
     type_checks_apply,
     validate_for_table,
 )
-from lakana_core.policy.expression_types import check_expression_types
+from lakana_core.policy.expression_types import (
+    check_expression_types,
+    refuse_zoned_literal_without_types,
+)
 from lakana_core.policy.expressions import columns_of
 from lakana_core.policy.field_binding import FIELD_IDS, PolicyBinding
 from lakana_core.policy.shown import ROW_FILTER_SORTS, PolicyShowing
@@ -91,6 +94,10 @@ def _check_columns_exist(
         raise ValidationError(message)
     if type_checks_apply(description):
         check_expression_types(expression, kind="filter", columns=description.columns)
+    else:
+        refuse_zoned_literal_without_types(
+            expression, kind="filter", table=f"{ref.namespace}.{ref.name}"
+        )
     return description.schema_id, binding_for(description, wanted)
 
 

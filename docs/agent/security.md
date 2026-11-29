@@ -129,9 +129,18 @@ The offset is what keeps a filter on a `timestamptz` column host-independent (#1
 leaves the session's `TimeZone` at the host's (only the other modes pin UTC), and DuckDB reads a
 `TIMESTAMPTZ` text without an offset in that zone, and the text after a space (`... +00:00`,
 `... UTC`) as a zone name, which fails every read. So no form but the exact offset is accepted,
-and no `DATE` or `TIMESTAMP` value is compared with a `timestamptz` (that conversion is in the
-host's zone too). `test_a_filter_on_a_timestamptz_column_selects_the_same_rows_in_every_time_zone`
-(`lakana-worker`) reads one filtered table with `TZ` set to Tokyo and to Los Angeles. Any other `CAST`, `TRY_CAST` or `::` stays outside the subset.
+and on a type-checked table no `DATE` or `TIMESTAMP` value is compared with a `timestamptz` (that
+conversion is in the host's zone too). A CSV or JSON table has no type check
+(`type_checks_apply`), and DuckDB reads its timestamps and dates without a zone, so a `TIMESTAMPTZ`
+literal there would be compared after a conversion in the host's zone: a filter or mask on such a
+table that holds one is refused (`refuse_zoned_literal_without_types`). A Parquet
+`timestamp[ns, tz=…]` column is read as TIMESTAMPTZ_NS and the literal is cast up to it, which
+fails outside the nanosecond range, so such a column gets the `ns` kind
+(`cast_types.is_zoned_nanoseconds`) and the literal's UTC moment is checked against that range.
+`test_a_filter_on_a_timestamptz_column_selects_the_same_rows_in_every_time_zone`,
+`test_a_mask_written_as_a_moment_reads_the_same_instant_in_every_time_zone` and
+`test_a_moment_is_refused_on_a_csv_table_whose_reads_move_with_the_time_zone` (`lakana-worker`)
+read with `TZ` set to Tokyo and to Los Angeles. Any other `CAST`, `TRY_CAST` or `::` stays outside the subset.
 A comparison of a date with a timestamp is accepted, and the read compiles its date side to
 `TRY_CAST(<date> AS <timestamp type>)` (`query_rewrite._compiled_row_filter`, from the column
 types in `TableSource.mask_types`): a date outside the timestamp range becomes `NULL`, the

@@ -137,6 +137,11 @@ allowed SQL subset only, as before, and nothing guarantees that its comparisons 
 `'007'` for a column of text that looks like a number, and check the values. The same holds for the
 columns of a Parquet table whose type is not supported yet (unsigned integers, nested types):
 filter on another column, or on an Iceberg table made with `lakana sql ... --into`.
+A filter or mask on a CSV or JSON table may not compare with a moment written as
+`TIMESTAMPTZ '...'`: the engine reads the file's timestamps and dates without a time zone, in the
+host's, so the comparison would keep other rows on another host. Such a filter is refused when you
+create it; load the file into a table (`lakana load`) and filter there, or compare a column of the
+file with text or a number.
 
 A Parquet timestamp is read as a `timestamp` whatever its stored precision (seconds,
 milliseconds or microseconds), so `ts > TIMESTAMP '2026-01-01 00:00:00'` works on it. A
@@ -205,7 +210,10 @@ of up to six digits after the seconds, and a minus sign for an offset west of UT
 `seen >= TIMESTAMPTZ '2026-01-01 00:00:00+00:00'` keeps the rows from midnight UTC on 1 January
 2026. `TIMESTAMPTZ '2026-01-01 01:00:00+01:00'` is the same moment, written in Berlin's winter
 offset. Because the offset is part of the value, the filter keeps the same rows on every host,
-whatever time zone the query engine runs in. The offset follows the seconds without a space and
+whatever time zone the query engine runs in, on an Iceberg table and on a Parquet table whose
+column has a time zone. (A CSV or JSON table takes no such moment, see above.) On a Parquet column
+of nanosecond precision the moment must lie from `1677-09-21 00:12:43.145225` to
+`2262-04-11 23:47:16.854775` UTC, the range that precision holds. The offset follows the seconds without a space and
 lies from `-12:00` to `+14:00`. A moment without an offset, a zone name (`UTC`,
 `Europe/Berlin`), `Z` and a space before the offset are refused when you create the filter: the
 engine would read the first in the host's time zone and fails on the others. `TIMESTAMP WITH TIME

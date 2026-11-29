@@ -14,6 +14,7 @@ from lakana_core.policy.expression_types import (
     _rule_for,
     _Type,
     check_expression_types,
+    refuse_zoned_literal_without_types,
 )
 
 COLUMNS = [
@@ -894,3 +895,57 @@ def test_a_mask_on_a_nanosecond_timestamp_still_has_its_own_expression_checked()
         check_expression_types("substr(c, 1, 2)", kind="mask", columns=columns, masked_column="c")
     with pytest.raises(ValidationError, match="but the mask is boolean"):
         check_expression_types("code = 'x'", kind="mask", columns=columns, masked_column="c")
+
+
+_NS_ZONED = [ColumnSpec(name="c", type=_stored(pa.timestamp("ns", tz="UTC")), nullable=True)]
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "c >= TIMESTAMPTZ '0001-01-01 00:00:00+01:00'",
+        "c < TIMESTAMPTZ '9999-12-31 23:59:59-12:00'",
+        "TIMESTAMPTZ '1677-09-21 00:12:43.145224+00:00' < c",
+        "c > TIMESTAMPTZ '2262-04-12 00:00:00+00:00'",
+    ],
+)
+def test_a_moment_outside_the_nanosecond_range_is_refused_for_a_zoned_nanosecond_column(
+    expression: str,
+) -> None:
+    """DuckDB reads such a column as TIMESTAMPTZ_NS and casts the literal up to it (#175)."""
+    with pytest.raises(ValidationError) as caught:
+        check_expression_types(expression, kind="filter", columns=_NS_ZONED)
+    assert "`c` is timestamp[ns, tz=UTC]; compare it with a moment from" in str(caught.value)
+    assert _NS_RANGE in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "c >= TIMESTAMPTZ '2026-01-01 00:00:00+00:00'",
+        "c >= TIMESTAMPTZ '1677-09-21 01:12:43.145225+01:00'",
+        "c = c",
+    ],
+)
+def test_a_moment_inside_the_nanosecond_range_is_accepted_for_a_zoned_nanosecond_column(
+    expression: str,
+) -> None:
+    check_expression_types(expression, kind="filter", columns=_NS_ZONED)
+
+
+def test_a_mask_on_a_zoned_nanosecond_column_is_still_cast() -> None:
+    """Only the comparison check reads the unit; the mask keeps its TIMESTAMPTZ cast."""
+    mask = "TIMESTAMPTZ '1970-01-01 00:00:00+00:00'"
+    assert check_expression_types(mask, kind="mask", columns=_NS_ZONED, masked_column="c")
+
+
+@pytest.mark.parametrize("kind", ["filter", "mask"])
+def test_a_moment_is_refused_in_a_policy_on_a_table_without_stored_types(kind: str) -> None:
+    """A CSV or JSON file's timestamps are read in the host's zone (#175)."""
+    expression = "seen >= TIMESTAMPTZ '2026-01-01 00:00:00+00:00'"
+    with pytest.raises(ValidationError) as caught:
+        refuse_zoned_literal_without_types(expression, kind=kind, table="raw.events")  # ty: ignore[invalid-argument-type]
+    message = str(caught.value)
+    assert "raw.events is a CSV or JSON file, whose columns have no stored types" in message
+    assert "Load the file into a table (lakana load)" in message
+    refuse_zoned_literal_without_types("seen >= '2026'", kind=kind, table="raw.events")  # ty: ignore[invalid-argument-type]

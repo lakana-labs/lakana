@@ -1546,3 +1546,13 @@ def test_row_filters_take_no_column_sort(session: Session) -> None:
     with pytest.raises(ValidationError, match="`sort` must be one of: created, on, who; got"):
         service.list_page(_admin(), sort="column")
     assert service.list_page(_admin(), sort="on", order="desc").items == []
+
+
+@pytest.mark.parametrize("file_format", ["csv", "json"])
+def test_a_moment_with_its_offset_is_refused_on_a_csv_or_json_table(
+    session: Session, file_format: str
+) -> None:
+    """Without stored types the file's timestamps are read in the host's zone (#175)."""
+    catalog = FakeColumnCatalog(names=["seen"], types={"seen": "string"}, file_format=file_format)
+    with pytest.raises(ValidationError, match="is a CSV or JSON file, whose columns have no"):
+        _create_filter(session, "seen >= TIMESTAMPTZ '2026-01-01 00:00:00+00:00'", catalog)
