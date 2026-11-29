@@ -879,6 +879,22 @@ def test_the_history_rules_read_the_same_in_core_and_the_sdk(arguments: str) -> 
     assert refusal in _deploy_messages(source)
 
 
+@pytest.mark.parametrize(
+    ("kind", "article"),
+    [
+        ("fact", "a fact"),
+        ("dimension", "a dimension"),
+        ("wide", "a wide table"),
+        ("feature", "a feature table"),
+    ],
+)
+def test_a_modelled_kind_without_grain_is_refused_by_both(kind: str, article: str) -> None:
+    source = _PLAIN.replace("@asset()", f'@asset(kind="{kind}")')
+    refusal = _call(source)
+    assert refusal == f"{article} needs grain=: say in one sentence what one row is"
+    assert any(f"is {article} and needs `grain:`" in m for m in _deploy_messages(source))
+
+
 def test_a_history_asset_is_accepted_by_both() -> None:
     source = _PLAIN.replace(
         "@asset()",

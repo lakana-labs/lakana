@@ -723,7 +723,12 @@ def _check_kind_rules(
     ValueError
         As `_check_model` says, for the rules between fields.
     """
-    article = {"fact": "a fact", "wide": "a wide table", "dimension": "a dimension"}.get(kind or "")
+    article = {
+        "fact": "a fact",
+        "wide": "a wide table",
+        "dimension": "a dimension",
+        "feature": "a feature table",
+    }.get(kind or "")
     if article and not grain:
         raise ValueError(f"{article} needs grain=: say in one sentence what one row is")
     if kind == "dimension" and key == _KEY_NONE:

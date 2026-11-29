@@ -455,6 +455,20 @@ UNSAFE_GRAIN = (
         ),
         ({"kind": "fact", "key": "id"}, "a fact needs grain=: say in one sentence what one row is"),
         (
+            {"kind": "feature", "key": "id"},
+            "a feature table needs grain=: say in one sentence what one row is",
+        ),
+        (
+            {"kind": "feature", "grain": "One row per customer."},
+            "a feature table needs key=: list the columns that identify one row, or write "
+            'key="none" and say in grain why no columns are unique',
+        ),
+        (
+            {"kind": "feature", "grain": "One row per customer.", "key": "none"},
+            "`key: none` is for a fact or a wide table whose rows no columns identify; "
+            "declare `kind: fact` or `kind: wide`, or remove `key: none`",
+        ),
+        (
             {"kind": "wide", "grain": "g"},
             "a wide table needs key=: list the columns that "
             'identify one row, or write key="none" and say in grain why no columns are unique',

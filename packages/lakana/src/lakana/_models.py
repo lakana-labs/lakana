@@ -486,8 +486,8 @@ class TableModel:
     Parameters
     ----------
     kind
-        The declared kind (``fact``, ``dimension``, ``wide``, ``staging``), or `None` without
-        one.
+        The declared kind (``fact``, ``dimension``, ``wide``, ``staging``, ``feature``), or `None`
+        without one.
     grain
         The header's one sentence on what a row stands for, or `None` without one.
     key

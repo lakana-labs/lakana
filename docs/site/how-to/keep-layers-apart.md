@@ -107,8 +107,8 @@ says how many more there are. Fix them in passes, with `lakana deploy --dry-run`
 2. **Write modes.** A bronze asset written with `replace` either merges on a key (`write: merge`
    with `key:`) or appends (`write: append` with `watermark:`), or you add `replace` to
    `layers.bronze.write`.
-3. **Kinds.** Add `kind: staging` to silver tables and `kind: fact`, `dimension` or `wide` to gold
-   tables; remove `kind:` from bronze tables.
+3. **Kinds.** Add `kind: staging` to silver tables and `kind: fact`, `dimension`, `wide` or `feature` to
+   gold tables; remove `kind:` from bronze tables.
 4. **Reads.** A silver or gold asset that reads a source gets a bronze asset that loads it first;
    then it reads the bronze table. An ingestion asset (one that declares `connections`) belongs in
    bronze. A gold asset that reads bronze reads the silver table built from it.

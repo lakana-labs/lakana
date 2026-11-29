@@ -151,7 +151,7 @@ def test_key_columns_reads_none_as_no_columns() -> None:
     assert key_columns(("a", "b")) == ("a", "b")
 
 
-@pytest.mark.parametrize("kind", ["fact", "dimension", "wide", "staging"])
+@pytest.mark.parametrize("kind", ["fact", "dimension", "wide", "staging", "feature"])
 def test_require_model_kind_accepts_each_kind(kind: str) -> None:
     assert require_model_kind(kind) is None
 
