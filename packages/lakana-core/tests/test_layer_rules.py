@@ -761,6 +761,49 @@ def test_a_table_read_twice_through_a_training_set_gives_one_issue() -> None:
         'features=["bronze.f", "bronze.f.x"])}, output="artifact"',
         "ctx, raw: DataFrame, train: DataFrame",
     )
-    [(_, line, message)] = _issues(asset)
-    assert line == 5
-    assert message.startswith("`gold.churn_model` reads `bronze.f` (input `raw`), which is in")
+    assert _issues(asset) == [
+        (
+            "assets/gold/churn_model.py",
+            5,
+            "`gold.churn_model` reads `bronze.f` (input `raw`), which is in bronze, but "
+            "layers.gold.reads allows only silver and gold. Read the data from silver or gold "
+            "instead, or add bronze to layers.gold.reads in lakana.yaml",
+        )
+    ]
+
+
+def test_a_three_part_spine_is_one_table_as_an_input_is() -> None:
+    asset = _python(
+        "gold.sales",
+        'inputs={"train": lakana.training_set(spine="bronze.sales.daily", features=["gold.f"])}, '
+        'kind="fact", grain="g", key=["id"], references={"store_id": "bronze.sales.stores"}',
+        "ctx, train: DataFrame",
+    )
+    issues = layer_issues(MEDALLION_LAYERS, [asset])
+    assert [(issue.message, issue.targets) for issue in issues] == [
+        (
+            "`gold.sales` reads `bronze.sales.daily` (input `train`), which is in bronze, but "
+            "layers.gold.reads allows only silver and gold. Read the data from silver or gold "
+            "instead, or add bronze to layers.gold.reads in lakana.yaml",
+            ("bronze.sales.daily",),
+        ),
+        (
+            "`gold.sales` references `bronze.sales.stores` (`references=`), which is in bronze, "
+            "but layers.gold.reads allows only silver and gold. Point the reference at a silver "
+            "or gold table, or add bronze to layers.gold.reads in lakana.yaml",
+            ("bronze.sales.stores", "bronze.sales"),
+        ),
+    ]
+
+
+def test_a_three_part_spine_is_judged_even_beside_its_reader_s_name() -> None:
+    asset = _python(
+        "gold.sales",
+        'inputs={"train": lakana.training_set(spine="gold.sales.daily", features=["silver.f"])}, '
+        'output="artifact"',
+        "ctx, train: DataFrame",
+    )
+    layers = _layers(gold=MEDALLION_LAYERS.gold.model_copy(update={"reads": ("silver",)}))
+    [issue] = layer_issues(layers, [asset])
+    assert issue.message.startswith("`gold.sales` reads `gold.sales.daily` (input `train`)")
+    assert issue.targets == ("gold.sales.daily",)

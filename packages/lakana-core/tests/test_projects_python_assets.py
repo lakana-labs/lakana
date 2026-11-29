@@ -13,7 +13,6 @@ import pytest
 import lakana_core.projects.python_assets as python_assets_module
 from lakana_core.projects.asset_model import (
     MAX_FEATURE_NAMES,
-    MAX_FEATURE_TABLES,
     ParsedAsset,
     TrainingSetDecl,
 )
@@ -1562,7 +1561,6 @@ def test_a_training_set_may_list_the_most_names() -> None:
     parsed = _parsed(_with_training_set(f'lakana.training_set(spine="gold.s", features=[{names}])'))
     [(_, declared)] = parsed.training_sets
     assert len(declared.features) == MAX_FEATURE_NAMES == 100
-    assert MAX_FEATURE_TABLES == 16
 
 
 def test_a_training_set_follows_the_ctx_and_parameter_rules() -> None:
@@ -1586,4 +1584,24 @@ def test_a_training_set_beside_a_bad_input_reports_both() -> None:
     assert [i.message for i in issues] == [
         _TS_PREFIX + _TS_SPINE,
         "input 'other': Expected a dotted 'namespace.table' name, got 'weather'.",
+    ]
+
+
+@pytest.mark.parametrize(
+    "call", ['str("gold.t")', 'lakana.table("gold.t")', 'dict(spine="gold.s", features=["gold.f"])']
+)
+def test_another_call_as_an_input_is_not_a_literal(call: str) -> None:
+    issues = _issues(_with_training_set(call))
+    assert [(i.line, i.message) for i in issues] == [
+        (2, "argument 'inputs' must be a literal"),
+        (3, "parameter 'train' has no entry in inputs"),
+    ]
+
+
+def test_an_alias_given_up_reads_as_another_call() -> None:
+    imports = "import lakana\nfrom lakana import training_set as ts\nts = str\n"
+    issues = _issues(_with_training_set('ts("gold.t")', imports))
+    assert [i.message for i in issues] == [
+        "argument 'inputs' must be a literal",
+        "parameter 'train' has no entry in inputs",
     ]

@@ -174,11 +174,15 @@ class _Bound(NamedTuple):
     training_set
         Whether ``from lakana import training_set`` binds `training_set` to
         `lakana.training_set`.
+    aliases
+        The names ``from lakana import training_set as <name>`` binds: never read as a
+        training set, but refused with words that say how to write one.
     """
 
     asset: bool = False
     module: bool = False
     training_set: bool = False
+    aliases: frozenset[str] = frozenset()
 
 
 class _RawTrainingSet(NamedTuple):
@@ -318,14 +322,21 @@ def _bindings(node: ast.stmt, bound: _Bound) -> _Bound:
     asset = bound.asset and "asset" not in rebound
     module = bound.module and "lakana" not in rebound
     training_set = bound.training_set and "training_set" not in rebound
+    aliases = bound.aliases - rebound
     if isinstance(node, ast.ImportFrom):
         asset = asset or _imports_from_lakana(node, "asset")
         training_set = training_set or _imports_from_lakana(node, "training_set")
+        if node.module == "lakana" and node.level == 0:
+            aliases |= {
+                alias.asname
+                for alias in node.names
+                if alias.name == "training_set" and alias.asname not in (None, "training_set")
+            }
     elif isinstance(node, ast.Import):
         module = module or any(
             alias.name == "lakana" and alias.asname in (None, "lakana") for alias in node.names
         )
-    return _Bound(asset=asset, module=module, training_set=training_set)
+    return _Bound(asset=asset, module=module, training_set=training_set, aliases=aliases)
 
 
 def _classify(decorator: ast.expr, bound: _Bound) -> str:
@@ -418,6 +429,29 @@ def _literal(node: ast.expr) -> object:
     return _NOT_LITERAL
 
 
+def _names_training_set(call: ast.Call, bound: _Bound) -> bool:
+    """Say whether a call is meant as a training set: its callee is spelled `training_set`.
+
+    Parameters
+    ----------
+    call
+        An input's value, a call.
+    bound
+        How the module binds `lakana` and `training_set` where the decorator stands.
+
+    Returns
+    -------
+    bool
+        True for ``training_set(...)``, ``<anything>.training_set(...)`` and a call through a
+        name ``from lakana import training_set as <name>`` binds, whether or not the deploy
+        can read it; False for every other call.
+    """
+    function = call.func
+    if isinstance(function, ast.Name):
+        return function.id == "training_set" or function.id in bound.aliases
+    return isinstance(function, ast.Attribute) and function.attr == "training_set"
+
+
 def _training_set_call(call: ast.Call, bound: _Bound) -> object:
     """Read an input's call as `lakana.training_set(...)`, without evaluating code.
 
@@ -475,9 +509,9 @@ def _inputs_literal(node: ast.expr, bound: _Bound) -> object:
     -------
     object
         A dict of parameter → table name, `_RawTrainingSet` or `_UNREADABLE_TRAINING_SET`
-        (a call as its value); `_literal`'s result for anything that is not a dict display;
-        `_DUPLICATE_KEYS` for a repeated key; `_NOT_LITERAL` for a key that is not a string or a
-        value that is neither a string nor a call.
+        (a call `_names_training_set` accepts); `_literal`'s result for anything that is not a
+        dict display; `_DUPLICATE_KEYS` for a repeated key; `_NOT_LITERAL` for a key that is not
+        a string or a value that is neither a string nor such a call.
     """
     if not isinstance(node, ast.Dict):
         return _literal(node)
@@ -486,7 +520,7 @@ def _inputs_literal(node: ast.expr, bound: _Bound) -> object:
         return keys
     values: list[object] = []
     for value in node.values:
-        if isinstance(value, ast.Call):
+        if isinstance(value, ast.Call) and _names_training_set(value, bound):
             values.append(_training_set_call(value, bound))
         elif isinstance(value, ast.Constant) and isinstance(value.value, str):
             values.append(value.value)
