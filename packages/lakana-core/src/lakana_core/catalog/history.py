@@ -2154,26 +2154,21 @@ def too_many_waiting_bytes_message(
     """
     return (
         f"The record of the open versions of {table} that wait for a first value of an added "
-        f"column holds {read} bytes ({_mib(read)}), more than LAKANA_RUN__MAX_HISTORY_OPEN_BYTES "
-        f"({cap} bytes, {_mib(cap)}) allows for it and the open versions together, so nothing "
-        f"was read or written. Ask an operator to raise LAKANA_RUN__MAX_HISTORY_OPEN_BYTES "
-        f"together with the {holder}'s memory."
+        f"column holds {_mib(read)}, more than LAKANA_RUN__MAX_HISTORY_OPEN_BYTES "
+        f"({_mib(cap)}) allows for it and the open versions together, so no open "
+        "version was read and nothing was written. Ask an operator to raise "
+        f"LAKANA_RUN__MAX_HISTORY_OPEN_BYTES together with the {holder}'s memory."
     )
 
 
-def keys_left_waiting(
-    data: pa.Table,
-    open_versions: pa.Table,
-    plan: HistoryPlan,
-    columns: Sequence[str],
-    *,
-    key: Sequence[str],
-    table: str,
-) -> dict[str, list[str]]:
-    """Find the open versions whose key a write that adds columns lacks (#426).
+def keys_lacked(
+    data: pa.Table, open_versions: pa.Table, plan: HistoryPlan, *, key: Sequence[str], table: str
+) -> list[str]:
+    """Find the open versions that stay open and whose key the batch lacks (#426).
 
-    Only those wait for a first value: a NULL the batch gives is the value the key has, so a later
-    value there is a change. A version the write closes (`close_missing`) does not wait.
+    Only those wait for a first value of an added column: a NULL the batch gives is the value the
+    key has, so a later value there is a change. A version the write closes (`close_missing`)
+    does not wait.
 
     Parameters
     ----------
@@ -2183,8 +2178,6 @@ def keys_left_waiting(
         The open versions the write read.
     plan
         What the write does.
-    columns
-        The columns it adds.
     key
         The natural key's columns.
     table
@@ -2192,12 +2185,10 @@ def keys_left_waiting(
 
     Returns
     -------
-    dict
-        By added column, the surrogate keys of the versions left waiting; the same for each.
+    list of str
+        Their surrogate keys.
     """
     surrogate = surrogate_column(table)
-    if not columns:
-        return {}
     lacked = pa.table(
         {
             **{c: _plain(open_versions.column(c).combine_chunks()) for c in key},
@@ -2209,8 +2200,7 @@ def keys_left_waiting(
         join_type="left anti",
     )
     closed = set(plan.closed.column(surrogate).to_pylist())
-    keys = [k for k in lacked.column(surrogate).to_pylist() if k not in closed]
-    return {name: list(keys) for name in columns}
+    return [k for k in lacked.column(surrogate).to_pylist() if k not in closed]
 
 
 @dataclass(frozen=True)

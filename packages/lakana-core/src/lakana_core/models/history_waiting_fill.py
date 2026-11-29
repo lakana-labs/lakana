@@ -11,11 +11,11 @@ from lakana_core.models.base import Base
 class HistoryWaitingFill(Base):
     """The open versions a history table had when a run added a column, and whose key it lacked.
 
-    A later run fills such a version's cell in place the first time it sees a value for it,
-    instead of opening a new version (`lakana_core.catalog.history.waiting_cells`). The row is
-    added in the transaction of the write that added the column and never changed: a cell no
-    longer waits once it holds a value, and a closed version is never open again but through a
-    set-back, after which it waits again as it should.
+    A later run that gives such a key a value fills its cell in place instead of opening a new
+    version (`lakana_core.catalog.history.waiting_cells`). Every run takes the keys it gives (with
+    a value or NULL) and the versions it closes off the record, after its pointer swap, and
+    deletes a row left empty or one whose field id the schema no longer has. A set-back does not
+    put keys back, so a later value for such a key opens a version.
 
     Attributes
     ----------

@@ -181,7 +181,7 @@ from lakana_core.catalog.history import (
     conform_batch,
     count_open_versions,
     first_versions,
-    keys_left_waiting,
+    keys_lacked,
     newest_run_start,
     pack_waiting_keys,
     plan_history,
@@ -191,6 +191,7 @@ from lakana_core.catalog.history import (
     stage_history,
     too_many_open_versions_message,
     too_many_waiting_bytes_message,
+    unpack_waiting_keys,
     version_starts,
     waiting_cells,
     written_by_run,
@@ -8567,7 +8568,9 @@ class CatalogService:
                     holder=advice.holder,
                 )
             )
-        stored_waiting = self._waiting_keys(row.id)
+        all_waiting = self._waiting_keys(row.id)
+        field_ids = {field.field_id for field in base.schema().fields}
+        stored_waiting = {fid: keys for fid, keys in all_waiting.items() if fid in field_ids}
         waiting_bytes = sum(len(packed) for packed in stored_waiting.values())
         if waiting_bytes > max_open_bytes:
             raise ValidationError(
@@ -8610,20 +8613,24 @@ class CatalogService:
             environment=ref.environment,
             waiting=waiting,
         )
+        lacked = keys_lacked(rows, open_versions, plan, key=key, table=ref.dotted())
+        store_waiting = self._waiting_keys_writer(
+            row.id,
+            base.schema(),
+            all_waiting,
+            {name: lacked for name in columns_added},
+            lacked,
+        )
         if not plan.changed and not schema_updates:
+            if store_waiting is not None:
+                store_waiting()
+                self._session.commit()
             return HistoryResult(None, 0, 0, 0, table_id=row.id)
         schema_diff = SchemaDiff(
             added=tuple(
                 ColumnType(name, str(base.schema().find_field(name).field_type))
                 for name in columns_added
             )
-        )
-        store_waiting = self._waiting_keys_writer(
-            row.id,
-            new_schema,
-            keys_left_waiting(
-                rows, open_versions, plan, columns_added, key=key, table=ref.dotted()
-            ),
         )
         if not plan.changed:
             self._commit_added_columns(
@@ -8730,43 +8737,71 @@ class CatalogService:
     def _waiting_keys_writer(
         self,
         table_id: uuid.UUID,
-        new_schema: Schema | None,
-        waiting: Mapping[str, Sequence[str]],
+        schema: Schema,
+        stored: Mapping[int, bytes],
+        added: Mapping[str, Sequence[str]],
+        lacked: Sequence[str],
     ) -> Callable[[], None] | None:
-        """Build the step that records the open versions an adding write leaves without a value.
+        """Build the step that brings the record of waiting versions up to date after a write.
 
-        It runs as `commit_table`'s `after_swap`, after the pointer swap and in its transaction:
-        a write that loses the race to another one adding the same column never reaches it, so it
-        ends with the conflict and never with a clash of the two rows, and a write refused before
-        the swap stores nothing.
+        A version waits only while every run since its column was added lacked its key: each run
+        takes off the keys it gave (with a value or with NULL) and the versions it closed, so a
+        later value for such a key is a change. A row left empty, or one whose field id the schema
+        no longer has (a set-back add), is deleted. The step runs as `commit_table`'s
+        `after_swap`, after the pointer swap and in its transaction, so a write that loses the
+        race to another one never reaches it and a write refused before the swap changes nothing;
+        a run that commits nothing runs it on its own.
 
         Parameters
         ----------
         table_id
             The table.
-        new_schema
-            The schema the write gives the table; `None` when it adds no column.
-        waiting
-            By added column, the surrogate keys of the versions left waiting
-            (`keys_left_waiting`).
+        schema
+            The schema the write gives the table.
+        stored
+            The stored record, by field id (`_waiting_keys`).
+        added
+            By column the write adds, the keys it leaves waiting (`keys_lacked`).
+        lacked
+            The surrogate keys of the open versions that stay open and whose key the batch lacks.
 
         Returns
         -------
         Callable or None
-            The step; `None` when the write adds no column.
+            The step; `None` when the record stays as it is.
         """
-        if new_schema is None:
+        ids = {field.field_id for field in schema.fields}
+        still = set(lacked)
+        changes: dict[int, list[str] | None] = {}
+        for field_id, packed in stored.items():
+            if field_id not in ids:
+                changes[field_id] = None
+                continue
+            keys = unpack_waiting_keys(packed)
+            left = [k for k in keys if k in still]
+            if len(left) != len(keys):
+                changes[field_id] = left or None
+        for name, keys in added.items():
+            changes[schema.find_field(name).field_id] = list(keys) or None
+        if not changes:
             return None
 
         def store() -> None:
-            for name, keys in waiting.items():
-                self._session.merge(
-                    HistoryWaitingFill(
-                        table_id=table_id,
-                        field_id=new_schema.find_field(name).field_id,
-                        surrogate_keys=pack_waiting_keys(keys),
+            for field_id, keys in changes.items():
+                found = self._session.get(HistoryWaitingFill, (table_id, field_id))
+                if keys is None:
+                    if found is not None:
+                        self._session.delete(found)
+                    continue
+                packed = pack_waiting_keys(keys)
+                if found is None:
+                    self._session.add(
+                        HistoryWaitingFill(
+                            table_id=table_id, field_id=field_id, surrogate_keys=packed
+                        )
                     )
-                )
+                else:
+                    found.surrogate_keys = packed
 
         return store
 

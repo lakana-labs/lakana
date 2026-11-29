@@ -1723,3 +1723,67 @@ def test_the_waiting_record_is_written_only_after_the_swap(hist: Hist, fills: bo
         hist.service.history(hist.admin, hist.ref(), data, key=["customer_id"])
 
     assert seen["rows"] == []
+
+
+def test_the_waiting_record_counts_against_the_open_bytes_setting(hist: Hist) -> None:
+    """The record's bytes come off the budget of the open versions, and alone can refuse a run."""
+    hist.run([("A", "north"), ("B", "south")], T1, first=True)
+    added = hist.batch([("A", "north")]).append_column("segment", pa.array(["x"], pa.string()))
+    with mock.patch.object(service_module, "run_clock", return_value=T2):
+        hist.service.history(hist.admin, hist.ref(), added, key=["customer_id"])
+    again = hist.batch([("A", "north")]).append_column("segment", pa.array(["x"], pa.string()))
+
+    with (
+        mock.patch.object(service_module, "run_clock", return_value=T3),
+        pytest.raises(ValidationError) as info,
+    ):
+        hist.service.history(hist.admin, hist.ref(), again, key=["customer_id"], max_open_bytes=15)
+    assert str(info.value).startswith(
+        "The record of the open versions of gold.dim_customer that wait for a first value of an "
+        "added column holds 16 bytes (0.0 MiB), more than LAKANA_RUN__MAX_HISTORY_OPEN_BYTES "
+        "(15 bytes (0.0 MiB)) allows for it and the open versions together, so no open version "
+        "was read and nothing was written."
+    )
+    real = service_module.read_open_versions
+    budgets: list[object] = []
+
+    def reading(*args: object, **kwargs: object) -> object:
+        budgets.append(kwargs["max_bytes"])
+        return real(*args, **kwargs)  # ty: ignore[invalid-argument-type]
+
+    with (
+        mock.patch.object(service_module, "run_clock", return_value=T3),
+        mock.patch.object(service_module, "read_open_versions", side_effect=reading),
+    ):
+        hist.service.history(
+            hist.admin, hist.ref(), again, key=["customer_id"], max_open_bytes=10_000
+        )
+    assert budgets == [10_000 - 16]
+
+
+def test_a_run_takes_the_keys_it_gives_off_the_waiting_record(hist: Hist) -> None:
+    """A key the batch gives, with a value or NULL, no longer waits; the rest still do (#426)."""
+    hist.run([("A", "north"), ("B", "south"), ("C", "east")], T1, first=True)
+
+    def batch(rows: Sequence[Row], segments: Sequence[str | None]) -> pa.Table:
+        return hist.batch(rows).append_column("segment", pa.array(list(segments), pa.string()))
+
+    with mock.patch.object(service_module, "run_clock", return_value=T2):
+        hist.service.history(
+            hist.admin, hist.ref(), batch([("A", "north")], ["x"]), key=["customer_id"]
+        )
+    (stored,) = hist.session.scalars(select(HistoryWaitingFill)).all()
+    assert len(unpack_waiting_keys(stored.surrogate_keys)) == 2
+
+    with mock.patch.object(service_module, "run_clock", return_value=T3):
+        result = hist.service.history(
+            hist.admin,
+            hist.ref(),
+            batch([("A", "north"), ("B", "south")], ["x", None]),
+            key=["customer_id"],
+        )
+
+    assert result.snapshot_id is None
+    hist.session.expire_all()
+    (stored,) = hist.session.scalars(select(HistoryWaitingFill)).all()
+    assert len(unpack_waiting_keys(stored.surrogate_keys)) == 1

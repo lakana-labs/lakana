@@ -606,8 +606,13 @@ def test_an_add_that_fills_nothing_records_the_column_and_a_later_value_fills_th
     assert _versions(world) == [(1, "Ada", None, True), (2, "Grace", "silver", True)]
 
 
-def test_a_set_back_fill_waits_again(world: World) -> None:
-    """A failed check sets a fill back; the version waits again and the next value fills it."""
+def test_a_set_back_fill_leaves_the_key_seen_so_a_later_value_opens_a_version(
+    world: World,
+) -> None:
+    """A run takes the keys it gives off the record; a set-back does not put them back.
+
+    That errs toward opening a version rather than backdating a value (#426).
+    """
     _people(world, [(1, "Ada", None), (2, "Grace", None)])
     _keeping_people(world, "id, name")
     assert _run_people(world).status is TaskStatus.SUCCEEDED
@@ -626,7 +631,33 @@ def test_a_set_back_fill_waits_again(world: World) -> None:
     _keeping_people(world, "id, name, tier")
 
     assert _run_people(world).status is TaskStatus.SUCCEEDED
-    assert _versions(world) == [(1, "Ada", "gold", True), (2, "Grace", "silver", True)]
+    assert _versions(world) == [
+        (1, "Ada", "gold", True),
+        (2, "Grace", "silver", True),
+        (2, "Grace", None, False),
+    ]
+
+
+def test_a_lacked_key_that_comes_back_with_null_no_longer_waits(world: World) -> None:
+    """Missing at the add, back with NULL, then a value: two versions for the key (#426)."""
+    _people(world, [(1, "Ada", None), (2, "Grace", None)])
+    _keeping_people(world, "id, name")
+    assert _run_people(world).status is TaskStatus.SUCCEEDED
+    _people(world, [(1, "Ada", "gold")])
+    _keeping_people(world, "id, name, tier")
+    assert _run_people(world).status is TaskStatus.SUCCEEDED
+    _people(world, [(1, "Ada", "gold"), (2, "Grace", None)])
+    assert _run_people(world).status is TaskStatus.SUCCEEDED
+    with world.session() as session:
+        assert session.scalars(select(HistoryWaitingFill)).all() == []
+    _people(world, [(1, "Ada", "gold"), (2, "Grace", "silver")])
+
+    assert _run_people(world).status is TaskStatus.SUCCEEDED
+    assert _versions(world) == [
+        (1, "Ada", "gold", True),
+        (2, "Grace", "silver", True),
+        (2, "Grace", None, False),
+    ]
 
 
 def test_a_set_back_add_is_added_again_by_the_next_run(world: World) -> None:
@@ -634,6 +665,7 @@ def test_a_set_back_add_is_added_again_by_the_next_run(world: World) -> None:
     _people(world, [(1, "Ada", "gold"), (2, "Grace", None)])
     _keeping_people(world, "id, name")
     assert _run_people(world).status is TaskStatus.SUCCEEDED
+    _people(world, [(1, "Ada", "gold")])
     no_gold = _check(
         "no_gold", "SELECT id FROM gold.dim_people WHERE tier = 'gold'", table="gold.dim_people"
     )
@@ -641,11 +673,16 @@ def test_a_set_back_add_is_added_again_by_the_next_run(world: World) -> None:
 
     assert _run_people(world).status is TaskStatus.FAILED
     assert _versions(world) == [(1, "Ada", None, True), (2, "Grace", None, True)]
+    with world.session() as session:
+        (stale,) = session.scalars(select(HistoryWaitingFill)).all()
+        stale_id = stale.field_id
     _people(world, [(1, "Ada", "silver")])
     _keeping_people(world, "id, name, tier")
 
     assert _run_people(world).status is TaskStatus.SUCCEEDED
     assert _versions(world) == [(1, "Ada", "silver", True), (2, "Grace", None, True)]
+    with world.session() as session:
+        assert stale_id not in {w.field_id for w in session.scalars(select(HistoryWaitingFill))}
     _people(world, [(1, "Ada", "silver"), (2, "Grace", "bronze")])
 
     assert _run_people(world).status is TaskStatus.SUCCEEDED
