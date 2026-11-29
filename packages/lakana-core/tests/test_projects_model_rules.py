@@ -250,7 +250,7 @@ def test_history_is_for_dimensions_and_describes_its_own_columns(
         ),
         (
             {"write": "history", "evolve_schema": True},
-            ["`evolve_schema` works with `write: append` only"],
+            ["`evolve_schema` works with `write: replace` (the default) and `write: append` only"],
         ),
         (
             {"write": "history", "materialize": "view"},

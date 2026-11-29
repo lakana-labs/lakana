@@ -27,7 +27,6 @@ from lakana_core.catalog.schema_compat import (
     SchemaDiff,
     SchemaMismatchError,
 )
-from lakana_core.models import WriteMode
 from lakana_worker.task_outcome import sql_asset_mismatch_message
 
 
@@ -66,7 +65,10 @@ def test_the_worker_rewords_the_advice_the_server_gives_and_keeps_any_other_text
     """A SQL asset's message replaces exactly the server's last sentence (#377)."""
     text = str(SchemaMismatchError("gold.t", SchemaDiff(dropped=(ColumnType("a", "long"),))))
     assert text.endswith(EVOLVE_ADVICE)
-    reworded = sql_asset_mismatch_message(text, "gold.t", WriteMode.REPLACE)
+    reworded = sql_asset_mismatch_message(text, "gold.t")
     assert EVOLVE_ADVICE not in reworded
-    assert reworded.startswith("The result does not match gold.t's schema (dropped a (long)). A ")
-    assert sql_asset_mismatch_message("other words", "gold.t", WriteMode.REPLACE) == "other words"
+    assert reworded.startswith(
+        "The result does not match gold.t's schema (dropped a (long)). To let gold.t take the "
+        "new schema, add `evolve_schema: true` to the asset's front matter"
+    )
+    assert sql_asset_mismatch_message("other words", "gold.t") == "other words"

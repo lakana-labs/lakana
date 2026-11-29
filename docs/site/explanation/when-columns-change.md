@@ -2,19 +2,19 @@
 
 A table's columns change when a write lets the table take the schema of its result:
 
-- a SQL asset with `write: append` and `evolve_schema: true`
-  ([Asset front-matter](../reference/asset-front-matter.md#append));
+- a SQL asset with `evolve_schema: true`, which replaces its table (the default) or appends to
+  it ([Asset front-matter](../reference/asset-front-matter.md#change-a-tables-columns-on-purpose));
 - a Python asset with `@asset(evolve_schema=True)`, which replaces its table on every run
   ([Python assets](../reference/python-assets.md#when-the-output-changes-shape));
 - a query or an upload with `--evolve-schema`, or `client.tables.replace(..., evolve_schema=True)`
   in Python.
 
 Without that option a write whose result has other columns than the table fails and changes
-nothing. The message names the next step the writer can take: a SQL asset with `write: append` is
-told to add `evolve_schema: true` to its front matter, a Python asset that replaces its table to
-add `evolve_schema=True` to its `@asset(...)`, a SQL asset that replaces its table (which cannot
-change its columns) to return the columns the table has, and a query or an upload to pass
-`--evolve-schema` (`evolve_schema=True` in Python). This page says what the table does with each kind of change, and what a removed column
+nothing. The message names the next step the writer can take: a SQL asset is told to add
+`evolve_schema: true` to its front matter, a Python asset that replaces its table to add
+`evolve_schema=True` to its `@asset(...)`, and a query or an upload to pass `--evolve-schema`
+(`evolve_schema=True` in Python). The change is declared in the asset's file, so it is reviewed
+with the rest of the change in a pull request, and the first run after the deploy applies it. This page says what the table does with each kind of change, and what a removed column
 means for everyone who reads the table.
 
 ## What the table does
@@ -51,11 +51,13 @@ everything that reads all columns quietly gets one fewer.
   A view on `SELECT *` shows the columns the table has now.
 - **A downstream asset that names it** fails at its next run with the same error, and every asset
   after it in that run ends `upstream_failed`. A SQL asset on `SELECT *` loses the column from
-  its own result; a SQL asset that replaces its table cannot change its schema, so it fails with
-  ``The result does not match <table>'s schema (dropped gone …). A SQL asset that replaces its table cannot drop, rename or retype the table's columns: make its SELECT return the columns and types <table> has (list them instead of `*`), then run it again.``
-  List the columns it needs instead of `*`. Do not drop or rebuild its table to get past this: the new table has
+  its own result; without `evolve_schema: true` it then fails with
+  ``The result does not match <table>'s schema (dropped gone …). To let <table> take the new schema, add `evolve_schema: true` to the asset's front matter and deploy again (a column the result no longer has is then removed from the table); otherwise make its SELECT return the columns and types <table> has.``
+  List the columns it needs instead of `*`, or let its table lose the column too with
+  `evolve_schema: true`. Do not drop or rebuild its table to get past this: the new table has
   none of the old table's grants, row filters or column masks, and its readers would see every
-  row and column until an administrator creates them again. A Python asset gets its
+  row and column until an administrator creates them again. `evolve_schema` keeps the table,
+  with its grants, row filters and column masks. A Python asset gets its
   input without the column, and code that uses the column fails in the function.
 - **A check whose SQL names it** errors, like any query that names it.
 - **A row filter or a column mask on it** stops the reads of the people it applies to. See

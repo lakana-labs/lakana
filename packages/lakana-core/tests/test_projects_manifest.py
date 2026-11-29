@@ -1455,3 +1455,18 @@ def test_a_view_and_an_artifact_never_get_health() -> None:
         manifest = _health_manifest(asset, {"volume": "off"})
         assert manifest["version"] == VERSION_WITHOUT_CHECKS
         assert "health" not in manifest["assets"][0]
+
+
+def test_a_table_asset_that_evolves_its_schema_records_it_for_its_replace() -> None:
+    """The worker reads `evolve_schema` from the entry of a replace as of an append (#405)."""
+    from lakana_core.projects.run_policy import RunCaps
+
+    asset = make_asset("silver.clean", ("bronze.raw",), metadata=AssetMetadata(evolve_schema=True))
+    config = ResolvedProjectConfig(repo="analytics")
+    manifest = build_manifest([asset], build_graph([asset]), config, caps=RunCaps())
+    entry = manifest["assets"][0]
+    assert (entry["write_mode"], entry["first_write_mode"], entry["evolve_schema"]) == (
+        "replace",
+        "create",
+        True,
+    )
