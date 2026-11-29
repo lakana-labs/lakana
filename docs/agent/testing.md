@@ -501,7 +501,13 @@ functions (`assets.md`) and one per module of `lakana/resources` the client uses
 numpydoc docstring (summary, body, `Parameters`, `Returns`/`Yields`, `Raises`), so write it for a
 user; `scripts/tests/test_generate_reference_sdk.py` fails on a private `lakana._` name, a
 private name in a signature, a parameter without a description, or an error that `lakana` does
-not export. The data classes of `lakana._models` are named only as return types. After a
+not export. `data-classes.md` documents every public class of the SDK that a signature, a
+client attribute (`client.ci_token`, on `client.md`) or, in turn, a field of one names and that has
+no page of its own (`QueryRun`, `Table`, ...): its docstring, a field table from the dataclass
+fields and the `Parameters` sections of it and its bases, and its methods. A private class in a
+signature fails the generator, naming the method, unless it is the type of a sentinel default
+(`UNSET`); give a type a caller passes or gets a public name (`ArrowSchemaLike`). A bullet list
+in a docstring stays a list. After a
 command, an option, a setting, a route or a public SDK docstring changes, run
 `uv run python scripts/generate_reference.py` and commit the pages; `--check` fails, naming the
 stale page, and runs in CI's `docs` job and in `scripts/tests/test_generate_reference.py`. The

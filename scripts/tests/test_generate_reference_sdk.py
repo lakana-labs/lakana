@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+import dataclasses
 import enum
 import re
 import types
 from pathlib import Path, PurePosixPath
+from typing import Literal
 
 import pytest
 
-from scripts.reference.sdk import client_resources, format_signature, render_sdk_pages
+from scripts.reference.sdk import (
+    _classes_in,
+    client_resources,
+    data_classes,
+    format_signature,
+    render_sdk_pages,
+)
 from scripts.reference.text import DocEntry, NumpyDoc, parse_numpydoc
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,8 +38,45 @@ class _Transport:
     """Stands in for the HTTP transport."""
 
 
+@dataclasses.dataclass(frozen=True)
+class Part:
+    """A part of an alpha.
+
+    Parameters
+    ----------
+    size
+        How big it is.
+    """
+
+    size: int
+
+
+@dataclasses.dataclass(frozen=True)
 class Alpha:
-    """A returned thing."""
+    """A returned thing.
+
+    Parameters
+    ----------
+    name
+        Its name.
+    parts
+        What it is made of.
+    """
+
+    name: str
+    parts: list[Part] = dataclasses.field(default_factory=list)
+    kind: Literal["Part", "other"] = "other"
+
+    @property
+    def size(self) -> int:
+        """The size of all its parts.
+
+        Returns
+        -------
+        int
+            The sum.
+        """
+        return sum(part.size for part in self.parts)
 
 
 class FakeError(Exception):
@@ -176,7 +221,7 @@ class Alphas:
         Alpha
             Each alpha.
         """
-        yield Alpha()
+        yield Alpha("a")
 
 
 class Betas:
@@ -245,8 +290,10 @@ class FakeClient:
 
     def __init__(self, url: str | None = None) -> None:
         self._transport = _Transport()
-        self.ci_token: str | None = None
-        """Not a resource."""
+        self.ci_token: Alpha | None = None
+        """The alpha it was built from; not a resource."""
+        self.region: str = "eu"
+        self._seen: int = 0
         self.alphas = Alphas(self._transport)
         self.betas = Betas(self._transport)
         """For the helpers inside a task."""
@@ -449,7 +496,8 @@ def test_a_resource_page_shows_every_part_in_order() -> None:
         " package. Do not edit by hand:\n"
         "run `uv run python scripts/generate_reference.py` and commit the result. -->\n"
         "\n"
-        "Part of the [Python SDK reference](index.md).\n"
+        "Part of the [Python SDK reference](index.md). The classes its methods return are in"
+        " [Data classes](data-classes.md).\n"
         "\n"
         "## `client.alphas`\n"
         "\n"
@@ -598,7 +646,7 @@ def test_the_client_page_shows_the_constructor_and_each_member() -> None:
     assert "\n## `client.where`\n\nRead-only attribute: `str`\n" in client
     assert "\n## `client.ping`\n" in client
     assert "| `lakana.FakeError` | When it does not. |" in client  # a bare exported name
-    assert "ci_token" not in client and "transport" not in client
+    assert "transport" not in client
     assert client.index("## `lakana.Client.build`") < client.index("## `client.where`")
 
 
@@ -732,3 +780,67 @@ def test_no_sdk_page_takes_the_url_of_another_page_or_shows_maintainer_text() ->
     )
     assert leak.findall(text) == []
     assert re.findall(r"(?<![\w.])_[A-Za-z]\w*", text) == []  # no private name, not even bare
+
+
+def test_the_data_classes_the_methods_return_have_a_page() -> None:
+    """`QueryRun` and the like were named only as return types (#654).
+
+    A class is on the page when a documented signature, attribute or field names it, it is
+    public, not exported (an exported one has its own page) and not an error.
+    """
+    pages = render_sdk_pages(FAKE, FakeClient, "fake.resources")
+    page = pages["reference/sdk/data-classes.md"]
+    assert page.startswith("# Python SDK: Data classes\n")
+    assert [line for line in page.splitlines() if line.startswith("## ")] == [
+        "## `Alpha`",
+        "## `Part`",
+    ]
+    alpha = page[page.index("## `Alpha`") : page.index("## `Part`")]
+    assert alpha == (
+        "## `Alpha`\n"
+        "\n"
+        "A returned thing.\n"
+        "\n"
+        "| Field | Type | Description |\n"
+        "|---|---|---|\n"
+        "| `name` | `str` | Its name. |\n"
+        "| `parts` | `list[Part]` | What it is made of. |\n"
+        "| `kind` | `Literal['Part', 'other']` | (not documented) |\n"
+        "\n"
+        "### `Alpha.size`\n"
+        "\n"
+        "Read-only attribute: `int`\n"
+        "\n"
+        "The size of all its parts.\n"
+        "\n"
+    )
+    assert "| `size` | `int` | How big it is. |" in page
+    index = pages["reference/sdk/index.md"]
+    assert "[Data classes](data-classes.md)" in index
+
+
+def test_the_client_page_documents_the_client_s_attributes() -> None:
+    """`from_ci_oidc` says "`ci_token` describes it"; the client page says what that is."""
+    client = render_sdk_pages(FAKE, FakeClient, "fake.resources")["reference/sdk/client.md"]
+    assert (
+        "## `client.ci_token`\n\nAttribute: `Alpha | None`\n\n"
+        "The alpha it was built from; not a resource.\n"
+    ) in client
+    assert client.index("## `client.ci_token`") < client.index("## `client.ping`")
+    assert "## `client.region`\n\nAttribute: `str`\n\n## " in client  # without a note
+    assert "_seen" not in client
+    assert "url_text" not in client and "cache" not in client  # no annotation, no attribute
+
+
+def test_a_class_named_by_an_evaluated_annotation_is_found_too() -> None:
+    """Without ``from __future__ import annotations`` an annotation is the type itself."""
+    assert _classes_in(list[Part] | None, {}) == [Part, type(None)]
+    assert _classes_in("pa.Schema | Gone", {"pa": types.SimpleNamespace(Schema=Alpha)}) == [Alpha]
+
+
+def test_two_data_classes_of_one_name_are_refused() -> None:
+    """They would share one heading, and a link to it."""
+    one = type("Twin", (), {"__module__": "scripts.one"})
+    two = type("Twin", (), {"__module__": "scripts.two"})
+    with pytest.raises(ValueError, match=r"scripts\.one\.Twin and scripts\.two\.Twin"):
+        data_classes([one, two], home="scripts", documented=())

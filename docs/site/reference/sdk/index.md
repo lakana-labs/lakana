@@ -77,3 +77,7 @@ Every name the `lakana` package exports and every resource of its client, with t
 | `client.workers` | [Runs](runs.md) | The workers of this instance (admin). |
 | `client.jobs` | [Jobs](jobs.md) | List the jobs of a project, start one, pause and resume its schedule. |
 | `client.checks` | [Checks](checks.md) | Read the results of the data quality checks a run made. |
+
+## Data classes
+
+[Data classes](data-classes.md): the 196 classes the methods return or take besides plain values, with their fields.

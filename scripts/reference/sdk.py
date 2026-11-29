@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import ast
+import dataclasses
 import inspect
 import re
 import sys
 import textwrap
 import types
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, get_args, get_origin
 
@@ -25,6 +26,8 @@ from scripts.reference.text import (
 
 SDK_DIR = "reference/sdk"
 """The site directory of the Python SDK reference."""
+DATA_CLASSES = "data-classes"
+"""The page of the data classes, in `SDK_DIR`."""
 _ANY_NUMBER = "any number"
 _STATIC = "static"
 _CLASS = "class"
@@ -97,6 +100,66 @@ def client_resources(client_cls: type, package: str) -> list[SdkResource]:
             else ""
         )
         found.append(SdkResource(target.attr, cls, inspect.cleandoc(note)))
+    return found
+
+
+@dataclass(frozen=True)
+class ClientAttribute:
+    """A public attribute the client's constructor declares with a type, that is no resource.
+
+    Parameters
+    ----------
+    name
+        The attribute, for example ``ci_token``.
+    annotation
+        Its annotation as the source spells it.
+    note
+        The attribute docstring written below the assignment, or empty.
+    """
+
+    name: str
+    annotation: str
+    note: str
+
+
+def client_attributes(client_cls: type) -> list[ClientAttribute]:
+    """Find the attributes a client's constructor declares with a type annotation.
+
+    Parameters
+    ----------
+    client_cls
+        The client class.
+
+    Returns
+    -------
+    list of ClientAttribute
+        Each ``self.<name>: <type> = ...`` of a public name, in the constructor's order.
+    """
+    init = ast.parse(textwrap.dedent(inspect.getsource(client_cls.__init__))).body[0]
+    assert isinstance(init, ast.FunctionDef)
+    found: list[ClientAttribute] = []
+    for index, node in enumerate(init.body):
+        if not isinstance(node, ast.AnnAssign):
+            continue
+        target = node.target
+        if not (
+            isinstance(target, ast.Attribute)
+            and isinstance(target.value, ast.Name)
+            and target.value.id == "self"
+            and not target.attr.startswith("_")
+        ):
+            continue
+        after = init.body[index + 1] if index + 1 < len(init.body) else None
+        note = (
+            after.value.value
+            if isinstance(after, ast.Expr)
+            and isinstance(after.value, ast.Constant)
+            and isinstance(after.value.value, str)
+            else ""
+        )
+        found.append(
+            ClientAttribute(target.attr, ast.unparse(node.annotation), inspect.cleandoc(note))
+        )
     return found
 
 
@@ -579,6 +642,204 @@ def _index_row(
     return ("version text" if name == "__version__" else "value"), ""
 
 
+_NAME = re.compile(r"(?<![\w.])[A-Za-z_]\w*(?:\.\w+)*")
+"""A name in an annotation, dotted or not: ``Table``, ``pa.Schema``."""
+_QUOTED = re.compile(r"(['\"]).*?\1")
+"""A string in an annotation, such as a `Literal` value, which names no class."""
+
+
+def _classes_of(value: object) -> list[type]:
+    """List the classes a type or a type alias names.
+
+    Parameters
+    ----------
+    value
+        A class, a generic alias such as ``list[Table]``, or anything else.
+
+    Returns
+    -------
+    list of type
+        The class itself, or the classes of the alias's arguments; empty for anything else.
+    """
+    if get_origin(value) is None:
+        return [value] if isinstance(value, type) else []
+    return [cls for arg in get_args(value) for cls in _classes_of(arg)]
+
+
+def _classes_in(annotation: object, namespace: Mapping[str, Any]) -> list[type]:
+    """List the classes an annotation names.
+
+    Parameters
+    ----------
+    annotation
+        A string annotation (``from __future__ import annotations``), or anything else.
+    namespace
+        The globals the names are looked up in.
+
+    Returns
+    -------
+    list of type
+        Each class a name of the annotation resolves to, through private aliases; a name that
+        does not resolve, such as one imported only for type checking, names none.
+    """
+    if not isinstance(annotation, str):
+        return _classes_of(annotation)
+    found: list[type] = []
+    for match in _NAME.finditer(_QUOTED.sub("", annotation)):
+        first, *rest = match.group(0).split(".")
+        value = namespace.get(first)
+        for part in rest:
+            value = getattr(value, part, None)
+        found += _classes_of(value)
+    return found
+
+
+def _named_classes(func: Callable[..., Any]) -> list[type]:
+    """List the classes a function's parameters and answer name.
+
+    Parameters
+    ----------
+    func
+        A function, or a property's getter.
+
+    Returns
+    -------
+    list of type
+        In the order of the signature, the answer last.
+    """
+    signature = inspect.signature(func)
+    namespace = getattr(func, "__globals__", {})
+    annotations = [p.annotation for p in signature.parameters.values()]
+    return [
+        cls
+        for annotation in [*annotations, signature.return_annotation]
+        if annotation is not inspect.Parameter.empty
+        for cls in _classes_in(annotation, namespace)
+    ]
+
+
+def _fields(cls: type) -> list[dataclasses.Field[Any]]:
+    """List the fields of a data class.
+
+    Parameters
+    ----------
+    cls
+        A class.
+
+    Returns
+    -------
+    list of dataclasses.Field
+        Its fields; empty for a class that is no data class.
+    """
+    return list(dataclasses.fields(cls)) if dataclasses.is_dataclass(cls) else []
+
+
+def _namespace(cls: type) -> Mapping[str, Any]:
+    """Give the globals of a class's module, where its string annotations are looked up.
+
+    Parameters
+    ----------
+    cls
+        A class.
+
+    Returns
+    -------
+    Mapping
+        The module's namespace; empty for a class whose module is not loaded.
+    """
+    return getattr(sys.modules.get(cls.__module__), "__dict__", {})
+
+
+def data_classes(start: Sequence[type], *, home: str, documented: Collection[type]) -> list[type]:
+    """Find the classes the reference names but documents nowhere else.
+
+    Parameters
+    ----------
+    start
+        The classes the documented signatures and attributes name.
+    home
+        The top-level package of the SDK, for example ``lakana``; a class from anywhere else
+        (``datetime``, ``pyarrow``) is not the SDK's to document.
+    documented
+        The classes with a page of their own: the exports, the client, the resources.
+
+    Returns
+    -------
+    list of type
+        Every public class of the SDK that is no error, named by `start` or, in turn, by the
+        fields and members of one found, sorted by name.
+
+    Raises
+    ------
+    ValueError
+        When two of them have the same name, which would give one heading to both.
+    """
+    found: dict[type, None] = {}
+    queue = list(start)
+    while queue:
+        cls = queue.pop(0)
+        if (
+            cls in found
+            or cls in documented
+            or cls.__name__.startswith("_")
+            or cls.__module__.partition(".")[0] != home
+            or issubclass(cls, BaseException)
+        ):
+            continue
+        found[cls] = None
+        namespace = _namespace(cls)
+        queue += [c for f in _fields(cls) for c in _classes_in(f.type, namespace)]
+        queue += [c for _, _, func in _members(cls) for c in _named_classes(func)]
+    names: dict[str, type] = {}
+    for cls in found:
+        other = names.setdefault(cls.__name__, cls)
+        if other is not cls:
+            raise ValueError(
+                f"{other.__module__}.{other.__name__} and {cls.__module__}.{cls.__name__} would "
+                f"share the heading `{cls.__name__}` on {SDK_DIR}/{DATA_CLASSES}.md; rename one"
+            )
+    return sorted(found, key=lambda cls: cls.__name__)
+
+
+def _render_data_class(cls: type, package: types.ModuleType) -> list[str]:
+    """Render one data class: its text, its fields and its members.
+
+    Parameters
+    ----------
+    cls
+        The class.
+    package
+        The SDK package, to name the errors its members raise.
+
+    Returns
+    -------
+    list of str
+        Markdown lines.
+    """
+    doc = parse_numpydoc(cls.__doc__)
+    lines = [f"## `{cls.__name__}`", "", *_doc_text(doc)]
+    fields = _fields(cls)
+    if fields:
+        described = {
+            entry.name: entry.text
+            for base in reversed(cls.__mro__)  # a field a subclass adds is described there
+            for section in ("Parameters", "Attributes")
+            for entry in parse_numpydoc(base.__doc__).sections.get(section, [])
+        }
+        namespace = _namespace(cls)
+        lines += ["| Field | Type | Description |", "|---|---|---|"]
+        for f in fields:
+            kind = _annotation_text(
+                f.type, namespace, default=f.default, where=f"{cls.__name__}.{f.name}"
+            )
+            text = described.get(f.name) or NOT_DOCUMENTED
+            lines.append(f"| `{f.name}` | {cell(f'`{kind}`')} | {cell(escape_text(text))} |")
+        lines.append("")
+    for name, kind, func in _members(cls):
+        lines += _render_member(f"{cls.__name__}.{name}", kind, func, package, 3)
+    return lines
+
+
 def render_sdk_pages(
     package: types.ModuleType, client_cls: type, resources_package: str
 ) -> dict[str, str]:
@@ -647,6 +908,31 @@ def render_sdk_pages(
                 f"| `client.{resource.attribute}` | [{title_from_slug(stem)}]({stem}.md)"
                 f" | {cell(escape_text(summary))} |"
             )
+    attributes = client_attributes(client_cls)
+    client_namespace = vars(sys.modules[client_cls.__module__])
+    named = [
+        *(c for a in attributes for c in _classes_in(a.annotation, client_namespace)),
+        *(c for _, _, func in _members(client_cls) for c in _named_classes(func)),
+        *(c for funcs in functions.values() for _, func in funcs for c in _named_classes(func)),
+        *(
+            c
+            for resources in modules.values()
+            for resource in resources
+            for _, _, func in _members(resource.cls)
+            for c in _named_classes(func)
+        ),
+    ]
+    documented = {*public, client_cls, *(r.cls for rs in modules.values() for r in rs)}
+    home = client_cls.__module__.partition(".")[0]
+    classes = data_classes(named, home=home, documented=documented)
+    if classes:
+        index += [
+            "",
+            "## Data classes",
+            "",
+            f"[Data classes](data-classes.md): the {len(classes)} classes the methods return or"
+            " take besides plain values, with their fields.",
+        ]
 
     client_doc = parse_numpydoc(client_cls.__doc__)
     call = f"{pkg}.{client_name}"
@@ -658,6 +944,11 @@ def render_sdk_pages(
         "Each resource of the client has its page in the [Python SDK reference](index.md).",
         "",
     ]
+    for attribute in attributes:
+        shown = _annotation_text(attribute.annotation, client_namespace, where=attribute.name)
+        client += [f"## `client.{attribute.name}`", "", f"Attribute: `{shown}`", ""]
+        if attribute.note:
+            client += [escape_text(paragraphs(attribute.note)), ""]
     for name, kind, func in _members(client_cls):
         prefix = call if kind in {_CLASS, _STATIC} else "client"
         client += _render_member(f"{prefix}.{name}", kind, func, package, 2)
@@ -677,15 +968,29 @@ def render_sdk_pages(
         if "__init__" in vars(cls):
             error_page += _constructor(f"{pkg}.{name}", cls, doc)
 
+    part_of = "Part of the [Python SDK reference](index.md)."
+    if classes:
+        part_of += " The classes its methods return are in [Data classes](data-classes.md)."
     pages: dict[str, str] = {}
     _add_page(pages, f"{SDK_DIR}/index.md", render_page(index, source))
     _add_page(pages, f"{SDK_DIR}/client.md", render_page(client, source))
     _add_page(pages, f"{SDK_DIR}/errors.md", render_page(error_page, source))
+    if classes:
+        data_page = [
+            "# Python SDK: Data classes",
+            "",
+            "What the methods of the client return, and take besides plain values: each class"
+            " with its fields, by name. Part of the [Python SDK reference](index.md).",
+            "",
+        ]
+        for cls in classes:
+            data_page += _render_data_class(cls, package)
+        _add_page(pages, f"{SDK_DIR}/{DATA_CLASSES}.md", render_page(data_page, source))
     for stem, funcs in functions.items():
         lines = [
             f"# Python SDK: {title_from_slug(stem)}",
             "",
-            "Part of the [Python SDK reference](index.md).",
+            part_of,
             "",
         ]
         for name, func in funcs:
@@ -695,7 +1000,7 @@ def render_sdk_pages(
         lines = [
             f"# Python SDK: {title_from_slug(stem)}",
             "",
-            "Part of the [Python SDK reference](index.md).",
+            part_of,
             "",
         ]
         for resource in resources:
