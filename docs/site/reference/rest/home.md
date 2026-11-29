@@ -17,20 +17,20 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `GetStartedOut` |
+| `200` | The audience, the steps with whether each is done, and whether the list is hidden or complete. | `GetStartedOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `GetStartedOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `audience` | one of `admin`, `deployer`, `reader`, `none` | yes |  |
-| `local` | true or false | yes |  |
-| `steps` | list of `GetStartedStepOut` | yes |  |
-| `hidden` | true or false | yes |  |
-| `complete` | true or false | yes |  |
+| `audience` | one of `admin`, `deployer`, `reader`, `none` | yes | `admin`, `deployer` (may deploy somewhere), `reader` (has other access) or `none` (no access yet: the interface says to ask an administrator). |
+| `local` | true or false | yes | Whether the server runs in local mode (`lakana server start --local`), which leaves out what needs a team: inviting, CI, connecting a repository. |
+| `steps` | list of `GetStartedStepOut` | yes | The rows in order, each with whether it is done; empty for `none`. |
+| `hidden` | true or false | yes | Whether you hid the list. |
+| `complete` | true or false | yes | Whether every step is done; the interface then shows the list no more. |
 
 ## `GET /api/v1/home/attention`
 
@@ -42,17 +42,17 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `AttentionOut` |
+| `200` | The rows and whether more were left out. | `AttentionOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `AttentionOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `items` | list of `AttentionItemOut` | yes |  |
-| `truncated` | true or false | yes |  |
+| `items` | list of `AttentionItemOut` | yes | At most 50 rows, newest first; empty when nothing needs you. |
+| `truncated` | true or false | yes | Whether more rows were left out. |
 
 ## `GET /api/v1/home/work`
 
@@ -64,14 +64,14 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `WorkOut` |
+| `200` | The repositories and their jobs. | `WorkOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `WorkOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `repositories` | list of `WorkRepositoryOut` | yes |  |
-| `jobs` | list of `WorkJobOut` | yes |  |
+| `repositories` | list of `WorkRepositoryOut` | yes | At most 20, the most recently deployed (else created) first. |
+| `jobs` | list of `WorkJobOut` | yes | At most 20 of their jobs, the most recently run first. |

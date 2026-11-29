@@ -5,11 +5,13 @@ from __future__ import annotations
 import inspect
 import re
 from collections.abc import Callable, Coroutine, Iterable
-from typing import Any
+from http import HTTPStatus
+from typing import Any, get_args
 
 from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute
+from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from lakana_server.deps import authenticate_before_body, get_principal
@@ -69,6 +71,43 @@ def split_public_text(doc: str | None) -> tuple[str | None, str | None]:
     return summary.strip().rstrip("."), description or None
 
 
+def section_docs(doc: str | None, section: str) -> dict[str, str]:
+    """Read the entries of one numpydoc section of a docstring.
+
+    Parameters
+    ----------
+    doc
+        A docstring, or ``None``.
+    section
+        The section's heading, such as ``Parameters`` or ``Returns``.
+
+    Returns
+    -------
+    dict of str to str
+        The text of each entry, its lines joined by a space, by the entry's name (for
+        ``Returns``, its type).
+    """
+    if doc is None:
+        return {}
+    found: dict[str, str] = {}
+    in_section = False
+    name = None
+    lines = doc.split("\n")
+    for index, line in enumerate(lines):
+        following = lines[index + 1] if index + 1 < len(lines) else ""
+        if _SECTION.match(f"{line}\n{following}"):
+            in_section = line.strip() == section
+            name = None
+        elif in_section and line.strip() and set(line.strip()) != {"-"}:
+            if line.startswith((" ", "\t")):
+                if name is not None:
+                    found[name] = f"{found[name]} {line.strip()}".strip()
+            else:
+                name = line.split(":")[0].strip()
+                found[name] = ""
+    return found
+
+
 def parameter_docs(doc: str | None) -> dict[str, str]:
     """Read the ``Parameters`` section of a docstring.
 
@@ -82,33 +121,173 @@ def parameter_docs(doc: str | None) -> dict[str, str]:
     dict of str to str
         The text of each documented parameter, its lines joined by a space, by name.
     """
-    if doc is None:
-        return {}
+    return section_docs(doc, "Parameters")
+
+
+def public_text(doc: str) -> str:
+    """Keep the part of a docstring before its first numpydoc section.
+
+    Parameters
+    ----------
+    doc
+        A docstring.
+
+    Returns
+    -------
+    str
+        The text, its paragraphs separated by a blank line and the lines of each joined; empty
+        when the docstring starts with a section.
+    """
+    heading = _SECTION.search(doc)
+    public = (doc[: heading.start()] if heading else doc).strip()
+    return re.sub(r"(?<!\n)\n(?!\n)", " ", public)
+
+
+VALIDATION_MEANING = (
+    "The parameters or the body do not match what the route takes; `detail` lists each problem "
+    "and where it is."
+)
+"""What a 422 answer means, instead of FastAPI's "Validation Error"."""
+
+_FASTAPI_SUCCESS = "Successful Response"
+_FASTAPI_VALIDATION = "Validation Error"
+
+
+def _field_docs(model: type[BaseModel]) -> dict[str, str]:
+    """Read the text of a model's fields from its docstring and those of its bases.
+
+    Parameters
+    ----------
+    model
+        A pydantic model.
+
+    Returns
+    -------
+    dict of str to str
+        Each field's entry of a ``Parameters`` section; a subclass's entry wins over its base's.
+    """
     found: dict[str, str] = {}
-    in_section = False
-    name = None
-    lines = doc.split("\n")
-    for index, line in enumerate(lines):
-        following = lines[index + 1] if index + 1 < len(lines) else ""
-        if _SECTION.match(f"{line}\n{following}"):
-            in_section = line.strip() == "Parameters"
-            name = None
-        elif in_section and line.strip() and set(line.strip()) != {"-"}:
-            if line.startswith((" ", "\t")):
-                if name is not None:
-                    found[name] = f"{found[name]} {line.strip()}".strip()
-            else:
-                name = line.split(":")[0].strip()
-                found[name] = ""
+    for cls in reversed(model.__mro__):
+        found.update({k: v for k, v in parameter_docs(inspect.getdoc(cls)).items() if v})
     return found
 
 
+def _models(routes: Iterable[APIRoute]) -> dict[str, type[BaseModel]]:
+    """Find the models of the routes' bodies and answers, and the models in their fields.
+
+    Parameters
+    ----------
+    routes
+        The routes.
+
+    Returns
+    -------
+    dict
+        Each model by its class name, the name its component schema has; a name two models
+        share is left out, since the document cannot say which is meant.
+    """
+    found: dict[str, set[type[BaseModel]]] = {}
+
+    def walk(annotation: object) -> None:
+        """Note the models an annotation names, and the models of their fields.
+
+        Parameters
+        ----------
+        annotation
+            A type, a generic alias or anything else.
+        """
+        for arg in get_args(annotation):
+            walk(arg)
+        if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+            models = found.setdefault(annotation.__name__, set())
+            if annotation not in models:
+                models.add(annotation)
+                for field in annotation.model_fields.values():
+                    walk(field.annotation)
+
+    for route in routes:
+        walk(route.response_model)
+        for answer in route.responses.values():
+            walk(answer.get("model"))
+        for param in route.dependant.body_params:
+            walk(param.field_info.annotation)
+    return {name: next(iter(models)) for name, models in found.items() if len(models) == 1}
+
+
+def _describe_schema(schema: dict[str, Any], model: type[BaseModel] | None) -> None:
+    """Describe a model's fields from its docstring, and keep only its public text.
+
+    Pydantic makes a model's whole docstring its description. The ``Parameters`` section
+    describes the fields, so each field without a description of its own takes its entry (for
+    a field it inherits, the base's); the model's description becomes its public text, and the
+    other sections, written for the people who maintain the model, stay out. Running it twice
+    changes nothing.
+
+    Parameters
+    ----------
+    schema
+        A component schema of the document, changed in place.
+    model
+        The model it was made from, or ``None`` when that is not known: then only the schema's
+        own description is read.
+    """
+    doc = schema.get("description")
+    fields = _field_docs(model) if model is not None else parameter_docs(doc)
+    aliases = {
+        alias: name
+        for name, field in (model.model_fields.items() if model is not None else ())
+        for alias in (field.alias, field.serialization_alias)
+        if alias
+    }
+    for name, prop in schema.get("properties", {}).items():
+        text = fields.get(name) or fields.get(aliases.get(name, name))
+        if not prop.get("description") and text:
+            prop["description"] = text
+    if not isinstance(doc, str):
+        return
+    public = public_text(doc)
+    if public:
+        schema["description"] = public
+    else:
+        del schema["description"]
+
+
+def _describe_answers(operation: dict[str, Any], returns: str | None) -> None:
+    """Replace FastAPI's default text of a route's answers with what they mean.
+
+    Parameters
+    ----------
+    operation
+        An operation of the document, changed in place.
+    returns
+        The text of the ``Returns`` section of the route's docstring, or ``None``. A text that
+        starts with the status, as a route without a body says it (``204, clearing the session
+        cookie.``), gives the status's name and the rest.
+    """
+    for status, answer in operation.get("responses", {}).items():
+        text = answer.get("description")
+        if text == _FASTAPI_SUCCESS and status.isdigit():
+            phrase = HTTPStatus(int(status)).phrase
+            said = returns or ""
+            if said.startswith(status):  # "204." or "204, clearing the session cookie."
+                rest = said.removeprefix(status).lstrip(" .,;")
+                said = f"{phrase}: {rest}" if rest else ""
+            answer["description"] = said or f"{phrase}."
+        elif text == _FASTAPI_VALIDATION:
+            answer["description"] = VALIDATION_MEANING
+
+
 def describe_openapi(app: FastAPI, routers: Iterable[APIRouter]) -> None:
-    """Add the documented text of every path and query parameter to an app's OpenAPI document.
+    """Add the documented text of the parameters, answers and models to an app's OpenAPI document.
 
     The text is written into the finished document, not into the functions' signatures,
     because FastAPI builds a route's parameters from the signature in ways that change between
-    versions. A description set in the code (``Query(description=...)``) is kept.
+    versions. A description set in the code (``Query(description=...)``, ``Field(description=
+    ...)``, a ``responses`` entry) is kept. A path or query parameter takes its entry of the
+    route's ``Parameters`` section; a successful answer the ``Returns`` text (else its status's
+    name) instead of "Successful Response"; a 422 `VALIDATION_MEANING` instead of "Validation
+    Error"; a model's field its entry of the model's ``Parameters`` section, and the model only
+    its public text (`public_text`).
 
     Parameters
     ----------
@@ -118,13 +297,21 @@ def describe_openapi(app: FastAPI, routers: Iterable[APIRouter]) -> None:
         The routers whose routes the document describes; their functions' ``Parameters``
         sections (`parameter_docs`) are the source.
     """
-    docs = {
-        (route.path, method.lower()): parameter_docs(inspect.getdoc(route.endpoint))
+    endpoints = {
+        (route.path, method.lower()): inspect.getdoc(route.endpoint)
         for router in routers
         for route in router.routes
         if isinstance(route, APIRoute)
         for method in route.methods or ()
     }
+    docs = {key: parameter_docs(doc) for key, doc in endpoints.items()}
+    returns = {
+        key: " ".join(text for text in section_docs(doc, "Returns").values() if text) or None
+        for key, doc in endpoints.items()
+    }
+    models = _models(
+        route for router in routers for route in router.routes if isinstance(route, APIRoute)
+    )
     original = app.openapi
 
     def openapi() -> dict[str, Any]:
@@ -142,6 +329,9 @@ def describe_openapi(app: FastAPI, routers: Iterable[APIRouter]) -> None:
                 for parameter in operation.get("parameters", []):
                     if not parameter.get("description") and parameter["name"] in texts:
                         parameter["description"] = texts[parameter["name"]]
+                _describe_answers(operation, returns.get((path, method)))
+        for name, schema in document.get("components", {}).get("schemas", {}).items():
+            _describe_schema(schema, models.get(name))
         return document
 
     app.openapi = openapi

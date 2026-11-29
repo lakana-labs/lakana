@@ -17,29 +17,29 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `WhoamiOut` |
+| `200` | The caller's name, type, preferred language and access, plus its task-token scope or its CI token's scope if it authenticated with one of those. | `WhoamiOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `WhoamiOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `type` | one of `USER`, `SERVICE_ACCOUNT` | yes |  |
-| `task_token` | `TaskTokenScopeOut` or null | yes |  |
-| `ci_token` | `CiTokenScopeOut` or null | no |  |
-| `language` | text or null | no |  |
-| `admin` | true or false | no |  |
-| `has_access` | true or false | no |  |
-| `may_deploy` | true or false | no |  |
-| `secret_environments` | list of text | no |  |
-| `manage_policy` | true or false | no |  |
-| `reads_environments` | true or false | no |  |
-| `instance_actions` | list of text | no |  |
-| `managed_environments` | list of text | no |  |
-| `picture` | text or null | no |  |
-| `token_window_ends_at` | text (date-time) or null | no |  |
+| `name` | text | yes | The caller's principal name. |
+| `type` | one of `USER`, `SERVICE_ACCOUNT` | yes | The caller's principal type. |
+| `task_token` | `TaskTokenScopeOut` or null | yes | The task token's scope when the caller authenticated with one; `None` for a PAT. |
+| `ci_token` | `CiTokenScopeOut` or null | no | The CI token's scope when the caller authenticated with one; `None` otherwise. |
+| `language` | text or null | no | Your preferred language for catalog texts; `null` for none. |
+| `admin` | true or false | no | Whether you act as the instance administrator with this credential: you hold the `ADMIN` role on the instance (directly or through a group) and the credential may use the administrator routes. A personal token or a browser session of an administrator is; a task or CI token never is, whoever its principal. |
+| `has_access` | true or false | no | Whether you have any grant at all, at any scope, directly or through a group; `false` for a new person nobody has granted anything yet. |
+| `may_deploy` | true or false | no | Whether you may deploy in at least one environment (`DEPLOY`, directly, through a role or a group); the web interface shows the deploy steps and Your work from it. |
+| `secret_environments` | list of text | no | The environments, by name and sorted, where you may manage secrets with this credential (`MANAGE_SECRET`, directly, through a role or a group); empty for a task or CI token. The web interface offers its Secrets page for exactly these. |
+| `manage_policy` | true or false | no | Whether you may manage row filters and column masks with this credential (`MANAGE_POLICY` on the instance, directly, through a role or a group); `false` for a task or CI token. The web interface offers Row filters & masks from it. |
+| `reads_environments` | true or false | no | Whether you may read environments with this credential (`READ_ENVIRONMENT` on the instance or on at least one environment that is not deleted, directly, through a role or a group), which lets you read the repositories. The web interface lists Settings, Repositories from it. |
+| `instance_actions` | list of text | no | The actions you may take on the instance with this credential (such as `MANAGE_REPOSITORY` or `MANAGE_ENVIRONMENT`, directly, through a role or a group), in the order of the action list; empty for a task or CI token. It describes you only. |
+| `managed_environments` | list of text | no | The environments, by name and sorted, that you may manage with this credential (`MANAGE_ENVIRONMENT` on the environment, directly, through a role or a group), including deleted ones whose files are not deleted yet; empty for a task or CI token. The web interface offers an environment's usage, retention, deletion and restore for exactly these. It describes you only. |
+| `picture` | text or null | no | The etag of your profile picture, or `null` without one. |
+| `token_window_ends_at` | text (date-time) or null | no | For a person linked to the identity provider: until when your personal API tokens work without another sign-in there (the token window, `token_provider_window_days` after your last provider sign-in). `null` when your tokens have no such window. |
 
 ## `PATCH /api/v1/whoami`
 
@@ -51,33 +51,33 @@ Request body (application/json, required): `ProfileIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `language` | text or null | yes |  |
+| `language` | text or null | yes | A language tag such as `fr` or `de-CH`, or `null` to remove the preference. Must be sent. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `WhoamiOut` |
+| `200` | Who you are, with the language now stored. | `WhoamiOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `WhoamiOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `type` | one of `USER`, `SERVICE_ACCOUNT` | yes |  |
-| `task_token` | `TaskTokenScopeOut` or null | yes |  |
-| `ci_token` | `CiTokenScopeOut` or null | no |  |
-| `language` | text or null | no |  |
-| `admin` | true or false | no |  |
-| `has_access` | true or false | no |  |
-| `may_deploy` | true or false | no |  |
-| `secret_environments` | list of text | no |  |
-| `manage_policy` | true or false | no |  |
-| `reads_environments` | true or false | no |  |
-| `instance_actions` | list of text | no |  |
-| `managed_environments` | list of text | no |  |
-| `picture` | text or null | no |  |
-| `token_window_ends_at` | text (date-time) or null | no |  |
+| `name` | text | yes | The caller's principal name. |
+| `type` | one of `USER`, `SERVICE_ACCOUNT` | yes | The caller's principal type. |
+| `task_token` | `TaskTokenScopeOut` or null | yes | The task token's scope when the caller authenticated with one; `None` for a PAT. |
+| `ci_token` | `CiTokenScopeOut` or null | no | The CI token's scope when the caller authenticated with one; `None` otherwise. |
+| `language` | text or null | no | Your preferred language for catalog texts; `null` for none. |
+| `admin` | true or false | no | Whether you act as the instance administrator with this credential: you hold the `ADMIN` role on the instance (directly or through a group) and the credential may use the administrator routes. A personal token or a browser session of an administrator is; a task or CI token never is, whoever its principal. |
+| `has_access` | true or false | no | Whether you have any grant at all, at any scope, directly or through a group; `false` for a new person nobody has granted anything yet. |
+| `may_deploy` | true or false | no | Whether you may deploy in at least one environment (`DEPLOY`, directly, through a role or a group); the web interface shows the deploy steps and Your work from it. |
+| `secret_environments` | list of text | no | The environments, by name and sorted, where you may manage secrets with this credential (`MANAGE_SECRET`, directly, through a role or a group); empty for a task or CI token. The web interface offers its Secrets page for exactly these. |
+| `manage_policy` | true or false | no | Whether you may manage row filters and column masks with this credential (`MANAGE_POLICY` on the instance, directly, through a role or a group); `false` for a task or CI token. The web interface offers Row filters & masks from it. |
+| `reads_environments` | true or false | no | Whether you may read environments with this credential (`READ_ENVIRONMENT` on the instance or on at least one environment that is not deleted, directly, through a role or a group), which lets you read the repositories. The web interface lists Settings, Repositories from it. |
+| `instance_actions` | list of text | no | The actions you may take on the instance with this credential (such as `MANAGE_REPOSITORY` or `MANAGE_ENVIRONMENT`, directly, through a role or a group), in the order of the action list; empty for a task or CI token. It describes you only. |
+| `managed_environments` | list of text | no | The environments, by name and sorted, that you may manage with this credential (`MANAGE_ENVIRONMENT` on the environment, directly, through a role or a group), including deleted ones whose files are not deleted yet; empty for a task or CI token. The web interface offers an environment's usage, retention, deletion and restore for exactly these. It describes you only. |
+| `picture` | text or null | no | The etag of your profile picture, or `null` without one. |
+| `token_window_ends_at` | text (date-time) or null | no | For a person linked to the identity provider: until when your personal API tokens work without another sign-in there (the token window, `token_provider_window_days` after your last provider sign-in). `null` when your tokens have no such window. |

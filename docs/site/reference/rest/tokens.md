@@ -25,25 +25,25 @@ Request body (application/json, required): `TokenIssueIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
+| `name` | text | yes | A human label for this PAT (e.g. "laptop", "CI"); no control or format character, no line separator and no space at either end. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `TokenIssueOut` |
+| `201` | The full token value — shown here exactly once. | `TokenIssueOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TokenIssueOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `key_id` | text | yes |  |
-| `name` | text | yes |  |
-| `token` | text | yes |  |
+| `key_id` | text | yes | The public lookup key. |
+| `name` | text | yes | The label given at issuance. |
+| `token` | text | yes | The full token value. Shown here exactly once — never retrievable again. |
 
 ## `GET /api/v1/principals/{name}/tokens`
 
@@ -61,11 +61,11 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `TokenOut` |
+| `200` | Every PAT for that principal. | list of `TokenOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `DELETE /api/v1/principals/{name}/tokens/{key_id}`
 
@@ -84,11 +84,11 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/tokens`
 
@@ -110,8 +110,8 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `TokenOut` |
+| `200` | The tokens of this page. | list of `TokenOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |

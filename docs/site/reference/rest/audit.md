@@ -33,15 +33,15 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `AuditEventPage` |
+| `200` | Up to `limit` matching events, and the cursor for the next page. | `AuditEventPage` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `AuditEventPage`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `items` | list of `AuditEventOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
+| `items` | list of `AuditEventOut` | yes | The events on this page. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` to fetch the next page; `None` when this is the last page. |

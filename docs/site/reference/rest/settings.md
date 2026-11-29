@@ -17,19 +17,19 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `SignInSettingsOut` |
+| `200` | The lengths in force for new sessions and the token window. | `SignInSettingsOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `SignInSettingsOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `idle_timeout_minutes` | whole number | yes |  |
-| `absolute_lifetime_minutes` | whole number | yes |  |
-| `bounds` | `SignInBoundsOut` | yes |  |
-| `token_provider_window_days` | whole number | no |  |
-| `provider` | `SignInProviderOut` or null | no |  |
+| `idle_timeout_minutes` | whole number | yes | How long a session lasts without a request the person started, in minutes. |
+| `absolute_lifetime_minutes` | whole number | yes | How long a session lasts at most, in minutes. |
+| `bounds` | `SignInBoundsOut` | yes | The limits each may be chosen between. |
+| `token_provider_window_days` | whole number | no | How long a linked person's personal API tokens work after their last sign-in through the identity provider, in days (default 30). |
+| `provider` | `SignInProviderOut` or null | no | The identity provider and its counts, for an administrator while OIDC sign-in is on; `null` otherwise. |
 
 ## `PATCH /api/v1/settings/sign-in`
 
@@ -41,28 +41,28 @@ Request body (application/json, required): `SignInSettingsIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `idle_timeout_minutes` | whole number or null | no |  |
-| `absolute_lifetime_minutes` | whole number or null | no |  |
-| `token_provider_window_days` | whole number or null | no |  |
+| `idle_timeout_minutes` | whole number or null | no | The new idle timeout, in minutes (15 to 1440). |
+| `absolute_lifetime_minutes` | whole number or null | no | The new absolute lifetime, in minutes (60 to 43200, which is 30 days); not shorter than the idle timeout. |
+| `token_provider_window_days` | whole number or null | no | The new token window of people linked to the identity provider, in days (1 to 365). It applies to the next request with a token. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `SignInSettingsOut` |
+| `200` | The lengths now in force for new sessions. | `SignInSettingsOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `SignInSettingsOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `idle_timeout_minutes` | whole number | yes |  |
-| `absolute_lifetime_minutes` | whole number | yes |  |
-| `bounds` | `SignInBoundsOut` | yes |  |
-| `token_provider_window_days` | whole number | no |  |
-| `provider` | `SignInProviderOut` or null | no |  |
+| `idle_timeout_minutes` | whole number | yes | How long a session lasts without a request the person started, in minutes. |
+| `absolute_lifetime_minutes` | whole number | yes | How long a session lasts at most, in minutes. |
+| `bounds` | `SignInBoundsOut` | yes | The limits each may be chosen between. |
+| `token_provider_window_days` | whole number | no | How long a linked person's personal API tokens work after their last sign-in through the identity provider, in days (default 30). |
+| `provider` | `SignInProviderOut` or null | no | The identity provider and its counts, for an administrator while OIDC sign-in is on; `null` otherwise. |
 
 ## `GET /api/v1/settings/configuration`
 
@@ -74,7 +74,7 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `ConfigurationSettingOut` |
+| `200` | The settings. | list of `ConfigurationSettingOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |

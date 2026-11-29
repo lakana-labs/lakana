@@ -32,12 +32,12 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `QueryListOut` |
+| `200` | Running first (longest running first), then queued in the order they will be taken, then ended ones, newest first. | list of `QueryListOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `POST /api/v1/environments/{env}/queries`
 
@@ -55,25 +55,25 @@ Request body (application/json, required): `QuerySubmit`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `sql` | text | yes |  |
-| `target` | `WriteTargetIn` or null | no |  |
-| `break_glass_reason` | text or null | no |  |
+| `sql` | text | yes | The SQL text to run. |
+| `target` | `WriteTargetIn` or null | no | Makes this a write run: the result goes into this table or view instead of a result file. |
+| `break_glass_reason` | text or null | no | Write to a protected environment outside a run; needs `MANAGE_ENVIRONMENT`, audited. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `202` | Successful Response | `QuerySubmitOut` |
+| `202` | The submitted query's id. | `QuerySubmitOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `QuerySubmitOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `query_id` | text | yes |  |
+| `query_id` | text | yes | The submitted query's id, to poll or fetch results with. |
 
 ## `GET /api/v1/environments/{env}/queries/{query_id}`
 
@@ -92,37 +92,37 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `QueryStatusOut` |
+| `200` | The query's status, and its error or lineage once finished. | `QueryStatusOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `QueryStatusOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `query_id` | text | yes |  |
-| `status` | text | yes |  |
-| `error_message` | text or null | no |  |
-| `lineage` | mapping of text to list of mapping of text to text or null | no |  |
-| `write_mode` | text or null | no |  |
-| `target` | text or null | no |  |
-| `rows_written` | whole number or null | no |  |
-| `snapshot_id` | whole number or null | no |  |
-| `watermark` | text or null | no |  |
-| `schema_diff` | mapping of text to list of mapping of text to text or null | no |  |
-| `maintenance` | mapping of text to any or null | no |  |
-| `error_cause` | text or null | no |  |
-| `origin` | one of `written`, `preview`, `check`, `write`, `maintenance`, `task` | yes |  |
-| `sql` | text or null | no |  |
-| `created_at` | text (date-time) | yes |  |
-| `started_at` | text (date-time) or null | no |  |
-| `finished_at` | text (date-time) or null | no |  |
-| `result_rows` | whole number or null | no |  |
-| `result_bytes` | whole number or null | no |  |
-| `error_line` | whole number or null | no |  |
-| `error_column` | whole number or null | no |  |
+| `query_id` | text | yes | The query's id. |
+| `status` | text | yes | `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED` or `CANCELLED`. |
+| `error_message` | text or null | no | Set when `status` is `FAILED` or `CANCELLED`. |
+| `lineage` | mapping of text to list of mapping of text to text or null | no | Column lineage, set only when `status` is `SUCCEEDED`. |
+| `write_mode` | text or null | no | A write run's mode, `None` for a read. |
+| `target` | text or null | no | A write run's target, as submitted. |
+| `rows_written` | whole number or null | no | Rows a write run wrote. |
+| `snapshot_id` | whole number or null | no | The snapshot a write run committed, if any. |
+| `watermark` | text or null | no | The type-tagged watermark an incremental append filtered on. |
+| `schema_diff` | mapping of text to list of mapping of text to text or null | no | How a write changed its target's schema, if it did. |
+| `maintenance` | mapping of text to any or null | no | A maintenance run's `{"request", "report"}`. The report's `conflict` is `true` when the table changed during maintenance and nothing was applied (retry); its `note` says in words why part of the run was skipped. |
+| `error_cause` | text or null | no | Why a `FAILED` or `CANCELLED` run ended: `not_found`, `permission_denied`, `result_too_large`, `invalid_query`, `out_of_memory`, `timeout`, `cancelled`, `worker_lost` or `internal`. `null` for a run that did not end that way and for a failure recorded without one (a run from before the field existed). |
+| `origin` | one of `written`, `preview`, `check`, `write`, `maintenance`, `task` | yes | Where the run came from: `written` (a query someone submitted), `preview`, `check`, `write`, `maintenance` or `task`. A client treats a value it does not know as opaque. |
+| `sql` | text or null | no | The text as submitted, for a `written` or `write` run; `null` for every other origin, whose SQL is the server's own or a task's code. |
+| `created_at` | text (date-time) | yes | When the run was submitted. |
+| `started_at` | text (date-time) or null | no | When a worker started it; `null` while it is queued. |
+| `finished_at` | text (date-time) or null | no | When it ended; `null` until then. |
+| `result_rows` | whole number or null | no | Rows of the stored result, set once a read succeeded; `null` otherwise and for a run from before the field existed. |
+| `result_bytes` | whole number or null | no | Size in bytes of the stored Arrow file, set with `result_rows`. |
+| `error_line` | whole number or null | no | Line, from 1, of the submitted SQL where an `invalid_query` failure of a `written` or `write` run points; `null` when unknown. |
+| `error_column` | whole number or null | no | Column within `error_line`, counted in characters (Unicode code points) from 1. |
 | `peak_memory_bytes` | whole number or null | no | Highest resident memory of the attempt's process in bytes; null if not measured (for a container task: the container's cgroup peak). |
 | `cpu_seconds` | number or null | no | Processor time (user plus system) the attempt used, in seconds; null if not measured. |
 | `bytes_read` | whole number or null | no | Bytes DuckDB read for a query (its `io.total_bytes_read` metric, null when DuckDB answered from file metadata); for a Python task the bytes the SDK readers downloaded or read; null if unknown. |
@@ -145,38 +145,38 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `QueryStatusOut` |
+| `200` | The query's status after the request. | `QueryStatusOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `QueryStatusOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `query_id` | text | yes |  |
-| `status` | text | yes |  |
-| `error_message` | text or null | no |  |
-| `lineage` | mapping of text to list of mapping of text to text or null | no |  |
-| `write_mode` | text or null | no |  |
-| `target` | text or null | no |  |
-| `rows_written` | whole number or null | no |  |
-| `snapshot_id` | whole number or null | no |  |
-| `watermark` | text or null | no |  |
-| `schema_diff` | mapping of text to list of mapping of text to text or null | no |  |
-| `maintenance` | mapping of text to any or null | no |  |
-| `error_cause` | text or null | no |  |
-| `origin` | one of `written`, `preview`, `check`, `write`, `maintenance`, `task` | yes |  |
-| `sql` | text or null | no |  |
-| `created_at` | text (date-time) | yes |  |
-| `started_at` | text (date-time) or null | no |  |
-| `finished_at` | text (date-time) or null | no |  |
-| `result_rows` | whole number or null | no |  |
-| `result_bytes` | whole number or null | no |  |
-| `error_line` | whole number or null | no |  |
-| `error_column` | whole number or null | no |  |
+| `query_id` | text | yes | The query's id. |
+| `status` | text | yes | `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED` or `CANCELLED`. |
+| `error_message` | text or null | no | Set when `status` is `FAILED` or `CANCELLED`. |
+| `lineage` | mapping of text to list of mapping of text to text or null | no | Column lineage, set only when `status` is `SUCCEEDED`. |
+| `write_mode` | text or null | no | A write run's mode, `None` for a read. |
+| `target` | text or null | no | A write run's target, as submitted. |
+| `rows_written` | whole number or null | no | Rows a write run wrote. |
+| `snapshot_id` | whole number or null | no | The snapshot a write run committed, if any. |
+| `watermark` | text or null | no | The type-tagged watermark an incremental append filtered on. |
+| `schema_diff` | mapping of text to list of mapping of text to text or null | no | How a write changed its target's schema, if it did. |
+| `maintenance` | mapping of text to any or null | no | A maintenance run's `{"request", "report"}`. The report's `conflict` is `true` when the table changed during maintenance and nothing was applied (retry); its `note` says in words why part of the run was skipped. |
+| `error_cause` | text or null | no | Why a `FAILED` or `CANCELLED` run ended: `not_found`, `permission_denied`, `result_too_large`, `invalid_query`, `out_of_memory`, `timeout`, `cancelled`, `worker_lost` or `internal`. `null` for a run that did not end that way and for a failure recorded without one (a run from before the field existed). |
+| `origin` | one of `written`, `preview`, `check`, `write`, `maintenance`, `task` | yes | Where the run came from: `written` (a query someone submitted), `preview`, `check`, `write`, `maintenance` or `task`. A client treats a value it does not know as opaque. |
+| `sql` | text or null | no | The text as submitted, for a `written` or `write` run; `null` for every other origin, whose SQL is the server's own or a task's code. |
+| `created_at` | text (date-time) | yes | When the run was submitted. |
+| `started_at` | text (date-time) or null | no | When a worker started it; `null` while it is queued. |
+| `finished_at` | text (date-time) or null | no | When it ended; `null` until then. |
+| `result_rows` | whole number or null | no | Rows of the stored result, set once a read succeeded; `null` otherwise and for a run from before the field existed. |
+| `result_bytes` | whole number or null | no | Size in bytes of the stored Arrow file, set with `result_rows`. |
+| `error_line` | whole number or null | no | Line, from 1, of the submitted SQL where an `invalid_query` failure of a `written` or `write` run points; `null` when unknown. |
+| `error_column` | whole number or null | no | Column within `error_line`, counted in characters (Unicode code points) from 1. |
 | `peak_memory_bytes` | whole number or null | no | Highest resident memory of the attempt's process in bytes; null if not measured (for a container task: the container's cgroup peak). |
 | `cpu_seconds` | number or null | no | Processor time (user plus system) the attempt used, in seconds; null if not measured. |
 | `bytes_read` | whole number or null | no | Bytes DuckDB read for a query (its `io.total_bytes_read` metric, null when DuckDB answered from file metadata); for a Python task the bytes the SDK readers downloaded or read; null if unknown. |
@@ -208,22 +208,22 @@ Answers:
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `ResultPageOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `columns` | list of `ResultColumnOut` | yes |  |
-| `columns_cut` | whole number | yes |  |
-| `masked_columns` | list of `MaskedColumnOut` or null | yes |  |
-| `masked_columns_cut` | whole number | yes |  |
-| `rows` | list of list of any | yes |  |
-| `row_cut` | list of whole number | yes |  |
-| `row_count` | whole number | yes |  |
-| `next_offset` | whole number or null | yes |  |
-| `duration_ms` | whole number or null | yes |  |
-| `preview` | `PreviewOut` or null | yes |  |
+| `columns` | list of `ResultColumnOut` | yes | The result's columns, in order. |
+| `columns_cut` | whole number | yes | How many columns were left out: when the header filled the page, the columns that did not fit and no row is sent; when the page budget cut a row inside, the cells of that row that did not fit. |
+| `masked_columns` | list of `MaskedColumnOut` or null | yes | The columns masked for the reader, `[]` when none was; `null` when not recorded (a run from before this was recorded). |
+| `masked_columns_cut` | whole number | yes | How many further masked columns were left out because the page was full. |
+| `rows` | list of list of any | yes | The rows of the page, each a list of cells in column order. 64-bit integers and decimals are strings, binary is ``{"binary": &lt;bytes&gt;}``, and NaN and infinities are strings. |
+| `row_cut` | list of whole number | yes | The positions on this page of the rows that were cut inside. |
+| `row_count` | whole number | yes | The rows the result has, at most 100 for a preview. |
+| `next_offset` | whole number or null | yes | The offset of the next page, or `null` at the end. |
+| `duration_ms` | whole number or null | yes | How long the query ran, or `null` when unknown. |
+| `preview` | `PreviewOut` or null | yes | The previewed table for a preview, `null` for any other query. |
 
 ## `GET /api/v1/queries`
 
@@ -250,19 +250,19 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `QueryListPageOut` |
+| `200` | The rows and the cursor of the next page (`null` on the last). | `QueryListPageOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `QueryListPageOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `items` | list of `QueryListOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
+| `items` | list of `QueryListOut` | yes | The rows of the page, in the order of the per-environment list. |
+| `next_cursor` | text or null | yes | Pass back as `cursor` with the same filters for the next page; `null` on the last. |
 
 ## `GET /api/v1/queries/environments`
 
@@ -274,6 +274,6 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `QueryEnvironmentOut` |
+| `200` | The environments. | list of `QueryEnvironmentOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |

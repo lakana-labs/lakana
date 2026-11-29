@@ -28,40 +28,40 @@ Request body (application/json, required): `RowFilterCreate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `principal` | text or null | no |  |
-| `group` | text or null | no |  |
-| `environment` | text | yes |  |
-| `namespace` | text | yes |  |
-| `table` | text | yes |  |
-| `expression` | text | yes |  |
+| `principal` | text or null | no | Name of the principal this filter applies to, or `None` if applying to a group. |
+| `group` | text or null | no | Name of the group this filter applies to, or `None` if applying to a principal. |
+| `environment` | text | yes | The environment the filtered table lives in. |
+| `namespace` | text | yes | The dot-joined namespace path, such as ``gold.sales``. |
+| `table` | text | yes | The table name. |
+| `expression` | text | yes | The restricted-subset predicate. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `RowFilterOut` |
+| `201` | The created row filter. | `RowFilterOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `RowFilterOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `principal_id` | text (uuid) or null | yes |  |
-| `group_id` | text (uuid) or null | yes |  |
-| `environment` | text | yes |  |
-| `namespace` | text | yes |  |
-| `table` | text | yes |  |
-| `expression` | text | yes |  |
-| `created_by` | text (uuid) | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `bound` | true or false | yes |  |
-| `principal` | `SubjectPrincipalOut` or null | no |  |
-| `group` | text or null | no |  |
+| `id` | text (uuid) | yes | The row filter's id. |
+| `principal_id` | text (uuid) or null | yes | The principal this filter applies to, or `None` if it applies to a group. |
+| `group_id` | text (uuid) or null | yes | The group this filter applies to, or `None` if it applies to a principal. |
+| `environment` | text | yes | The environment this filter applies to. |
+| `namespace` | text | yes | The dot-joined namespace path this filter applies to. |
+| `table` | text | yes | The table this filter applies to. |
+| `expression` | text | yes | The restricted-subset predicate, in the table's current column names. |
+| `created_by` | text (uuid) | yes | The principal who created this filter. |
+| `created_at` | text (date-time) | yes | When this filter was created. |
+| `bound` | true or false | yes | `true` when the policy follows its columns by field id (a raw table's, by name). `false` right after an upgrade, while the worker binds earlier policies over the next passes (see the upgrade notes); only a policy that stays `false` after that needs creating again. |
+| `principal` | `SubjectPrincipalOut` or null | no | Who the principal is by name: its id, name and type (`user` or `service`), or `None` when the filter applies to a group, or when a server read the name just as the principal was deleted. |
+| `group` | text or null | no | The name of the group, or `None` when the filter applies to a principal. |
 
 ## `GET /api/v1/row-filters`
 
@@ -87,11 +87,11 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `RowFilterOut` |
+| `200` | The matching row filters. | list of `RowFilterOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `DELETE /api/v1/row-filters/{row_filter_id}`
 
@@ -115,9 +115,9 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |

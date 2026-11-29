@@ -23,27 +23,27 @@ Request body (application/json, required): `NamespaceCreate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `path` | text | yes |  |
-| `properties` | mapping of text to text | no |  |
-| `break_glass_reason` | text or null | no |  |
+| `path` | text | yes | Dot-joined namespace path, such as ``gold.sales``. |
+| `properties` | mapping of text to text | no | Free-form metadata. |
+| `break_glass_reason` | text or null | no | Write to a protected environment outside a run; needs `MANAGE_ENVIRONMENT`, audited. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `NamespaceOut` |
+| `201` | The created namespace. | `NamespaceOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `NamespaceOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `path` | text | yes |  |
-| `properties` | mapping of text to text | yes |  |
+| `path` | text | yes | Dot-joined namespace path. |
+| `properties` | mapping of text to text | yes | Free-form metadata. |
 
 ## `GET /api/v1/environments/{env}/namespaces`
 
@@ -65,11 +65,11 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `NamespaceOut` |
+| `200` | The namespaces of this page, each with its own properties fetched individually. | list of `NamespaceOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}`
 
@@ -88,18 +88,18 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `NamespaceOut` |
+| `200` | The namespace. | `NamespaceOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `NamespaceOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `path` | text | yes |  |
-| `properties` | mapping of text to text | yes |  |
+| `path` | text | yes | Dot-joined namespace path. |
+| `properties` | mapping of text to text | yes | Free-form metadata. |
 
 ## `DELETE /api/v1/environments/{env}/namespaces/{path}`
 
@@ -121,9 +121,9 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |

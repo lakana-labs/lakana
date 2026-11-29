@@ -28,29 +28,29 @@ Request body (application/json, required): `PrincipalCreate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `type` | one of `USER`, `SERVICE_ACCOUNT` | yes |  |
+| `name` | text | yes | Unique principal name. |
+| `type` | one of `USER`, `SERVICE_ACCOUNT` | yes | Whether this is a human user or a service account. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `PrincipalOut` |
+| `201` | The created principal. | `PrincipalOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `PrincipalOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `type` | text | yes |  |
-| `is_active` | true or false | yes |  |
-| `picture` | text or null | no |  |
-| `held_admin` | true or false or null | no |  |
-| `provider_link` | `ProviderLinkOut` or null | no |  |
+| `name` | text | yes | Principal name. |
+| `type` | text | yes | Whether this is a human user or a service account. |
+| `is_active` | true or false | yes | Whether this principal can currently authenticate. |
+| `picture` | text or null | no | The etag of the principal's profile picture (`GET /api/v1/principals/{name}/picture`), or `null` without one; it changes whenever the picture does. |
+| `held_admin` | true or false or null | no | Whether the principal holds or has ever held the `ADMIN` role on the instance, directly or through a group. Such a person is recovered only by the server operator. `null` unless the caller is an administrator (the `ADMIN` role on the instance). |
+| `provider_link` | `ProviderLinkOut` or null | no | The person's link to the identity provider; `null` when they have none, or for a caller who is neither an administrator nor the person. A link to an issuer the server no longer uses is there, with `stale` true. |
 
 ## `GET /api/v1/principals`
 
@@ -72,10 +72,10 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `PrincipalOut` |
+| `200` | The principals of this page. | list of `PrincipalOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/principals/{name}`
 
@@ -93,22 +93,22 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `PrincipalOut` |
+| `200` | The principal. | `PrincipalOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `PrincipalOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `type` | text | yes |  |
-| `is_active` | true or false | yes |  |
-| `picture` | text or null | no |  |
-| `held_admin` | true or false or null | no |  |
-| `provider_link` | `ProviderLinkOut` or null | no |  |
+| `name` | text | yes | Principal name. |
+| `type` | text | yes | Whether this is a human user or a service account. |
+| `is_active` | true or false | yes | Whether this principal can currently authenticate. |
+| `picture` | text or null | no | The etag of the principal's profile picture (`GET /api/v1/principals/{name}/picture`), or `null` without one; it changes whenever the picture does. |
+| `held_admin` | true or false or null | no | Whether the principal holds or has ever held the `ADMIN` role on the instance, directly or through a group. Such a person is recovered only by the server operator. `null` unless the caller is an administrator (the `ADMIN` role on the instance). |
+| `provider_link` | `ProviderLinkOut` or null | no | The person's link to the identity provider; `null` when they have none, or for a caller who is neither an administrator nor the person. A link to an issuer the server no longer uses is there, with `stale` true. |
 
 ## `DELETE /api/v1/principals/{name}`
 
@@ -132,12 +132,12 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/principals/{name}/permissions`
 
@@ -158,21 +158,21 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `PermissionsOut` |
+| `200` | The authorizer's answer for each action the routes ask for on such an object. | `PermissionsOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `PermissionsOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `principal` | text | yes |  |
-| `active` | true or false | yes |  |
-| `scope` | `ScopeOut` | yes |  |
-| `permissions` | list of `PermissionOut` | yes |  |
-| `note` | text or null | yes |  |
+| `principal` | text | yes | The principal's name. |
+| `active` | true or false | yes | Whether it may sign in. |
+| `scope` | `ScopeOut` | yes | The object asked about. |
+| `permissions` | list of `PermissionOut` | yes | One per action the routes ask for on an object of this kind. |
+| `note` | text or null | yes | Set for a deactivated principal: its tokens no longer work, whatever its grants allow. |
 
 ## `GET /api/v1/principals/{name}/grants`
 
@@ -190,11 +190,11 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `HeldGrantOut` |
+| `200` | The grants, not paged: one person's are few. | list of `HeldGrantOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `DELETE /api/v1/principals/{name}/oidc-link`
 
@@ -212,12 +212,12 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/principals/{name}/sessions`
 
@@ -235,11 +235,11 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `BrowserSessionOut` |
+| `200` | The open sessions, oldest first. | list of `BrowserSessionOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `DELETE /api/v1/principals/{name}/sessions`
 
@@ -257,11 +257,11 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content: it also clears the session cookie when you end your own sessions from a browser. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/principals/{name}/passkeys`
 
@@ -279,12 +279,12 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `PasskeyOut` |
+| `200` | The passkeys, oldest first. | list of `PasskeyOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `POST /api/v1/principals/{name}/passkeys`
 
@@ -302,31 +302,31 @@ Request body (application/json, required): `PasskeyRegisterIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `ceremony_id` | text (uuid) | yes |  |
-| `credential` | mapping of text to any | yes |  |
-| `name` | text or null | no |  |
+| `ceremony_id` | text (uuid) | yes | The id `POST /api/v1/principals/{name}/passkeys/options` returned. |
+| `credential` | mapping of text to any | yes | Sent as ``credential``: the browser's `credential.toJSON()` for that ceremony. |
+| `name` | text or null | no | What to call the passkey, such as the device it is on; ``Passkey`` when left out. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `PasskeyOut` |
+| `201` | The new passkey. | `PasskeyOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `PasskeyOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `name` | text | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `last_used_at` | text (date-time) or null | yes |  |
-| `backup_eligible` | true or false | yes |  |
-| `disabled_reason` | text or null | yes |  |
-| `usable_here` | true or false | yes |  |
+| `id` | text (uuid) | yes | The passkey's id, for removing it. |
+| `name` | text | yes | What its person called it. |
+| `created_at` | text (date-time) | yes | When it was added. |
+| `last_used_at` | text (date-time) or null | yes | When it last signed in or confirmed a step-up; `None` for never. |
+| `backup_eligible` | true or false | yes | Whether it is a synced passkey (for example in a password manager or a platform account), which may exist on several devices. |
+| `disabled_reason` | text or null | yes | ``possible_clone`` when it was disabled because its signature counter went backwards; `None` while it works. |
+| `usable_here` | true or false | yes | Whether it was registered for this server's current public address. Changing the address (`LAKANA_UI__PUBLIC_URL`) leaves earlier passkeys unusable. |
 
 ## `POST /api/v1/principals/{name}/passkeys/options`
 
@@ -344,18 +344,18 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `PasskeyOptionsOut` |
+| `200` | The ceremony id and the options for `navigator.credentials.create`. | `PasskeyOptionsOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `PasskeyOptionsOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `ceremony_id` | text (uuid) | yes |  |
-| `public_key` | mapping of text to any | yes |  |
+| `ceremony_id` | text (uuid) | yes | Sent back with the browser's answer. The challenge works once, for 5 minutes. |
+| `public_key` | mapping of text to any | yes | The ``publicKey`` options in their JSON form: the interface passes them to `PublicKeyCredential.parseCreationOptionsFromJSON` (adding a passkey) or `parseRequestOptionsFromJSON` (signing in, step-up). |
 
 ## `DELETE /api/v1/principals/{name}/passkeys/{passkey_id}`
 
@@ -374,12 +374,12 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `PUT /api/v1/principals/{name}/picture`
 
@@ -397,7 +397,7 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `PictureOut` |
+| `200` | The new picture's etag. | `PictureOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `400` | The client closed the connection before the request body arrived in full. | `ErrorOut` |
@@ -406,13 +406,13 @@ Answers:
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
 | `415` | The request body is of a type the server does not accept; the message names the ones it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `PictureOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `etag` | text | yes |  |
+| `etag` | text | yes | The stored picture's etag: the SHA-256 of the re-encoded WebP, in hex. |
 
 ## `GET /api/v1/principals/{name}/picture`
 
@@ -435,7 +435,7 @@ Answers:
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `304` | The picture is still the one `If-None-Match` names. | none |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `DELETE /api/v1/principals/{name}/picture`
 
@@ -453,8 +453,8 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |

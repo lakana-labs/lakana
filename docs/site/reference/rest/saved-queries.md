@@ -27,19 +27,19 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `SavedQueryPageOut` |
+| `200` | This page's saved queries and the cursor of the next page, `null` on the last. | `SavedQueryPageOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `SavedQueryPageOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `items` | list of `SavedQueryOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
+| `items` | list of `SavedQueryOut` | yes | The saved queries of the page, by name in any letter case, then environment, then id. |
+| `next_cursor` | text or null | yes | Pass back as `cursor` for the next page; `null` on the last. |
 
 ## `POST /api/v1/environments/{env}/saved-queries`
 
@@ -57,35 +57,35 @@ Request body (application/json, required): `SavedQueryIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `sql` | text | yes |  |
-| `visibility` | one of `private`, `everyone` | no |  |
+| `name` | text | yes | The name, 1 to 200 characters after stripping, on one line of visible characters; unique among the owner's saved queries in the environment. The service checks it after stripping; the bound here only caps what the request carries. |
+| `sql` | text | yes | The SQL, stored as sent; not empty, without a NUL character, and at most `LAKANA_QUERY_LIMITS__MAX_STATEMENT_CHARS` characters. |
+| `visibility` | one of `private`, `everyone` | no | ``private`` (only you; the default) or ``everyone`` (whoever may query the environment). |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `SavedQueryOut` |
+| `201` | The saved query, with its `sql`. | `SavedQueryOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `SavedQueryOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text | yes |  |
-| `environment` | text | yes |  |
-| `name` | text | yes |  |
-| `sql` | text or null | no |  |
-| `visibility` | one of `private`, `everyone` | yes |  |
-| `owner` | text or null | yes |  |
-| `former_owner` | true or false | yes |  |
-| `actions` | list of one of `update`, `delete` | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `updated_at` | text (date-time) | yes |  |
+| `id` | text | yes | The saved query's id. |
+| `environment` | text | yes | The name of its environment. |
+| `name` | text | yes | Its name. |
+| `sql` | text or null | no | Its SQL. Absent, not `null`, in a list's items, and when the caller may not read it: an administrator without `READ_QUERY_TEXT` reading someone else's private query. |
+| `visibility` | one of `private`, `everyone` | yes | ``private`` or ``everyone``. |
+| `owner` | text or null | yes | The owner's name, or `null` once the owner's principal is deleted. |
+| `former_owner` | true or false | yes | Whether the owner's principal is deleted; nobody may then update it. |
+| `actions` | list of one of `update`, `delete` | yes | What the caller may do with it: ``update`` and ``delete`` for the owner (``update`` only while they hold `SUBMIT_QUERY` there), ``delete`` for an administrator who is not the owner, none for anyone else. |
+| `created_at` | text (date-time) | yes | When it was created. |
+| `updated_at` | text (date-time) | yes | When it was last changed. |
 
 ## `GET /api/v1/environments/{env}/saved-queries/{saved_query_id}`
 
@@ -104,27 +104,27 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `SavedQueryOut` |
+| `200` | The saved query and what you may do with it. | `SavedQueryOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `SavedQueryOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text | yes |  |
-| `environment` | text | yes |  |
-| `name` | text | yes |  |
-| `sql` | text or null | no |  |
-| `visibility` | one of `private`, `everyone` | yes |  |
-| `owner` | text or null | yes |  |
-| `former_owner` | true or false | yes |  |
-| `actions` | list of one of `update`, `delete` | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `updated_at` | text (date-time) | yes |  |
+| `id` | text | yes | The saved query's id. |
+| `environment` | text | yes | The name of its environment. |
+| `name` | text | yes | Its name. |
+| `sql` | text or null | no | Its SQL. Absent, not `null`, in a list's items, and when the caller may not read it: an administrator without `READ_QUERY_TEXT` reading someone else's private query. |
+| `visibility` | one of `private`, `everyone` | yes | ``private`` or ``everyone``. |
+| `owner` | text or null | yes | The owner's name, or `null` once the owner's principal is deleted. |
+| `former_owner` | true or false | yes | Whether the owner's principal is deleted; nobody may then update it. |
+| `actions` | list of one of `update`, `delete` | yes | What the caller may do with it: ``update`` and ``delete`` for the owner (``update`` only while they hold `SUBMIT_QUERY` there), ``delete`` for an administrator who is not the owner, none for anyone else. |
+| `created_at` | text (date-time) | yes | When it was created. |
+| `updated_at` | text (date-time) | yes | When it was last changed. |
 
 ## `PUT /api/v1/environments/{env}/saved-queries/{saved_query_id}`
 
@@ -143,35 +143,35 @@ Request body (application/json, required): `SavedQueryUpdateIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `sql` | text | yes |  |
-| `visibility` | one of `private`, `everyone` | yes |  |
+| `name` | text | yes | The name, 1 to 200 characters after stripping, on one line of visible characters; unique among the owner's saved queries in the environment. The service checks it after stripping; the bound here only caps what the request carries. |
+| `sql` | text | yes | The SQL, stored as sent; not empty, without a NUL character, and at most `LAKANA_QUERY_LIMITS__MAX_STATEMENT_CHARS` characters. |
+| `visibility` | one of `private`, `everyone` | yes | Required here, unlike on create, so that leaving it out never makes a shared query private. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `SavedQueryOut` |
+| `200` | The changed saved query. | `SavedQueryOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `SavedQueryOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text | yes |  |
-| `environment` | text | yes |  |
-| `name` | text | yes |  |
-| `sql` | text or null | no |  |
-| `visibility` | one of `private`, `everyone` | yes |  |
-| `owner` | text or null | yes |  |
-| `former_owner` | true or false | yes |  |
-| `actions` | list of one of `update`, `delete` | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `updated_at` | text (date-time) | yes |  |
+| `id` | text | yes | The saved query's id. |
+| `environment` | text | yes | The name of its environment. |
+| `name` | text | yes | Its name. |
+| `sql` | text or null | no | Its SQL. Absent, not `null`, in a list's items, and when the caller may not read it: an administrator without `READ_QUERY_TEXT` reading someone else's private query. |
+| `visibility` | one of `private`, `everyone` | yes | ``private`` or ``everyone``. |
+| `owner` | text or null | yes | The owner's name, or `null` once the owner's principal is deleted. |
+| `former_owner` | true or false | yes | Whether the owner's principal is deleted; nobody may then update it. |
+| `actions` | list of one of `update`, `delete` | yes | What the caller may do with it: ``update`` and ``delete`` for the owner (``update`` only while they hold `SUBMIT_QUERY` there), ``delete`` for an administrator who is not the owner, none for anyone else. |
+| `created_at` | text (date-time) | yes | When it was created. |
+| `updated_at` | text (date-time) | yes | When it was last changed. |
 
 ## `DELETE /api/v1/environments/{env}/saved-queries/{saved_query_id}`
 
@@ -190,11 +190,11 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/saved-queries`
 
@@ -216,16 +216,16 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `SavedQueryPageOut` |
+| `200` | This page's saved queries and the cursor of the next page, `null` on the last. | `SavedQueryPageOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `SavedQueryPageOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `items` | list of `SavedQueryOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
+| `items` | list of `SavedQueryOut` | yes | The saved queries of the page, by name in any letter case, then environment, then id. |
+| `next_cursor` | text or null | yes | Pass back as `cursor` for the next page; `null` on the last. |

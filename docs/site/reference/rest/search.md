@@ -29,17 +29,17 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `SearchOut` |
+| `200` | The page. A table and its columns appear only with `READ_TABLE` on the table, runs and terms only with `READ_ENVIRONMENT`, principals only for a caller who may list them; what the caller may not see is left out, not refused. | `SearchOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `SearchOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `results` | list of `SearchHitOut` | yes |  |
-| `limit` | whole number | yes |  |
-| `offset` | whole number | yes |  |
-| `has_more` | true or false | yes |  |
+| `results` | list of `SearchHitOut` | yes | The hits, best first: exact matches of a name or label, then prefix, then substring, then description matches; within each, tables before columns before runs before principals before terms. A table, column or term appears once, however many of its texts match. |
+| `limit` | whole number | yes | The page size asked for. |
+| `offset` | whole number | yes | How many hits were skipped. |
+| `has_more` | true or false | yes | Whether a hit follows this page. |

@@ -17,14 +17,14 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `InfoOut` |
+| `200` | The platform version, the artifact limits and the upload limit. | `InfoOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `InfoOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `version` | text | yes |  |
-| `artifact_limits` | `ArtifactLimitsOut` | yes |  |
-| `upload_max_bytes` | whole number | yes |  |
+| `version` | text | yes | The platform version the server runs. A project's `lakana[assets]` pin must be compatible with it. |
+| `artifact_limits` | `ArtifactLimitsOut` | yes | The artifact limits the operator set, so a client can check a tree against them before it sends a byte. An older server does not send it. |
+| `upload_max_bytes` | whole number | yes | The largest Arrow body one append, replace, merge or load may send (`LAKANA_APPEND__MAX_BYTES`), so `lakana load` can refuse a file before it reads or sends it. An older server does not send it. |

@@ -28,42 +28,42 @@ Request body (application/json, required): `CiTrustRuleCreate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `issuer` | text | yes |  |
-| `principal` | text | yes |  |
-| `environment` | text | yes |  |
-| `repository` | text | yes |  |
-| `kinds` | list of text | no |  |
-| `conditions` | mapping of text to text | yes |  |
-| `start_on_deploy_jobs` | true or false | no |  |
+| `issuer` | text | yes | ``github``, ``gitlab`` or the URL of an issuer in `LAKANA_CI_OIDC__ISSUERS`. |
+| `principal` | text | yes | The active service account the CI job acts as; it needs its own `DEPLOY` grant. |
+| `environment` | text | yes | The environment the CI job may deploy to. |
+| `repository` | text | yes | The registered repository it may deploy. |
+| `kinds` | list of text | no | ``deploy`` and/or ``dry_run`` (default ``["deploy"]``). |
+| `conditions` | mapping of text to text | yes | Claim name to the exact text the ID token's claim must have. Must contain the numeric repository id (``repository_id`` on GitHub, ``project_id`` on GitLab) and a ``ref`` or ``environment``. |
+| `start_on_deploy_jobs` | true or false | no | Let a deploy accepted under the rule start the deployed project's jobs with `on_deploy: true` in its environment, as the CI identity, and nothing else; false by default. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `CiTrustRuleOut` |
+| `201` | The rule. | `CiTrustRuleOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `CiTrustRuleOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `issuer` | text | yes |  |
-| `principal` | text | yes |  |
-| `environment` | text | yes |  |
-| `repository` | text | yes |  |
-| `kinds` | list of text | yes |  |
-| `conditions` | mapping of text to text | yes |  |
-| `enabled` | true or false | yes |  |
-| `created_by` | text or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `updated_by` | text or null | yes |  |
-| `updated_at` | text (date-time) | yes |  |
-| `start_on_deploy_jobs` | true or false | no |  |
+| `id` | text (uuid) | yes | The rule's id. |
+| `issuer` | text | yes | The issuer URL. |
+| `principal` | text | yes | The service account. |
+| `environment` | text | yes | The environment. |
+| `repository` | text | yes | The repository. |
+| `kinds` | list of text | yes | ``deploy`` and/or ``dry_run``. |
+| `conditions` | mapping of text to text | yes | Claim name to required text. |
+| `enabled` | true or false | yes | Whether it accepts ID tokens. |
+| `created_by` | text or null | yes | Who created it. |
+| `created_at` | text (date-time) | yes | When. |
+| `updated_by` | text or null | yes | Who changed it last. |
+| `updated_at` | text (date-time) | yes | When it last changed. |
+| `start_on_deploy_jobs` | true or false | no | Whether a deploy accepted under it starts the project's `on_deploy` jobs. |
 
 ## `GET /api/v1/ci-trust-rules`
 
@@ -75,10 +75,10 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `CiTrustRuleOut` |
+| `200` | The rules. | list of `CiTrustRuleOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `POST /api/v1/ci-trust-rules/explain`
 
@@ -90,30 +90,30 @@ Request body (application/json, required): `CiTrustExplainIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `claims` | mapping of text to any | yes |  |
-| `environment` | text | yes |  |
-| `repository` | text | yes |  |
-| `issuer` | text or null | no |  |
+| `claims` | mapping of text to any | yes | The ID token's claims, decoded (no token, no signature). |
+| `environment` | text | yes | The environment the exchange would ask for. |
+| `repository` | text | yes | The repository it would ask for. |
+| `issuer` | text or null | no | The issuer; the ``iss`` claim when left out. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `CiTrustExplainOut` |
+| `200` | The verdict and every rule's reasons. | `CiTrustExplainOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `CiTrustExplainOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `issuer` | text | yes |  |
-| `environment` | text | yes |  |
-| `repository` | text | yes |  |
-| `verdict` | text | yes |  |
-| `matching` | list of text (uuid) | yes |  |
-| `rules` | list of `CiTrustRuleExplanationOut` | yes |  |
+| `issuer` | text | yes | The issuer compared. |
+| `environment` | text | yes | The environment asked for. |
+| `repository` | text | yes | The repository asked for. |
+| `verdict` | text | yes | One sentence: the rule that accepts the claims, or why the exchange is refused. |
+| `matching` | list of text (uuid) | yes | The ids of the rules that match. |
+| `rules` | list of `CiTrustRuleExplanationOut` | yes | Every rule, with its reasons. |
 
 ## `GET /api/v1/ci-trust-rules/{rule_id}`
 
@@ -131,29 +131,29 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `CiTrustRuleOut` |
+| `200` | The rule. | `CiTrustRuleOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `CiTrustRuleOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `issuer` | text | yes |  |
-| `principal` | text | yes |  |
-| `environment` | text | yes |  |
-| `repository` | text | yes |  |
-| `kinds` | list of text | yes |  |
-| `conditions` | mapping of text to text | yes |  |
-| `enabled` | true or false | yes |  |
-| `created_by` | text or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `updated_by` | text or null | yes |  |
-| `updated_at` | text (date-time) | yes |  |
-| `start_on_deploy_jobs` | true or false | no |  |
+| `id` | text (uuid) | yes | The rule's id. |
+| `issuer` | text | yes | The issuer URL. |
+| `principal` | text | yes | The service account. |
+| `environment` | text | yes | The environment. |
+| `repository` | text | yes | The repository. |
+| `kinds` | list of text | yes | ``deploy`` and/or ``dry_run``. |
+| `conditions` | mapping of text to text | yes | Claim name to required text. |
+| `enabled` | true or false | yes | Whether it accepts ID tokens. |
+| `created_by` | text or null | yes | Who created it. |
+| `created_at` | text (date-time) | yes | When. |
+| `updated_by` | text or null | yes | Who changed it last. |
+| `updated_at` | text (date-time) | yes | When it last changed. |
+| `start_on_deploy_jobs` | true or false | no | Whether a deploy accepted under it starts the project's `on_deploy` jobs. |
 
 ## `PATCH /api/v1/ci-trust-rules/{rule_id}`
 
@@ -177,39 +177,39 @@ Request body (application/json, required): `CiTrustRuleUpdate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `principal` | text or null | no |  |
-| `kinds` | list of text or null | no |  |
-| `conditions` | mapping of text to text or null | no |  |
-| `start_on_deploy_jobs` | true or false or null | no |  |
+| `principal` | text or null | no | A new service account. |
+| `kinds` | list of text or null | no | New kinds. |
+| `conditions` | mapping of text to text or null | no | New conditions, replacing all of the old ones. |
+| `start_on_deploy_jobs` | true or false or null | no | Whether a deploy under the rule starts the project's `on_deploy` jobs. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `CiTrustRuleOut` |
+| `200` | The rule. | `CiTrustRuleOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `CiTrustRuleOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `issuer` | text | yes |  |
-| `principal` | text | yes |  |
-| `environment` | text | yes |  |
-| `repository` | text | yes |  |
-| `kinds` | list of text | yes |  |
-| `conditions` | mapping of text to text | yes |  |
-| `enabled` | true or false | yes |  |
-| `created_by` | text or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `updated_by` | text or null | yes |  |
-| `updated_at` | text (date-time) | yes |  |
-| `start_on_deploy_jobs` | true or false | no |  |
+| `id` | text (uuid) | yes | The rule's id. |
+| `issuer` | text | yes | The issuer URL. |
+| `principal` | text | yes | The service account. |
+| `environment` | text | yes | The environment. |
+| `repository` | text | yes | The repository. |
+| `kinds` | list of text | yes | ``deploy`` and/or ``dry_run``. |
+| `conditions` | mapping of text to text | yes | Claim name to required text. |
+| `enabled` | true or false | yes | Whether it accepts ID tokens. |
+| `created_by` | text or null | yes | Who created it. |
+| `created_at` | text (date-time) | yes | When. |
+| `updated_by` | text or null | yes | Who changed it last. |
+| `updated_at` | text (date-time) | yes | When it last changed. |
+| `start_on_deploy_jobs` | true or false | no | Whether a deploy accepted under it starts the project's `on_deploy` jobs. |
 
 ## `DELETE /api/v1/ci-trust-rules/{rule_id}`
 
@@ -233,12 +233,12 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `POST /api/v1/ci-trust-rules/{rule_id}/enable`
 
@@ -262,30 +262,30 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `CiTrustRuleOut` |
+| `200` | The rule. | `CiTrustRuleOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `CiTrustRuleOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `issuer` | text | yes |  |
-| `principal` | text | yes |  |
-| `environment` | text | yes |  |
-| `repository` | text | yes |  |
-| `kinds` | list of text | yes |  |
-| `conditions` | mapping of text to text | yes |  |
-| `enabled` | true or false | yes |  |
-| `created_by` | text or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `updated_by` | text or null | yes |  |
-| `updated_at` | text (date-time) | yes |  |
-| `start_on_deploy_jobs` | true or false | no |  |
+| `id` | text (uuid) | yes | The rule's id. |
+| `issuer` | text | yes | The issuer URL. |
+| `principal` | text | yes | The service account. |
+| `environment` | text | yes | The environment. |
+| `repository` | text | yes | The repository. |
+| `kinds` | list of text | yes | ``deploy`` and/or ``dry_run``. |
+| `conditions` | mapping of text to text | yes | Claim name to required text. |
+| `enabled` | true or false | yes | Whether it accepts ID tokens. |
+| `created_by` | text or null | yes | Who created it. |
+| `created_at` | text (date-time) | yes | When. |
+| `updated_by` | text or null | yes | Who changed it last. |
+| `updated_at` | text (date-time) | yes | When it last changed. |
+| `start_on_deploy_jobs` | true or false | no | Whether a deploy accepted under it starts the project's `on_deploy` jobs. |
 
 ## `POST /api/v1/ci-trust-rules/{rule_id}/disable`
 
@@ -309,27 +309,27 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `CiTrustRuleOut` |
+| `200` | The rule. | `CiTrustRuleOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `CiTrustRuleOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `issuer` | text | yes |  |
-| `principal` | text | yes |  |
-| `environment` | text | yes |  |
-| `repository` | text | yes |  |
-| `kinds` | list of text | yes |  |
-| `conditions` | mapping of text to text | yes |  |
-| `enabled` | true or false | yes |  |
-| `created_by` | text or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `updated_by` | text or null | yes |  |
-| `updated_at` | text (date-time) | yes |  |
-| `start_on_deploy_jobs` | true or false | no |  |
+| `id` | text (uuid) | yes | The rule's id. |
+| `issuer` | text | yes | The issuer URL. |
+| `principal` | text | yes | The service account. |
+| `environment` | text | yes | The environment. |
+| `repository` | text | yes | The repository. |
+| `kinds` | list of text | yes | ``deploy`` and/or ``dry_run``. |
+| `conditions` | mapping of text to text | yes | Claim name to required text. |
+| `enabled` | true or false | yes | Whether it accepts ID tokens. |
+| `created_by` | text or null | yes | Who created it. |
+| `created_at` | text (date-time) | yes | When. |
+| `updated_by` | text or null | yes | Who changed it last. |
+| `updated_at` | text (date-time) | yes | When it last changed. |
+| `start_on_deploy_jobs` | true or false | no | Whether a deploy accepted under it starts the project's `on_deploy` jobs. |

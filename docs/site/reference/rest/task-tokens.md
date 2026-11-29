@@ -27,10 +27,10 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `TaskTokenOut` |
+| `200` | The tokens of this page. | list of `TaskTokenOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `POST /api/v1/task-tokens`
 
@@ -42,27 +42,27 @@ Request body (application/json, required): `TaskTokenMintIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `principal` | text | yes |  |
-| `environment` | text | yes |  |
-| `asset_scope` | list of text | yes |  |
-| `ttl_seconds` | whole number | yes |  |
+| `principal` | text | yes | The identity the token authenticates as, at most 255 characters. |
+| `environment` | text | yes | The one environment this task may touch. |
+| `asset_scope` | list of text | yes | The declared asset name/pattern strings. |
+| `ttl_seconds` | whole number | yes | Seconds until the token expires, from now; more than 0, and at most the server's `LAKANA_TASK_TOKENS__MAX_TTL_SECONDS` (a longer one is refused). |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `TaskTokenMintOut` |
+| `201` | The full token value — shown here exactly once. | `TaskTokenMintOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TaskTokenMintOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `key_id` | text | yes |  |
-| `token` | text | yes |  |
+| `key_id` | text | yes | The public lookup key. |
+| `token` | text | yes | The full token value. Shown here exactly once. |
 
 ## `DELETE /api/v1/task-tokens/{key_id}`
 
@@ -80,8 +80,8 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |

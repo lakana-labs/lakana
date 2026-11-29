@@ -32,18 +32,18 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `TableListPageOut` |
+| `200` | The page. | `TableListPageOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TableListPageOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `items` | list of `TableListItemOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
-| `capped` | true or false | yes |  |
+| `items` | list of `TableListItemOut` | yes | The tables, in the list's order. |
+| `next_cursor` | text or null | yes | Pass it as `cursor` for the next page; `null` on the last. |
+| `capped` | true or false | yes | Whether a search text stopped early while a further readable table matched. |
 
 ## `GET /api/v1/tables/tree`
 
@@ -55,13 +55,13 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `TableTreeOut` |
+| `200` | The counts. | `TableTreeOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TableTreeOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `count` | whole number | yes |  |
-| `environments` | list of `TreeEnvironmentOut` | yes |  |
+| `count` | whole number | yes | The readable tables in every environment. |
+| `environments` | list of `TreeEnvironmentOut` | yes | The environments the caller is shown, by name. |

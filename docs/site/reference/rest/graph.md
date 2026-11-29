@@ -29,19 +29,19 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `GraphOut` |
+| `200` | One page. | `GraphOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `GraphOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `nodes` | list of `GraphNodeOut` | yes |  |
-| `edges` | list of `GraphEdgeOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
+| `nodes` | list of `GraphNodeOut` | yes | The nodes of this page; the start is the first node of the first page. |
+| `edges` | list of `GraphEdgeOut` | yes | The edges whose later endpoint is on this page; all pages together carry each edge once. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same question for the next page; `null` on the last. |
 
 ## `GET /api/v1/environments/{env}/graph/neighbours`
 
@@ -64,19 +64,19 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `GraphOut` |
+| `200` | One page. | `GraphOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `GraphOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `nodes` | list of `GraphNodeOut` | yes |  |
-| `edges` | list of `GraphEdgeOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
+| `nodes` | list of `GraphNodeOut` | yes | The nodes of this page; the start is the first node of the first page. |
+| `edges` | list of `GraphEdgeOut` | yes | The edges whose later endpoint is on this page; all pages together carry each edge once. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same question for the next page; `null` on the last. |
 
 ## `GET /api/v1/environments/{env}/graph/impact`
 
@@ -99,19 +99,19 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `GraphOut` |
+| `200` | One page. | `GraphOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `GraphOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `nodes` | list of `GraphNodeOut` | yes |  |
-| `edges` | list of `GraphEdgeOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
+| `nodes` | list of `GraphNodeOut` | yes | The nodes of this page; the start is the first node of the first page. |
+| `edges` | list of `GraphEdgeOut` | yes | The edges whose later endpoint is on this page; all pages together carry each edge once. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same question for the next page; `null` on the last. |
 
 ## `GET /api/v1/environments/{env}/graph/join-path`
 
@@ -132,16 +132,16 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `JoinPathsOut` |
+| `200` | The paths, or none with the reason. | `JoinPathsOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `JoinPathsOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `paths` | list of `JoinPathOut` | yes |  |
-| `reason` | text or null | yes |  |
-| `more_paths` | true or false | yes |  |
+| `paths` | list of `JoinPathOut` | yes | The paths, in the order of their references' ids; empty when there is none. |
+| `reason` | text or null | yes | Why there is none, and what to do; `null` when there are paths. |
+| `more_paths` | true or false | yes | `true` when more than 10 paths of that length exist. |

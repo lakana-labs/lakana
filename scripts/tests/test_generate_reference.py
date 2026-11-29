@@ -633,6 +633,60 @@ def test_no_route_description_shows_maintainer_text() -> None:
     assert leaks == []
 
 
+_MODEL_MAINTAINER_TEXT = re.compile(
+    r"lakana_(?:core|server|worker)|\bRaises\b|\bPermissionDenied\b|\bConflictError\b"
+    r"|\bValidationError\b|install_exception_handlers|\b[A-Z]\w*Service\b|\.py\b|model_dump"
+    r"|(?<![\w.])_[a-z]\w*|`(?:catalog|session|request|p)`|\bMapped to\b"
+    r"|\bthe authenticated caller\b|\bfor this request\b|^Parameters$|^-{3,}$|pydantic|\(#\d+\)"
+    r"|`(?!PublicKeyCredential)[A-Z]\w*(?<!Out)(?<!In)\.[a-z_]\w*`",
+    re.MULTILINE,
+)
+"""`_MAINTAINER_TEXT` for models: ``principal`` and ``service`` are values of a field there, and
+`NotFoundError` the documented ``type`` of an error. A numpydoc section, an issue number and an
+attribute of a class of the code (not of a REST model or the browser's `PublicKeyCredential`)
+are leaks too."""
+
+
+@pytest.mark.slow
+def test_no_model_field_or_answer_description_shows_maintainer_text() -> None:
+    """The REST pages show each model's fields and answers from the docstrings (#654)."""
+    doc = json.loads(real_pages()[SITE_PREFIX + OPENAPI_PAGE])
+    texts = [
+        (f"{name}{f'.{field}' if field else ''}", part.get("description", ""))
+        for name, schema in doc["components"]["schemas"].items()
+        for field, part in [("", schema), *schema.get("properties", {}).items()]
+    ]
+    texts += [
+        (f"{method.upper()} {path} {status}", answer.get("description", ""))
+        for path, item in doc["paths"].items()
+        for method, operation in item.items()
+        for status, answer in operation.get("responses", {}).items()
+    ]
+    leaks = [
+        f"{where}: {m.group(0)!r}"
+        for where, text in texts
+        if (m := _MODEL_MAINTAINER_TEXT.search(text))
+    ]
+    assert leaks == []
+    defaults = [
+        where for where, text in texts if text in {"Successful Response", "Validation Error"}
+    ]
+    assert defaults == []
+
+
+@pytest.mark.slow
+def test_nearly_every_model_field_has_a_description() -> None:
+    """23 of 1,288 fields had one before the docstrings were read (#654)."""
+    doc = json.loads(real_pages()[SITE_PREFIX + OPENAPI_PAGE])
+    fields = [
+        (name, field, part)
+        for name, schema in doc["components"]["schemas"].items()
+        if name not in {"HTTPValidationError", "ValidationError"}  # FastAPI's own
+        for field, part in schema.get("properties", {}).items()
+    ]
+    assert [f"{name}.{field}" for name, field, part in fields if not part.get("description")] == []
+
+
 @pytest.mark.slow
 def test_every_route_that_needs_a_caller_documents_the_refusal_of_a_missing_one() -> None:
     """Every route answers 401 for a missing or wrong credential, and says so.

@@ -105,10 +105,8 @@ class EnvironmentCreate(BaseModel):
     storage
         Where the environment's data lives.
     is_protected
-        Whether deleting this environment and changing its storage are
-        refused (`CatalogService.delete_environment`/
-        `update_environment_storage`) until cleared via
-        `PATCH /api/v1/environments/{name}`.
+        Whether deleting this environment and changing its storage are refused until it is
+        cleared with `PATCH /api/v1/environments/{name}`.
     properties
         Free-form metadata.
     """
@@ -430,13 +428,16 @@ class EnvironmentPatch(BaseModel):
     Parameters
     ----------
     is_protected
-        The new value. Required, unlike `EnvironmentStorageUpdate`'s
-        fields: there is exactly one thing `PATCH /api/v1/environments/{name}`
-        can change, so there is no "leave unchanged if omitted" case for it
-        to support. `StrictBool`, not `bool`: pydantic's lax `bool` coerces
-        a string like `"true"` or an int like `1`, which would silently
-        accept a client's mistake on an endpoint whose entire job is
-        flipping one flag correctly.
+        The new value, required: `true` or `false`; a string such as `"true"` or a number is
+        refused (422).
+
+    Notes
+    -----
+    Required, unlike `EnvironmentStorageUpdate`'s fields: there is exactly one thing `PATCH
+    /api/v1/environments/{name}` can change, so there is no "leave unchanged if omitted" case
+    for it to support. `StrictBool`, not `bool`: pydantic's lax `bool` coerces a string like
+    `"true"` or an int like `1`, which would silently accept a client's mistake on an endpoint
+    whose entire job is flipping one flag correctly.
     """
 
     is_protected: StrictBool
@@ -725,9 +726,6 @@ class QueryStatusOut(BaseModel):
 class ResultColumnOut(BaseModel):
     """One column of a JSON result page.
 
-    Documents the page `lakana_server.result_json.json_page` writes; the route returns those
-    bytes as they are and never builds this model.
-
     Parameters
     ----------
     name
@@ -736,6 +734,11 @@ class ResultColumnOut(BaseModel):
         The column's Arrow type name, cut to 256 characters.
     type_cut
         `true` when the type name was cut; absent otherwise.
+
+    Notes
+    -----
+    Documents the page `lakana_server.result_json.json_page` writes; the route returns those
+    bytes as they are and never builds this model.
     """
 
     name: str
@@ -780,11 +783,9 @@ class PreviewOut(BaseModel):
 class ResultPageOut(BaseModel):
     """One page of a query result as JSON (`GET …/result?format=json`).
 
-    Documents the page `lakana_server.result_json.json_page` writes; the route returns those
-    bytes as they are and never builds this model. The page is at most 4 MiB plus a small
-    envelope, and each cell at most 64 KiB: a cut cell is ``{"cut": true}``, or
-    ``{"cut": true, "text": <prefix>}`` for a string, and a cut list ends with
-    ``{"cut": true}`` after 100 elements.
+    The page is at most 4 MiB plus a small envelope, and each cell at most 64 KiB: a cut cell is
+    ``{"cut": true}``, or ``{"cut": true, "text": <prefix>}`` for a string, and a cut list ends
+    with ``{"cut": true}`` after 100 elements.
 
     Parameters
     ----------
@@ -813,6 +814,11 @@ class ResultPageOut(BaseModel):
         How long the query ran, or `null` when unknown.
     preview
         The previewed table for a preview, `null` for any other query.
+
+    Notes
+    -----
+    Documents the page `lakana_server.result_json.json_page` writes; the route returns those
+    bytes as they are and never builds this model.
     """
 
     # jscpd:ignore-start
@@ -872,8 +878,7 @@ class TableDefinitionOut(BaseModel):
 class TableDefinitionFileOut(TableDefinitionOut):
     """A table's definition with the file's text, or the reason the text is not returned.
 
-    Flat: the location's fields, then the file's. Core's `TableDefinitionFile` nests the
-    location; `lakana_server.api.platform.tables._definition_file_out` flattens it.
+    Flat: the location's fields, then the file's.
 
     Parameters
     ----------
@@ -887,6 +892,11 @@ class TableDefinitionFileOut(TableDefinitionOut):
         1 MiB); `null` with content and for a table no deployment defines.
     message
         The sentence for `reason`, naming no table, or `null`.
+
+    Notes
+    -----
+    Core's `TableDefinitionFile` nests the location;
+    `lakana_server.api.platform.tables._definition_file_out` flattens it.
     """
 
     # jscpd:ignore-start
@@ -926,16 +936,6 @@ class ExternalTableCreate(BaseModel):
 class ExternalTableOut(BaseModel):
     """Response body for a registered raw-zone table.
 
-    The wire field is still named `"schema"` (`Field(alias="schema")`); the
-    Python attribute is `table_schema`, not `schema`, because `BaseModel`
-    itself defines a (deprecated, v1-compat) `schema()` method, and pydantic
-    warns at class-definition time that a field named `schema` shadows it
-    . `populate_by_name=True` keeps construction
-    by either name working — `tables.py` builds this from a dict keyed
-    `"schema"` — and `serialize_by_alias=True` keeps the JSON key `schema`
-    for callers that call `.model_dump()` directly instead of going through
-    FastAPI's `response_model` (which already serializes by alias).
-
     Parameters
     ----------
     name
@@ -948,6 +948,16 @@ class ExternalTableOut(BaseModel):
         Its file format.
     schema
         The inferred column-name-to-type mapping.
+
+    Notes
+    -----
+    The wire field is still named `"schema"` (`Field(alias="schema")`); the Python attribute is
+    `table_schema`, not `schema`, because `BaseModel` itself defines a (deprecated, v1-compat)
+    `schema()` method, and pydantic warns at class-definition time that a field named `schema`
+    shadows it. `populate_by_name=True` keeps construction by either name working (`tables.py`
+    builds this from a dict keyed `"schema"`) and `serialize_by_alias=True` keeps the JSON key
+    `schema` for callers that call `.model_dump()` directly instead of going through FastAPI's
+    `response_model` (which already serializes by alias).
     """
 
     model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
@@ -960,27 +970,25 @@ class ExternalTableOut(BaseModel):
 
 
 class ColumnIn(BaseModel):
-    """One column in a caller-declared table schema.
-
-    `extra="forbid"` refuses an unrecognised field
-    the same way `TableCreate` does at the table level.
+    """One column in a caller-declared table schema; a field it does not know is refused (422).
 
     Parameters
     ----------
     name
-        Column name. Bounded to 255 characters — generous for any real
-        column name, small enough to keep a pathological request cheap to
-        reject.
+        Column name, at most 255 characters.
     type
-        An Iceberg primitive type name — one of `boolean`, `int`, `long`,
-        `float`, `double`, `decimal(p,s)`, `date`, `time`, `timestamp`,
-        `timestamptz`, `string`, `uuid`, or `binary`. Nested types are out
-        of scope for M4. `lakana_core.catalog.json_schema.to_iceberg_schema`
-        is the single place that maps this name onto a pyiceberg type.
-        Bounded to 64 characters — the longest real value here,
-        `decimal(38,38)`-shaped, is nowhere near that.
+        An Iceberg primitive type name: one of `boolean`, `int`, `long`, `float`, `double`,
+        `decimal(p,s)`, `date`, `time`, `timestamp`, `timestamptz`, `string`, `uuid` or
+        `binary`, at most 64 characters. Nested types are not supported.
     nullable
         Whether the column may hold nulls.
+
+    Notes
+    -----
+    `extra="forbid"`, as `TableCreate` at the table level.
+    `lakana_core.catalog.json_schema.to_iceberg_schema` is the one place that maps the type name
+    onto a pyiceberg type. The 255 and 64 character bounds keep a pathological request cheap to
+    refuse; the longest real type, `decimal(38,38)`, is far shorter.
     """
 
     name: str = Field(max_length=255)
@@ -993,29 +1001,26 @@ class ColumnIn(BaseModel):
 class TableCreate(BaseModel):
     """Request body for creating a managed table from a JSON schema.
 
-    `extra="forbid"` refuses an unrecognised field outright (422) rather
-    than silently ignoring it — in particular, a caller-sent `"location"`
-    is refused the same way the Iceberg router already refuses one, instead
-    of being accepted and quietly dropped, which would misleadingly suggest
-    it had any effect.
-
-    The wire field is still named `"schema"` (`Field(alias="schema")`); the
-    Python attribute is `columns`, not `schema`, because `BaseModel` itself
-    defines a (deprecated, v1-compat) `schema()` method, and pydantic warns
-    at class-definition time that a field named `schema` shadows it — `ExternalTableOut` has the
-    same shape (`table_schema`
-    aliased to `schema`), fixed the same way.
+    A field it does not know is refused (422), not ignored: a `"location"` in particular, as the
+    Iceberg REST catalog refuses one, since Lakana chooses every table's location.
 
     Parameters
     ----------
     name
         Table name.
     columns
-        The table's columns, in order. Field ids are assigned `1..n` in
-        this order. Bounded to 1000 columns.
+        Sent as ``schema``: the table's columns, in order, at most 1000. Field ids are assigned
+        `1..n` in this order.
     break_glass_reason
         Write to a protected environment outside a run; needs `MANAGE_ENVIRONMENT`,
         audited.
+
+    Notes
+    -----
+    The wire field is still named `"schema"` (`Field(alias="schema")`); the Python attribute is
+    `columns`, not `schema`, because `BaseModel` itself defines a (deprecated, v1-compat)
+    `schema()` method, and pydantic warns at class-definition time that a field named `schema`
+    shadows it; `ExternalTableOut` has the same shape (`table_schema` aliased to `schema`).
     """
 
     name: str
@@ -1659,32 +1664,32 @@ class LastMaintenanceOut(BaseModel):
 
 
 class CheckHealthOut(BaseModel):
-    """The newest result of one check of a table, as `CheckHealth` holds it.
+    """The newest result of one check of a table.
 
     Parameters
     ----------
     name
-        `CheckHealth.name`.
+        ``<table>/<check>``.
     check
-        `CheckHealth.check`.
+        The check's short name.
     run_id
-        `CheckHealth.run_id`.
+        The run it belongs to.
     outcome
-        `CheckHealth.outcome`.
+        ``passed``, ``failed``, ``warned`` or ``errored``.
     on_failure
-        `CheckHealth.on_failure`.
+        ``block``, ``keep`` or ``warn``.
     failing_rows
-        `CheckHealth.failing_rows`.
+        The count of rows that are wrong, when the check ran.
     error
-        `CheckHealth.error`.
+        Why the check could not run.
     rollback_outcome
-        `CheckHealth.rollback_outcome`.
+        What the rollback after a failed blocking check did, if there was one.
     kept
-        `CheckHealth.kept`.
+        The check failed or errored and its `keep` setting left the data in the table.
     not_published
-        `CheckHealth.not_published`.
+        The rollback left the table not published.
     finished_at
-        `CheckHealth.finished_at`.
+        When the check ended.
     generated
         Whether the check was generated from the asset's header (`key:`, `references:`)
         rather than written under `checks/`.
@@ -2236,7 +2241,7 @@ class PrincipalCreate(BaseModel):
 
 
 class ProviderLinkOut(BaseModel):
-    """A person's link to the organisation's identity provider (#32).
+    """A person's link to the organisation's identity provider.
 
     Parameters
     ----------
@@ -2407,25 +2412,23 @@ class TaskTokenMintIn(BaseModel):
     Parameters
     ----------
     principal
-        The identity the token authenticates as. At most 255 characters (the
-        `principals.name` column), because a refused mint records it in the
-        audit log.
+        The identity the token authenticates as, at most 255 characters.
     environment
         The one environment this task may touch.
     asset_scope
         The declared asset name/pattern strings.
     ttl_seconds
-        Seconds until the token expires, from now. Bounded to `> 0` here, at
-        the HTTP boundary, since an already-dead (non-positive) TTL is
-        never a sensible request. The *upper* bound is deliberately not
-        enforced here: `TaskTokenService.mint` is the single source of that
-        cap (`max_ttl_seconds`, operator-configured via
-        `LAKANA_TASK_TOKENS__MAX_TTL_SECONDS`), so raising the operator's
-        configured cap above this schema's own default actually takes
-        effect, instead of being silently overridden by a value hard-coded
-        here. `TaskTokenService.mint` itself accepts any
-        `int`, including negative values, for tests that construct an
-        already-expired token by calling the service directly.
+        Seconds until the token expires, from now; more than 0, and at most the server's
+        `LAKANA_TASK_TOKENS__MAX_TTL_SECONDS` (a longer one is refused).
+
+    Notes
+    -----
+    `principal` is bounded by the `principals.name` column, because a refused mint records it in
+    the audit log. `ttl_seconds` is bounded to `> 0` at the HTTP boundary; the upper bound is
+    deliberately not enforced here: `TaskTokenService.mint` is the single source of that cap
+    (`max_ttl_seconds`), so raising the operator's configured cap above this schema's own default
+    takes effect. `TaskTokenService.mint` itself accepts any `int`, including negative values, for
+    tests that construct an already-expired token by calling the service directly.
     """
 
     principal: str = Field(max_length=255)
@@ -2513,11 +2516,10 @@ class ConfigurationSettingOut(BaseModel):
 class GrantCreate(BaseModel):
     """Request body for creating a grant.
 
-    Exactly one of `principal`/`group` and exactly one of `role`/`action`
-    must be given; `GrantService.grant` raises `ValidationError` otherwise.
-    `environment`/`namespace`/`table` must match what `kind` expects — an
-    ENVIRONMENT-kind grant requires `environment` and forbids `namespace`/
-    `table`, and so on; `GrantService.grant` validates this too.
+    Exactly one of `principal` and `group`, and exactly one of `role` and `action`, must be
+    given. `environment`, `namespace` and `table` must match what `kind` expects: an
+    `ENVIRONMENT` grant needs `environment` and takes neither `namespace` nor `table`, and so on.
+    Anything else is refused (422).
 
     Parameters
     ----------
@@ -2766,9 +2768,8 @@ class PermissionsOut(BaseModel):
 class RowFilterCreate(BaseModel):
     """Request body for creating a row filter.
 
-    Exactly one of `principal`/`group` must be given;
-    `RowFilterService.create` raises `ValidationError` otherwise, and
-    validates `expression` against the restricted subset.
+    Exactly one of `principal` and `group` must be given, or the request is refused (422);
+    `expression` must be in the restricted subset of SQL.
 
     Parameters
     ----------
@@ -2850,10 +2851,9 @@ class RowFilterOut(BaseModel):
 class ColumnMaskCreate(BaseModel):
     """Request body for creating a column mask.
 
-    Exactly one of `principal`/`group` must be given;
-    `ColumnMaskService.create` raises `ValidationError` otherwise, and
-    validates `expression` against the mask grammar (the restricted subset
-    plus `substr`/`substring`/`||`/`md5`).
+    Exactly one of `principal` and `group` must be given, or the request is refused (422);
+    `expression` must follow the mask grammar: the restricted subset plus `substr`,
+    `substring`, `||` and `md5`.
 
     Parameters
     ----------
@@ -3552,9 +3552,8 @@ class EnvironmentStorageUpdate(BaseModel):
     options
         Replaces the environment's storage options entirely, if given.
     secret_ref
-        Replaces the environment's storage secret reference, if given.
-        Setting this requires `MANAGE_SECRET` on the environment, not just
-        `MANAGE_ENVIRONMENT` — see `CatalogService.update_environment_storage`.
+        Replaces the environment's storage secret reference, if given. Setting it needs
+        `MANAGE_SECRET` on the environment, not only `MANAGE_ENVIRONMENT`.
     """
 
     options: OptionalStorageOptions = None
@@ -3888,8 +3887,8 @@ _CONNECTION_KIND = Field(
 class ConnectionCreate(BaseModel):
     """Request body for creating a connection.
 
-    `kind`, `address` and `settings` are judged by the service after the right is checked, so a
-    caller without `MANAGE_CONNECTION` learns nothing from a 422.
+    `kind`, `address` and `settings` are checked only after the caller's right, so a caller
+    without `MANAGE_CONNECTION` gets 403, never a 422 that tells them about the connection.
 
     Parameters
     ----------
@@ -7042,7 +7041,7 @@ class AccessApplyIn(BaseModel):
 
 
 class AccessApplyOut(BaseModel):
-    """What an apply did, as the REST answer of `AccessService.apply`.
+    """What an apply of an access file did.
 
     Parameters
     ----------

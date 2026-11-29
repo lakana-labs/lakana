@@ -23,16 +23,16 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `AccessExportOut` |
+| `200` | The file's text. | `AccessExportOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `AccessExportOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `text` | text | yes |  |
+| `text` | text | yes | The file's YAML text; planning it unedited plans nothing. |
 
 ## `POST /api/v1/access/plan`
 
@@ -44,35 +44,35 @@ Request body (application/json, required): `AccessFileIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `file_name` | text | no |  |
-| `text` | text | yes |  |
-| `allow_lockout` | true or false | no |  |
+| `file_name` | text | no | The file's base name, which the messages use, such as ``access.yaml``. |
+| `text` | text | yes | The file's content. |
+| `allow_lockout` | true or false | no | Accept a file that drops the caller's own ``ADMIN`` role while another administrator remains. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `AccessPlanOut` |
+| `200` | The changes, drift and problems. | `AccessPlanOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `AccessPlanOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `file_name` | text | yes |  |
-| `file_sha256` | text | yes |  |
-| `manages` | list of text | yes |  |
-| `creates` | list of `AccessChangeOut` | yes |  |
-| `changed` | list of `AccessChangeOut` | yes |  |
-| `removals` | list of `AccessChangeOut` | yes |  |
-| `releases` | list of text | yes |  |
-| `starts` | list of text | yes |  |
-| `drift` | list of `AccessDriftOut` | yes |  |
-| `problems` | list of text | yes |  |
-| `fingerprint` | text | yes |  |
+| `file_name` | text | yes | The base name the messages use. |
+| `file_sha256` | text | yes | Hash of the file's text. |
+| `manages` | list of text | yes | The scopes the file manages; empty when it did not parse. |
+| `creates` | list of `AccessChangeOut` | yes | Entries the apply creates. |
+| `changed` | list of `AccessChangeOut` | yes | CI trust rules the apply changes in place. |
+| `removals` | list of `AccessChangeOut` | yes | Entries the apply removes. |
+| `releases` | list of text | yes | Managed scopes the file no longer lists. |
+| `starts` | list of text | yes | Scopes the file manages that no apply manages yet; changes made by hand there are refused once the file is applied. |
+| `drift` | list of `AccessDriftOut` | yes | Access in the scopes that did not come from the file. |
+| `problems` | list of text | yes | Every problem; an apply refuses while there is one. |
+| `fingerprint` | text | yes | Hash of the live state of the managed scopes, which an apply checks again. |
 
 ## `POST /api/v1/access/apply`
 
@@ -86,35 +86,35 @@ Request body (application/json, required): `AccessApplyIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `file_name` | text | no |  |
-| `text` | text | yes |  |
-| `plan_fingerprint` | text | yes |  |
-| `source_commit` | text or null | no |  |
-| `allow_lockout` | true or false | no |  |
+| `file_name` | text | no | The file's base name, which the messages and the record use. |
+| `text` | text | yes | The file's content. |
+| `plan_fingerprint` | text | yes | The ``fingerprint`` of the plan the caller reviewed (64 hex digits); the apply is refused with 409 when the file or access changed since. |
+| `source_commit` | text or null | no | The commit the file came from, 7 to 64 hex digits; recorded with the apply. |
+| `allow_lockout` | true or false | no | Accept a file that drops the caller's own ``ADMIN`` role while another administrator remains. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `AccessApplyOut` |
+| `200` | The apply's id and counts. | `AccessApplyOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `AccessApplyOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `apply_id` | text (uuid) | yes |  |
-| `file_sha256` | text | yes |  |
-| `source_commit` | text or null | yes |  |
-| `created` | whole number | yes |  |
-| `changed` | whole number | yes |  |
-| `removed` | whole number | yes |  |
-| `released` | list of text | yes |  |
-| `applied_at` | text (date-time) | yes |  |
+| `apply_id` | text (uuid) | yes | Find the apply's audit events by it: each carries it as ``access_apply_id``. |
+| `file_sha256` | text | yes | SHA-256 of the applied text, 64 hex digits. |
+| `source_commit` | text or null | yes | `--source-commit` as sent, lower case, or `null`. |
+| `created` | whole number | yes | Count of new entries. |
+| `changed` | whole number | yes | Count of CI trust rules updated in place. |
+| `removed` | whole number | yes | Count of entries taken away. |
+| `released` | list of text | yes | Scopes that are no longer managed after this apply. |
+| `applied_at` | text (date-time) | yes | Commit time of the apply, UTC. |
 
 ## `GET /api/v1/access/managed-scopes`
 
@@ -126,10 +126,10 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `ManagedScopeBriefOut` |
+| `200` | Each managed scope. | list of `ManagedScopeBriefOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/access/status`
 
@@ -141,14 +141,14 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `AccessStatusOut` |
+| `200` | Each managed scope with its last apply, and each override not yet taken into account. | `AccessStatusOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `AccessStatusOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `scopes` | list of `ManagedScopeOut` | yes |  |
-| `overrides` | list of `AccessOverrideOut` | yes |  |
+| `scopes` | list of `ManagedScopeOut` | yes | Every managed scope, sorted by name. |
+| `overrides` | list of `AccessOverrideOut` | yes | Every open override, oldest first. |

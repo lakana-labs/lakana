@@ -9,9 +9,11 @@ import pytest
 from fastapi import APIRouter, FastAPI, Path, Query, params
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from pydantic import BaseModel, Field
 
 from lakana_server.api.responses import ERROR_MEANING, ErrorOut, errors
 from lakana_server.api.routing import (
+    VALIDATION_MEANING,
     AuthenticateFirstRoute,
     describe_openapi,
     parameter_docs,
@@ -328,3 +330,200 @@ def test_only_a_route_that_sets_the_next_cursor_header_documents_it() -> None:
         for method in sorted(route.methods or ())
     ]
     assert wrong == []
+
+
+class ThingIn(BaseModel):
+    """Request body for a thing.
+
+    Sent by the web interface and the CLI.
+
+    Parameters
+    ----------
+    name
+        The thing's name,
+        unique.
+    size
+        Not used: the field says it itself.
+
+    Notes
+    -----
+    Built by the service; a maintainer's note.
+    """
+
+    name: str
+    size: int = Field(default=1, description="How big.")
+    colour: str = ""
+
+
+def test_a_model_s_fields_take_their_text_from_its_parameters_section() -> None:
+    """Field descriptions were empty on every REST page (#654); the docstring has them.
+
+    The model's description is its public part, the text before the first section; a
+    description set on the field wins, and the other sections stay out.
+    """
+    router = APIRouter(route_class=AuthenticateFirstRoute)
+
+    @router.post("/x", status_code=204)
+    def route(body: ThingIn) -> None:
+        """Make a thing."""
+
+    schema = _app_with(router)["components"]["schemas"]["ThingIn"]
+    assert (
+        schema["description"]
+        == "Request body for a thing.\n\nSent by the web interface and the CLI."
+    )
+    properties = schema["properties"]
+    assert properties["name"]["description"] == "The thing's name, unique."
+    assert properties["size"]["description"] == "How big."
+    assert "description" not in properties["colour"]
+
+
+def test_a_model_with_sections_only_has_no_description() -> None:
+    """An empty public part leaves no description rather than the maintainer's sections."""
+
+    class Bare(BaseModel):
+        x: int
+
+    Bare.__doc__ = "Parameters\n----------\nx\n    The x.\n"
+    router = APIRouter(route_class=AuthenticateFirstRoute)
+
+    @router.get("/x", response_model=Bare)
+    def route() -> None:
+        """Show the thing."""
+
+    schema = _app_with(router)["components"]["schemas"]["Bare"]
+    assert "description" not in schema
+    assert schema["properties"]["x"]["description"] == "The x."
+
+
+def test_a_successful_answer_says_what_the_route_returns() -> None:
+    """FastAPI's "Successful Response" said nothing; the docstring's ``Returns`` text does."""
+    router = APIRouter(route_class=AuthenticateFirstRoute)
+
+    @router.get("/x")
+    def show() -> int:
+        """Show the thing.
+
+        Returns
+        -------
+        int
+            The thing's number,
+            counted from one.
+        """
+        return 1
+
+    @router.post("/x", status_code=201, response_model=int)
+    def make() -> None:
+        """Make a thing."""
+
+    @router.delete("/x", status_code=204)
+    def drop() -> None:
+        """Drop the thing."""
+
+    @router.patch("/x", status_code=204)
+    def end() -> None:
+        """End the thing.
+
+        Returns
+        -------
+        None
+            204, clearing the cookie.
+        """
+
+    @router.post("/y", status_code=204)
+    def bare() -> None:
+        """Bare.
+
+        Returns
+        -------
+        None
+            204.
+        """
+
+    @router.put("/x", responses={200: {"description": "Mine."}})
+    def put() -> int:
+        """Put the thing.
+
+        Returns
+        -------
+        int
+            Not used.
+        """
+        return 1
+
+    paths = _app_with(router)["paths"]["/x"]
+    assert (
+        paths["get"]["responses"]["200"]["description"] == "The thing's number, counted from one."
+    )
+    assert paths["post"]["responses"]["201"]["description"] == "Created."
+    assert paths["delete"]["responses"]["204"]["description"] == "No Content."
+    assert paths["put"]["responses"]["200"]["description"] == "Mine."
+    assert paths["patch"]["responses"]["204"]["description"] == "No Content: clearing the cookie."
+    y = _app_with(router)["paths"]["/y"]["post"]["responses"]["204"]
+    assert y["description"] == "No Content."
+
+
+def test_a_validation_error_says_what_it_means() -> None:
+    """FastAPI's "Validation Error" named the class; the answer says what to look at."""
+    router = APIRouter(route_class=AuthenticateFirstRoute)
+
+    @router.get("/x")
+    def route(limit: int = 3) -> None:
+        """Show the thing.
+
+        Parameters
+        ----------
+        limit
+            How many.
+        """
+
+    answer = _app_with(router)["paths"]["/x"]["get"]["responses"]["422"]
+    assert answer["description"] == VALIDATION_MEANING
+
+
+class BigThingOut(ThingIn):
+    """A thing with more.
+
+    Parameters
+    ----------
+    extra
+        The more.
+    """
+
+    extra: str = ""
+
+
+class Holder(BaseModel):
+    """Holds things.
+
+    Parameters
+    ----------
+    things
+        The things.
+    answer
+        Sent as ``reply``.
+    shown
+        Answered as ``seen``.
+    """
+
+    things: list[BigThingOut] = Field(default_factory=list)
+    answer: str = Field(default="", alias="reply")
+    shown: str = Field(default="", serialization_alias="seen")
+
+
+def test_a_field_a_model_inherits_takes_the_text_of_the_base_s_docstring() -> None:
+    """A subclass's docstring describes only what it adds; the base describes the rest."""
+    router = APIRouter(route_class=AuthenticateFirstRoute)
+
+    @router.get("/x", response_model=Holder)
+    def route() -> None:
+        """Show the things."""
+
+    schemas = _app_with(router)["components"]["schemas"]
+    big = schemas["BigThingOut"]["properties"]
+    assert big["extra"]["description"] == "The more."
+    assert big["name"]["description"] == "The thing's name, unique."
+    holder = schemas["Holder"]["properties"]
+    assert holder["things"]["description"] == "The things."
+    assert holder["reply"]["description"] == "Sent as ``reply``."  # a field's alias
+    assert holder["seen"]["description"] == "Answered as ``seen``."

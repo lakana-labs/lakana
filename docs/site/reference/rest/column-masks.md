@@ -28,42 +28,42 @@ Request body (application/json, required): `ColumnMaskCreate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `principal` | text or null | no |  |
-| `group` | text or null | no |  |
-| `environment` | text | yes |  |
-| `namespace` | text | yes |  |
-| `table` | text | yes |  |
-| `column` | text | yes |  |
-| `expression` | text | yes |  |
+| `principal` | text or null | no | Name of the principal this mask applies to, or `None` if applying to a group. |
+| `group` | text or null | no | Name of the group this mask applies to, or `None` if applying to a principal. |
+| `environment` | text | yes | The environment the masked table lives in. |
+| `namespace` | text | yes | The dot-joined namespace path, such as ``gold.sales``. |
+| `table` | text | yes | The table name. |
+| `column` | text | yes | The masked column's name. |
+| `expression` | text | yes | The replacement value. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `ColumnMaskOut` |
+| `201` | The created column mask. | `ColumnMaskOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `ColumnMaskOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `principal_id` | text (uuid) or null | yes |  |
-| `group_id` | text (uuid) or null | yes |  |
-| `environment` | text | yes |  |
-| `namespace` | text | yes |  |
-| `table` | text | yes |  |
-| `column` | text | yes |  |
-| `expression` | text | yes |  |
-| `created_by` | text (uuid) | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `bound` | true or false | yes |  |
-| `principal` | `SubjectPrincipalOut` or null | no |  |
-| `group` | text or null | no |  |
+| `id` | text (uuid) | yes | The column mask's id. |
+| `principal_id` | text (uuid) or null | yes | The principal this mask applies to, or `None` if it applies to a group. |
+| `group_id` | text (uuid) or null | yes | The group this mask applies to, or `None` if it applies to a principal. |
+| `environment` | text | yes | The environment this mask applies to. |
+| `namespace` | text | yes | The dot-joined namespace path this mask applies to. |
+| `table` | text | yes | The table this mask applies to. |
+| `column` | text | yes | The masked column's name, as the table has it now. |
+| `expression` | text | yes | The replacement value. |
+| `created_by` | text (uuid) | yes | The principal who created this mask. |
+| `created_at` | text (date-time) | yes | When this mask was created. |
+| `bound` | true or false | yes | As `RowFilterOut.bound`. |
+| `principal` | `SubjectPrincipalOut` or null | no | Who the principal is by name: its id, name and type (`user` or `service`), or `None` when the mask applies to a group, or when a server read the name just as the principal was deleted. |
+| `group` | text or null | no | The name of the group, or `None` when the mask applies to a principal. |
 
 ## `GET /api/v1/column-masks`
 
@@ -89,11 +89,11 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `ColumnMaskOut` |
+| `200` | The matching column masks. | list of `ColumnMaskOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `DELETE /api/v1/column-masks/{column_mask_id}`
 
@@ -117,9 +117,9 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |

@@ -19,31 +19,31 @@ Request body (application/json, required): `PackageIndexCreate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `url` | text | yes |  |
-| `credential_secret` | text or null | no |  |
+| `name` | text | yes | Unique name; no dots, no control or format character, no line separator and no space at either end. |
+| `url` | text | yes | ``https://host/path`` of the index, without a user name or password. |
+| `credential_secret` | text or null | no | Name of the secret that holds ``username`` and ``password``, per environment. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `PackageIndexOut` |
+| `201` | The registered index. | `PackageIndexOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `PackageIndexOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `name` | text | yes |  |
-| `url` | text | yes |  |
-| `credential_secret` | text or null | yes |  |
-| `created_by` | text (uuid) or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `updated_at` | text (date-time) | yes |  |
+| `id` | text (uuid) | yes | The index's id. |
+| `name` | text | yes | Its name. |
+| `url` | text | yes | Its URL, in stored form. |
+| `credential_secret` | text or null | yes | The bound secret's name. |
+| `created_by` | text (uuid) or null | yes | Who registered it. |
+| `created_at` | text (date-time) | yes | When. |
+| `updated_at` | text (date-time) | yes | Last change. |
 
 ## `GET /api/v1/package-indexes`
 
@@ -55,10 +55,10 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `PackageIndexOut` |
+| `200` | Sorted by name. | list of `PackageIndexOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/package-indexes/{name}`
 
@@ -76,23 +76,23 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `PackageIndexOut` |
+| `200` | The index. | `PackageIndexOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `PackageIndexOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `name` | text | yes |  |
-| `url` | text | yes |  |
-| `credential_secret` | text or null | yes |  |
-| `created_by` | text (uuid) or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `updated_at` | text (date-time) | yes |  |
+| `id` | text (uuid) | yes | The index's id. |
+| `name` | text | yes | Its name. |
+| `url` | text | yes | Its URL, in stored form. |
+| `credential_secret` | text or null | yes | The bound secret's name. |
+| `created_by` | text (uuid) or null | yes | Who registered it. |
+| `created_at` | text (date-time) | yes | When. |
+| `updated_at` | text (date-time) | yes | Last change. |
 
 ## `PATCH /api/v1/package-indexes/{name}`
 
@@ -112,31 +112,31 @@ Request body (application/json, required): `PackageIndexUpdate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `url` | text or null | no |  |
-| `credential_secret` | text or null | no |  |
+| `url` | text or null | no | New URL. |
+| `credential_secret` | text or null | no | New secret name. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `PackageIndexOut` |
+| `200` | The updated index. | `PackageIndexOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `PackageIndexOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `name` | text | yes |  |
-| `url` | text | yes |  |
-| `credential_secret` | text or null | yes |  |
-| `created_by` | text (uuid) or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `updated_at` | text (date-time) | yes |  |
+| `id` | text (uuid) | yes | The index's id. |
+| `name` | text | yes | Its name. |
+| `url` | text | yes | Its URL, in stored form. |
+| `credential_secret` | text or null | yes | The bound secret's name. |
+| `created_by` | text (uuid) or null | yes | Who registered it. |
+| `created_at` | text (date-time) | yes | When. |
+| `updated_at` | text (date-time) | yes | Last change. |
 
 ## `DELETE /api/v1/package-indexes/{name}`
 
@@ -154,8 +154,8 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |

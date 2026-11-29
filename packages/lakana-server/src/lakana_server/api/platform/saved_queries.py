@@ -359,7 +359,7 @@ def delete_saved_query(
     Returns
     -------
     Response
-        Empty, with status 204.
+        204.
 
     Raises
     ------

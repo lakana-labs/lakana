@@ -25,41 +25,41 @@ Request body (application/json, required): `ConnectionCreate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
+| `name` | text | yes | Lower-case letters, digits and ``-``, starting with a letter, at most 63; unique in the environment. Never changes. |
 | `kind` | one of `postgresql`, `mariadb`, `sqlite-file`, `http`, `s3`, `gcs`, `azure`, `directory`, `tcp` | yes | The kind of source. |
-| `address` | mapping of text to any | yes |  |
-| `settings` | mapping of text to any | no |  |
-| `secret` | text or null | no |  |
-| `secret_values` | mapping of text to text (password) or null | no |  |
+| `address` | mapping of text to any | yes | Where the source is, by kind (``host``, ``port``, ``database``; ``base_url``; ...). |
+| `settings` | mapping of text to any | no | How to reach it, by kind (``user``, ``tls``, ``ca_certificate``; ``auth``; ...). |
+| `secret` | text or null | no | The name of an existing secret of the environment to use. |
+| `secret_values` | mapping of text to text (password) or null | no | Values of a new secret ``&lt;name&gt;-connection`` (or the next free ``&lt;name&gt;-connection-N``), born bound to the connection. Never echoed. At most one of `secret` and `secret_values`. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `ConnectionOut` |
+| `201` | The created connection. | `ConnectionOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `ConnectionOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `kind` | text | yes |  |
-| `address` | mapping of text to any | yes |  |
-| `settings` | mapping of text to any | yes |  |
-| `secret` | text or null | yes |  |
-| `declared_by` | list of `DeclaringAssetOut` | yes |  |
-| `created_by` | text | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `updated_at` | text (date-time) | yes |  |
-| `environment` | text | yes |  |
-| `last_test` | `ConnectionLastTestOut` or null | yes |  |
-| `actions` | list of one of `test`, `update`, `delete`, `name_secret` | yes |  |
-| `last_run_failure` | `ConnectionRunFailureOut` or null | no |  |
+| `name` | text | yes | Its name. |
+| `kind` | text | yes | Its kind. |
+| `address` | mapping of text to any | yes | Its address, with defaults filled in. |
+| `settings` | mapping of text to any | yes | Its settings, with defaults filled in; a ``ca_certificate`` is shown as its SHA-256 fingerprints (``sha256:&lt;hex&gt;``), never as the certificate. |
+| `secret` | text or null | yes | The name of the secret it uses, or `null`. |
+| `declared_by` | list of `DeclaringAssetOut` | yes | The assets whose deployed version declares it; a delete is refused while any does. |
+| `created_by` | text | yes | The name of the principal who created it. |
+| `created_at` | text (date-time) | yes | When it was created. |
+| `updated_at` | text (date-time) | yes | When it was last changed. |
+| `environment` | text | yes | The name of its environment. |
+| `last_test` | `ConnectionLastTestOut` or null | yes | Its newest test of any state (queued, running or done), or `null` if it was never tested. A change keeps it: a test that finished before `updated_at` tested the connection as it was. Every reader gets its `state`, `outcome` and `finished_at`; its `id`, `created_at`, `message` and `requested_by` only a holder of `MANAGE_CONNECTION` on the environment, and for anyone else those keys are absent. |
+| `actions` | list of one of `test`, `update`, `delete`, `name_secret` | yes | What the caller's rights allow on it: ``test``, ``update`` and ``delete`` with `MANAGE_CONNECTION` on the environment, and ``name_secret`` (naming a secret not bound to it, or a change that could send its secret somewhere new without new values) with `MANAGE_SECRET` there too; `[]` for a reader. The server decides every request again. |
+| `last_run_failure` | `ConnectionRunFailureOut` or null | no | The newest run that failed on it (`ConnectionRunFailureOut`), for a caller who may read the environment's runs; `null` when there is none, or the caller may not read it. |
 
 ## `GET /api/v1/environments/{environment_name}/connections`
 
@@ -81,18 +81,18 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `ConnectionPage` |
+| `200` | The connections of this page, and the cursor of the next. | `ConnectionPage` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `ConnectionPage`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `items` | list of `ConnectionOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
+| `items` | list of `ConnectionOut` | yes | The connections of this page. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` to fetch the next page; `null` on the last page. |
 
 ## `GET /api/v1/environments/{environment_name}/connections/{connection_name}`
 
@@ -111,29 +111,29 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `ConnectionOut` |
+| `200` | The connection. | `ConnectionOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `ConnectionOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `kind` | text | yes |  |
-| `address` | mapping of text to any | yes |  |
-| `settings` | mapping of text to any | yes |  |
-| `secret` | text or null | yes |  |
-| `declared_by` | list of `DeclaringAssetOut` | yes |  |
-| `created_by` | text | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `updated_at` | text (date-time) | yes |  |
-| `environment` | text | yes |  |
-| `last_test` | `ConnectionLastTestOut` or null | yes |  |
-| `actions` | list of one of `test`, `update`, `delete`, `name_secret` | yes |  |
-| `last_run_failure` | `ConnectionRunFailureOut` or null | no |  |
+| `name` | text | yes | Its name. |
+| `kind` | text | yes | Its kind. |
+| `address` | mapping of text to any | yes | Its address, with defaults filled in. |
+| `settings` | mapping of text to any | yes | Its settings, with defaults filled in; a ``ca_certificate`` is shown as its SHA-256 fingerprints (``sha256:&lt;hex&gt;``), never as the certificate. |
+| `secret` | text or null | yes | The name of the secret it uses, or `null`. |
+| `declared_by` | list of `DeclaringAssetOut` | yes | The assets whose deployed version declares it; a delete is refused while any does. |
+| `created_by` | text | yes | The name of the principal who created it. |
+| `created_at` | text (date-time) | yes | When it was created. |
+| `updated_at` | text (date-time) | yes | When it was last changed. |
+| `environment` | text | yes | The name of its environment. |
+| `last_test` | `ConnectionLastTestOut` or null | yes | Its newest test of any state (queued, running or done), or `null` if it was never tested. A change keeps it: a test that finished before `updated_at` tested the connection as it was. Every reader gets its `state`, `outcome` and `finished_at`; its `id`, `created_at`, `message` and `requested_by` only a holder of `MANAGE_CONNECTION` on the environment, and for anyone else those keys are absent. |
+| `actions` | list of one of `test`, `update`, `delete`, `name_secret` | yes | What the caller's rights allow on it: ``test``, ``update`` and ``delete`` with `MANAGE_CONNECTION` on the environment, and ``name_secret`` (naming a secret not bound to it, or a change that could send its secret somewhere new without new values) with `MANAGE_SECRET` there too; `[]` for a reader. The server decides every request again. |
+| `last_run_failure` | `ConnectionRunFailureOut` or null | no | The newest run that failed on it (`ConnectionRunFailureOut`), for a caller who may read the environment's runs; `null` when there is none, or the caller may not read it. |
 
 ## `PATCH /api/v1/environments/{environment_name}/connections/{connection_name}`
 
@@ -154,40 +154,40 @@ Request body (application/json, required): `ConnectionUpdate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `address` | mapping of text to any or null | no |  |
-| `settings` | mapping of text to any or null | no |  |
-| `secret` | text or null | no |  |
-| `secret_values` | mapping of text to text (password) or null | no |  |
-| `clear` | list of text | no |  |
+| `address` | mapping of text to any or null | no | Address keys to change; a key set to `null` is removed. |
+| `settings` | mapping of text to any or null | no | Settings keys to change; a key set to `null` is removed. |
+| `secret` | text or null | no | The name of a secret of the environment to use instead. |
+| `secret_values` | mapping of text to text (password) or null | no | New values: they set the connection's own secret again, or create ``&lt;name&gt;-connection`` (or the next free name) when it has none. Never echoed. |
+| `clear` | list of text | no | ``secret`` (stop using the secret and unbind it) and settings keys to remove. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `ConnectionOut` |
+| `200` | The changed connection. | `ConnectionOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `ConnectionOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `kind` | text | yes |  |
-| `address` | mapping of text to any | yes |  |
-| `settings` | mapping of text to any | yes |  |
-| `secret` | text or null | yes |  |
-| `declared_by` | list of `DeclaringAssetOut` | yes |  |
-| `created_by` | text | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `updated_at` | text (date-time) | yes |  |
-| `environment` | text | yes |  |
-| `last_test` | `ConnectionLastTestOut` or null | yes |  |
-| `actions` | list of one of `test`, `update`, `delete`, `name_secret` | yes |  |
-| `last_run_failure` | `ConnectionRunFailureOut` or null | no |  |
+| `name` | text | yes | Its name. |
+| `kind` | text | yes | Its kind. |
+| `address` | mapping of text to any | yes | Its address, with defaults filled in. |
+| `settings` | mapping of text to any | yes | Its settings, with defaults filled in; a ``ca_certificate`` is shown as its SHA-256 fingerprints (``sha256:&lt;hex&gt;``), never as the certificate. |
+| `secret` | text or null | yes | The name of the secret it uses, or `null`. |
+| `declared_by` | list of `DeclaringAssetOut` | yes | The assets whose deployed version declares it; a delete is refused while any does. |
+| `created_by` | text | yes | The name of the principal who created it. |
+| `created_at` | text (date-time) | yes | When it was created. |
+| `updated_at` | text (date-time) | yes | When it was last changed. |
+| `environment` | text | yes | The name of its environment. |
+| `last_test` | `ConnectionLastTestOut` or null | yes | Its newest test of any state (queued, running or done), or `null` if it was never tested. A change keeps it: a test that finished before `updated_at` tested the connection as it was. Every reader gets its `state`, `outcome` and `finished_at`; its `id`, `created_at`, `message` and `requested_by` only a holder of `MANAGE_CONNECTION` on the environment, and for anyone else those keys are absent. |
+| `actions` | list of one of `test`, `update`, `delete`, `name_secret` | yes | What the caller's rights allow on it: ``test``, ``update`` and ``delete`` with `MANAGE_CONNECTION` on the environment, and ``name_secret`` (naming a secret not bound to it, or a change that could send its secret somewhere new without new values) with `MANAGE_SECRET` there too; `[]` for a reader. The server decides every request again. |
+| `last_run_failure` | `ConnectionRunFailureOut` or null | no | The newest run that failed on it (`ConnectionRunFailureOut`), for a caller who may read the environment's runs; `null` when there is none, or the caller may not read it. |
 
 ## `DELETE /api/v1/environments/{environment_name}/connections/{connection_name}`
 
@@ -206,12 +206,12 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `POST /api/v1/environments/{environment_name}/connections/{connection_name}/tests`
 
@@ -230,23 +230,23 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `202` | Successful Response | `ConnectionTestOut` |
+| `202` | The queued test. | `ConnectionTestOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `ConnectionTestOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `state` | text | yes |  |
-| `outcome` | text or null | yes |  |
-| `message` | text or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `finished_at` | text (date-time) or null | yes |  |
+| `id` | text (uuid) | yes | The test's id. |
+| `state` | text | yes | ``queued``, ``running`` or ``done``. |
+| `outcome` | text or null | yes | What the test found once ``done``: ``ok``, ``dns``, ``refused``, ``timeout``, ``tls``, ``not_allowed``, ``root_unavailable``, ``not_found``, ``credentials`` or ``failed``; `null` before. |
+| `message` | text or null | yes | What it found, redacted, at most 1,000 characters; `null` before it is done. |
+| `created_at` | text (date-time) | yes | When it was requested. |
+| `finished_at` | text (date-time) or null | yes | When it was done; `null` before. |
 
 ## `GET /api/v1/environments/{environment_name}/connections/{connection_name}/tests/{test_id}`
 
@@ -266,22 +266,22 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `ConnectionTestOut` |
+| `200` | The test. | `ConnectionTestOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `ConnectionTestOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `state` | text | yes |  |
-| `outcome` | text or null | yes |  |
-| `message` | text or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `finished_at` | text (date-time) or null | yes |  |
+| `id` | text (uuid) | yes | The test's id. |
+| `state` | text | yes | ``queued``, ``running`` or ``done``. |
+| `outcome` | text or null | yes | What the test found once ``done``: ``ok``, ``dns``, ``refused``, ``timeout``, ``tls``, ``not_allowed``, ``root_unavailable``, ``not_found``, ``credentials`` or ``failed``; `null` before. |
+| `message` | text or null | yes | What it found, redacted, at most 1,000 characters; `null` before it is done. |
+| `created_at` | text (date-time) | yes | When it was requested. |
+| `finished_at` | text (date-time) or null | yes | When it was done; `null` before. |
 
 ## `GET /api/v1/connections`
 
@@ -303,18 +303,18 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `ConnectionPage` |
+| `200` | The connections of this page, and the cursor of the next. | `ConnectionPage` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `ConnectionPage`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `items` | list of `ConnectionOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
+| `items` | list of `ConnectionOut` | yes | The connections of this page. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` to fetch the next page; `null` on the last page. |
 
 ## `GET /api/v1/connections/environments`
 
@@ -326,10 +326,10 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `ConnectionEnvironmentOut` |
+| `200` | The environments. | list of `ConnectionEnvironmentOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `POST /api/v1/environments/{environment_name}/connection-tests`
 
@@ -349,19 +349,19 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `202` | Successful Response | `ConnectionQueuedTestPage` |
+| `202` | A test for each connection of this page, and the cursor of the next. | `ConnectionQueuedTestPage` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `ConnectionQueuedTestPage`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `items` | list of `ConnectionQueuedTestOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
+| `items` | list of `ConnectionQueuedTestOut` | yes | One entry per connection, newest connection first. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` to test the next page; `null` on the last page. |
 
 ## `GET /api/v1/tasks/self/connections/{name}`
 
@@ -379,18 +379,18 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `TaskConnectionOut` |
+| `200` | The connection, its endpoints and its secret's values. | `TaskConnectionOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TaskConnectionOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `kind` | text | yes |  |
-| `address` | mapping of text to any | yes |  |
-| `settings` | mapping of text to any | yes |  |
-| `endpoints` | list of `EndpointOut` | yes |  |
-| `secret` | mapping of text to text or null | yes |  |
+| `name` | text | yes | The connection's name. |
+| `kind` | text | yes | Its kind. |
+| `address` | mapping of text to any | yes | Its address, with defaults filled in. |
+| `settings` | mapping of text to any | yes | Its settings, with defaults filled in; a ``ca_certificate`` in full. |
+| `endpoints` | list of `EndpointOut` | yes | Every host and port it reaches, in order. |
+| `secret` | mapping of text to text or null | yes | The values of its secret; `null` when it has none it may use. |
