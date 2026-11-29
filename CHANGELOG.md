@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.23.1](https://github.com/lakana-labs/lakana/compare/v0.23.0...v0.23.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* **ui:** keep the focus off the page when Cancelling… goes; read around Firefox's reflection crash ([#870](https://github.com/lakana-labs/lakana/issues/870)) ([3452a1b](https://github.com/lakana-labs/lakana/commit/3452a1b9e85163257b01912310617afbb91b632d))
+
+
+### Documentation
+
+* 0.23.0 was never published; 0.23.1 carries its changes ([#877](https://github.com/lakana-labs/lakana/issues/877)) ([fd7868e](https://github.com/lakana-labs/lakana/commit/fd7868e4151f47e500ee8662c4e204c5f66e6295))
+
 ## [0.23.0](https://github.com/lakana-labs/lakana/compare/v0.22.0...v0.23.0) (2026-11-28)
 
 
