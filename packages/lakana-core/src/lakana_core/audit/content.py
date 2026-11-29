@@ -344,12 +344,15 @@ SHOWN_FIELDS: frozenset[str] = frozenset(
         "tokens_revoked",
         "versions",
         "versions_closed",
+        "versions_filled",
         "versions_opened",
         # settings and changes
         "approved_options",
         # policy kinds, ids and column names of a write's schema change, never an expression
         "broken_policies",
         "changed",
+        # the columns a history write added (#426), names only
+        "columns_added",
         "filters",
         # an external table's file format: parquet, csv or json
         "format",

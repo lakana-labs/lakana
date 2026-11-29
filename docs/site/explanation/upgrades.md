@@ -141,6 +141,18 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 ## Notes for the next release
 
+### A history table can take a new column
+
+Migration `0092` adds the table `history_waiting_fills`; nothing in it has to be filled. A history
+asset whose `SELECT` returns a column its table lacks no longer fails with ``a history table keeps
+its columns``: the run adds the column and fills it in place in the versions that are current,
+without opening a version for it, and counts them as `versions_filled` in its `TABLE_WRITE` event
+and in the REST answer and the SDK's `HistoryResult` (which also name `columns_added`). A version
+whose key the `SELECT` lacks is filled the first time a value for it comes. Removing a column or
+changing its type is still refused, now with ``a run may add a column, never remove one``. A worker
+of an earlier release refuses such a run as before, so upgrade the workers with the server. See
+[Adding a column](../reference/history.md#adding-a-column).
+
 ### Your own SQL errors show on a table with a row filter or column mask
 
 No migration. When a query fails on a table with a row filter or column mask that applies to you,

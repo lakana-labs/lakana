@@ -4,15 +4,22 @@ from __future__ import annotations
 
 import uuid
 
+import pyarrow as pa
 import pytest
 from check_run_helpers import _append_ids, _check, _drain, _ids, _outside_table, _writes
-from sqlalchemy import update
+from pyiceberg.table import StaticTable
+from sqlalchemy import select, update
 from task_run_helpers import World, _engine, _entry, _exists, _start, _task
 
 from lakana_core.auth import AllowAllAuthorization
 from lakana_core.catalog.history import RUN_WROTE_MESSAGE
+from lakana_core.catalog.identity import namespace_exists
+from lakana_core.catalog.service import CatalogService
 from lakana_core.config import DEFAULT_MAX_HISTORY_OPEN_VERSIONS, QueryLimitsConfig
+from lakana_core.identifiers import TableRef
 from lakana_core.models import (
+    AuditEvent,
+    AuditEventType,
     Environment,
     QueryOrigin,
     QueryRun,
@@ -23,6 +30,7 @@ from lakana_core.models import (
     TaskStatus,
     WriteMode,
 )
+from lakana_core.storage.resolver import StorageResolver
 from lakana_worker import pipeline as pipeline_module
 from lakana_worker.pipeline import install_history_cap, run_one
 
@@ -294,3 +302,252 @@ def test_a_history_write_gives_its_memory_back_whether_or_not_it_lands(
 
     assert _task(world, "gold.dim_events").status is TaskStatus.SUCCEEDED
     assert trimmed == ["trim", "trim"]
+
+
+_PEOPLE = pa.schema(
+    [pa.field("id", pa.int64()), pa.field("name", pa.string()), ("tier", pa.string())]
+)
+"""The source of the history asset that gains a column: `tier` is the column it adds."""
+
+
+def _people(world: World, rows: list[tuple[int, str, str | None]]) -> None:
+    """Write `bronze.people` (id, name, tier), replacing what it held.
+
+    Parameters
+    ----------
+    world
+        The world.
+    rows
+        Its rows.
+    """
+    data = pa.Table.from_pylist(
+        [{"id": i, "name": n, "tier": t} for i, n, t in rows], schema=_PEOPLE
+    )
+    with world.session() as session:
+        catalog = CatalogService(session, StorageResolver(session), AllowAllAuthorization())
+        ref = TableRef.from_dotted("dev", "bronze.people")
+        exists = namespace_exists(session, "dev", "bronze") and catalog.table_exists(
+            world.admin, ref
+        )
+        if not namespace_exists(session, "dev", "bronze"):
+            catalog.create_namespace(world.admin, "dev", ref.namespace)
+        catalog.write_batches(
+            world.admin,
+            ref,
+            mode=WriteMode.REPLACE if exists else WriteMode.CREATE,
+            schema=data.schema,
+            batches=data.to_batches(),
+        )
+
+
+def _keeping_people(world: World, columns: str) -> None:
+    """Deploy `gold.dim_people`, the history of `bronze.people` on `id`, with some columns.
+
+    Parameters
+    ----------
+    world
+        The world.
+    columns
+        The SELECT's columns.
+    """
+    world.set_manifest(
+        _entry(
+            "gold.dim_people",
+            f"SELECT {columns} FROM bronze.people",
+            references=["bronze.people"],
+            materialize="table",
+            write_mode="history",
+            first_write_mode="create",
+            incremental_key=None,
+            write="history",
+            key=["id"],
+            watermark=None,
+            history={"valid_from": None, "close_missing": False},
+            retry_delay_seconds=0,
+            retries=0,
+        )
+    )
+
+
+def _versions(world: World) -> list[tuple[int, str, str | None, bool]]:
+    """Read every version of `gold.dim_people`.
+
+    Parameters
+    ----------
+    world
+        The world.
+
+    Returns
+    -------
+    list of tuple
+        ``(id, name, tier, is_current)`` per version, sorted; `tier` is `None` while the table
+        has no such column.
+    """
+    with world.session() as session:
+        loaded = CatalogService(
+            session, StorageResolver(session), AllowAllAuthorization()
+        ).load_table(world.admin, TableRef.from_dotted("dev", "gold.dim_people"))
+        table = StaticTable.from_metadata(loaded.metadata_location).scan().to_arrow()
+    tiers = (
+        table.column("tier").to_pylist() if "tier" in table.column_names else [None] * len(table)
+    )
+    return sorted(
+        zip(
+            table.column("id").to_pylist(),
+            table.column("name").to_pylist(),
+            tiers,
+            table.column("is_current").to_pylist(),
+            strict=True,
+        ),
+        key=lambda row: (row[0], not row[3], row[1]),
+    )
+
+
+def _run_people(world: World) -> TaskRun:
+    """Run the project once and give the history task.
+
+    Parameters
+    ----------
+    world
+        The world.
+
+    Returns
+    -------
+    TaskRun
+        The task run of `gold.dim_people`.
+    """
+    _start(world)
+    _drain(world)
+    return _task(world, "gold.dim_people")
+
+
+def _history_detail(world: World, task: TaskRun) -> dict[str, object]:
+    """Read the `TABLE_WRITE` event's detail of a task's history write.
+
+    Parameters
+    ----------
+    world
+        The world.
+    task
+        The task run.
+
+    Returns
+    -------
+    dict
+        The detail.
+    """
+    (write,) = _writes(world, task.id)
+    with world.session() as session:
+        events = session.scalars(
+            select(AuditEvent).where(AuditEvent.event_type == AuditEventType.TABLE_WRITE)
+        ).all()
+        (event,) = [e for e in events if e.detail.get("snapshot_id") == write.snapshot_id]
+        return dict(event.detail)
+
+
+def test_adding_a_column_fills_the_current_versions_in_place_and_the_run_records_it(
+    world: World,
+) -> None:
+    """The run that adds `tier` writes no version: the open ones take its value (#426)."""
+    _people(world, [(1, "Ada", "gold"), (2, "Grace", "silver")])
+    _keeping_people(world, "id, name")
+    assert _run_people(world).status is TaskStatus.SUCCEEDED
+    _keeping_people(world, "id, name, tier")
+
+    task = _run_people(world)
+
+    assert task.status is TaskStatus.SUCCEEDED, task.error_message
+    assert _versions(world) == [(1, "Ada", "gold", True), (2, "Grace", "silver", True)]
+    (write,) = _writes(world, task.id)
+    assert write.rows_written == 2
+    detail = _history_detail(world, task)
+    assert (detail["versions_opened"], detail["versions_closed"], detail["versions_filled"]) == (
+        0,
+        0,
+        2,
+    )
+    assert detail["columns_added"] == ["tier"]
+    assert _run_people(world).status is TaskStatus.SUCCEEDED
+    assert len(_versions(world)) == 2
+
+
+def test_a_key_that_also_changed_keeps_null_on_its_closed_version(world: World) -> None:
+    """Decision 2: the closed version keeps NULL, the new current version has the value."""
+    _people(world, [(1, "Ada", None), (2, "Grace", None)])
+    _keeping_people(world, "id, name")
+    assert _run_people(world).status is TaskStatus.SUCCEEDED
+    _people(world, [(1, "Ada", "gold"), (2, "Grace Hopper", "silver")])
+    _keeping_people(world, "id, name, tier")
+
+    task = _run_people(world)
+
+    assert task.status is TaskStatus.SUCCEEDED, task.error_message
+    assert _versions(world) == [
+        (1, "Ada", "gold", True),
+        (2, "Grace Hopper", "silver", True),
+        (2, "Grace", None, False),
+    ]
+    detail = _history_detail(world, task)
+    assert (detail["versions_opened"], detail["versions_closed"], detail["versions_filled"]) == (
+        1,
+        1,
+        1,
+    )
+
+
+def test_a_key_the_batch_lacks_is_filled_in_place_when_a_value_first_comes(
+    world: World,
+) -> None:
+    """Decision 3: a NULL left by the run that added the column is filled later, not versioned."""
+    _people(world, [(1, "Ada", None), (2, "Grace", None)])
+    _keeping_people(world, "id, name")
+    assert _run_people(world).status is TaskStatus.SUCCEEDED
+    _people(world, [(1, "Ada", "gold")])
+    _keeping_people(world, "id, name, tier")
+    assert _run_people(world).status is TaskStatus.SUCCEEDED
+    assert _versions(world) == [(1, "Ada", "gold", True), (2, "Grace", None, True)]
+    _people(world, [(1, "Ada", "gold"), (2, "Grace", "silver"), (3, "Edsger", None)])
+
+    task = _run_people(world)
+
+    assert task.status is TaskStatus.SUCCEEDED, task.error_message
+    assert _versions(world) == [
+        (1, "Ada", "gold", True),
+        (2, "Grace", "silver", True),
+        (3, "Edsger", None, True),
+    ]
+    detail = _history_detail(world, task)
+    assert (detail["versions_opened"], detail["versions_filled"]) == (1, 1)
+    _people(world, [(1, "Ada", "gold"), (2, "Grace", "silver"), (3, "Edsger", "bronze")])
+
+    later = _run_people(world)
+
+    assert later.status is TaskStatus.SUCCEEDED, later.error_message
+    assert _versions(world) == [
+        (1, "Ada", "gold", True),
+        (2, "Grace", "silver", True),
+        (3, "Edsger", "bronze", True),
+        (3, "Edsger", None, False),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("columns", "change"),
+    [("id", "removed name"), ("id, CAST(name AS BIGINT) AS name", "name")],
+    ids=["drop", "retype"],
+)
+def test_dropping_or_retyping_a_column_of_a_history_table_stays_refused(
+    world: World, columns: str, change: str
+) -> None:
+    """Decision 1: only adding a column needs no step; the table keeps the rest."""
+    _people(world, [(1, "1", None)])
+    _keeping_people(world, "id, name")
+    assert _run_people(world).status is TaskStatus.SUCCEEDED
+    _keeping_people(world, columns)
+
+    task = _run_people(world)
+
+    assert task.status is TaskStatus.FAILED
+    assert task.error_message is not None
+    assert change in task.error_message
+    assert _versions(world) == [(1, "1", None, True)]

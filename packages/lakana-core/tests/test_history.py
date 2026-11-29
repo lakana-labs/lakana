@@ -10,6 +10,8 @@ from datetime import UTC, date, datetime
 
 import pyarrow as pa
 import pytest
+from pyiceberg.schema import Schema
+from pyiceberg.types import NestedField, StringType
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -25,13 +27,16 @@ from lakana_core.catalog.history import (
     added_columns,
     check_history_batch,
     first_versions,
+    pack_waiting_keys,
     plan_history,
     run_clock,
     shown_type,
     surrogate_column,
     surrogate_keys,
     unchanged_rows,
+    unpack_waiting_keys,
     version_starts,
+    waiting_cells,
 )
 from lakana_core.catalog.merge import SDK_ADVICE, SQL_ADVICE, MergeAdvice, check_merge_batch
 from lakana_core.errors import ValidationError
@@ -1001,3 +1006,32 @@ def test_a_first_versions_declared_start_is_still_checked() -> None:
             starts=pa.array([T2], UTC_MICROS),
             valid_from="changed_at",
         )
+
+
+def test_waiting_keys_are_stored_in_sixteen_bytes_each_and_read_back() -> None:
+    """The stored form of the versions that wait for a first value (#426)."""
+    keys = ["ff" * 16, "00" * 16, "0123456789abcdef0123456789abcdef"]
+    packed = pack_waiting_keys(keys)
+    assert len(packed) == 48
+    assert unpack_waiting_keys(packed) == sorted(keys)
+    assert unpack_waiting_keys(pack_waiting_keys([])) == []
+
+
+def test_a_cell_waits_only_while_empty_and_held_for_a_column_the_table_still_has() -> None:
+    """A stored field id the schema lost, or an empty set, marks nothing (#426)."""
+    schema = Schema(
+        NestedField(1, "customer_id", StringType(), required=False),
+        NestedField(2, "segment", StringType(), required=False),
+    )
+    open_versions = pa.table(
+        {
+            "customer_id": ["A", "B", "C"],
+            "segment": ["x", None, None],
+            "dim_customer_key": ["a" * 32, "b" * 32, "c" * 32],
+        }
+    )
+    cells = waiting_cells(
+        open_versions, schema, {2: {"a" * 32, "b" * 32}, 9: {"c" * 32}, 1: set()}, table=TABLE
+    )
+    assert list(cells) == ["segment"]
+    assert cells["segment"].to_pylist() == [False, True, False]

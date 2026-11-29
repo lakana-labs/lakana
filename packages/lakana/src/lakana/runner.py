@@ -1762,7 +1762,7 @@ def _write_result(
                 expected_snapshot_id=expected,
                 **lineage,
             )
-            rows = kept.versions_opened + kept.versions_closed
+            rows = kept.versions_opened + kept.versions_closed + kept.versions_filled
             return {"status": "succeeded", "snapshot_id": kept.snapshot_id, "rows": rows}
         if description.write == "merge":
             merged = client.tables.merge(

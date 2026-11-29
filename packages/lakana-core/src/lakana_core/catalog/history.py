@@ -20,7 +20,7 @@ import functools
 import hashlib
 import json
 import uuid
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -36,7 +36,7 @@ from pyiceberg.table import DataScan
 from pyiceberg.table.metadata import TableMetadata
 from pyiceberg.table.snapshots import Snapshot
 from pyiceberg.table.update import AddSnapshotUpdate, TableRequirement, TableUpdate
-from pyiceberg.types import BooleanType, StringType, TimestamptzType
+from pyiceberg.types import BooleanType, NestedField, StringType, TimestamptzType
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -588,11 +588,26 @@ class HistoryPlan:
         The versions it opens, with their surrogate keys, in the table's Arrow schema.
     closed_missing
         How many of `closed` are keys the batch no longer returns.
+    filled
+        The open versions that stay open and take the first value of a column added after
+        they were opened (#426), in the table's Arrow schema; rewritten in place.
     """
 
     closed: pa.Table
     opened: pa.Table
     closed_missing: int
+    filled: pa.Table
+
+    @property
+    def versions_filled(self) -> int:
+        """Count the open versions filled in place.
+
+        Returns
+        -------
+        int
+            The rows of `filled`.
+        """
+        return self.filled.num_rows
 
     @property
     def versions_opened(self) -> int:
@@ -623,9 +638,9 @@ class HistoryPlan:
         Returns
         -------
         bool
-            False when it opens and closes nothing: nothing is committed then.
+            False when it opens, closes and fills nothing: no snapshot is committed then.
         """
-        return bool(self.versions_opened or self.versions_closed)
+        return bool(self.versions_opened or self.versions_closed or self.versions_filled)
 
 
 def _numbered(data: pa.Table, key: Sequence[str], name: str) -> pa.Table:
@@ -798,8 +813,9 @@ def plan_history(
     close_missing: bool,
     last_ends: Callable[[pa.Table, datetime], pa.Table],
     environment: str,
+    waiting: Mapping[str, pa.Array] | None = None,
 ) -> HistoryPlan:
-    """Diff a batch against the open versions and build the rows to close and to open.
+    """Diff a batch against the open versions and build the rows to close, open and fill.
 
     A batch row whose key has no open version opens one; one whose values (every column but
     the key) differ from its open version closes it at the new start and opens a new version;
@@ -807,6 +823,12 @@ def plan_history(
     `close_missing`, an open version whose key the batch lacks is closed at `clock`. A key the
     table never held opens its first version at `EARLIEST_START`; its declared start is checked
     all the same.
+
+    A cell in `waiting` is a column added after its open version was opened that has had no
+    value yet (#426): it matches any value, so it never changes a key. An open version that
+    stays open and gets a value for such a cell is filled in place (`HistoryPlan.filled`); one
+    that closes for a change in another column keeps NULL there, and its new version has the
+    value.
 
     Parameters
     ----------
@@ -834,11 +856,13 @@ def plan_history(
         only for batch keys without an open version.
     environment
         The table's environment, for the command in a message.
+    waiting
+        By column, one boolean per open version: whether its cell waits for a first value.
 
     Returns
     -------
     HistoryPlan
-        The rows to close and to open.
+        The rows to close, to open and to fill.
 
     Raises
     ------
@@ -873,13 +897,14 @@ def plan_history(
     new_rows = pc.filter(rows, pc.and_(pc.is_valid(rows), pc.is_null(opens)))
     pair_rows, pair_opens = pc.filter(rows, both), pc.filter(opens, both)
     same = pa.repeat(pa.scalar(True), len(pair_rows))
+    waiting = dict(waiting or {})
     for column in values:  # one column at a time: the surrogate and added columns are never copied
-        same = pc.and_(
-            same,
-            _same_values(
-                data.column(column).take(pair_rows), open_versions.column(column).take(pair_opens)
-            ),
+        alike = _same_values(
+            data.column(column).take(pair_rows), open_versions.column(column).take(pair_opens)
         )
+        if column in waiting:
+            alike = pc.or_(alike, waiting[column].take(pair_opens))
+        same = pc.and_(same, alike)
     changed_rows, changed_opens = (
         pc.filter(pair_rows, pc.invert(same)),
         pc.filter(pair_opens, pc.invert(same)),
@@ -930,11 +955,59 @@ def plan_history(
         IS_CURRENT,
         pa.repeat(pa.scalar(False), len(closing)),
     )
+    kept_rows, kept_opens = pc.filter(pair_rows, same), pc.filter(pair_opens, same)
+    filled = _filled(data, open_versions, kept_rows, kept_opens, waiting)
     return HistoryPlan(
         closed=closed.select(schema.names).cast(schema),
         opened=opened.select(schema.names).cast(schema),
         closed_missing=len(missing),
+        filled=filled.select(schema.names).cast(schema),
     )
+
+
+def _filled(
+    data: pa.Table,
+    open_versions: pa.Table,
+    rows: pa.Array,
+    opens: pa.Array,
+    waiting: Mapping[str, pa.Array],
+) -> pa.Table:
+    """Build the open versions that take a first value of a waiting column, and keep the rest.
+
+    Parameters
+    ----------
+    data
+        The batch.
+    open_versions
+        The open versions.
+    rows
+        The batch rows of the keys whose values did not change.
+    opens
+        Their open versions, pair by pair.
+    waiting
+        By column, one boolean per open version: whether its cell waits for a first value.
+
+    Returns
+    -------
+    pa.Table
+        The open versions with a waiting cell that the batch gives a value, that value set in
+        each such cell; empty when there is none.
+    """
+    fills = pa.repeat(pa.scalar(False), len(rows))
+    for column, cells in waiting.items():
+        fills = pc.or_(
+            fills, pc.and_(cells.take(opens), pc.is_valid(data.column(column).take(rows)))
+        )
+    rows, opens = pc.filter(rows, fills), pc.filter(opens, fills)
+    filled = open_versions.take(opens)
+    for column, cells in waiting.items():
+        value = pc.if_else(
+            cells.take(opens),
+            data.column(column).take(rows).combine_chunks(),
+            filled.column(column).combine_chunks(),
+        )
+        filled = filled.set_column(filled.schema.get_field_index(column), column, value)
+    return filled
 
 
 def recreate_hint(table: str, environment: str) -> str:
@@ -1310,6 +1383,10 @@ def check_history_table(
 def conform_batch(schema: Schema, data: pa.Table, *, table: str) -> pa.Table:
     """Check a batch against a history table's columns and cast it to their types.
 
+    A column the table lacks is kept, at the end, in its own type: the write adds it
+    (`added_schema`, #426). A column the table has but the batch lacks, or one whose type does
+    not fit, is refused: a history table keeps its columns.
+
     Parameters
     ----------
     schema
@@ -1322,31 +1399,74 @@ def conform_batch(schema: Schema, data: pa.Table, *, table: str) -> pa.Table:
     Returns
     -------
     pa.Table
-        The batch in the table's column order and Arrow types (the added columns left out).
+        The batch in the table's column order and Arrow types (the added columns left out),
+        then the columns the table lacks, as they came.
 
     Raises
     ------
     ValidationError
-        If the batch adds a column the table does not have or lacks one it has (named, with the
-        added column's type), or a type does not fit (`validate_arrow_schema`'s texts).
+        If the batch lacks a column the table has (named), or a type does not fit
+        (`validate_arrow_schema`'s texts).
     """
     added = set(added_columns(table))
     stored = Schema(*[field for field in schema.fields if field.name not in added])
     names = set(stored.column_names)
-    extra = [name for name in data.column_names if name not in names]
     gone = [name for name in stored.column_names if name not in data.column_names]
-    if extra or gone:
-        changes = [f"added {n} ({shown_type(data.schema.field(n).type)})" for n in extra]
-        changes += [f"removed {n}" for n in gone]
+    if gone:
+        changes = ", ".join(f"removed {n}" for n in gone)
         raise ValidationError(
-            f"The result does not match {table}'s columns ({', '.join(changes)}); a history "
-            f"table keeps its columns. Make the SELECT (or the Python asset's result) return the "
-            f"columns and types {table} has; to add a column, build a new history asset (its "
-            "history starts with its first run)."
+            f"The result does not match {table}'s columns ({changes}); a history table keeps "
+            f"its columns: a run may add a column, never remove one. Make the SELECT (or the "
+            f"Python asset's result) return every column {table} has, in its type; to drop a "
+            "column, build a new history asset (its history starts with its first run)."
         )
-    validate_arrow_schema(stored, data)
+    extra = [name for name in data.column_names if name not in names]
+    validate_arrow_schema(stored, data.select(stored.column_names))
     target = stored.as_arrow()
-    return data.select(target.names).cast(target)
+    conformed = data.select(target.names).cast(target)
+    for name in extra:
+        conformed = conformed.append_column(data.schema.field(name), data.column(name))
+    return conformed
+
+
+def added_schema(metadata: TableMetadata, data: pa.Table) -> Schema | None:
+    """Build the schema a history write gives its table when the batch adds columns (#426).
+
+    The new columns go after the table's own, optional, with field ids after the table's last
+    one, so a dropped column's id is never reused.
+
+    Parameters
+    ----------
+    metadata
+        The table's current metadata.
+    data
+        The conformed batch (`conform_batch`).
+
+    Returns
+    -------
+    Schema or None
+        The new schema, with the next schema id; `None` when the batch adds no column.
+
+    Raises
+    ------
+    ValidationError
+        If an added column's type has no Iceberg type (`arrow_to_iceberg_type`), an untyped
+        `NULL` among them.
+    """
+    current = metadata.schema()
+    names = set(current.column_names)
+    extra = [data.schema.field(name) for name in data.column_names if name not in names]
+    if not extra:
+        return None
+    fields = list(current.fields)
+    for number, field in enumerate(extra, start=metadata.last_column_id + 1):
+        kind = arrow_to_iceberg_type(field.type, field.name)
+        fields.append(NestedField(number, field.name, kind, required=False))
+    return Schema(
+        *fields,
+        schema_id=max(s.schema_id for s in metadata.schemas) + 1,
+        identifier_field_ids=list(current.identifier_field_ids),
+    )
 
 
 def _stream_batches(scan: DataScan) -> Iterator[pa.RecordBatch]:
@@ -1822,18 +1942,19 @@ def stage_history(
 ) -> StagedHistory:
     """Stage a history write as one snapshot, without a catalog behind it.
 
-    The open versions to close are rewritten copy-on-write with an overwrite whose filter
-    matches exactly them (open, and one of their surrogate keys), which adds them back closed;
-    then the new versions are appended. pyiceberg stages up to three snapshots; `fold_snapshots`
-    turns them into one on the table's current snapshot. Each closed row replaces its open self
-    one for one, so the staged snapshot must add exactly `versions_opened` rows net; any other
-    count means the filter matched an open version the plan did not close (two open versions
-    sharing a surrogate key), and the write is refused with every staged file deleted.
+    The open versions to close or to fill are rewritten copy-on-write with an overwrite whose
+    filter matches exactly them (open, and one of their surrogate keys), which adds them back
+    closed or filled; then the new versions are appended. pyiceberg stages up to three
+    snapshots; `fold_snapshots` turns them into one on the table's current snapshot. Each closed
+    or filled row replaces its open self one for one, so the staged snapshot must add exactly
+    `versions_opened` rows net; any other count means the filter matched an open version the
+    plan did not rewrite (two open versions sharing a surrogate key), and the write is refused
+    with every staged file deleted.
 
     Parameters
     ----------
     metadata
-        The table's current metadata.
+        The table's current metadata, with the write's added columns when it adds some.
     metadata_location
         Its location; an identifier here.
     file_io
@@ -1858,10 +1979,13 @@ def stage_history(
     surrogate = surrogate_column(table)
     tx = _static(metadata, metadata_location, file_io).transaction()
     try:
-        if plan.versions_closed:
-            closing = plan.closed.column(surrogate).to_pylist()
+        rewritten = plan.closed
+        if plan.versions_filled:
+            rewritten = pa.concat_tables([plan.closed, plan.filled])
+        if rewritten.num_rows:
+            closing = rewritten.column(surrogate).to_pylist()
             tx.overwrite(
-                plan.closed,
+                rewritten,
                 overwrite_filter=And(
                     EqualTo(term=IS_CURRENT, value=True), In(term=surrogate, literals=closing)
                 ),
@@ -1906,6 +2030,109 @@ def _net_records(updates: Sequence[TableUpdate]) -> int:
     return net
 
 
+def pack_waiting_keys(keys: Iterable[str]) -> bytes:
+    """Store surrogate keys as 16 bytes each, for `HistoryWaitingFill.surrogate_keys`.
+
+    Parameters
+    ----------
+    keys
+        Surrogate keys, 32 lowercase hex characters each.
+
+    Returns
+    -------
+    bytes
+        The keys' bytes, sorted, one after the other.
+    """
+    return b"".join(sorted(bytes.fromhex(key) for key in keys))
+
+
+def unpack_waiting_keys(packed: bytes) -> list[str]:
+    """Read the surrogate keys `pack_waiting_keys` stored.
+
+    Parameters
+    ----------
+    packed
+        The stored bytes.
+
+    Returns
+    -------
+    list of str
+        The keys, as 32 lowercase hex characters each.
+    """
+    return [packed[start : start + 16].hex() for start in range(0, len(packed), 16)]
+
+
+def waiting_cells(
+    open_versions: pa.Table, schema: Schema, waiting: Mapping[int, Collection[str]], *, table: str
+) -> dict[str, pa.Array]:
+    """Mark the cells of the open versions that wait for a first value of an added column.
+
+    A cell waits while it is NULL and its version was open when its column was added (its
+    surrogate key is stored for the column's field id). A version opened later, or one the
+    column has had a value in, does not wait: a value there is a change.
+
+    Parameters
+    ----------
+    open_versions
+        The open versions, in `schema`'s Arrow schema.
+    schema
+        The table's schema; a stored field id it no longer has is skipped.
+    waiting
+        The stored surrogate keys, by the added column's field id.
+    table
+        The table's dotted name, for the surrogate column.
+
+    Returns
+    -------
+    dict
+        By column name, one boolean per open version.
+    """
+    ids = {field.field_id: field.name for field in schema.fields}
+    keys = open_versions.column(surrogate_column(table)).combine_chunks()
+    cells: dict[str, pa.Array] = {}
+    for field_id, stored in waiting.items():
+        name = ids.get(field_id)
+        if name is None or not stored:
+            continue
+        held = pc.is_in(keys, value_set=pa.array(list(stored), pa.string()))
+        empty = pc.is_null(open_versions.column(name).combine_chunks())
+        cells[name] = pc.and_(pc.fill_null(held, False), empty)
+    return cells
+
+
+def keys_left_waiting(
+    open_versions: pa.Table, plan: HistoryPlan, columns: Sequence[str], *, table: str
+) -> dict[str, list[str]]:
+    """Find the open versions a write that adds columns leaves without a value in them (#426).
+
+    Parameters
+    ----------
+    open_versions
+        The open versions the write read, the added columns empty.
+    plan
+        What the write does.
+    columns
+        The columns it adds.
+    table
+        The table's dotted name, for the surrogate column.
+
+    Returns
+    -------
+    dict
+        By added column, the surrogate keys of the versions that stay open and get no value.
+    """
+    surrogate = surrogate_column(table)
+    closed = set(plan.closed.column(surrogate).to_pylist())
+    filled = plan.filled
+    keys = [key for key in open_versions.column(surrogate).to_pylist() if key not in closed]
+    left: dict[str, list[str]] = {}
+    for name in columns:
+        valued = filled.filter(pc.is_valid(filled.column(name))).column(surrogate).to_pylist()
+        taken = set(valued)
+        left[name] = [key for key in keys if key not in taken]
+    return left
+
+
 @dataclass(frozen=True)
 class HistoryResult:
     """What `CatalogService.history` committed.
@@ -1924,6 +2151,10 @@ class HistoryResult:
         Whether the write created the table.
     table_id
         The table's id; `None` only where a caller built the result itself.
+    versions_filled
+        Open versions that took the first value of an added column in place (#426).
+    columns_added
+        The columns the write added to the table.
     """
 
     snapshot_id: int | None
@@ -1932,3 +2163,5 @@ class HistoryResult:
     closed_missing: int
     created: bool = False
     table_id: uuid.UUID | None = None
+    versions_filled: int = 0
+    columns_added: tuple[str, ...] = ()

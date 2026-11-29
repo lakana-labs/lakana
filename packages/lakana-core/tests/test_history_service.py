@@ -569,9 +569,49 @@ def test_a_changed_key_is_refused(hist: Hist) -> None:
     )
 
 
-def test_a_result_with_another_column_is_refused(hist: Hist) -> None:
+def test_a_result_with_another_column_adds_it_and_fills_the_open_versions(hist: Hist) -> None:
+    """A history write may add a column; the open versions take its value in place (#426)."""
+    hist.run([("A", "north"), ("B", "south")], T1, first=True)
+    data = hist.batch([("A", "north"), ("B", "south")]).append_column(
+        "segment", pa.array(["x", None])
+    )
+
+    with mock.patch.object(service_module, "run_clock", return_value=T2):
+        result = hist.service.history(hist.admin, hist.ref(), data, key=["customer_id"])
+
+    assert (result.versions_opened, result.versions_closed, result.versions_filled) == (0, 0, 1)
+    assert result.columns_added == ("segment",)
+    rows = hist.static().scan().to_arrow()
+    assert sorted(
+        zip(rows["customer_id"].to_pylist(), rows["segment"].to_pylist(), strict=True)
+    ) == [
+        ("A", "x"),
+        ("B", None),
+    ]
+
+
+def test_a_column_added_with_no_value_anywhere_commits_the_schema_alone(hist: Hist) -> None:
+    """Nothing to fill: the write adds the column and no snapshot (#426)."""
     hist.run([("A", "north")], T1, first=True)
-    data = hist.batch([("A", "north")]).append_column("segment", pa.array(["x"]))
+    before = hist.static().metadata.current_snapshot_id
+    data = hist.batch([("A", "north")]).append_column("segment", pa.array([None], pa.string()))
+
+    with mock.patch.object(service_module, "run_clock", return_value=T2):
+        result = hist.service.history(hist.admin, hist.ref(), data, key=["customer_id"])
+
+    assert (result.snapshot_id, result.versions_filled, result.columns_added) == (
+        None,
+        0,
+        ("segment",),
+    )
+    table = hist.static()
+    assert table.metadata.current_snapshot_id == before
+    assert "segment" in table.schema().column_names
+
+
+def test_a_result_without_a_column_of_the_table_is_refused(hist: Hist) -> None:
+    hist.run([("A", "north")], T1, first=True)
+    data = hist.batch([("A", "north")]).drop_columns(["region"])
 
     with (
         mock.patch.object(service_module, "run_clock", return_value=T2),
@@ -580,10 +620,10 @@ def test_a_result_with_another_column_is_refused(hist: Hist) -> None:
         hist.service.history(hist.admin, hist.ref(), data, key=["customer_id"])
 
     assert str(info.value) == (
-        "The result does not match gold.dim_customer's columns (added segment (string)); a "
-        "history table keeps its columns. Make the SELECT (or the Python asset's result) return "
-        "the columns and types gold.dim_customer has; to add a column, build a new history asset "
-        "(its history starts with its first run)."
+        "The result does not match gold.dim_customer's columns (removed region); a history "
+        "table keeps its columns: a run may add a column, never remove one. Make the SELECT (or "
+        "the Python asset's result) return every column gold.dim_customer has, in its type; to "
+        "drop a column, build a new history asset (its history starts with its first run)."
     )
 
 

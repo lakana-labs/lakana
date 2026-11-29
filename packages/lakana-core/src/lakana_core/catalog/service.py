@@ -173,6 +173,7 @@ from lakana_core.catalog.history import (
     RUN_WROTE_MESSAGE,
     UTC_MICROS,
     HistoryResult,
+    added_schema,
     check_first_versions_order,
     check_history_batch,
     check_history_table,
@@ -180,14 +181,18 @@ from lakana_core.catalog.history import (
     conform_batch,
     count_open_versions,
     first_versions,
+    keys_left_waiting,
     newest_run_start,
+    pack_waiting_keys,
     plan_history,
     read_last_ends,
     read_open_versions,
     run_clock,
     stage_history,
     too_many_open_versions_message,
+    unpack_waiting_keys,
     version_starts,
+    waiting_cells,
     written_by_run,
 )
 from lakana_core.catalog.identity import artifact_refusal, resolve_table_id
@@ -379,6 +384,7 @@ from lakana_core.models import (
     Environment,
     EnvironmentDeployment,
     Grant,
+    HistoryWaitingFill,
     LineageEdge,
     Namespace,
     NotificationDelivery,
@@ -8519,6 +8525,16 @@ class CatalogService:
             environment=ref.environment,
         )
         rows = conform_batch(schema, rows, table=ref.dotted())
+        new_schema = added_schema(current, rows)
+        schema_updates: list[TableUpdate] = (
+            []
+            if new_schema is None
+            else [AddSchemaUpdate(schema_=new_schema), SetCurrentSchemaUpdate(schema_id=-1)]
+        )
+        base = apply_updates(current, schema_updates)
+        columns_added = tuple(
+            name for name in base.schema().column_names if name not in schema.column_names
+        )
         pins = self._write_pins(ref, row.id, current, expected_snapshot_id, pin)
         resolved = self._storage.for_environment(ref.environment)
         file_io = resolved.file_io
@@ -8545,19 +8561,25 @@ class CatalogService:
                     holder=advice.holder,
                 )
             )
+        open_versions = read_open_versions(
+            base,
+            file_io,
+            max_rows=max_rows,
+            max_bytes=max_open_bytes,
+            table=ref.dotted(),
+            holder=advice.holder,
+        )
+        waiting = waiting_cells(
+            open_versions, base.schema(), self._waiting_keys(row.id), table=ref.dotted()
+        )
+        for name in columns_added:
+            waiting[name] = pa.repeat(pa.scalar(True), open_versions.num_rows)
         plan = plan_history(
             rows,
-            read_open_versions(
-                current,
-                file_io,
-                max_rows=max_rows,
-                max_bytes=max_open_bytes,
-                table=ref.dotted(),
-                holder=advice.holder,
-            ),
+            open_versions,
             key=key,
             table=ref.dotted(),
-            schema=schema.as_arrow(),
+            schema=base.schema().as_arrow(),
             starts=starts,
             clock=clock,
             valid_from=valid_from,
@@ -8574,9 +8596,19 @@ class CatalogService:
                 holder=advice.holder,
             ),
             environment=ref.environment,
+            waiting=waiting,
         )
-        if not plan.changed:
+        if new_schema is not None:
+            self._store_waiting_keys(
+                row.id,
+                new_schema,
+                keys_left_waiting(open_versions, plan, columns_added, table=ref.dotted()),
+            )
+        if not plan.changed and not schema_updates:
             return HistoryResult(None, 0, 0, 0, table_id=row.id)
+        if not plan.changed:
+            self.commit_table(p, ref, requirements=pins, updates=schema_updates)
+            return HistoryResult(None, 0, 0, 0, table_id=row.id, columns_added=columns_added)
         if written_by_run(current, p.run_context):
             raise ValidationError(RUN_WROTE_MESSAGE.format(table=ref.dotted()))
         remaining = open_count + plan.versions_opened - plan.versions_closed
@@ -8597,7 +8629,7 @@ class CatalogService:
             table=ref.dotted(),
         )
         staged = stage_history(
-            current,
+            base,
             loaded.metadata_location,
             file_io,
             plan,
@@ -8614,15 +8646,17 @@ class CatalogService:
             unpublished=row.unpublished_run_id is not None,
             resolved=resolved,
             requirements=[*pins, *staged.requirements],
-            updates=staged.updates,
+            updates=[*schema_updates, *staged.updates],
             discarded=staged.discarded,
-            rows=plan.versions_opened + plan.versions_closed,
+            rows=plan.versions_opened + plan.versions_closed + plan.versions_filled,
             lineage=lineage,
             query_run_id=query_run_id,
             watermark=None,
             detail={
                 "versions_opened": plan.versions_opened,
                 "versions_closed": plan.versions_closed,
+                "versions_filled": plan.versions_filled,
+                "columns_added": list(columns_added),
                 "closed_missing": plan.closed_missing,
                 "key": key,
                 "valid_from": valid_from or "run",
@@ -8635,7 +8669,53 @@ class CatalogService:
             versions_closed=plan.versions_closed,
             closed_missing=plan.closed_missing,
             table_id=row.id,
+            versions_filled=plan.versions_filled,
+            columns_added=columns_added,
         )
+
+    def _waiting_keys(self, table_id: uuid.UUID) -> dict[int, set[str]]:
+        """Read the open versions of a history table that wait for a first value (#426).
+
+        Parameters
+        ----------
+        table_id
+            The table.
+
+        Returns
+        -------
+        dict
+            The surrogate keys of the waiting versions, by the added column's field id.
+        """
+        stored = self._session.scalars(
+            select(HistoryWaitingFill).where(HistoryWaitingFill.table_id == table_id)
+        )
+        return {row.field_id: set(unpack_waiting_keys(row.surrogate_keys)) for row in stored}
+
+    def _store_waiting_keys(
+        self, table_id: uuid.UUID, new_schema: Schema, waiting: Mapping[str, Sequence[str]]
+    ) -> None:
+        """Record the open versions a history write that adds columns leaves without a value.
+
+        Added to the session, so it commits with the write or not at all (#426).
+
+        Parameters
+        ----------
+        table_id
+            The table.
+        new_schema
+            The schema the write gives the table.
+        waiting
+            By added column, the surrogate keys of the versions left waiting
+            (`keys_left_waiting`).
+        """
+        for name, keys in waiting.items():
+            self._session.merge(
+                HistoryWaitingFill(
+                    table_id=table_id,
+                    field_id=new_schema.find_field(name).field_id,
+                    surrogate_keys=pack_waiting_keys(keys),
+                )
+            )
 
     def _write_pins(
         self,
