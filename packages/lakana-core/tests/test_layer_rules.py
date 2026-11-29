@@ -709,3 +709,58 @@ def test_a_generator_in_from_is_no_file_and_no_layer_read() -> None:
     assert file_references(asset) == set()
     assert asset.references == ()
     assert _issues(asset) == []
+
+
+def test_a_training_set_read_is_judged_like_an_input() -> None:
+    asset = _python(
+        "gold.churn_model",
+        'inputs={"train": lakana.training_set(spine="gold.spine", features=["gold.f", '
+        '"bronze.events.clicks", "raw.crm"])}, output="artifact"',
+        "ctx, train: DataFrame",
+    )
+    bronze = (
+        "`gold.churn_model` reads `bronze.events.clicks` (input `train`), which is in bronze, "
+        "but layers.gold.reads allows only silver and gold. Read the data from silver or gold "
+        "instead, or add bronze to layers.gold.reads in lakana.yaml"
+    )
+    source = (
+        "`gold.churn_model` reads `raw.crm` (input `train`), which is outside bronze, silver and "
+        "gold, so it is a source, and only bronze reads sources (layers.gold.reads). Load it into "
+        "bronze first with a bronze asset, then read the bronze table"
+    )
+    assert _issues(asset) == [
+        ("assets/gold/churn_model.py", 5, bronze),
+        ("assets/gold/churn_model.py", 5, source),
+    ]
+    [feature, _] = layer_issues(MEDALLION_LAYERS, [asset])
+    assert feature.targets == ("bronze.events.clicks", "bronze.events")
+
+
+def test_a_training_set_spine_is_judged_like_an_input() -> None:
+    asset = _python(
+        "gold.churn_model",
+        'inputs={"train": lakana.training_set(spine="bronze.spine", features=["gold.f"])}, '
+        'output="artifact"',
+        "ctx, train: DataFrame",
+    )
+    assert _issues(asset) == [
+        (
+            "assets/gold/churn_model.py",
+            5,
+            "`gold.churn_model` reads `bronze.spine` (input `train`), which is in bronze, but "
+            "layers.gold.reads allows only silver and gold. Read the data from silver or gold "
+            "instead, or add bronze to layers.gold.reads in lakana.yaml",
+        )
+    ]
+
+
+def test_a_table_read_twice_through_a_training_set_gives_one_issue() -> None:
+    asset = _python(
+        "gold.churn_model",
+        'inputs={"raw": "bronze.f", "train": lakana.training_set(spine="gold.spine", '
+        'features=["bronze.f", "bronze.f.x"])}, output="artifact"',
+        "ctx, raw: DataFrame, train: DataFrame",
+    )
+    [(_, line, message)] = _issues(asset)
+    assert line == 5
+    assert message.startswith("`gold.churn_model` reads `bronze.f` (input `raw`), which is in")

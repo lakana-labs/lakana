@@ -1046,7 +1046,10 @@ def test_a_training_set_may_list_the_most_names() -> None:
         ({"spine": "gold.s", "features": ["gold.f", 3]}, _FEATURES_TEXT),
         ({"spine": "gold.s", "features": ["gold..f"]}, _FEATURES_TEXT),
         ({"spine": "gold.s", "features": ["gold.f\x00"]}, _FEATURES_TEXT),
-        ({"spine": "gold.s", "features": ["gold.f", "gold.f"]}, "features= lists 'gold.f' twice"),
+        (
+            {"spine": "gold.s", "features": ["gold.f", "gold.f"]},
+            "features= lists 'gold.f' twice; list it once",
+        ),
         (
             {"spine": "gold.s", "features": [f"gold.f{i}" for i in range(101)]},
             "features= lists 101 names; at most 100 can be joined in one training set",

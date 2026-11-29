@@ -11,6 +11,7 @@ import ast
 import hashlib
 import threading
 import warnings
+from typing import NamedTuple
 
 import pydantic
 
@@ -24,10 +25,12 @@ from lakana_core.projects.asset_model import (
     EVOLVE_NEEDS_REPLACE,
     KEY_NONE,
     MAX_CONNECTIONS,
+    MAX_FEATURE_NAMES,
     MAX_KEEP_VERSIONS,
     WATERMARK_MESSAGE,
     WRITE_CHOICES,
     ParsedAsset,
+    TrainingSetDecl,
     key_issues,
     model_issues,
     write_choice_message,
@@ -139,6 +142,68 @@ _ONLY_DECORATOR = "the asset function must have @asset(...) as its only decorato
 _PARENTHESES = "write @asset(...) with parentheses"
 _NOT_LITERAL = object()
 _DUPLICATE_KEYS = object()
+_TRAINING_SET_FORM = (
+    "input {param!r}: a training set is written `lakana.training_set(spine=..., features=[...])` "
+    "with `import lakana`, or `training_set(...)` with `from lakana import training_set`; aliases, "
+    "variables and positional arguments are not resolved"
+)
+_TRAINING_SET_PREFIX = "training set {param!r}: "
+"""Put before each text `lakana.training_set` raises, so the deploy says which input it is."""
+# `lakana.training_set`'s texts, word for word (a parity test runs both sides).
+_SPINE_TEXT = 'spine= must name a table or view, such as "gold.churn_spine"'
+_FEATURES_TEXT = (
+    'features= must be a list of feature tables or "table.column" names, such as '
+    '["gold.customer_features"]'
+)
+_TRAINING_TIME_EMPTY = (
+    "time= must not be empty; name the spine's column that holds each row's time, or leave time= "
+    "out to use the time the spine's asset declares"
+)
+_TRAINING_SET_KEYWORDS = frozenset({"spine", "features", "time"})
+
+
+class _Bound(NamedTuple):
+    """How the module binds the names the decorator is read through, at one statement.
+
+    Parameters
+    ----------
+    asset
+        Whether ``from lakana import asset`` binds `asset` to `lakana.asset`.
+    module
+        Whether ``import lakana`` binds `lakana` to the module.
+    training_set
+        Whether ``from lakana import training_set`` binds `training_set` to
+        `lakana.training_set`.
+    """
+
+    asset: bool = False
+    module: bool = False
+    training_set: bool = False
+
+
+class _RawTrainingSet(NamedTuple):
+    """The keywords of a `training_set` call, as literals, before the SDK's checks.
+
+    Parameters
+    ----------
+    spine
+        The value of ``spine=``.
+    features
+        The value of ``features=``.
+    time
+        The value of ``time=``; `None` when not given.
+    """
+
+    spine: object
+    features: object
+    time: object = None
+
+
+_UNBOUND = _Bound()
+"""Neither `lakana`, `asset` nor `training_set` bound: what a module starts with."""
+
+_UNREADABLE_TRAINING_SET = object()
+"""An input whose value is a call the deploy cannot read as `lakana.training_set(...)`."""
 
 _Function = ast.FunctionDef | ast.AsyncFunctionDef
 
@@ -209,53 +274,69 @@ def _bound_names(node: ast.stmt) -> set[str]:
     return names
 
 
-def _bindings(node: ast.stmt, name_bound: bool, module_bound: bool) -> tuple[bool, bool]:
-    """Update how the module imports the decorator after one top-level statement.
+def _imports_from_lakana(node: ast.stmt, name: str) -> bool:
+    """Say whether a statement is ``from lakana import <name>``, without an alias.
 
     Parameters
     ----------
     node
-        The statement just executed.
-    name_bound
-        Whether `asset` was bound to `lakana.asset` before it.
-    module_bound
-        Whether `lakana` was bound to the module before it.
+        A top-level statement.
+    name
+        The name imported.
 
     Returns
     -------
-    tuple of bool
-        Whether ``from lakana import asset`` binds `asset`, and whether
-        ``import lakana`` binds `lakana`, now. An ``as`` alias binds neither, and a later
-        statement that binds the same name to anything else (an assignment, a ``def``, another
-        import) takes the binding away.
+    bool
+        True when it imports `name` from `lakana` under its own name.
+    """
+    return (
+        isinstance(node, ast.ImportFrom)
+        and node.module == "lakana"
+        and node.level == 0
+        and any(alias.name == name and alias.asname in (None, name) for alias in node.names)
+    )
+
+
+def _bindings(node: ast.stmt, bound: _Bound) -> _Bound:
+    """Update how the module imports the decorator and `training_set` after one statement.
+
+    Parameters
+    ----------
+    node
+        The top-level statement just executed.
+    bound
+        The bindings before it.
+
+    Returns
+    -------
+    _Bound
+        The bindings now. An ``as`` alias binds nothing, and a later statement that binds the
+        same name to anything else (an assignment, a ``def``, another import) takes the binding
+        away.
     """
     rebound = _bound_names(node)
-    if "asset" in rebound:
-        name_bound = False
-    if "lakana" in rebound:
-        module_bound = False
-    if isinstance(node, ast.ImportFrom) and node.module == "lakana" and node.level == 0:
-        name_bound = name_bound or any(
-            alias.name == "asset" and alias.asname in (None, "asset") for alias in node.names
-        )
+    asset = bound.asset and "asset" not in rebound
+    module = bound.module and "lakana" not in rebound
+    training_set = bound.training_set and "training_set" not in rebound
+    if isinstance(node, ast.ImportFrom):
+        asset = asset or _imports_from_lakana(node, "asset")
+        training_set = training_set or _imports_from_lakana(node, "training_set")
     elif isinstance(node, ast.Import):
-        module_bound = module_bound or any(
+        module = module or any(
             alias.name == "lakana" and alias.asname in (None, "lakana") for alias in node.names
         )
-    return name_bound, module_bound
+    return _Bound(asset=asset, module=module, training_set=training_set)
 
 
-def _classify(decorator: ast.expr, name_bound: bool, module_bound: bool) -> str:
+def _classify(decorator: ast.expr, bound: _Bound) -> str:
     """Decide what a decorator is.
 
     Parameters
     ----------
     decorator
         One decorator expression.
-    name_bound
-        `_bindings`' first value.
-    module_bound
-        `_bindings`' second value.
+    bound
+        `_bindings`' result before the function's statement.
 
     Returns
     -------
@@ -265,10 +346,10 @@ def _classify(decorator: ast.expr, name_bound: bool, module_bound: bool) -> str:
     """
     target = decorator.func if isinstance(decorator, ast.Call) else decorator
     if isinstance(target, ast.Name) and target.id == "asset":
-        return "asset" if name_bound else "lookalike"
+        return "asset" if bound.asset else "lookalike"
     if isinstance(target, ast.Attribute) and target.attr == "asset":
         base = target.value
-        if isinstance(base, ast.Name) and base.id == "lakana" and module_bound:
+        if isinstance(base, ast.Name) and base.id == "lakana" and bound.module:
             return "asset"
         return "lookalike"
     return "other"
@@ -335,6 +416,83 @@ def _literal(node: ast.expr) -> object:
             return _NOT_LITERAL
         return dict(zip(keys, values, strict=True))
     return _NOT_LITERAL
+
+
+def _training_set_call(call: ast.Call, bound: _Bound) -> object:
+    """Read an input's call as `lakana.training_set(...)`, without evaluating code.
+
+    Parameters
+    ----------
+    call
+        The input's value, a call.
+    bound
+        How the module binds `lakana` and `training_set` where the decorator stands.
+
+    Returns
+    -------
+    object
+        A `_RawTrainingSet` of the keywords' literal values, which the SDK's checks have yet to
+        judge; `_UNREADABLE_TRAINING_SET` for any other call: another function or an alias,
+        a positional or unpacked argument, a missing or unknown keyword, or a value that is not
+        a literal (a variable, a comprehension).
+    """
+    function = call.func
+    named = isinstance(function, ast.Name) and function.id == "training_set" and bound.training_set
+    attribute = (
+        isinstance(function, ast.Attribute)
+        and function.attr == "training_set"
+        and isinstance(function.value, ast.Name)
+        and function.value.id == "lakana"
+        and bound.module
+    )
+    if not (named or attribute) or call.args:
+        return _UNREADABLE_TRAINING_SET
+    given: dict[str, object] = {}
+    for keyword in call.keywords:
+        if keyword.arg is None or keyword.arg not in _TRAINING_SET_KEYWORDS:
+            return _UNREADABLE_TRAINING_SET
+        try:
+            # Only literals: `literal_eval` evaluates no names, calls or operators beyond signs.
+            given[keyword.arg] = ast.literal_eval(keyword.value)
+        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+            return _UNREADABLE_TRAINING_SET
+    if "spine" not in given or "features" not in given:
+        return _UNREADABLE_TRAINING_SET
+    return _RawTrainingSet(given["spine"], given["features"], given.get("time"))
+
+
+def _inputs_literal(node: ast.expr, bound: _Bound) -> object:
+    """Evaluate `inputs=`: parameter names to table names or training sets.
+
+    Parameters
+    ----------
+    node
+        The argument's expression.
+    bound
+        How the module binds `lakana` and `training_set` where the decorator stands.
+
+    Returns
+    -------
+    object
+        A dict of parameter → table name, `_RawTrainingSet` or `_UNREADABLE_TRAINING_SET`
+        (a call as its value); `_literal`'s result for anything that is not a dict display;
+        `_DUPLICATE_KEYS` for a repeated key; `_NOT_LITERAL` for a key that is not a string or a
+        value that is neither a string nor a call.
+    """
+    if not isinstance(node, ast.Dict):
+        return _literal(node)
+    keys = _display_keys(node)
+    if not isinstance(keys, list):
+        return keys
+    values: list[object] = []
+    for value in node.values:
+        if isinstance(value, ast.Call):
+            values.append(_training_set_call(value, bound))
+        elif isinstance(value, ast.Constant) and isinstance(value.value, str):
+            values.append(value.value)
+        else:
+            return _NOT_LITERAL
+    return dict(zip(keys, values, strict=True))
 
 
 def _display_keys(node: ast.Dict) -> list[str] | object:
@@ -415,7 +573,7 @@ def _measures_literal(node: ast.expr) -> object:
 
 
 def _arguments(
-    call: ast.Call, path: str, issues: list[ProjectIssue]
+    call: ast.Call, path: str, issues: list[ProjectIssue], bound: _Bound = _UNBOUND
 ) -> tuple[dict[str, object], set[str]]:
     """Read the decorator's keyword arguments.
 
@@ -427,6 +585,9 @@ def _arguments(
         Repository-relative path, for issues.
     issues
         Collects issues.
+    bound
+        How the module binds `lakana` and `training_set` where the decorator stands, for the
+        training sets in `inputs`; by default neither is bound.
 
     Returns
     -------
@@ -457,7 +618,12 @@ def _arguments(
             issues.append(ProjectIssue(path, keyword.lineno, f"repeats argument {name!r}"))
             continue
         seen.add(name)
-        value = _measures_literal(keyword.value) if name in _TWO_LEVEL else _literal(keyword.value)
+        if name == "inputs":
+            value = _inputs_literal(keyword.value, bound)
+        elif name in _TWO_LEVEL:
+            value = _measures_literal(keyword.value)
+        else:
+            value = _literal(keyword.value)
         if value is _DUPLICATE_KEYS:
             issues.append(ProjectIssue(path, line, f"argument {name!r} repeats a key"))
             dropped.add(name)
@@ -476,7 +642,10 @@ def _arguments(
         if (
             name == "inputs"
             and isinstance(value, dict)
-            and any(unsafe_identifier(item) for item in (*value, *value.values()))
+            and any(
+                isinstance(item, str) and unsafe_identifier(item)
+                for item in (*value, *value.values())
+            )
         ):
             issues.append(ProjectIssue(path, line, f"an input {IDENTIFIER_MESSAGE}"))
             dropped.add(name)
@@ -875,6 +1044,98 @@ def _table_problem(table: str) -> str | None:
     return None
 
 
+def _dotted(name: object) -> bool:
+    """Say whether a name is a dotted name of two or more parts, as `lakana.training_set` does.
+
+    Parameters
+    ----------
+    name
+        The name as given; untrusted, of any type.
+
+    Returns
+    -------
+    bool
+        True for a string with no character `unsafe_identifier` refuses, of two or more parts,
+        none of them blank, none holding ``/``, a NUL byte or the unit separator.
+    """
+    if not isinstance(name, str) or unsafe_identifier(name):
+        return False
+    parts = name.split(".")
+    return len(parts) >= 2 and all(
+        part.strip() and not any(c in part for c in ("\x00", "\x1f", "/")) for part in parts
+    )
+
+
+def _checked_training_set(raw: _RawTrainingSet) -> TrainingSetDecl | str:
+    """Apply the checks of `lakana.training_set`, in its order and with its words.
+
+    Parameters
+    ----------
+    raw
+        The call's literal keywords.
+
+    Returns
+    -------
+    TrainingSetDecl or str
+        The declaration, or the first text `lakana.training_set` would raise for these values.
+    """
+    spine, features, time = raw
+    if not isinstance(spine, str) or not _dotted(spine):
+        return _SPINE_TEXT
+    if (
+        not isinstance(features, (list, tuple))
+        or not features
+        or not all(_dotted(name) for name in features)
+    ):
+        return _FEATURES_TEXT
+    if len(features) > MAX_FEATURE_NAMES:
+        return (
+            f"features= lists {len(features)} names; at most {MAX_FEATURE_NAMES} can be joined "
+            "in one training set"
+        )
+    names = tuple(str(name) for name in features)  # `_dotted` accepted only strings
+    seen: set[str] = set()
+    for name in names:
+        if name in seen:
+            return f"features= lists {name!r} twice; list it once"
+        seen.add(name)
+    if time is not None and not isinstance(time, str):
+        return "time= must be a string"
+    if time == "":
+        return _TRAINING_TIME_EMPTY
+    if time is not None and unsafe_identifier(time):
+        return f"time= {IDENTIFIER_MESSAGE}"
+    return TrainingSetDecl(spine=spine, features=names, time=time)
+
+
+def _training_set(name: str, value: object, path: str, line: int) -> TrainingSetDecl | ProjectIssue:
+    """Check one training set of `inputs`.
+
+    Parameters
+    ----------
+    name
+        The input's parameter.
+    value
+        `_training_set_call`'s result.
+    path
+        Repository-relative path, for issues.
+    line
+        The decorator's line.
+
+    Returns
+    -------
+    TrainingSetDecl or ProjectIssue
+        The declaration, or the one issue: the form for a call the deploy cannot read, else the
+        SDK's text after ``training set '<name>': ``.
+    """
+    if not isinstance(value, _RawTrainingSet):
+        return ProjectIssue(path, line, _TRAINING_SET_FORM.format(param=name))
+    checked = _checked_training_set(value)
+    if isinstance(checked, str):
+        return ProjectIssue(path, line, _TRAINING_SET_PREFIX.format(param=name) + checked)
+    return checked
+
+
 def _inputs(
     values: dict[str, object],
     parameters: list[str],
@@ -882,8 +1143,8 @@ def _inputs(
     path: str,
     line: int,
     issues: list[ProjectIssue],
-) -> dict[str, str]:
-    """Check `inputs` against the parameters and validate each table name.
+) -> tuple[dict[str, str], dict[str, TrainingSetDecl]]:
+    """Check `inputs` against the parameters and validate each table name and training set.
 
     Parameters
     ----------
@@ -902,11 +1163,11 @@ def _inputs(
 
     Returns
     -------
-    dict
-        Parameter → table.
+    tuple of dict
+        Parameter → table, and parameter → training set; an input with an issue is in neither.
     """
     declared = values.get("inputs", {})
-    inputs: dict[str, str] = declared if isinstance(declared, dict) else {}
+    inputs: dict[str, object] = declared if isinstance(declared, dict) else {}
     for name in parameters:
         if name not in inputs:
             issues.append(
@@ -914,7 +1175,9 @@ def _inputs(
                     path, function.lineno, f"parameter {_quoted(name)} has no entry in inputs"
                 )
             )
-    for name, table in inputs.items():
+    tables: dict[str, str] = {}
+    training_sets: dict[str, TrainingSetDecl] = {}
+    for name, value in inputs.items():
         if name == CONTEXT_PARAMETER:
             issues.append(ProjectIssue(path, line, _CONTEXT_IS_NOT_AN_INPUT))
             continue
@@ -922,13 +1185,22 @@ def _inputs(
             issues.append(
                 ProjectIssue(path, line, f"inputs names {name!r}, which is not a parameter")
             )
-        problem = _table_problem(table)
+        if not isinstance(value, str):
+            checked = _training_set(name, value, path, line)
+            if isinstance(checked, ProjectIssue):
+                issues.append(checked)
+            else:
+                training_sets[name] = checked
+            continue
+        problem = _table_problem(value)
         if problem is not None:
             issues.append(ProjectIssue(path, line, f"input {name!r}: {problem}"))
-    return inputs
+        else:
+            tables[name] = value
+    return tables, training_sets
 
 
-def _find(tree: ast.Module, path: str) -> tuple[_Function, ast.expr] | list[ProjectIssue]:
+def _find(tree: ast.Module, path: str) -> tuple[_Function, ast.expr, _Bound] | list[ProjectIssue]:
     """Find the one top-level function decorated with `lakana.asset`.
 
     Parameters
@@ -941,19 +1213,20 @@ def _find(tree: ast.Module, path: str) -> tuple[_Function, ast.expr] | list[Proj
     Returns
     -------
     tuple or list of ProjectIssue
-        The function and its decorator, or the issues.
+        The function, its decorator and the bindings where the decorator stands (what
+        `training_set` and `lakana` mean in its arguments), or the issues.
     """
-    name_bound = module_bound = False
+    bound = _UNBOUND
     issues: list[ProjectIssue] = []
-    found: list[tuple[_Function, ast.expr]] = []
+    found: list[tuple[_Function, ast.expr, _Bound]] = []
     for node in tree.body:
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            name_bound, module_bound = _bindings(node, name_bound, module_bound)
+            bound = _bindings(node, bound)
             continue
         ours = []
         others = []
         for decorator in node.decorator_list:
-            kind = _classify(decorator, name_bound, module_bound)
+            kind = _classify(decorator, bound)
             if kind == "lookalike":
                 issues.append(ProjectIssue(path, decorator.lineno, _ALIAS_HINT))
             elif kind == "asset":
@@ -965,8 +1238,8 @@ def _find(tree: ast.Module, path: str) -> tuple[_Function, ast.expr] | list[Proj
         if len(ours) > 1:
             issues.append(ProjectIssue(path, node.lineno, "more than one @asset decorator"))
         if ours:
-            found.append((node, ours[0]))
-        name_bound, module_bound = _bindings(node, name_bound, module_bound)
+            found.append((node, ours[0], bound))
+        bound = _bindings(node, bound)
     if len(found) > 1:
         issues.append(
             ProjectIssue(
@@ -1027,16 +1300,16 @@ def parse_python_asset(
     located = _find(tree, path)
     if isinstance(located, list):
         return located
-    function, decorator = located
+    function, decorator, bound = located
     if not isinstance(decorator, ast.Call):
         return [ProjectIssue(path, decorator.lineno, _PARENTHESES)]
     line = decorator.lineno
     issues: list[ProjectIssue] = []
     if isinstance(function, ast.AsyncFunctionDef):
         issues.append(ProjectIssue(path, function.lineno, "an asset function must not be async"))
-    values, dropped = _arguments(decorator, path, issues)
+    values, dropped = _arguments(decorator, path, issues, bound)
     parameters = _parameters(function, path, issues)
-    inputs = _inputs(values, parameters, function, path, line, issues)
+    inputs, training_sets = _inputs(values, parameters, function, path, line, issues)
     output, keep = _output(values, dropped, path, line, issues)
     decimals = _decimals(values, path, line, issues)
     connections = _connections(values, path, line, issues)
@@ -1075,13 +1348,18 @@ def parse_python_asset(
         metadata=merge_metadata(defaults, own),
         sql="",
         normalized_sql=PYTHON_SOURCE_PREFIX + digest,
-        references=tuple(sorted(set(inputs.values()))),
+        references=tuple(
+            sorted(set(inputs.values()) | {declared.spine for declared in training_sets.values()})
+        ),
         columns=None,
         lineage={},
         kind="python",
-        inputs=tuple((name, inputs[name]) for name in parameters),
+        inputs=tuple((name, inputs[name]) for name in parameters if name in inputs),
         output=output,
         keep_versions=keep,
         decimals=decimals,
         connections=connections,
+        training_sets=tuple(
+            (name, training_sets[name]) for name in parameters if name in training_sets
+        ),
     )

@@ -40,6 +40,8 @@ from lakana_core.projects.asset_model import (
     HISTORY_KINDS,
     HISTORY_NEEDS_DIMENSION,
     MAX_CONNECTIONS,
+    MAX_FEATURE_NAMES,
+    MAX_FEATURE_TABLES,
     MAX_KEEP_VERSIONS,
     MODEL_KINDS,
     TIME_IN_KEY,
@@ -48,6 +50,7 @@ from lakana_core.projects.asset_model import (
     TIME_WITH_HISTORY,
     WRITE_CHOICES,
     ParsedAsset,
+    TrainingSetDecl,
     key_issues,
 )
 from lakana_core.projects.deploys import ARTIFACT_PARAMETER, _artifact_parameter_issues
@@ -139,6 +142,16 @@ def scores():
     return {_RAN!r}
 """
 
+_TRAINING_SET = f"""\
+import lakana
+
+
+@lakana.asset(inputs={{"train": lakana.training_set(ARGS), "other": "gold.o"}}, output="artifact")
+def scores(train, other):
+    return {_RAN!r}
+"""
+"""An artifact asset whose input `train` is a training set; ARGS stands for its arguments."""
+
 _ACCEPTED = {
     "plain": _PLAIN,
     "artifact-asset": _ARTIFACT,
@@ -154,6 +167,12 @@ _ACCEPTED = {
         '@asset(kind="feature", grain="One row per customer and day.", key="customer_id", '
         'time="day")',
     ),
+    "training-set": _TRAINING_SET.replace(
+        "ARGS", 'spine="gold.s", features=["gold.f", "gold.g.x"]'
+    ),
+    "training-set-imported-name": _TRAINING_SET.replace(
+        "import lakana\n", "import lakana\nfrom lakana import training_set\n"
+    ).replace("lakana.training_set(ARGS)", 'training_set(spine="gold.s", features=("gold.f",))'),
 }
 
 _REFUSED = {
@@ -1016,3 +1035,68 @@ def test_a_history_feature_table_is_accepted_by_both() -> None:
 def test_the_kinds_that_take_a_time_or_history_are_the_same_in_core_and_the_sdk() -> None:
     assert sdk_assets._TIME_KINDS == TIME_KINDS == ("fact", "feature")
     assert sdk_assets._HISTORY_KINDS == HISTORY_KINDS == ("dimension", "feature")
+
+
+def test_the_training_set_limits_are_the_same_in_core_and_the_sdk() -> None:
+    assert sdk_assets.MAX_FEATURE_NAMES == MAX_FEATURE_NAMES == 100
+    assert sdk_assets.MAX_FEATURE_TABLES == MAX_FEATURE_TABLES == 16
+
+
+def test_a_training_set_is_read_alike_by_deploy_and_the_decorator() -> None:
+    source = _ACCEPTED["training-set"]
+    parsed = _discovered(source)
+    assert parsed is not None
+    namespace: dict[str, object] = {"__name__": "parity"}
+    exec(compile(source, _PATH, "exec"), namespace)  # nosec B102 -- the test's own literal
+    declared = getattr(namespace["scores"], ASSET_ATTRIBUTE).inputs["train"]
+    assert parsed.training_sets == (
+        ("train", TrainingSetDecl(declared.spine, declared.features, declared.time)),
+    )
+    assert parsed.inputs == (("other", "gold.o"),)
+
+
+_MOST = ", ".join(f'"gold.f{i}"' for i in range(MAX_FEATURE_NAMES))
+_TRAINING_SET_REFUSALS = {
+    "spine-one-part": 'spine="churn_spine", features=["gold.f"]',
+    "spine-empty-part": 'spine="gold.", features=["gold.f"]',
+    "spine-blank-part": 'spine="gold. ", features=["gold.f"]',
+    "spine-slash": 'spine="gold/x.s", features=["gold.f"]',
+    "spine-format-character": 'spine="gold.s\\u200b", features=["gold.f"]',
+    "spine-number": 'spine=3, features=["gold.f"]',
+    "spine-none": 'spine=None, features=["gold.f"]',
+    "features-string": 'spine="gold.s", features="gold.f"',
+    "features-empty": 'spine="gold.s", features=[]',
+    "features-none": 'spine="gold.s", features=None',
+    "features-set": 'spine="gold.s", features={"gold.f"}',
+    "features-one-part": 'spine="gold.s", features=["f"]',
+    "features-number": 'spine="gold.s", features=["gold.f", 3]',
+    "features-empty-part": 'spine="gold.s", features=["gold..f"]',
+    "features-nul": 'spine="gold.s", features=["gold.f\\x00"]',
+    "features-twice": 'spine="gold.s", features=["gold.f", "gold.f"]',
+    "features-too-many": f'spine="gold.s", features=[{_MOST}, "gold.extra"]',
+    "time-number": 'spine="gold.s", features=["gold.f"], time=3',
+    "time-empty": 'spine="gold.s", features=["gold.f"], time=""',
+    "time-format-character": 'spine="gold.s", features=["gold.f"], time="as\\u200bof"',
+}
+"""Every refusal of `training_set`, as its arguments; deploy refuses each with the SDK's text."""
+
+
+@pytest.mark.parametrize("name", sorted(_TRAINING_SET_REFUSALS))
+def test_deploy_refuses_a_training_set_with_the_sdk_s_words(name: str) -> None:
+    source = _TRAINING_SET.replace("ARGS", _TRAINING_SET_REFUSALS[name])
+    refusal = _call(source)
+    assert refusal is not None
+    assert _deploy_messages(source) == [f"training set 'train': {refusal}"]
+
+
+def test_both_name_the_next_step_for_a_feature_listed_twice() -> None:
+    source = _TRAINING_SET.replace("ARGS", _TRAINING_SET_REFUSALS["features-twice"])
+    assert _call(source) == "features= lists 'gold.f' twice; list it once"
+
+
+def test_the_most_names_are_accepted_by_both() -> None:
+    source = _TRAINING_SET.replace("ARGS", f'spine="gold.s", features=[{_MOST}]')
+    assert _call(source) is None
+    parsed = _discovered(source)
+    assert parsed is not None
+    assert len(parsed.training_sets[0][1].features) == MAX_FEATURE_NAMES

@@ -190,12 +190,12 @@ class _Read:
 
 
 def _reference_tables(target: str) -> tuple[str, ...]:
-    """List the tables a `references:` target may name.
+    """List the tables a `references:` target, or a training set's name, may name.
 
     Parameters
     ----------
     target
-        The target as written: ``ns.table`` or ``ns.table.column``.
+        The name as written: ``ns.table`` or ``ns.table.column``.
 
     Returns
     -------
@@ -219,9 +219,10 @@ def _reads(asset: ParsedAsset) -> list[_Read]:
     -------
     list of _Read
         Its SQL tables (at the body) or Python inputs (at the decorator, the first parameter
-        of a table), then each `references:` target not already read (at the block), sorted by
-        name. Left out: file reads and unqualified names, which the deploy already refuses as
-        not found, and the asset's own table.
+        of a table), then each spine and feature name of its training sets not already read (at
+        the decorator, with its parameter), then each `references:` target not already read (at
+        the block), sorted by name. Left out: file reads and unqualified names, which the
+        deploy already refuses as not found, and the asset's own table.
     """
     block = asset.block_line or asset.body_line
     reads: list[_Read] = []
@@ -231,6 +232,13 @@ def _reads(asset: ParsedAsset) -> list[_Read]:
             if table not in claimed:
                 claimed.add(table)
                 reads.append(_Read(table, (table,), block, parameter=parameter))
+        for parameter, declared in asset.training_sets:
+            for name in (declared.spine, *declared.features):
+                # A feature `ns.t.c` is the column `c` of `ns.t` or the table itself.
+                tables = _reference_tables(name)
+                if claimed.isdisjoint(tables):
+                    claimed.update(tables)
+                    reads.append(_Read(name, tables, block, parameter=parameter))
     else:
         files = file_references(asset)
         for table in asset.references:

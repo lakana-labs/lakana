@@ -344,7 +344,7 @@ def training_set(*, spine: str, features: Sequence[str], time: str | None = None
     seen: set[str] = set()
     for name in features:
         if name in seen:
-            raise ValueError(f"features= lists {name!r} twice")
+            raise ValueError(f"features= lists {name!r} twice; list it once")
         seen.add(name)
     if time is not None and not isinstance(time, str):
         raise ValueError("time= must be a string")
