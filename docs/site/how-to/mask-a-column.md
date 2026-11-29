@@ -191,7 +191,8 @@ and `'***'` is accepted for the same column. Which value keeps the type of which
 | `date` | `DATE '1970-01-01'`, `NULL`, a `date` column |
 | `timestamp` | `TIMESTAMP '1970-01-01 00:00:00'`, `NULL`, a `timestamp` column |
 | Parquet `timestamp[ns]` (nanoseconds) | `NULL`, a `timestamp` column of any precision, or `TIMESTAMP '1970-01-01 00:00:00'`; its own comparisons and functions are type-checked, but it is not cast, because it has no type to cast to |
-| any other type (a struct, a list, `uuid`, `time`, `binary`, `timestamptz`) | `NULL`, or a column of the same type |
+| `timestamptz` | `TIMESTAMPTZ '1970-01-01 00:00:00+00:00'` (a moment written with its offset from UTC, as in [Filter rows](filter-rows.md#an-expression-must-not-fail-on-any-stored-value)), `NULL`, a `timestamptz` column |
+| any other type (a struct, a list, `uuid`, `time`, `binary`) | `NULL`, or a column of the same type |
 
 A number that does not fit is refused, for example `99999999999` on an `int` column, `1.234` on a
 `decimal(10,2)` column, or a `long` column as the mask of an `int` column. An integer column is not

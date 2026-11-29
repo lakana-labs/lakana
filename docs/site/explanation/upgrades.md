@@ -141,6 +141,16 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 ## Notes for the next release
 
+### A row filter or column mask can compare a `timestamptz` column with a moment
+
+No migration. A row filter or column mask may now compare a `timestamptz` column with a moment
+written with its offset from UTC, `TIMESTAMPTZ '2026-01-01 00:00:00+00:00'`, and keeps the same rows
+whatever time zone the host runs in. Only that exact form is accepted: a moment without an offset,
+a zone name, `Z` or a space before the offset is refused when the policy is created. A date or
+timestamp literal against a `timestamptz` column stays refused, so no existing filter changes; the
+refusal now names the literal to write. See
+[Filter rows](../how-to/filter-rows.md#an-expression-must-not-fail-on-any-stored-value).
+
 ### Your own SQL errors show on a table with a row filter or column mask
 
 No migration. When a query fails on a table with a row filter or column mask that applies to you,
