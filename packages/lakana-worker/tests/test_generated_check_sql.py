@@ -269,3 +269,24 @@ def test_every_order_finds_the_first_version_of_a_customer_new_in_this_run() -> 
     ).fetchall()
     assert failing == [("O-4",)]
     assert placed == [("O-1", "north"), ("O-2", "north"), ("O-3", "south")]
+
+
+def test_feature_checks_quote_unusual_names() -> None:
+    """An entity key with a space and a double quote, and a time named like a keyword, all run.
+
+    The checks of an event-time feature run over its key and its time together: one value per
+    entity and time.
+    """
+    con = duckdb.connect()
+    con.execute("CREATE SCHEMA gold")
+    con.execute('CREATE TABLE gold.f ("customer id" INT, "we""ird" INT, "order" TIMESTAMP, v INT)')
+    con.execute(
+        "INSERT INTO gold.f VALUES (1, 1, '2026-01-01', 10), (1, 1, '2026-01-01', 11), "
+        "(1, 2, '2026-01-01', 12), (1, 1, '2026-01-02', 13), (2, NULL, '2026-01-01', 14), "
+        "(3, 1, NULL, 15)"
+    )
+    columns = ["customer id", 'we"ird', "order"]
+    repeated = con.execute(key_unique_sql("gold.f", columns)).fetchall()
+    assert sorted(row[3] for row in repeated) == [10, 11]
+    nulls = con.execute(key_not_null_sql("gold.f", columns)).fetchall()
+    assert sorted(row[3] for row in nulls) == [14, 15]

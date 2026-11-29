@@ -90,8 +90,12 @@ SELECT customer_id, event_time, revenue FROM silver.customer_revenue
 The time is never part of `key:`, and `key: none` is refused. Instead of `time:`, a feature table
 can keep its history with `write: history`: its versions' `valid_from` and `valid_to` are then the
 time. `write: merge` is refused for a feature table with `time:`, because a merge on the entity
-alone would overwrite its earlier values. The rules are in
-[Rules for each kind](../reference/asset-front-matter.md#rules-for-each-kind).
+alone would overwrite its earlier values. The generated `key_unique` and `key_not_null` checks
+run over `key:` and `time:` together: one value per entity and time. Before they count, the
+worker checks that the `time:` column is a date or a timestamp; a time read as text must be cast
+in the asset (see
+[Before a generated check counts](../reference/checks.md#before-a-generated-check-counts)).
+The rules are in [Rules for each kind](../reference/asset-front-matter.md#rules-for-each-kind).
 
 ## Deploy, and see the generated checks
 

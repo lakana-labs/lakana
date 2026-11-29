@@ -155,6 +155,10 @@ class GeneratedFrom:
     at
         For ``references``, the referencing table's time column of a valid-at check; `None`
         otherwise.
+    time
+        For ``key``, the `time:` column of an event-time feature table, which is also the last
+        of `columns`: its checks are about one value per entity and time, and the pre-check
+        requires a date or a timestamp; `None` otherwise.
     """
 
     family: str
@@ -165,6 +169,7 @@ class GeneratedFrom:
     aggregations: tuple[str, ...] = ()
     history: bool = False
     at: str | None = None
+    time: str | None = None
 
 
 @dataclass(frozen=True)
@@ -994,7 +999,8 @@ def _generated_from(raw: object) -> GeneratedFrom | None:
         absent or a list of strings, and ``aggregations`` a list of `AGGREGATIONS` as long as
         ``columns``. ``not_over`` or ``aggregations`` on another family is refused. ``history``
         is absent or a boolean, and true only for ``key``; ``at`` is absent or a non-empty
-        string, and only for ``references``.
+        string, and only for ``references``; ``time`` is absent or one of ``columns``, and only for
+        ``key``.
     """
     if not isinstance(raw, Mapping):
         return None
@@ -1009,6 +1015,9 @@ def _generated_from(raw: object) -> GeneratedFrom | None:
     if history is not None and (not isinstance(history, bool) or family != "key"):
         return None
     if at is not None and (not isinstance(at, str) or not at or family != "references"):
+        return None
+    time = raw.get("time")
+    if time is not None and (not isinstance(time, str) or time not in columns or family != "key"):
         return None
     if family == "measures":
         if target is not None or target_column is not None:
@@ -1031,7 +1040,9 @@ def _generated_from(raw: object) -> GeneratedFrom | None:
         return GeneratedFrom("references", tuple(columns), target, target_column, at=at)
     if target is not None or target_column is not None:
         return None
-    return GeneratedFrom("key", tuple(columns), history=history is True)
+    return GeneratedFrom(
+        "key", tuple(columns), history=history is True, time=time if isinstance(time, str) else None
+    )
 
 
 def manifest_checks(manifest: object) -> tuple[CheckSpec, ...]:

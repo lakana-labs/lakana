@@ -495,6 +495,8 @@ def _check_entry(check: ParsedCheck) -> dict[str, Any]:
             generated["history"] = True
         if check.generated.at is not None:
             generated["at"] = check.generated.at
+        if check.generated.time is not None:
+            generated["time"] = check.generated.time
         entry["generated"] = generated
     return entry
 

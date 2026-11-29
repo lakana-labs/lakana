@@ -19,7 +19,13 @@ from lakana_core.auth import (
 )
 from lakana_core.models import Environment, Repository, RepositoryKind, TableColumn
 from lakana_core.projects.checks import CheckSpec, GeneratedFrom
-from lakana_core.runs.model_precheck import is_numeric, model_problem, type_family, types_match
+from lakana_core.runs.model_precheck import (
+    FEATURE_TIME_NOT_TIME,
+    is_numeric,
+    model_problem,
+    type_family,
+    types_match,
+)
 
 
 def _spec(generated: GeneratedFrom | None) -> CheckSpec:
@@ -626,3 +632,63 @@ def test_a_history_target_the_principal_may_not_read_reads_like_a_missing_one(
         "reference or the grant and deploy again."
     )
     assert "gold.d" not in text
+
+
+_FEATURE_KEY = GeneratedFrom("key", ("customer_id", "day"), time="day")
+"""The key checks of an event-time feature table keyed on `customer_id`, with its time `day`."""
+
+
+def test_a_feature_time_that_is_text_stops_at_the_pre_check(
+    session: Session, env_with_tables: _Tables
+) -> None:
+    env_with_tables(own={"customer_id": "long", "day": "string"}, target={})
+    text = model_problem(
+        session, AllowAllAuthorization(), env_with_tables.principal, "dev", _spec(_FEATURE_KEY)
+    )
+    assert text == FEATURE_TIME_NOT_TIME.format(column="day", table="gold.f", type="string")
+    assert text == (
+        "The `time:` column `day` of gold.f has type string; a feature table's time must be a "
+        "date or a timestamp. Cast it in the asset, for example `CAST(day AS TIMESTAMP)`, and "
+        "deploy again."
+    )
+
+
+@pytest.mark.parametrize("type_", ["long", "time", "boolean"])
+def test_a_feature_time_of_another_type_names_it(
+    session: Session, env_with_tables: _Tables, type_: str
+) -> None:
+    env_with_tables(own={"customer_id": "long", "day": type_}, target={})
+    text = model_problem(
+        session, AllowAllAuthorization(), env_with_tables.principal, "dev", _spec(_FEATURE_KEY)
+    )
+    assert text == FEATURE_TIME_NOT_TIME.format(column="day", table="gold.f", type=type_)
+
+
+@pytest.mark.parametrize("type_", ["date", "timestamp", "timestamptz", "timestamp[us, tz=UTC]"])
+def test_a_feature_time_that_is_a_date_or_a_timestamp_passes(
+    session: Session, env_with_tables: _Tables, type_: str
+) -> None:
+    env_with_tables(own={"customer_id": "long", "day": type_}, target={})
+    text = model_problem(
+        session, AllowAllAuthorization(), env_with_tables.principal, "dev", _spec(_FEATURE_KEY)
+    )
+    assert text is None
+
+
+def test_a_feature_key_column_problem_comes_before_its_time(
+    session: Session, env_with_tables: _Tables
+) -> None:
+    env_with_tables(own={"customer_id": "double", "day": "string"}, target={})
+    text = model_problem(
+        session, AllowAllAuthorization(), env_with_tables.principal, "dev", _spec(_FEATURE_KEY)
+    )
+    assert text is not None and text.startswith("Key column `customer_id` is double")
+
+
+def test_a_plain_key_of_text_is_not_a_time(session: Session, env_with_tables: _Tables) -> None:
+    env_with_tables(own={"customer_id": "long", "day": "string"}, target={})
+    generated = GeneratedFrom("key", ("customer_id", "day"))
+    text = model_problem(
+        session, AllowAllAuthorization(), env_with_tables.principal, "dev", _spec(generated)
+    )
+    assert text is None

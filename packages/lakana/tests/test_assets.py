@@ -460,8 +460,8 @@ UNSAFE_GRAIN = (
         ),
         (
             {"kind": "feature", "grain": "One row per customer."},
-            "a feature table needs key=: list the columns that identify one row, or write "
-            'key="none" and say in grain why no columns are unique',
+            "a feature table needs key=, the columns that name the entity each value is about "
+            '(such as key="customer_id")',
         ),
         (
             {"kind": "feature", "grain": "One row per customer.", "key": "none"},
@@ -940,7 +940,7 @@ def test_a_fact_may_say_when_each_row_happened() -> None:
         (
             {"kind": "feature", "grain": "g", "key": "id", "time": "t", "write": "merge"},
             'write="merge" would overwrite a feature table\'s earlier values; use '
-            "write=\"append\" with watermark='t'",
+            'write="append" with watermark="t", or write="replace"',
         ),
         (
             {"output": "artifact", "time": "t"},

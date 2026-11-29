@@ -157,6 +157,10 @@ _FEATURE_NEEDS_TIME = (
 _FEATURE_KEY_NONE = (
     'a feature table needs a real key=, the columns that name the entity; key="none" is not allowed'
 )
+_FEATURE_NEEDS_KEY = (
+    "a feature table needs key=, the columns that name the entity each value is about "
+    '(such as key="customer_id")'
+)
 _TIME_NEEDS_KIND = (
     'time= is for kind="feature" or kind="fact"; declare one of them, or remove time='
 )
@@ -169,7 +173,7 @@ _TIME_IN_KEY = (
 )
 _FEATURE_NO_MERGE = (
     'write="merge" would overwrite a feature table\'s earlier values; use write="append" with '
-    "watermark={time!r}"
+    'watermark="{time}", or write="replace"'
 )
 
 _UNSAFE_CATEGORIES = ("Cc", "Cf", "Cs", "Zl", "Zp")
@@ -791,6 +795,8 @@ def _check_kind_rules(
             'a dimension needs a real key=; key="none" is not allowed for a dimension, '
             "because nothing could refer to it"
         )
+    if kind == "feature" and not key:
+        raise ValueError(_FEATURE_NEEDS_KEY)
     if article and not key:
         raise ValueError(
             f"{article} needs key=: list the columns that identify one row, or write "

@@ -435,6 +435,7 @@ Each of these fails the deploy with an issue at the block's line:
 | ``Asset `gold.dim_customer` is a dimension and needs `key:`; `key: none` is not allowed for a dimension, because nothing could refer to it.`` | A dimension without a key, or with `key: none`. |
 | ``` `key: none` is for a fact or a wide table whose rows no columns identify; declare `kind: fact` or `kind: wide`, or remove `key: none` ``` | `key: none` on another kind than a feature table, or without `kind`. |
 | ``Asset `gold.customer_features` is a feature table and needs its time: `time: <column>` names the column from which each row's values hold, or `write: history` keeps versions whose `valid_from` and `valid_to` are the time.`` | A feature table with neither `time:` nor `write: history`. |
+| ``Asset `gold.customer_features` is a feature table and needs `key:`, the columns that name the entity each value is about (such as `customer_id`).`` | A feature table without `key`. |
 | ``Asset `gold.customer_features` is a feature table and needs `key:`, the columns that name the entity each value is about (such as `customer_id`); `key: none` is not allowed for a feature table.`` | A feature table with `key: none`. |
 | ``` `time:` is for a feature table or a fact; declare `kind: feature` or `kind: fact`, or remove `time:` ``` | `time:` on another kind, or without `kind`. |
 | ``` `time:` says from when a feature row's values hold; with `write: history` the versions' `valid_from` and `valid_to` say that. Remove `time:`. ``` | A feature table with `time:` and `write: history`. |

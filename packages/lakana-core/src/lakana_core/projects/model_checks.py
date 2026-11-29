@@ -1,8 +1,9 @@
 """The checks an asset's header generates: ``key_*``, ``ref_<column>`` and ``measures``.
 
-``key_unique`` and ``key_not_null`` come from a key, ``ref_<column>`` from each reference, and
-``measures`` from `measures:`; a history dimension's ``key_unique`` checks versions, and
-``surrogate_key_unique`` comes from `write: history`.
+``key_unique`` and ``key_not_null`` come from a key (an event-time feature table's key and its
+`time:` together), ``ref_<column>`` from each reference, and ``measures`` from `measures:`; a
+history table's ``key_unique`` checks versions, and ``surrogate_key_unique`` comes from
+`write: history`.
 
 A deploy turns each declared key and each resolved reference into an ordinary `ParsedCheck`, so the
 generated checks run, count, block and show exactly like hand-written ones. The SQL quotes every
@@ -279,6 +280,30 @@ def surrogate_key_unique_sql(table: str) -> str:
     return key_unique_sql(table, [surrogate_column(table)])
 
 
+_FEATURE_KEY = "generated from `key:` and `time:` (one value per entity and time)"
+"""The description of an event-time feature table's key checks."""
+
+
+def _feature_time(asset: ParsedAsset) -> str | None:
+    """Name the time column an asset's key checks run over, besides its key.
+
+    Parameters
+    ----------
+    asset
+        The asset.
+
+    Returns
+    -------
+    str or None
+        The `time:` of an event-time feature table; `None` for every other asset: a history
+        feature's time is its versions' validity, and a fact's `time:` generates no check.
+    """
+    metadata = asset.metadata
+    if metadata.kind != "feature" or metadata.write == "history":
+        return None
+    return metadata.time
+
+
 def generated_checks(
     assets: Sequence[ParsedAsset],
     references: Mapping[str, Sequence[ResolvedReference]],
@@ -300,8 +325,9 @@ def generated_checks(
     Returns
     -------
     list of ParsedCheck
-        ``key_not_null`` and ``key_unique`` for a declared key (none for ``key: none``; a history
-        dimension's ``key_unique`` checks versions, and it has ``surrogate_key_unique`` too),
+        ``key_not_null`` and ``key_unique`` for a declared key (none for ``key: none``; an
+        event-time feature table's run over its key and its time together; a history table's
+        ``key_unique`` checks versions, and it has ``surrogate_key_unique`` too),
         ``ref_<column>`` per resolved reference, and one ``measures`` for an asset that
         declares measures; sorted by name.
     """
@@ -310,9 +336,13 @@ def generated_checks(
         columns = key_columns(asset.metadata.key)
         if columns:
             history = asset.metadata.write == "history"
-            source = GeneratedFrom("key", columns, history=history)
+            time = _feature_time(asset)
+            if time is not None:
+                columns = (*columns, time)
+            source = GeneratedFrom("key", columns, history=history, time=time)
+            plain = _FEATURE_KEY if time is not None else "generated from `key:`"
             keyed: list[tuple[str, str, str]] = [
-                (KEY_NOT_NULL, key_not_null_sql(asset.table, columns), "generated from `key:`"),
+                (KEY_NOT_NULL, key_not_null_sql(asset.table, columns), plain),
                 (
                     (
                         KEY_UNIQUE,
@@ -320,7 +350,7 @@ def generated_checks(
                         "generated from `key:` (one version per key at any time)",
                     )
                     if history
-                    else (KEY_UNIQUE, key_unique_sql(asset.table, columns), "generated from `key:`")
+                    else (KEY_UNIQUE, key_unique_sql(asset.table, columns), plain)
                 ),
             ]
             if history:

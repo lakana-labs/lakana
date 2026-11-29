@@ -1455,3 +1455,65 @@ def test_a_view_and_an_artifact_never_get_health() -> None:
         manifest = _health_manifest(asset, {"volume": "off"})
         assert manifest["version"] == VERSION_WITHOUT_CHECKS
         assert "health" not in manifest["assets"][0]
+
+
+def _feature_manifest() -> dict[str, Any]:
+    """Build the manifest of the event-time feature table `gold.f`, with its generated checks.
+
+    Returns
+    -------
+    dict
+        The manifest.
+    """
+    metadata = AssetMetadata(
+        materialize="table",
+        kind="feature",
+        grain="One row per customer and day.",
+        key=("customer_id",),
+        time="day",
+    )
+    asset = make_asset("gold.f", columns=("customer_id", "day"), metadata=metadata)
+    checks = generated_checks([asset], {}, default_on_failure="block")
+    return build_manifest([asset], build_graph([asset]), ResolvedProjectConfig(), checks=checks)
+
+
+def test_a_feature_check_keeps_its_time_through_the_manifest() -> None:
+    manifest = _feature_manifest()
+    entries = {c["check"]: c["generated"] for c in manifest["checks"]}
+    assert entries["key_unique"] == {
+        "family": "key",
+        "columns": ["customer_id", "day"],
+        "target": None,
+        "target_column": None,
+        "time": "day",
+    }
+    assert {s.generated for s in read_manifest_checks(manifest).specs} == {
+        GeneratedFrom("key", ("customer_id", "day"), time="day")
+    }
+    for check in manifest["checks"]:
+        del check["generated"]["time"]
+    assert {s.generated for s in read_manifest_checks(manifest).specs} == {
+        GeneratedFrom("key", ("customer_id", "day"))
+    }
+
+
+def test_a_plain_key_check_stores_no_time() -> None:
+    plain = make_asset("gold.a", metadata=AssetMetadata(materialize="table", key=("id",)))
+    checks = generated_checks([plain], {}, default_on_failure="block")
+    stored = build_manifest([plain], build_graph([plain]), ResolvedProjectConfig(), checks=checks)
+    assert all("time" not in c["generated"] for c in stored["checks"])
+
+
+@pytest.mark.parametrize("time", [3, "", ["day"], True])
+def test_a_stored_time_that_no_deploy_wrote_leaves_the_check_out(time: object) -> None:
+    manifest = _feature_manifest()
+    for check in manifest["checks"]:
+        check["generated"]["time"] = time
+    assert read_manifest_checks(manifest).specs == ()
+
+
+def test_a_stored_time_on_a_reference_check_leaves_it_out() -> None:
+    manifest = _feature_manifest()
+    for check in manifest["checks"]:
+        check["generated"].update(family="references", target="gold.d", target_column="customer_id")
+    assert read_manifest_checks(manifest).specs == ()

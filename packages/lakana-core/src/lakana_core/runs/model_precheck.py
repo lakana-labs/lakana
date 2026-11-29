@@ -144,6 +144,14 @@ It names the target, which the other texts never do: it is written only once the
 principal may read the target, and a reader who may not read it is not shown the check's result
 at all (`runs.hidden_checks`)."""
 
+FEATURE_TIME_NOT_TIME = (
+    "The `time:` column `{column}` of {table} has type {type}; a feature table's time must be a "
+    "date or a timestamp. Cast it in the asset, for example `CAST({column} AS TIMESTAMP)`, and "
+    "deploy again."
+)
+"""An event-time feature table whose time column is neither a date nor a timestamp, such as text
+read from a CSV file: compared as text, `'2026-1-9'` would sort after `'2026-10-01'`."""
+
 CASE_HINT = " Column names match exactly; the table has `{actual}`."
 """Added to `KEY_MISSING`, `REFERENCE_MISSING`, `AT_MISSING`, `MEASURE_MISSING` or
 `NOT_OVER_MISSING` when the checked table has the column in another case. The table is the
@@ -265,7 +273,7 @@ def model_problem(
 def _key_problem(
     own: dict[str, str], generated: GeneratedFrom, spec: CheckSpec, environment: str
 ) -> str | None:
-    """Check a key's columns: each one there, none of a floating-point type.
+    """Check a key's columns: each one there, none a float, and a feature time a date or timestamp.
 
     Parameters
     ----------
@@ -282,8 +290,9 @@ def _key_problem(
     -------
     str or None
         `KEY_MISSING` or `KEY_FLOAT` for the first key column with a problem, then
-        `HISTORY_COLUMN_MISSING` for a history key whose table lacks an added column, else
-        `None`.
+        `FEATURE_TIME_NOT_TIME` for a feature table's time that is neither a date nor a
+        timestamp, then `HISTORY_COLUMN_MISSING` for a history key whose table lacks an added
+        column, else `None`.
     """
     for column in generated.columns:
         type_ = own.get(column)
@@ -292,6 +301,9 @@ def _key_problem(
             return text + _case_hint(own, column)
         if type_ in FLOAT_TYPES:
             return KEY_FLOAT.format(column=column, type=type_)
+    time = generated.time
+    if time in own and type_family(own[time]) not in ("date", "timestamp"):
+        return FEATURE_TIME_NOT_TIME.format(column=time, table=spec.table, type=own[time])
     if generated.history:
         for column in added_columns(spec.table):
             if column not in own:

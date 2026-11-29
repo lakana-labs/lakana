@@ -34,6 +34,7 @@ from lakana_core.connections.kinds import NAME
 from lakana_core.projects.asset_model import (
     EVOLVE_NEEDS_REPLACE,
     FEATURE_KEY_NONE,
+    FEATURE_NEEDS_KEY,
     FEATURE_NEEDS_TIME,
     FEATURE_NO_MERGE,
     HISTORY_KINDS,
@@ -419,6 +420,7 @@ _ARGUMENT_CASES: dict[str, str] = {
     'write="append", watermark="day"',
     "feature-without-time": 'kind="feature", grain="g", key="id"',
     "feature-key-none": 'kind="feature", grain="g", key="none", time="day"',
+    "feature-without-key": 'kind="feature", grain="g", time="day"',
     "feature-time-in-key": 'kind="feature", grain="g", key=["id", "day"], time="day"',
     "feature-time-with-history": 'kind="feature", grain="g", key="id", time="day", write="history"',
     "feature-time-with-merge": 'kind="feature", grain="g", key="id", time="day", write="merge"',
@@ -947,6 +949,10 @@ _FEATURE_RULES = {
     "feature-key-none": (
         sdk_assets._FEATURE_KEY_NONE,
         FEATURE_KEY_NONE.format(table="gold.scores"),
+    ),
+    "feature-without-key": (
+        sdk_assets._FEATURE_NEEDS_KEY,
+        FEATURE_NEEDS_KEY.format(table="gold.scores"),
     ),
     "time-on-a-dimension": (sdk_assets._TIME_NEEDS_KIND, TIME_NEEDS_KIND),
     "time-without-kind": (sdk_assets._TIME_NEEDS_KIND, TIME_NEEDS_KIND),

@@ -7,6 +7,7 @@ import pytest
 from lakana_core.errors import ValidationError
 from lakana_core.projects.asset_model import (
     FEATURE_KEY_NONE,
+    FEATURE_NEEDS_KEY,
     FEATURE_NEEDS_TIME,
     FEATURE_NO_MERGE,
     HISTORY_NEEDS_DIMENSION,
@@ -343,9 +344,22 @@ def test_a_feature_table_needs_a_real_key() -> None:
 
 def test_a_feature_table_without_a_key_needs_one() -> None:
     assert model_issues(_feature(key=[], time="t"), table="gold.f") == [
-        "Asset `gold.f` is a feature table and needs `key:`: list the columns that identify one "
-        "row (usually the grain's columns), or write `key: none` and say in `grain` why no "
-        "columns are unique."
+        "Asset `gold.f` is a feature table and needs `key:`, the columns that name the entity "
+        "each value is about (such as `customer_id`)."
+    ]
+    assert (
+        FEATURE_NEEDS_KEY.format(table="gold.f")
+        == (model_issues(_feature(key=[], time="t"), table="gold.f")[0])
+    )
+    assert "key: none" not in FEATURE_NEEDS_KEY
+
+
+def test_the_other_kinds_without_a_key_may_still_write_key_none() -> None:
+    meta = AssetMetadata.model_validate({"kind": "wide", "grain": "g"})
+    assert model_issues(meta, table="gold.w") == [
+        "Asset `gold.w` is a wide table and needs `key:`: list the columns that identify one row "
+        "(usually the grain's columns), or write `key: none` and say in `grain` why no columns "
+        "are unique."
     ]
 
 

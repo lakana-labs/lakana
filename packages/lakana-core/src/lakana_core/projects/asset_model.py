@@ -112,6 +112,12 @@ FEATURE_KEY_NONE = (
     "Asset `{table}` is a feature table and needs `key:`, the columns that name the entity each "
     "value is about (such as `customer_id`); `key: none` is not allowed for a feature table."
 )
+FEATURE_NEEDS_KEY = (
+    "Asset `{table}` is a feature table and needs `key:`, the columns that name the entity each "
+    "value is about (such as `customer_id`)."
+)
+"""A feature table without `key:`; unlike the other kinds' text it offers no `key: none`, which
+a feature table refuses (`FEATURE_KEY_NONE`)."""
 TIME_NEEDS_KIND = (
     "`time:` is for a feature table or a fact; declare `kind: feature` or `kind: fact`, or "
     "remove `time:`"
@@ -323,6 +329,8 @@ def model_issues(metadata: AssetMetadata, *, table: str) -> list[str]:
         issues.append(_NEEDS_GRAIN.format(table=table, article=_ARTICLE[kind]))
     if kind == "dimension" and key == KEY_NONE:
         issues.append(_DIMENSION_KEY.format(table=table))
+    elif kind == "feature" and not key:
+        issues.append(FEATURE_NEEDS_KEY.format(table=table))
     elif kind in _ARTICLE and not key:
         issues.append(_NEEDS_KEY.format(table=table, article=_ARTICLE[kind]))
     elif key == KEY_NONE and kind not in ("fact", "wide", "feature"):
