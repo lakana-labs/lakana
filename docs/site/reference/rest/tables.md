@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `POST /api/v1/environments/{env}/namespaces/{path}/tables`
 
 Create a table
@@ -17,72 +19,71 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `TableCreate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `schema` | list of `ColumnIn` | yes |  |
-| `break_glass_reason` | text or null | no |  |
+| `name` | text | yes | Table name. |
+| `schema` | list of `ColumnIn` | yes | Sent as ``schema``: the table's columns, in order, at most 1000. Field ids are assigned `1..n` in this order. |
+| `break_glass_reason` | text or null | no | Write to a protected environment outside a run; needs `MANAGE_ENVIRONMENT`, audited. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `TableOut` |
+| `201` | The created table. | `TableOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TableOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `namespace` | text | yes |  |
-| `uuid` | text | yes |  |
-| `kind` | one of `TABLE`, `EXTERNAL`, `VIEW`, `ARTIFACT` | no |  |
-| `metadata_location` | text or null | yes |  |
-| `schema` | list of `ColumnOut` | yes |  |
-| `sql` | text or null | no |  |
-| `references` | list of `TableReferenceOut` or null | no |  |
-| `hidden_references` | whole number | no |  |
-| `content_reason` | `restricted` or null | no |  |
-| `content_message` | text or null | no |  |
-| `snapshot_id` | whole number or null | no |  |
-| `state` | one of `published`, `not_published`, `kept` | no |  |
-| `state_message` | text or null | no |  |
-| `description` | text or null | no |  |
-| `description_source` | one of `project`, `edited` or null | no |  |
-| `last_write_at` | text (date-time) or null | no |  |
-| `row_count` | whole number or null | no |  |
-| `size_bytes` | whole number or null | no |  |
-| `file_count` | whole number or null | no |  |
-| `expires_at` | text (date-time) or null | no |  |
-| `expires_soon` | true or false | no |  |
-| `model` | `TableModelOut` or null | no |  |
-| `label` | text or null | no |  |
-| `label_source` | one of `project`, `edited` or null | no |  |
-| `label_language` | text or null | no |  |
-| `description_language` | text or null | no |  |
-| `language` | text | no |  |
-| `main_language` | text | no |  |
-| `translations` | list of `TranslationCoverageOut` | no |  |
-| `terms` | list of `TermRefOut` | no |  |
-| `health` | mapping of text to text | no |  |
-| `health_missing` | list of text | no |  |
-| `health_never_judged` | mapping of text to text | no |  |
-| `owner` | `OwnerOut` or null | no |  |
-| `created_at` | text (date-time) or null | no |  |
-| `last_read_at` | text (date-time) or null | no |  |
-| `readers_7d` | whole number | no |  |
-| `health_summary` | `HealthSummaryOut` or null | no |  |
-| `defined_by` | `DefinedByOut` or null | no |  |
-| `actions` | list of text | no |  |
+| `name` | text | yes | Table name. |
+| `namespace` | text | yes | Dot-joined namespace path the table lives in. |
+| `uuid` | text | yes | The table's id (the Iceberg ``table-uuid`` for a managed table). |
+| `kind` | one of `TABLE`, `EXTERNAL`, `VIEW`, `ARTIFACT` | no | ``TABLE``, ``EXTERNAL``, ``VIEW`` or ``ARTIFACT``. |
+| `metadata_location` | text or null | yes | Absolute URI of the current metadata file; `None` for an external table or a view. |
+| `schema` | list of `ColumnOut` | yes | The columns, serialized as `schema`. |
+| `sql` | text or null | no | A view's SELECT. `None` if the caller may not read every reference, or fails the content gate of "Defined in" (`content_reason`). |
+| `references` | list of `TableReferenceOut` or null | no | A view's references. Empty if the caller may not read every reference. |
+| `hidden_references` | whole number | no | The number of the view's references the caller may not read, and so are withheld from `sql` and `references`. |
+| `content_reason` | `restricted` or null | no | ``restricted`` when a view's `sql` is withheld because the caller lacks READ_ENVIRONMENT, a referenced table is a view, the SQL reads a file, or a row filter or column mask applies to the caller on a referenced table; `None` otherwise. |
+| `content_message` | text or null | no | What `content_reason` means and what to do, in one sentence; `None` when it is `None`. |
+| `snapshot_id` | whole number or null | no | The current snapshot of a managed table; `None` without one, and for a view or an external table. |
+| `state` | one of `published`, `not_published`, `kept` | no | ``not_published`` for a table whose first build did not finish, or failed a blocking check, and that no later run has published; ``published`` for everything else. |
+| `state_message` | text or null | no | Why it is not published, naming the check and the run; `None` otherwise. |
+| `description` | text or null | no | The table's description: the edit when it has one, else the project's text; `None` when there is none. |
+| `description_source` | one of `project`, `edited` or null | no | ``edited`` or ``project``; `None` when there is no description. |
+| `last_write_at` | text (date-time) or null | no | When the current snapshot was committed; `None` without one, and for a view, an external table and an artifact. |
+| `row_count` | whole number or null | no | The rows of the current snapshot, from its summary; `None` when missing. |
+| `size_bytes` | whole number or null | no | The size of its data files, from its summary; `None` when missing. |
+| `file_count` | whole number or null | no | Its data files, from its summary; `None` when missing. |
+| `expires_at` | text (date-time) or null | no | When a managed table's retention makes it expire; `None` when it never does. |
+| `expires_soon` | true or false | no | Whether that is within the server's warning window (``LAKANA_TABLES__EXPIRY_WARNING_DAYS``, 7 days by default); always `false` when that is 0. |
+| `model` | `TableModelOut` or null | no | The model the asset header declares (kind, grain, key, references, measures and the checks they generate); `None` for a table whose header declares none. |
+| `label` | text or null | no | The table's short name for people, chosen like `description`; `None` for none. |
+| `label_source` | one of `project`, `edited` or null | no | Where `label` came from (``edited`` or ``project``); `None` without a label. |
+| `label_language` | text or null | no | Which language `label` is in; `None` exactly when there is no label. |
+| `description_language` | text or null | no | Which language `description` is in; `None` exactly when there is no description. |
+| `language` | text | no | The language the texts were chosen for: `lang`, else your profile's, else the first of Accept-Language, else the instance's main language. |
+| `main_language` | text | no | The table's main language: its project's `main_language`, else the instance's; a text with no translation is shown in it. |
+| `translations` | list of `TranslationCoverageOut` | no | Per language that has texts for the table, how many of its main-language texts it has. |
+| `terms` | list of `TermRefOut` | no | The glossary terms that link the table itself, in the reader's language; empty without ``READ_ENVIRONMENT`` on the environment. |
+| `health` | mapping of text to text | no | The effects of the asset's `health:` that differ from `warn`, by ``signal`` or ``signal.column`` (``range.price``), sorted by key; empty when every signal warns, and for every kind but a managed table. |
+| `health_missing` | list of text | no | The keys of `health` whose column the table does not have: the deploy cannot check the columns of a ``SELECT *`` or Python asset. Such an entry has no effect. |
+| `health_never_judged` | mapping of text to text | no | The ``block`` column entries of `health` that no commit can judge, by key, with the reason (``a string column has no range``, ``only the first 200 columns are judged``): a run warns on such an entry instead of blocking. |
+| `owner` | `OwnerOut` or null | no | Who owns the table; `None` when the owner was deleted, and for an answer that does not look it up (a create or a commit). |
+| `created_at` | text (date-time) or null | no | When the table was created. |
+| `last_read_at` | text (date-time) or null | no | When a succeeded query last read it; `None` when none did. |
+| `readers_7d` | whole number | no | How many principals read it in the last 7 UTC days, today included; never their names. |
+| `health_summary` | `HealthSummaryOut` or null | no | Its health in one word, as the caller may see it. |
+| `defined_by` | `DefinedByOut` or null | no | The deployed project file (repository and path) that owns it, so that only git may remove it: a client shows Drop disabled with "Defined in". `None` when no deployed project declares it as what it is. In the answer of a create or a restore, also `None` to a caller who may not read the table. |
+| `actions` | list of text | no | What the caller's rights allow on it, from ``drop``, ``rebuild``, ``maintain`` and ``set_retention``: a client offers an action only when it is listed (Rebuild only then). The server still decides each request. An artifact offers only ``drop``. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/tables`
 
@@ -98,18 +99,17 @@ Parameters:
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `model_kind` | query | no | text or null | Only tables whose asset header declares this kind: fact, dimension, wide or staging. |
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `TableOut` |
+| `200` | Every table, external table, view and artifact in the namespace that the caller may read, described in one batch. One the caller may not read is left out, as if it did not exist, so a token that declares one asset gets a listing of that one instead of a refusal that names another. | list of `TableOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}`
 
@@ -125,64 +125,63 @@ Parameters:
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table name. |
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `TableOut` |
+| `200` | The table. | `TableOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TableOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `namespace` | text | yes |  |
-| `uuid` | text | yes |  |
-| `kind` | one of `TABLE`, `EXTERNAL`, `VIEW`, `ARTIFACT` | no |  |
-| `metadata_location` | text or null | yes |  |
-| `schema` | list of `ColumnOut` | yes |  |
-| `sql` | text or null | no |  |
-| `references` | list of `TableReferenceOut` or null | no |  |
-| `hidden_references` | whole number | no |  |
-| `content_reason` | `restricted` or null | no |  |
-| `content_message` | text or null | no |  |
-| `snapshot_id` | whole number or null | no |  |
-| `state` | one of `published`, `not_published`, `kept` | no |  |
-| `state_message` | text or null | no |  |
-| `description` | text or null | no |  |
-| `description_source` | one of `project`, `edited` or null | no |  |
-| `last_write_at` | text (date-time) or null | no |  |
-| `row_count` | whole number or null | no |  |
-| `size_bytes` | whole number or null | no |  |
-| `file_count` | whole number or null | no |  |
-| `expires_at` | text (date-time) or null | no |  |
-| `expires_soon` | true or false | no |  |
-| `model` | `TableModelOut` or null | no |  |
-| `label` | text or null | no |  |
-| `label_source` | one of `project`, `edited` or null | no |  |
-| `label_language` | text or null | no |  |
-| `description_language` | text or null | no |  |
-| `language` | text | no |  |
-| `main_language` | text | no |  |
-| `translations` | list of `TranslationCoverageOut` | no |  |
-| `terms` | list of `TermRefOut` | no |  |
-| `health` | mapping of text to text | no |  |
-| `health_missing` | list of text | no |  |
-| `health_never_judged` | mapping of text to text | no |  |
-| `owner` | `OwnerOut` or null | no |  |
-| `created_at` | text (date-time) or null | no |  |
-| `last_read_at` | text (date-time) or null | no |  |
-| `readers_7d` | whole number | no |  |
-| `health_summary` | `HealthSummaryOut` or null | no |  |
-| `defined_by` | `DefinedByOut` or null | no |  |
-| `actions` | list of text | no |  |
+| `name` | text | yes | Table name. |
+| `namespace` | text | yes | Dot-joined namespace path the table lives in. |
+| `uuid` | text | yes | The table's id (the Iceberg ``table-uuid`` for a managed table). |
+| `kind` | one of `TABLE`, `EXTERNAL`, `VIEW`, `ARTIFACT` | no | ``TABLE``, ``EXTERNAL``, ``VIEW`` or ``ARTIFACT``. |
+| `metadata_location` | text or null | yes | Absolute URI of the current metadata file; `None` for an external table or a view. |
+| `schema` | list of `ColumnOut` | yes | The columns, serialized as `schema`. |
+| `sql` | text or null | no | A view's SELECT. `None` if the caller may not read every reference, or fails the content gate of "Defined in" (`content_reason`). |
+| `references` | list of `TableReferenceOut` or null | no | A view's references. Empty if the caller may not read every reference. |
+| `hidden_references` | whole number | no | The number of the view's references the caller may not read, and so are withheld from `sql` and `references`. |
+| `content_reason` | `restricted` or null | no | ``restricted`` when a view's `sql` is withheld because the caller lacks READ_ENVIRONMENT, a referenced table is a view, the SQL reads a file, or a row filter or column mask applies to the caller on a referenced table; `None` otherwise. |
+| `content_message` | text or null | no | What `content_reason` means and what to do, in one sentence; `None` when it is `None`. |
+| `snapshot_id` | whole number or null | no | The current snapshot of a managed table; `None` without one, and for a view or an external table. |
+| `state` | one of `published`, `not_published`, `kept` | no | ``not_published`` for a table whose first build did not finish, or failed a blocking check, and that no later run has published; ``published`` for everything else. |
+| `state_message` | text or null | no | Why it is not published, naming the check and the run; `None` otherwise. |
+| `description` | text or null | no | The table's description: the edit when it has one, else the project's text; `None` when there is none. |
+| `description_source` | one of `project`, `edited` or null | no | ``edited`` or ``project``; `None` when there is no description. |
+| `last_write_at` | text (date-time) or null | no | When the current snapshot was committed; `None` without one, and for a view, an external table and an artifact. |
+| `row_count` | whole number or null | no | The rows of the current snapshot, from its summary; `None` when missing. |
+| `size_bytes` | whole number or null | no | The size of its data files, from its summary; `None` when missing. |
+| `file_count` | whole number or null | no | Its data files, from its summary; `None` when missing. |
+| `expires_at` | text (date-time) or null | no | When a managed table's retention makes it expire; `None` when it never does. |
+| `expires_soon` | true or false | no | Whether that is within the server's warning window (``LAKANA_TABLES__EXPIRY_WARNING_DAYS``, 7 days by default); always `false` when that is 0. |
+| `model` | `TableModelOut` or null | no | The model the asset header declares (kind, grain, key, references, measures and the checks they generate); `None` for a table whose header declares none. |
+| `label` | text or null | no | The table's short name for people, chosen like `description`; `None` for none. |
+| `label_source` | one of `project`, `edited` or null | no | Where `label` came from (``edited`` or ``project``); `None` without a label. |
+| `label_language` | text or null | no | Which language `label` is in; `None` exactly when there is no label. |
+| `description_language` | text or null | no | Which language `description` is in; `None` exactly when there is no description. |
+| `language` | text | no | The language the texts were chosen for: `lang`, else your profile's, else the first of Accept-Language, else the instance's main language. |
+| `main_language` | text | no | The table's main language: its project's `main_language`, else the instance's; a text with no translation is shown in it. |
+| `translations` | list of `TranslationCoverageOut` | no | Per language that has texts for the table, how many of its main-language texts it has. |
+| `terms` | list of `TermRefOut` | no | The glossary terms that link the table itself, in the reader's language; empty without ``READ_ENVIRONMENT`` on the environment. |
+| `health` | mapping of text to text | no | The effects of the asset's `health:` that differ from `warn`, by ``signal`` or ``signal.column`` (``range.price``), sorted by key; empty when every signal warns, and for every kind but a managed table. |
+| `health_missing` | list of text | no | The keys of `health` whose column the table does not have: the deploy cannot check the columns of a ``SELECT *`` or Python asset. Such an entry has no effect. |
+| `health_never_judged` | mapping of text to text | no | The ``block`` column entries of `health` that no commit can judge, by key, with the reason (``a string column has no range``, ``only the first 200 columns are judged``): a run warns on such an entry instead of blocking. |
+| `owner` | `OwnerOut` or null | no | Who owns the table; `None` when the owner was deleted, and for an answer that does not look it up (a create or a commit). |
+| `created_at` | text (date-time) or null | no | When the table was created. |
+| `last_read_at` | text (date-time) or null | no | When a succeeded query last read it; `None` when none did. |
+| `readers_7d` | whole number | no | How many principals read it in the last 7 UTC days, today included; never their names. |
+| `health_summary` | `HealthSummaryOut` or null | no | Its health in one word, as the caller may see it. |
+| `defined_by` | `DefinedByOut` or null | no | The deployed project file (repository and path) that owns it, so that only git may remove it: a client shows Drop disabled with "Defined in". `None` when no deployed project declares it as what it is. In the answer of a create or a restore, also `None` to a caller who may not read the table. |
+| `actions` | list of text | no | What the caller's rights allow on it, from ``drop``, ``rebuild``, ``maintain`` and ``set_retention``: a client offers an action only when it is listed (Rebuild only then). The server still decides each request. An artifact offers only ``drop``. |
 
 ## `PATCH /api/v1/environments/{env}/namespaces/{path}/tables/{name}`
 
@@ -198,72 +197,71 @@ Parameters:
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table name. |
 | `lang` | query | no | text or null | The language edited, such as fr; without it, the table's main language. The answer's texts are in it too. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `DescriptionIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `description` | text or null | no |  |
-| `label` | text or null | no |  |
-| `label_language` | text or null | no |  |
+| `description` | text or null | no | The new text (1 to 4,000 characters, not blank), or `null` to remove the edit so that the project's text shows again. |
+| `label` | text or null | no | The new label (one line, 1 to 100 characters, not blank), or `null` to remove the edit so that the project's label shows again. |
+| `label_language` | text or null | no | The language `label` is edited in, such as `en`, when it is not the description's; left out or `null`, the label is edited in `?lang=`'s language, as the description is. Only with `label`. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `TableOut` |
+| `200` | The table, with the texts it shows now, in the reader's language. | `TableOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TableOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `namespace` | text | yes |  |
-| `uuid` | text | yes |  |
-| `kind` | one of `TABLE`, `EXTERNAL`, `VIEW`, `ARTIFACT` | no |  |
-| `metadata_location` | text or null | yes |  |
-| `schema` | list of `ColumnOut` | yes |  |
-| `sql` | text or null | no |  |
-| `references` | list of `TableReferenceOut` or null | no |  |
-| `hidden_references` | whole number | no |  |
-| `content_reason` | `restricted` or null | no |  |
-| `content_message` | text or null | no |  |
-| `snapshot_id` | whole number or null | no |  |
-| `state` | one of `published`, `not_published`, `kept` | no |  |
-| `state_message` | text or null | no |  |
-| `description` | text or null | no |  |
-| `description_source` | one of `project`, `edited` or null | no |  |
-| `last_write_at` | text (date-time) or null | no |  |
-| `row_count` | whole number or null | no |  |
-| `size_bytes` | whole number or null | no |  |
-| `file_count` | whole number or null | no |  |
-| `expires_at` | text (date-time) or null | no |  |
-| `expires_soon` | true or false | no |  |
-| `model` | `TableModelOut` or null | no |  |
-| `label` | text or null | no |  |
-| `label_source` | one of `project`, `edited` or null | no |  |
-| `label_language` | text or null | no |  |
-| `description_language` | text or null | no |  |
-| `language` | text | no |  |
-| `main_language` | text | no |  |
-| `translations` | list of `TranslationCoverageOut` | no |  |
-| `terms` | list of `TermRefOut` | no |  |
-| `health` | mapping of text to text | no |  |
-| `health_missing` | list of text | no |  |
-| `health_never_judged` | mapping of text to text | no |  |
-| `owner` | `OwnerOut` or null | no |  |
-| `created_at` | text (date-time) or null | no |  |
-| `last_read_at` | text (date-time) or null | no |  |
-| `readers_7d` | whole number | no |  |
-| `health_summary` | `HealthSummaryOut` or null | no |  |
-| `defined_by` | `DefinedByOut` or null | no |  |
-| `actions` | list of text | no |  |
+| `name` | text | yes | Table name. |
+| `namespace` | text | yes | Dot-joined namespace path the table lives in. |
+| `uuid` | text | yes | The table's id (the Iceberg ``table-uuid`` for a managed table). |
+| `kind` | one of `TABLE`, `EXTERNAL`, `VIEW`, `ARTIFACT` | no | ``TABLE``, ``EXTERNAL``, ``VIEW`` or ``ARTIFACT``. |
+| `metadata_location` | text or null | yes | Absolute URI of the current metadata file; `None` for an external table or a view. |
+| `schema` | list of `ColumnOut` | yes | The columns, serialized as `schema`. |
+| `sql` | text or null | no | A view's SELECT. `None` if the caller may not read every reference, or fails the content gate of "Defined in" (`content_reason`). |
+| `references` | list of `TableReferenceOut` or null | no | A view's references. Empty if the caller may not read every reference. |
+| `hidden_references` | whole number | no | The number of the view's references the caller may not read, and so are withheld from `sql` and `references`. |
+| `content_reason` | `restricted` or null | no | ``restricted`` when a view's `sql` is withheld because the caller lacks READ_ENVIRONMENT, a referenced table is a view, the SQL reads a file, or a row filter or column mask applies to the caller on a referenced table; `None` otherwise. |
+| `content_message` | text or null | no | What `content_reason` means and what to do, in one sentence; `None` when it is `None`. |
+| `snapshot_id` | whole number or null | no | The current snapshot of a managed table; `None` without one, and for a view or an external table. |
+| `state` | one of `published`, `not_published`, `kept` | no | ``not_published`` for a table whose first build did not finish, or failed a blocking check, and that no later run has published; ``published`` for everything else. |
+| `state_message` | text or null | no | Why it is not published, naming the check and the run; `None` otherwise. |
+| `description` | text or null | no | The table's description: the edit when it has one, else the project's text; `None` when there is none. |
+| `description_source` | one of `project`, `edited` or null | no | ``edited`` or ``project``; `None` when there is no description. |
+| `last_write_at` | text (date-time) or null | no | When the current snapshot was committed; `None` without one, and for a view, an external table and an artifact. |
+| `row_count` | whole number or null | no | The rows of the current snapshot, from its summary; `None` when missing. |
+| `size_bytes` | whole number or null | no | The size of its data files, from its summary; `None` when missing. |
+| `file_count` | whole number or null | no | Its data files, from its summary; `None` when missing. |
+| `expires_at` | text (date-time) or null | no | When a managed table's retention makes it expire; `None` when it never does. |
+| `expires_soon` | true or false | no | Whether that is within the server's warning window (``LAKANA_TABLES__EXPIRY_WARNING_DAYS``, 7 days by default); always `false` when that is 0. |
+| `model` | `TableModelOut` or null | no | The model the asset header declares (kind, grain, key, references, measures and the checks they generate); `None` for a table whose header declares none. |
+| `label` | text or null | no | The table's short name for people, chosen like `description`; `None` for none. |
+| `label_source` | one of `project`, `edited` or null | no | Where `label` came from (``edited`` or ``project``); `None` without a label. |
+| `label_language` | text or null | no | Which language `label` is in; `None` exactly when there is no label. |
+| `description_language` | text or null | no | Which language `description` is in; `None` exactly when there is no description. |
+| `language` | text | no | The language the texts were chosen for: `lang`, else your profile's, else the first of Accept-Language, else the instance's main language. |
+| `main_language` | text | no | The table's main language: its project's `main_language`, else the instance's; a text with no translation is shown in it. |
+| `translations` | list of `TranslationCoverageOut` | no | Per language that has texts for the table, how many of its main-language texts it has. |
+| `terms` | list of `TermRefOut` | no | The glossary terms that link the table itself, in the reader's language; empty without ``READ_ENVIRONMENT`` on the environment. |
+| `health` | mapping of text to text | no | The effects of the asset's `health:` that differ from `warn`, by ``signal`` or ``signal.column`` (``range.price``), sorted by key; empty when every signal warns, and for every kind but a managed table. |
+| `health_missing` | list of text | no | The keys of `health` whose column the table does not have: the deploy cannot check the columns of a ``SELECT *`` or Python asset. Such an entry has no effect. |
+| `health_never_judged` | mapping of text to text | no | The ``block`` column entries of `health` that no commit can judge, by key, with the reason (``a string column has no range``, ``only the first 200 columns are judged``): a run warns on such an entry instead of blocking. |
+| `owner` | `OwnerOut` or null | no | Who owns the table; `None` when the owner was deleted, and for an answer that does not look it up (a create or a commit). |
+| `created_at` | text (date-time) or null | no | When the table was created. |
+| `last_read_at` | text (date-time) or null | no | When a succeeded query last read it; `None` when none did. |
+| `readers_7d` | whole number | no | How many principals read it in the last 7 UTC days, today included; never their names. |
+| `health_summary` | `HealthSummaryOut` or null | no | Its health in one word, as the caller may see it. |
+| `defined_by` | `DefinedByOut` or null | no | The deployed project file (repository and path) that owns it, so that only git may remove it: a client shows Drop disabled with "Defined in". `None` when no deployed project declares it as what it is. In the answer of a create or a restore, also `None` to a caller who may not read the table. |
+| `actions` | list of text | no | What the caller's rights allow on it, from ``drop``, ``rebuild``, ``maintain`` and ``set_retention``: a client offers an action only when it is listed (Rebuild only then). The server still decides each request. An artifact offers only ``drop``. |
 
 ## `DELETE /api/v1/environments/{env}/namespaces/{path}/tables/{name}`
 
@@ -282,18 +280,17 @@ Parameters:
 | `name` | path | yes | text | Table name. |
 | `purge` | query | no | true or false | `true` makes the files due at once: the next sweep deletes them, and the table cannot be restored. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/health`
 
@@ -310,29 +307,28 @@ Parameters:
 | `name` | path | yes | text | Table name. |
 | `days` | query | no | whole number or null | The window of the readers in days, from 1 to the kept period (`LAKANA_TABLE_READS__KEEP_DAYS`, 90 by default); the default window (`LAKANA_TABLE_READS__DEFAULT_DAYS`, 30) when absent. |
 | `readers` | query | no | true or false | False leaves the readers out of the answer; it then looks up no names and writes no `ACTIVITY_VIEWED` audit entry. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `TableHealthOut` |
+| `200` | The health. `readers` is `null` unless `readers` is true and the caller may see the table's grants. | `TableHealthOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TableHealthOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `days` | whole number | yes |  |
-| `last_maintenance` | `LastMaintenanceOut` or null | yes |  |
-| `checks` | list of `CheckHealthOut` | yes |  |
-| `readers` | list of `ReaderOut` or null | yes |  |
-| `hidden_checks` | whole number | no |  |
-| `signals` | list of `HealthSignalOut` | no |  |
+| `days` | whole number | yes | The window `readers` covers. |
+| `last_maintenance` | `LastMaintenanceOut` or null | yes | The last maintenance that changed the table; `None` if there is none. |
+| `checks` | list of `CheckHealthOut` | yes | The newest result of each check of the table. |
+| `readers` | list of `ReaderOut` or null | yes | Who read the table in the window, most reads first; `None` for a caller who may not see the table's grants. |
+| `hidden_checks` | whole number | no | How many results were left out of `checks`: generated reference checks whose target the caller may not read. |
+| `signals` | list of `HealthSignalOut` | no | The current state of each health signal, values hidden where a column mask or row filter applies to the caller. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/health/signals`
 
@@ -352,24 +348,23 @@ Parameters:
 | `column` | query | no | text or null | Only this column. |
 | `limit` | query | no | whole number | The most rows of the page (1 to 200, default 100). |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `HealthSignalPageOut` |
+| `200` | One page. | `HealthSignalPageOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `HealthSignalPageOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `items` | list of `HealthSignalOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
+| `items` | list of `HealthSignalOut` | yes | The observations. |
+| `next_cursor` | text or null | yes | Pass it as `cursor` for the next page; `null` on the last. |
 
 ## `PUT /api/v1/environments/{env}/namespaces/{path}/tables/{name}/columns/{column}/description`
 
@@ -386,72 +381,71 @@ Parameters:
 | `name` | path | yes | text | The table's name. |
 | `column` | path | yes | text | The column to edit; it must be in the schema. |
 | `lang` | query | no | text or null | The language edited, such as fr; without it, the table's main language. The answer's texts are in it too. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `DescriptionIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `description` | text or null | no |  |
-| `label` | text or null | no |  |
-| `label_language` | text or null | no |  |
+| `description` | text or null | no | The new text (1 to 4,000 characters, not blank), or `null` to remove the edit so that the project's text shows again. |
+| `label` | text or null | no | The new label (one line, 1 to 100 characters, not blank), or `null` to remove the edit so that the project's label shows again. |
+| `label_language` | text or null | no | The language `label` is edited in, such as `en`, when it is not the description's; left out or `null`, the label is edited in `?lang=`'s language, as the description is. Only with `label`. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `TableOut` |
+| `200` | The whole table, as the reader reads it after the edit. | `TableOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TableOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `namespace` | text | yes |  |
-| `uuid` | text | yes |  |
-| `kind` | one of `TABLE`, `EXTERNAL`, `VIEW`, `ARTIFACT` | no |  |
-| `metadata_location` | text or null | yes |  |
-| `schema` | list of `ColumnOut` | yes |  |
-| `sql` | text or null | no |  |
-| `references` | list of `TableReferenceOut` or null | no |  |
-| `hidden_references` | whole number | no |  |
-| `content_reason` | `restricted` or null | no |  |
-| `content_message` | text or null | no |  |
-| `snapshot_id` | whole number or null | no |  |
-| `state` | one of `published`, `not_published`, `kept` | no |  |
-| `state_message` | text or null | no |  |
-| `description` | text or null | no |  |
-| `description_source` | one of `project`, `edited` or null | no |  |
-| `last_write_at` | text (date-time) or null | no |  |
-| `row_count` | whole number or null | no |  |
-| `size_bytes` | whole number or null | no |  |
-| `file_count` | whole number or null | no |  |
-| `expires_at` | text (date-time) or null | no |  |
-| `expires_soon` | true or false | no |  |
-| `model` | `TableModelOut` or null | no |  |
-| `label` | text or null | no |  |
-| `label_source` | one of `project`, `edited` or null | no |  |
-| `label_language` | text or null | no |  |
-| `description_language` | text or null | no |  |
-| `language` | text | no |  |
-| `main_language` | text | no |  |
-| `translations` | list of `TranslationCoverageOut` | no |  |
-| `terms` | list of `TermRefOut` | no |  |
-| `health` | mapping of text to text | no |  |
-| `health_missing` | list of text | no |  |
-| `health_never_judged` | mapping of text to text | no |  |
-| `owner` | `OwnerOut` or null | no |  |
-| `created_at` | text (date-time) or null | no |  |
-| `last_read_at` | text (date-time) or null | no |  |
-| `readers_7d` | whole number | no |  |
-| `health_summary` | `HealthSummaryOut` or null | no |  |
-| `defined_by` | `DefinedByOut` or null | no |  |
-| `actions` | list of text | no |  |
+| `name` | text | yes | Table name. |
+| `namespace` | text | yes | Dot-joined namespace path the table lives in. |
+| `uuid` | text | yes | The table's id (the Iceberg ``table-uuid`` for a managed table). |
+| `kind` | one of `TABLE`, `EXTERNAL`, `VIEW`, `ARTIFACT` | no | ``TABLE``, ``EXTERNAL``, ``VIEW`` or ``ARTIFACT``. |
+| `metadata_location` | text or null | yes | Absolute URI of the current metadata file; `None` for an external table or a view. |
+| `schema` | list of `ColumnOut` | yes | The columns, serialized as `schema`. |
+| `sql` | text or null | no | A view's SELECT. `None` if the caller may not read every reference, or fails the content gate of "Defined in" (`content_reason`). |
+| `references` | list of `TableReferenceOut` or null | no | A view's references. Empty if the caller may not read every reference. |
+| `hidden_references` | whole number | no | The number of the view's references the caller may not read, and so are withheld from `sql` and `references`. |
+| `content_reason` | `restricted` or null | no | ``restricted`` when a view's `sql` is withheld because the caller lacks READ_ENVIRONMENT, a referenced table is a view, the SQL reads a file, or a row filter or column mask applies to the caller on a referenced table; `None` otherwise. |
+| `content_message` | text or null | no | What `content_reason` means and what to do, in one sentence; `None` when it is `None`. |
+| `snapshot_id` | whole number or null | no | The current snapshot of a managed table; `None` without one, and for a view or an external table. |
+| `state` | one of `published`, `not_published`, `kept` | no | ``not_published`` for a table whose first build did not finish, or failed a blocking check, and that no later run has published; ``published`` for everything else. |
+| `state_message` | text or null | no | Why it is not published, naming the check and the run; `None` otherwise. |
+| `description` | text or null | no | The table's description: the edit when it has one, else the project's text; `None` when there is none. |
+| `description_source` | one of `project`, `edited` or null | no | ``edited`` or ``project``; `None` when there is no description. |
+| `last_write_at` | text (date-time) or null | no | When the current snapshot was committed; `None` without one, and for a view, an external table and an artifact. |
+| `row_count` | whole number or null | no | The rows of the current snapshot, from its summary; `None` when missing. |
+| `size_bytes` | whole number or null | no | The size of its data files, from its summary; `None` when missing. |
+| `file_count` | whole number or null | no | Its data files, from its summary; `None` when missing. |
+| `expires_at` | text (date-time) or null | no | When a managed table's retention makes it expire; `None` when it never does. |
+| `expires_soon` | true or false | no | Whether that is within the server's warning window (``LAKANA_TABLES__EXPIRY_WARNING_DAYS``, 7 days by default); always `false` when that is 0. |
+| `model` | `TableModelOut` or null | no | The model the asset header declares (kind, grain, key, references, measures and the checks they generate); `None` for a table whose header declares none. |
+| `label` | text or null | no | The table's short name for people, chosen like `description`; `None` for none. |
+| `label_source` | one of `project`, `edited` or null | no | Where `label` came from (``edited`` or ``project``); `None` without a label. |
+| `label_language` | text or null | no | Which language `label` is in; `None` exactly when there is no label. |
+| `description_language` | text or null | no | Which language `description` is in; `None` exactly when there is no description. |
+| `language` | text | no | The language the texts were chosen for: `lang`, else your profile's, else the first of Accept-Language, else the instance's main language. |
+| `main_language` | text | no | The table's main language: its project's `main_language`, else the instance's; a text with no translation is shown in it. |
+| `translations` | list of `TranslationCoverageOut` | no | Per language that has texts for the table, how many of its main-language texts it has. |
+| `terms` | list of `TermRefOut` | no | The glossary terms that link the table itself, in the reader's language; empty without ``READ_ENVIRONMENT`` on the environment. |
+| `health` | mapping of text to text | no | The effects of the asset's `health:` that differ from `warn`, by ``signal`` or ``signal.column`` (``range.price``), sorted by key; empty when every signal warns, and for every kind but a managed table. |
+| `health_missing` | list of text | no | The keys of `health` whose column the table does not have: the deploy cannot check the columns of a ``SELECT *`` or Python asset. Such an entry has no effect. |
+| `health_never_judged` | mapping of text to text | no | The ``block`` column entries of `health` that no commit can judge, by key, with the reason (``a string column has no range``, ``only the first 200 columns are judged``): a run warns on such an entry instead of blocking. |
+| `owner` | `OwnerOut` or null | no | Who owns the table; `None` when the owner was deleted, and for an answer that does not look it up (a create or a commit). |
+| `created_at` | text (date-time) or null | no | When the table was created. |
+| `last_read_at` | text (date-time) or null | no | When a succeeded query last read it; `None` when none did. |
+| `readers_7d` | whole number | no | How many principals read it in the last 7 UTC days, today included; never their names. |
+| `health_summary` | `HealthSummaryOut` or null | no | Its health in one word, as the caller may see it. |
+| `defined_by` | `DefinedByOut` or null | no | The deployed project file (repository and path) that owns it, so that only git may remove it: a client shows Drop disabled with "Defined in". `None` when no deployed project declares it as what it is. In the answer of a create or a restore, also `None` to a caller who may not read the table. |
+| `actions` | list of text | no | What the caller's rights allow on it, from ``drop``, ``rebuild``, ``maintain`` and ``set_retention``: a client offers an action only when it is listed (Rebuild only then). The server still decides each request. An artifact offers only ``drop``. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/lineage`
 
@@ -468,29 +462,28 @@ Parameters:
 | `name` | path | yes | text | Table name. |
 | `direction` | query | no | one of `upstream`, `downstream` | `upstream` (the default) or `downstream`. |
 | `depth` | query | no | whole number | Hops to walk, 1 to 10 (default 3). |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `LineageOut` |
+| `200` | The visible nodes and edges, and how many nodes were hidden. | `LineageOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `LineageOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `root_id` | text | yes |  |
-| `direction` | text | yes |  |
-| `depth` | whole number | yes |  |
-| `nodes` | list of `LineageNodeOut` | yes |  |
-| `edges` | list of `LineageEdgeOut` | yes |  |
-| `hidden_nodes` | whole number | yes |  |
-| `truncated` | true or false | yes |  |
+| `root_id` | text | yes | The table asked about. |
+| `direction` | text | yes | `upstream` or `downstream`. |
+| `depth` | whole number | yes | The hops walked. |
+| `nodes` | list of `LineageNodeOut` | yes | Every node the caller may read. |
+| `edges` | list of `LineageEdgeOut` | yes | One edge per source/target pair, the most recent. |
+| `hidden_nodes` | whole number | yes | Nodes omitted because the caller can't read them. |
+| `truncated` | true or false | yes | Whether the walk stopped at the node cap with a readable node left out. A node the caller can't read never sets it. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/references`
 
@@ -505,27 +498,26 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `TableReferencesOut` |
+| `200` | Outgoing and incoming references. | `TableReferencesOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TableReferencesOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `table` | text | yes |  |
-| `outgoing` | list of `ModelReferenceOut` | yes |  |
-| `hidden_outgoing` | whole number | yes |  |
-| `incoming` | list of `ModelReferenceOut` | yes |  |
-| `hidden_incoming` | whole number | yes |  |
+| `table` | text | yes | The table's dotted name. |
+| `outgoing` | list of `ModelReferenceOut` | yes | The references its header declares whose target the caller may read, by id. |
+| `hidden_outgoing` | whole number | yes | How many of its references point at a table the caller may not read. |
+| `incoming` | list of `ModelReferenceOut` | yes | The references other tables' headers declare to it, from tables the caller may read, by id. |
+| `hidden_incoming` | whole number | yes | How many references to it come from tables the caller may not read; never named. |
 
 ## `POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/maintenance`
 
@@ -540,32 +532,31 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `MaintenanceIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `keep_days` | whole number | no |  |
-| `keep_last` | whole number | no |  |
-| `dry_run` | true or false | no |  |
-| `older_than_hours` | whole number | no |  |
+| `keep_days` | whole number | no | Snapshots younger than this many days are kept. |
+| `keep_last` | whole number | no | The most recent this many snapshots are always kept. |
+| `dry_run` | true or false | no | Report what would happen without changing anything. |
+| `older_than_hours` | whole number | no | Unreferenced files younger than this many hours are never deleted; 1 to 87600 (ten years). |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `202` | Successful Response | `QuerySubmitOut` |
+| `202` | The maintenance run's id. | `QuerySubmitOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `QuerySubmitOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `query_id` | text | yes |  |
+| `query_id` | text | yes | The submitted query's id, to poll or fetch results with. |
 
 ## `POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/preview`
 
@@ -580,24 +571,23 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table or view name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `202` | Successful Response | `QuerySubmitOut` |
+| `202` | The preview query's id; poll it and fetch its result with the query routes. | `QuerySubmitOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `QuerySubmitOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `query_id` | text | yes |  |
+| `query_id` | text | yes | The submitted query's id, to poll or fetch results with. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/definition`
 
@@ -612,30 +602,29 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table or view name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `TableDefinitionOut` |
+| `200` | The location, or `defined: false`. | `TableDefinitionOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TableDefinitionOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `defined` | true or false | yes |  |
-| `repository` | text or null | yes |  |
-| `path` | text or null | yes |  |
-| `commit` | text or null | yes |  |
-| `line` | whole number or null | yes |  |
-| `project_version_id` | text or null | yes |  |
-| `deployed_at` | text (date-time) or null | yes |  |
-| `browse_url` | text or null | yes |  |
+| `defined` | true or false | yes | Whether a current deployment defines the table. |
+| `repository` | text or null | yes | The repository's name. |
+| `path` | text or null | yes | The file's path in the repository. |
+| `commit` | text or null | yes | The deployed commit, never the branch head. |
+| `line` | whole number or null | yes | The line the file defines the table on. |
+| `project_version_id` | text or null | yes | The deployed project version. |
+| `deployed_at` | text (date-time) or null | yes | When that version was first recorded in the environment. |
+| `browse_url` | text or null | yes | An HTTPS link to the line on the repository's git host, or `null` when none can be built (a host other than the five public ones, or a local repository). |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/definition/file`
 
@@ -650,35 +639,34 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table or view name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `TableDefinitionFileOut` |
+| `200` | The location with the text, or with the reason it is not returned. | `TableDefinitionFileOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TableDefinitionFileOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `defined` | true or false | yes |  |
-| `repository` | text or null | yes |  |
-| `path` | text or null | yes |  |
-| `commit` | text or null | yes |  |
-| `line` | whole number or null | yes |  |
-| `project_version_id` | text or null | yes |  |
-| `deployed_at` | text (date-time) or null | yes |  |
-| `browse_url` | text or null | yes |  |
-| `content` | text or null | yes |  |
-| `bytes` | whole number or null | yes |  |
-| `reason` | one of `restricted`, `not_recorded`, `too_large` or null | yes |  |
-| `message` | text or null | yes |  |
+| `defined` | true or false | yes | Whether a current deployment defines the table. |
+| `repository` | text or null | yes | The repository's name. |
+| `path` | text or null | yes | The file's path in the repository. |
+| `commit` | text or null | yes | The deployed commit, never the branch head. |
+| `line` | whole number or null | yes | The line the file defines the table on. |
+| `project_version_id` | text or null | yes | The deployed project version. |
+| `deployed_at` | text (date-time) or null | yes | When that version was first recorded in the environment. |
+| `browse_url` | text or null | yes | An HTTPS link to the line on the repository's git host, or `null` when none can be built (a host other than the five public ones, or a local repository). |
+| `content` | text or null | yes | The file's text (UTF-8, with line-feed line endings), or `null`. |
+| `bytes` | whole number or null | yes | The size of the text's UTF-8 encoding, set only with `content`. |
+| `reason` | one of `restricted`, `not_recorded`, `too_large` or null | yes | Why `content` is `null`: `restricted` (the reader does not pass the content rule), `not_recorded` (the deployed version has no record of the file) or `too_large` (over 1 MiB); `null` with content and for a table no deployment defines. |
+| `message` | text or null | yes | The sentence for `reason`, naming no table, or `null`. |
 
 ## `POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/undrop`
 
@@ -693,71 +681,70 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path the table was dropped from. |
 | `name` | path | yes | text | The name the table had when it was dropped. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `UndropIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `new_name` | text or null | no |  |
-| `break_glass_reason` | text or null | no |  |
+| `new_name` | text or null | no | Restore it under this name in the same namespace, for when a table of its own name exists now; `null` (the default) restores it under the name it had. |
+| `break_glass_reason` | text or null | no | Write to a protected environment outside a run; needs `MANAGE_ENVIRONMENT`, audited. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `TableOut` |
+| `200` | The restored table. | `TableOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TableOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `namespace` | text | yes |  |
-| `uuid` | text | yes |  |
-| `kind` | one of `TABLE`, `EXTERNAL`, `VIEW`, `ARTIFACT` | no |  |
-| `metadata_location` | text or null | yes |  |
-| `schema` | list of `ColumnOut` | yes |  |
-| `sql` | text or null | no |  |
-| `references` | list of `TableReferenceOut` or null | no |  |
-| `hidden_references` | whole number | no |  |
-| `content_reason` | `restricted` or null | no |  |
-| `content_message` | text or null | no |  |
-| `snapshot_id` | whole number or null | no |  |
-| `state` | one of `published`, `not_published`, `kept` | no |  |
-| `state_message` | text or null | no |  |
-| `description` | text or null | no |  |
-| `description_source` | one of `project`, `edited` or null | no |  |
-| `last_write_at` | text (date-time) or null | no |  |
-| `row_count` | whole number or null | no |  |
-| `size_bytes` | whole number or null | no |  |
-| `file_count` | whole number or null | no |  |
-| `expires_at` | text (date-time) or null | no |  |
-| `expires_soon` | true or false | no |  |
-| `model` | `TableModelOut` or null | no |  |
-| `label` | text or null | no |  |
-| `label_source` | one of `project`, `edited` or null | no |  |
-| `label_language` | text or null | no |  |
-| `description_language` | text or null | no |  |
-| `language` | text | no |  |
-| `main_language` | text | no |  |
-| `translations` | list of `TranslationCoverageOut` | no |  |
-| `terms` | list of `TermRefOut` | no |  |
-| `health` | mapping of text to text | no |  |
-| `health_missing` | list of text | no |  |
-| `health_never_judged` | mapping of text to text | no |  |
-| `owner` | `OwnerOut` or null | no |  |
-| `created_at` | text (date-time) or null | no |  |
-| `last_read_at` | text (date-time) or null | no |  |
-| `readers_7d` | whole number | no |  |
-| `health_summary` | `HealthSummaryOut` or null | no |  |
-| `defined_by` | `DefinedByOut` or null | no |  |
-| `actions` | list of text | no |  |
+| `name` | text | yes | Table name. |
+| `namespace` | text | yes | Dot-joined namespace path the table lives in. |
+| `uuid` | text | yes | The table's id (the Iceberg ``table-uuid`` for a managed table). |
+| `kind` | one of `TABLE`, `EXTERNAL`, `VIEW`, `ARTIFACT` | no | ``TABLE``, ``EXTERNAL``, ``VIEW`` or ``ARTIFACT``. |
+| `metadata_location` | text or null | yes | Absolute URI of the current metadata file; `None` for an external table or a view. |
+| `schema` | list of `ColumnOut` | yes | The columns, serialized as `schema`. |
+| `sql` | text or null | no | A view's SELECT. `None` if the caller may not read every reference, or fails the content gate of "Defined in" (`content_reason`). |
+| `references` | list of `TableReferenceOut` or null | no | A view's references. Empty if the caller may not read every reference. |
+| `hidden_references` | whole number | no | The number of the view's references the caller may not read, and so are withheld from `sql` and `references`. |
+| `content_reason` | `restricted` or null | no | ``restricted`` when a view's `sql` is withheld because the caller lacks READ_ENVIRONMENT, a referenced table is a view, the SQL reads a file, or a row filter or column mask applies to the caller on a referenced table; `None` otherwise. |
+| `content_message` | text or null | no | What `content_reason` means and what to do, in one sentence; `None` when it is `None`. |
+| `snapshot_id` | whole number or null | no | The current snapshot of a managed table; `None` without one, and for a view or an external table. |
+| `state` | one of `published`, `not_published`, `kept` | no | ``not_published`` for a table whose first build did not finish, or failed a blocking check, and that no later run has published; ``published`` for everything else. |
+| `state_message` | text or null | no | Why it is not published, naming the check and the run; `None` otherwise. |
+| `description` | text or null | no | The table's description: the edit when it has one, else the project's text; `None` when there is none. |
+| `description_source` | one of `project`, `edited` or null | no | ``edited`` or ``project``; `None` when there is no description. |
+| `last_write_at` | text (date-time) or null | no | When the current snapshot was committed; `None` without one, and for a view, an external table and an artifact. |
+| `row_count` | whole number or null | no | The rows of the current snapshot, from its summary; `None` when missing. |
+| `size_bytes` | whole number or null | no | The size of its data files, from its summary; `None` when missing. |
+| `file_count` | whole number or null | no | Its data files, from its summary; `None` when missing. |
+| `expires_at` | text (date-time) or null | no | When a managed table's retention makes it expire; `None` when it never does. |
+| `expires_soon` | true or false | no | Whether that is within the server's warning window (``LAKANA_TABLES__EXPIRY_WARNING_DAYS``, 7 days by default); always `false` when that is 0. |
+| `model` | `TableModelOut` or null | no | The model the asset header declares (kind, grain, key, references, measures and the checks they generate); `None` for a table whose header declares none. |
+| `label` | text or null | no | The table's short name for people, chosen like `description`; `None` for none. |
+| `label_source` | one of `project`, `edited` or null | no | Where `label` came from (``edited`` or ``project``); `None` without a label. |
+| `label_language` | text or null | no | Which language `label` is in; `None` exactly when there is no label. |
+| `description_language` | text or null | no | Which language `description` is in; `None` exactly when there is no description. |
+| `language` | text | no | The language the texts were chosen for: `lang`, else your profile's, else the first of Accept-Language, else the instance's main language. |
+| `main_language` | text | no | The table's main language: its project's `main_language`, else the instance's; a text with no translation is shown in it. |
+| `translations` | list of `TranslationCoverageOut` | no | Per language that has texts for the table, how many of its main-language texts it has. |
+| `terms` | list of `TermRefOut` | no | The glossary terms that link the table itself, in the reader's language; empty without ``READ_ENVIRONMENT`` on the environment. |
+| `health` | mapping of text to text | no | The effects of the asset's `health:` that differ from `warn`, by ``signal`` or ``signal.column`` (``range.price``), sorted by key; empty when every signal warns, and for every kind but a managed table. |
+| `health_missing` | list of text | no | The keys of `health` whose column the table does not have: the deploy cannot check the columns of a ``SELECT *`` or Python asset. Such an entry has no effect. |
+| `health_never_judged` | mapping of text to text | no | The ``block`` column entries of `health` that no commit can judge, by key, with the reason (``a string column has no range``, ``only the first 200 columns are judged``): a run warns on such an entry instead of blocking. |
+| `owner` | `OwnerOut` or null | no | Who owns the table; `None` when the owner was deleted, and for an answer that does not look it up (a create or a commit). |
+| `created_at` | text (date-time) or null | no | When the table was created. |
+| `last_read_at` | text (date-time) or null | no | When a succeeded query last read it; `None` when none did. |
+| `readers_7d` | whole number | no | How many principals read it in the last 7 UTC days, today included; never their names. |
+| `health_summary` | `HealthSummaryOut` or null | no | Its health in one word, as the caller may see it. |
+| `defined_by` | `DefinedByOut` or null | no | The deployed project file (repository and path) that owns it, so that only git may remove it: a client shows Drop disabled with "Defined in". `None` when no deployed project declares it as what it is. In the answer of a create or a restore, also `None` to a caller who may not read the table. |
+| `actions` | list of text | no | What the caller's rights allow on it, from ``drop``, ``rebuild``, ``maintain`` and ``set_retention``: a client offers an action only when it is listed (Rebuild only then). The server still decides each request. An artifact offers only ``drop``. |
 
 ## `POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/rebuild`
 
@@ -773,33 +760,32 @@ Parameters:
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table name. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `TableRebuildIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `reason` | text | yes |  |
+| `reason` | text | yes | Why it is rebuilt: 10 to 500 characters on one line, recorded in the audit log. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `202` | Successful Response | `TableRebuildOut` |
+| `202` | The table, the queued run and the file that builds it. | `TableRebuildOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TableRebuildOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `table` | text | yes |  |
-| `run_id` | text | yes |  |
-| `repository` | text | yes |  |
-| `path` | text or null | yes |  |
+| `table` | text | yes | The table's dotted name. |
+| `run_id` | text | yes | The queued run; follow it with `GET /api/v1/environments/{env}/runs/{run_id}`. |
+| `repository` | text | yes | The repository whose asset builds the table. |
+| `path` | text or null | yes | The asset's file in the repository; `null` to a caller who may not read the table. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/retention`
 
@@ -814,34 +800,33 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `TableRetentionOut` |
+| `200` | The retention. | `TableRetentionOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TableRetentionOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `namespace` | text | yes |  |
-| `uuid` | text | yes |  |
-| `source` | one of `table`, `environment` or null | yes |  |
-| `days` | whole number or null | yes |  |
-| `on` | text (date) or null | yes |  |
-| `never` | true or false | yes |  |
-| `set_by` | text or null | yes |  |
-| `set_at` | text (date-time) or null | yes |  |
-| `last_activity_at` | text (date-time) | yes |  |
-| `expires_at` | text (date-time) or null | yes |  |
-| `kept` | one of `protected`, `project_asset` or null | yes |  |
+| `name` | text | yes | The table's name. |
+| `namespace` | text | yes | Dot-joined namespace path. |
+| `uuid` | text | yes | The table's id. |
+| `source` | one of `table`, `environment` or null | yes | ``table`` when the table sets its own, ``environment`` when its environment's applies; `null` when it has none. |
+| `days` | whole number or null | yes | The days after its last activity it expires. |
+| `on` | text (date) or null | yes | The day it expires on. |
+| `never` | true or false | yes | Whether the table says it never expires. |
+| `set_by` | text or null | yes | Who set the retention that applies; `null` when nobody did or that principal is gone. |
+| `set_at` | text (date-time) or null | yes | When it was set. |
+| `last_activity_at` | text (date-time) | yes | The later of the table's last change and its last recorded read. |
+| `expires_at` | text (date-time) or null | yes | When it expires; `null` when it never does. |
+| `kept` | one of `protected`, `project_asset` or null | yes | Why a table that has a retention never expires: ``protected`` (a protected environment) or ``project_asset`` (a deployed project declares it); `null` otherwise. |
 
 ## `PUT /api/v1/environments/{env}/namespaces/{path}/tables/{name}/retention`
 
@@ -856,42 +841,41 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `TableRetentionIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `days` | whole number or null | no |  |
-| `on` | text (date) or null | no |  |
-| `never` | true or false | no |  |
+| `days` | whole number or null | no | Expire this many days (1 to 3,650) after the table's last activity: the later of its last change and its last recorded read. |
+| `on` | text (date) or null | no | Expire from midnight UTC of this day on (``YYYY-MM-DD``); it must be after today. |
+| `never` | true or false | no | `true`: never expire, whatever the environment's retention says. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `TableRetentionOut` |
+| `200` | The retention now. | `TableRetentionOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TableRetentionOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `namespace` | text | yes |  |
-| `uuid` | text | yes |  |
-| `source` | one of `table`, `environment` or null | yes |  |
-| `days` | whole number or null | yes |  |
-| `on` | text (date) or null | yes |  |
-| `never` | true or false | yes |  |
-| `set_by` | text or null | yes |  |
-| `set_at` | text (date-time) or null | yes |  |
-| `last_activity_at` | text (date-time) | yes |  |
-| `expires_at` | text (date-time) or null | yes |  |
-| `kept` | one of `protected`, `project_asset` or null | yes |  |
+| `name` | text | yes | The table's name. |
+| `namespace` | text | yes | Dot-joined namespace path. |
+| `uuid` | text | yes | The table's id. |
+| `source` | one of `table`, `environment` or null | yes | ``table`` when the table sets its own, ``environment`` when its environment's applies; `null` when it has none. |
+| `days` | whole number or null | yes | The days after its last activity it expires. |
+| `on` | text (date) or null | yes | The day it expires on. |
+| `never` | true or false | yes | Whether the table says it never expires. |
+| `set_by` | text or null | yes | Who set the retention that applies; `null` when nobody did or that principal is gone. |
+| `set_at` | text (date-time) or null | yes | When it was set. |
+| `last_activity_at` | text (date-time) | yes | The later of the table's last change and its last recorded read. |
+| `expires_at` | text (date-time) or null | yes | When it expires; `null` when it never does. |
+| `kept` | one of `protected`, `project_asset` or null | yes | Why a table that has a retention never expires: ``protected`` (a protected environment) or ``project_asset`` (a deployed project declares it); `null` otherwise. |
 
 ## `POST /api/v1/environments/{env}/namespaces/{path}/tables/external`
 
@@ -905,37 +889,36 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `ExternalTableCreate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `location_pattern` | text | yes |  |
-| `format` | text | yes |  |
-| `break_glass_reason` | text or null | no |  |
+| `name` | text | yes | Table name. |
+| `location_pattern` | text | yes | A pattern shaped `"raw/<dir...>/<basename-glob>"`. The directory part is this table's exclusive claim within the environment; the final component is a basename-only glob matched against direct children of that directory only. |
+| `format` | text | yes | `"parquet"`, `"csv"`, or `"json"`. |
+| `break_glass_reason` | text or null | no | Write to a protected environment outside a run; needs `MANAGE_ENVIRONMENT`, audited. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `ExternalTableOut` |
+| `201` | The registered table and its inferred schema. | `ExternalTableOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `ExternalTableOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `namespace` | text | yes |  |
-| `location_pattern` | text | yes |  |
-| `format` | text | yes |  |
-| `schema` | mapping of text to text | yes |  |
+| `name` | text | yes | Table name. |
+| `namespace` | text | yes | Dot-joined namespace path. |
+| `location_pattern` | text | yes | The glob it was registered with. |
+| `format` | text | yes | Its file format. |
+| `schema` | mapping of text to text | yes | The inferred column-name-to-type mapping. |
 
 ## `POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/data`
 
@@ -956,13 +939,12 @@ Parameters:
 | `source_version` | query | no | list of text or null | ``&lt;version&gt;:&lt;dotted name&gt;`` for each source that is an artifact, when the task read a specific version; the edge records it instead of the current one. A malformed value is a 422 before the body is read. |
 | `expected_snapshot_id` | query | no | text or null | The table's current snapshot as the caller read it, or `none`; the write commits only while that still holds (409 otherwise). |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `AppendOut` |
+| `200` | How many rows and files were written, and the committed snapshot's id. | `AppendOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
@@ -970,15 +952,15 @@ Answers:
 | `408` | No part of the request body arrived within the read timeout. | `ErrorOut` |
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `AppendOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `rows` | whole number | yes |  |
-| `files` | whole number | yes |  |
-| `snapshot_id` | whole number or null | yes |  |
+| `rows` | whole number | yes | Number of rows appended. |
+| `files` | whole number | yes | Number of data files this append wrote. `0` when `rows` is `0`. |
+| `snapshot_id` | whole number or null | yes | The id of the snapshot this append committed, or `None` when `rows` is `0` — an empty append commits nothing. |
 
 ## `PUT /api/v1/environments/{env}/namespaces/{path}/tables/{name}/data`
 
@@ -1000,13 +982,12 @@ Parameters:
 | `source_version` | query | no | list of text or null | ``&lt;version&gt;:&lt;dotted name&gt;`` for each source that is an artifact, when the task read a specific version; the edge records it instead of the current one. A malformed value is a 422 before the body is read. |
 | `expected_snapshot_id` | query | no | text or null | The table's current snapshot as the caller read it, or `none`; the write commits only while that still holds (409 otherwise). On replace, `none` also creates a missing table from the upload. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `ReplaceOut` |
+| `200` | What was written, and how the schema changed. | `ReplaceOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
@@ -1014,16 +995,16 @@ Answers:
 | `408` | No part of the request body arrived within the read timeout. | `ErrorOut` |
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `ReplaceOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `rows` | whole number | yes |  |
-| `files` | whole number | yes |  |
-| `snapshot_id` | whole number or null | yes |  |
-| `schema_diff` | mapping of text to list of mapping of text to text or null | no |  |
+| `rows` | whole number | yes | Rows written. |
+| `files` | whole number | yes | Data files written. |
+| `snapshot_id` | whole number or null | yes | The snapshot committed. |
+| `schema_diff` | mapping of text to list of mapping of text to text or null | no | How the table's schema changed, or `None` when it didn't. |
 
 ## `POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/merge`
 
@@ -1045,13 +1026,12 @@ Parameters:
 | `expected_snapshot_id` | query | no | text or null | The table's current snapshot as the caller read it, or `none`; the merge commits only while that still holds (409 otherwise). `none` also creates a missing table from the rows. |
 | `key` | query | yes | list of text | The columns that identify a row; repeat the parameter for a key of several columns. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `MergeOut` |
+| `200` | The committed snapshot's id and how many rows were inserted and updated. | `MergeOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
@@ -1059,15 +1039,15 @@ Answers:
 | `408` | No part of the request body arrived within the read timeout. | `ErrorOut` |
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `MergeOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `snapshot_id` | whole number or null | yes |  |
-| `rows_inserted` | whole number | yes |  |
-| `rows_updated` | whole number | yes |  |
+| `snapshot_id` | whole number or null | yes | The snapshot the merge committed, or `None` when it changed nothing (no rows, or every row equal to the table's). |
+| `rows_inserted` | whole number | yes | Rows whose key the table did not have. |
+| `rows_updated` | whole number | yes | Rows whose key matched and whose values changed. |
 
 ## `POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/history`
 
@@ -1091,13 +1071,12 @@ Parameters:
 | `expected_snapshot_id` | query | no | text or null | The table's current snapshot as the caller read it, or `none`, which also creates a missing table. |
 | `close_missing` | query | no | true or false | Close the open version of each key the rows lack. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `HistoryOut` |
+| `200` | The committed snapshot's id and the counts. | `HistoryOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
@@ -1105,17 +1084,17 @@ Answers:
 | `408` | No part of the request body arrived within the read timeout. | `ErrorOut` |
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `HistoryOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `snapshot_id` | whole number or null | yes |  |
-| `versions_opened` | whole number | yes |  |
-| `versions_closed` | whole number | yes |  |
-| `closed_missing` | whole number | yes |  |
-| `created` | true or false | yes |  |
+| `snapshot_id` | whole number or null | yes | The committed snapshot; `None` when the rows matched the open versions already. |
+| `versions_opened` | whole number | yes | New versions: a key seen for the first time, or a key with changed values. |
+| `versions_closed` | whole number | yes | Ended versions: a key with changed values, or a key the rows lack (`close_missing`). |
+| `closed_missing` | whole number | yes | The part of `versions_closed` that ended because the key is gone from the rows. |
+| `created` | true or false | yes | `True` when this write created the table (`expected_snapshot_id=none`). |
 
 ## `POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/load`
 
@@ -1136,13 +1115,12 @@ Parameters:
 | `expected_snapshot_id` | query | no | text or null | The table's current snapshot as the caller read it, or `none` for a missing table. |
 | `dry_run` | query | no | true or false | Check only; write nothing. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `LoadOut` |
+| `200` | The committed snapshot, the rows written, and whether the table was created. | `LoadOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
@@ -1150,16 +1128,16 @@ Answers:
 | `408` | No part of the request body arrived within the read timeout. | `ErrorOut` |
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `LoadOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `snapshot_id` | whole number or null | yes |  |
-| `rows` | whole number | yes |  |
-| `created` | true or false | yes |  |
-| `dry_run` | true or false | yes |  |
+| `snapshot_id` | whole number or null | yes | The snapshot the load committed; `None` for a dry run and for a load without rows. |
+| `rows` | whole number | yes | Rows written; `0` for a dry run. |
+| `created` | true or false | yes | Whether the load created the table (for a dry run: would create it). |
+| `dry_run` | true or false | yes | Whether this was a dry run, which checks and writes nothing. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/dropped-tables`
 
@@ -1175,17 +1153,16 @@ Parameters:
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `sort` | query | no | text or null | What the list is sorted by: `dropped` (the default), `name` or `purge`. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `dropped`, `asc` for the others. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `DroppedTableOut` |
+| `200` | Newest drop first, with the time each one's files are deleted. | list of `DroppedTableOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/environments/{env}/dropped-tables`
 
@@ -1202,24 +1179,23 @@ Parameters:
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
 | `sort` | query | no | text or null | What the list is sorted by: `dropped` (the default), `name` (the table's name, then its namespace) or `purge` (when its files are deleted). |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `dropped`, `asc` for the others. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `DroppedTablePageOut` |
+| `200` | The tables of this page, each with its namespace, and the cursor of the next page. | `DroppedTablePageOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `DroppedTablePageOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `items` | list of `DroppedTableOut` | yes |  |
-| `next_cursor` | text or null | no |  |
+| `items` | list of `DroppedTableOut` | yes | The dropped tables of this page, newest drop first. |
+| `next_cursor` | text or null | no | The cursor of the next page; `None` on the last page. |
 
 ## `GET /api/v1/environments/{env}/expiring-tables`
 
@@ -1238,14 +1214,13 @@ Parameters:
 | `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page; send the same `within_days` and `namespace`. |
 | `sort` | query | no | text or null | What the list is sorted by: `expires` (the default) or `name` (the table's name, then its namespace). |
 | `order` | query | no | text or null | `asc` or `desc`; `asc` by default. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `TableRetentionOut` |
+| `200` | Each with its expiry, the rule and who set it; a table already due is listed too. | list of `TableRetentionOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |

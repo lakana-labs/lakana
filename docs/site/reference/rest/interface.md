@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `GET /api/v1/principals/{name}/interface-state`
 
 Show what the web interface remembers for you
@@ -16,24 +18,23 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | Your principal name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `InterfaceStateOut` |
+| `200` | Your interface state. | `InterfaceStateOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `InterfaceStateOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `tour_seen` | true or false | yes |  |
-| `get_started_hidden` | true or false | yes |  |
-| `update_note_seen` | text or null | yes |  |
+| `tour_seen` | true or false | yes | Whether you finished or skipped the tour; `false` until then, so it shows on your next sign-in. |
+| `get_started_hidden` | true or false | yes | Whether you hid Get started on Home. |
+| `update_note_seen` | text or null | yes | The last release whose update note you saw (`x.y.z`), or `null`. |
 
 ## `PATCH /api/v1/principals/{name}/interface-state`
 
@@ -46,32 +47,31 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | Your principal name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `InterfaceStateIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `tour_seen` | true or false or null | no |  |
-| `get_started_hidden` | true or false or null | no |  |
-| `update_note_seen` | text or null | no |  |
+| `tour_seen` | true or false or null | no | `true` once you finished or skipped the tour, `false` to see it again. |
+| `get_started_hidden` | true or false or null | no | `true` to hide Get started, `false` to show it again. |
+| `update_note_seen` | text or null | no | The release whose update note you saw, as `x.y.z` (for example `0.23.0`); a development build's version is refused (422). `null` clears it. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `InterfaceStateOut` |
+| `200` | Your interface state now. | `InterfaceStateOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `InterfaceStateOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `tour_seen` | true or false | yes |  |
-| `get_started_hidden` | true or false | yes |  |
-| `update_note_seen` | text or null | yes |  |
+| `tour_seen` | true or false | yes | Whether you finished or skipped the tour; `false` until then, so it shows on your next sign-in. |
+| `get_started_hidden` | true or false | yes | Whether you hid Get started on Home. |
+| `update_note_seen` | text or null | yes | The last release whose update note you saw (`x.y.z`), or `null`. |
 
 ## `GET /api/v1/principals/{name}/recent`
 
@@ -84,16 +84,15 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | Your principal name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `RecentOut` |
+| `200` | The objects, newest first. | list of `RecentOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `POST /api/v1/principals/{name}/recent`
 
@@ -106,22 +105,21 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | Your principal name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `RecentIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `kind` | one of `table`, `query`, `job`, `run` | yes |  |
-| `environment` | text | yes |  |
-| `ref` | text | yes |  |
+| `kind` | one of `table`, `query`, `job`, `run` | yes | `table`, `query`, `job` or `run`. |
+| `environment` | text | yes | The object's environment. |
+| `ref` | text | yes | The object: a dotted table name (`gold.sales`), a query's or a run's id, or `repository/job`. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |

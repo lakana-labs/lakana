@@ -9,7 +9,7 @@ from pathlib import Path
 import yaml
 
 from scripts.docs_blocks import check, find_blocks
-from scripts.generate_reference import OPENAPI_PAGE
+from scripts.reference.rest import OPENAPI_PAGE
 
 ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / "docs" / "site"

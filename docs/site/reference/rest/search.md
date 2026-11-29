@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `GET /api/v1/environments/{env}/search`
 
 Search an environment
@@ -22,23 +24,22 @@ Parameters:
 | `limit` | query | no | whole number | Hits per page, 1 to 100. |
 | `offset` | query | no | whole number | Hits to skip. |
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `SearchOut` |
+| `200` | The page. A table and its columns appear only with `READ_TABLE` on the table, runs and terms only with `READ_ENVIRONMENT`, principals only for a caller who may list them; what the caller may not see is left out, not refused. | `SearchOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `SearchOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `results` | list of `SearchHitOut` | yes |  |
-| `limit` | whole number | yes |  |
-| `offset` | whole number | yes |  |
-| `has_more` | true or false | yes |  |
+| `results` | list of `SearchHitOut` | yes | The hits, best first: exact matches of a name or label, then prefix, then substring, then description matches; within each, tables before columns before runs before principals before terms. A table, column or term appears once, however many of its texts match. |
+| `limit` | whole number | yes | The page size asked for. |
+| `offset` | whole number | yes | How many hits were skipped. |
+| `has_more` | true or false | yes | Whether a hit follows this page. |

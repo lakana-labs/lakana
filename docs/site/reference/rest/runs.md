@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `POST /api/v1/environments/{env}/runs`
 
 Start a run
@@ -16,58 +18,57 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `RunCreate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `repository` | text | yes |  |
-| `select` | list of text | no |  |
-| `upstream` | true or false | no |  |
-| `downstream` | true or false | no |  |
+| `repository` | text | yes | Repository name. |
+| `select` | list of text | no | Shell-glob patterns over dotted table names; empty runs everything. |
+| `upstream` | true or false | no | Add every ancestor of the matched assets. |
+| `downstream` | true or false | no | Add every descendant of the matched assets. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `202` | Successful Response | `RunOut` |
+| `202` | The queued run. | `RunOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `RunOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `environment` | text | yes |  |
-| `repository` | text | yes |  |
-| `project_version_id` | text (uuid) | yes |  |
-| `commit_sha` | text | yes |  |
-| `kind` | text | yes |  |
-| `status` | text | yes |  |
-| `cancel_requested` | true or false | yes |  |
-| `triggered_by` | text or null | yes |  |
-| `run_as` | text or null | yes |  |
-| `resumed_from_run_id` | text (uuid) or null | yes |  |
-| `selection` | mapping of text to any | yes |  |
-| `error_message` | text or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `started_at` | text (date-time) or null | yes |  |
-| `finished_at` | text (date-time) or null | yes |  |
-| `tasks` | list of `TaskRunOut` | yes |  |
-| `job` | text or null | no |  |
-| `trigger` | text or null | no |  |
-| `scheduled_for` | text (date-time) or null | no |  |
-| `missed` | whole number | no |  |
-| `notifications` | list of `NotificationOut` | no |  |
-| `failed_tasks` | whole number | no |  |
-| `total_tasks` | whole number | no |  |
-| `ended_tasks` | whole number | no |  |
-| `actions` | list of text | no |  |
+| `id` | text (uuid) | yes | Run id. |
+| `environment` | text | yes | Environment name. |
+| `repository` | text | yes | Repository name. |
+| `project_version_id` | text (uuid) | yes | The project version it runs. |
+| `commit_sha` | text | yes | Its commit. |
+| `kind` | text | yes | ``full``, ``selection`` or ``resume``. |
+| `status` | text | yes | Run status. |
+| `cancel_requested` | true or false | yes | Whether a cancel was requested. |
+| `triggered_by` | text or null | yes | Who started it. |
+| `run_as` | text or null | yes | Who it writes as. |
+| `resumed_from_run_id` | text (uuid) or null | yes | The run a resume continues. |
+| `selection` | mapping of text to any | yes | Patterns and flags. |
+| `error_message` | text or null | yes | Run-level failure. |
+| `created_at` | text (date-time) | yes | Created. |
+| `started_at` | text (date-time) or null | yes | Started. |
+| `finished_at` | text (date-time) or null | yes | Finished. |
+| `tasks` | list of `TaskRunOut` | yes | Task runs (empty in listings). |
+| `job` | text or null | no | The job the run belongs to; null for an ad-hoc run. |
+| `trigger` | text or null | no | ``schedule``, ``api`` (a service account called the API), ``manual`` or ``deploy`` (a deploy started the job as its deployer); null for an ad-hoc run. |
+| `scheduled_for` | text (date-time) or null | no | For a scheduled run, the time the schedule named. |
+| `missed` | whole number | no | How many earlier scheduled times this run stands in for. |
+| `notifications` | list of `NotificationOut` | no | The notifications the run queued, oldest first (empty in listings). |
+| `failed_tasks` | whole number | no | How many tasks ended ``failed`` (not ``upstream_failed`` or ``cancelled``); also in listings. |
+| `total_tasks` | whole number | no | How many tasks the run has; also in listings. |
+| `ended_tasks` | whole number | no | How many of its tasks ended (``succeeded``, ``failed``, ``upstream_failed`` or ``cancelled``); also in listings, so a list can show a running run's progress. |
+| `actions` | list of text | no | The words of what the caller's rights allow on it: ``cancel``, ``resume``. Rights only, as for a table's `actions`: offer a control only when the word is listed and the run's state allows it (Cancel for a queued or running run, Resume for a finished one that did not succeed); the server decides every request again. |
 
 ## `GET /api/v1/environments/{env}/runs`
 
@@ -89,17 +90,16 @@ Parameters:
 | `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page. |
 | `sort` | query | no | text or null | What the list is sorted by: `created` (the default), `name` (the job's, else the repository's, in any letter case), `status`, `environment`, `trigger` (a run started with `lakana run`, which has none, last), `duration` (to now for one still going; one not started last) or `tasks` (how many); runs of one value come newest first. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created` (the newest first), `duration` (the longest first) and `tasks` (the most first), `asc` for the others. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `RunOut` |
+| `200` | Without tasks. | list of `RunOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/environments/{env}/jobs/{job}/tasks/{task}/attempts`
 
@@ -117,25 +117,24 @@ Parameters:
 | `repository` | query | no | text or null | The repository; needed only when several repositories ran a job of this name. |
 | `limit` | query | no | whole number | Most attempts returned (1 to 200). |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `TaskHistoryPage` |
+| `200` | The attempts and the cursor of the next page. | `TaskHistoryPage` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TaskHistoryPage`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `attempts` | list of `TaskHistoryEntryOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
+| `attempts` | list of `TaskHistoryEntryOut` | yes | The attempts on this page. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` to fetch the next page; `null` on the last page. |
 
 ## `GET /api/v1/environments/{env}/runs/{run_id}`
 
@@ -149,48 +148,47 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `run_id` | path | yes | text (uuid) | The run's id. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `RunOut` |
+| `200` | The run. | `RunOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `RunOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `environment` | text | yes |  |
-| `repository` | text | yes |  |
-| `project_version_id` | text (uuid) | yes |  |
-| `commit_sha` | text | yes |  |
-| `kind` | text | yes |  |
-| `status` | text | yes |  |
-| `cancel_requested` | true or false | yes |  |
-| `triggered_by` | text or null | yes |  |
-| `run_as` | text or null | yes |  |
-| `resumed_from_run_id` | text (uuid) or null | yes |  |
-| `selection` | mapping of text to any | yes |  |
-| `error_message` | text or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `started_at` | text (date-time) or null | yes |  |
-| `finished_at` | text (date-time) or null | yes |  |
-| `tasks` | list of `TaskRunOut` | yes |  |
-| `job` | text or null | no |  |
-| `trigger` | text or null | no |  |
-| `scheduled_for` | text (date-time) or null | no |  |
-| `missed` | whole number | no |  |
-| `notifications` | list of `NotificationOut` | no |  |
-| `failed_tasks` | whole number | no |  |
-| `total_tasks` | whole number | no |  |
-| `ended_tasks` | whole number | no |  |
-| `actions` | list of text | no |  |
+| `id` | text (uuid) | yes | Run id. |
+| `environment` | text | yes | Environment name. |
+| `repository` | text | yes | Repository name. |
+| `project_version_id` | text (uuid) | yes | The project version it runs. |
+| `commit_sha` | text | yes | Its commit. |
+| `kind` | text | yes | ``full``, ``selection`` or ``resume``. |
+| `status` | text | yes | Run status. |
+| `cancel_requested` | true or false | yes | Whether a cancel was requested. |
+| `triggered_by` | text or null | yes | Who started it. |
+| `run_as` | text or null | yes | Who it writes as. |
+| `resumed_from_run_id` | text (uuid) or null | yes | The run a resume continues. |
+| `selection` | mapping of text to any | yes | Patterns and flags. |
+| `error_message` | text or null | yes | Run-level failure. |
+| `created_at` | text (date-time) | yes | Created. |
+| `started_at` | text (date-time) or null | yes | Started. |
+| `finished_at` | text (date-time) or null | yes | Finished. |
+| `tasks` | list of `TaskRunOut` | yes | Task runs (empty in listings). |
+| `job` | text or null | no | The job the run belongs to; null for an ad-hoc run. |
+| `trigger` | text or null | no | ``schedule``, ``api`` (a service account called the API), ``manual`` or ``deploy`` (a deploy started the job as its deployer); null for an ad-hoc run. |
+| `scheduled_for` | text (date-time) or null | no | For a scheduled run, the time the schedule named. |
+| `missed` | whole number | no | How many earlier scheduled times this run stands in for. |
+| `notifications` | list of `NotificationOut` | no | The notifications the run queued, oldest first (empty in listings). |
+| `failed_tasks` | whole number | no | How many tasks ended ``failed`` (not ``upstream_failed`` or ``cancelled``); also in listings. |
+| `total_tasks` | whole number | no | How many tasks the run has; also in listings. |
+| `ended_tasks` | whole number | no | How many of its tasks ended (``succeeded``, ``failed``, ``upstream_failed`` or ``cancelled``); also in listings, so a list can show a running run's progress. |
+| `actions` | list of text | no | The words of what the caller's rights allow on it: ``cancel``, ``resume``. Rights only, as for a table's `actions`: offer a control only when the word is listed and the run's state allows it (Cancel for a queued or running run, Resume for a finished one that did not succeed); the server decides every request again. |
 
 ## `GET /api/v1/environments/{env}/runs/{run_id}/checks`
 
@@ -204,17 +202,16 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `run_id` | path | yes | text (uuid) | The run's id. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `CheckResultOut` |
+| `200` | By task, then by check name. | list of `CheckResultOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `POST /api/v1/environments/{env}/runs/{run_id}/checks/rows`
 
@@ -228,30 +225,29 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `run_id` | path | yes | text (uuid) | The run's id. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `CheckRowsRequest`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `check` | text | yes |  |
+| `check` | text | yes | The check as `lakana check list` names it: ``&lt;namespace&gt;.&lt;table&gt;/&lt;check&gt;``. The run comes from the path; the snapshot the check read and the stored result are looked up by the server, never named by the caller. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `202` | Successful Response | `QuerySubmitOut` |
+| `202` | The queued query's id; poll it and fetch its result with the query routes. | `QuerySubmitOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `QuerySubmitOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `query_id` | text | yes |  |
+| `query_id` | text | yes | The submitted query's id, to poll or fetch results with. |
 
 ## `GET /api/v1/environments/{env}/checks`
 
@@ -267,25 +263,24 @@ Parameters:
 | `table` | query | no | text or null | Only this table's results (dotted name). |
 | `limit` | query | no | whole number | Most results returned (1 to 200). |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page; send the same `table` with every page. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `CheckResultPage` |
+| `200` | The page and the cursor of the next one. | `CheckResultPage` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `CheckResultPage`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `items` | list of `CheckResultOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
-| `hidden` | whole number | no |  |
+| `items` | list of `CheckResultOut` | yes | The results on this page. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` to fetch the next page; `None` on the last page. |
+| `hidden` | whole number | no | How many results of this page were left out: generated reference checks whose target the caller may not read. A page can hold fewer results than `limit` and still have a next one. |
 
 ## `POST /api/v1/environments/{env}/runs/{run_id}/cancel`
 
@@ -299,49 +294,48 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `run_id` | path | yes | text (uuid) | The run's id. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `RunOut` |
+| `200` | The run with `cancel_requested`. | `RunOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `RunOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `environment` | text | yes |  |
-| `repository` | text | yes |  |
-| `project_version_id` | text (uuid) | yes |  |
-| `commit_sha` | text | yes |  |
-| `kind` | text | yes |  |
-| `status` | text | yes |  |
-| `cancel_requested` | true or false | yes |  |
-| `triggered_by` | text or null | yes |  |
-| `run_as` | text or null | yes |  |
-| `resumed_from_run_id` | text (uuid) or null | yes |  |
-| `selection` | mapping of text to any | yes |  |
-| `error_message` | text or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `started_at` | text (date-time) or null | yes |  |
-| `finished_at` | text (date-time) or null | yes |  |
-| `tasks` | list of `TaskRunOut` | yes |  |
-| `job` | text or null | no |  |
-| `trigger` | text or null | no |  |
-| `scheduled_for` | text (date-time) or null | no |  |
-| `missed` | whole number | no |  |
-| `notifications` | list of `NotificationOut` | no |  |
-| `failed_tasks` | whole number | no |  |
-| `total_tasks` | whole number | no |  |
-| `ended_tasks` | whole number | no |  |
-| `actions` | list of text | no |  |
+| `id` | text (uuid) | yes | Run id. |
+| `environment` | text | yes | Environment name. |
+| `repository` | text | yes | Repository name. |
+| `project_version_id` | text (uuid) | yes | The project version it runs. |
+| `commit_sha` | text | yes | Its commit. |
+| `kind` | text | yes | ``full``, ``selection`` or ``resume``. |
+| `status` | text | yes | Run status. |
+| `cancel_requested` | true or false | yes | Whether a cancel was requested. |
+| `triggered_by` | text or null | yes | Who started it. |
+| `run_as` | text or null | yes | Who it writes as. |
+| `resumed_from_run_id` | text (uuid) or null | yes | The run a resume continues. |
+| `selection` | mapping of text to any | yes | Patterns and flags. |
+| `error_message` | text or null | yes | Run-level failure. |
+| `created_at` | text (date-time) | yes | Created. |
+| `started_at` | text (date-time) or null | yes | Started. |
+| `finished_at` | text (date-time) or null | yes | Finished. |
+| `tasks` | list of `TaskRunOut` | yes | Task runs (empty in listings). |
+| `job` | text or null | no | The job the run belongs to; null for an ad-hoc run. |
+| `trigger` | text or null | no | ``schedule``, ``api`` (a service account called the API), ``manual`` or ``deploy`` (a deploy started the job as its deployer); null for an ad-hoc run. |
+| `scheduled_for` | text (date-time) or null | no | For a scheduled run, the time the schedule named. |
+| `missed` | whole number | no | How many earlier scheduled times this run stands in for. |
+| `notifications` | list of `NotificationOut` | no | The notifications the run queued, oldest first (empty in listings). |
+| `failed_tasks` | whole number | no | How many tasks ended ``failed`` (not ``upstream_failed`` or ``cancelled``); also in listings. |
+| `total_tasks` | whole number | no | How many tasks the run has; also in listings. |
+| `ended_tasks` | whole number | no | How many of its tasks ended (``succeeded``, ``failed``, ``upstream_failed`` or ``cancelled``); also in listings, so a list can show a running run's progress. |
+| `actions` | list of text | no | The words of what the caller's rights allow on it: ``cancel``, ``resume``. Rights only, as for a table's `actions`: offer a control only when the word is listed and the run's state allows it (Cancel for a queued or running run, Resume for a finished one that did not succeed); the server decides every request again. |
 
 ## `POST /api/v1/environments/{env}/runs/{run_id}/resume`
 
@@ -355,49 +349,48 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `run_id` | path | yes | text (uuid) | The run to resume. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `202` | Successful Response | `RunOut` |
+| `202` | The new run. | `RunOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `RunOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `environment` | text | yes |  |
-| `repository` | text | yes |  |
-| `project_version_id` | text (uuid) | yes |  |
-| `commit_sha` | text | yes |  |
-| `kind` | text | yes |  |
-| `status` | text | yes |  |
-| `cancel_requested` | true or false | yes |  |
-| `triggered_by` | text or null | yes |  |
-| `run_as` | text or null | yes |  |
-| `resumed_from_run_id` | text (uuid) or null | yes |  |
-| `selection` | mapping of text to any | yes |  |
-| `error_message` | text or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `started_at` | text (date-time) or null | yes |  |
-| `finished_at` | text (date-time) or null | yes |  |
-| `tasks` | list of `TaskRunOut` | yes |  |
-| `job` | text or null | no |  |
-| `trigger` | text or null | no |  |
-| `scheduled_for` | text (date-time) or null | no |  |
-| `missed` | whole number | no |  |
-| `notifications` | list of `NotificationOut` | no |  |
-| `failed_tasks` | whole number | no |  |
-| `total_tasks` | whole number | no |  |
-| `ended_tasks` | whole number | no |  |
-| `actions` | list of text | no |  |
+| `id` | text (uuid) | yes | Run id. |
+| `environment` | text | yes | Environment name. |
+| `repository` | text | yes | Repository name. |
+| `project_version_id` | text (uuid) | yes | The project version it runs. |
+| `commit_sha` | text | yes | Its commit. |
+| `kind` | text | yes | ``full``, ``selection`` or ``resume``. |
+| `status` | text | yes | Run status. |
+| `cancel_requested` | true or false | yes | Whether a cancel was requested. |
+| `triggered_by` | text or null | yes | Who started it. |
+| `run_as` | text or null | yes | Who it writes as. |
+| `resumed_from_run_id` | text (uuid) or null | yes | The run a resume continues. |
+| `selection` | mapping of text to any | yes | Patterns and flags. |
+| `error_message` | text or null | yes | Run-level failure. |
+| `created_at` | text (date-time) | yes | Created. |
+| `started_at` | text (date-time) or null | yes | Started. |
+| `finished_at` | text (date-time) or null | yes | Finished. |
+| `tasks` | list of `TaskRunOut` | yes | Task runs (empty in listings). |
+| `job` | text or null | no | The job the run belongs to; null for an ad-hoc run. |
+| `trigger` | text or null | no | ``schedule``, ``api`` (a service account called the API), ``manual`` or ``deploy`` (a deploy started the job as its deployer); null for an ad-hoc run. |
+| `scheduled_for` | text (date-time) or null | no | For a scheduled run, the time the schedule named. |
+| `missed` | whole number | no | How many earlier scheduled times this run stands in for. |
+| `notifications` | list of `NotificationOut` | no | The notifications the run queued, oldest first (empty in listings). |
+| `failed_tasks` | whole number | no | How many tasks ended ``failed`` (not ``upstream_failed`` or ``cancelled``); also in listings. |
+| `total_tasks` | whole number | no | How many tasks the run has; also in listings. |
+| `ended_tasks` | whole number | no | How many of its tasks ended (``succeeded``, ``failed``, ``upstream_failed`` or ``cancelled``); also in listings, so a list can show a running run's progress. |
+| `actions` | list of text | no | The words of what the caller's rights allow on it: ``cancel``, ``resume``. Rights only, as for a table's `actions`: offer a control only when the word is listed and the run's state allows it (Cancel for a queued or running run, Resume for a finished one that did not succeed); the server decides every request again. |
 
 ## `GET /api/v1/environments/{env}/runs/{run_id}/tasks/{asset}/log`
 
@@ -413,30 +406,29 @@ Parameters:
 | `run_id` | path | yes | text (uuid) | The run's id. |
 | `asset` | path | yes | text | The task's dotted table name. |
 | `offset` | query | no | whole number or null | Read the log from this byte; omit for the whole log. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `TaskLogOut` |
+| `200` | Text, where to continue, and attempts. | `TaskLogOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TaskLogOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `run_id` | text (uuid) | yes |  |
-| `asset` | text | yes |  |
-| `text` | text | yes |  |
-| `attempts` | list of `TaskAttemptOut` | yes |  |
-| `next_offset` | whole number | yes |  |
-| `more` | true or false | yes |  |
-| `complete` | true or false | yes |  |
-| `reset` | true or false | yes |  |
+| `run_id` | text (uuid) | yes | The run. |
+| `asset` | text | yes | The task. |
+| `text` | text | yes | Free-text log. |
+| `attempts` | list of `TaskAttemptOut` | yes | Structured attempts. |
+| `next_offset` | whole number | yes | The byte offset of the end of `text` in the stored log; send it as `offset` to read only what comes after. |
+| `more` | true or false | yes | Whether stored bytes remain after `next_offset` (one response is cut at 1 MiB). |
+| `complete` | true or false | yes | Whether the task has finished and `text` reaches the end of its log. |
+| `reset` | true or false | yes | Whether the requested `offset` lay beyond the end of the log, which only happens when the log is shorter than before; start again from `next_offset`. |
 
 ## `GET /api/v1/scheduler`
 
@@ -444,31 +436,25 @@ Show the scheduler
 
 Reports which server holds the scheduler and how long the queues are. Needs `MANAGE_ENVIRONMENT` on the instance.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `SchedulerOut` |
+| `200` | Holder, heartbeat and counts. | `SchedulerOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `SchedulerOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `holder` | text or null | yes |  |
-| `heartbeat_at` | text (date-time) or null | yes |  |
-| `active_runs` | whole number | yes |  |
-| `pending` | whole number | yes |  |
-| `ready` | whole number | yes |  |
-| `running` | whole number | yes |  |
+| `holder` | text or null | yes | Current holder. |
+| `heartbeat_at` | text (date-time) or null | yes | Its last heartbeat. |
+| `active_runs` | whole number | yes | Queued and running runs. |
+| `pending` | whole number | yes | Pending task runs. |
+| `ready` | whole number | yes | Ready task runs. |
+| `running` | whole number | yes | Running task runs. |
 
 ## `GET /api/v1/workers`
 
@@ -476,20 +462,14 @@ List the workers
 
 Lists the registered workers and what each is doing. Needs `MANAGE_ENVIRONMENT` on the instance.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `WorkerOut` |
+| `200` | By id. `status` is `alive` or `lost`; `takes` is `all`, `interactive` or `pipeline`; the three run ids say what it is doing; `caches` the sizes of its caches; `memory` the memory it last reported. | list of `WorkerOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/runs`
 
@@ -511,24 +491,23 @@ Parameters:
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
 | `sort` | query | no | text or null | What the list is sorted by, with the fields of the list of one environment. |
 | `order` | query | no | text or null | `asc` or `desc`, each field's way by default, as on the list of one environment. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `RunPageOut` |
+| `200` | The runs and the cursor of the next page (`null` on the last). | `RunPageOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `RunPageOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `items` | list of `RunOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
+| `items` | list of `RunOut` | yes | The runs of the page, without tasks; each names its `environment`. |
+| `next_cursor` | text or null | yes | Pass back as `cursor` with the same filters for the next page; `null` on the last. |
 
 ## `GET /api/v1/runs/failed`
 
@@ -542,21 +521,20 @@ Parameters:
 |---|---|---|---|---|
 | `environment` | query | no | text or null | Only this environment's runs. |
 | `limit` | query | no | whole number | Most rows returned (1 to 200). |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `FailedRunsOut` |
+| `200` | The rows and whether more were left out. | `FailedRunsOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `FailedRunsOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `items` | list of `FailedRunOut` | yes |  |
-| `truncated` | true or false | yes |  |
+| `items` | list of `FailedRunOut` | yes | One row per job (or per repository, for its runs of no job) whose newest finished run within seven days failed, newest end first. |
+| `truncated` | true or false | yes | Whether more rows were left out; narrow with `environment`. |

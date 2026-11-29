@@ -21,10 +21,12 @@ from decimal import Decimal, InvalidOperation
 READ = "read"
 WRITE = "write"
 DESCRIBE = "describe"
+BIND = "bind"
 CHECK = "check"
-MODES = frozenset({READ, WRITE, DESCRIBE, CHECK})
+MODES = frozenset({READ, WRITE, DESCRIBE, BIND, CHECK})
 """What a child does: stream a result (`read`), stream one in UTC for a write (`write`), plan a
-statement and stream its schema only (`describe`), or only apply the size settings (`check`)."""
+statement and stream its schema only (`describe`), bind a statement without running it and
+stream nothing (`bind`), or only apply the size settings (`check`)."""
 
 END_OF_STREAM = b"\xff\xff\xff\xff\x00\x00\x00\x00"
 """The last eight bytes of a complete Arrow IPC stream. pyarrow's reader accepts a stream that
@@ -452,7 +454,7 @@ def decode_request(data: bytes) -> Request:
         raise ValueError("query request: extension_source must be duckdb or none")
     mode = document.get("mode")
     if not isinstance(mode, str) or mode not in MODES:
-        raise ValueError("query request: mode must be read, write, describe or check")
+        raise ValueError("query request: mode must be read, write, describe, bind or check")
     if not isinstance(document.get("spill"), bool):
         raise ValueError("query request: spill must be true or false")
     prefixes = document.get("read_prefixes")

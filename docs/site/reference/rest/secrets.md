@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `POST /api/v1/environments/{environment_name}/secrets`
 
 Create a secret
@@ -18,42 +20,41 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `environment_name` | path | yes | text | The environment this secret is scoped to. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `SecretCreate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `values` | mapping of text to text | yes |  |
-| `use` | `SecretBind` or null | no |  |
+| `name` | text | yes | The secret's name, unique within its environment. |
+| `values` | mapping of text to text | yes | The plaintext key-value bag to encrypt and store. Never echoed back in any response. |
+| `use` | `SecretBind` or null | no | What the secret is for, so that it is bound as it is created; absent leaves it unbound. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `SecretOut` |
+| `201` | The created secret's metadata. | `SecretOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `SecretOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `name` | text | yes |  |
-| `environment` | text | yes |  |
-| `created_by` | text (uuid) | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `rotated_at` | text (date-time) or null | no |  |
-| `format_version` | whole number | yes |  |
-| `key_id` | text | yes |  |
-| `use` | text or null | no |  |
-| `use_target` | text or null | no |  |
-| `use_target_url` | text or null | no |  |
+| `id` | text (uuid) | yes | The secret's id. |
+| `name` | text | yes | The secret's name. |
+| `environment` | text | yes | The environment this secret belongs to. |
+| `created_by` | text (uuid) | yes | The principal who created this secret. |
+| `created_at` | text (date-time) | yes | When this secret was created. |
+| `rotated_at` | text (date-time) or null | no | When its values were last replaced; `None` before the first rotation, and for a secret whose last rotation came before the server recorded it. |
+| `format_version` | whole number | yes | How the stored secret is encrypted. 1 is the original format; a secret still at 1 becomes the current format when it is set again. |
+| `key_id` | text | yes | Which key provider and key wrapped the secret's data key. Safe to show: it does not reveal the key. |
+| `use` | text or null | no | What the secret is bound to: ``package_index``, ``repository``, ``environment``, or `None` for an unbound secret. |
+| `use_target` | text or null | no | The index's or repository's name; `None` otherwise, also when that entry was removed. |
+| `use_target_url` | text or null | no | Its URL, which is where the secret is sent (for a connection, every ``host:port`` it sends the secret to, joined by ``, ``); `None` when `use_target` is. |
 
 ## `GET /api/v1/environments/{environment_name}/secrets`
 
@@ -66,17 +67,16 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `environment_name` | path | yes | text | The environment whose secrets to list. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `SecretOut` |
+| `200` | Every active secret in this environment. | list of `SecretOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `PATCH /api/v1/environments/{environment_name}/secrets/{secret_name}`
 
@@ -92,39 +92,38 @@ Parameters:
 |---|---|---|---|---|
 | `environment_name` | path | yes | text | The environment the secret is scoped to. |
 | `secret_name` | path | yes | text | The secret's name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `SecretRotate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `values` | mapping of text to text | yes |  |
+| `values` | mapping of text to text | yes | The new plaintext key-value bag. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `SecretOut` |
+| `200` | The rotated secret's metadata. | `SecretOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `SecretOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `name` | text | yes |  |
-| `environment` | text | yes |  |
-| `created_by` | text (uuid) | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `rotated_at` | text (date-time) or null | no |  |
-| `format_version` | whole number | yes |  |
-| `key_id` | text | yes |  |
-| `use` | text or null | no |  |
-| `use_target` | text or null | no |  |
-| `use_target_url` | text or null | no |  |
+| `id` | text (uuid) | yes | The secret's id. |
+| `name` | text | yes | The secret's name. |
+| `environment` | text | yes | The environment this secret belongs to. |
+| `created_by` | text (uuid) | yes | The principal who created this secret. |
+| `created_at` | text (date-time) | yes | When this secret was created. |
+| `rotated_at` | text (date-time) or null | no | When its values were last replaced; `None` before the first rotation, and for a secret whose last rotation came before the server recorded it. |
+| `format_version` | whole number | yes | How the stored secret is encrypted. 1 is the original format; a secret still at 1 becomes the current format when it is set again. |
+| `key_id` | text | yes | Which key provider and key wrapped the secret's data key. Safe to show: it does not reveal the key. |
+| `use` | text or null | no | What the secret is bound to: ``package_index``, ``repository``, ``environment``, or `None` for an unbound secret. |
+| `use_target` | text or null | no | The index's or repository's name; `None` otherwise, also when that entry was removed. |
+| `use_target_url` | text or null | no | Its URL, which is where the secret is sent (for a connection, every ``host:port`` it sends the secret to, joined by ``, ``); `None` when `use_target` is. |
 
 ## `DELETE /api/v1/environments/{environment_name}/secrets/{secret_name}`
 
@@ -138,17 +137,16 @@ Parameters:
 |---|---|---|---|---|
 | `environment_name` | path | yes | text | The environment the secret is scoped to. |
 | `secret_name` | path | yes | text | The secret's name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `PUT /api/v1/environments/{environment_name}/secrets/{secret_name}/use`
 
@@ -164,37 +162,36 @@ Parameters:
 |---|---|---|---|---|
 | `environment_name` | path | yes | text | The environment the secret is scoped to. |
 | `secret_name` | path | yes | text | The secret's name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `SecretBind`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `kind` | one of `package_index`, `repository`, `connection`, `environment` | yes |  |
-| `target` | text or null | no |  |
+| `kind` | one of `package_index`, `repository`, `connection`, `environment` | yes | ``package_index``, ``repository``, ``connection`` or ``environment``. |
+| `target` | text or null | no | The index's, repository's or connection's name; absent or null for the environment. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `SecretOut` |
+| `200` | The bound secret's metadata. | `SecretOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `SecretOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `name` | text | yes |  |
-| `environment` | text | yes |  |
-| `created_by` | text (uuid) | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `rotated_at` | text (date-time) or null | no |  |
-| `format_version` | whole number | yes |  |
-| `key_id` | text | yes |  |
-| `use` | text or null | no |  |
-| `use_target` | text or null | no |  |
-| `use_target_url` | text or null | no |  |
+| `id` | text (uuid) | yes | The secret's id. |
+| `name` | text | yes | The secret's name. |
+| `environment` | text | yes | The environment this secret belongs to. |
+| `created_by` | text (uuid) | yes | The principal who created this secret. |
+| `created_at` | text (date-time) | yes | When this secret was created. |
+| `rotated_at` | text (date-time) or null | no | When its values were last replaced; `None` before the first rotation, and for a secret whose last rotation came before the server recorded it. |
+| `format_version` | whole number | yes | How the stored secret is encrypted. 1 is the original format; a secret still at 1 becomes the current format when it is set again. |
+| `key_id` | text | yes | Which key provider and key wrapped the secret's data key. Safe to show: it does not reveal the key. |
+| `use` | text or null | no | What the secret is bound to: ``package_index``, ``repository``, ``environment``, or `None` for an unbound secret. |
+| `use_target` | text or null | no | The index's or repository's name; `None` otherwise, also when that entry was removed. |
+| `use_target_url` | text or null | no | Its URL, which is where the secret is sent (for a connection, every ``host:port`` it sends the secret to, joined by ``, ``); `None` when `use_target` is. |

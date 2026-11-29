@@ -2,6 +2,7 @@
 
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -11,21 +12,12 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from scripts.generate_reference import (
-    CLI_PAGE,
-    OPENAPI_PAGE,
-    SETTINGS_PAGE,
-    SITE_PREFIX,
-    docstring_parameters,
-    main,
-    real_pages,
-    render_api_nav,
-    render_cli_pages,
-    render_openapi,
-    render_settings,
-    splice_region,
-    title_from_slug,
-)
+from scripts import generate_reference
+from scripts.reference.cli import CLI_PAGE, render_cli_pages
+from scripts.reference.rest import OPENAPI_PAGE, render_openapi
+from scripts.reference.settings import SETTINGS_PAGE, render_settings
+from scripts.reference.site import main, real_pages, render_api_nav, splice_region
+from scripts.reference.text import SITE_PREFIX, docstring_parameters, paragraphs, title_from_slug
 
 
 def _fixture_app(*, extra: bool = False) -> typer.Typer:
@@ -400,12 +392,73 @@ def test_main_reads_the_files_it_splices_from_its_root(
         seen.append(root)
         return {"docs/site/reference/cli.md": "from the root\n"}
 
-    monkeypatch.setattr("scripts.generate_reference.real_pages", fake)
+    monkeypatch.setattr("scripts.reference.site.real_pages", fake)
     assert main([], root=tmp_path) == 0
     assert seen == [tmp_path]
     assert (tmp_path / "docs/site/reference/cli.md").read_text(encoding="utf-8") == (
         "from the root\n"
     )
+
+
+def test_a_bullet_list_keeps_one_line_per_item() -> None:
+    """A list in a docstring stays a list: one item per line, a nested one indented (#654)."""
+    text = """Does a thing:
+    - first item,
+      continued;
+    - second:
+
+      * nested a
+      * nested b
+    - third.
+
+    1. one
+    2. two
+    Last paragraph,
+    on two lines.
+    """
+    assert paragraphs(text) == (
+        "Does a thing:\n\n- first item, continued;\n- second:\n\n    * nested a\n    * nested b"
+        "\n- third.\n\n1. one\n2. two Last paragraph, on two lines."
+    )
+
+
+def test_an_indented_list_under_a_paragraph_starts_at_the_margin() -> None:
+    """Four spaces after a paragraph and a blank line would be a code block, not a list."""
+    assert paragraphs("Summary.\n\nModes:\n  - a\n  - b") == "Summary.\n\nModes:\n\n- a\n- b"
+    assert paragraphs("Modes:\n\n  - a\n  - b") == "Modes:\n\n- a\n- b"
+    assert paragraphs("Lead:\n- top\n  - nested\n- next") == (
+        "Lead:\n\n- top\n    - nested\n- next"
+    )
+
+
+def test_a_wrapped_sentence_that_goes_on_with_a_number_or_a_dash_is_no_list() -> None:
+    """A marker opens an item at the start, after an item, or after a line ending in a colon."""
+    assert paragraphs("It starts at version\n1. The files go.") == (
+        "It starts at version 1. The files go."
+    )
+    assert paragraphs("A range of 2\n- 3 days.") == "A range of 2 - 3 days."
+    assert paragraphs("- an item\n- another") == "- an item\n- another"
+    assert paragraphs("- a line of spaces\n  \n- does not end the list") == (
+        "- a line of spaces\n- does not end the list"
+    )
+
+
+@pytest.mark.parametrize("on_path", [True, False], ids=["root on the path", "run as a file"])
+def test_the_script_runs_the_generator_from_the_reference_package(
+    monkeypatch: pytest.MonkeyPatch, on_path: bool
+) -> None:
+    """``scripts/generate_reference.py`` is the entry point; ``scripts.reference`` does the work.
+
+    Run as a file, Python puts ``scripts/`` on the module path instead of the root, so the
+    script adds the root once.
+    """
+    calls: list[object] = []
+    monkeypatch.setattr("scripts.reference.site.main", lambda argv: calls.append(argv) or 3)
+    path = [p for p in sys.path if p != generate_reference._ROOT]
+    monkeypatch.setattr(sys, "path", [*path, generate_reference._ROOT] if on_path else path)
+    assert generate_reference.run(["--check"]) == 3
+    assert calls == [["--check"]]
+    assert sys.path.count(generate_reference._ROOT) == 1
 
 
 def test_a_group_page_links_back_to_the_cli_index() -> None:
@@ -577,16 +630,80 @@ def test_every_route_has_a_summary_and_a_description_for_a_user() -> None:
     assert lacking == []
 
 
+_MODEL_MAINTAINER_TEXT = re.compile(
+    r"lakana_(?:core|server|worker)|\bRaises\b|\bPermissionDenied\b|\bConflictError\b"
+    r"|\bValidationError\b|install_exception_handlers|\b[A-Z]\w*Service\b|\.py\b|model_dump"
+    r"|(?<![\w.])_[a-z]\w*|`(?:catalog|session|request|p)`|\bMapped to\b"
+    r"|\bthe authenticated caller\b|\bfor this request\b|^Parameters$|^-{3,}$|pydantic|\(#\d+\)"
+    r"|`(?!PublicKeyCredential)[A-Z]\w*(?<!Out)(?<!In)\.[a-z_]\w*`",
+    re.MULTILINE,
+)
+"""`_MAINTAINER_TEXT` for models: ``principal`` and ``service`` are values of a field there, and
+`NotFoundError` the documented ``type`` of an error. A numpydoc section, an issue number and an
+attribute of a class of the code (not of a REST model or the browser's `PublicKeyCredential`)
+are leaks too."""
+
+
 @pytest.mark.slow
-def test_no_route_description_shows_maintainer_text() -> None:
-    """Internal parameter names and ``Raises`` lines stay in the code, out of the contract."""
+def test_no_description_in_the_document_shows_maintainer_text() -> None:
+    """Internal names and ``Raises`` lines stay in the code, out of the contract.
+
+    The routes' summaries, descriptions and parameters, and since #654 every model's (in the
+    components or written in place in a body), their fields' and the answers' texts too, which
+    the REST pages show; nearly every field has one (23 of 1,288 had before).
+    """
     leaks = []
     for method, path, operation in _operations():
-        for field in ("summary", "description"):
-            found = _MAINTAINER_TEXT.search(operation.get(field, ""))
+        texts = [(field, operation.get(field, "")) for field in ("summary", "description")]
+        texts += [(p["name"], p.get("description", "")) for p in operation.get("parameters", [])]
+        for field, text in texts:
+            found = _MAINTAINER_TEXT.search(text)
             if found:
                 leaks.append(f"{method} {path} {field}: {found.group(0)!r}")
+    doc = json.loads(real_pages()[SITE_PREFIX + OPENAPI_PAGE])
+    schemas: list[tuple[str, dict]] = []
+
+    def walk(node: object, where: str) -> None:
+        if isinstance(node, dict):
+            if node.get("type") == "object" and isinstance(node.get("properties"), dict):
+                schemas.append((where, node))  # not a field that is itself named `properties`
+            for key, value in node.items():
+                walk(value, f"{where}/{key}")
+        elif isinstance(node, list):
+            for index, value in enumerate(node):
+                walk(value, f"{where}/{index}")
+
+    walk(doc, "")
+    texts = [
+        (f"{where}{f'.{field}' if field else ''}", part.get("description", ""))
+        for where, schema in schemas
+        for field, part in [("", schema), *schema["properties"].items()]
+    ]
+    texts += [
+        (f"{method.upper()} {path} {status}", answer.get("description", ""))
+        for path, item in doc["paths"].items()
+        for method, operation in item.items()
+        for status, answer in operation.get("responses", {}).items()
+    ]
+    leaks += [
+        f"{where}: {m.group(0)!r}"
+        for where, text in texts
+        if (m := _MODEL_MAINTAINER_TEXT.search(text))
+    ]
     assert leaks == []
+    defaults = [
+        where for where, text in texts if text in {"Successful Response", "Validation Error"}
+    ]
+    assert defaults == []
+    fastapi = ("/HTTPValidationError", "/ValidationError")  # FastAPI's own models
+    undescribed = [
+        f"{where}.{field}"
+        for where, schema in schemas
+        if not where.endswith(fastapi)
+        for field, part in schema["properties"].items()
+        if not part.get("description")
+    ]
+    assert undescribed == []
 
 
 @pytest.mark.slow

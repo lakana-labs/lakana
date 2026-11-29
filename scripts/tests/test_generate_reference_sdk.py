@@ -2,21 +2,24 @@
 
 from __future__ import annotations
 
+import dataclasses
 import enum
 import re
 import types
 from pathlib import Path, PurePosixPath
+from typing import Literal
 
 import pytest
 
-from scripts.generate_reference import (
-    DocEntry,
-    NumpyDoc,
+from scripts.reference.sdk import (
+    _classes_in,
     client_resources,
+    data_classes,
     format_signature,
-    parse_numpydoc,
+    import_path,
     render_sdk_pages,
 )
+from scripts.reference.text import DocEntry, NumpyDoc, parse_numpydoc
 
 ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / "docs" / "site"
@@ -36,8 +39,52 @@ class _Transport:
     """Stands in for the HTTP transport."""
 
 
+class Colour(enum.Enum):
+    """A colour."""
+
+    RED = "red"
+    BLUE = "blue"
+
+
+@dataclasses.dataclass(frozen=True)
+class Part:
+    """A part of an alpha.
+
+    Parameters
+    ----------
+    size
+        How big it is.
+    """
+
+    size: int
+
+
+@dataclasses.dataclass(frozen=True)
 class Alpha:
-    """A returned thing."""
+    """A returned thing.
+
+    Parameters
+    ----------
+    name
+        Its name.
+    parts
+        What it is made of.
+    """
+
+    name: str
+    parts: list[Part] = dataclasses.field(default_factory=list)
+    kind: Literal["Part", "other"] = "other"
+
+    @property
+    def size(self) -> int:
+        """The size of all its parts.
+
+        Returns
+        -------
+        int
+            The sum.
+        """
+        return sum(part.size for part in self.parts)
 
 
 class FakeError(Exception):
@@ -182,7 +229,7 @@ class Alphas:
         Alpha
             Each alpha.
         """
-        yield Alpha()
+        yield Alpha("a")
 
 
 class Betas:
@@ -196,7 +243,7 @@ class Betas:
 
     def many(
         self,
-        mark: str | _Sentinel | None = None,
+        mark: str | _Sentinel | None = _Sentinel.UNSET,
         rows: dict[str, list[int | None]] | _Rows | None = None,
     ) -> _AlphaList:
         """List alphas.
@@ -251,8 +298,10 @@ class FakeClient:
 
     def __init__(self, url: str | None = None) -> None:
         self._transport = _Transport()
-        self.ci_token: str | None = None
-        """Not a resource."""
+        self.ci_token: Alpha | None = None
+        """The alpha it was built from; not a resource."""
+        self.region: str = "eu"
+        self._seen: int = 0
         self.alphas = Alphas(self._transport)
         self.betas = Betas(self._transport)
         """For the helpers inside a task."""
@@ -455,7 +504,8 @@ def test_a_resource_page_shows_every_part_in_order() -> None:
         " package. Do not edit by hand:\n"
         "run `uv run python scripts/generate_reference.py` and commit the result. -->\n"
         "\n"
-        "Part of the [Python SDK reference](index.md).\n"
+        "Part of the [Python SDK reference](index.md). The classes its methods return are in"
+        " [Data classes](data-classes.md).\n"
         "\n"
         "## `client.alphas`\n"
         "\n"
@@ -539,14 +589,56 @@ def test_a_resource_with_a_note_and_no_parameters_or_members() -> None:
     assert "| Error |" not in beta
 
 
-def test_a_signature_spells_out_private_aliases_and_leaves_out_private_classes() -> None:
+def test_a_signature_spells_out_private_aliases_and_leaves_out_a_sentinel_s_type() -> None:
+    """The type of a sentinel default says only "left out"; the page names the sentinel."""
     assert format_signature("client.betas.many", Betas.many, bound=True) == (
-        "client.betas.many(mark: str | None = None,"
+        "client.betas.many(mark: str | None = UNSET,"
         " rows: dict[str, list[int | None]] | list[dict[str, object]] | None = None)"
         " -> list[Alpha]"
     )
     beta = render_sdk_pages(FAKE, FakeClient, "fake.resources")["reference/sdk/beta-gamma.md"]
-    assert "| `mark` | `str | None` | `None` | A mark. |" in beta
+    assert "| `mark` | `str | None` | `UNSET` | A mark. |" in beta
+
+
+class _SchemaLike:
+    """A private type a caller may pass: the page cannot name it."""
+
+
+def _takes(schema: str | _SchemaLike, mark: str | _Sentinel | None = None) -> _SchemaLike:
+    """Take a private type.
+
+    Parameters
+    ----------
+    schema
+        A schema.
+    mark
+        A mark.
+
+    Returns
+    -------
+    _SchemaLike
+        The schema.
+    """
+    raise NotImplementedError
+
+
+@pytest.mark.parametrize(
+    ("annotations", "private"),
+    [
+        ({"schema": "str | _SchemaLike", "return": "str"}, "_SchemaLike"),
+        ({"schema": "str", "return": "_SchemaLike"}, "_SchemaLike"),
+        ({"schema": "str", "mark": "str | _Sentinel | None", "return": "str"}, "_Sentinel"),
+    ],
+    ids=["an argument", "the answer", "a sentinel's type with another default"],
+)
+def test_a_private_class_a_caller_passes_or_gets_is_refused(
+    monkeypatch: pytest.MonkeyPatch, annotations: dict[str, str], private: str
+) -> None:
+    """Dropping it hid that `client.tables.create` takes any Arrow C schema object (#654)."""
+    monkeypatch.setattr(_takes, "__annotations__", annotations)
+    with pytest.raises(ValueError, match=rf"client\.x\.take: {private} is private") as error:
+        format_signature("client.x.take", _takes, bound=False)
+    assert "give it a public name" in str(error.value)
 
 
 def test_the_client_page_shows_the_constructor_and_each_member() -> None:
@@ -562,7 +654,7 @@ def test_the_client_page_shows_the_constructor_and_each_member() -> None:
     assert "\n## `client.where`\n\nRead-only attribute: `str`\n" in client
     assert "\n## `client.ping`\n" in client
     assert "| `lakana.FakeError` | When it does not. |" in client  # a bare exported name
-    assert "ci_token" not in client and "transport" not in client
+    assert "transport" not in client
     assert client.index("## `lakana.Client.build`") < client.index("## `client.where`")
 
 
@@ -600,15 +692,29 @@ def test_the_index_names_each_kind_and_links_each_page() -> None:
         FakeError=FakeError,
         helper=helper,
         LIMIT=3,
+        Mode=Literal["fast", "slow"],
+        Colour=Colour,
         __version__="1.2.3",
     )
     index = render_sdk_pages(package, FakeClient, "fake.resources")["reference/sdk/index.md"]
     assert index.startswith("# Python SDK reference\n")
     assert "| `lakana.Client` | class | [The client](client.md) |" in index
-    assert "| `lakana.Alpha` | class |  |" in index
+    assert "| `lakana.Alpha` | class | [Data classes](data-classes.md) |" in index
+    assert "| `lakana.Colour` | class | [Data classes](data-classes.md) |" in index
+    assert "| `lakana.Mode` | type alias | `Literal['fast', 'slow']` |" in index
     assert "| `lakana.FakeError` | error | [Errors](errors.md) |" in index
     assert "| `lakana.helper` | function | [Helpers](helpers.md) |" in index
     assert "| `lakana.LIMIT` | value |  |" in index
+    data = render_sdk_pages(package, FakeClient, "fake.resources")["reference/sdk/data-classes.md"]
+    # An exported class no signature names is on the page too, with the name it is imported by.
+    assert (
+        "## `Colour`\n\nImport: `lakana.Colour`\n\nA colour.\n\nValues: `'red'`, `'blue'`\n" in data
+    )
+    assert "## `Alpha`\n\nImport: `lakana.Alpha`\n" in data
+    # A class of a module with a public name says so; one of a private module says nothing.
+    assert "## `Part`\n\nImport: `scripts.tests.test_generate_reference_sdk.Part`\n" in data
+    hidden = type("Hidden", (), {"__module__": "scripts._private", "__doc__": "Hidden."})
+    assert import_path(hidden, {}, "lakana") is None
     assert "| `lakana.__version__` | version text |  |" in index
     assert "| `client.alphas` | [Alpha](alpha.md) | Read and write alphas. |" in index
     assert "| `client.betas` | [Beta gamma](beta-gamma.md) | Betas for tasks. |" in index
@@ -696,3 +802,120 @@ def test_no_sdk_page_takes_the_url_of_another_page_or_shows_maintainer_text() ->
     )
     assert leak.findall(text) == []
     assert re.findall(r"(?<![\w.])_[A-Za-z]\w*", text) == []  # no private name, not even bare
+
+
+def test_the_data_classes_the_methods_return_have_a_page() -> None:
+    """`QueryRun` and the like were named only as return types (#654).
+
+    A class is on the page when a documented signature, attribute or field names it, it is
+    public, has no page of its own (the client, a resource, an error) and is no error; an
+    exported class is on it even when nothing names it (`test_the_index_names_each_kind_...`).
+    """
+    pages = render_sdk_pages(FAKE, FakeClient, "fake.resources")
+    page = pages["reference/sdk/data-classes.md"]
+    assert page.startswith("# Python SDK: Data classes\n")
+    assert [line for line in page.splitlines() if line.startswith("## ")] == [
+        "## `Alpha`",
+        "## `Part`",
+    ]
+    alpha = page[page.index("## `Alpha`") : page.index("## `Part`")]
+    assert alpha == (
+        "## `Alpha`\n"
+        "\n"
+        "Import: `scripts.tests.test_generate_reference_sdk.Alpha`\n"
+        "\n"
+        "A returned thing.\n"
+        "\n"
+        "| Field | Type | Description |\n"
+        "|---|---|---|\n"
+        "| `name` | `str` | Its name. |\n"
+        "| `parts` | `list[Part]` | What it is made of. |\n"
+        "| `kind` | `Literal['Part', 'other']` | (not documented) |\n"
+        "\n"
+        "### `Alpha.size`\n"
+        "\n"
+        "Read-only attribute: `int`\n"
+        "\n"
+        "The size of all its parts.\n"
+        "\n"
+    )
+    assert "| `size` | `int` | How big it is. |" in page
+    index = pages["reference/sdk/index.md"]
+    assert "[Data classes](data-classes.md)" in index
+
+
+def test_the_client_page_documents_the_client_s_attributes() -> None:
+    """`from_ci_oidc` says "`ci_token` describes it"; the client page says what that is."""
+    client = render_sdk_pages(FAKE, FakeClient, "fake.resources")["reference/sdk/client.md"]
+    assert (
+        "## `client.ci_token`\n\nAttribute: `Alpha | None`\n\n"
+        "The alpha it was built from; not a resource.\n"
+    ) in client
+    assert client.index("## `client.ci_token`") < client.index("## `client.ping`")
+    assert "## `client.region`\n\nAttribute: `str`\n\n## " in client  # without a note
+    assert "_seen" not in client
+    assert "url_text" not in client and "cache" not in client  # no annotation, no attribute
+
+
+def test_a_class_named_by_an_evaluated_annotation_is_found_too() -> None:
+    """Without ``from __future__ import annotations`` an annotation is the type itself."""
+    assert _classes_in(list[Part] | None, {}) == [Part, type(None)]
+    assert _classes_in("pa.Schema | Gone", {"pa": types.SimpleNamespace(Schema=Alpha)}) == [Alpha]
+
+
+def test_two_data_classes_of_one_name_are_refused() -> None:
+    """They would share one heading, and a link to it."""
+    one = type("Twin", (), {"__module__": "scripts.one"})
+    two = type("Twin", (), {"__module__": "scripts.two"})
+    with pytest.raises(ValueError, match=r"scripts\.one\.Twin and scripts\.two\.Twin"):
+        data_classes([one, two], home="scripts", documented=())
+
+
+class BareClient:
+    """A client with nothing to return.
+
+    Parameters
+    ----------
+    url
+        Where the server is.
+    """
+
+    def __init__(self, url: str) -> None:
+        self.url = url
+
+    def ping(self) -> bool:
+        """Ask the server.
+
+        Returns
+        -------
+        bool
+            Whether it answers.
+        """
+        return bool(self.url)
+
+
+def _plain(path: str) -> str:
+    """Return a path.
+
+    Parameters
+    ----------
+    path
+        The path.
+
+    Returns
+    -------
+    str
+        The same path.
+    """
+    return path
+
+
+_plain.__module__ = "fake.plain"
+
+
+def test_an_sdk_without_data_classes_has_no_data_classes_page() -> None:
+    """Nothing names a class of the SDK, so there is no page and no link to one."""
+    pages = render_sdk_pages(_module(Client=BareClient, plain=_plain), BareClient, "none.resources")
+    assert "reference/sdk/data-classes.md" not in pages
+    assert "Data classes" not in "".join(pages.values())
+    assert "Part of the [Python SDK reference](index.md).\n" in pages["reference/sdk/plain.md"]

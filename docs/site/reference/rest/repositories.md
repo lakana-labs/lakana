@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `POST /api/v1/repositories`
 
 Register a git repository
@@ -13,51 +15,45 @@ From the web interface it needs a passkey touch within the last 15 minutes (403 
 
 Registers a repository that environments can deploy, by name, URL and optionally a credential secret and known hosts. Deployers pick the name and never the URL. Needs `MANAGE_REPOSITORY` on the instance. Answers 409 when the name is taken and 422 for a field that is not valid.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Request body (application/json, required): `RepositoryCreate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `kind` | one of `local`, `https`, `ssh` | yes |  |
-| `url` | text | yes |  |
-| `credential_secret` | text or null | no |  |
-| `credential_username` | text or null | no |  |
-| `ssh_known_hosts` | text or null | no |  |
-| `default_ref` | text or null | no |  |
+| `name` | text | yes | Unique name; no dots, no control or format character, no line separator and no space at either end. |
+| `kind` | one of `local`, `https`, `ssh` | yes | ``local``, ``https`` or ``ssh``. |
+| `url` | text | yes | ``https://…``, ``ssh://…``, ``[user@]host:path``, or an absolute path. |
+| `credential_secret` | text or null | no | Secret name resolved in the target environment at deploy time. |
+| `credential_username` | text or null | no | HTTPS username; default ``oauth2``. |
+| `ssh_known_hosts` | text or null | no | ``known_hosts`` lines; required for ``ssh``. |
+| `default_ref` | text or null | no | Ref deployed when none is given. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `RepositoryOut` |
+| `201` | The registered repository. | `RepositoryOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `RepositoryOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `name` | text | yes |  |
-| `kind` | text | yes |  |
-| `url` | text | yes |  |
-| `credential_secret` | text or null | yes |  |
-| `credential_username` | text or null | yes |  |
-| `ssh_known_hosts` | text or null | yes |  |
-| `default_ref` | text or null | yes |  |
-| `created_by` | text (uuid) or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `updated_at` | text (date-time) | yes |  |
-| `deploy_keys` | list of `RepositoryDeployKeyOut` | no |  |
-| `host_keys` | list of `TrustedHostKeyOut` | no |  |
+| `id` | text (uuid) | yes | The repository's id. |
+| `name` | text | yes | Its name. |
+| `kind` | text | yes | ``local``, ``https`` or ``ssh``. |
+| `url` | text | yes | Its URL. |
+| `credential_secret` | text or null | yes | The bound secret's name. |
+| `credential_username` | text or null | yes | HTTPS username, or `None` for ``oauth2``. |
+| `ssh_known_hosts` | text or null | yes | Trusted host keys. |
+| `default_ref` | text or null | yes | Default ref. |
+| `created_by` | text (uuid) or null | yes | Who registered it. |
+| `created_at` | text (date-time) | yes | When. |
+| `updated_at` | text (date-time) | yes | Last change. |
+| `deploy_keys` | list of `RepositoryDeployKeyOut` | no | The public deploy keys Lakana made for it, one per environment you may read, to add at the git host; empty when it names no such key. Never a private key. |
+| `host_keys` | list of `TrustedHostKeyOut` | no | The keys `ssh_known_hosts` names that ssh reads, each once with its `SHA256:` fingerprint and its marker (a certificate authority, or a revoked key ssh refuses); a certificate on a line without a marker, which ssh never trusts a host through, is left out. Empty when it names none. |
 
 ## `GET /api/v1/repositories`
 
@@ -65,20 +61,14 @@ List repositories
 
 Needs `MANAGE_REPOSITORY` on the instance, or `READ_ENVIRONMENT` on any environment.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `RepositoryOut` |
+| `200` | Sorted by name. | list of `RepositoryOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/repositories/{name}`
 
@@ -91,35 +81,34 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The repository's registered name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `RepositoryOut` |
+| `200` | The repository. | `RepositoryOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `RepositoryOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `name` | text | yes |  |
-| `kind` | text | yes |  |
-| `url` | text | yes |  |
-| `credential_secret` | text or null | yes |  |
-| `credential_username` | text or null | yes |  |
-| `ssh_known_hosts` | text or null | yes |  |
-| `default_ref` | text or null | yes |  |
-| `created_by` | text (uuid) or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `updated_at` | text (date-time) | yes |  |
-| `deploy_keys` | list of `RepositoryDeployKeyOut` | no |  |
-| `host_keys` | list of `TrustedHostKeyOut` | no |  |
+| `id` | text (uuid) | yes | The repository's id. |
+| `name` | text | yes | Its name. |
+| `kind` | text | yes | ``local``, ``https`` or ``ssh``. |
+| `url` | text | yes | Its URL. |
+| `credential_secret` | text or null | yes | The bound secret's name. |
+| `credential_username` | text or null | yes | HTTPS username, or `None` for ``oauth2``. |
+| `ssh_known_hosts` | text or null | yes | Trusted host keys. |
+| `default_ref` | text or null | yes | Default ref. |
+| `created_by` | text (uuid) or null | yes | Who registered it. |
+| `created_at` | text (date-time) | yes | When. |
+| `updated_at` | text (date-time) | yes | Last change. |
+| `deploy_keys` | list of `RepositoryDeployKeyOut` | no | The public deploy keys Lakana made for it, one per environment you may read, to add at the git host; empty when it names no such key. Never a private key. |
+| `host_keys` | list of `TrustedHostKeyOut` | no | The keys `ssh_known_hosts` names that ssh reads, each once with its `SHA256:` fingerprint and its marker (a certificate authority, or a revoked key ssh refuses); a certificate on a line without a marker, which ssh never trusts a host through, is left out. Empty when it names none. |
 
 ## `PATCH /api/v1/repositories/{name}`
 
@@ -134,45 +123,44 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The repository's registered name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `RepositoryUpdate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `url` | text or null | no |  |
-| `credential_secret` | text or null | no |  |
-| `credential_username` | text or null | no |  |
-| `ssh_known_hosts` | text or null | no |  |
-| `default_ref` | text or null | no |  |
+| `url` | text or null | no | New URL. |
+| `credential_secret` | text or null | no | New secret name. |
+| `credential_username` | text or null | no | New HTTPS username. |
+| `ssh_known_hosts` | text or null | no | New ``known_hosts`` lines. |
+| `default_ref` | text or null | no | New default ref. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `RepositoryOut` |
+| `200` | The updated repository. | `RepositoryOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `RepositoryOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `name` | text | yes |  |
-| `kind` | text | yes |  |
-| `url` | text | yes |  |
-| `credential_secret` | text or null | yes |  |
-| `credential_username` | text or null | yes |  |
-| `ssh_known_hosts` | text or null | yes |  |
-| `default_ref` | text or null | yes |  |
-| `created_by` | text (uuid) or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `updated_at` | text (date-time) | yes |  |
-| `deploy_keys` | list of `RepositoryDeployKeyOut` | no |  |
-| `host_keys` | list of `TrustedHostKeyOut` | no |  |
+| `id` | text (uuid) | yes | The repository's id. |
+| `name` | text | yes | Its name. |
+| `kind` | text | yes | ``local``, ``https`` or ``ssh``. |
+| `url` | text | yes | Its URL. |
+| `credential_secret` | text or null | yes | The bound secret's name. |
+| `credential_username` | text or null | yes | HTTPS username, or `None` for ``oauth2``. |
+| `ssh_known_hosts` | text or null | yes | Trusted host keys. |
+| `default_ref` | text or null | yes | Default ref. |
+| `created_by` | text (uuid) or null | yes | Who registered it. |
+| `created_at` | text (date-time) | yes | When. |
+| `updated_at` | text (date-time) | yes | Last change. |
+| `deploy_keys` | list of `RepositoryDeployKeyOut` | no | The public deploy keys Lakana made for it, one per environment you may read, to add at the git host; empty when it names no such key. Never a private key. |
+| `host_keys` | list of `TrustedHostKeyOut` | no | The keys `ssh_known_hosts` names that ssh reads, each once with its `SHA256:` fingerprint and its marker (a certificate authority, or a revoked key ssh refuses); a certificate on a line without a marker, which ssh never trusts a host through, is left out. Empty when it names none. |
 
 ## `DELETE /api/v1/repositories/{name}`
 
@@ -185,18 +173,17 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The repository's registered name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `POST /api/v1/repositories/{name}/deploy-key`
 
@@ -213,36 +200,35 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The repository's registered name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, optional): `DeployKeyIn` or null
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `secret` | text or null | no |  |
-| `environments` | list of text or null | no |  |
-| `replace` | true or false | no |  |
+| `secret` | text or null | no | The secret name the keys are stored under; ``&lt;repository&gt;-deploy-key`` by default. |
+| `environments` | list of text or null | no | Only these environments; by default every environment where you may manage secrets and the repository has no key yet. |
+| `replace` | true or false | no | Replace the keys of `environments` (required with it). The old key of each stops working. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `DeployKeyOut` |
+| `201` | The public keys, by environment. | `DeployKeyOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `DeployKeyOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `secret` | text | yes |  |
-| `keys` | list of `DeployKeyMadeOut` | yes |  |
-| `skipped` | list of text | yes |  |
-| `replaced` | list of text | yes |  |
-| `notes` | list of text | yes |  |
+| `secret` | text | yes | The secret name every key is stored under; now the repository's credential. |
+| `keys` | list of `DeployKeyMadeOut` | yes | One per environment the call wrote or found a key in, by environment name. |
+| `skipped` | list of text | yes | Environments without a key where you may not manage secrets: someone who may makes theirs. |
+| `replaced` | list of text | yes | Environments whose key this call replaced. |
+| `notes` | list of text | yes | For each replaced key: the old key stops working, replace it at the git host now. |
 
 ## `POST /api/v1/repository-probes`
 
@@ -250,45 +236,39 @@ Queue a repository check; poll it with `GET /api/v1/repository-probes/{probe_id}
 
 ``host_keys`` fetches the SSH host keys of `url`'s host and port, for the person to compare with the git host's published fingerprints before trusting any. ``access`` runs `git ls-remote` for registered `repository` with `environment`'s credential and the repository's own known hosts. Needs `MANAGE_REPOSITORY` (and `READ_ENVIRONMENT` on the environment for ``access``). Answers 422 for a body without exactly its kind's fields or an unsafe URL, 404 for an unknown repository or environment, 409 while the caller has five checks waiting or running, and 503 when no worker that takes pipeline work is running. A check no worker takes within two minutes ends ``no_worker``; one a worker took ends at most 90 seconds later, so every check ends within three and a half minutes of its request.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Request body (application/json, required): `RepositoryProbeIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `kind` | one of `host_keys`, `access` | yes |  |
-| `url` | text or null | no |  |
-| `repository` | text or null | no |  |
-| `environment` | text or null | no |  |
+| `kind` | one of `host_keys`, `access` | yes | ``host_keys`` fetches the SSH host keys of the URL's host; ``access`` tests that a worker can read a registered repository with an environment's credential. |
+| `url` | text or null | no | The SSH repository URL whose host is scanned (``host_keys`` only). |
+| `repository` | text or null | no | The registered repository's name (``access`` only). |
+| `environment` | text or null | no | The environment whose secret of the repository's credential is used (``access`` only). |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `202` | Successful Response | `RepositoryProbeOut` |
+| `202` | The queued check. | `RepositoryProbeOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `RepositoryProbeOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `kind` | text | yes |  |
-| `state` | text | yes |  |
-| `outcome` | text or null | yes |  |
-| `message` | text or null | yes |  |
-| `host_keys` | list of `HostKeyOut` or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `finished_at` | text (date-time) or null | yes |  |
+| `id` | text (uuid) | yes | The check's id. |
+| `kind` | text | yes | ``host_keys`` or ``access``. |
+| `state` | text | yes | ``queued``, ``running`` or ``done``. |
+| `outcome` | text or null | yes | What it found once ``done``: ``ok``, ``host_key_changed``, ``host_key_unknown``, ``auth_refused``, ``not_found``, ``unreachable``, ``refused_address``, ``timeout``, ``no_worker`` or ``failed``; `null` before. |
+| `message` | text or null | yes | What it found, with the next step; `null` before it is done. |
+| `host_keys` | list of `HostKeyOut` or null | yes | The keys of a ``host_keys`` check that found some; `null` otherwise. |
+| `created_at` | text (date-time) | yes | When it was requested. |
+| `finished_at` | text (date-time) or null | yes | When it was done; `null` before. |
 
 ## `GET /api/v1/repository-probes/{probe_id}`
 
@@ -301,26 +281,25 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `probe_id` | path | yes | text | The check's id. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `RepositoryProbeOut` |
+| `200` | The check. | `RepositoryProbeOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `RepositoryProbeOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `kind` | text | yes |  |
-| `state` | text | yes |  |
-| `outcome` | text or null | yes |  |
-| `message` | text or null | yes |  |
-| `host_keys` | list of `HostKeyOut` or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `finished_at` | text (date-time) or null | yes |  |
+| `id` | text (uuid) | yes | The check's id. |
+| `kind` | text | yes | ``host_keys`` or ``access``. |
+| `state` | text | yes | ``queued``, ``running`` or ``done``. |
+| `outcome` | text or null | yes | What it found once ``done``: ``ok``, ``host_key_changed``, ``host_key_unknown``, ``auth_refused``, ``not_found``, ``unreachable``, ``refused_address``, ``timeout``, ``no_worker`` or ``failed``; `null` before. |
+| `message` | text or null | yes | What it found, with the next step; `null` before it is done. |
+| `host_keys` | list of `HostKeyOut` or null | yes | The keys of a ``host_keys`` check that found some; `null` otherwise. |
+| `created_at` | text (date-time) | yes | When it was requested. |
+| `finished_at` | text (date-time) or null | yes | When it was done; `null` before. |

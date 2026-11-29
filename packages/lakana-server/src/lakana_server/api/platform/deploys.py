@@ -414,7 +414,7 @@ def undeploy(
     Returns
     -------
     Response
-        204, no body.
+        204.
 
     Raises
     ------

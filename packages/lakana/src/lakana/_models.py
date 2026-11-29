@@ -1655,9 +1655,8 @@ class IssuedToken:
     name
         The label given at issuance.
     token
-        The full token value. `repr=False` so it never appears in a stray
-        `repr()` or log line, the same rule `Client.__repr__` follows via
-        `lakana._tokens.mask_token`.
+        The full token value. It is left out of the object's `repr`, so it never appears in a
+        stray `repr()` or log line, as the client's own `repr` masks its token.
     """
 
     key_id: str

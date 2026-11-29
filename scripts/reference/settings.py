@@ -1,0 +1,230 @@
+"""The settings reference: every ``LAKANA_*`` variable of the settings models."""
+
+from __future__ import annotations
+
+import types
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any, Literal, Union, get_args, get_origin
+
+from pydantic import BaseModel, SecretStr
+from pydantic.fields import FieldInfo
+from pydantic_settings import BaseSettings
+
+from scripts.reference.text import NOT_DOCUMENTED, REGENERATE, cell, docstring_parameters
+
+SETTINGS_PAGE = "reference/settings.md"
+
+
+def _is_model(annotation: object) -> bool:
+    """Tell whether an annotation is a nested settings model.
+
+    Parameters
+    ----------
+    annotation
+        A field annotation.
+
+    Returns
+    -------
+    bool
+        True for a ``BaseModel`` subclass.
+    """
+    return isinstance(annotation, type) and issubclass(annotation, BaseModel)
+
+
+def _type_text(annotation: object) -> str:
+    """Name a field's type for a reader.
+
+    Parameters
+    ----------
+    annotation
+        A field annotation.
+
+    Returns
+    -------
+    str
+        For example ``whole number``, ``true or false`` or ```a`, `b```.
+    """
+    origin = get_origin(annotation)
+    if origin is Union or origin is types.UnionType:
+        parts = [a for a in get_args(annotation) if a is not type(None)]
+        return " or ".join(dict.fromkeys(_type_text(p) for p in parts))
+    if origin is Literal:
+        return ", ".join(f"`{a}`" for a in get_args(annotation))
+    if origin is list:
+        return "list"
+    if origin is dict:
+        return "mapping"
+    simple = {
+        int: "whole number",
+        float: "number",
+        bool: "true or false",
+        str: "text",
+        Path: "path",
+        SecretStr: "secret text",
+    }
+    return simple.get(annotation, getattr(annotation, "__name__", str(annotation)))
+
+
+def _bounds(field: FieldInfo) -> str:
+    """Describe a field's numeric bounds.
+
+    Parameters
+    ----------
+    field
+        A pydantic field.
+
+    Returns
+    -------
+    str
+        For example ``above 0`` or ``1 or more``; empty when it has none.
+    """
+    words = []
+    for item in field.metadata:
+        for attr, template in (
+            ("gt", "above {}"),
+            ("ge", "{} or more"),
+            ("lt", "below {}"),
+            ("le", "{} or less"),
+        ):
+            value = getattr(item, attr, None)
+            if value is not None:
+                words.append(template.format(f"{value:g}" if isinstance(value, float) else value))
+    return ", ".join(words)
+
+
+def _default_text(field: FieldInfo, value: object) -> str:
+    """Describe a field's default for a reader.
+
+    Parameters
+    ----------
+    field
+        A pydantic field.
+    value
+        The default of the field on the instance that owns it.
+
+    Returns
+    -------
+    str
+        ``required``, ``not set`` or the value in code formatting.
+    """
+    if field.is_required():
+        return "required"
+    if value is None:
+        return "not set"
+    if isinstance(value, bool):
+        return "`true`" if value else "`false`"
+    if isinstance(value, SecretStr):
+        return "not set"
+    if isinstance(value, list) and not value:
+        return "empty"
+    if isinstance(value, float) and value == int(value):
+        value = int(value)
+    return f"`{value}`"
+
+
+def _variables(
+    model: type[BaseModel], prefix: str, owner: BaseModel | None, group: str
+) -> list[dict[str, str]]:
+    """List the environment variables a model reads.
+
+    Parameters
+    ----------
+    model
+        A settings model or a nested model.
+    prefix
+        The text every variable name starts with.
+    owner
+        The default instance of the model, for default values; ``None`` when it has none.
+    group
+        The top-level field these variables belong to (empty for the model's own fields).
+
+    Returns
+    -------
+    list of dict
+        One entry per variable with its name, group, type, default and description.
+    """
+    docs = docstring_parameters(model)
+    found: list[dict[str, str]] = []
+    for name, field in model.model_fields.items():
+        annotation = field.annotation
+        value = getattr(owner, name, field.default) if owner is not None else field.default
+        if _is_model(annotation):
+            assert isinstance(annotation, type)
+            found.extend(
+                _variables(
+                    annotation,
+                    f"{prefix}{name.upper()}__",
+                    value if isinstance(value, BaseModel) else None,
+                    group or name,
+                )
+            )
+            continue
+        kind = _type_text(annotation)
+        bounds = _bounds(field)
+        found.append(
+            {
+                "name": f"{prefix}{name.upper()}",
+                "group": group,
+                "type": f"{kind}, {bounds}" if bounds else kind,
+                "default": _default_text(field, value),
+                "text": docs.get(name, NOT_DOCUMENTED),
+            }
+        )
+    return found
+
+
+def render_settings(sources: Sequence[tuple[str, type[BaseSettings]]]) -> str:
+    """Render the settings reference page.
+
+    Parameters
+    ----------
+    sources
+        ``(reader, settings class)`` pairs: the component that reads the model, and the model.
+        A variable more than one model has names every reader.
+
+    Returns
+    -------
+    str
+        The Markdown page.
+    """
+    merged: dict[str, dict[str, Any]] = {}
+    for reader, settings in sources:
+        prefix = str(settings.model_config.get("env_prefix", ""))
+        for entry in _variables(settings, prefix.upper(), None, ""):
+            known = merged.setdefault(entry["name"], {**entry, "readers": []})
+            if known["text"] == NOT_DOCUMENTED and entry["text"] != NOT_DOCUMENTED:
+                known["text"] = entry["text"]
+            known["readers"].append(reader)
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for entry in merged.values():
+        groups.setdefault(entry["group"], []).append(entry)
+    out = [
+        "# Settings reference",
+        "",
+        "<!-- Generated by scripts/generate_reference.py from the settings models. Do not edit by",
+        f"hand: run `{REGENERATE}` and commit the result. -->",
+        "",
+        "Every `LAKANA_*` environment variable of the server and the workers. A nested setting",
+        "joins its group and its name with two underscores: `LAKANA_RUN__LEASE_SECONDS` is the",
+        '`lease_seconds` of the `run` group. "Read by" names the component that reads the',
+        "variable; set a variable both read in the `x-lakana-env` block of the Compose file, which",
+        "the server and every worker share. How to set them: [Deploy with",
+        "Compose](../how-to/deploy-with-compose.md).",
+        "",
+        "An administrator sees the running server's values, with a secret only as set or not set,",
+        "in **Settings → Configuration**, with `lakana configuration` or",
+        "`GET /api/v1/settings/configuration`.",
+        "",
+    ]
+    for group, entries in groups.items():
+        title = f"`LAKANA_{group.upper()}__*`" if group else "General"
+        out.extend([f"## {title}", "", "| Variable | Type | Default | Read by | Description |"])
+        out.append("|---|---|---|---|---|")
+        for entry in entries:
+            out.append(
+                f"| `{entry['name']}` | {cell(entry['type'])} | {cell(entry['default'])}"
+                f" | {', '.join(entry['readers'])} | {cell(entry['text'])} |"
+            )
+        out.append("")
+    return "\n".join(out).rstrip("\n") + "\n"

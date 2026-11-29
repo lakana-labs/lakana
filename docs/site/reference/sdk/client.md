@@ -18,6 +18,12 @@ Signature: `lakana.Client(url: str | None = None, token: str | None = None, *, p
 
 Each resource of the client has its page in the [Python SDK reference](index.md).
 
+## `client.ci_token`
+
+Attribute: `CiToken | None`
+
+The CI token's details when `from_ci_oidc` built this client; never shows the token.
+
 ## `lakana.Client.from_ci_oidc`
 
 Signature: `lakana.Client.from_ci_oidc(url: str, *, environment: str, repository: str, provider: Literal['github', 'gitlab'] | None = None, id_token: str | None = None, audience: str | None = None, timeout: float = 30.0, verify: bool | str = True, http_client: httpx.Client | None = None) -> Client`

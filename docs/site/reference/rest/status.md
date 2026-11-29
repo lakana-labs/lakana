@@ -5,32 +5,28 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `GET /api/v1/status`
 
 Show whether the instance is healthy
 
 Says whether the instance is healthy, degraded or down, and why. Any authenticated caller may ask. A caller with `MANAGE_ENVIRONMENT` on the instance also sees every cause and the detail: busy and total task slots, the workers' memory against their limits, and the workers.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `InstanceStatusOut` |
+| `200` | The state, the causes the caller may see, the counts of workers and, for an administrator, the detail. | `InstanceStatusOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `InstanceStatusOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `state` | text | yes |  |
-| `causes` | list of text | yes |  |
-| `workers_alive` | whole number | yes |  |
-| `workers_total` | whole number | yes |  |
-| `detail` | `StatusDetailOut` or null | yes |  |
+| `state` | text | yes | `healthy`, `degraded` (work gets done, slower or at risk) or `down` (nothing gets done). |
+| `causes` | list of text | yes | Why, in this order: `database`, `storage`, `no_worker`, `worker_lost`, `memory_high`. A caller who may not manage environments on the instance sees only `no_worker` and `worker_lost`; a failed database or storage still makes their state `down`. |
+| `workers_alive` | whole number | yes | The workers whose heartbeat is younger than the lease. |
+| `workers_total` | whole number | yes | Every registered worker, alive and lost, except lost ones a restart on their host replaced. |
+| `detail` | `StatusDetailOut` or null | yes | Compute, memory and the workers; `null` unless the caller may manage environments on the instance. |

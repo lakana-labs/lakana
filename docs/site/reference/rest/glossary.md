@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `GET /api/v1/environments/{env}/terms`
 
 List the environment's glossary terms, sorted by key
@@ -21,24 +23,23 @@ Parameters:
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
 | `limit` | query | no | whole number | Most terms returned (1 to 200). |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `TermPage` |
+| `200` | The terms and the next cursor. | `TermPage` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TermPage`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `items` | list of `TermOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
+| `items` | list of `TermOut` | yes | The terms of this page. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` to fetch the next page; `null` on the last page. |
 
 ## `GET /api/v1/environments/{env}/terms/{key}`
 
@@ -53,30 +54,29 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `key` | path | yes | text | The term's id in the glossary. |
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `TermOut` |
+| `200` | The term. | `TermOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TermOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `key` | text | yes |  |
-| `id` | text | yes |  |
-| `name` | text | yes |  |
-| `definition` | text | yes |  |
-| `synonyms` | list of text | yes |  |
-| `owner` | text | yes |  |
-| `repository` | text | yes |  |
-| `language` | text | yes |  |
-| `links` | list of `TermLinkOut` | yes |  |
-| `related` | list of `RelatedTermOut` | yes |  |
-| `related_by` | list of text | yes |  |
+| `key` | text | yes | The term's id in the glossary. |
+| `id` | text | yes | The term's UUID, stable across deploys. |
+| `name` | text | yes | The term's name in `language`. |
+| `definition` | text | yes | What the term means, in `language`. |
+| `synonyms` | list of text | yes | Other names for the term. |
+| `owner` | text | yes | Who answers for the definition. |
+| `repository` | text | yes | The repository whose glossary defines the term. |
+| `language` | text | yes | The language of `name` and `definition`. |
+| `links` | list of `TermLinkOut` | yes | What the term points to that the caller may read. |
+| `related` | list of `RelatedTermOut` | yes | The terms this term names as related. |
+| `related_by` | list of text | yes | The ids of the terms that name this term as related. |

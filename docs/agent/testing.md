@@ -496,7 +496,16 @@ a new setting there), and `reference/openapi.json`, the OpenAPI document of the 
 parameters, request body and answers), and the list of those pages in `reference/rest-api.md` is
 the generated region between the `generated:begin rest-pages` and `generated:end rest-pages`
 markers; the rest of `rest-api.md` is written by hand. A route's text on those pages is its
-summary and description in the OpenAPI document, so write them for a user. The Python SDK
+summary and description in the OpenAPI document, so write them for a user. So are the docstrings
+of the request and response models and a route's `Returns` text: `describe_openapi`
+(`lakana_server.api.routing`) makes a model's text before its first section the model's
+description (in the components, and in a body schema a route writes in place), each `Parameters` entry its field's (a base's entry for an inherited field, the
+field's name for an alias), and the `Returns` text the successful answer's, instead of
+FastAPI's "Successful Response" (a 422 says what it means instead of "Validation Error"). Keep a
+note for maintainers in a `Notes` section, which stays out;
+`test_no_description_in_the_document_shows_maintainer_text` fails on a service method, an
+internal module or a numpydoc heading in any of them. The `authorization` header is stated once
+per page, not in every route's table. The Python SDK
 reference, `reference/sdk/`, is generated from the docstrings of the `lakana` package: `index.md`
 lists every name of `lakana.__all__` and every resource the client's constructor sets,
 `client.md` is the client, `errors.md` the exported errors, one page per module of the exported
@@ -505,10 +514,22 @@ functions (`assets.md`) and one per module of `lakana/resources` the client uses
 numpydoc docstring (summary, body, `Parameters`, `Returns`/`Yields`, `Raises`), so write it for a
 user; `scripts/tests/test_generate_reference_sdk.py` fails on a private `lakana._` name, a
 private name in a signature, a parameter without a description, or an error that `lakana` does
-not export. The data classes of `lakana._models` are named only as return types. After a
+not export. `data-classes.md` documents every public class of the SDK that a signature, a
+client attribute (`client.ci_token`, on `client.md`) or, in turn, a field of one names and that has
+no page of its own (`QueryRun`, `Table`, ...), and every exported class but the client and the
+errors (`SavedQuery`): the name it is imported by where it has a public one (`lakana.X`,
+`lakana.resources.tables.ArrowSchemaLike`), its docstring, an enumeration's values, a field table
+from the dataclass fields and the `Parameters` sections of it and its bases, and its methods. The
+index shows an exported type alias's value (`ResultFileFormat`). A private class in a
+signature fails the generator, naming the method, unless it is the type of a sentinel default
+(`UNSET`); give a type a caller passes or gets a public name (`ArrowSchemaLike`). A bullet list
+in a docstring stays a list. After a
 command, an option, a setting, a route or a public SDK docstring changes, run
 `uv run python scripts/generate_reference.py` and commit the pages; `--check` fails, naming the
-stale page, and runs in CI's `docs` job and in `scripts/tests/test_generate_reference.py`.
+stale page, and runs in CI's `docs` job and in `scripts/tests/test_generate_reference.py`. The
+script is only the entry point: the generator is `scripts/reference/`, one module per reference
+(`cli`, `settings`, `rest`, `sdk`), what they share in `text`, and the writing and checking in
+`site`.
 
 The generator also owns the directories `reference/cli/`, `reference/rest/` and `reference/sdk/`:
 a page there that the code no longer produces is deleted when it runs, and `--check` reports it
