@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `GET /api/v1/principals/{name}/interface-state`
 
 Show what the web interface remembers for you
@@ -16,7 +18,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | Your principal name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -46,7 +47,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | Your principal name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `InterfaceStateIn`
 
@@ -84,7 +84,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | Your principal name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -106,7 +105,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | Your principal name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `RecentIn`
 

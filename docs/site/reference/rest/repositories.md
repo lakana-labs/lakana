@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `POST /api/v1/repositories`
 
 Register a git repository
@@ -12,12 +14,6 @@ Register a git repository
 From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.
 
 Registers a repository that environments can deploy, by name, URL and optionally a credential secret and known hosts. Deployers pick the name and never the URL. Needs `MANAGE_REPOSITORY` on the instance. Answers 409 when the name is taken and 422 for a field that is not valid.
-
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `RepositoryCreate`
 
@@ -65,12 +61,6 @@ List repositories
 
 Needs `MANAGE_REPOSITORY` on the instance, or `READ_ENVIRONMENT` on any environment.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
@@ -91,7 +81,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The repository's registered name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -134,7 +123,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The repository's registered name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `RepositoryUpdate`
 
@@ -185,7 +173,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The repository's registered name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -213,7 +200,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The repository's registered name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, optional): `DeployKeyIn` or null
 
@@ -249,12 +235,6 @@ Answer fields: `DeployKeyOut`
 Queue a repository check; poll it with `GET /api/v1/repository-probes/{probe_id}`
 
 ``host_keys`` fetches the SSH host keys of `url`'s host and port, for the person to compare with the git host's published fingerprints before trusting any. ``access`` runs `git ls-remote` for registered `repository` with `environment`'s credential and the repository's own known hosts. Needs `MANAGE_REPOSITORY` (and `READ_ENVIRONMENT` on the environment for ``access``). Answers 422 for a body without exactly its kind's fields or an unsafe URL, 404 for an unknown repository or environment, 409 while the caller has five checks waiting or running, and 503 when no worker that takes pipeline work is running. A check no worker takes within two minutes ends ``no_worker``; one a worker took ends at most 90 seconds later, so every check ends within three and a half minutes of its request.
-
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `RepositoryProbeIn`
 
@@ -301,7 +281,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `probe_id` | path | yes | text | The check's id. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 

@@ -5,17 +5,13 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page but `POST /api/v1/sign-in/links/describe`, `POST /api/v1/sign-in/links/redeem`, `POST /api/v1/sign-in/passkey/options`, `POST /api/v1/sign-in/passkey`, `GET /api/v1/sign-in/oidc`, `GET /api/v1/sign-in/oidc/callback`, `POST /api/v1/sign-in/oidc/start` and `POST /api/v1/sign-in/oidc/finish` takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `GET /api/v1/sign-in/session`
 
 Describe your browser session
 
 Answers who is signed in, until when step-up actions need no new passkey touch, and whether a passkey must or may be registered now. A request with a token gets 409: a token has no session. Answers 409 while the web interface is off.
-
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -45,12 +41,6 @@ Answer fields: `SessionOut`
 Sign out
 
 Ends the browser session the request came with, at once, and tells the browser to drop its cookie. A request with a token gets 409: a token has no session to end (revoke the token instead).
-
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -132,12 +122,6 @@ Issue the setup link that signs the first administrator in
 
 Only the server operator's bootstrap token (the one the server wrote to `LAKANA_BOOTSTRAP_TOKEN_FILE` or was given) may ask, and only while the first administrator has no passkey; afterwards 409 names a recovery link instead. The link works once, for 10 minutes; earlier open setup links are withdrawn.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
@@ -160,12 +144,6 @@ Answer fields: `IssuedLinkOut`
 Issue a sign-in link for yourself, with your own token, on your own machine
 
 Only while local sign-in is on (`LAKANA_UI__LOCAL_SIGN_IN`, which `lakana server start --local` sets; 404 otherwise), only with a person's own personal access token (never a task, CI or service-account token, and never a browser session). The link works once, for 60 seconds (the start opens it in the browser at once), signs in without a passkey touch, and its session ends when the token is revoked.
-
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -191,12 +169,6 @@ Start confirming your browser session with a passkey touch (step-up)
 
 Some actions in the web interface need a passkey touch no older than 15 minutes, such as adding or removing a passkey, issuing invites and recovery links and ending other people's sessions; without one they answer 403 `StepUpRequired`. The options list your own passkeys. An account with no passkey at this address gets 409 `NoPasskeyError`: add a passkey on your account page first. A person linked to the identity provider gets 409 `ProviderStepUpRequired`: confirm by signing in there again (`POST /api/v1/sign-in/oidc/step-up/start`). A token has no browser session, so it gets 409: step-up never applies to a token's requests.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
@@ -218,12 +190,6 @@ Answer fields: `PasskeyOptionsOut`
 Confirm your browser session with a touch of one of your passkeys
 
 Send the browser's `credential.toJSON()` for the ceremony `/step-up/options` started. Only a passkey of the account the session is signed in as counts; another person's, an answer from another address or without user verification, or a used or expired challenge answers 403 `PasskeyRefused` and the session stays as it was.
-
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `PasskeyAnswerIn`
 
@@ -351,12 +317,6 @@ Start linking your account to the identity provider, from your profile
 
 Needs a browser session with a passkey touch from the last 15 minutes (403 `StepUpRequired`). Answers the provider's sign-in page: send the browser there; the provider sends it back to `<LAKANA_UI__PUBLIC_URL>/sign-in/oidc/confirmed`, which finishes with `POST /api/v1/sign-in/oidc/finish-in-session`. Once linked you sign in only through the provider: your passkeys stay stored, unused, and no session ends. 403 `OidcSignInRefused` with `reason` `already_linked`, `cannot_link_operator` (the server operator's account) or `last_unlinked_admin` (the last administrator who signs in with a passkey, who keeps the way in when the provider is down); 409 for a token.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Request body (application/json, required): `OidcInSessionStartIn`
 
 | Field | Type | Required | Description |
@@ -385,12 +345,6 @@ Start confirming your browser session at the identity provider (provider step-up
 
 For a person linked to the provider, who signs in only there: it stands in for the passkey touch that actions such as creating a token ask for (403 `StepUpRequired`). The provider is asked for a fresh sign-in (`prompt=login`, `max_age=0`), and the finish checks the `auth_time` it reports. Then press the action again: for 15 minutes it needs no other confirmation. 409 for a token, or for a person who is not linked (confirm with a passkey, `POST /api/v1/sign-in/step-up/options`).
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Request body (application/json, required): `OidcInSessionStartIn`
 
 | Field | Type | Required | Description |
@@ -418,12 +372,6 @@ Answer fields: `OidcStartOut`
 Finish a link from the profile or a provider step-up, in the session that started it
 
 The interface's page at `/sign-in/oidc/confirmed` calls this once, with the session's CSRF token: the session stays, and so does its token. A link links the caller to the identity the provider verified (403 `OidcSignInRefused` `identity_taken` when another account holds it, `last_unlinked_admin`). A step-up needs the caller's own identity (`identity_mismatch` otherwise) and an `auth_time` no earlier than the start, less 60 seconds (`auth_too_old`, also when the provider sent none); it then counts as the session's step-up touch, and as a provider sign-in for the token window. Also 403 `flow_expired` for a flow of another session, and the callback's refusals. 409 for a token and for a sign-in flow, which finishes at `/finish`.
-
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -504,12 +452,6 @@ Confirm signing `lakana login` in on a computer, and answer its one-time code
 
 The interface's page `/sign-in/cli` calls this after the person pressed Create token. Needs a browser session with a passkey or provider touch from the last 15 minutes (403 `StepUpRequired`); a token is refused (403): it needs no command-line sign-in. The code works once, for 2 minutes, and only with the PKCE verifier of `code_challenge`: send the browser to `http://127.0.0.1:<port>/?code=<code>&state=<state>`, with the answer's port.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Request body (application/json, required): `CliApprovalIn`
 
 | Field | Type | Required | Description |
@@ -542,12 +484,6 @@ Describe the sign-in a code from `lakana login --device` would approve
 Answers the name the command line gave its computer, the address it asked from and when, so the person can tell their own request from one someone sent them.
 
 Needs a browser session; a token is refused (403). 404 when no sign-in waits for the code (it expired, or was used, approved or denied); 429 past 5 such codes in 10 minutes for one person.
-
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `CliUserCodeIn`
 
@@ -582,12 +518,6 @@ Approve a sign-in of `lakana login --device`: its command line receives the toke
 
 Needs a browser session with a passkey or provider touch from the last 15 minutes (403 `StepUpRequired`); a token is refused (403). 404 and 429 as `/device/describe`.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Request body (application/json, required): `CliUserCodeIn`
 
 | Field | Type | Required | Description |
@@ -611,12 +541,6 @@ Answers:
 Refuse a sign-in of `lakana login --device`: its command line is told so and stops
 
 Needs a browser session; a token is refused (403). A refusal needs no touch: it gives no access. 404 and 429 as `/device/describe`.
-
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `CliUserCodeIn`
 
@@ -642,12 +566,6 @@ List your sign-in notices that you have not dismissed, newest first
 
 A notice tells you about a sign-in event: `recovery_used` when a recovery link was used on your account or, for an administrator, on another person's. Dismiss one when you have read it.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
@@ -668,7 +586,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `notice_id` | path | yes | text (uuid) | The notice's id. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -685,12 +602,6 @@ Answers:
 Invite a new person
 
 Answers the link to send them, shown only here: it works once, for 7 days, and creates their account with no rights; grant roles after you have confirmed who signed up. Needs the ADMIN role and, in a browser, a passkey touch in the last 15 minutes (403 `StepUpRequired`). 409 when a principal (active or not) or another open invite has the name in any letter case, or it is the first administrator's name.
-
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `InviteIn`
 
@@ -725,12 +636,6 @@ List the open invites, oldest first
 
 Without their links, which are shown only when issued. Needs the ADMIN role.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
@@ -752,7 +657,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `invite_id` | path | yes | text (uuid) | The invite's id. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -776,7 +680,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The person's principal name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -804,12 +707,6 @@ List the open recovery links, oldest first, without the links themselves
 
 Needs the ADMIN role.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
@@ -831,7 +728,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `link_id` | path | yes | text (uuid) | The link's id. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 

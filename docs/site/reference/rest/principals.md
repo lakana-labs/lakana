@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `POST /api/v1/principals`
 
 Create a principal
@@ -21,7 +23,6 @@ Parameters:
 |---|---|---|---|---|
 | `override_managed` | query | no | true or false | Change access in a scope an access file manages anyway, in an emergency. Needs the ADMIN role on the instance and `override_reason`; audited, and shown as drift until the next apply. |
 | `override_reason` | query | no | text or null | Why, 10 to 500 characters on one line; with `override_managed=true`. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `PrincipalCreate`
 
@@ -66,7 +67,6 @@ Parameters:
 | `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page; send the same `q`. |
 | `sort` | query | no | text or null | What the list is sorted by: `created` (the default), `name` (in any letter case) or `status`, the active first, each by name. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created` (the newest first), `asc` for the others. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -88,7 +88,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | Principal name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -128,7 +127,6 @@ Parameters:
 | `name` | path | yes | text | Principal name. |
 | `override_managed` | query | no | true or false | Change access in a scope an access file manages anyway, in an emergency. Needs the ADMIN role on the instance and `override_reason`; audited, and shown as drift until the next apply. |
 | `override_reason` | query | no | text or null | Why, 10 to 500 characters on one line; with `override_managed=true`. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -155,7 +153,6 @@ Parameters:
 | `environment` | query | no | text or null | The object's environment. |
 | `namespace` | query | no | text or null | The object's dot-joined namespace. |
 | `table` | query | no | text or null | The object's table. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -188,7 +185,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The principal asked about. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -211,7 +207,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The person's principal name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -235,7 +230,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The person's principal name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -258,7 +252,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The person's principal name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -281,7 +274,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The person's principal name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -305,7 +297,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | Your own principal name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `PasskeyRegisterIn`
 
@@ -348,7 +339,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | Your own principal name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -379,7 +369,6 @@ Parameters:
 |---|---|---|---|---|
 | `name` | path | yes | text | The person's principal name. |
 | `passkey_id` | path | yes | text (uuid) | The passkey's id, from the list. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -403,7 +392,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | Your principal name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -437,7 +425,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The person's principal name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -461,7 +448,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The person's principal name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 

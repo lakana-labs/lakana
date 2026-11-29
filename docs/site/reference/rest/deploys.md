@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `POST /api/v1/environments/{env}/deploys`
 
 Queue a deploy, dry run or rollback
@@ -16,7 +18,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `DeployCreate`
 
@@ -61,7 +62,6 @@ Parameters:
 | `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page. |
 | `sort` | query | no | text or null | What the list is sorted by: `created` (the default), `status`, `kind`, `repository` or `who` (whoever asked; a deploy whose submitter was deleted last); deploys of one value come newest first. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created` (the newest first), `asc` for `status`. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -85,7 +85,6 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `deploy_id` | path | yes | text (uuid) | The deploy's id, as returned when it was queued. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -137,7 +136,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -163,7 +161,6 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `repo` | path | yes | text | Repository name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `RunAsIn`
 
@@ -203,7 +200,6 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `repo` | path | yes | text | Repository name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -238,7 +234,6 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `repo` | path | yes | text | Repository name. |
 | `expected_project_version_id` | query | no | text (uuid) or null | The project version the caller saw as current; omitted, whatever is current goes. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -265,7 +260,6 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `project_version_id` | path | yes | text (uuid) | The project version's id. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -307,7 +301,6 @@ Parameters:
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
 | `sort` | query | no | text or null | What the list is sorted by: `repository` (the default, then the table), `name` (the table's name) or `kind`. |
 | `order` | query | no | text or null | `asc` or `desc`; `asc` by default. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -343,7 +336,6 @@ Parameters:
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
 | `sort` | query | no | text or null | What the list is sorted by, with the fields of the list of one environment. |
 | `order` | query | no | text or null | `asc` or `desc`, each field's way by default, as on the list of one environment. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 

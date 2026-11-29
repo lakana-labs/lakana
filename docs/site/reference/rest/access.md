@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `GET /api/v1/access/export`
 
 Write the live access of some scopes as an access file
@@ -16,7 +18,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `scope` | query | no | list of text | ``instance`` (the default) alone, or one or more environment names; repeat the parameter. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -38,12 +39,6 @@ Answer fields: `AccessExportOut`
 Say what applying an access file would change, and every problem that stops it
 
 Needs the ADMIN role on the instance. A file with problems is a plan with problems, not an error: the answer is 200 and lists all of them. Nothing is changed.
-
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `AccessFileIn`
 
@@ -87,12 +82,6 @@ From the web interface it needs a passkey touch within the last 15 minutes (403 
 
 Needs the ADMIN role on the instance. The plan is made again under a lock: 409 when the file or access changed since the plan with `plan_fingerprint` (plan again), and 409 when the changes would end the caller's last way to administer (apply in two steps). 422 lists every problem of the file (at most 50).
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Request body (application/json, required): `AccessApplyIn`
 
 | Field | Type | Required | Description |
@@ -133,12 +122,6 @@ List the scopes access files manage, for whoever manages row filters and masks
 
 Each scope with the name of the file that manages it and when that file was applied, sorted by scope. A write of a row filter or column mask in a managed scope answers 409; this tells a policy manager so before the write. Needs `MANAGE_POLICY` on the instance (which the `ADMIN` role holds); `GET /api/v1/access/status` tells an administrator more.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
@@ -153,12 +136,6 @@ Answers:
 List the scopes access files manage and the open overrides
 
 Needs the ADMIN role on the instance.
-
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 

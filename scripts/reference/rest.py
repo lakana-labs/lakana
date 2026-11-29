@@ -260,7 +260,11 @@ def _body_text(content: Mapping[str, Any]) -> str:
 
 
 def _render_operation(
-    method: str, path: str, operation: Mapping[str, Any], doc: Mapping[str, Any]
+    method: str,
+    path: str,
+    operation: Mapping[str, Any],
+    doc: Mapping[str, Any],
+    credential: Mapping[str, Any] | None = None,
 ) -> list[str]:
     """Render one route of a tag page.
 
@@ -274,6 +278,9 @@ def _render_operation(
         Its operation object.
     doc
         The OpenAPI document, for its component schemas.
+    credential
+        The credential header the page states once (`_page_credential`), left out of the
+        parameter table; ``None`` when the page states none.
 
     Returns
     -------
@@ -290,7 +297,7 @@ def _render_operation(
     for text in (operation.get("summary", ""), operation.get("description", "")):
         if text:
             out += [escape_text(paragraphs(text)), ""]
-    params = operation.get("parameters", [])
+    params = [p for p in operation.get("parameters", []) if not _same_header(p, credential)]
     if params:
         out += ["Parameters:", "", "| Name | In | Required | Type | Description |"]
         out.append("|---|---|---|---|---|")
@@ -344,6 +351,114 @@ def _answer_fields(answers: Mapping[str, Any], doc: Mapping[str, Any]) -> list[s
     return []
 
 
+_CREDENTIAL_HEADER = "authorization"
+"""The header that carries the caller's credential; nearly every route takes it."""
+
+
+def _same_header(param: Mapping[str, Any], credential: Mapping[str, Any] | None) -> bool:
+    """Tell whether a parameter is the credential header a page states once.
+
+    Parameters
+    ----------
+    param
+        A parameter of a route.
+    credential
+        The page's credential header, or ``None``.
+
+    Returns
+    -------
+    bool
+        True when both name the same header with the same description.
+    """
+    return credential is not None and all(
+        param.get(key) == credential.get(key) for key in ("name", "in", "description")
+    )
+
+
+def _page_credential(
+    operations: Sequence[tuple[str, str, Mapping[str, Any]]],
+) -> tuple[Mapping[str, Any] | None, list[str], list[str]]:
+    """Find the credential header of a page's routes, to state it once instead of per route.
+
+    Parameters
+    ----------
+    operations
+        The method, path and operation of each route of the page.
+
+    Returns
+    -------
+    tuple
+        The first route's ``authorization`` header parameter, or ``None`` when no route takes
+        one; then the routes that take that same header and the routes that do not, each as
+        ``METHOD /path``.
+    """
+    headers = [
+        p
+        for _, _, operation in operations
+        for p in operation.get("parameters", [])
+        if p.get("in") == "header" and p.get("name") == _CREDENTIAL_HEADER
+    ]
+    if not headers:
+        return None, [], []
+    credential = headers[0]
+    taking: list[str] = []
+    without: list[str] = []
+    for method, path, operation in operations:
+        takes = any(_same_header(p, credential) for p in operation.get("parameters", []))
+        (taking if takes else without).append(f"`{method.upper()} {path}`")
+    return credential, taking, without
+
+
+def _listed(names: Sequence[str]) -> str:
+    """Join names as a sentence lists them.
+
+    Parameters
+    ----------
+    names
+        At least one name.
+
+    Returns
+    -------
+    str
+        ``a``, ``a and b`` or ``a, b and c``.
+    """
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _credential_text(
+    credential: Mapping[str, Any], taking: Sequence[str], without: Sequence[str]
+) -> str:
+    """Say once which routes of a page take the credential header, and what it holds.
+
+    Parameters
+    ----------
+    credential
+        The header parameter.
+    taking
+        The routes of the page that take it.
+    without
+        The routes of the page that do not.
+
+    Returns
+    -------
+    str
+        One paragraph, naming whichever list of routes is shorter.
+    """
+    if not without:
+        routes = "Every route on this page takes"
+    elif len(without) <= len(taking):
+        routes = f"Every route on this page but {_listed(without)} takes"
+    else:
+        routes = f"Of the routes on this page, only {_listed(taking)} {_TAKE[len(taking) == 1]}"
+    return escape_text(
+        f"{routes} the `{credential['name']}` header, which the parameter tables leave out: "
+        f"{credential.get('description', '')}"
+    )
+
+
+_TAKE = {True: "takes", False: "take"}
+
+
 def render_rest_pages(doc: Mapping[str, Any]) -> dict[str, str]:
     """Render one REST API reference page per OpenAPI tag.
 
@@ -367,8 +482,11 @@ def render_rest_pages(doc: Mapping[str, Any]) -> dict[str, str]:
             " [The REST API as a contract](../rest-api.md) says what Lakana promises about them.",
             "",
         ]
+        credential, taking, without = _page_credential(operations)
+        if credential is not None:
+            lines += [_credential_text(credential, taking, without), ""]
         for method, path, operation in operations:
-            lines += _render_operation(method, path, operation, doc)
+            lines += _render_operation(method, path, operation, doc, credential)
         pages[f"reference/rest/{slug}.md"] = render_page(lines, "openapi.json")
     return pages
 

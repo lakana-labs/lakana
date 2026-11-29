@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `POST /api/v1/environments/{environment_name}/secrets`
 
 Create a secret
@@ -18,7 +20,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `environment_name` | path | yes | text | The environment this secret is scoped to. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `SecretCreate`
 
@@ -66,7 +67,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `environment_name` | path | yes | text | The environment whose secrets to list. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -92,7 +92,6 @@ Parameters:
 |---|---|---|---|---|
 | `environment_name` | path | yes | text | The environment the secret is scoped to. |
 | `secret_name` | path | yes | text | The secret's name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `SecretRotate`
 
@@ -138,7 +137,6 @@ Parameters:
 |---|---|---|---|---|
 | `environment_name` | path | yes | text | The environment the secret is scoped to. |
 | `secret_name` | path | yes | text | The secret's name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -164,7 +162,6 @@ Parameters:
 |---|---|---|---|---|
 | `environment_name` | path | yes | text | The environment the secret is scoped to. |
 | `secret_name` | path | yes | text | The secret's name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `SecretBind`
 

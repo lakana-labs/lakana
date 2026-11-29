@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `POST /api/v1/groups`
 
 Create a group
@@ -19,7 +21,6 @@ Parameters:
 |---|---|---|---|---|
 | `override_managed` | query | no | true or false | Change access in a scope an access file manages anyway, in an emergency. Needs the ADMIN role on the instance and `override_reason`; audited, and shown as drift until the next apply. |
 | `override_reason` | query | no | text or null | Why, 10 to 500 characters on one line; with `override_managed=true`. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `GroupCreate`
 
@@ -59,7 +60,6 @@ Parameters:
 | `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page; send the same `q` and `member`. |
 | `sort` | query | no | text or null | What the list is sorted by: `created` (the default) or `name`. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created`, `asc` for `name`. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -88,7 +88,6 @@ Parameters:
 | `name` | path | yes | text | Group name. |
 | `override_managed` | query | no | true or false | Change access in a scope an access file manages anyway, in an emergency. Needs the ADMIN role on the instance and `override_reason`; audited, and shown as drift until the next apply. |
 | `override_reason` | query | no | text or null | Why, 10 to 500 characters on one line; with `override_managed=true`. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -112,7 +111,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The group's name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -142,7 +140,6 @@ Parameters:
 | `principal_name` | path | yes | text | Principal to add. |
 | `override_managed` | query | no | true or false | Change access in a scope an access file manages anyway, in an emergency. Needs the ADMIN role on the instance and `override_reason`; audited, and shown as drift until the next apply. |
 | `override_reason` | query | no | text or null | Why, 10 to 500 characters on one line; with `override_managed=true`. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -173,7 +170,6 @@ Parameters:
 | `principal_name` | path | yes | text | Principal to remove. |
 | `override_managed` | query | no | true or false | Change access in a scope an access file manages anyway, in an emergency. Needs the ADMIN role on the instance and `override_reason`; audited, and shown as drift until the next apply. |
 | `override_reason` | query | no | text or null | Why, 10 to 500 characters on one line; with `override_managed=true`. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 

@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `GET /api/v1/task-tokens`
 
 List the live task tokens
@@ -20,7 +22,6 @@ Parameters:
 | `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page; send the same `environment`. |
 | `sort` | query | no | text or null | What the list is sorted by: `issued` (the default), `environment`, `purpose` (the job, else the asset; one minted by hand last), `acts_as` or `expires`. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `issued`, `asc` for the others. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -36,12 +37,6 @@ Answers:
 Mint a task token
 
 Mints a short-lived token that acts for a principal in one environment, limited to the assets named in the request. The answer holds the token's value, shown this once. Needs `MINT_TASK_TOKEN` on the instance; minting a token for a principal other than yourself also needs the `ADMIN` role (403 otherwise). Answers 404 when the principal or environment does not exist.
-
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `TaskTokenMintIn`
 
@@ -80,7 +75,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `key_id` | path | yes | text | The task token's key_id. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 

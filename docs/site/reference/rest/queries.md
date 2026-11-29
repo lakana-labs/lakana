@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `GET /api/v1/environments/{env}/queries`
 
 List the queries of an environment
@@ -25,7 +27,6 @@ Parameters:
 | `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page. |
 | `sort` | query | no | text or null | `created` (when submitted) or `status`, in one order for every state; without `sort` and `order`, the list's own order. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created`, `asc` for `status`. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -49,7 +50,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `QuerySubmit`
 
@@ -87,7 +87,6 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `query_id` | path | yes | text (uuid) | The query's id. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -141,7 +140,6 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `query_id` | path | yes | text (uuid) | The query's id. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -199,7 +197,6 @@ Parameters:
 | `format` | query | no | one of `arrow`, `json`, `csv`, `xlsx` | `arrow` for the whole result as an Arrow IPC file, `csv` or `xlsx` for the whole result as CSV or a spreadsheet, `json` for one page. |
 | `limit` | query | no | whole number or null | Rows of a JSON page, 1 to 1000 (100 at most for a preview); 100 when left out. Only with `format=json`. |
 | `offset` | query | no | whole number or null | The first row of a JSON page, 0 or more; 0 when left out. Only with `format=json`. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -248,7 +245,6 @@ Parameters:
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
 | `sort` | query | no | text or null | What the list is sorted by, with the fields of the list of one environment. |
 | `order` | query | no | text or null | `asc` or `desc`, each field's way by default, as on the list of one environment. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -273,12 +269,6 @@ Answer fields: `QueryListPageOut`
 List the environments where you may submit a query
 
 Every environment where you hold `SUBMIT_QUERY`, sorted by name, and whether it is protected. Empty when there is none; never a 403.
-
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 

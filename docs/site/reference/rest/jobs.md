@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `GET /api/v1/environments/{env}/jobs`
 
 List jobs
@@ -19,7 +21,6 @@ Parameters:
 | `repository` | query | no | text or null | Only this repository's jobs. |
 | `sort` | query | no | text or null | What the list is sorted by: `name`, `status` (the last run's), `last_run` or `next_run`; by repository, then name, when absent. A job without a value comes last. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `last_run` (the latest first), `asc` for the others. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -44,7 +45,6 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `job` | path | yes | text | The job's name. |
 | `repository` | query | no | text or null | The repository; needed only when several repositories declare the job. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -101,7 +101,6 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `job` | path | yes | text | The job's name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `JobRunRequest`
 
@@ -140,7 +139,6 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `job` | path | yes | text | The job's name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `JobRunRequest`
 
@@ -203,7 +201,6 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `job` | path | yes | text | The job's name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `JobRunRequest`
 
@@ -265,7 +262,6 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `job` | path | yes | text | The job's name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `JobRunRequest`
 
@@ -302,7 +298,6 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `delivery_id` | path | yes | text (uuid) | The notification delivery's id, as returned when the test was queued. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 

@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `POST /api/v1/environments/{env}/namespaces/{path}/artifacts/{name}/uploads`
 
 Begin an artifact upload
@@ -19,7 +21,6 @@ Parameters:
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Artifact name. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -59,7 +60,6 @@ Parameters:
 | `upload_id` | path | yes | text (uuid) | The upload's id, as returned when it was begun. |
 | `sha256` | path | yes | text | The file's SHA-256, 64 lower-case hexadecimal digits. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -97,7 +97,6 @@ Parameters:
 | `name` | path | yes | text | Artifact name. |
 | `upload_id` | path | yes | text (uuid) | The upload's id, as returned when it was begun. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `ArtifactCommitIn`
 
@@ -151,7 +150,6 @@ Parameters:
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Artifact name. |
 | `upload_id` | path | yes | text (uuid) | The upload's id, as returned when it was begun. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -181,7 +179,6 @@ Parameters:
 | `name` | path | yes | text | Artifact name. |
 | `version` | path | yes | text | The version number: a positive number, not ``current``. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -234,7 +231,6 @@ Parameters:
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Artifact name. |
 | `version` | path | yes | text | A positive number, or ``current``. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -283,7 +279,6 @@ Parameters:
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Artifact name. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -309,7 +304,6 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Artifact name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -350,7 +344,6 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Artifact name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -377,7 +370,6 @@ Parameters:
 | `name` | path | yes | text | Artifact name. |
 | `version` | path | yes | text | A positive number (not ``current``). |
 | `sha256` | path | yes | text | The file's SHA-256, 64 lower-case hexadecimal digits. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -404,7 +396,6 @@ Parameters:
 | `name` | query | no | text or null | Only this artifact, as ``namespace.name``. |
 | `limit` | query | no | whole number | Most uploads in the page (1 to 500). |
 | `cursor` | query | no | text or null | A previous page's `next_cursor`, to fetch the page after it. The same `name` must be sent with every page. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -437,7 +428,6 @@ Parameters:
 | `namespace` | query | no | text or null | Only this dot-joined namespace path. |
 | `limit` | query | no | whole number | Most artifacts returned (1 to 200). |
 | `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page; send the same `namespace`. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 

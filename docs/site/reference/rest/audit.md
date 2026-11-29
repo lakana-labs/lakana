@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `GET /api/v1/audit-events`
 
 List audit events
@@ -26,7 +28,6 @@ Parameters:
 | `cursor` | query | no | text or null | A previous page's `next_cursor`, to fetch the page after it. |
 | `sort` | query | no | text or null | What the log is sorted by: `occurred` (the default), `event` (the type), `who` (the principal's name; an event of none last) or `on` (the environment, namespace and table; an event on the whole instance first); the events of one value newest first. |
 | `order` | query | no | text or null | For `occurred`, `desc` (the newest first, the default) or `asc` (the oldest first); `asc` by default for the others. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 

@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `POST /api/v1/environments/{environment_name}/connections`
 
 Create a connection
@@ -18,7 +20,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `environment_name` | path | yes | text | The environment. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `ConnectionCreate`
 
@@ -75,7 +76,6 @@ Parameters:
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
 | `sort` | query | no | text or null | What the list is sorted by: `created` (the default), `name` (in any letter case) or `status`, the last test: failed first, then queued or running, then passed, never tested last; `kind` or `environment`; one state, kind or environment by name. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created` (the newest first), `asc` for the others. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -106,7 +106,6 @@ Parameters:
 |---|---|---|---|---|
 | `environment_name` | path | yes | text | The environment. |
 | `connection_name` | path | yes | text | The connection's name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -150,7 +149,6 @@ Parameters:
 |---|---|---|---|---|
 | `environment_name` | path | yes | text | The environment. |
 | `connection_name` | path | yes | text | The connection's name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `ConnectionUpdate`
 
@@ -203,7 +201,6 @@ Parameters:
 |---|---|---|---|---|
 | `environment_name` | path | yes | text | The environment. |
 | `connection_name` | path | yes | text | The connection's name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -228,7 +225,6 @@ Parameters:
 |---|---|---|---|---|
 | `environment_name` | path | yes | text | The environment. |
 | `connection_name` | path | yes | text | The connection's name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -265,7 +261,6 @@ Parameters:
 | `environment_name` | path | yes | text | The environment. |
 | `connection_name` | path | yes | text | The connection's name. |
 | `test_id` | path | yes | text | The test's id. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -303,7 +298,6 @@ Parameters:
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
 | `sort` | query | no | text or null | What the list is sorted by, with the fields of the list of one environment. |
 | `order` | query | no | text or null | `asc` or `desc`, each field's way by default, as on the list of one environment. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -328,12 +322,6 @@ List the environments whose connections you may read, and what you may do there
 
 Every environment where you hold `READ_ENVIRONMENT`, sorted by name, with its `actions`: `create` and `test` where you hold `MANAGE_CONNECTION`, and `name_secret` (naming an existing secret for a connection) where you hold `MANAGE_SECRET` too. Empty when there is none. A task token is refused with 403, as every connection read is.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
@@ -356,7 +344,6 @@ Parameters:
 | `environment_name` | path | yes | text | The environment. |
 | `limit` | query | no | whole number | Most connections tested (1 to 200). |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -387,7 +374,6 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The connection's name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 

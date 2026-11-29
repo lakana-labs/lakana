@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `POST /api/v1/environments/{env}/namespaces/{path}/tables`
 
 Create a table
@@ -17,7 +19,6 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `TableCreate`
 
@@ -98,7 +99,6 @@ Parameters:
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `model_kind` | query | no | text or null | Only tables whose asset header declares this kind: fact, dimension, wide or staging. |
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -125,7 +125,6 @@ Parameters:
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table name. |
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -198,7 +197,6 @@ Parameters:
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table name. |
 | `lang` | query | no | text or null | The language edited, such as fr; without it, the table's main language. The answer's texts are in it too. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `DescriptionIn`
 
@@ -282,7 +280,6 @@ Parameters:
 | `name` | path | yes | text | Table name. |
 | `purge` | query | no | true or false | `true` makes the files due at once: the next sweep deletes them, and the table cannot be restored. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -310,7 +307,6 @@ Parameters:
 | `name` | path | yes | text | Table name. |
 | `days` | query | no | whole number or null | The window of the readers in days, from 1 to the kept period (`LAKANA_TABLE_READS__KEEP_DAYS`, 90 by default); the default window (`LAKANA_TABLE_READS__DEFAULT_DAYS`, 30) when absent. |
 | `readers` | query | no | true or false | False leaves the readers out of the answer; it then looks up no names and writes no `ACTIVITY_VIEWED` audit entry. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -352,7 +348,6 @@ Parameters:
 | `column` | query | no | text or null | Only this column. |
 | `limit` | query | no | whole number | The most rows of the page (1 to 200, default 100). |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -386,7 +381,6 @@ Parameters:
 | `name` | path | yes | text | The table's name. |
 | `column` | path | yes | text | The column to edit; it must be in the schema. |
 | `lang` | query | no | text or null | The language edited, such as fr; without it, the table's main language. The answer's texts are in it too. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `DescriptionIn`
 
@@ -468,7 +462,6 @@ Parameters:
 | `name` | path | yes | text | Table name. |
 | `direction` | query | no | one of `upstream`, `downstream` | `upstream` (the default) or `downstream`. |
 | `depth` | query | no | whole number | Hops to walk, 1 to 10 (default 3). |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -505,7 +498,6 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -540,7 +532,6 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `MaintenanceIn`
 
@@ -580,7 +571,6 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table or view name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -612,7 +602,6 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table or view name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -650,7 +639,6 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table or view name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -693,7 +681,6 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path the table was dropped from. |
 | `name` | path | yes | text | The name the table had when it was dropped. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `UndropIn`
 
@@ -773,7 +760,6 @@ Parameters:
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table name. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `TableRebuildIn`
 
@@ -814,7 +800,6 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -856,7 +841,6 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `TableRetentionIn`
 
@@ -905,7 +889,6 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `ExternalTableCreate`
 
@@ -956,7 +939,6 @@ Parameters:
 | `source_version` | query | no | list of text or null | ``&lt;version&gt;:&lt;dotted name&gt;`` for each source that is an artifact, when the task read a specific version; the edge records it instead of the current one. A malformed value is a 422 before the body is read. |
 | `expected_snapshot_id` | query | no | text or null | The table's current snapshot as the caller read it, or `none`; the write commits only while that still holds (409 otherwise). |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -1000,7 +982,6 @@ Parameters:
 | `source_version` | query | no | list of text or null | ``&lt;version&gt;:&lt;dotted name&gt;`` for each source that is an artifact, when the task read a specific version; the edge records it instead of the current one. A malformed value is a 422 before the body is read. |
 | `expected_snapshot_id` | query | no | text or null | The table's current snapshot as the caller read it, or `none`; the write commits only while that still holds (409 otherwise). On replace, `none` also creates a missing table from the upload. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -1045,7 +1026,6 @@ Parameters:
 | `expected_snapshot_id` | query | no | text or null | The table's current snapshot as the caller read it, or `none`; the merge commits only while that still holds (409 otherwise). `none` also creates a missing table from the rows. |
 | `key` | query | yes | list of text | The columns that identify a row; repeat the parameter for a key of several columns. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -1091,7 +1071,6 @@ Parameters:
 | `expected_snapshot_id` | query | no | text or null | The table's current snapshot as the caller read it, or `none`, which also creates a missing table. |
 | `close_missing` | query | no | true or false | Close the open version of each key the rows lack. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -1136,7 +1115,6 @@ Parameters:
 | `expected_snapshot_id` | query | no | text or null | The table's current snapshot as the caller read it, or `none` for a missing table. |
 | `dry_run` | query | no | true or false | Check only; write nothing. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -1175,7 +1153,6 @@ Parameters:
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `sort` | query | no | text or null | What the list is sorted by: `dropped` (the default), `name` or `purge`. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `dropped`, `asc` for the others. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -1202,7 +1179,6 @@ Parameters:
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
 | `sort` | query | no | text or null | What the list is sorted by: `dropped` (the default), `name` (the table's name, then its namespace) or `purge` (when its files are deleted). |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `dropped`, `asc` for the others. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -1238,7 +1214,6 @@ Parameters:
 | `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page; send the same `within_days` and `namespace`. |
 | `sort` | query | no | text or null | What the list is sorted by: `expires` (the default) or `name` (the table's name, then its namespace). |
 | `order` | query | no | text or null | `asc` or `desc`; `asc` by default. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 

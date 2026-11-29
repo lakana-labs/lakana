@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `GET /api/v1/environments/{env}/graph/lineage`
 
 Walk the tables and assets upstream and downstream of a table, a column or an asset
@@ -22,7 +24,6 @@ Parameters:
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
 | `limit` | query | no | whole number | Most nodes per page, 1 to 500. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same question. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -58,7 +59,6 @@ Parameters:
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
 | `limit` | query | no | whole number | Most nodes per page, 1 to 500. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same question. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -94,7 +94,6 @@ Parameters:
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
 | `limit` | query | no | whole number | Most nodes per page, 1 to 500. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same question. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
@@ -128,7 +127,6 @@ Parameters:
 | `from` | query | yes | text | The table to start from: A node id from an answer, or a table's dotted name such as gold.dim_store; a column as column:gold.dim_store/store_id. |
 | `to` | query | yes | text | The table to reach, named the same way. |
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
