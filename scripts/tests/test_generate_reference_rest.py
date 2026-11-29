@@ -10,7 +10,7 @@ import pytest
 from scripts.reference.rest import REST_REGION, render_rest_pages, rest_index, schema_type, tag_slug
 from scripts.reference.site import splice_region
 from scripts.reference.text import escape_text
-from scripts.tests.test_generate_reference import _MAINTAINER_TEXT
+from scripts.tests.test_generate_reference import _MAINTAINER_TEXT, _MODEL_MAINTAINER_TEXT
 
 ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / "docs" / "site"
@@ -478,7 +478,8 @@ def test_the_real_rest_pages_cover_every_route_and_show_no_maintainer_text() -> 
     """Every route of the committed document is on its tag's page, in user words only.
 
     A field or parameter name (the first cell of a table row) is part of the contract, so the
-    maintainer-text rule, which looks for internal names in prose, does not apply to it.
+    maintainer-text rule, which looks for internal names in prose, does not apply to it; the
+    rest of a row, a field's text, is judged by the rule for models.
     """
     doc = _real_doc()
     pages = render_rest_pages(doc)
@@ -490,7 +491,12 @@ def test_the_real_rest_pages_cover_every_route_and_show_no_maintainer_text() -> 
         for method in item:
             assert f"## `{method.upper()} {path}`" in text
     prose = "\n".join(re.sub(r"^\| `[^`]+` \|", "|", line) for line in text.splitlines())
-    assert _MAINTAINER_TEXT.search(prose) is None
+    rows = "\n".join(line for line in prose.splitlines() if line.startswith("|"))
+    other = "\n".join(line for line in prose.splitlines() if not line.startswith("|"))
+    assert _MAINTAINER_TEXT.search(other) is None
+    # A table row holds a field's or parameter's text, where `principal` and `service` are
+    # values of a field: the model rule judges it.
+    assert _MODEL_MAINTAINER_TEXT.search(rows) is None
     assert "```" not in text and not any(line.startswith("    ") for line in text.splitlines())
 
 
