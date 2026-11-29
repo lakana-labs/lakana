@@ -20,6 +20,7 @@ import pyarrow.ipc
 import pytest
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
+from sqlglot import exp
 
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef
 from lakana_core.catalog.query_service import QueryService, WriteTarget
@@ -530,6 +531,32 @@ def test_the_bind_reads_no_file_and_holds_no_policy(
         assert text not in bound[0]
 
 
+def test_a_value_that_fails_under_a_row_filter_binds_and_keeps_the_fixed_message(
+    session: Session,
+    principal: PrincipalRef,
+    catalog: CatalogService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The reader's cast fails on a stored value; the real bind of their SQL succeeds.
+
+    So the failure was not a mistake in the SQL, and the fixed message stands, without the value.
+    """
+    _filter(session, principal, catalog, "people", "id > 0", stored=False)
+    outcomes: list[str] = []
+    real = pipeline_module.bind_query
+
+    def recording(sql: str, *, limits: QueryLimitsConfig) -> None:
+        real(sql, limits=limits)
+        outcomes.append("bound")
+
+    monkeypatch.setattr(pipeline_module, "bind_query", recording)
+
+    run = _query(session, principal, "SELECT CAST(code AS INTEGER) FROM gold.people")
+
+    assert outcomes == ["bound"]
+    _assert_fixed(run, "gold.people", "")
+
+
 def test_a_query_that_binds_after_failing_is_not_bound_twice_when_it_succeeds(
     session: Session,
     principal: PrincipalRef,
@@ -926,6 +953,20 @@ def test_a_bind_stands_in_for_a_table_with_its_columns_and_no_file() -> None:
     assert _bind_sources({"gold.t": _PLAIN}) == {
         "gold.t": TableSource(urls=(), file_format="parquet", columns={"a": "BIGINT"})
     }
+
+
+def test_only_a_masked_column_is_bound_at_its_masks_cast_type() -> None:
+    """An unmasked column keeps the type the read declares, also when it has a cast type."""
+    source = dataclasses.replace(
+        _PLAIN,
+        columns={"a": "long", "s": "string"},
+        column_masks={"s": "NULL"},
+        typed_masks=frozenset({"s"}),
+        mask_types={"a": exp.DataType.build("INTEGER"), "s": exp.DataType.build("TEXT")},
+    )
+    bound = _bind_sources({"gold.t": source})
+    assert bound is not None
+    assert bound["gold.t"].columns == {"a": "long", "s": "TEXT"}
 
 
 @pytest.mark.parametrize(

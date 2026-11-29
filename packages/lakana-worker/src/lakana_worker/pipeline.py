@@ -1611,8 +1611,9 @@ def _resolve_and_rewrite(
 def _bind_sources(sources: Mapping[str, TableSource]) -> dict[str, TableSource] | None:
     """Stand in for each table of a read with an empty relation of the columns the reader sees.
 
-    No row filter and no mask: each column has the type the read gives it, a masked one the
-    type its mask is cast to. Nothing is read and no policy's text is in the result.
+    No row filter and no mask: each column has the type the read declares for it, and only a
+    masked one the type its mask is cast to (the type the read gives it). Nothing is read and
+    no policy's text is in the result.
 
     Parameters
     ----------
@@ -1642,7 +1643,7 @@ def _bind_sources(sources: Mapping[str, TableSource]) -> dict[str, TableSource] 
             columns={
                 column: (
                     source.mask_types[column].sql(dialect="duckdb")
-                    if column in source.mask_types
+                    if column in source.column_masks
                     else type_name
                 )
                 for column, type_name in source.columns.items()

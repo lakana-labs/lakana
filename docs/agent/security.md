@@ -5291,7 +5291,8 @@ work.
   rows (`check_result_id`; stored SQL), and a failure another step already replaced (a withheld
   column, a gone snapshot). The bind costs one query process, on the failure path only. Pins:
   `test_pipeline_policy_errors.py` (the hint, the policy-caused binder error, the bound text,
-  the fail-closed cases), `test_query_child.py` (`bind` runs nothing; other classes), and
+  the fail-closed cases), `test_query_child.py` (`bind` runs nothing; other classes; the one-SELECT, nested-write and
+  outside-prefix refusals in `bind` mode too; a `read_csv` of a file outside the prefixes), and
   `test_executor.py` (`bind_query` opens nothing).
 - **A read at the snapshot of a check shows only the columns the table has now.**
   The query that shows the rows of a check reads a snapshot whose schema can hold a column the
