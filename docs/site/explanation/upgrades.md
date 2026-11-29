@@ -139,6 +139,23 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 | 0.10.0 | A package index URL with a query string is refused; move a `uv.toml` into `pyproject.toml`; lineage and failure causes changed. | This row |
 | 0.9.0 | Upgrade every worker before you deploy Python assets; rewrite `asset(deps=...)` as `asset(inputs=...)`; move helper modules out of `assets/`; an older bundle needs three additions. | [Upgrading](../how-to/deploy-with-compose.md#upgrading), [Projects and deploys](../how-to/projects.md) |
 
+## Notes for the next release
+
+### Your own SQL errors show on a table with a row filter or column mask
+
+No migration. When a query fails on a table with a row filter or column mask that applies to you,
+the worker now binds your SQL again, without running it, against the columns you can see and with
+no filter or mask applied. If your SQL fails there too, you get the database's own parser, binder
+or catalog error, with its hint, as on any other table: a misspelt `regon` is answered with
+`Referenced column "regon" not found` and the columns it may mean. If your SQL binds, the failure
+came from a value or from a filter or mask, and you get the fixed message as before.
+
+The fixed message also stays when Lakana cannot know your columns' types without reading: for a
+query that reads a view, a CSV or JSON table, or a column whose mask is not type-checked (a mask
+created before 0.16.0, or one on a struct, list or map column). A check's query of its rows keeps
+its own message. Nothing runs and no data is read for the bind; it costs one more query process,
+on a failed query only.
+
 ## Notes for 0.23.0
 
 ### An empty single sign-on setting counts as not set; a client without an issuer stops the start (breaking)

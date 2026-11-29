@@ -243,8 +243,14 @@ The query failed on a value it could not convert or compute, under a row filter 
 
 The same message appears when a person's own query fails on a value of a table under a filter or
 mask. In their own query, `try_cast`, `try_strptime` and `TRY(...)` return
-`NULL` instead of failing. Every other error on such a table also shows this message; errors on a table with no filter
-or mask are shown as before.
+`NULL` instead of failing.
+
+A mistake in the SQL itself, such as a misspelt column or an unknown function, shows the
+database's own error with its hint, as on any other table. Lakana finds it by binding the query
+again, without running it, against the columns the person can see and with no filter or mask; if
+the query binds, the fixed message stands. The query is not bound, and keeps the fixed message,
+when it reads a view, a CSV or JSON table, or a column whose mask is not type-checked or has no
+cast.
 
 ## When Lakana refuses
 

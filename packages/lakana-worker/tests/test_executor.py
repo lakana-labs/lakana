@@ -42,6 +42,7 @@ from lakana_worker.executor import (
     ResultTooLarge,
     TransientQueryError,
     WorkerStaleQuery,
+    bind_query,
     cancel_requests,
     cancellation,
     describe_query,
@@ -53,7 +54,7 @@ from lakana_worker.executor import (
 )
 from lakana_worker.query_child import NO_SPILL, REFUSED_LOCATION
 from lakana_worker.query_process import REGISTRY, ChildFailed, StopReason
-from lakana_worker.query_protocol import MAX_REQUEST_BYTES, ErrorDocument
+from lakana_worker.query_protocol import MAX_REQUEST_BYTES, ErrorDocument, Request
 from lakana_worker.spill import spill_prefix
 from lakana_worker.task_lease import LeaseKeeper
 
@@ -529,6 +530,34 @@ def test_describe_query_reports_a_bad_query_as_a_validation_error() -> None:
     """A query that doesn't plan is a `ValidationError`."""
     with pytest.raises(ValidationError, match="Query failed"):
         describe_query("SELECT missing_column FROM (SELECT 1 AS a)")
+
+
+def test_bind_query_binds_without_running() -> None:
+    """#176: `bind_query` returns for a statement that binds, without running it."""
+    assert bind_query("SELECT error('never run') AS x", limits=QueryLimitsConfig()) is None
+
+
+def test_bind_query_reports_the_binders_error_as_a_validation_error() -> None:
+    with pytest.raises(ValidationError, match=r'^Query failed: Binder Error: .*"missing_column"'):
+        bind_query("SELECT missing_column FROM (SELECT 1 AS a)", limits=QueryLimitsConfig())
+
+
+def test_bind_query_opens_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bind's child is given no prefix, no variable and no spill."""
+    seen: list[Request] = []
+    real = executor_module._refuse_a_request_the_child_cannot_read
+
+    def recording(request: Request) -> None:
+        seen.append(request)
+        real(request)
+
+    monkeypatch.setattr(executor_module, "_refuse_a_request_the_child_cannot_read", recording)
+
+    bind_query("SELECT 1 AS a", limits=QueryLimitsConfig())
+
+    assert [(r.mode, r.parameters, r.read_prefixes, r.spill) for r in seen] == [
+        ("bind", {}, (), False)
+    ]
 
 
 @pytest.mark.parametrize("sql", ["", "-- comment only", ";"])
