@@ -1040,9 +1040,7 @@ def _generated_from(raw: object) -> GeneratedFrom | None:
         return GeneratedFrom("references", tuple(columns), target, target_column, at=at)
     if target is not None or target_column is not None:
         return None
-    return GeneratedFrom(
-        "key", tuple(columns), history=history is True, time=time if isinstance(time, str) else None
-    )
+    return GeneratedFrom("key", tuple(columns), history=history is True, time=time)
 
 
 def manifest_checks(manifest: object) -> tuple[CheckSpec, ...]:

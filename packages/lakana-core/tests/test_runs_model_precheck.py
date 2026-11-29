@@ -21,6 +21,7 @@ from lakana_core.models import Environment, Repository, RepositoryKind, TableCol
 from lakana_core.projects.checks import CheckSpec, GeneratedFrom
 from lakana_core.runs.model_precheck import (
     FEATURE_TIME_NOT_TIME,
+    TIME_MISSING,
     is_numeric,
     model_problem,
     type_family,
@@ -653,7 +654,7 @@ def test_a_feature_time_that_is_text_stops_at_the_pre_check(
     )
 
 
-@pytest.mark.parametrize("type_", ["long", "time", "boolean"])
+@pytest.mark.parametrize("type_", ["long", "time", "boolean", "double", "float"])
 def test_a_feature_time_of_another_type_names_it(
     session: Session, env_with_tables: _Tables, type_: str
 ) -> None:
@@ -692,3 +693,19 @@ def test_a_plain_key_of_text_is_not_a_time(session: Session, env_with_tables: _T
         session, AllowAllAuthorization(), env_with_tables.principal, "dev", _spec(generated)
     )
     assert text is None
+
+
+def test_a_feature_time_the_table_lacks_has_its_own_text(
+    session: Session, env_with_tables: _Tables
+) -> None:
+    env_with_tables(own={"customer_id": "long", "Day": "date"}, target={})
+    text = model_problem(
+        session, AllowAllAuthorization(), env_with_tables.principal, "dev", _spec(_FEATURE_KEY)
+    )
+    assert text == (
+        "Time column `day` is not a column of `gold.f`; fix `time:` in assets/gold/f.sql:1 and "
+        "deploy again. Column names match exactly; the table has `Day`."
+    )
+    assert text.startswith(
+        TIME_MISSING.format(column="day", table="gold.f", path="assets/gold/f.sql:1")
+    )
