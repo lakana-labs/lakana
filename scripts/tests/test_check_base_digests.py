@@ -6,6 +6,7 @@ import email.message
 import io
 import json
 import re
+import time
 import urllib.error
 import urllib.request
 from datetime import UTC, datetime, timedelta
@@ -132,6 +133,13 @@ def test_a_from_line_names_its_image_tag_and_digest() -> None:
         check.Pin("Dockerfile.task", 3, "python", "3.11-slim", OLD),
         check.Pin("Dockerfile.task", 6, "alpine", "3.24", NEW),
     ]
+
+
+def test_a_line_that_is_no_pin_is_read_in_linear_time() -> None:
+    """Code scanning flagged a nested repetition in the pattern; a long odd line is no pin."""
+    started = time.perf_counter()
+    assert check.parse_pins("FROM " + "!/" * 50_000 + "\n", "Dockerfile") == []
+    assert time.perf_counter() - started < 1
 
 
 @pytest.mark.parametrize(

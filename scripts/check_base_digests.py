@@ -57,11 +57,15 @@ _ACCEPT = ", ".join(
 """Every manifest kind a registry may answer for a multi-platform tag or one image."""
 
 _FROM = re.compile(
-    r"^FROM\s+(?:--platform=\S+\s+)?(?P<image>[^\s:@]+(?::\d+)?(?:/[^\s:@]+)*)"
+    r"^FROM\s+(?:--platform=\S+\s+)?(?P<image>[^\s:@]+)"
     r":(?P<tag>[\w][\w.-]*)@(?P<digest>sha256:[0-9a-f]{64})(?:\s|$)",
     re.IGNORECASE,
 )
-"""A ``FROM`` line that pins an image by tag and digest."""
+"""A ``FROM`` line that pins an image by tag and digest.
+
+The image name is one run without ``:`` or ``@``, so the pattern cannot backtrack; a registry
+with a port (``host:5000/...``) is not read, and none is used.
+"""
 
 _DOCKER_HUB = "registry-1.docker.io"
 
