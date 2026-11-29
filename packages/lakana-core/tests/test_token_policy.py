@@ -418,3 +418,19 @@ def test_expiring_is_empty_for_a_task_or_ci_token(
     pats.issue(_ref(admin), "alice", name="soon", expires_at=now + timedelta(days=1))
     scope = TaskScope(environment="dev", asset_scope=[], token_id=uuid.uuid4())
     assert pats.expiring(replace(_ref(alice), credential="task", task_scope=scope)) == []
+
+
+def test_an_ended_token_is_never_marked(
+    session: Session, admin: Principal, pats: PatService
+) -> None:
+    _principal(session, "alice")
+    _set(session, admin, allow_no_expiry=True, person_token_max_days=365)
+    now = datetime.now(UTC)
+    expired = pats.issue(_ref(admin), "alice", name="expired", expires_at=now + timedelta(days=200))
+    revoked = pats.issue(_ref(admin), "alice", name="revoked", no_expiry=True)
+    pats.revoke(_ref(admin), "alice", revoked.key_id)
+    _row(session, expired.key_id).expires_at = now - timedelta(days=1)
+    session.commit()
+    _set(session, admin, allow_no_expiry=False, person_token_max_days=30)
+    marks = {listed.token.name: listed.exceeds_policy for listed in pats.list(_ref(admin), "alice")}
+    assert marks == {"expired": False, "revoked": False}
