@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `POST /api/v1/environments`
 
 Create an environment
@@ -13,43 +15,37 @@ From the web interface it needs a passkey touch within the last 15 minutes (403 
 
 Needs `MANAGE_ENVIRONMENT` on the instance. Answers 409 when an environment of that name exists.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Request body (application/json, required): `EnvironmentCreate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `storage` | `StorageConfigIn` | yes |  |
-| `is_protected` | true or false | no |  |
-| `properties` | mapping of text to text | no |  |
+| `name` | text | yes | Unique environment name. Not ``instance`` in any case, without a ``.``, at most 255 characters and without blanks at either end: the access file could not write it. |
+| `storage` | `StorageConfigIn` | yes | Where the environment's data lives. |
+| `is_protected` | true or false | no | Whether deleting this environment and changing its storage are refused until it is cleared with `PATCH /api/v1/environments/{name}`. |
+| `properties` | mapping of text to text | no | Free-form metadata. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `EnvironmentOut` |
+| `201` | The created environment. | `EnvironmentOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `EnvironmentOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `storage_root` | text | yes |  |
-| `storage_secret_ref` | text or null | yes |  |
-| `is_protected` | true or false | yes |  |
-| `properties` | mapping of text to text | yes |  |
-| `retention_days` | whole number or null | no |  |
-| `deleted_at` | text (date-time) or null | no |  |
-| `purge_after` | text (date-time) or null | no |  |
+| `name` | text | yes | Environment name. |
+| `storage_root` | text | yes | The environment's storage root URI. |
+| `storage_secret_ref` | text or null | yes | The name of the secret backing this environment's storage credentials, or `None` if it has none. |
+| `is_protected` | true or false | yes | Whether deleting this environment and changing its storage are refused. |
+| `properties` | mapping of text to text | yes | Free-form metadata. |
+| `retention_days` | whole number or null | no | The retention of its tables that set none of their own, in days; `null` when off. |
+| `deleted_at` | text (date-time) or null | no | When it was deleted; `null` unless it is (`GET /api/v1/environments?deleted=true`). |
+| `purge_after` | text (date-time) or null | no | For a deleted environment, until when `POST /api/v1/environments/{name}/restore` can restore it; from then on the worker's clean-up deletes its tables' files. `null` unless deleted. |
 
 ## `GET /api/v1/environments`
 
@@ -62,15 +58,14 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `deleted` | query | no | true or false | `true` lists the deleted environments whose files are not deleted yet, oldest deletion first, each with its `purge_after`, instead. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `EnvironmentOut` |
+| `200` | Every environment the caller may read. | list of `EnvironmentOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/environments/{name}/storage`
 
@@ -83,25 +78,24 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | Environment name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `EnvironmentStorageOut` |
+| `200` | The root, the storage secret's name and the sorted option keys. | `EnvironmentStorageOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `EnvironmentStorageOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `root` | text | yes |  |
-| `secret_ref` | text or null | yes |  |
-| `option_keys` | list of text | yes |  |
+| `root` | text | yes | The storage root URI. |
+| `secret_ref` | text or null | yes | The name of the secret holding the storage credential, or `null`. |
+| `option_keys` | list of text | yes | The keys of the storage options that are set, sorted. |
 
 ## `PATCH /api/v1/environments/{name}/storage`
 
@@ -116,37 +110,36 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | Environment name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `EnvironmentStorageUpdate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `options` | mapping of text to text or null | no |  |
-| `secret_ref` | text or null | no |  |
+| `options` | mapping of text to text or null | no | Replaces the environment's storage options entirely, if given. |
+| `secret_ref` | text or null | no | Replaces the environment's storage secret reference, if given. Setting it needs `MANAGE_SECRET` on the environment, not only `MANAGE_ENVIRONMENT`. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `EnvironmentOut` |
+| `200` | The updated environment. | `EnvironmentOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `EnvironmentOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `storage_root` | text | yes |  |
-| `storage_secret_ref` | text or null | yes |  |
-| `is_protected` | true or false | yes |  |
-| `properties` | mapping of text to text | yes |  |
-| `retention_days` | whole number or null | no |  |
-| `deleted_at` | text (date-time) or null | no |  |
-| `purge_after` | text (date-time) or null | no |  |
+| `name` | text | yes | Environment name. |
+| `storage_root` | text | yes | The environment's storage root URI. |
+| `storage_secret_ref` | text or null | yes | The name of the secret backing this environment's storage credentials, or `None` if it has none. |
+| `is_protected` | true or false | yes | Whether deleting this environment and changing its storage are refused. |
+| `properties` | mapping of text to text | yes | Free-form metadata. |
+| `retention_days` | whole number or null | no | The retention of its tables that set none of their own, in days; `null` when off. |
+| `deleted_at` | text (date-time) or null | no | When it was deleted; `null` unless it is (`GET /api/v1/environments?deleted=true`). |
+| `purge_after` | text (date-time) or null | no | For a deleted environment, until when `POST /api/v1/environments/{name}/restore` can restore it; from then on the worker's clean-up deletes its tables' files. `null` unless deleted. |
 
 ## `PATCH /api/v1/environments/{name}`
 
@@ -161,36 +154,35 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | Environment name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `EnvironmentPatch`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `is_protected` | true or false | yes |  |
+| `is_protected` | true or false | yes | The new value, required: `true` or `false`; a string such as `"true"` or a number is refused (422). |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `EnvironmentOut` |
+| `200` | The updated environment. | `EnvironmentOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `EnvironmentOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `storage_root` | text | yes |  |
-| `storage_secret_ref` | text or null | yes |  |
-| `is_protected` | true or false | yes |  |
-| `properties` | mapping of text to text | yes |  |
-| `retention_days` | whole number or null | no |  |
-| `deleted_at` | text (date-time) or null | no |  |
-| `purge_after` | text (date-time) or null | no |  |
+| `name` | text | yes | Environment name. |
+| `storage_root` | text | yes | The environment's storage root URI. |
+| `storage_secret_ref` | text or null | yes | The name of the secret backing this environment's storage credentials, or `None` if it has none. |
+| `is_protected` | true or false | yes | Whether deleting this environment and changing its storage are refused. |
+| `properties` | mapping of text to text | yes | Free-form metadata. |
+| `retention_days` | whole number or null | no | The retention of its tables that set none of their own, in days; `null` when off. |
+| `deleted_at` | text (date-time) or null | no | When it was deleted; `null` unless it is (`GET /api/v1/environments?deleted=true`). |
+| `purge_after` | text (date-time) or null | no | For a deleted environment, until when `POST /api/v1/environments/{name}/restore` can restore it; from then on the worker's clean-up deletes its tables' files. `null` unless deleted. |
 
 ## `GET /api/v1/environments/{name}`
 
@@ -203,30 +195,29 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | Environment name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `EnvironmentOut` |
+| `200` | The environment. | `EnvironmentOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `EnvironmentOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `storage_root` | text | yes |  |
-| `storage_secret_ref` | text or null | yes |  |
-| `is_protected` | true or false | yes |  |
-| `properties` | mapping of text to text | yes |  |
-| `retention_days` | whole number or null | no |  |
-| `deleted_at` | text (date-time) or null | no |  |
-| `purge_after` | text (date-time) or null | no |  |
+| `name` | text | yes | Environment name. |
+| `storage_root` | text | yes | The environment's storage root URI. |
+| `storage_secret_ref` | text or null | yes | The name of the secret backing this environment's storage credentials, or `None` if it has none. |
+| `is_protected` | true or false | yes | Whether deleting this environment and changing its storage are refused. |
+| `properties` | mapping of text to text | yes | Free-form metadata. |
+| `retention_days` | whole number or null | no | The retention of its tables that set none of their own, in days; `null` when off. |
+| `deleted_at` | text (date-time) or null | no | When it was deleted; `null` unless it is (`GET /api/v1/environments?deleted=true`). |
+| `purge_after` | text (date-time) or null | no | For a deleted environment, until when `POST /api/v1/environments/{name}/restore` can restore it; from then on the worker's clean-up deletes its tables' files. `null` unless deleted. |
 
 ## `DELETE /api/v1/environments/{name}`
 
@@ -240,31 +231,30 @@ Parameters:
 |---|---|---|---|---|
 | `name` | path | yes | text | Environment name. |
 | `purge` | query | no | true or false | `true` makes everything due at once: the worker's next clean-up deletes the tables' files and the environment cannot be restored. Also accepted for an environment that is already deleted. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `EnvironmentOut` |
+| `200` | The deleted environment, with `deleted_at` and `purge_after`. | `EnvironmentOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `EnvironmentOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `storage_root` | text | yes |  |
-| `storage_secret_ref` | text or null | yes |  |
-| `is_protected` | true or false | yes |  |
-| `properties` | mapping of text to text | yes |  |
-| `retention_days` | whole number or null | no |  |
-| `deleted_at` | text (date-time) or null | no |  |
-| `purge_after` | text (date-time) or null | no |  |
+| `name` | text | yes | Environment name. |
+| `storage_root` | text | yes | The environment's storage root URI. |
+| `storage_secret_ref` | text or null | yes | The name of the secret backing this environment's storage credentials, or `None` if it has none. |
+| `is_protected` | true or false | yes | Whether deleting this environment and changing its storage are refused. |
+| `properties` | mapping of text to text | yes | Free-form metadata. |
+| `retention_days` | whole number or null | no | The retention of its tables that set none of their own, in days; `null` when off. |
+| `deleted_at` | text (date-time) or null | no | When it was deleted; `null` unless it is (`GET /api/v1/environments?deleted=true`). |
+| `purge_after` | text (date-time) or null | no | For a deleted environment, until when `POST /api/v1/environments/{name}/restore` can restore it; from then on the worker's clean-up deletes its tables' files. `null` unless deleted. |
 
 ## `PUT /api/v1/environments/{name}/retention`
 
@@ -277,36 +267,35 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | Environment name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `EnvironmentRetentionIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `days` | whole number or null | yes |  |
+| `days` | whole number or null | yes | Its tables that set no retention of their own expire this many days (1 to 3,650) after their last activity; `null` turns it off. The field must be sent. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `EnvironmentOut` |
+| `200` | The environment. | `EnvironmentOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `EnvironmentOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `storage_root` | text | yes |  |
-| `storage_secret_ref` | text or null | yes |  |
-| `is_protected` | true or false | yes |  |
-| `properties` | mapping of text to text | yes |  |
-| `retention_days` | whole number or null | no |  |
-| `deleted_at` | text (date-time) or null | no |  |
-| `purge_after` | text (date-time) or null | no |  |
+| `name` | text | yes | Environment name. |
+| `storage_root` | text | yes | The environment's storage root URI. |
+| `storage_secret_ref` | text or null | yes | The name of the secret backing this environment's storage credentials, or `None` if it has none. |
+| `is_protected` | true or false | yes | Whether deleting this environment and changing its storage are refused. |
+| `properties` | mapping of text to text | yes | Free-form metadata. |
+| `retention_days` | whole number or null | no | The retention of its tables that set none of their own, in days; `null` when off. |
+| `deleted_at` | text (date-time) or null | no | When it was deleted; `null` unless it is (`GET /api/v1/environments?deleted=true`). |
+| `purge_after` | text (date-time) or null | no | For a deleted environment, until when `POST /api/v1/environments/{name}/restore` can restore it; from then on the worker's clean-up deletes its tables' files. `null` unless deleted. |
 
 ## `POST /api/v1/environments/{name}/restore`
 
@@ -319,31 +308,30 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | Environment name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `EnvironmentOut` |
+| `200` | The restored environment. | `EnvironmentOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `EnvironmentOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `storage_root` | text | yes |  |
-| `storage_secret_ref` | text or null | yes |  |
-| `is_protected` | true or false | yes |  |
-| `properties` | mapping of text to text | yes |  |
-| `retention_days` | whole number or null | no |  |
-| `deleted_at` | text (date-time) or null | no |  |
-| `purge_after` | text (date-time) or null | no |  |
+| `name` | text | yes | Environment name. |
+| `storage_root` | text | yes | The environment's storage root URI. |
+| `storage_secret_ref` | text or null | yes | The name of the secret backing this environment's storage credentials, or `None` if it has none. |
+| `is_protected` | true or false | yes | Whether deleting this environment and changing its storage are refused. |
+| `properties` | mapping of text to text | yes | Free-form metadata. |
+| `retention_days` | whole number or null | no | The retention of its tables that set none of their own, in days; `null` when off. |
+| `deleted_at` | text (date-time) or null | no | When it was deleted; `null` unless it is (`GET /api/v1/environments?deleted=true`). |
+| `purge_after` | text (date-time) or null | no | For a deleted environment, until when `POST /api/v1/environments/{name}/restore` can restore it; from then on the worker's clean-up deletes its tables' files. `null` unless deleted. |
 
 ## `POST /api/v1/environments/{name}/purge-rows`
 
@@ -358,18 +346,17 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | Environment name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/environments/{name}/usage`
 
@@ -382,29 +369,28 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | Environment name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `EnvironmentUsageOut` |
+| `200` | Its tables, dropped tables, artifacts and code archives, as the worker's housekeeping last measured them. | `EnvironmentUsageOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `EnvironmentUsageOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `environment` | text | yes |  |
-| `tables` | `UsagePartOut` | yes |  |
-| `dropped_tables` | `UsagePartOut` | yes |  |
-| `artifacts` | `UsagePartOut` | yes |  |
-| `code_archives` | `UsagePartOut` | yes |  |
-| `total_bytes` | whole number | yes |  |
-| `complete` | true or false | yes |  |
+| `environment` | text | yes | The environment. |
+| `tables` | `UsagePartOut` | yes | Its managed tables: the files of each one's current snapshot. |
+| `dropped_tables` | `UsagePartOut` | yes | Its dropped managed tables whose files wait for the end of their undo period. |
+| `artifacts` | `UsagePartOut` | yes | Its artifacts: `bytes` is the size of the files stored for them. |
+| `code_archives` | `UsagePartOut` | yes | The code archives of its project versions. |
+| `total_bytes` | whole number | yes | The four sums together. |
+| `complete` | true or false | yes | `false` when a part has unmeasured entries: the true figure is higher. |
 
 ## `GET /api/v1/environments/{name}/orphaned-locations`
 
@@ -418,28 +404,27 @@ Parameters:
 |---|---|---|---|---|
 | `name` | path | yes | text | Environment name; a deleted environment is accepted. |
 | `older_than_days` | query | no | whole number | A directory with a file newer than this many days (1 to 3,650) is listed as recent. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `OrphanedLocationsOut` |
+| `200` | The directories found within the time limit. | `OrphanedLocationsOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `502` | A service behind the server, such as the environment's storage, refused it; the message says what to fix. Asking again does not help until then. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `OrphanedLocationsOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `environment` | text | yes |  |
-| `older_than_days` | whole number | yes |  |
-| `locations` | list of `OrphanedLocationOut` | yes |  |
-| `complete` | true or false | yes |  |
+| `environment` | text | yes | The environment whose storage root was looked at. |
+| `older_than_days` | whole number | yes | The age asked for. |
+| `locations` | list of `OrphanedLocationOut` | yes | The directories. |
+| `complete` | true or false | yes | `false` when the server's time limit stopped the call with work left; call again to continue. |
 
 ## `POST /api/v1/environments/{name}/orphaned-locations/delete`
 
@@ -454,34 +439,33 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | Environment name; a deleted environment is accepted. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `OrphanedLocationsDeleteIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `older_than_days` | whole number | no |  |
+| `older_than_days` | whole number | no | Only directories whose newest file is older than this many days (1 to 3,650) are deleted; 30 when left out. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `OrphanedLocationsOut` |
+| `200` | Each directory, deleted or with the reason it was kept; `complete` is false when the time limit stopped the call, and the next call continues. | `OrphanedLocationsOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `502` | A service behind the server, such as the environment's storage, refused it; the message says what to fix. Asking again does not help until then. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `OrphanedLocationsOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `environment` | text | yes |  |
-| `older_than_days` | whole number | yes |  |
-| `locations` | list of `OrphanedLocationOut` | yes |  |
-| `complete` | true or false | yes |  |
+| `environment` | text | yes | The environment whose storage root was looked at. |
+| `older_than_days` | whole number | yes | The age asked for. |
+| `locations` | list of `OrphanedLocationOut` | yes | The directories. |
+| `complete` | true or false | yes | `false` when the server's time limit stopped the call with work left; call again to continue. |
 
 ## `GET /api/v1/environments/{env}/raw`
 
@@ -497,24 +481,23 @@ Parameters:
 | `path` | query | no | text | The folder: raw, or a folder below it. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
 | `limit` | query | no | whole number | Most entries returned (1 to 200). |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `RawPageOut` |
+| `200` | The folder, its entries and the next cursor. | `RawPageOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `502` | A service behind the server, such as the environment's storage, refused it; the message says what to fix. Asking again does not help until then. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `RawPageOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `path` | text | yes |  |
-| `items` | list of `RawEntryOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
+| `path` | text | yes | The folder listed, such as ``raw/orders``. |
+| `items` | list of `RawEntryOut` | yes | Its folders and files, in key order (a folder's key is its name followed by ``/``). |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` to fetch the next page; `null` on the last page. |

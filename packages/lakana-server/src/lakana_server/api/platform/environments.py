@@ -427,7 +427,7 @@ def purge_environment_rows(
     Returns
     -------
     Response
-        204, no body.
+        204.
 
     Raises
     ------

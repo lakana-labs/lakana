@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `POST /api/v1/principals/{name}/tokens`
 
 Issue a personal access token
@@ -18,31 +20,30 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The principal the PAT authenticates as. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `TokenIssueIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
+| `name` | text | yes | A human label for this PAT (e.g. "laptop", "CI"); no control or format character, no line separator and no space at either end. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `TokenIssueOut` |
+| `201` | The full token value — shown here exactly once. | `TokenIssueOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TokenIssueOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `key_id` | text | yes |  |
-| `name` | text | yes |  |
-| `token` | text | yes |  |
+| `key_id` | text | yes | The public lookup key. |
+| `name` | text | yes | The label given at issuance. |
+| `token` | text | yes | The full token value. Shown here exactly once — never retrievable again. |
 
 ## `GET /api/v1/principals/{name}/tokens`
 
@@ -55,17 +56,16 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The principal whose PATs to list. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `TokenOut` |
+| `200` | Every PAT for that principal. | list of `TokenOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `DELETE /api/v1/principals/{name}/tokens/{key_id}`
 
@@ -79,17 +79,16 @@ Parameters:
 |---|---|---|---|---|
 | `name` | path | yes | text | The principal the PAT belongs to. |
 | `key_id` | path | yes | text | The PAT's key_id. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/tokens`
 
@@ -106,14 +105,13 @@ Parameters:
 | `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page; send the same `owner`. |
 | `sort` | query | no | text or null | What the list is sorted by: `created` (the default), `owner`, `name`, `last_used` or `expires`; a token never used or that never ends comes last. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created` and `last_used`, `asc` for the others. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `TokenOut` |
+| `200` | The tokens of this page. | list of `TokenOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |

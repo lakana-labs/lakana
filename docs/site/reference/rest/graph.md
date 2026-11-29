@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `GET /api/v1/environments/{env}/graph/lineage`
 
 Walk the tables and assets upstream and downstream of a table, a column or an asset
@@ -22,25 +24,24 @@ Parameters:
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
 | `limit` | query | no | whole number | Most nodes per page, 1 to 500. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same question. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `GraphOut` |
+| `200` | One page. | `GraphOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `GraphOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `nodes` | list of `GraphNodeOut` | yes |  |
-| `edges` | list of `GraphEdgeOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
+| `nodes` | list of `GraphNodeOut` | yes | The nodes of this page; the start is the first node of the first page. |
+| `edges` | list of `GraphEdgeOut` | yes | The edges whose later endpoint is on this page; all pages together carry each edge once. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same question for the next page; `null` on the last. |
 
 ## `GET /api/v1/environments/{env}/graph/neighbours`
 
@@ -58,25 +59,24 @@ Parameters:
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
 | `limit` | query | no | whole number | Most nodes per page, 1 to 500. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same question. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `GraphOut` |
+| `200` | One page. | `GraphOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `GraphOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `nodes` | list of `GraphNodeOut` | yes |  |
-| `edges` | list of `GraphEdgeOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
+| `nodes` | list of `GraphNodeOut` | yes | The nodes of this page; the start is the first node of the first page. |
+| `edges` | list of `GraphEdgeOut` | yes | The edges whose later endpoint is on this page; all pages together carry each edge once. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same question for the next page; `null` on the last. |
 
 ## `GET /api/v1/environments/{env}/graph/impact`
 
@@ -94,25 +94,24 @@ Parameters:
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
 | `limit` | query | no | whole number | Most nodes per page, 1 to 500. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same question. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `GraphOut` |
+| `200` | One page. | `GraphOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `GraphOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `nodes` | list of `GraphNodeOut` | yes |  |
-| `edges` | list of `GraphEdgeOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
+| `nodes` | list of `GraphNodeOut` | yes | The nodes of this page; the start is the first node of the first page. |
+| `edges` | list of `GraphEdgeOut` | yes | The edges whose later endpoint is on this page; all pages together carry each edge once. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same question for the next page; `null` on the last. |
 
 ## `GET /api/v1/environments/{env}/graph/join-path`
 
@@ -128,22 +127,21 @@ Parameters:
 | `from` | query | yes | text | The table to start from: A node id from an answer, or a table's dotted name such as gold.dim_store; a column as column:gold.dim_store/store_id. |
 | `to` | query | yes | text | The table to reach, named the same way. |
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `JoinPathsOut` |
+| `200` | The paths, or none with the reason. | `JoinPathsOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `JoinPathsOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `paths` | list of `JoinPathOut` | yes |  |
-| `reason` | text or null | yes |  |
-| `more_paths` | true or false | yes |  |
+| `paths` | list of `JoinPathOut` | yes | The paths, in the order of their references' ids; empty when there is none. |
+| `reason` | text or null | yes | Why there is none, and what to do; `null` when there are paths. |
+| `more_paths` | true or false | yes | `true` when more than 10 paths of that length exist. |

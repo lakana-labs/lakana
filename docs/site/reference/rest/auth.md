@@ -15,15 +15,15 @@ Request body (application/json, required): object
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id_token` | text | yes |  |
-| `environment` | text | yes |  |
-| `repository` | text | yes |  |
+| `id_token` | text | yes | The CI job's OIDC ID token, requested for the audience in `LAKANA_CI_OIDC__AUDIENCE`. |
+| `environment` | text | yes | The environment the job deploys to. |
+| `repository` | text | yes | The registered Lakana repository it deploys. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `CiTokenOut` |
+| `200` | The token, shown once. | `CiTokenOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
@@ -32,14 +32,14 @@ Answer fields: `CiTokenOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `token` | text | yes |  |
-| `expires_at` | text (date-time) | yes |  |
-| `principal` | text | yes |  |
-| `environment` | text | yes |  |
-| `repository` | text | yes |  |
-| `kinds` | list of text | yes |  |
-| `sha` | text or null | yes |  |
-| `rule_id` | text (uuid) | yes |  |
+| `token` | text | yes | ``lakana_ci_…``; send it as ``Authorization: Bearer &lt;token&gt;``. |
+| `expires_at` | text (date-time) | yes | When it stops working. |
+| `principal` | text | yes | The service account it acts as. |
+| `environment` | text | yes | The one environment it may deploy to. |
+| `repository` | text | yes | The one repository it may deploy. |
+| `kinds` | list of text | yes | What it may queue, once: ``deploy`` and/or ``dry_run``. |
+| `sha` | text or null | yes | The commit a deploy is pinned to (the ID token's ``sha``), or `None`. |
+| `rule_id` | text (uuid) | yes | The CI trust rule that accepted the ID token. |
 
 ## `POST /api/v1/auth/cli/token`
 
@@ -51,27 +51,27 @@ Request body (application/json, required): `CliTokenIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `code` | text | yes |  |
-| `code_verifier` | text | yes |  |
+| `code` | text | yes | The code the browser brought to `lakana login`'s port. |
+| `code_verifier` | text | yes | The PKCE verifier, 43 to 128 characters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `TokenIssueOut` |
+| `200` | The token, shown this once. | `TokenIssueOut` |
 | `400` | The client closed the connection before the request body arrived in full. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
 | `429` | Too many attempts from this address; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TokenIssueOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `key_id` | text | yes |  |
-| `name` | text | yes |  |
-| `token` | text | yes |  |
+| `key_id` | text | yes | The public lookup key. |
+| `name` | text | yes | The label given at issuance. |
+| `token` | text | yes | The full token value. Shown here exactly once — never retrievable again. |
 
 ## `POST /api/v1/auth/cli/device`
 
@@ -83,28 +83,28 @@ Request body (application/json, required): `CliDeviceIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `host` | text | yes |  |
+| `host` | text | yes | The command line's computer name: 1 to 64 characters of ``A-Z a-z 0-9 . _ -`` (422 otherwise). |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `CliDeviceOut` |
+| `200` | The codes, the page and the interval. | `CliDeviceOut` |
 | `400` | The client closed the connection before the request body arrived in full. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
 | `429` | Too many attempts from this address; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `CliDeviceOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `device_code` | text | yes |  |
-| `user_code` | text | yes |  |
-| `verification_url` | text | yes |  |
-| `expires_in` | whole number | yes |  |
-| `interval` | whole number | yes |  |
+| `device_code` | text | yes | What the command line polls with; keep it to itself. |
+| `user_code` | text | yes | What the person types in the browser, as ``XXXX-XXXX``. |
+| `verification_url` | text | yes | Where the person types it: ``&lt;LAKANA_UI__PUBLIC_URL&gt;/sign-in/device``. |
+| `expires_in` | whole number | yes | Seconds the codes work: 600. |
+| `interval` | whole number | yes | Seconds to wait between two polls: 5. |
 
 ## `POST /api/v1/auth/cli/device/token`
 
@@ -116,22 +116,22 @@ Request body (application/json, required): `CliDevicePollIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `device_code` | text | yes |  |
+| `device_code` | text | yes | The device code `POST /api/v1/auth/cli/device` answered. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `CliDevicePollOut` |
+| `200` | The state, with the token once approved. | `CliDevicePollOut` |
 | `400` | The client closed the connection before the request body arrived in full. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
 | `429` | Too many attempts from this address; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `CliDevicePollOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `state` | one of `pending`, `approved`, `denied`, `expired` | yes |  |
-| `token` | `TokenIssueOut` or null | yes |  |
+| `state` | one of `pending`, `approved`, `denied`, `expired` | yes | ``pending`` while nobody decided, ``approved`` with the token, ``denied``, or ``expired`` (past 10 minutes, or once the token was handed out). |
+| `token` | `TokenIssueOut` or null | yes | The new token, only with ``approved``: shown this once. |

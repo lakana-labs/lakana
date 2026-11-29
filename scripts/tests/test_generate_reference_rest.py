@@ -7,16 +7,10 @@ from typing import Any
 
 import pytest
 
-from scripts.generate_reference import (
-    REST_REGION,
-    escape_text,
-    render_rest_pages,
-    rest_index,
-    schema_type,
-    splice_region,
-    tag_slug,
-)
-from scripts.tests.test_generate_reference import _MAINTAINER_TEXT
+from scripts.reference.rest import REST_REGION, render_rest_pages, rest_index, schema_type, tag_slug
+from scripts.reference.site import splice_region
+from scripts.reference.text import escape_text
+from scripts.tests.test_generate_reference import _MAINTAINER_TEXT, _MODEL_MAINTAINER_TEXT
 
 ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / "docs" / "site"
@@ -484,7 +478,8 @@ def test_the_real_rest_pages_cover_every_route_and_show_no_maintainer_text() -> 
     """Every route of the committed document is on its tag's page, in user words only.
 
     A field or parameter name (the first cell of a table row) is part of the contract, so the
-    maintainer-text rule, which looks for internal names in prose, does not apply to it.
+    maintainer-text rule, which looks for internal names in prose, does not apply to it; the
+    rest of a row, a field's text, is judged by the rule for models.
     """
     doc = _real_doc()
     pages = render_rest_pages(doc)
@@ -496,7 +491,21 @@ def test_the_real_rest_pages_cover_every_route_and_show_no_maintainer_text() -> 
         for method in item:
             assert f"## `{method.upper()} {path}`" in text
     prose = "\n".join(re.sub(r"^\| `[^`]+` \|", "|", line) for line in text.splitlines())
-    assert _MAINTAINER_TEXT.search(prose) is None
+    # A route's parameter rows come from its docstring and keep the route rule; the other rows
+    # hold a field's text, where `principal` and `service` are values of a field: the model
+    # rule judges them.
+    route_lines, field_rows, table = [], [], None
+    for line in prose.splitlines():
+        if line.startswith("| Name | In |"):
+            table = "parameters"
+        elif not line.startswith("|"):
+            table = None
+        if line.startswith("|") and table is None:
+            field_rows.append(line)
+        else:
+            route_lines.append(line)
+    assert _MAINTAINER_TEXT.search("\n".join(route_lines)) is None
+    assert _MODEL_MAINTAINER_TEXT.search("\n".join(field_rows)) is None
     assert "```" not in text and not any(line.startswith("    ") for line in text.splitlines())
 
 
@@ -512,3 +521,103 @@ def test_no_rest_page_takes_the_url_of_another_page() -> None:
     assert [path for path in pages if _url(path) in others] == []
     assert len({_url(path) for path in pages}) == len(pages)
     assert _url("reference/rest-api.md") != _url("reference/rest/index.md")
+
+
+_CREDENTIAL = {
+    "name": "authorization",
+    "in": "header",
+    "required": False,
+    "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+    "description": "The credential: `Bearer <token>`.",
+}
+
+
+def _route(summary: str, *parameters: dict[str, Any]) -> dict[str, Any]:
+    """Build a route of the tag ``things`` with the given parameters.
+
+    Parameters
+    ----------
+    summary
+        Its summary.
+    *parameters
+        Its parameters.
+
+    Returns
+    -------
+    dict
+        The operation.
+    """
+    return {
+        "tags": ["things"],
+        "summary": summary,
+        "parameters": list(parameters),
+        "responses": {"204": {"description": "Done."}},
+    }
+
+
+def test_the_credential_header_is_stated_once_per_page_not_on_every_route() -> None:
+    """202 routes each listed the same `authorization` row (#654); the page names it once."""
+    limit = {"name": "limit", "in": "query", "required": False, "schema": {"type": "integer"}}
+    doc = {
+        "paths": {
+            "/a": {"get": _route("Read a", _CREDENTIAL, limit)},
+            "/b": {"post": _route("Write b", _CREDENTIAL)},
+        }
+    }
+    page = render_rest_pages(doc)["reference/rest/things.md"]
+    assert page.count("authorization") == 1
+    assert (
+        "Every route on this page takes the `authorization` header, which the parameter tables "
+        "leave out: The credential: `Bearer <token>`."
+    ) in page
+    assert "| `limit` | query |" in page
+    route_b = page[page.index("## `POST /b`") :]
+    assert "Parameters:" not in route_b
+
+
+def test_a_page_names_the_routes_that_take_no_credential() -> None:
+    """The sign-in routes take none; the page says which, and a different header stays a row."""
+    other = {**_CREDENTIAL, "description": "Something else."}
+    doc = {
+        "paths": {
+            "/a": {"get": _route("Read a", _CREDENTIAL), "put": _route("Put a", _CREDENTIAL)},
+            "/sign-in": {"post": _route("Sign in")},
+            "/odd": {"put": _route("Odd", other)},
+        }
+    }
+    page = render_rest_pages(doc)["reference/rest/things.md"]
+    assert (
+        "Every route on this page but `POST /sign-in` and `PUT /odd` takes the `authorization` "
+        "header, which the parameter tables leave out:"
+    ) in page
+    assert "| `authorization` | header | no | text or null | Something else. |" in page
+    needed = {**_CREDENTIAL, "required": True}
+    doc["paths"]["/must"] = {"get": _route("Must", needed)}
+    page = render_rest_pages(doc)["reference/rest/things.md"]
+    assert "| `authorization` | header | yes | text or null | The credential:" in page
+
+
+def test_a_page_without_the_credential_header_says_nothing_of_it() -> None:
+    """A page of sign-in routes only."""
+    page = render_rest_pages({"paths": {"/sign-in": {"post": _route("Sign in")}}})
+    assert "authorization" not in page["reference/rest/things.md"]
+
+
+def test_a_page_where_few_routes_take_the_credential_names_those() -> None:
+    """The sign-in page: most of its routes are for a caller who is not signed in yet."""
+    doc = {
+        "paths": {
+            "/me": {"get": _route("Who am I", _CREDENTIAL)},
+            "/a": {"post": _route("Start")},
+            "/b": {"post": _route("Finish")},
+        }
+    }
+    page = render_rest_pages(doc)["reference/rest/things.md"]
+    assert (
+        "Of the routes on this page, only `GET /me` takes the `authorization` header, which the "
+        "parameter tables leave out:"
+    ) in page
+    doc["paths"]["/you"] = {"get": _route("Who are you", _CREDENTIAL)}
+    doc["paths"]["/c"] = {"post": _route("Again")}
+    page = render_rest_pages(doc)["reference/rest/things.md"]
+    assert "only `GET /me` and `GET /you` take the `authorization` header" in page

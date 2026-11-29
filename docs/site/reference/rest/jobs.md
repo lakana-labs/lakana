@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `GET /api/v1/environments/{env}/jobs`
 
 List jobs
@@ -19,17 +21,16 @@ Parameters:
 | `repository` | query | no | text or null | Only this repository's jobs. |
 | `sort` | query | no | text or null | What the list is sorted by: `name`, `status` (the last run's), `last_run` or `next_run`; by repository, then name, when absent. A job without a value comes last. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `last_run` (the latest first), `asc` for the others. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `JobOut` |
+| `200` | By repository, then job name, unless sorted otherwise. | list of `JobOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/environments/{env}/jobs/{job}`
 
@@ -44,50 +45,49 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `job` | path | yes | text | The job's name. |
 | `repository` | query | no | text or null | The repository; needed only when several repositories declare the job. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `JobOut` |
+| `200` | The job, as the list shows it. | `JobOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `JobOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `environment` | text | yes |  |
-| `repository` | text | yes |  |
-| `select` | list of text | yes |  |
-| `upstream` | true or false | yes |  |
-| `downstream` | true or false | yes |  |
-| `cron` | text or null | yes |  |
-| `timezone` | text or null | yes |  |
-| `state` | text | yes |  |
-| `paused` | true or false | yes |  |
-| `next_run_at` | text (date-time) or null | yes |  |
-| `next_run_local` | text or null | yes |  |
-| `waiting_for` | mapping of text to any or null | yes |  |
-| `waits_for_run_id` | text (uuid) or null | yes |  |
-| `last_run_id` | text (uuid) or null | yes |  |
-| `last_run_status` | text or null | yes |  |
-| `last_run_trigger` | text or null | yes |  |
-| `last_run_at` | text (date-time) or null | yes |  |
-| `waiting_since` | text (date-time) or null | no |  |
-| `waiting_trigger` | text or null | no |  |
-| `triggers` | list of `ScheduleTriggerOut` or `DeployTriggerOut` or `OnDemandTriggerOut` | yes |  |
-| `actions` | list of text | no |  |
-| `commit_sha` | text | yes |  |
-| `source_url` | text or null | yes |  |
-| `notify` | `NotifyOut` or null | no |  |
-| `paused_by` | text or null | no |  |
-| `paused_at` | text (date-time) or null | no |  |
+| `name` | text | yes | The job's name. |
+| `environment` | text | yes | Environment name. |
+| `repository` | text | yes | Repository name. |
+| `select` | list of text | yes | The selection's patterns. |
+| `upstream` | true or false | yes | Whether ancestors are added. |
+| `downstream` | true or false | yes | Whether descendants are added. |
+| `cron` | text or null | yes | The cron expression, or null for a job without a schedule here. |
+| `timezone` | text or null | yes | The schedule's IANA zone, or null without a schedule. |
+| `state` | text | yes | ``scheduled``, ``paused``, ``waiting`` (a start waits for the active run), ``waiting to start`` (a start waits and the project is free), ``no schedule``, ``no run principal`` or ``run principal unusable``. |
+| `paused` | true or false | yes | Whether the schedule is paused. |
+| `next_run_at` | text (date-time) or null | yes | The next scheduled time (UTC), or null. |
+| `next_run_local` | text or null | yes | The same moment in the job's zone, ISO 8601 with the offset. |
+| `waiting_for` | mapping of text to any or null | yes | Why a start waits (`job_waits`, `job_starts_soon`) or why the schedule cannot start (`no_run_principal`, `run_principal_unusable`): a stable `code` and one sentence in `message`; null otherwise. |
+| `waits_for_run_id` | text (uuid) or null | yes | For ``waiting``, the run it waits for. |
+| `last_run_id` | text (uuid) or null | yes | The job's latest run, if any. |
+| `last_run_status` | text or null | yes | Its status. |
+| `last_run_trigger` | text or null | yes | What started it. |
+| `last_run_at` | text (date-time) or null | yes | When it was created. |
+| `waiting_since` | text (date-time) or null | no | For a start that waits (``waiting`` or ``waiting to start``), when it was first asked for; a later request merges into it and keeps this time. Null otherwise. Who asked is not shown here. |
+| `waiting_trigger` | text or null | no | For a start that waits, what first asked for it: ``schedule``, ``api``, ``manual`` or ``deploy``, the request `waiting_since` names. Null otherwise, and for an older waiting start that merged several requests. The run that begins can run as another trigger: a schedule that merges into a start by hand makes it a scheduled run. |
+| `triggers` | list of `ScheduleTriggerOut` or `DeployTriggerOut` or `OnDemandTriggerOut` | yes | How the job starts, schedule first: a ``schedule`` trigger when the job has a schedule in this environment, a ``deploy`` trigger when it starts after each deploy here, and the ``on_demand`` trigger every job has, last. Kinds may be added. |
+| `actions` | list of text | no | The words of what the caller's rights allow on it: ``run``, ``pause``, ``resume``. Rights only, as for a table's `actions`: offer a control only when the word is listed and the job's state allows it (Pause for an unpaused job with a schedule, Resume for a paused one); the server decides every request again. |
+| `commit_sha` | text | yes | The commit of the project version deployed in the environment. |
+| `source_url` | text or null | yes | The link to ``lakana.yaml`` at that commit on the repository's git host; null for a repository without a known host. |
+| `notify` | `NotifyOut` or null | no | Where the job reports; null for a job without a usable `notify:`. |
+| `paused_by` | text or null | no | The name of the principal that paused the schedule, shown to every reader of the environment as a run's `triggered_by` is; null when it is not paused or that principal was deleted. |
+| `paused_at` | text (date-time) or null | no | When the schedule was paused; null when it is not paused. |
 
 ## `POST /api/v1/environments/{env}/jobs/{job}/runs`
 
@@ -101,32 +101,31 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `job` | path | yes | text | The job's name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `JobRunRequest`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `repository` | text | yes |  |
+| `repository` | text | yes | Repository name. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `JobStartOut` |
+| `201` | The run or the waiting start. | `JobStartOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `202` | The project is busy: the start waits. | `JobStartOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `JobStartOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `run` | `RunOut` or null | yes |  |
-| `waiting` | `WaitingStartOut` or null | yes |  |
+| `run` | `RunOut` or null | yes | The queued run, or null when the start waits. |
+| `waiting` | `WaitingStartOut` or null | yes | The waiting start, or null when a run was queued. |
 
 ## `POST /api/v1/environments/{env}/jobs/{job}/pause`
 
@@ -140,56 +139,55 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `job` | path | yes | text | The job's name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `JobRunRequest`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `repository` | text | yes |  |
+| `repository` | text | yes | Repository name. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `JobOut` |
+| `200` | The job. | `JobOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `JobOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `environment` | text | yes |  |
-| `repository` | text | yes |  |
-| `select` | list of text | yes |  |
-| `upstream` | true or false | yes |  |
-| `downstream` | true or false | yes |  |
-| `cron` | text or null | yes |  |
-| `timezone` | text or null | yes |  |
-| `state` | text | yes |  |
-| `paused` | true or false | yes |  |
-| `next_run_at` | text (date-time) or null | yes |  |
-| `next_run_local` | text or null | yes |  |
-| `waiting_for` | mapping of text to any or null | yes |  |
-| `waits_for_run_id` | text (uuid) or null | yes |  |
-| `last_run_id` | text (uuid) or null | yes |  |
-| `last_run_status` | text or null | yes |  |
-| `last_run_trigger` | text or null | yes |  |
-| `last_run_at` | text (date-time) or null | yes |  |
-| `waiting_since` | text (date-time) or null | no |  |
-| `waiting_trigger` | text or null | no |  |
-| `triggers` | list of `ScheduleTriggerOut` or `DeployTriggerOut` or `OnDemandTriggerOut` | yes |  |
-| `actions` | list of text | no |  |
-| `commit_sha` | text | yes |  |
-| `source_url` | text or null | yes |  |
-| `notify` | `NotifyOut` or null | no |  |
-| `paused_by` | text or null | no |  |
-| `paused_at` | text (date-time) or null | no |  |
+| `name` | text | yes | The job's name. |
+| `environment` | text | yes | Environment name. |
+| `repository` | text | yes | Repository name. |
+| `select` | list of text | yes | The selection's patterns. |
+| `upstream` | true or false | yes | Whether ancestors are added. |
+| `downstream` | true or false | yes | Whether descendants are added. |
+| `cron` | text or null | yes | The cron expression, or null for a job without a schedule here. |
+| `timezone` | text or null | yes | The schedule's IANA zone, or null without a schedule. |
+| `state` | text | yes | ``scheduled``, ``paused``, ``waiting`` (a start waits for the active run), ``waiting to start`` (a start waits and the project is free), ``no schedule``, ``no run principal`` or ``run principal unusable``. |
+| `paused` | true or false | yes | Whether the schedule is paused. |
+| `next_run_at` | text (date-time) or null | yes | The next scheduled time (UTC), or null. |
+| `next_run_local` | text or null | yes | The same moment in the job's zone, ISO 8601 with the offset. |
+| `waiting_for` | mapping of text to any or null | yes | Why a start waits (`job_waits`, `job_starts_soon`) or why the schedule cannot start (`no_run_principal`, `run_principal_unusable`): a stable `code` and one sentence in `message`; null otherwise. |
+| `waits_for_run_id` | text (uuid) or null | yes | For ``waiting``, the run it waits for. |
+| `last_run_id` | text (uuid) or null | yes | The job's latest run, if any. |
+| `last_run_status` | text or null | yes | Its status. |
+| `last_run_trigger` | text or null | yes | What started it. |
+| `last_run_at` | text (date-time) or null | yes | When it was created. |
+| `waiting_since` | text (date-time) or null | no | For a start that waits (``waiting`` or ``waiting to start``), when it was first asked for; a later request merges into it and keeps this time. Null otherwise. Who asked is not shown here. |
+| `waiting_trigger` | text or null | no | For a start that waits, what first asked for it: ``schedule``, ``api``, ``manual`` or ``deploy``, the request `waiting_since` names. Null otherwise, and for an older waiting start that merged several requests. The run that begins can run as another trigger: a schedule that merges into a start by hand makes it a scheduled run. |
+| `triggers` | list of `ScheduleTriggerOut` or `DeployTriggerOut` or `OnDemandTriggerOut` | yes | How the job starts, schedule first: a ``schedule`` trigger when the job has a schedule in this environment, a ``deploy`` trigger when it starts after each deploy here, and the ``on_demand`` trigger every job has, last. Kinds may be added. |
+| `actions` | list of text | no | The words of what the caller's rights allow on it: ``run``, ``pause``, ``resume``. Rights only, as for a table's `actions`: offer a control only when the word is listed and the job's state allows it (Pause for an unpaused job with a schedule, Resume for a paused one); the server decides every request again. |
+| `commit_sha` | text | yes | The commit of the project version deployed in the environment. |
+| `source_url` | text or null | yes | The link to ``lakana.yaml`` at that commit on the repository's git host; null for a repository without a known host. |
+| `notify` | `NotifyOut` or null | no | Where the job reports; null for a job without a usable `notify:`. |
+| `paused_by` | text or null | no | The name of the principal that paused the schedule, shown to every reader of the environment as a run's `triggered_by` is; null when it is not paused or that principal was deleted. |
+| `paused_at` | text (date-time) or null | no | When the schedule was paused; null when it is not paused. |
 
 ## `POST /api/v1/environments/{env}/jobs/{job}/resume`
 
@@ -203,55 +201,54 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `job` | path | yes | text | The job's name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `JobRunRequest`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `repository` | text | yes |  |
+| `repository` | text | yes | Repository name. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `JobOut` |
+| `200` | The job. | `JobOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `JobOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `environment` | text | yes |  |
-| `repository` | text | yes |  |
-| `select` | list of text | yes |  |
-| `upstream` | true or false | yes |  |
-| `downstream` | true or false | yes |  |
-| `cron` | text or null | yes |  |
-| `timezone` | text or null | yes |  |
-| `state` | text | yes |  |
-| `paused` | true or false | yes |  |
-| `next_run_at` | text (date-time) or null | yes |  |
-| `next_run_local` | text or null | yes |  |
-| `waiting_for` | mapping of text to any or null | yes |  |
-| `waits_for_run_id` | text (uuid) or null | yes |  |
-| `last_run_id` | text (uuid) or null | yes |  |
-| `last_run_status` | text or null | yes |  |
-| `last_run_trigger` | text or null | yes |  |
-| `last_run_at` | text (date-time) or null | yes |  |
-| `waiting_since` | text (date-time) or null | no |  |
-| `waiting_trigger` | text or null | no |  |
-| `triggers` | list of `ScheduleTriggerOut` or `DeployTriggerOut` or `OnDemandTriggerOut` | yes |  |
-| `actions` | list of text | no |  |
-| `commit_sha` | text | yes |  |
-| `source_url` | text or null | yes |  |
-| `notify` | `NotifyOut` or null | no |  |
-| `paused_by` | text or null | no |  |
-| `paused_at` | text (date-time) or null | no |  |
+| `name` | text | yes | The job's name. |
+| `environment` | text | yes | Environment name. |
+| `repository` | text | yes | Repository name. |
+| `select` | list of text | yes | The selection's patterns. |
+| `upstream` | true or false | yes | Whether ancestors are added. |
+| `downstream` | true or false | yes | Whether descendants are added. |
+| `cron` | text or null | yes | The cron expression, or null for a job without a schedule here. |
+| `timezone` | text or null | yes | The schedule's IANA zone, or null without a schedule. |
+| `state` | text | yes | ``scheduled``, ``paused``, ``waiting`` (a start waits for the active run), ``waiting to start`` (a start waits and the project is free), ``no schedule``, ``no run principal`` or ``run principal unusable``. |
+| `paused` | true or false | yes | Whether the schedule is paused. |
+| `next_run_at` | text (date-time) or null | yes | The next scheduled time (UTC), or null. |
+| `next_run_local` | text or null | yes | The same moment in the job's zone, ISO 8601 with the offset. |
+| `waiting_for` | mapping of text to any or null | yes | Why a start waits (`job_waits`, `job_starts_soon`) or why the schedule cannot start (`no_run_principal`, `run_principal_unusable`): a stable `code` and one sentence in `message`; null otherwise. |
+| `waits_for_run_id` | text (uuid) or null | yes | For ``waiting``, the run it waits for. |
+| `last_run_id` | text (uuid) or null | yes | The job's latest run, if any. |
+| `last_run_status` | text or null | yes | Its status. |
+| `last_run_trigger` | text or null | yes | What started it. |
+| `last_run_at` | text (date-time) or null | yes | When it was created. |
+| `waiting_since` | text (date-time) or null | no | For a start that waits (``waiting`` or ``waiting to start``), when it was first asked for; a later request merges into it and keeps this time. Null otherwise. Who asked is not shown here. |
+| `waiting_trigger` | text or null | no | For a start that waits, what first asked for it: ``schedule``, ``api``, ``manual`` or ``deploy``, the request `waiting_since` names. Null otherwise, and for an older waiting start that merged several requests. The run that begins can run as another trigger: a schedule that merges into a start by hand makes it a scheduled run. |
+| `triggers` | list of `ScheduleTriggerOut` or `DeployTriggerOut` or `OnDemandTriggerOut` | yes | How the job starts, schedule first: a ``schedule`` trigger when the job has a schedule in this environment, a ``deploy`` trigger when it starts after each deploy here, and the ``on_demand`` trigger every job has, last. Kinds may be added. |
+| `actions` | list of text | no | The words of what the caller's rights allow on it: ``run``, ``pause``, ``resume``. Rights only, as for a table's `actions`: offer a control only when the word is listed and the job's state allows it (Pause for an unpaused job with a schedule, Resume for a paused one); the server decides every request again. |
+| `commit_sha` | text | yes | The commit of the project version deployed in the environment. |
+| `source_url` | text or null | yes | The link to ``lakana.yaml`` at that commit on the repository's git host; null for a repository without a known host. |
+| `notify` | `NotifyOut` or null | no | Where the job reports; null for a job without a usable `notify:`. |
+| `paused_by` | text or null | no | The name of the principal that paused the schedule, shown to every reader of the environment as a run's `triggered_by` is; null when it is not paused or that principal was deleted. |
+| `paused_at` | text (date-time) or null | no | When the schedule was paused; null when it is not paused. |
 
 ## `POST /api/v1/environments/{env}/jobs/{job}/notify-test`
 
@@ -265,30 +262,29 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `job` | path | yes | text | The job's name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `JobRunRequest`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `repository` | text | yes |  |
+| `repository` | text | yes | Repository name. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `202` | Successful Response | `NotifyTestOut` |
+| `202` | The delivery id. | `NotifyTestOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `NotifyTestOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `delivery_id` | text (uuid) | yes |  |
+| `delivery_id` | text (uuid) | yes | The delivery to read with ``GET /environments/{env}/notifications/{delivery_id}``. |
 
 ## `GET /api/v1/environments/{env}/notifications/{delivery_id}`
 
@@ -302,29 +298,28 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `delivery_id` | path | yes | text (uuid) | The notification delivery's id, as returned when the test was queued. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `DeliveryOut` |
+| `200` | Its state, attempts and short result. | `DeliveryOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `DeliveryOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `event` | text | yes |  |
-| `state` | text | yes |  |
-| `attempts` | whole number | yes |  |
-| `max_attempts` | whole number | yes |  |
-| `last_result` | text or null | yes |  |
-| `delivered_at` | text (date-time) or null | yes |  |
-| `job` | text | yes |  |
-| `repository` | text | yes |  |
-| `next_attempt_at` | text (date-time) or null | yes |  |
+| `id` | text (uuid) | yes | The delivery id: the ``delivery_id`` a receiver sees, and what ``GET /environments/{env}/notifications/{id}`` takes. |
+| `event` | text | yes | ``failed``, ``recovered``, ``columns_changed``, ``health`` or ``test``. |
+| `state` | text | yes | ``pending``, ``delivered`` or ``failed``. |
+| `attempts` | whole number | yes | Attempts made so far. |
+| `max_attempts` | whole number | yes | Attempts before the delivery counts as failed. |
+| `last_result` | text or null | yes | A short text on the last attempt; never the URL. |
+| `delivered_at` | text (date-time) or null | yes | When it was delivered. |
+| `job` | text | yes | The job. |
+| `repository` | text | yes | Repository name. |
+| `next_attempt_at` | text (date-time) or null | yes | When the next attempt is due; null once the delivery is over. |
