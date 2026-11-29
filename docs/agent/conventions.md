@@ -385,10 +385,26 @@ as whole tokens, so `Simplified BSD` is not MPL), with
 each family's more specific needle checked before a more general one that would also match
 it (AGPL/LGPL before the bare GPL needle, since their names contain it).
 
+**Only a licence known to be permissive passes (#695).** A licence that matches no family passes
+only when it is on `PERMISSIVE`: the permissive SPDX ids some dependency uses today (Apache-2.0,
+MIT, MIT-0, MIT-CMU, BSD-2-Clause, BSD-3-Clause, PSF-2.0, Python-2.0, ISC, 0BSD, BlueOak-1.0.0,
+CC0-1.0) and the six trove classifier names `pip-licenses` reports (`Apache Software License`,
+`Apache License 2.0`, `BSD License`, `MIT License`, `ISC License (ISCL)`, `Python Software
+Foundation License`), compared without regard to case. Anything else (`Custom`, `Proprietary`,
+`CC-BY-4.0`, a permissive licence no dependency used before, such as Unlicense or Zlib) fails as
+UNLISTED, naming the package, its licence and the next step: an entry in `ACCEPTED_LICENCES`,
+keyed by the exact package name and the licence, with a one-line reason, or another
+dependency. A permissive licence is added to `PERMISSIVE` when a dependency first needs it,
+never ahead. Entries today: `spdx-exceptions` (CC-BY-3.0) and `caniuse-lite` (CC-BY-4.0), npm
+data read at build time, and `pycryptodome` (Public Domain, beside BSD; test only). An entry no
+package relies on fails as stale. A Python distribution with several classifiers is reported
+with them joined by `; `; they count as alternatives (`OR`), so `BSD License; Public Domain`
+passes under BSD.
+
 The same script covers **npm**: any `package-lock.json` in the repo (lockfileVersion 2/3,
 which records a `license` per package) is checked under the same families and the same
 `ALLOWLIST` (matched by package name). SPDX expressions are parsed: `OR` passes if any
-alternative is permissive, `AND` fails if any term is forbidden. A package with no `license`
+alternative is permissive, `AND` fails if any term is forbidden or unlisted. A package with no `license`
 field fails as UNKNOWN, a malformed expression (unbalanced parenthesis, dangling `OR`) as
 UNPARSEABLE, and `UNLICENSED`, `SEE LICENSE IN ...` and `LicenseRef-*` as NO-GRANT/OPAQUE unless
 allowlisted. Workspace members and `link` entries are first-party and skipped. `pnpm-lock.yaml`, `yarn.lock` and v1 lockfiles are refused with an

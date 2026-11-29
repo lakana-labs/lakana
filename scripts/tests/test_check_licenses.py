@@ -8,11 +8,15 @@ from pathlib import Path
 import pytest
 
 from scripts.check_licenses import (
+    ACCEPTED_LICENCES,
     ALLOWLIST,
+    PERMISSIVE,
     UNKNOWN_PYTHON_LICENCES,
+    UNLISTED,
     _canonical,
     classify,
     classify_expression,
+    classify_python,
     find_lockfiles,
     find_npm_violations,
     find_stale_unknown_entries,
@@ -41,9 +45,22 @@ def test_source_available_licenses_are_rejected() -> None:
     assert classify("Server Side Public License") == "SSPL"
 
 
-def test_unknown_license_is_allowed() -> None:
-    """An unrecognised licence string does not fail the build on its own."""
-    assert classify("Zope Public License") is None
+@pytest.mark.parametrize(
+    "licence",
+    [
+        "Zope Public License",
+        "Custom",
+        "Proprietary",
+        "Commercial",
+        "All rights reserved",
+        "CC-BY-4.0",
+    ],
+)
+def test_a_licence_off_the_permissive_list_fails_as_unlisted(licence: str) -> None:
+    """Before #695 a licence the check did not recognise passed, on both sides."""
+    assert classify(licence) == UNLISTED
+    assert classify_expression(licence) == UNLISTED
+    assert classify_python(licence) == UNLISTED
 
 
 def test_spdx_short_identifiers_are_rejected() -> None:
@@ -56,9 +73,12 @@ def test_spdx_short_identifiers_are_rejected() -> None:
 
 
 def test_boost_license_is_not_confused_with_business_source() -> None:
-    """BSL-1.0, the permissive Boost Software License, must not match BUSL."""
-    assert classify("BSL-1.0") is None
-    assert classify("Boost Software License 1.0") is None
+    """BSL-1.0, the permissive Boost Software License, must not match BUSL.
+
+    No dependency uses it yet, so it is not on the permissive list either (#695).
+    """
+    assert classify("BSL-1.0") == UNLISTED
+    assert classify("Boost Software License 1.0") == UNLISTED
 
 
 def test_weak_copyleft_licenses_are_rejected() -> None:
@@ -189,6 +209,7 @@ def _stub_python_side(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda *a, **k: type("R", (), {"stdout": json.dumps(_CLEAN_LISTING)})(),
     )
     monkeypatch.setattr("sys.argv", ["check_licenses"])
+    monkeypatch.setattr("scripts.check_licenses.ACCEPTED_LICENCES", {})
 
 
 def test_main_fails_on_python_violation(
@@ -331,7 +352,7 @@ def test_simplified_bsd_is_not_mpl() -> None:
         "Python-2.0",
         "Simplified BSD License",
     ]:
-        assert classify(ok) is None, ok
+        assert classify(ok) in {None, UNLISTED}, ok  # never MPL; off the list is UNLISTED
     assert classify("GPLv3") == "GPL"
     assert classify("LGPLv2.1") == "LGPL"
     assert classify("GPL-2.0-only WITH Classpath-exception-2.0") == "GPL"
@@ -603,3 +624,93 @@ def test_a_permissive_python_package_is_not_a_violation() -> None:
         find_violations([{"Name": "ok", "License": "MIT License", "Version": "1"}], frozenset())
         == []
     )
+
+
+@pytest.mark.parametrize("licence", sorted(PERMISSIVE))
+def test_every_permissive_licence_passes_in_any_case(licence: str) -> None:
+    """The list is compared without regard to case, alone and in an expression."""
+    assert classify(licence) is None
+    assert classify(licence.upper()) is None
+    assert classify_python(licence) is None
+    if " " not in licence:
+        assert classify_expression(f"{licence} AND MIT") is None
+
+
+def test_classifiers_joined_by_semicolons_are_alternatives() -> None:
+    """pip-licenses joins a distribution's classifiers with "; "; any of them may be chosen."""
+    assert classify_python("Apache Software License; BSD License") is None
+    assert classify_python("BSD License; Public Domain") is None
+    assert classify_python("Public Domain; Custom") == UNLISTED
+    assert classify_python("GNU General Public License v3; Custom") == "GPL"
+    assert classify_python("ISC License (ISCL)") is None  # parentheses of a name, no group
+    assert classify_python("GNU General Public License v3 (GPLv3)") == "GPL"  # read as a name
+    assert classify_python("Apache-2.0 OR BSD-3-Clause") is None
+    assert classify_python("Apache-2.0 AND MIT") is None
+
+
+def test_a_package_may_carry_its_accepted_licence_and_no_other() -> None:
+    """An entry names the package and the licence: another package, or licence, fails."""
+    accepted = frozenset({"CC-BY-4.0"})
+    used: set[str] = set()
+    assert classify("CC-BY-4.0", accepted, used) is None
+    assert used == {"CC-BY-4.0"}
+    assert classify("cc-by-4.0", accepted) is None
+    assert classify("CC-BY-3.0", accepted) == UNLISTED
+    assert classify("GPL-3.0-only", frozenset({"GPL-3.0-only"})) == "GPL"  # never for copyleft
+
+
+def test_the_accepted_licences_pass_for_their_packages_only() -> None:
+    """caniuse-lite's CC-BY-4.0 passes; the same licence on another package fails."""
+    lock = _lock(
+        {
+            "node_modules/caniuse-lite": {"license": "CC-BY-4.0"},
+            "node_modules/spdx-exceptions": {"license": "CC-BY-3.0"},
+            "node_modules/other-data": {"license": "CC-BY-4.0"},
+        }
+    )
+    used: set[tuple[str, str]] = set()
+    assert find_npm_violations(lock, frozenset(), used) == [("other-data", "CC-BY-4.0", UNLISTED)]
+    assert used == {("caniuse-lite", "CC-BY-4.0"), ("spdx-exceptions", "CC-BY-3.0")}
+    listing = [
+        {"Name": "pycryptodome", "License": "BSD License; Public Domain", "Version": "3"},
+        {"Name": "other", "License": "Public Domain", "Version": "1"},
+    ]
+    found: set[tuple[str, str]] = set()
+    assert find_violations(listing, frozenset(), found) == [("other", "Public Domain", UNLISTED)]
+    assert found == {("pycryptodome", "Public Domain")}
+
+
+def test_every_accepted_licence_has_a_reason_and_is_off_the_list() -> None:
+    """An entry is a decision: it says why, and it is not for a licence that passes anyway."""
+    for (name, licence), reason in ACCEPTED_LICENCES.items():
+        assert reason.strip(), name
+        assert licence.lower() not in {p.lower() for p in PERMISSIVE}, name
+        assert classify(licence) == UNLISTED, name
+
+
+def test_main_names_an_unlisted_licence_and_the_next_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The message names the package, its licence, and what to do."""
+    _stub_python_side(monkeypatch)
+    monkeypatch.setattr("scripts.check_licenses.REPO_ROOT", tmp_path)
+    (tmp_path / "package-lock.json").write_text(
+        json.dumps(_lock({"node_modules/closed": {"license": "Proprietary"}}))
+    )
+    assert main() == 1
+    err = capsys.readouterr().err
+    assert "npm package-lock.json: closed: Proprietary (UNLISTED: not on the permissive list" in err
+    assert "ACCEPTED_LICENCES (scripts/check_licenses.py), or pick another dependency" in err
+
+
+def test_main_fails_on_a_stale_accepted_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An entry no package relies on any longer is removed, like a stale unknown entry."""
+    _stub_python_side(monkeypatch)
+    monkeypatch.setattr("scripts.check_licenses.REPO_ROOT", tmp_path)
+    monkeypatch.setattr(
+        "scripts.check_licenses.ACCEPTED_LICENCES", {("gone", "CC-BY-4.0"): "Data."}
+    )
+    assert main() == 1
+    assert "gone CC-BY-4.0: stale ACCEPTED_LICENCES entry" in capsys.readouterr().err
