@@ -89,7 +89,8 @@ def _settings_text(settings: SignInSettings) -> str:
     Returns
     -------
     str
-        Three lines, and a fourth with the identity provider for an administrator.
+        Four lines (the fourth the token policy), and a fifth with the identity provider for
+        an administrator.
     """
     bounds = settings.bounds
     text = (
@@ -98,7 +99,12 @@ def _settings_text(settings: SignInSettings) -> str:
         f"Absolute lifetime: {settings.absolute_lifetime_minutes} minutes "
         f"({bounds.absolute_lifetime_minutes_min} to {bounds.absolute_lifetime_minutes_max})\n"
         f"Token window: {settings.token_provider_window_days} days "
-        f"({bounds.token_provider_window_days_min} to {bounds.token_provider_window_days_max})"
+        f"({bounds.token_provider_window_days_min} to {bounds.token_provider_window_days_max})\n"
+        f"New tokens: {settings.default_token_days} days by default, at most "
+        f"{settings.person_token_max_days} days for people, "
+        f"{settings.service_account_token_max_days} days for service accounts "
+        f"({bounds.token_max_days_min} to {bounds.token_max_days_max}); tokens without expiry "
+        f"{'allowed' if settings.allow_no_expiry else 'not allowed'}"
     )
     provider = settings.provider
     if provider is not None:
@@ -144,13 +150,46 @@ def settings(
             ),
         ),
     ] = None,
+    token_max_days: Annotated[
+        int | None,
+        typer.Option(
+            "--token-max-days",
+            min=1,
+            metavar="DAYS",
+            help="Let a person's new token work at most this many days (1 to 365; default 90).",
+        ),
+    ] = None,
+    service_account_token_max_days: Annotated[
+        int | None,
+        typer.Option(
+            "--service-account-token-max-days",
+            min=1,
+            metavar="DAYS",
+            help=(
+                "Let a service account's new token work at most this many days (1 to 365; "
+                "default 90)."
+            ),
+        ),
+    ] = None,
+    allow_no_expiry: Annotated[
+        bool | None,
+        typer.Option(
+            "--allow-tokens-without-expiry/--no-tokens-without-expiry",
+            help=(
+                "Allow, or stop allowing, new tokens that never expire, for whoever asks for "
+                "one explicitly (lakana token issue --expires-in never). Off by default."
+            ),
+        ),
+    ] = None,
 ) -> None:
-    """Show or change how long browser sessions last, and the token window of linked people.
+    """Show or change how long browser sessions last, the token window and the token policy.
 
-    Without options it shows the idle timeout and the absolute lifetime in minutes and the
-    token window in days, with their bounds, and to an administrator the identity provider with
-    its counts. Changing them needs the ADMIN role; new lengths apply to new sessions (open ones
-    keep theirs), a new token window to the next request with a token.
+    Without options it shows the idle timeout and the absolute lifetime in minutes, the token
+    window in days, with their bounds, the token policy, and to an administrator the identity
+    provider with its counts. Changing them needs the ADMIN role; new lengths apply to new
+    sessions (open ones keep theirs), a new token window to the next request with a token, a
+    new token policy to tokens issued from now on (issued ones keep their expiry; 'lakana token
+    list' marks those that exceed it).
 
     Parameters
     ----------
@@ -162,16 +201,30 @@ def settings(
         `--absolute-lifetime`: the new absolute lifetime in minutes.
     token_window
         `--token-window-days`: the new token window in days.
+    token_max_days
+        `--token-max-days`: the longest a person's new token may work, in days.
+    service_account_token_max_days
+        `--service-account-token-max-days`: the same for a service account's.
+    allow_no_expiry
+        `--allow-tokens-without-expiry` or `--no-tokens-without-expiry`.
     """
     state = state_of(ctx)
     resource = state.client().sign_in_settings
     lengths = idle_timeout is not None or absolute_lifetime is not None
-    changing = lengths or token_window is not None
+    policy = (
+        token_max_days is not None
+        or service_account_token_max_days is not None
+        or allow_no_expiry is not None
+    )
+    changing = lengths or token_window is not None or policy
     if changing:
         current = resource.update(
             idle_timeout_minutes=idle_timeout,
             absolute_lifetime_minutes=absolute_lifetime,
             token_provider_window_days=token_window,
+            person_token_max_days=token_max_days,
+            service_account_token_max_days=service_account_token_max_days,
+            allow_no_expiry=allow_no_expiry,
         )
     else:
         current = resource.get()
@@ -183,6 +236,12 @@ def settings(
         _output.next_step(state, "The new lengths apply to new sessions; open ones keep theirs.")
     if token_window is not None:
         _output.next_step(state, "The new token window applies to the next request with a token.")
+    if policy:
+        _output.next_step(
+            state,
+            "The token policy applies to tokens issued from now on; issued ones keep their "
+            "expiry, and 'lakana token list' marks those that exceed it.",
+        )
 
 
 def register(app: typer.Typer) -> None:

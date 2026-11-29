@@ -21,12 +21,15 @@ Run it as the server operator, with the profile 'lakana bundle init' saved (it h
 
 Usage: `lakana sign-in settings [OPTIONS]`
 
-Show or change how long browser sessions last, and the token window of linked people.
+Show or change how long browser sessions last, the token window and the token policy.
 
-Without options it shows the idle timeout and the absolute lifetime in minutes and the token window in days, with their bounds, and to an administrator the identity provider with its counts. Changing them needs the ADMIN role; new lengths apply to new sessions (open ones keep theirs), a new token window to the next request with a token.
+Without options it shows the idle timeout and the absolute lifetime in minutes, the token window in days, with their bounds, the token policy, and to an administrator the identity provider with its counts. Changing them needs the ADMIN role; new lengths apply to new sessions (open ones keep theirs), a new token window to the next request with a token, a new token policy to tokens issued from now on (issued ones keep their expiry; 'lakana token list' marks those that exceed it).
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `--idle-timeout` | whole number, 1 or more | none | End a session after this many minutes without use (15 to 1440). |
 | `--absolute-lifetime` | whole number, 1 or more | none | End a session this many minutes after sign-in at the latest (60 to 43200). |
 | `--token-window-days` | whole number, 1 or more | none | Let a person linked to the identity provider use their personal tokens this many days after their last sign-in there (1 to 365). |
+| `--token-max-days` | whole number, 1 or more | none | Let a person's new token work at most this many days (1 to 365; default 90). |
+| `--service-account-token-max-days` | whole number, 1 or more | none | Let a service account's new token work at most this many days (1 to 365; default 90). |
+| `--allow-tokens-without-expiry` / `--no-tokens-without-expiry` | flag | none | Allow, or stop allowing, new tokens that never expire, for whoever asks for one explicitly (lakana token issue --expires-in never). Off by default. |

@@ -28,13 +28,22 @@
     "create": "Create a token",
     "nameHelp": "Say where you use it, such as laptop or nightly-export.",
     "submit": "Create",
-    "region": "Your API tokens"
+    "region": "Your API tokens",
+    "expires": "Expires",
+    "days_one": "{{count}} day",
+    "days_other": "{{count}} days",
+    "defaultDays_one": "{{count}} day (the default)",
+    "defaultDays_other": "{{count}} days (the default)",
+    "never": "Never",
+    "neverHelp": "A token that never expires never stops working until it is revoked. The audit log records it."
   },
   "shown": {
     "title": "Your new token {{name}}",
     "copy": "Copy token",
     "login": "It is shown only now. On your computer, run this and paste the token when it asks:",
-    "command": "lakana login --url {{- origin}}"
+    "command": "lakana login --url {{- origin}}",
+    "until": "It works until {{when}}.",
+    "forever": "It never expires."
   },
   "personal": {
     "count_one": "{{count}} personal token",
@@ -72,5 +81,7 @@
     "region": "Live task tokens"
   },
   "more": "Show more",
-  "copyCommand": "Copy command"
+  "copyCommand": "Copy command",
+  "exceeds": "Exceeds policy",
+  "exceedsNote": "Exceeds policy: the token lives longer than this instance now allows a new token to, with no expiry or more days than the maximum. It keeps working until it ends; create a new one, use it instead, and revoke this one."
 }

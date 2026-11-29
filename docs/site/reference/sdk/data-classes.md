@@ -752,6 +752,16 @@ What `Client.environments.usage` returns: the storage one environment takes.
 | `total_bytes` | `int` | `tables`, `dropped_tables`, `artifacts` and `code_archives` added up. |
 | `complete` | `bool` | Whether every size was known; when `False`, `total_bytes` is a floor. |
 
+## `ExpiringToken`
+
+One of your personal tokens that stops working within seven days.
+
+| Field | Type | Description |
+|---|---|---|
+| `key_id` | `str` | The token's key id. |
+| `name` | `str` | Its name. |
+| `expires_at` | `datetime` | When it stops working. |
+
 ## `ExternalTable`
 
 A registered raw-zone table backed by files already on storage.
@@ -1059,6 +1069,7 @@ A freshly issued PAT, shown here exactly once.
 | `key_id` | `str` | The public lookup key. |
 | `name` | `str` | The label given at issuance. |
 | `token` | `str` | The full token value. It is left out of the object's `repr`, so it never appears in a stray `repr()` or log line, as the client's own `repr` masks its token. |
+| `expires_at` | `datetime | None` | When the token stops working; `None` for a token that never expires (or from a server that does not say). |
 
 ## `Job`
 
@@ -2142,6 +2153,8 @@ The limits an administrator may set the session lengths between, in minutes.
 | `absolute_lifetime_minutes_max` | `int` | The longest absolute lifetime. |
 | `token_provider_window_days_min` | `int` | The shortest token window, in days. |
 | `token_provider_window_days_max` | `int` | The longest token window, in days. |
+| `token_max_days_min` | `int` | The shortest maximum lifetime of new tokens, in days. |
+| `token_max_days_max` | `int` | The longest maximum lifetime of new tokens, in days. |
 
 ## `SignInProvider`
 
@@ -2165,6 +2178,10 @@ How long browser sessions last, in minutes, and the token window of linked peopl
 | `bounds` | `SignInBounds` | The limits each may be set between. |
 | `token_provider_window_days` | `int` | How long a linked person's personal tokens work after their last sign-in through the identity provider, in days. |
 | `provider` | `SignInProvider | None` | The identity provider and its counts, for an administrator while OIDC sign-in is on. |
+| `default_token_days` | `int` | How long a new personal access token works when no expiry is asked for. |
+| `person_token_max_days` | `int` | The longest a new token of a person may work, in days. |
+| `service_account_token_max_days` | `int` | The longest a new token of a service account may work, in days. |
+| `allow_no_expiry` | `bool` | Whether a new token may be issued that never expires. |
 
 ## `StatusDetail`
 
@@ -2583,6 +2600,7 @@ A previously issued PAT, as listed. Never carries a secret.
 | `created_at` | `datetime | None` | When the token was issued; `None` from a server that does not say. |
 | `expires_at` | `datetime | None` | When the token stops working, or `None` if it never expires (or the server does not say). |
 | `revoked_at` | `datetime | None` | When the token was revoked, or `None` while it is not (or the server does not say). |
+| `exceeds_policy` | `bool` | Whether the working token lives longer than the instance's token policy would let a new one (no expiry, or more days than the maximum); replace it with one that fits. |
 
 ## `TokenPage`
 
@@ -2696,6 +2714,7 @@ Who the configured credential authenticates as.
 | `ci_token` | `CiTokenScope | None` | The scope, when the credential is a CI token; `None` otherwise. |
 | `language` | `str | None` | Your preferred language for catalog texts; `None` when you set none (or the server is older than this field). |
 | `token_window_ends_at` | `datetime | None` | For a person linked to the organisation's identity provider: until when your personal tokens work without another sign-in there; `None` when your tokens have no such window. |
+| `expiring_tokens` | `tuple[ExpiringToken, ...]` | Your own personal tokens that stop working within seven days, the soonest first; empty for a task or CI token (or from a server older than this field). |
 
 ## `WorkerCaches`
 

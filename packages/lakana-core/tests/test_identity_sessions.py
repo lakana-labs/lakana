@@ -360,11 +360,17 @@ def test_changed_limits_apply_to_new_sessions_only(
             "idle_seconds": 43200,
             "absolute_seconds": 604800,
             "token_provider_window_days": 30,
+            "person_token_max_days": 90,
+            "service_account_token_max_days": 90,
+            "allow_no_expiry": False,
         },
         "after": {
             "idle_seconds": 3600,
             "absolute_seconds": 172800,
             "token_provider_window_days": 30,
+            "person_token_max_days": 90,
+            "service_account_token_max_days": 90,
+            "allow_no_expiry": False,
         },
     }
 

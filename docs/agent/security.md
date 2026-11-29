@@ -6528,6 +6528,43 @@ fuller text of each part where it already lives.
     `e2e-server/sign-in-configuration.spec.ts` (the real bootstrap secret and master key in neither
     the answer nor the page).
 
+## Token expiry and the token policy (#517, #393)
+
+Core: `lakana_core.identity.token_policy`, applied in `PatService.issue`; settings through
+`SessionService.set_limits` (`PATCH /api/v1/settings/sign-in`).
+
+- **Every PAT `PatService.issue` makes is judged by `token_expiry`, in core.** No expiry asked
+  for: `DEFAULT_TOKEN_DAYS` (90) or the owner's kind's shorter maximum. An expiry past the
+  maximum (`person_max_days` for a `USER`, `service_account_max_days` for a `SERVICE_ACCOUNT`,
+  each 1 to 365, default 90) is `ValidationError` naming the limit; `no_expiry` is refused unless
+  `allow_no_expiry` (off by default), and with it an expiry is refused too. The REST route, the
+  CLI, the web interface and `lakana login` (`cli_grants`, which passes `now=` and no expiry, so it
+  follows the default and a shorter maximum) all reach that one check; never add a path that
+  inserts a `PersonalAccessToken` row without it. Only `bootstrap=True`
+  (`lakana_core.bootstrap`, the operator's token) skips it and stores no expiry.
+- **The audit.** `PAT_ISSUED` records `expires_at` (ISO or `null`) and, for an allowed token
+  without expiry, `no_expiry: true` (a shown field, `lakana_core.audit.content`). A policy change
+  is `SIGN_IN_SETTINGS_CHANGED` with `person_token_max_days`, `service_account_token_max_days` and
+  `allow_no_expiry` in `before` and `after`, in the same transaction, ADMIN role and step-up as the
+  session lengths. A stored value is read strictly (`_whole_number`: JSON `true` is never a number
+  of days), and anything unreadable falls back to the default, which is the strict side.
+- **Enforcement stays in `PatService.verify`,** which every credential path calls: REST and the
+  Iceberg REST catalog (`deps.get_principal`), a session a local link started from the token
+  (`source_pat_id`, ended as `token_revoked`), a task token minted with it (`_minting_pat_works`).
+  There is no PostgreSQL-wire endpoint. An expired token's 401 (`EXPIRED_MESSAGE`) names the
+  date and the next step; it is raised only after the secret verified, so it tells nothing to
+  someone without the token. Pins: `test_token_policy.py` (core), `test_token_expiry.py` (server:
+  the 401 on `/api/v1/whoami` and `/v1/dev/namespaces`).
+- **Old tokens are not cut off.** A PAT issued before the policy keeps `expires_at` `NULL` and
+  works until revoked (maintainer decision, 2026-11-29); `exceeds_policy` (`ListedPat`, every
+  token list) marks it, and any live token whose lifetime from `created_at` passes today's
+  maximum, so an administrator can find and replace them. Never the bootstrap token, a revoked
+  or an expired one. **Residual:** such a token is as strong as before until it is replaced.
+- **The notice reads only one's own rows.** `PatService.expiring` lists the caller's own live
+  tokens ending within `EXPIRY_NOTICE` (7 days) for `whoami.expiring_tokens`; a task or CI token
+  gets `[]`. It is the same for a session and a token of the person, so `test_session_parity.py`
+  holds.
+
 ## Governed table creation and append (M4a)
 
 - **The append path runs in the API process and executes no SQL.**

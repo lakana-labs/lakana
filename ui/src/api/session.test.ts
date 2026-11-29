@@ -94,25 +94,25 @@ describe("session", () => {
       true,
       true,
       true,
-      { name: "kim", admin: true, noAccessYet: false, mayDeploy: true, picture: null },
+      { name: "kim", admin: true, noAccessYet: false, mayDeploy: true, picture: null, expiringTokens: [] },
     ],
     [
       false,
       true,
       true,
-      { name: "kim", admin: false, noAccessYet: false, mayDeploy: true, picture: null },
+      { name: "kim", admin: false, noAccessYet: false, mayDeploy: true, picture: null, expiringTokens: [] },
     ],
     [
       false,
       true,
       false,
-      { name: "kim", admin: false, noAccessYet: false, mayDeploy: false, picture: null },
+      { name: "kim", admin: false, noAccessYet: false, mayDeploy: false, picture: null, expiringTokens: [] },
     ],
     [
       false,
       false,
       false,
-      { name: "kim", admin: false, noAccessYet: true, mayDeploy: false, picture: null },
+      { name: "kim", admin: false, noAccessYet: true, mayDeploy: false, picture: null, expiringTokens: [] },
     ],
   ])(
     "reads admin %s, access %s and deploy %s from whoami",
@@ -135,6 +135,18 @@ describe("session", () => {
     });
 
     await expect(myAccess()).resolves.toMatchObject({ picture: "e1" });
+  });
+
+  it("reads one's tokens that end within seven days from whoami", async () => {
+    const soon = { key_id: "k7", name: "laptop", expires_at: "2026-12-03T09:00:00Z" };
+    fakeServer({
+      "GET /api/v1/whoami": {
+        status: 200,
+        body: { ...(whoami("kim", false, true) as object), expiring_tokens: [soon] },
+      },
+    });
+
+    await expect(myAccess()).resolves.toMatchObject({ expiringTokens: [soon] });
   });
 
   it("lists notices in the background and dismisses one", async () => {

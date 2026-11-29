@@ -145,6 +145,7 @@ def test_token_issue_json_is_one_valid_document(tmp_path: Path) -> None:
         "key_id": "k9",
         "name": "ci",
         "token": "lakana_pat_k9_newsecret",
+        "expires_at": None,
     }
     assert "can't be shown again" in result.stderr
 
@@ -335,3 +336,88 @@ def test_cli_unlink_provider_asks_then_unlinks(tmp_path: Path) -> None:
     assert [(r.method, r.url.path) for r in api.requests] == [
         ("DELETE", "/api/v1/principals/carol/oidc-link")
     ]
+
+
+# -- token expiry (#517, #393) ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("option", "sent"),
+    [
+        ((), {"name": "ci"}),
+        (("--expires-in", "30d"), {"name": "ci", "expires_in_days": 30}),
+        (("--expires-in", "7"), {"name": "ci", "expires_in_days": 7}),
+        (("--expires-in", "never"), {"name": "ci", "no_expiry": True}),
+    ],
+)
+def test_token_issue_sends_the_expiry(
+    tmp_path: Path, option: tuple[str, ...], sent: dict[str, object]
+) -> None:
+    api = FakeApi()
+    api.on(
+        "POST",
+        "/api/v1/principals/bob/tokens",
+        status=201,
+        json={
+            "key_id": "k9",
+            "name": "ci",
+            "token": "lakana_pat_k9_newsecret",
+            "expires_at": "2027-02-27T09:00:00Z",
+        },
+    )
+    result = invoke(make_state(tmp_path, api), "token", "issue", "bob", "ci", *option)
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(api.requests[0].content) == sent
+    assert "expires on 2027-02-27 09:00 UTC" in result.stdout
+
+
+def test_token_issue_says_a_token_never_expires(tmp_path: Path) -> None:
+    api = FakeApi()
+    api.on(
+        "POST",
+        "/api/v1/principals/bob/tokens",
+        status=201,
+        json={"key_id": "k9", "name": "ci", "token": "lakana_pat_k9_s", "expires_at": None},
+    )
+    result = invoke(
+        make_state(tmp_path, api), "token", "issue", "bob", "ci", "--expires-in", "never"
+    )
+    assert result.exit_code == 0, result.stderr
+    assert "never expires" in result.stdout
+
+
+@pytest.mark.parametrize("value", ["0d", "3w", "soon", "-1"])
+def test_token_issue_refuses_an_expiry_it_cannot_read(tmp_path: Path, value: str) -> None:
+    api = FakeApi()
+    result = invoke(make_state(tmp_path, api), "token", "issue", "bob", "ci", "--expires-in", value)
+    assert result.exit_code == 2
+    assert "--expires-in" in result.stderr
+    assert api.requests == []
+
+
+def test_token_issue_passes_the_policys_refusal_on(tmp_path: Path) -> None:
+    detail = (
+        "Tokens of people may live at most 90 days on this instance (asked for 120 days). "
+        "Choose 90 days or fewer, or ask an administrator to raise the maximum (up to 365 "
+        "days): lakana sign-in settings."
+    )
+    api = FakeApi()
+    api.on("POST", "/api/v1/principals/bob/tokens", status=422, json={"detail": detail})
+    result = invoke(
+        make_state(tmp_path, api), "token", "issue", "bob", "ci", "--expires-in", "120d"
+    )
+    assert result.exit_code == 8
+    assert "at most 90 days" in " ".join(result.stderr.split())
+
+
+def test_token_list_marks_a_token_past_the_policy(tmp_path: Path) -> None:
+    api = FakeApi()
+    api.on(
+        "GET",
+        "/api/v1/principals/bob/tokens",
+        json=[{**_TOKEN_ROW, "exceeds_policy": True}],
+    )
+    result = invoke(make_state(tmp_path, api), "token", "list", "bob")
+    assert result.exit_code == 0, result.stderr
+    assert "exceeds_policy" in result.stdout
+    assert "True" in result.stdout

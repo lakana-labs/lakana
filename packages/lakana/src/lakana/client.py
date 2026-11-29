@@ -20,6 +20,7 @@ from lakana._http import HttpTransport
 from lakana._models import (
     CiToken,
     CiTokenScope,
+    ExpiringToken,
     InstanceInfo,
     InstanceStatus,
     QueryStatus,
@@ -620,5 +621,13 @@ def _whoami_from_json(body: dict[str, Any]) -> Whoami:
             datetime.fromisoformat(body["token_window_ends_at"])
             if body.get("token_window_ends_at")
             else None
+        ),
+        expiring_tokens=tuple(
+            ExpiringToken(
+                key_id=item["key_id"],
+                name=item["name"],
+                expires_at=datetime.fromisoformat(item["expires_at"]),
+            )
+            for item in body.get("expiring_tokens") or ()
         ),
     )

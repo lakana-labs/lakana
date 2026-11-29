@@ -336,6 +336,10 @@
       "step_up": "Confirmed with <name/>. Do it again now; it won't ask for 15 minutes.",
       "link": "You now sign in through <name/>. Your passkeys are kept but no longer sign you in.",
       "provider": "the identity provider"
+    },
+    "tokenExpiry": {
+      "label": "API tokens that end soon",
+      "line": "Your API token <name/> stops working on {{date}}. Create a new one under <tokens>API tokens</tokens> and use it instead."
     }
   },
   "copy": {
@@ -611,7 +615,7 @@
   },
   "settings": {
     "signIn": {
-      "intro": "How long a browser session lasts. API tokens are not affected. Saving asks for a passkey touch when yours is older than 15 minutes.",
+      "intro": "How long a browser session lasts, and how long a new API token may work. Saving asks for a passkey touch when yours is older than 15 minutes.",
       "idle": "Idle timeout in minutes",
       "idleHelp": "A session ends after this long without anything the person did. Between {{min}} and {{max}} minutes ({{minText}} to {{maxText}}).",
       "absolute": "Longest session in minutes",

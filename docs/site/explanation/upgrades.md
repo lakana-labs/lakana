@@ -141,6 +141,45 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 ## Notes for the next release
 
+### New API tokens expire after 90 days (breaking)
+
+No migration. A personal or service-account token issued from this release on expires: after 90
+days unless its request says otherwise (`lakana token issue NAME LABEL --expires-in 30d`,
+`expires_in_days` over REST, **Expires** in the web interface), and at most after the instance's
+maximum, 90 days for people and for service accounts unless an administrator raises it (up to 365
+days: Settings → Sign-in, **API tokens**, or `lakana sign-in settings --token-max-days DAYS
+--service-account-token-max-days DAYS`). A longer expiry is refused with `422` naming the limit. A
+token that never expires (`--expires-in never`, `no_expiry`) is refused unless an administrator
+allows it for the instance (`lakana sign-in settings --allow-tokens-without-expiry`; off by
+default); each one is then recorded in the audit log as `PAT_ISSUED` with `no_expiry: true`.
+`lakana login`'s token keeps its 90 days, or the shorter maximum.
+
+**Tokens you already have keep working, without expiry, until you revoke them.** The token lists
+(`lakana token list`, `lakana token list --all`, Settings → Access → Tokens and your own API
+tokens) now show `exceeds_policy` (**Exceeds policy** in the web interface) for every token that
+lives longer than a new one may, so you can find them. To give one an expiry, replace it: issue a
+new token, put it where the old one is used (a CI secret, a script's `LAKANA_TOKEN`, a profile with
+`lakana login`), and revoke the old one:
+
+<!-- not tested: needs tokens issued before this release, and OLD_KEY_ID is a placeholder -->
+```bash
+lakana token list --all                       # exceeds_policy: True marks the old tokens
+lakana token issue ci-prod github-prod        # expires in 90 days; --expires-in up to the maximum
+lakana token revoke ci-prod OLD_KEY_ID --yes
+```
+
+Scripts and CI jobs that store a token for good must now replace it before it expires: seven
+days before, `lakana whoami` and the web interface show a notice, and an expired token answers
+`401` with its date and the next step ("issue a new one with `lakana token issue`"). An instance
+that needs tokens without expiry allows them explicitly, as above. The operator's bootstrap token
+is unchanged and never expires; CI and task tokens were already short-lived.
+
+`SIGN_IN_SETTINGS_CHANGED` events record `person_token_max_days`, `service_account_token_max_days`
+and `allow_no_expiry` in `before` and `after`, and `PAT_ISSUED` events record `expires_at`. The
+answers of `GET` and `PATCH /api/v1/settings/sign-in` gain `default_token_days`, the three
+settings and their bounds, a listed token `exceeds_policy`, a new token `expires_at`, and
+`GET /api/v1/whoami` `expiring_tokens`.
+
 ### A SQL table asset can drop or retype a column with `evolve_schema: true`
 
 No migration. A SQL asset that replaces its table (`materialize: table`, the default) may now say

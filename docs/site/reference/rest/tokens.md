@@ -15,6 +15,8 @@ From the web interface it needs a passkey touch within the last 15 minutes (403 
 
 Issues a token that signs in as the principal. The answer holds the token's full value, which is shown this once and cannot be read again. For another principal it needs the `ADMIN` role on the instance. For oneself, unless one is an administrator, it works only from the web interface: no token (personal, task or CI) of a non-administrator can create a personal token, so a stolen token cannot mint replacements (403). Answers 404 when there is no such principal.
 
+The token expires: after `expires_in_days`, or after 90 days when it is left out (or the instance's shorter maximum). The maximum is 90 days for people and for service accounts unless an administrator changed it (1 to 365, `PATCH /api/v1/settings/sign-in`); a longer expiry answers 422 naming the limit. A token that never expires (`no_expiry`) is refused with 422 unless an administrator allows it on the instance; each one is recorded in the audit log. The operator's bootstrap token is not issued here and never expires.
+
 Parameters:
 
 | Name | In | Required | Type | Description |
@@ -26,6 +28,8 @@ Request body (application/json, required): `TokenIssueIn`
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `name` | text | yes | A human label for this PAT (e.g. "laptop", "CI"); no control or format character, no line separator and no space at either end. |
+| `expires_in_days` | whole number or null | no | How many days the token works, from now. Left out, it works 90 days, or the instance's maximum when that is shorter. More than the maximum for the owner's kind (people or service accounts, 90 days unless an administrator raised it, up to 365) is refused with 422 naming the limit. |
+| `no_expiry` | true or false | no | `true` for a token that never expires: refused with 422 unless an administrator allows tokens without expiry on the instance (`allow_no_expiry` of the sign-in settings). Not together with `expires_in_days`. Recorded in the audit log. |
 
 Answers:
 
@@ -44,12 +48,13 @@ Answer fields: `TokenIssueOut`
 | `key_id` | text | yes | The public lookup key. |
 | `name` | text | yes | The label given at issuance. |
 | `token` | text | yes | The full token value. Shown here exactly once — never retrievable again. |
+| `expires_at` | text (date-time) or null | no | When the token stops working; `null` for a token that never expires. |
 
 ## `GET /api/v1/principals/{name}/tokens`
 
 List the tokens of a principal
 
-Lists the principal's personal access tokens, revoked and expired ones too, each with its owner and its creation, last-use, expiry and revocation times. The token values are never included. Anyone may list their own with a personal token or a web session; anyone else's needs the `ADMIN` role on the instance, and is refused alike whether or not the principal exists. Answers 404 when there is no such principal.
+Lists the principal's personal access tokens, revoked and expired ones too, each with its owner and its creation, last-use, expiry and revocation times, and `exceeds_policy` for a working token that lives longer than the instance's token policy would let a new one. The token values are never included. Anyone may list their own with a personal token or a web session; anyone else's needs the `ADMIN` role on the instance, and is refused alike whether or not the principal exists. Answers 404 when there is no such principal.
 
 Parameters:
 
@@ -94,7 +99,7 @@ Answers:
 
 List every owner's live tokens
 
-Lists the personal access tokens that are neither revoked nor expired, newest first (or in the order `sort` and `order` ask for), each with its owner. The token values are never included. Needs the `ADMIN` role on the instance; a task or CI token is refused. The cursor of the next page is in the `X-Next-Cursor` response header and is absent on the last page. Answers 404 when `owner` names no principal. Answers 422 for an unknown `sort` or `order`, or a cursor this list did not issue in this order; send the same sort with every page.
+Lists the personal access tokens that are neither revoked nor expired, newest first (or in the order `sort` and `order` ask for), each with its owner, its expiry and `exceeds_policy` for a token that lives longer than the instance's token policy would let a new one. The token values are never included. Needs the `ADMIN` role on the instance; a task or CI token is refused. The cursor of the next page is in the `X-Next-Cursor` response header and is absent on the last page. Answers 404 when `owner` names no principal. Answers 422 for an unknown `sort` or `order`, or a cursor this list did not issue in this order; send the same sort with every page.
 
 Parameters:
 

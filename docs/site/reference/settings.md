@@ -14,6 +14,13 @@ An administrator sees the running server's values, with a secret only as set or 
 in **Settings → Configuration**, with `lakana configuration` or
 `GET /api/v1/settings/configuration`.
 
+Settings an administrator changes while the server runs are not environment variables:
+they live in the database. The session lengths, the token window and the lifetime of new
+API tokens (90 days by default, at most 1 to 365 days for people and for service
+accounts, and whether a token may never expire, off by default) are in
+**Settings → Sign-in**, `lakana sign-in settings` and `PATCH /api/v1/settings/sign-in`;
+see [Expiry of personal tokens](access.md#expiry-of-personal-tokens).
+
 ## `LAKANA_DATABASE__*`
 
 | Variable | Type | Default | Read by | Description |

@@ -337,7 +337,10 @@ def test_a_listed_token_says_owner_created_expires_and_revoked(client: TestClien
     assert datetime.fromisoformat(str(before["created_at"])).replace(tzinfo=UTC) == created.replace(
         tzinfo=UTC
     )
-    assert before["expires_at"] is None
+    # A new token expires after 90 days by default (#517).
+    assert datetime.fromisoformat(str(before["expires_at"])).replace(tzinfo=UTC) == (
+        created.replace(tzinfo=UTC) + timedelta(days=90)
+    )
     assert before["revoked_at"] is None
 
     client.delete(f"/api/v1/principals/bob/tokens/{before['key_id']}", headers=bob)
@@ -395,4 +398,5 @@ def test_get_all_tokens_never_holds_a_secret(client: TestClient) -> None:
             "last_used_at",
             "expires_at",
             "revoked_at",
+            "exceeds_policy",
         }

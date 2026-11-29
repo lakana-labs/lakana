@@ -5,6 +5,7 @@
  * @packageDocumentation
  */
 import { api, endSession, type RequestOptions } from "./client";
+import type { ExpiringTokenOut } from "./tokens";
 
 /** The browser session, as `GET /api/v1/sign-in/session` answers it. */
 export interface SessionOut {
@@ -43,6 +44,8 @@ export interface AccessOut {
   readonly mayDeploy: boolean;
   /** The etag of the person's profile picture, or null without one. */
   readonly picture: string | null;
+  /** The person's own API tokens that stop working within seven days; none when absent. */
+  readonly expiringTokens?: readonly ExpiringTokenOut[];
 }
 
 /** A sign-in notice, as `GET /api/v1/sign-in/notices` answers it. */
@@ -77,6 +80,8 @@ interface WhoamiOut {
   readonly instance_actions?: readonly string[];
   /** The etag of the caller's profile picture, or null without one. */
   readonly picture: string | null;
+  /** The caller's own API tokens that stop working within seven days; absent before #517. */
+  readonly expiring_tokens?: readonly ExpiringTokenOut[];
 }
 
 /**
@@ -128,6 +133,7 @@ export async function myAccess(): Promise<AccessOut> {
     noAccessYet: !me.has_access,
     mayDeploy: me.may_deploy,
     picture: me.picture,
+    expiringTokens: me.expiring_tokens ?? [],
   };
 }
 

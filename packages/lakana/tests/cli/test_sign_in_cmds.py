@@ -315,3 +315,50 @@ def test_cli_settings_show_the_provider_to_an_administrator(tmp_path: Path) -> N
     out = _one_line(invoke(make_state(tmp_path, api), "sign-in", "settings").stdout)
     assert "Identity provider: Keycloak (https://idp.example.com)" in out
     assert "3 linked people, 1 administrator who signs in with a passkey" in out
+
+
+def test_settings_show_the_token_policy(tmp_path: Path) -> None:
+    """The defaults: 90 days, at most 90 days for each kind, no token without expiry (#517)."""
+    api = FakeApi()
+    api.on("GET", "/api/v1/settings/sign-in", json=_SETTINGS)
+    out = _one_line(invoke(make_state(tmp_path, api), "sign-in", "settings").stdout)
+    assert "New tokens: 90 days by default" in out
+    assert "at most 90 days for people, 90 days for service accounts (1 to 365)" in out
+    assert "tokens without expiry not allowed" in out
+
+
+def test_settings_change_the_token_policy(tmp_path: Path) -> None:
+    api = FakeApi()
+    api.on(
+        "PATCH",
+        "/api/v1/settings/sign-in",
+        json={
+            **_SETTINGS,
+            "person_token_max_days": 180,
+            "service_account_token_max_days": 365,
+            "allow_no_expiry": True,
+        },
+    )
+    result = invoke(
+        make_state(tmp_path, api),
+        "sign-in",
+        "settings",
+        "--token-max-days",
+        "180",
+        "--service-account-token-max-days",
+        "365",
+        "--allow-tokens-without-expiry",
+    )
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(api.requests[0].content) == {
+        "person_token_max_days": 180,
+        "service_account_token_max_days": 365,
+        "allow_no_expiry": True,
+    }
+    out = _one_line(result.stdout)
+    assert "at most 180 days for people, 365 days for service accounts" in out
+    assert "tokens without expiry allowed" in out
+    assert "tokens issued from now on" in _one_line(result.stderr)
+    off = invoke(make_state(tmp_path, api), "sign-in", "settings", "--no-tokens-without-expiry")
+    assert off.exit_code == 0, off.stderr
+    assert json.loads(api.requests[1].content) == {"allow_no_expiry": False}

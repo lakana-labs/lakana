@@ -6,7 +6,7 @@ import os
 import re
 import secrets
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import Annotated
 from urllib.parse import urlencode
 
@@ -18,6 +18,7 @@ from lakana._pkce import s256
 from lakana.cli import _output, _profiles
 from lakana.cli._loopback import LoopbackServer
 from lakana.cli._state import CliError, CliState, state_of
+from lakana.cli.tokens import expiry_text
 from lakana.errors import LakanaError
 
 
@@ -395,13 +396,25 @@ def logout(
 def whoami(ctx: typer.Context) -> None:
     """Show who the configured credential authenticates as.
 
+    A notice on stderr names each of your own personal tokens that expires within seven days,
+    with its date and how to get a new one.
+
     Parameters
     ----------
     ctx
         The Typer context.
     """
     state = state_of(ctx)
-    _output.emit(state, state.client().whoami())
+    me = state.client().whoami()
+    _output.emit(state, me, columns=[f.name for f in fields(me) if f.name != "expiring_tokens"])
+    for token in me.expiring_tokens:
+        _output.next_step(
+            state,
+            f"Notice: Your token {_output.inline(repr(token.name))} ({token.key_id}) "
+            f"{expiry_text(token.expires_at)}. Before then, create a new one in the web "
+            "interface under your name, API tokens, or ask an administrator "
+            "(lakana token issue), then run lakana login with it.",
+        )
 
 
 def register(app: typer.Typer) -> None:

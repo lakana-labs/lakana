@@ -49,6 +49,7 @@ def _token_from_json(data: dict[str, Any]) -> Token:
         created_at=moment("created_at"),
         expires_at=moment("expires_at"),
         revoked_at=moment("revoked_at"),
+        exceeds_policy=bool(data.get("exceeds_policy")),
     )
 
 
@@ -73,7 +74,14 @@ class Tokens:
     def __init__(self, transport: HttpTransport) -> None:
         self._transport = transport
 
-    def issue(self, principal: str, name: str) -> IssuedToken:
+    def issue(
+        self,
+        principal: str,
+        name: str,
+        *,
+        expires_in_days: int | None = None,
+        no_expiry: bool = False,
+    ) -> IssuedToken:
         """Issue a PAT for a principal.
 
         Parameters
@@ -83,6 +91,13 @@ class Tokens:
         name
             A human label for this PAT (e.g. `"laptop"`, `"CI"`); no control or format
             character, no line separator and no space at either end.
+        expires_in_days
+            How many days the token works; `None` for the instance's default (90 days, or a
+            shorter maximum). Past the maximum for people or service accounts (90 days unless
+            an administrator raised it, up to 365) the server refuses it.
+        no_expiry
+            Ask for a token that never expires: refused unless an administrator allows tokens
+            without expiry on the instance. Not together with `expires_in_days`.
 
         Returns
         -------
@@ -97,12 +112,25 @@ class Tokens:
             If the call is refused: anyone may list or revoke their own tokens, and a
             non-administrator creates their own only in the web interface after the passkey
             touch (`issue` with a token raises this); administrators manage anyone's.
+        lakana.errors.ValidationError
+            If the expiry breaks the instance's token policy; the message names the limit.
         """
+        request: dict[str, object] = {"name": name}
+        if expires_in_days is not None:
+            request["expires_in_days"] = expires_in_days
+        if no_expiry:
+            request["no_expiry"] = True
         response = self._transport.request(
-            ROUTES["tokens.issue"], path_params={"name": principal}, json={"name": name}
+            ROUTES["tokens.issue"], path_params={"name": principal}, json=request
         )
         body = response.json()
-        return IssuedToken(key_id=body["key_id"], name=body["name"], token=body["token"])
+        ends = body.get("expires_at")
+        return IssuedToken(
+            key_id=body["key_id"],
+            name=body["name"],
+            token=body["token"],
+            expires_at=None if ends is None else datetime.fromisoformat(ends),
+        )
 
     def list(self, principal: str) -> _TokenList:
         """List every PAT issued to a principal. Never includes a secret.

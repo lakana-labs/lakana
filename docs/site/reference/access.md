@@ -161,6 +161,38 @@ for a token that never expires) and `revoked_at` (empty while it is not revoked)
 value. A principal's own list holds its revoked and expired tokens too, so they can be told apart.
 A deactivated owner's unrevoked tokens still appear in `--all`, but no longer sign in.
 
+### Expiry of personal tokens
+
+Every new personal or service-account token expires. Without a choice it works 90 days, or the
+instance's maximum when an administrator set a shorter one; `lakana token issue NAME LABEL
+--expires-in 30d` (`expires_in_days` over REST, **Expires** in the web interface) chooses another
+number of days, up to the maximum for the owner's kind:
+
+| Instance setting | Default | Range | Where |
+|---|---|---|---|
+| Longest lifetime of a person's new token | 90 days | 1 to 365 days | `lakana sign-in settings --token-max-days DAYS`, `person_token_max_days` |
+| Longest lifetime of a service account's new token | 90 days | 1 to 365 days | `--service-account-token-max-days DAYS`, `service_account_token_max_days` |
+| Allow tokens that never expire | off | on or off | `--allow-tokens-without-expiry` / `--no-tokens-without-expiry`, `allow_no_expiry` |
+
+They are instance settings in the database, changed by an administrator in **Settings → Sign-in**,
+**API tokens**, with `lakana sign-in settings` or `PATCH /api/v1/settings/sign-in` (a value outside
+the range is `422` naming it), and recorded in the audit log (`SIGN_IN_SETTINGS_CHANGED`). An
+expiry past the maximum is refused with `422`, for example "Tokens of people may live at most 90
+days on this instance (asked for 120 days)"; so is a token that never expires
+(`--expires-in never`, `no_expiry`) while the instance does not allow one. Where it is allowed, each
+such token is recorded as `PAT_ISSUED` with `no_expiry: true`. A change applies to tokens issued
+afterwards; tokens already issued keep their expiry.
+
+A listed token also says `exceeds_policy`: whether it still works and lives longer than the
+settings would let a new one (no expiry, or more days from its creation than the maximum). Such a
+token keeps working until it ends; the web interface marks it **Exceeds policy**. Replace it with a
+new one and revoke it. The operator's bootstrap token is outside these rules and never expires.
+
+Seven days before a token of yours expires, the web interface shows a notice above every page and
+`lakana whoami` prints one (`expiring_tokens` of `GET /api/v1/whoami`). An expired token answers
+`401` everywhere, the Iceberg REST catalog too, with its date and the next step: "This personal
+access token expired on 2026-11-01 08:30 UTC. Issue a new one with `lakana token issue` ...".
+
 `lakana token list` without a name lists your own tokens. `lakana token list --all` is for an
 administrator: it lists the live tokens (neither revoked nor expired) of every owner, newest
 first, with an owner column, and prints the command for the next page when there is one;

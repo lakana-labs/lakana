@@ -359,6 +359,9 @@ class Whoami:
     token_window_ends_at
         For a person linked to the organisation's identity provider: until when your personal
         tokens work without another sign-in there; `None` when your tokens have no such window.
+    expiring_tokens
+        Your own personal tokens that stop working within seven days, the soonest first; empty
+        for a task or CI token (or from a server older than this field).
     """
 
     name: str
@@ -367,6 +370,26 @@ class Whoami:
     ci_token: CiTokenScope | None = None
     language: str | None = None
     token_window_ends_at: datetime | None = None
+    expiring_tokens: tuple[ExpiringToken, ...] = ()
+
+
+@dataclass(frozen=True)
+class ExpiringToken:
+    """One of your personal tokens that stops working within seven days.
+
+    Parameters
+    ----------
+    key_id
+        The token's key id.
+    name
+        Its name.
+    expires_at
+        When it stops working.
+    """
+
+    key_id: str
+    name: str
+    expires_at: datetime
 
 
 @dataclass(frozen=True)
@@ -1657,11 +1680,15 @@ class IssuedToken:
     token
         The full token value. It is left out of the object's `repr`, so it never appears in a
         stray `repr()` or log line, as the client's own `repr` masks its token.
+    expires_at
+        When the token stops working; `None` for a token that never expires (or from a
+        server that does not say).
     """
 
     key_id: str
     name: str
     token: str = field(repr=False)
+    expires_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -1687,6 +1714,9 @@ class Token:
         say).
     revoked_at
         When the token was revoked, or `None` while it is not (or the server does not say).
+    exceeds_policy
+        Whether the working token lives longer than the instance's token policy would let a
+        new one (no expiry, or more days than the maximum); replace it with one that fits.
     """
 
     key_id: str
@@ -1696,6 +1726,7 @@ class Token:
     created_at: datetime | None = None
     expires_at: datetime | None = None
     revoked_at: datetime | None = None
+    exceeds_policy: bool = False
 
 
 @dataclass(frozen=True)
@@ -1915,6 +1946,10 @@ class SignInBounds:
         The shortest token window, in days.
     token_provider_window_days_max
         The longest token window, in days.
+    token_max_days_min
+        The shortest maximum lifetime of new tokens, in days.
+    token_max_days_max
+        The longest maximum lifetime of new tokens, in days.
     """
 
     idle_timeout_minutes_min: int
@@ -1923,6 +1958,8 @@ class SignInBounds:
     absolute_lifetime_minutes_max: int
     token_provider_window_days_min: int = 1
     token_provider_window_days_max: int = 365
+    token_max_days_min: int = 1
+    token_max_days_max: int = 365
 
 
 @dataclass(frozen=True)
@@ -2027,6 +2064,14 @@ class SignInSettings:
         identity provider, in days.
     provider
         The identity provider and its counts, for an administrator while OIDC sign-in is on.
+    default_token_days
+        How long a new personal access token works when no expiry is asked for.
+    person_token_max_days
+        The longest a new token of a person may work, in days.
+    service_account_token_max_days
+        The longest a new token of a service account may work, in days.
+    allow_no_expiry
+        Whether a new token may be issued that never expires.
     """
 
     idle_timeout_minutes: int
@@ -2034,6 +2079,10 @@ class SignInSettings:
     bounds: SignInBounds
     token_provider_window_days: int = 30
     provider: SignInProvider | None = None
+    default_token_days: int = 90
+    person_token_max_days: int = 90
+    service_account_token_max_days: int = 90
+    allow_no_expiry: bool = False
 
 
 @dataclass(frozen=True)

@@ -37,6 +37,8 @@ Usage: `lakana whoami [OPTIONS]`
 
 Show who the configured credential authenticates as.
 
+A notice on stderr names each of your own personal tokens that expires within seven days, with its date and how to get a new one.
+
 ## `lakana load`
 
 Usage: `lakana load [OPTIONS] {file} {table}`

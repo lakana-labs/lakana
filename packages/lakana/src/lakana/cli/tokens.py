@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from datetime import UTC, datetime
 from typing import Annotated
 
 import typer
@@ -21,10 +23,79 @@ _TASK_DROPPABLE = ("asset_scope", "issued_at", "job", "asset")
 
 _YES = Annotated[bool, typer.Option("--yes", help="Don't ask for confirmation.")]
 
+_EXPIRES_IN = re.compile(r"([1-9][0-9]{0,5})d?")
+"""An expiry in days: a whole number, optionally followed by ``d``."""
+
+NEVER = "never"
+"""The `--expires-in` value of a token that never expires."""
+
+
+def _expires_in(value: str | None) -> str | None:
+    """Check `--expires-in` before any request.
+
+    Parameters
+    ----------
+    value
+        The option's value.
+
+    Returns
+    -------
+    str or None
+        The value, unchanged.
+
+    Raises
+    ------
+    typer.BadParameter
+        For anything but a number of days (``30d`` or ``30``) or ``never``.
+    """
+    if value is None or value == NEVER or _EXPIRES_IN.fullmatch(value):
+        return value
+    raise typer.BadParameter(
+        f"{value!r} is no expiry: give a number of days, such as 30d, or 'never'."
+    )
+
+
+def expiry_text(expires_at: datetime | None) -> str:
+    """Say when a token stops working, as the CLI writes it.
+
+    Parameters
+    ----------
+    expires_at
+        Its expiry; `None` for none.
+
+    Returns
+    -------
+    str
+        ``expires on 2027-02-27 09:00 UTC``, or ``never expires``.
+    """
+    if expires_at is None:
+        return "never expires"
+    return f"expires on {expires_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC"
+
 
 @token_app.command("issue")
-def issue(ctx: typer.Context, principal: str, name: str) -> None:
+def issue(
+    ctx: typer.Context,
+    principal: str,
+    name: str,
+    expires_in: Annotated[
+        str | None,
+        typer.Option(
+            "--expires-in",
+            metavar="DAYS",
+            callback=_expires_in,
+            help=(
+                "How long the token works, in days (such as 30d); 'never' for no expiry, if an "
+                "administrator allows it. Default: 90 days, or the instance's shorter maximum."
+            ),
+        ),
+    ] = None,
+) -> None:
     """Issue a personal access token named NAME for PRINCIPAL; the token is shown once.
+
+    The token expires after 90 days unless --expires-in says otherwise. The maximum is 90 days
+    for people and for service accounts unless an administrator raised it (up to 365 days,
+    'lakana sign-in settings'); a token that never expires needs an administrator to allow it.
 
     Parameters
     ----------
@@ -34,16 +105,24 @@ def issue(ctx: typer.Context, principal: str, name: str) -> None:
         The principal the token authenticates as.
     name
         A label for the token.
+    expires_in
+        `--expires-in`: the number of days, or ``never``.
     """
     state = state_of(ctx)
-    issued = state.client().tokens.issue(principal, name)
+    tokens = state.client().tokens
+    if expires_in == NEVER:
+        issued = tokens.issue(principal, name, no_expiry=True)
+    elif expires_in is not None:
+        issued = tokens.issue(principal, name, expires_in_days=int(expires_in.removesuffix("d")))
+    else:
+        issued = tokens.issue(principal, name)
     if state.output == "json":
         _output.print_json(issued)
     else:
         _output.done(
             state,
             f"Issued token {issued.key_id} ({_output.inline(name)}) "
-            f"for {_output.inline(principal)}",
+            f"for {_output.inline(principal)}; it {expiry_text(issued.expires_at)}",
         )
     _output.print_secret(state, "Token", issued.token)
     _output.next_step(
@@ -70,7 +149,10 @@ def list_tokens(
 ) -> None:
     """List your tokens, or PRINCIPAL's (never their secrets).
 
-    Without a name, your own. `--all` lists the live tokens of every owner, newest first, with
+    Each row says when the token expires, and exceeds_policy is True for a working token that
+    lives longer than the instance's token policy would let a new one (no expiry, or more days
+    than the maximum): replace it with a new token and revoke the old one. Without a name, your
+    own. `--all` lists the live tokens of every owner, newest first, with
     an owner column; it needs the ADMIN role and prints a "More results" line with the command
     that shows the next page.
 

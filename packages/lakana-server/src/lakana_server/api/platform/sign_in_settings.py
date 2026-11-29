@@ -23,6 +23,11 @@ from lakana_core.identity.sessions import (
     SessionLimits,
     SessionService,
 )
+from lakana_core.identity.token_policy import (
+    DEFAULT_TOKEN_DAYS,
+    TOKEN_MAX_DAYS_BOUNDS,
+    read_token_policy,
+)
 from lakana_core.oidc.provider import OidcProvider
 from lakana_server.api.platform.schemas import (
     SignInBoundsOut,
@@ -93,10 +98,13 @@ def _out(
     Returns
     -------
     SignInSettingsOut
-        Both lengths and their bounds, in minutes; the token window in days; the provider.
+        Both lengths and their bounds, in minutes; the token window in days; the provider; the
+        token policy.
     """
     b = SESSION_BOUNDS
     low, high = TOKEN_WINDOW_BOUNDS
+    shortest, longest = TOKEN_MAX_DAYS_BOUNDS
+    policy = read_token_policy(session)
     provider: OidcProvider | None = request.app.state.oidc_provider
     shown = None
     if provider is not None and grants.is_admin(principal):
@@ -116,9 +124,15 @@ def _out(
             absolute_lifetime_minutes_max=_minutes(b.absolute_max),
             token_provider_window_days_min=low,
             token_provider_window_days_max=high,
+            token_max_days_min=shortest,
+            token_max_days_max=longest,
         ),
         token_provider_window_days=sessions.get_token_window(),
         provider=shown,
+        default_token_days=min(DEFAULT_TOKEN_DAYS, policy.person_max_days),
+        person_token_max_days=policy.person_max_days,
+        service_account_token_max_days=policy.service_account_max_days,
+        allow_no_expiry=policy.allow_no_expiry,
     )
 
 
@@ -134,9 +148,12 @@ def get_sign_in_settings(
 
     The idle timeout (default 12 hours, 720 minutes) and the absolute lifetime (default 7 days,
     10080 minutes), in minutes, with the bounds an administrator may choose between, and the
-    token window of people linked to the identity provider (default 30 days). Anyone signed in
-    may read them. An administrator also gets `provider`, while OIDC sign-in is on: its name and
-    issuer, how many people are linked and how many administrators can sign in without it.
+    token window of people linked to the identity provider (default 30 days), and the token
+    policy: how long a new personal access token works by default (90 days), the longest it may
+    work for a person and for a service account (default 90 days each, at most 365) and whether
+    one may never expire (default no). Anyone signed in may read them. An administrator also
+    gets `provider`, while OIDC sign-in is on: its name and issuer, how many people are linked
+    and how many administrators can sign in without it.
 
     Parameters
     ----------
@@ -173,9 +190,13 @@ def set_sign_in_settings(
     Needs the ADMIN role on the instance and, from the web interface, a passkey touch within
     the last 15 minutes. Both are in minutes: the idle timeout 15 to 1440 (24 hours), the
     absolute lifetime 60 (1 hour) to 43200 (30 days) and not shorter than the idle timeout; the
-    token window of people linked to the identity provider 1 to 365 days. A value outside
-    answers 422 naming the bound. Sessions already open keep their lengths; a new token window
-    applies to the next request with a token. Recorded in the audit log.
+    token window of people linked to the identity provider 1 to 365 days; the longest lifetime
+    of a new token of a person and of a service account 1 to 365 days. A value outside answers
+    422 naming the bound. Sessions already open keep their lengths; a new token window applies
+    to the next request with a token; a new token policy to tokens issued afterwards (tokens
+    already issued keep their expiry, and the token lists mark those that exceed it).
+    `allow_no_expiry` lets a token be issued that never expires, when its request asks for it.
+    Recorded in the audit log.
 
     Parameters
     ----------
@@ -210,5 +231,8 @@ def set_sign_in_settings(
             else None
         ),
         token_window_days=body.token_provider_window_days,
+        person_token_max_days=body.person_token_max_days,
+        service_account_token_max_days=body.service_account_token_max_days,
+        allow_no_expiry=body.allow_no_expiry,
     )
     return _out(request, principal, limits, sessions, session, grants)

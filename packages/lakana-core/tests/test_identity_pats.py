@@ -915,6 +915,10 @@ def test_list_all_sorts_by_every_column_a_missing_time_last(session: Session) ->
     session.execute(
         update(PersonalAccessToken).where(PersonalAccessToken.key_id == b).values(last_used_at=None)
     )
+    # A token that never ends, as one issued before the token policy (#517).
+    session.execute(
+        update(PersonalAccessToken).where(PersonalAccessToken.key_id == a).values(expires_at=None)
+    )
     session.commit()
     service = PatService(session, _auditing(session))
 

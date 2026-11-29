@@ -6,7 +6,15 @@
  */
 import type { TFunction } from "i18next";
 import { type JSX, useId, useState } from "react";
-import { Form, Input, Label, Text, TextField } from "react-aria-components";
+import {
+  CheckboxButton,
+  CheckboxField,
+  Form,
+  Input,
+  Label,
+  Text,
+  TextField,
+} from "react-aria-components";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -200,6 +208,94 @@ function LengthsForm({ current }: LengthsFormProps): JSX.Element {
   );
 }
 
+/**
+ * The token policy and its own Save: the longest lifetime of a person's and of a service
+ * account's new token, and whether one may never expire. A number outside the bounds is refused
+ * before anything is sent; Save asks for the passkey touch first when the session's is stale.
+ *
+ * @param props - The settings as read.
+ * @param props.current - The settings.
+ * @returns The form.
+ */
+function TokenPolicyForm({ current }: LengthsFormProps): JSX.Element {
+  const { t } = useTranslation();
+  const attempt = useAttempt();
+  const [person, setPerson] = useState(String(current.person_token_max_days ?? 90));
+  const [service, setService] = useState(String(current.service_account_token_max_days ?? 90));
+  const [never, setNever] = useState(current.allow_no_expiry ?? false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const bounds = {
+    min: current.bounds.token_max_days_min ?? 1,
+    max: current.bounds.token_max_days_max ?? 365,
+  };
+  const error = problem ?? attempt.error;
+  return (
+    <Form
+      onSubmit={(event) => {
+        event.preventDefault();
+        setSaved(false);
+        const personDays = whole(person);
+        const serviceDays = whole(service);
+        const fits =
+          within(personDays, bounds.min, bounds.max) &&
+          within(serviceDays, bounds.min, bounds.max);
+        const refused = fits ? null : t("settings.signIn.tokens.outOfBounds", bounds);
+        setProblem(refused);
+        if (refused !== null) {
+          return;
+        }
+        attempt.run(async () => {
+          const changed = await saveSignInSettings({
+            person_token_max_days: personDays as number,
+            service_account_token_max_days: serviceDays as number,
+            allow_no_expiry: never,
+          });
+          setPerson(String(changed.person_token_max_days ?? personDays));
+          setService(String(changed.service_account_token_max_days ?? serviceDays));
+          setNever(changed.allow_no_expiry ?? never);
+          setSaved(true);
+        });
+      }}
+    >
+      <p>{t("settings.signIn.tokens.intro", { count: current.default_token_days ?? 90 })}</p>
+      <TextField className="field" value={person} onChange={setPerson}>
+        <Label>{t("settings.signIn.tokens.person")}</Label>
+        <Input inputMode="numeric" />
+        <Text slot="description">{t("settings.signIn.tokens.help", bounds)}</Text>
+      </TextField>
+      <TextField className="field" value={service} onChange={setService}>
+        <Label>{t("settings.signIn.tokens.service")}</Label>
+        <Input inputMode="numeric" />
+        <Text slot="description">{t("settings.signIn.tokens.help", bounds)}</Text>
+      </TextField>
+      <CheckboxField className="field" isSelected={never} onChange={setNever}>
+        <CheckboxButton className="checkbox">{t("settings.signIn.tokens.never")}</CheckboxButton>
+        <Text slot="description">{t("settings.signIn.tokens.neverHelp")}</Text>
+      </CheckboxField>
+      <div className="step-actions">
+        <PendingButton type="submit" className="button button-primary" pending={attempt.busy}>
+          {t("settings.signIn.save")}
+        </PendingButton>
+      </div>
+      <p className="step-status" role="status">
+        {saved ? t("settings.signIn.tokens.saved") : ""}
+      </p>
+      {error !== null && (
+        <p className="step-error" role="alert">
+          {error}
+          {problem === null && attempt.addPasskey && (
+            <>
+              {" "}
+              <Link to="/account">{t("passkey.add")}</Link>
+            </>
+          )}
+        </p>
+      )}
+    </Form>
+  );
+}
+
 /** Properties of {@link SingleSignOn}. */
 interface SingleSignOnProps {
   /** The identity provider and its counts. */
@@ -255,7 +351,8 @@ function SingleSignOn({ provider }: SingleSignOnProps): JSX.Element {
 
 /**
  * Renders Settings → Sign-in: the purpose, the identity provider's section when there is one,
- * then the session lengths (and the token window) in a section of their own.
+ * then the session lengths (and the token window) and the API tokens' lifetimes, each in a
+ * section of its own.
  *
  * @returns The place.
  */
@@ -263,6 +360,7 @@ export function SignInSettings(): JSX.Element {
   const { t } = useTranslation();
   const settings = useResource(getSignInSettings);
   const lengthsHeading = useId();
+  const tokensHeading = useId();
   return (
     <SettingsFrame title={t("settings.places.signIn")}>
       <p className="page-purpose">{t("settings.signIn.intro")}</p>
@@ -271,6 +369,12 @@ export function SignInSettings(): JSX.Element {
         <h2 id={lengthsHeading}>{t("settings.signIn.lengths")}</h2>
         <Loaded resource={settings}>{(current) => <LengthsForm current={current} />}</Loaded>
       </section>
+      {settings.data !== undefined && (
+        <section className="flat-panel settings-panel" aria-labelledby={tokensHeading}>
+          <h2 id={tokensHeading}>{t("settings.signIn.tokens.title")}</h2>
+          <TokenPolicyForm current={settings.data} />
+        </section>
+      )}
     </SettingsFrame>
   );
 }

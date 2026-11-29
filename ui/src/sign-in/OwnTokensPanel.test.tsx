@@ -26,7 +26,35 @@ function aToken(over: Partial<TokenOut> = {}): TokenOut {
     last_used_at: null,
     expires_at: null,
     revoked_at: null,
+    exceeds_policy: false,
     ...over,
+  };
+}
+
+/**
+ * The sign-in settings with a token policy.
+ *
+ * @param over - The person maximum and whether tokens without expiry are allowed.
+ * @param over.person - The longest a person's new token may live, in days.
+ * @param over.never - Whether a token may never expire.
+ * @returns The answer of `GET /api/v1/settings/sign-in`.
+ */
+function policy({ person, never = false }: { person: number; never?: boolean }): object {
+  return {
+    idle_timeout_minutes: 720,
+    absolute_lifetime_minutes: 10080,
+    bounds: {
+      idle_timeout_minutes_min: 15,
+      idle_timeout_minutes_max: 1440,
+      absolute_lifetime_minutes_min: 60,
+      absolute_lifetime_minutes_max: 43200,
+      token_max_days_min: 1,
+      token_max_days_max: 365,
+    },
+    default_token_days: Math.min(90, person),
+    person_token_max_days: person,
+    service_account_token_max_days: 90,
+    allow_no_expiry: never,
   };
 }
 
@@ -355,4 +383,85 @@ describe("OwnTokensPanel", () => {
     });
     expect(shell.server.sent.some((request) => request.method === "DELETE")).toBe(false);
   });
+
+  it("offers expiries up to the instance's maximum, 90 days by default", async () => {
+    const shell = renderAccount({
+      "GET /api/v1/principals/kim/tokens": { status: 200, body: [] },
+      "GET /api/v1/settings/sign-in": { status: 200, body: policy({ person: 365 }) },
+      "POST /api/v1/principals/kim/tokens": {
+        status: 201,
+        body: { key_id: "k1", name: "laptop", token: "lak_x", expires_at: "2026-12-10T09:00:00Z" },
+      },
+    });
+    const dialog = await startCreating(shell, "laptop");
+    const expires = await within(dialog).findByRole("button", { name: /Expires/ });
+    await waitFor(() => {
+      expect(expires).toHaveTextContent("90 days (the default)");
+    });
+
+    await shell.user.click(expires);
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+      "7 days",
+      "30 days",
+      "90 days (the default)",
+      "180 days",
+      "365 days",
+    ]);
+    await shell.user.click(screen.getByRole("option", { name: "30 days" }));
+    await shell.user.click(within(dialog).getByRole("button", { name: "Create" }));
+
+    const shown = await screen.findByRole("dialog", { name: "Your new token laptop" });
+    expect(shell.server.sent.at(-1)?.body).toEqual({ name: "laptop", expires_in_days: 30 });
+    expect(within(shown).getByText(/^It works until .+2026/)).toBeVisible();
+  });
+
+  it("offers a token that never expires only where the instance allows it", async () => {
+    const shell = renderAccount({
+      "GET /api/v1/principals/kim/tokens": { status: 200, body: [] },
+      "GET /api/v1/settings/sign-in": {
+        status: 200,
+        body: policy({ person: 30, never: true }),
+      },
+      "POST /api/v1/principals/kim/tokens": {
+        status: 201,
+        body: { key_id: "k1", name: "laptop", token: "lak_x", expires_at: null },
+      },
+    });
+    const dialog = await startCreating(shell, "laptop");
+    const expires = await within(dialog).findByRole("button", { name: /Expires/ });
+    await waitFor(() => {
+      expect(expires).toHaveTextContent("30 days (the default)");
+    });
+    await shell.user.click(expires);
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+      "7 days",
+      "30 days (the default)",
+      "Never",
+    ]);
+    await shell.user.click(screen.getByRole("option", { name: "Never" }));
+    expect(within(dialog).getByText(/never stops working/)).toBeVisible();
+    await shell.user.click(within(dialog).getByRole("button", { name: "Create" }));
+
+    const shown = await screen.findByRole("dialog", { name: "Your new token laptop" });
+    expect(shell.server.sent.at(-1)?.body).toEqual({ name: "laptop", no_expiry: true });
+    expect(within(shown).getByText("It never expires.")).toBeVisible();
+  });
+
+  it("marks a token that lives longer than the instance now allows", async () => {
+    renderAccount({
+      "GET /api/v1/principals/kim/tokens": {
+        status: 200,
+        body: [aToken({ exceeds_policy: true }), aToken({ key_id: "k2", name: "ci" })],
+      },
+    });
+
+    const region = await screen.findByRole("region", { name: "Your API tokens" });
+    const rows = within(region).getAllByRole("row").slice(1);
+    expect(within(rows[0] as HTMLElement).getByText("Exceeds policy")).toHaveClass("pill-warn");
+    expect(within(rows[1] as HTMLElement).queryByText("Exceeds policy")).toBeNull();
+    expect(
+      screen.getByText(/Exceeds policy: the token lives longer than this instance now allows/),
+    ).toBeVisible();
+  });
 });
+

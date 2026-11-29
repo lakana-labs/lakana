@@ -226,9 +226,11 @@ def _issued(token: IssuedPat) -> TokenIssueOut:
     Returns
     -------
     TokenIssueOut
-        Its key id, name and value.
+        Its key id, name, value and expiry.
     """
-    return TokenIssueOut(key_id=token.key_id, name=token.name, token=token.token)
+    return TokenIssueOut(
+        key_id=token.key_id, name=token.name, token=token.token, expires_at=token.expires_at
+    )
 
 
 @router.post("/approvals", response_model=CliApprovalOut)

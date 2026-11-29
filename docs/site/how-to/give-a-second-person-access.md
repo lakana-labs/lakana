@@ -17,8 +17,9 @@ the way in: a secret string that stands for one person.
     also works from the command line; an invited person already exists, so skip "Create the person"
     for them. Such a person can also make their own token: on their account page (**Passkeys and
     sessions** in the menu under their name), **API tokens** → **Create a token** asks for a passkey
-    touch and shows the token once, with the `lakana login` command to paste it into. The token
-    carries exactly their rights. Someone who signs in through the organisation's identity provider
+    touch and shows the token once, with the `lakana login` command to paste it into. **Expires**
+    chooses how long it works (90 days by default, up to the instance's maximum), and a notice
+    shows seven days before it ends. The token carries exactly their rights. Someone who signs in through the organisation's identity provider
     confirms there instead, then presses the action again
     ([single sign-on](bring-your-team-onto-single-sign-on.md#what-linking-changes-for-a-person)).
 

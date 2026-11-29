@@ -292,8 +292,14 @@ as two statements.
   opened but not used, and clear that history entry if others use the device or see the screen.
 - **A device that is unlocked and signed in.** A session is as good as the person at the keyboard
   until it ends; the sensitive actions above still need a passkey touch.
-- **Personal API tokens do not expire by themselves.** Revoke a token that is no longer used; the
-  token list shows when each was last used.
+- **An API token works until it expires or is revoked.** A new personal or service-account token
+  expires after 90 days unless the person issuing it chooses a shorter time, or a longer one up to
+  the instance's maximum (Settings → Sign-in, **API tokens**; at most 365 days). A token that never
+  expires exists only where an administrator allowed that, and its issue is in the audit log.
+  Tokens issued before 0.24.0 keep working without expiry until they are revoked: the token lists
+  mark them **Exceeds policy**, so replace them ([upgrade notes](upgrades.md)). The operator's
+  bootstrap token never expires. Revoke a token that is no longer used; the token list shows when
+  each was last used.
 - **Under the local runner, one instance is one trust domain for Python code.** A Python task runs as
   the worker's operating system user, so someone who may deploy Python code can read what the worker
   reads, filters and masks included. Deploy Python only from people you would trust with the stored data,

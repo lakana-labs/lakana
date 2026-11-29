@@ -2351,9 +2351,20 @@ class TokenIssueIn(BaseModel):
     name
         A human label for this PAT (e.g. "laptop", "CI"); no control or format character,
         no line separator and no space at either end.
+    expires_in_days
+        How many days the token works, from now. Left out, it works 90 days, or the
+        instance's maximum when that is shorter. More than the maximum for the owner's kind
+        (people or service accounts, 90 days unless an administrator raised it, up to 365) is
+        refused with 422 naming the limit.
+    no_expiry
+        `true` for a token that never expires: refused with 422 unless an administrator allows
+        tokens without expiry on the instance (`allow_no_expiry` of the sign-in settings).
+        Not together with `expires_in_days`. Recorded in the audit log.
     """
 
     name: str
+    expires_in_days: int | None = Field(default=None, ge=1, le=100_000)
+    no_expiry: bool = False
 
 
 class TokenIssueOut(BaseModel):
@@ -2368,11 +2379,14 @@ class TokenIssueOut(BaseModel):
     token
         The full token value. Shown here exactly once — never retrievable
         again.
+    expires_at
+        When the token stops working; `null` for a token that never expires.
     """
 
     key_id: str
     name: str
     token: str
+    expires_at: datetime | None = None
 
 
 class TokenOut(BaseModel):
@@ -2395,6 +2409,12 @@ class TokenOut(BaseModel):
         When the token stops working, or `None` if it never expires.
     revoked_at
         When the token was revoked, or `None` while it is not.
+    exceeds_policy
+        Whether the token, still working, lives longer than the instance's token policy
+        would let a new one: no expiry while tokens without expiry are not allowed, or more
+        days from its creation than the maximum for its owner's kind. Such a token keeps
+        working until it expires or is revoked; replace it with one that fits. Never for the
+        operator's bootstrap token.
     """
 
     key_id: str
@@ -2404,6 +2424,25 @@ class TokenOut(BaseModel):
     last_used_at: datetime | None = None
     expires_at: datetime | None = None
     revoked_at: datetime | None = None
+    exceeds_policy: bool = False
+
+
+class ExpiringTokenOut(BaseModel):
+    """One of your personal tokens that stops working within seven days.
+
+    Parameters
+    ----------
+    key_id
+        The token's key id.
+    name
+        Its name.
+    expires_at
+        When it stops working.
+    """
+
+    key_id: str
+    name: str
+    expires_at: datetime
 
 
 class TaskTokenMintIn(BaseModel):
@@ -3229,6 +3268,10 @@ class WhoamiOut(BaseModel):
         For a person linked to the identity provider: until when your personal API tokens work
         without another sign-in there (the token window, `token_provider_window_days` after your
         last provider sign-in). `null` when your tokens have no such window.
+    expiring_tokens
+        Your own personal access tokens that stop working within seven days, the soonest
+        first: the web interface and `lakana whoami` show a notice for each. Empty for a task
+        or CI token.
     """
 
     name: str
@@ -3246,6 +3289,7 @@ class WhoamiOut(BaseModel):
     managed_environments: list[str] = []
     picture: str | None = None
     token_window_ends_at: datetime | None = None
+    expiring_tokens: list[ExpiringTokenOut] = []
 
 
 class ProfileIn(BaseModel):
@@ -7256,6 +7300,10 @@ class SignInBoundsOut(BaseModel):
         The shortest token window, in days.
     token_provider_window_days_max
         The longest token window, in days.
+    token_max_days_min
+        The shortest maximum lifetime of new tokens, in days.
+    token_max_days_max
+        The longest maximum lifetime of new tokens, in days.
     """
 
     idle_timeout_minutes_min: int
@@ -7264,6 +7312,8 @@ class SignInBoundsOut(BaseModel):
     absolute_lifetime_minutes_max: int
     token_provider_window_days_min: int = 1
     token_provider_window_days_max: int = 365
+    token_max_days_min: int = 1
+    token_max_days_max: int = 365
 
 
 class SignInProviderOut(BaseModel):
@@ -7305,6 +7355,16 @@ class SignInSettingsOut(BaseModel):
     provider
         The identity provider and its counts, for an administrator while OIDC sign-in is on;
         `null` otherwise.
+    default_token_days
+        How long a new personal access token works when its request names no expiry (90 days,
+        or the maximum for its owner's kind when that is shorter).
+    person_token_max_days
+        The longest a new token of a person may work, in days (default 90).
+    service_account_token_max_days
+        The longest a new token of a service account may work, in days (default 90).
+    allow_no_expiry
+        Whether a new token may be issued that never expires, when its request asks for it
+        (default `false`).
     """
 
     idle_timeout_minutes: int
@@ -7312,6 +7372,10 @@ class SignInSettingsOut(BaseModel):
     bounds: SignInBoundsOut
     token_provider_window_days: int = 30
     provider: SignInProviderOut | None = None
+    default_token_days: int = 90
+    person_token_max_days: int = 90
+    service_account_token_max_days: int = 90
+    allow_no_expiry: bool = False
 
 
 class SignInSettingsIn(BaseModel):
@@ -7329,6 +7393,14 @@ class SignInSettingsIn(BaseModel):
     token_provider_window_days
         The new token window of people linked to the identity provider, in days (1 to 365). It
         applies to the next request with a token.
+    person_token_max_days
+        The longest a new token of a person may work, in days (1 to 365). Tokens already
+        issued keep their expiry; the lists mark those that now exceed it.
+    service_account_token_max_days
+        The longest a new token of a service account may work, in days (1 to 365).
+    allow_no_expiry
+        Whether a new token may be issued that never expires, when its request asks for it
+        explicitly. Each such token is recorded in the audit log.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -7336,6 +7408,9 @@ class SignInSettingsIn(BaseModel):
     idle_timeout_minutes: int | None = Field(default=None, ge=1, le=10_000_000)
     absolute_lifetime_minutes: int | None = Field(default=None, ge=1, le=10_000_000)
     token_provider_window_days: int | None = Field(default=None, ge=0, le=10_000_000)
+    person_token_max_days: int | None = Field(default=None, ge=0, le=10_000_000)
+    service_account_token_max_days: int | None = Field(default=None, ge=0, le=10_000_000)
+    allow_no_expiry: bool | None = None
 
 
 class LinkIdIn(BaseModel):
