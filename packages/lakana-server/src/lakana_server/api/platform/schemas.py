@@ -1786,7 +1786,8 @@ class TableModelOut(BaseModel):
     Parameters
     ----------
     kind
-        ``fact``, ``dimension``, ``wide`` or ``staging``; `None` when the header names none.
+        ``fact``, ``dimension``, ``wide``, ``staging`` or ``feature``; `None` when the header names
+        none.
     grain
         What one row is, in one sentence, in the reader's language where it has one, else the
         main language's; `None` when the header says nothing.
@@ -6565,7 +6566,7 @@ class SearchHitOut(BaseModel):
         For a table, ``TABLE``, ``EXTERNAL``, ``VIEW`` or ``ARTIFACT``.
     model_kind
         For a table whose asset header declares one, its ``kind``: ``fact``, ``dimension``,
-        ``wide`` or ``staging``.
+        ``wide``, ``staging`` or ``feature``.
     column
         For a column, its name.
     column_type

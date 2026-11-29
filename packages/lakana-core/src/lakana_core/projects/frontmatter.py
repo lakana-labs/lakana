@@ -220,7 +220,8 @@ class AssetMetadata(SafeTextModel):
         ``replace``, ``append``, ``merge`` or ``history``; `None` when the asset does not say (it
         then replaces, or appends for ``materialize: incremental``).
     kind
-        ``fact``, ``dimension``, ``wide`` or ``staging``; `None` when the asset does not say.
+        ``fact``, ``dimension``, ``wide``, ``staging`` or ``feature``; `None` when the asset does
+        not say.
     grain
         One line saying what one row of the table is.
     key
@@ -265,7 +266,7 @@ class AssetMetadata(SafeTextModel):
     incremental_key: str | None = None
     evolve_schema: StrictBool | None = None
     write: Literal["replace", "append", "merge", "history"] | None = None
-    kind: Literal["fact", "dimension", "wide", "staging"] | None = None
+    kind: Literal["fact", "dimension", "wide", "staging", "feature"] | None = None
     grain: str | None = None
     key: tuple[str, ...] | Literal["none"] = ()
     references: dict[str, str | ReferenceSpec] = Field(default_factory=dict)

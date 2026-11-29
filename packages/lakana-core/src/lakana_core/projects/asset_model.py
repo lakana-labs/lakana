@@ -120,7 +120,12 @@ _DIMENSION_KEY = (
     "Asset `{table}` is a dimension and needs `key:`; `key: none` is not allowed for a "
     "dimension, because nothing could refer to it."
 )
-_ARTICLE = {"fact": "a fact", "dimension": "a dimension", "wide": "a wide table"}
+_ARTICLE = {
+    "fact": "a fact",
+    "dimension": "a dimension",
+    "wide": "a wide table",
+    "feature": "a feature table",
+}
 _FAMILY_UNUSED = (
     "`checks: {family}` sets how the {what} checks fail, but the asset declares no `{field}:`; "
     "declare `{field}:`, or remove `checks: {family}`"

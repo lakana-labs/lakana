@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pydantic
 import pytest
 
 from lakana_core.projects.frontmatter import (
@@ -438,10 +439,20 @@ _UNSAFE_TARGET = (
 )
 
 
+def test_kind_feature_is_read() -> None:
+    meta = AssetMetadata.model_validate({"kind": "feature"})
+    assert meta.kind == "feature"
+
+
+def test_an_unknown_kind_lists_feature() -> None:
+    with pytest.raises(pydantic.ValidationError, match="fact, dimension, wide, staging, feature"):
+        AssetMetadata.model_validate({"kind": "features"})
+
+
 @pytest.mark.parametrize(
     ("block", "message"),
     [
-        ("kind: cube", "kind: must be one of fact, dimension, wide, staging; got 'cube'"),
+        ("kind: cube", "kind: must be one of fact, dimension, wide, staging, feature; got 'cube'"),
         ("grain: ''", "grain: must not be empty"),
         ("grain: |\n  two\n  lines", "grain: must be one line"),
         ("grain: " + "x" * 301, "grain: must be at most 300 characters"),

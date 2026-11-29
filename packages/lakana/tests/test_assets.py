@@ -427,7 +427,10 @@ UNSAFE_GRAIN = (
     ("arguments", "message"),
     [
         ({"kind": 1}, "kind must be a string"),
-        ({"kind": "cube"}, "kind must be one of fact, dimension, wide, staging; got 'cube'"),
+        (
+            {"kind": "cube"},
+            "kind must be one of fact, dimension, wide, staging, feature; got 'cube'",
+        ),
         ({"grain": 1}, "grain must be a string"),
         ({"grain": "  "}, "grain must not be empty: say in one sentence what one row is"),
         ({"grain": "a\nb"}, "grain must be one line"),

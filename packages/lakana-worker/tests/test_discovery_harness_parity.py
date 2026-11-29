@@ -657,7 +657,9 @@ def test_the_health_signals_and_effects_are_the_same_in_core_and_the_sdk() -> No
 
 
 def test_the_model_kinds_are_the_same_in_core_and_the_sdk() -> None:
-    assert sdk_assets.MODEL_KINDS == MODEL_KINDS == ("fact", "dimension", "wide", "staging")
+    assert (
+        sdk_assets.MODEL_KINDS == MODEL_KINDS == ("fact", "dimension", "wide", "staging", "feature")
+    )
 
 
 def test_the_measure_values_are_the_same_in_core_and_the_sdk() -> None:

@@ -96,7 +96,7 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
-| `model_kind` | query | no | text or null | Only tables whose asset header declares this kind: fact, dimension, wide or staging. |
+| `model_kind` | query | no | text or null | Only tables whose asset header declares this kind: fact, dimension, wide, staging or feature. |
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
 | `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 

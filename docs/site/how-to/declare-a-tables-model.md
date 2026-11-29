@@ -61,8 +61,8 @@ point at another column, write it out (`sku: gold.dim_product.sku`). The rules f
 each kind are in
 [Model fields](../reference/asset-front-matter.md#model-fields-kind-grain-key-and-references).
 
-A project can require a kind per layer, such as `staging` in silver and `fact`, `dimension` or
-`wide` in gold: see [Keep layers apart](keep-layers-apart.md).
+A project can require a kind per layer, such as `staging` in silver and `fact`, `dimension`, `wide` or
+`feature` in gold: see [Keep layers apart](keep-layers-apart.md).
 
 A dimension whose rows change can keep every version with `write: history`; a fact then points at
 the version valid at its own time with `customer_id: {to: gold.dim_customer, at: ordered_at}`. See
@@ -249,7 +249,7 @@ Referenced by:
 ```
 
 Search finds a table by the words of its grain. The kind is not matched as text: to keep only the
-tables of one kind, add `--model-kind` (`fact`, `dimension`, `wide` or `staging`):
+tables of one kind, add `--model-kind` (`fact`, `dimension`, `wide`, `staging` or `feature`):
 
 <!-- source: docs/examples/see-a-tables-model/run.sh#search -->
 ```bash

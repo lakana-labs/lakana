@@ -39,7 +39,7 @@ WRITE_CHOICES = ("replace", "append", "merge", "history")
 """The values of `write`; deploy accepts the same four (a parity test pins both). The harness
 writes `history` through `client.tables.history` (task description version 4)."""
 
-MODEL_KINDS = ("fact", "dimension", "wide", "staging")
+MODEL_KINDS = ("fact", "dimension", "wide", "staging", "feature")
 """The values of `kind`; the same as `lakana_core.projects.asset_model.MODEL_KINDS` (a parity
 test pins both)."""
 
@@ -250,7 +250,7 @@ class AssetSpec:
     close_missing
         For ``history``: close the open version of a key the function no longer returns.
     kind
-        ``fact``, ``dimension``, ``wide`` or ``staging``; `None` when not declared.
+        ``fact``, ``dimension``, ``wide``, ``staging`` or ``feature``; `None` when not declared.
     grain
         One line saying what one row is; `None` when not declared.
     references
@@ -564,7 +564,7 @@ def _check_model(
     Parameters
     ----------
     kind
-        ``fact``, ``dimension``, ``wide`` or ``staging``; `None` for none.
+        ``fact``, ``dimension``, ``wide``, ``staging`` or ``feature``; `None` for none.
     grain
         One line saying what one row is; `None` for none.
     key
@@ -585,7 +585,7 @@ def _check_model(
         For a value of the wrong type, a `kind` that is not in `MODEL_KINDS`, a `grain` that
         is empty, long, several lines or unsafe, a reference column, target, mapping or `at`
         column deploy refuses,
-        a `checks` family or mode that does not exist, a fact, dimension or wide table
+        a `checks` family or mode that does not exist, a fact, dimension, wide or feature table
         without what its kind needs, ``key="none"`` where the kind does not allow it, and a
         `checks` family for which the asset declares nothing.
     """
@@ -1292,7 +1292,7 @@ def asset(
         For ``write="history"``: close the open version of a key the function no longer
         returns. Never deletes.
     kind
-        ``fact``, ``dimension``, ``wide`` or ``staging``. A fact and a wide table need
+        ``fact``, ``dimension``, ``wide``, ``staging`` or ``feature``. A fact and a wide table need
         `grain` and `key`; a dimension needs `grain` and a real `key`; a staging table needs
         nothing. Not allowed with ``output="artifact"``.
     grain

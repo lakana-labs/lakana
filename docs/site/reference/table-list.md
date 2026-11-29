@@ -21,7 +21,7 @@ Both need a signed-in caller (`401` otherwise) and take no environment in the pa
 | `namespace` | every namespace | Only this namespace and the ones beneath it, dotted: `gold` lists `gold` and `gold.sales`, not `golden`. Letter case counts, on SQLite as on PostgreSQL: `gold` does not list `Gold`. Every character means itself. |
 | `q` | no search | Only tables whose name, label, description or grain, or a column's name, label, description or measure, contains this text, in any letter case. 1 to 200 characters after trimming. `%`, `_` and `\` match themselves. The rules are those of [Search](search.md). |
 | `name` | any name | Only tables whose own name contains this text; a namespace, a column, a label or a description never matches it. The case of A to Z is ignored; that of other letters (`Ä` and `ä`) only on PostgreSQL, as far as its locale folds them, and not on SQLite. 1 to 255 characters after trimming, the longest a table's name may be. `%`, `_` and `\` match themselves. The web interface's table pickers ask with it. |
-| `model_kind` | any | Only tables whose asset header declares this kind: `fact`, `dimension`, `wide` or `staging`. |
+| `model_kind` | any | Only tables whose asset header declares this kind: `fact`, `dimension`, `wide`, `staging` or `feature`. |
 | `sort` | `name` | What to sort by: `name`, `owner`, `health`, `rows`, `size`, `last_write`, `last_read` or `created`. |
 | `order` | by sort | `asc` or `desc`. |
 | `limit` | `50` | Tables per page, 1 to 200. |

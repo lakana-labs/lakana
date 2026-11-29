@@ -344,7 +344,7 @@ def test_a_kind_missing() -> None:
             "assets/gold/daily_sales.sql",
             1,
             "`gold.daily_sales` declares no kind, but layers.gold.kinds needs every gold asset to "
-            "declare one of fact, dimension, wide. Add `kind:` to its header",
+            "declare one of fact, dimension, wide, feature. Add `kind:` to its header",
         )
     ]
     assert _issues(_python("silver.scores", "")) == [
@@ -366,8 +366,8 @@ def test_a_kind_not_listed() -> None:
             "assets/gold/stg_orders.sql",
             1,
             "`gold.stg_orders` declares `kind: staging`, but layers.gold.kinds allows only fact, "
-            "dimension, wide. Move it to the layer for staging tables, or declare one of those "
-            "kinds",
+            "dimension, wide, feature. Move it to the layer for staging tables, or declare one of "
+            "those kinds",
         )
     ]
     fact = _sql(

@@ -160,7 +160,8 @@ def test_require_model_kind_names_the_kinds_and_the_value() -> None:
     with pytest.raises(ValidationError) as raised:
         require_model_kind("cube")
     assert (
-        str(raised.value) == "model_kind must be one of fact, dimension, wide, staging; got 'cube'"
+        str(raised.value)
+        == "model_kind must be one of fact, dimension, wide, staging, feature; got 'cube'"
     )
 
 

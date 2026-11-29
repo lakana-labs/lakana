@@ -57,7 +57,7 @@ description.
 
 A table whose asset header declares a `kind` shows it in brackets after its name, as in
 `gold.dim_store [dimension]`. `--model-kind` keeps only the tables of one kind (`fact`,
-`dimension`, `wide` or `staging`) and leaves out columns, runs, people and terms:
+`dimension`, `wide`, `staging` or `feature`) and leaves out columns, runs, people and terms:
 
 <!-- source: docs/examples/find-a-table/run.sh#model-kind -->
 ```bash

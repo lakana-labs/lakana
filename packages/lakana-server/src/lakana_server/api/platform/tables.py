@@ -1214,8 +1214,8 @@ def list_tables(
     request: Request,
     model_kind: str | None = Query(
         default=None,
-        description="Only tables whose asset header declares this kind: fact, dimension, wide "
-        "or staging.",
+        description="Only tables whose asset header declares this kind: fact, dimension, wide, "
+        "staging or feature.",
     ),
     lang: str | None = Query(default=None, description=LANG_DESCRIPTION),
     principal: PrincipalRef = Depends(get_principal),

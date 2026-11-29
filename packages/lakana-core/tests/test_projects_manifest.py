@@ -1205,7 +1205,7 @@ def test_the_declared_layer_rules_are_recorded_only_when_declared() -> None:
         "gold": {
             "reads": ["silver", "gold"],
             "write": ["replace", "append", "merge", "history", "view"],
-            "kinds": ["fact", "dimension", "wide"],
+            "kinds": ["fact", "dimension", "wide", "feature"],
         },
     }
     assert {key: value for key, value in declared.items() if key != "layers"} == plain

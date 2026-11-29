@@ -19,7 +19,7 @@ List the tables in a namespace.
 |---|---|---|---|
 | `environment` | `str` | required | The environment name. |
 | `namespace` | `str` | required | Dot-joined namespace path. |
-| `model_kind` | `str | None` | `None` | Only the tables whose asset header declares this kind: ``fact``, ``dimension``, ``wide`` or ``staging``. Every table when `None`. |
+| `model_kind` | `str | None` | `None` | Only the tables whose asset header declares this kind: ``fact``, ``dimension``, ``wide``, ``staging`` or ``feature``. Every table when `None`. |
 | `lang` | `str | None` | `None` | The language of the texts, such as ``de`` or ``fr-CH``; without it, your profile's language, else the instance's main language. |
 
 Returns: `list of Table`. Every table in the namespace that you may read.

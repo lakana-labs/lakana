@@ -5052,7 +5052,7 @@ class SearchHit:
         For a table, ``TABLE``, ``EXTERNAL``, ``VIEW`` or ``ARTIFACT``.
     model_kind
         For a table whose asset header declares one, its ``kind``: ``fact``, ``dimension``,
-        ``wide`` or ``staging``.
+        ``wide``, ``staging`` or ``feature``.
     column
         For a column, its name.
     column_type

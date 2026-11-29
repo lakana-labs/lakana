@@ -104,8 +104,8 @@ def list_tables(
     ),
     model_kind: str | None = Query(
         default=None,
-        description="Only tables whose asset header declares this kind: fact, dimension, wide "
-        "or staging.",
+        description="Only tables whose asset header declares this kind: fact, dimension, wide, "
+        "staging or feature.",
     ),
     sort: str = Query(
         default=TableSort.NAME.value,

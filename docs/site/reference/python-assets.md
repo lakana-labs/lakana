@@ -53,7 +53,7 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
   measures, 12 when an asset keeps history), so a worker of an earlier release refuses its runs instead of running the
   asset without them: upgrade the workers first. The kinds of connection and the commands that manage them are in
   [Connections](connections.md).
-- **Model fields.** `kind` (`fact`, `dimension`, `wide` or `staging`), `grain`, `key`,
+- **Model fields.** `kind` (`fact`, `dimension`, `wide`, `staging` or `feature`), `grain`, `key`,
   `references` and `checks` take the same values and follow the same rules as in SQL front
   matter (see [Model fields](asset-front-matter.md#model-fields-kind-grain-key-and-references)),
   and are refused with `output="artifact"`. `key="none"` (a string) says that no

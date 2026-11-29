@@ -268,7 +268,7 @@ checks:
 
 | Key | What it says | Rules |
 |---|---|---|
-| `kind` | `fact`: events or measurements at a grain. `dimension`: the things facts refer to. `wide`: a denormalised table for consumption. `staging`: an intermediate step, not for consumers. | One of the four. Without `kind`, no rule of the table below applies. |
+| `kind` | `fact`: events or measurements at a grain. `dimension`: the things facts refer to. `wide`: a denormalised table for consumption. `staging`: an intermediate step, not for consumers. `feature`: a gold table of values for a model, one row per entity. | One of the five. Without `kind`, no rule of the table below applies. |
 | `grain` | One sentence saying what exactly one row stands for. It is for people. | One line, not empty, at most 300 characters. |
 | `key` | The columns that identify one row; usually the grain written as columns. It is also the key `write: merge` matches rows on: there is one key, not a second one for merging. | Distinct, non-empty columns of the `SELECT`, at most 8 (a merge key too), or `none` where the kind allows it (below). Allowed with every write mode. |
 | `references` | For each column, the table its values point at. A null in a reference column is allowed; a reference that is required is also in `key`. For a target that keeps history, the mapping `{to: <target>, at: <column>}`, where `at:` names this table's column that says when the row happened. | The column is a column of the `SELECT`; the target is checked as "References" below says. |
@@ -283,6 +283,7 @@ checks:
 | `dimension` | `grain` **and** a `key` | `key: none` is refused: a dimension without a key cannot be referenced. |
 | `wide` | `grain` **and** `key` | `key: none` is allowed, as for a fact. |
 | `staging` | nothing | It may still declare `key` and `references`; if it does, they are checked. |
+| `feature` | `grain` **and** `key` | The `key` names the entity the features describe. |
 
 `key: none` needs `kind: fact` or `kind: wide`, and a merge refuses it: there is nothing to merge
 on.
@@ -309,7 +310,7 @@ to:
   read it; otherwise the deploy names the target and the run principal.
 - **A table no project builds.** It declares no key, so it needs the long form.
 
-A `fact`, `dimension` or `wide` table may not reference a `staging` table: a model points at
+A `fact`, `dimension`, `wide` or `feature` table may not reference a `staging` table: a model points at
 modelled tables.
 
 **A target that keeps history** (`write: history`) has several versions of each key. A reference
@@ -424,9 +425,9 @@ Each of these fails the deploy with an issue at the block's line:
 
 | Issue | Cause |
 |---|---|
-| ``kind: must be one of fact, dimension, wide, staging; got 'cube'`` | Another kind. |
+| ``kind: must be one of fact, dimension, wide, staging, feature; got 'cube'`` | Another kind. |
 | ``grain: must not be empty: say in one sentence what one row is``, ``grain: must be one line``, ``grain: must be at most 300 characters`` | A grain that is empty, of several lines or too long. |
-| ``Asset `gold.fact_orders` is a fact and needs `grain:`: say in one sentence what one row is.`` | A `fact`, `dimension` or `wide` table without `grain`. |
+| ``Asset `gold.fact_orders` is a fact and needs `grain:`: say in one sentence what one row is.`` | A `fact`, `dimension`, `wide` or `feature` table without `grain`. |
 | ``Asset `gold.fact_orders` is a fact and needs `key:`: list the columns that identify one row (usually the grain's columns), or write `key: none` and say in `grain` why no columns are unique.`` | A `fact` or `wide` table without `key`. |
 | ``Asset `gold.dim_customer` is a dimension and needs `key:`; `key: none` is not allowed for a dimension, because nothing could refer to it.`` | A dimension without a key, or with `key: none`. |
 | ``` `key: none` is for a fact or a wide table whose rows no columns identify; declare `kind: fact` or `kind: wide`, or remove `key: none` ``` | `key: none` on another kind, or without `kind`. |
@@ -443,7 +444,7 @@ Each of these fails the deploy with an issue at the block's line:
 | ``Reference `store_id: gold.dim_store`: `gold.dim_store` has a key of 2 columns; name the column: `store_id: gold.dim_store.<column>`.`` | The short form, for a target with a key of several columns. |
 | ``Reference `store_id: gold.dim_store.nope`: `gold.dim_store` has no column `nope`; name one of its columns, or use the short form to point at its key.`` | The long form names a column the target does not have. |
 | ``Reference target `dim.store` cannot be read by `svc-etl`, the run principal bound to this repository in `prod`, so its runs could not check it; grant it READ_TABLE on `dim.store`, or bind another run principal with `lakana deployments set-run-as`.`` | You may read the target, but the run principal bound to the repository may not. |
-| ``` `gold.fact_orders` (a fact) references `staging.orders_clean`, a staging table; point it at a modelled table. ``` | A `fact`, `dimension` or `wide` table references a `staging` table. |
+| ``` `gold.fact_orders` (a fact) references `staging.orders_clean`, a staging table; point it at a modelled table. ``` | A `fact`, `dimension`, `wide` or `feature` table references a `staging` table. |
 | ``Reference `store_id: a.b.store_id`: `a.b.store_id` is a table, and so is `a.b`, which has a column `store_id`; rename one of them so that the reference names one thing.`` | A target that reads two ways (above). When the deploy does not know the columns of `a.b`, the message says ``which would read `store_id` as its column``. |
 | ``Reference `model_id: models.churn`: `models.churn` is an artifact, not a table, so no column can point at it; point the reference at a table.`` | The target is an artifact, of the project or of the environment. |
 | ``Reference `store_id: gold.dim_store` is too long to store: the column `…` has 1025 bytes, and each of the column, the target table, the target column and the `at:` column may have at most 1024 bytes; shorten that name.`` | A reference column, its target table's dotted name, its target column or its `at:` column is longer than 1024 bytes in UTF-8. Shorten the name the message points at. |

@@ -18,7 +18,12 @@ from lakana_core.projects.history_columns import (
 )
 from lakana_core.projects.issues import ProjectIssue
 
-_MODELLED = {"fact": "a fact", "dimension": "a dimension", "wide": "a wide table"}
+_MODELLED = {
+    "fact": "a fact",
+    "dimension": "a dimension",
+    "wide": "a wide table",
+    "feature": "a feature table",
+}
 """The kinds that may not reference a staging table, with the article their message uses."""
 
 MAX_REFERENCE_BYTES = 1024

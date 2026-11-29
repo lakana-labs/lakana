@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Literal
 
 from test_projects_dag import make_asset
 
@@ -26,9 +27,13 @@ _DIM = TargetInfo(kind="dimension", key=("store_id",), key_none=False, columns=(
 
 
 def _fact(
-    references: dict[str, str], columns: tuple[str, ...] | None = ("store_id", "id")
+    references: dict[str, str],
+    columns: tuple[str, ...] | None = ("store_id", "id"),
+    *,
+    kind: Literal["fact", "feature"] = "fact",
+    table: str = "gold.fact_orders",
 ) -> ParsedAsset:
-    """Build a fact asset with the given references.
+    """Build a fact asset (or another modelled kind) with the given references.
 
     Parameters
     ----------
@@ -36,6 +41,10 @@ def _fact(
         Column to target.
     columns
         Its output columns, or `None` for a star.
+    kind
+        The asset's kind.
+    table
+        Its table name.
 
     Returns
     -------
@@ -44,12 +53,12 @@ def _fact(
     """
     meta = AssetMetadata(
         materialize="table",
-        kind="fact",
+        kind=kind,
         grain="One row per order.",
         key=("id",),
         references=references,
     )
-    return make_asset("gold.fact_orders", ("gold.dim_store",), columns=columns, metadata=meta)
+    return make_asset(table, ("gold.dim_store",), columns=columns, metadata=meta)
 
 
 def _lookup(table: dict[str, TargetInfo]) -> Callable[[str], TargetInfo | None]:
@@ -137,6 +146,19 @@ def test_a_modelled_table_may_not_reference_a_staging_table() -> None:
     )
     assert [i.message for i in issues] == [
         "`gold.fact_orders` (a fact) references `gold.dim_store`, a staging table; point it at a "
+        "modelled table."
+    ]
+
+
+def test_a_feature_table_may_not_reference_a_staging_table() -> None:
+    staging = TargetInfo(kind="staging", key=("store_id",), key_none=False, columns=("store_id",))
+    _, issues = resolve_references(
+        [_fact({"store_id": "silver.s"}, kind="feature", table="gold.f")],
+        _lookup({"silver.s": staging}),
+        environment="dev",
+    )
+    assert [i.message for i in issues] == [
+        "`gold.f` (a feature table) references `silver.s`, a staging table; point it at a "
         "modelled table."
     ]
 

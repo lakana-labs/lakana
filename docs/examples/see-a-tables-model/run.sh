@@ -156,13 +156,13 @@ lakana table list gold --model-kind fact --env dev
 out=$(lakana --output json table list gold --model-kind fact --env dev)
 test "$(field "$out" '[x["name"] for x in t]')" = "['fact_sales']"
 
-# A kind no header can declare is refused with the four kinds.
+# A kind no header can declare is refused with the five kinds.
 if message=$(lakana table list gold --model-kind cube --env dev 2>&1); then
   echo "an unknown kind was accepted" >&2
   exit 1
 fi
 case "$message" in
-  *"must be one of fact, dimension, wide, staging; got 'cube'"*) ;;
+  *"must be one of fact, dimension, wide, staging, feature; got 'cube'"*) ;;
   *) echo "unexpected refusal: $message" >&2; exit 1 ;;
 esac
 

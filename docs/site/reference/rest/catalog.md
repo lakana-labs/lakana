@@ -19,7 +19,7 @@ Parameters:
 | `namespace` | query | no | text or null | Only this namespace and the ones beneath it, dotted. |
 | `q` | query | no | text or null | Only tables whose name, label, description, grain, or a column's name, label, description or measure contains this text; 1 to 200 characters. |
 | `name` | query | no | text or null | Only tables whose own name contains this text, ignoring the case of A to Z (and of other letters on PostgreSQL, as its locale folds them); 1 to 255 characters. A namespace, a column or a description never matches it. |
-| `model_kind` | query | no | text or null | Only tables whose asset header declares this kind: fact, dimension, wide or staging. |
+| `model_kind` | query | no | text or null | Only tables whose asset header declares this kind: fact, dimension, wide, staging or feature. |
 | `sort` | query | no | text | What the list is sorted by: name, owner, health, rows, size, last_write, last_read, created. A table with no value sorts last, in either order. |
 | `order` | query | no | text or null | asc or desc; by default asc for name, owner and health, desc for the rest. |
 | `limit` | query | no | whole number | Tables per page, 1 to 200. |
