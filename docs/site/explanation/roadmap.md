@@ -119,9 +119,10 @@ OAuth2 (#28); assets replace, append or merge. `lakana load` loads a local file 
 (#29), and `lakana init --template` starts a project from a tested asset for files, SQL or REST,
 with a recipe for SQL Server (#56), or from a whole star schema, `--template medallion` (#254).
 M8d, data modelling (#249), shipped with 0.22.0 (see the
-[notes for 0.22.0](upgrades.md#notes-for-0220)), and M7, the web interface and sign-in, with 0.23.0
-(see the [notes for 0.23.0](upgrades.md#notes-for-0230)). The next elements are M8, M8b, M8c, M9,
-M10 and the release candidates that lead to v1.0.0.
+[notes for 0.22.0](upgrades.md#notes-for-0220)), and M7, the web interface and sign-in, with 0.23.1
+(0.23.0 was tagged but never published; see the
+[notes for 0.23.0](upgrades.md#notes-for-0230)). The next elements are M8, M8b, M8c, M9, M10 and
+the release candidates that lead to v1.0.0.
 
 ## To v1.0.0
 
@@ -177,7 +178,7 @@ ingestion helpers and named connections shipped before the web interface.
     graph, with lineage, impact and join-path queries (#374), and a business glossary of terms
     linked to tables, columns and measures (#375). Done when a new team can start from the template,
     build a star schema with a history dimension, and see its layers and labels in the catalog.
-6. **M7, web interface and sign-in (built, 0.23.0).** Comes after M8d, so the interface shows model
+6. **M7, web interface and sign-in (built, 0.23.1).** Comes after M8d, so the interface shows model
    metadata (kind, grain, key, references, layers and labels) from its first version. A web
    interface with OIDC sign-in, or an invite link and a passkey for teams without an identity
    provider. It shows the catalog, lineage, runs with logs and check results and deploys, and has a
@@ -187,7 +188,7 @@ ingestion helpers and named connections shipped before the web interface.
    question without the CLI. The interface and sign-in are reviewed for security with the rest of
    Lakana in M10. M7 is designed first (#66): a spec and its slices come before any screen, built
    around what the first audience needs. After M7 comes the rest of the plan; the release candidates
-   test the interface with real teams before v1.0.0. The web interface ships with 0.23.0 and is off
+   test the interface with real teams before v1.0.0. The web interface ships with 0.23.1 and is off
    by default (`LAKANA_UI__ENABLED`).
 7. **M8, ML.** Experiment tracking, the model registry, and the offline feature store, all
     queryable and tied to commits. The registry is the artifact store of M5c2b. It adds named
@@ -214,6 +215,8 @@ ingestion helpers and named connections shipped before the web interface.
 
 ## After v1.0.0
 
+- Spatial data, first: a geometry type, spatial SQL and spatial ingestion, and Iceberg geometry
+  columns. Anything it would break is settled before the freeze, in M10.
 - Model serving, starting with a discussion of whether and how.
 - Kubernetes and a Helm chart.
 - Arrow Flight SQL, for Python, R and other clients.

@@ -36,7 +36,7 @@ starts it whenever you like.
 - **Keyboard shortcuts**: the list below.
 - **Show "Get started" again**, only while you have hidden the list: brings it back and takes
   you Home.
-- The version of Lakana the instance runs, such as "Lakana 0.23.0", to name when you ask for
+- The version of Lakana the instance runs, such as "Lakana 0.23.1", to name when you ask for
   help.
 
 The search (**Ctrl K**, or **⌘ K** on a Mac) has **Take the tour again** and **Keyboard
@@ -125,7 +125,7 @@ someone who may use it.
 
 The order is the same for everyone; what you may do changes what is inside the boxes.
 
-1. **The update note**, once per release: "Lakana was updated to 0.23.0: what's new ›" links to
+1. **The update note**, once per release: "Lakana was updated to 0.23.1: what's new ›" links to
    that release's notes. See [The update note](#the-update-note).
 2. **Get started**, while it has an open step and you have not hidden it. See
    [Get started](#get-started).
@@ -209,7 +209,7 @@ browser you use; **Help** → **Show "Get started" again** brings it back.
 ## The update note
 
 After the instance is upgraded to a new release, Home shows one line: "Lakana was updated to
-0.23.0: what's new ›". The link opens the release notes of that version on GitHub, in a new tab;
+0.23.1: what's new ›". The link opens the release notes of that version on GitHub, in a new tab;
 opening it is your browser's own visit, not Lakana sending anything. **×** hides the note for
 that version; the next release shows it again.
 
