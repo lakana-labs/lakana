@@ -621,18 +621,6 @@ def test_every_route_has_a_summary_and_a_description_for_a_user() -> None:
     assert lacking == []
 
 
-@pytest.mark.slow
-def test_no_route_description_shows_maintainer_text() -> None:
-    """Internal parameter names and ``Raises`` lines stay in the code, out of the contract."""
-    leaks = []
-    for method, path, operation in _operations():
-        for field in ("summary", "description"):
-            found = _MAINTAINER_TEXT.search(operation.get(field, ""))
-            if found:
-                leaks.append(f"{method} {path} {field}: {found.group(0)!r}")
-    assert leaks == []
-
-
 _MODEL_MAINTAINER_TEXT = re.compile(
     r"lakana_(?:core|server|worker)|\bRaises\b|\bPermissionDenied\b|\bConflictError\b"
     r"|\bValidationError\b|install_exception_handlers|\b[A-Z]\w*Service\b|\.py\b|model_dump"
@@ -648,8 +636,18 @@ are leaks too."""
 
 
 @pytest.mark.slow
-def test_no_model_field_or_answer_description_shows_maintainer_text() -> None:
-    """The REST pages show each model's fields and answers from the docstrings (#654)."""
+def test_no_description_in_the_document_shows_maintainer_text() -> None:
+    """Internal names and ``Raises`` lines stay in the code, out of the contract.
+
+    The routes' summaries and descriptions, and since #654 the models', their fields' and the
+    answers' too, which the REST pages show; nearly every field has one (23 of 1,288 had before).
+    """
+    leaks = []
+    for method, path, operation in _operations():
+        for field in ("summary", "description"):
+            found = _MAINTAINER_TEXT.search(operation.get(field, ""))
+            if found:
+                leaks.append(f"{method} {path} {field}: {found.group(0)!r}")
     doc = json.loads(real_pages()[SITE_PREFIX + OPENAPI_PAGE])
     texts = [
         (f"{name}{f'.{field}' if field else ''}", part.get("description", ""))
@@ -662,7 +660,7 @@ def test_no_model_field_or_answer_description_shows_maintainer_text() -> None:
         for method, operation in item.items()
         for status, answer in operation.get("responses", {}).items()
     ]
-    leaks = [
+    leaks += [
         f"{where}: {m.group(0)!r}"
         for where, text in texts
         if (m := _MODEL_MAINTAINER_TEXT.search(text))
@@ -672,19 +670,14 @@ def test_no_model_field_or_answer_description_shows_maintainer_text() -> None:
         where for where, text in texts if text in {"Successful Response", "Validation Error"}
     ]
     assert defaults == []
-
-
-@pytest.mark.slow
-def test_nearly_every_model_field_has_a_description() -> None:
-    """23 of 1,288 fields had one before the docstrings were read (#654)."""
-    doc = json.loads(real_pages()[SITE_PREFIX + OPENAPI_PAGE])
-    fields = [
-        (name, field, part)
+    undescribed = [
+        f"{name}.{field}"
         for name, schema in doc["components"]["schemas"].items()
         if name not in {"HTTPValidationError", "ValidationError"}  # FastAPI's own
         for field, part in schema.get("properties", {}).items()
+        if not part.get("description")
     ]
-    assert [f"{name}.{field}" for name, field, part in fields if not part.get("description")] == []
+    assert undescribed == []
 
 
 @pytest.mark.slow

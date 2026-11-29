@@ -499,7 +499,7 @@ description, each `Parameters` entry its field's (a base's entry for an inherite
 field's name for an alias), and the `Returns` text the successful answer's, instead of
 FastAPI's "Successful Response" (a 422 says what it means instead of "Validation Error"). Keep a
 note for maintainers in a `Notes` section, which stays out;
-`test_no_model_field_or_answer_description_shows_maintainer_text` fails on a service method, an
+`test_no_description_in_the_document_shows_maintainer_text` fails on a service method, an
 internal module or a numpydoc heading in any of them. The `authorization` header is stated once
 per page, not in every route's table. The Python SDK
 reference, `reference/sdk/`, is generated from the docstrings of the `lakana` package: `index.md`
