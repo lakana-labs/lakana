@@ -77,8 +77,10 @@ function within(value: number | null, min: number, max: number): value is number
 interface SaveFootProps {
   /** Whether the save runs. */
   readonly busy: boolean;
-  /** The sentence once saved; empty before. */
-  readonly saved: string;
+  /** Whether the form was saved. */
+  readonly saved: boolean;
+  /** Which form it ends, for the saved sentence. */
+  readonly form: "lengths" | "tokens";
   /** The refusal, or null. */
   readonly error: string | null;
   /** Whether the refusal is the missing passkey, which links to adding one. */
@@ -90,12 +92,13 @@ interface SaveFootProps {
  *
  * @param props - The state of the save.
  * @param props.busy - Whether the save runs.
- * @param props.saved - The sentence once saved.
+ * @param props.saved - Whether the form was saved.
+ * @param props.form - Which form it ends.
  * @param props.error - The refusal.
  * @param props.addPasskey - Whether the refusal links to adding a passkey.
  * @returns The foot.
  */
-function SaveFoot({ busy, saved, error, addPasskey }: SaveFootProps): JSX.Element {
+function SaveFoot({ busy, saved, form, error, addPasskey }: SaveFootProps): JSX.Element {
   const { t } = useTranslation();
   return (
     <>
@@ -105,7 +108,11 @@ function SaveFoot({ busy, saved, error, addPasskey }: SaveFootProps): JSX.Elemen
         </PendingButton>
       </div>
       <p className="step-status" role="status">
-        {saved}
+        {saved
+          ? form === "tokens"
+            ? t("settings.signIn.tokens.saved")
+            : t("settings.signIn.saved")
+          : ""}
       </p>
       {error !== null && (
         <p className="step-error" role="alert">
@@ -236,7 +243,8 @@ function LengthsForm({ current }: LengthsFormProps): JSX.Element {
       <p>{t("settings.signIn.appliesLater")}</p>
       <SaveFoot
         busy={attempt.busy}
-        saved={saved ? t("settings.signIn.saved") : ""}
+        saved={saved}
+        form="lengths"
         error={error}
         addPasskey={problem === null && attempt.addPasskey}
       />
@@ -310,7 +318,8 @@ function TokenPolicyForm({ current }: LengthsFormProps): JSX.Element {
       </CheckboxField>
       <SaveFoot
         busy={attempt.busy}
-        saved={saved ? t("settings.signIn.tokens.saved") : ""}
+        saved={saved}
+        form="tokens"
         error={error}
         addPasskey={problem === null && attempt.addPasskey}
       />
