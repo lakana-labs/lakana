@@ -15,7 +15,7 @@ from lakana.cli._state import CliError, confirm, resolve_environment, state_of
 token_app = typer.Typer(help="Manage personal access tokens.", no_args_is_help=True)
 task_token_app = typer.Typer(help="List, mint and revoke task tokens.", no_args_is_help=True)
 
-_DROPPABLE = ("revoked_at", "expires_at", "created_at")
+_DROPPABLE = ("revoked_at", "created_at", "last_used_at", "expires_at")
 """The columns of a token list left out first, when the terminal is too narrow for all of them."""
 
 _TASK_DROPPABLE = ("asset_scope", "issued_at", "job", "asset")

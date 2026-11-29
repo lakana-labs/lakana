@@ -479,6 +479,7 @@ _LISTINGS = {
                 "last_used_at": _TIME,
                 "expires_at": None,
                 "revoked_at": None,
+                "exceeds_policy": True,
             }
         ],
         whole=(("created_at", _TIME), ("last_used_at", _TIME)),
