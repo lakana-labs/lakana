@@ -133,6 +133,7 @@ import pyarrow as pa
 
 from lakana_worker.own_peak import own_peak_bytes
 from lakana_worker.query_protocol import (
+    BIND,
     CHECK,
     EXIT_FAILED,
     EXIT_OK,
@@ -220,6 +221,16 @@ reading query nodes only, or that calls a function in `SQL_RUNNING_FUNCTIONS` (`
 DuckDB 2's parser reports ``WITH x AS (COPY ... TO ...) SELECT 1`` as one ``SELECT``, and the same
 holds for ``INSERT``, ``UPDATE`` and ``DELETE ... RETURNING`` in a CTE, at any depth: in a
 subquery, a ``UNION`` branch, ``EXISTS`` or a lambda. The guard refuses all of these first."""
+
+BIND_ERRORS = (duckdb.ParserException, duckdb.BinderException, duckdb.CatalogException)
+"""The errors a ``bind`` reports as they are: they come from the statement's text and the
+columns of the relations it names, and nothing else."""
+
+NOT_A_BIND_ERROR = (
+    "Query failed: the statement did not bind, for a reason other than its text or its names."
+)
+"""What a ``bind`` says, as an ``internal`` document, of any failure outside `BIND_ERRORS`. The
+worker then keeps its own message for the failed read; the engine's text is never passed on."""
 
 SERIALISE = "SELECT json_serialize_sql(?)"
 """How the child asks DuckDB's own parser for the statement's tree, as JSON. Nothing runs: the
@@ -1155,7 +1166,9 @@ def serve(
     -------
     ErrorDocument or None
         `None` for a complete stream; otherwise why the statement failed. An unexpected
-        exception becomes an `internal` document that names its class and nothing else.
+        exception becomes an `internal` document that names its class and nothing else. A
+        ``bind`` streams no row; of its failures only those in `BIND_ERRORS` keep their text,
+        every other one is `NOT_A_BIND_ERROR`.
     """
     try:
         if request.mode != CHECK and file_outside_prefixes(request):
@@ -1191,15 +1204,23 @@ def serve(
                 if asked.is_set():
                     return ErrorDocument(INTERRUPTED, _ASKED)
                 set_variables(connection, request.parameters)
-                # `sql` and not `execute`: its relation streams through `to_arrow_reader`, and it
-                # is the call whose result keeps an Arrow export in DuckDB 2. Nothing is bound to
-                # the statement; what it reads was set as variables above. One SELECT always
-                # gives a relation, so there is no `None` to handle here (an empty text was
-                # answered above).
-                reader = connection.sql(request.sql).to_arrow_reader(request.batch_rows)
+                if request.mode == BIND:
+                    # A relation is bound when it is made and runs only when it is read; this one
+                    # is never read, so nothing runs and no value is computed.
+                    connection.sql(request.sql)
+                    reader = pa.RecordBatchReader.from_batches(pa.schema([]), [])
+                else:
+                    # `sql` and not `execute`: its relation streams through `to_arrow_reader`,
+                    # and it is the call whose result keeps an Arrow export in DuckDB 2. Nothing
+                    # is bound to the statement; what it reads was set as variables above. One
+                    # SELECT always gives a relation, so there is no `None` to handle here (an
+                    # empty text was answered above).
+                    reader = connection.sql(request.sql).to_arrow_reader(request.batch_rows)
         except ExtensionUnavailable as exc:
             return ErrorDocument(INVALID, str(exc))
         except (duckdb.Error, OSError) as exc:
+            if request.mode == BIND and not asked.is_set() and not isinstance(exc, BIND_ERRORS):
+                return ErrorDocument(INTERNAL, NOT_A_BIND_ERROR)
             return classify(exc)
         document = _stream(reader, sink, asked, classify)
         if document is None:

@@ -5270,6 +5270,30 @@ work.
   `error_message` and a check's `error` hold the fixed text. An internal, transient (storage, network) or out-of-memory engine failure gets the fixed text and keeps its class (the worker's log keeps the details); the out-of-memory one adds the memory advice, and the memory watchdog's own stop (`MemoryStopQuery`, told apart by class, never by text) keeps its wording. The query child's wording for a file that stores a column in another type is replaced too, because a reader's own SQL can write it, and so is the view diagnosis (`_diagnose_views` is skipped on a policy-bound read). Cancellation, timeout, a stale lease and a process ended from outside keep Lakana's own wording. A
   query that reads no policy-bound table keeps the engine's text. A new error path on a policy-bound
   read goes through the same function.
+- **The reader's own SQL errors are shown, from a bind without the policy (#176).** Before the
+  fixed message replaces a plain `ValidationError` with the engine's text (`Query failed: ...`),
+  `_readers_own_error` in `lakana_worker/pipeline.py` binds the reader's SQL again. Each table
+  is replaced by a typed empty relation of the columns the read gives the reader
+  (`_bind_sources`: `CAST(NULL AS <type>) ... WHERE FALSE` through `rewrite_query`; no file, no
+  variable, no row filter, no mask, a masked column at its mask's cast type), and the statement
+  goes to a query child in mode `bind` (`executor.bind_query`: no prefix, no variable, no spill),
+  which only makes the DuckDB relation (`connection.sql`) and never reads it, so nothing runs and
+  no value exists to quote; the child applies the same one-SELECT and reads-only checks and the
+  same lockdown first. Only DuckDB's `ParserException`, `BinderException` and `CatalogException`
+  keep their text (`query_child.BIND_ERRORS`); any other class becomes `NOT_A_BIND_ERROR`, and
+  the parent also requires the text to start with `Query failed: Parser|Binder|Catalog Error: `.
+  Such an error holds only the reader's SQL and the names and types of columns the reader may
+  see (the candidate bindings are the table's columns, which `table get` shows anyway). If the
+  bind succeeds, fails any other way or is stopped, the fixed message stands. Not bound, fixed
+  message kept: a read through a view (its columns would come from stored SQL), a CSV or JSON
+  table (DuckDB infers the types while reading), a column whose mask is not type-checked or has
+  no cast (its type would be a guess), a table without declared columns, a check's query of its
+  rows (`check_result_id`; stored SQL), and a failure another step already replaced (a withheld
+  column, a gone snapshot). The bind costs one query process, on the failure path only. Pins:
+  `test_pipeline_policy_errors.py` (the hint, the policy-caused binder error, the bound text,
+  the fail-closed cases), `test_query_child.py` (`bind` runs nothing; other classes; the one-SELECT, nested-write and
+  outside-prefix refusals in `bind` mode too; a `read_csv` of a file outside the prefixes), and
+  `test_executor.py` (`bind_query` opens nothing).
 - **A read at the snapshot of a check shows only the columns the table has now.**
   The query that shows the rows of a check reads a snapshot whose schema can hold a column the
   table no longer has in that form, and the check above means no mask can exist on it. Such
