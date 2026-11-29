@@ -491,12 +491,21 @@ def test_the_real_rest_pages_cover_every_route_and_show_no_maintainer_text() -> 
         for method in item:
             assert f"## `{method.upper()} {path}`" in text
     prose = "\n".join(re.sub(r"^\| `[^`]+` \|", "|", line) for line in text.splitlines())
-    rows = "\n".join(line for line in prose.splitlines() if line.startswith("|"))
-    other = "\n".join(line for line in prose.splitlines() if not line.startswith("|"))
-    assert _MAINTAINER_TEXT.search(other) is None
-    # A table row holds a field's or parameter's text, where `principal` and `service` are
-    # values of a field: the model rule judges it.
-    assert _MODEL_MAINTAINER_TEXT.search(rows) is None
+    # A route's parameter rows come from its docstring and keep the route rule; the other rows
+    # hold a field's text, where `principal` and `service` are values of a field: the model
+    # rule judges them.
+    route_lines, field_rows, table = [], [], None
+    for line in prose.splitlines():
+        if line.startswith("| Name | In |"):
+            table = "parameters"
+        elif not line.startswith("|"):
+            table = None
+        if line.startswith("|") and table is None:
+            field_rows.append(line)
+        else:
+            route_lines.append(line)
+    assert _MAINTAINER_TEXT.search("\n".join(route_lines)) is None
+    assert _MODEL_MAINTAINER_TEXT.search("\n".join(field_rows)) is None
     assert "```" not in text and not any(line.startswith("    ") for line in text.splitlines())
 
 
@@ -582,6 +591,10 @@ def test_a_page_names_the_routes_that_take_no_credential() -> None:
         "header, which the parameter tables leave out:"
     ) in page
     assert "| `authorization` | header | no | text or null | Something else. |" in page
+    needed = {**_CREDENTIAL, "required": True}
+    doc["paths"]["/must"] = {"get": _route("Must", needed)}
+    page = render_rest_pages(doc)["reference/rest/things.md"]
+    assert "| `authorization` | header | yes | text or null | The credential:" in page
 
 
 def test_a_page_without_the_credential_header_says_nothing_of_it() -> None:

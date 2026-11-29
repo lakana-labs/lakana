@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import enum
 import inspect
 import re
 import sys
@@ -611,7 +612,11 @@ def _add_page(pages: dict[str, str], path: str, text: str) -> None:
 
 
 def _index_row(
-    name: str, obj: object, package: types.ModuleType, client_cls: type
+    name: str,
+    obj: object,
+    package: types.ModuleType,
+    client_cls: type,
+    data: Collection[type] = (),
 ) -> tuple[str, str]:
     """Say what kind of name an export is and which page documents it.
 
@@ -625,20 +630,26 @@ def _index_row(
         The SDK package.
     client_cls
         The client class.
+    data
+        The classes on the data classes page.
 
     Returns
     -------
     tuple of str
-        The kind (``class``, ``error``, ``function``, ``version text`` or ``value``) and a
-        link to its page, or empty.
+        The kind (``class``, ``error``, ``function``, ``type alias``, ``version text`` or
+        ``value``) and a link to its page, the value of a type alias, or empty.
     """
     if obj is client_cls:
         return _CLASS, "[The client](client.md)"
     if isinstance(obj, type):
-        return ("error", "[Errors](errors.md)") if issubclass(obj, BaseException) else (_CLASS, "")
+        if issubclass(obj, BaseException):
+            return "error", "[Errors](errors.md)"
+        return _CLASS, f"[Data classes]({DATA_CLASSES}.md)" if obj in data else ""
     if inspect.isfunction(obj):
         stem = sdk_stem(obj.__module__)
         return "function", f"[{title_from_slug(stem)}]({stem}.md)"
+    if get_origin(obj) is not None:  # a type alias such as Literal["csv", "xlsx"]
+        return "type alias", f"`{_alias_text(obj)}`"
     return ("version text" if name == "__version__" else "value"), ""
 
 
@@ -801,8 +812,36 @@ def data_classes(start: Sequence[type], *, home: str, documented: Collection[typ
     return sorted(found, key=lambda cls: cls.__name__)
 
 
-def _render_data_class(cls: type, package: types.ModuleType) -> list[str]:
-    """Render one data class: its text, its fields and its members.
+def import_path(cls: type, exported: Mapping[type, str], package: str) -> str | None:
+    """Name the public path a class is imported by.
+
+    Parameters
+    ----------
+    cls
+        A class.
+    exported
+        The package's exported classes, by their exported name.
+    package
+        The package's name, for example ``lakana``.
+
+    Returns
+    -------
+    str or None
+        ``lakana.X`` for an export, ``module.X`` for a class of a module with a public name
+        (``lakana.resources.tables.ArrowSchemaLike``), and ``None`` for a class only a private
+        module holds, which a program reads from what a method returns.
+    """
+    if cls in exported:
+        return f"{package}.{exported[cls]}"
+    if any(part.startswith("_") for part in cls.__module__.split(".")):
+        return None
+    return f"{cls.__module__}.{cls.__name__}"
+
+
+def _render_data_class(
+    cls: type, package: types.ModuleType, exported: Mapping[type, str] | None = None
+) -> list[str]:
+    """Render one data class: where it is imported from, its text, its fields and its members.
 
     Parameters
     ----------
@@ -810,14 +849,23 @@ def _render_data_class(cls: type, package: types.ModuleType) -> list[str]:
         The class.
     package
         The SDK package, to name the errors its members raise.
+    exported
+        The package's exported classes, by their exported name.
 
     Returns
     -------
     list of str
-        Markdown lines.
+        Markdown lines; an enumeration also lists its values.
     """
     doc = parse_numpydoc(cls.__doc__)
-    lines = [f"## `{cls.__name__}`", "", *_doc_text(doc)]
+    lines = [f"## `{cls.__name__}`", ""]
+    path = import_path(cls, exported or {}, package.__name__)
+    if path is not None:
+        lines += [f"Import: `{path}`", ""]
+    lines += _doc_text(doc)
+    if issubclass(cls, enum.Enum):
+        values = ", ".join(f"`{member.value!r}`" for member in cls)
+        lines += [f"Values: {values}", ""]
     fields = _fields(cls)
     if fields:
         described = {
@@ -880,6 +928,31 @@ def render_sdk_pages(
     for resource in client_resources(client_cls, resources_package):
         modules.setdefault(sdk_stem(resource.cls.__module__), []).append(resource)
 
+    attributes = client_attributes(client_cls)
+    client_namespace = vars(sys.modules[client_cls.__module__])
+    named = [
+        *(o for _, o in exported if isinstance(o, type) and o is not client_cls),
+        *(c for a in attributes for c in _classes_in(a.annotation, client_namespace)),
+        *(c for _, _, func in _members(client_cls) for c in _named_classes(func)),
+        *(c for funcs in functions.values() for _, func in funcs for c in _named_classes(func)),
+        *(
+            c
+            for resources in modules.values()
+            for resource in resources
+            for _, _, func in _members(resource.cls)
+            for c in _named_classes(func)
+        ),
+    ]
+    # An exported error has the errors page, the client its own; any other exported class is a
+    # data class like the rest.
+    documented = {
+        *(o for _, o in errors),
+        client_cls,
+        *(r.cls for rs in modules.values() for r in rs),
+    }
+    home = client_cls.__module__.partition(".")[0]
+    classes = data_classes(named, home=home, documented=documented)
+
     index = [
         "# Python SDK reference",
         "",
@@ -892,7 +965,7 @@ def render_sdk_pages(
         "|---|---|---|",
     ]
     for name, obj in exported:
-        kind, link = _index_row(name, obj, package, client_cls)
+        kind, link = _index_row(name, obj, package, client_cls, classes)
         index.append(f"| `{pkg}.{name}` | {kind} | {link} |")
     index += [
         "",
@@ -908,23 +981,6 @@ def render_sdk_pages(
                 f"| `client.{resource.attribute}` | [{title_from_slug(stem)}]({stem}.md)"
                 f" | {cell(escape_text(summary))} |"
             )
-    attributes = client_attributes(client_cls)
-    client_namespace = vars(sys.modules[client_cls.__module__])
-    named = [
-        *(c for a in attributes for c in _classes_in(a.annotation, client_namespace)),
-        *(c for _, _, func in _members(client_cls) for c in _named_classes(func)),
-        *(c for funcs in functions.values() for _, func in funcs for c in _named_classes(func)),
-        *(
-            c
-            for resources in modules.values()
-            for resource in resources
-            for _, _, func in _members(resource.cls)
-            for c in _named_classes(func)
-        ),
-    ]
-    documented = {*public, client_cls, *(r.cls for rs in modules.values() for r in rs)}
-    home = client_cls.__module__.partition(".")[0]
-    classes = data_classes(named, home=home, documented=documented)
     if classes:
         index += [
             "",
@@ -980,11 +1036,14 @@ def render_sdk_pages(
             "# Python SDK: Data classes",
             "",
             "What the methods of the client return, and take besides plain values: each class"
-            " with its fields, by name. Part of the [Python SDK reference](index.md).",
+            " with its fields, by name. Part of the [Python SDK reference](index.md). A class"
+            " with an import line can be imported by that name, for an annotation or a"
+            " comparison; one without is read from what a method returns, and its module is not"
+            " public.",
             "",
         ]
         for cls in classes:
-            data_page += _render_data_class(cls, package)
+            data_page += _render_data_class(cls, package, public)
         _add_page(pages, f"{SDK_DIR}/{DATA_CLASSES}.md", render_page(data_page, source))
     for stem, funcs in functions.items():
         lines = [

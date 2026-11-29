@@ -527,3 +527,31 @@ def test_a_field_a_model_inherits_takes_the_text_of_the_base_s_docstring() -> No
     assert holder["things"]["description"] == "The things."
     assert holder["reply"]["description"] == "Sent as ``reply``."  # a field's alias
     assert holder["seen"]["description"] == "Answered as ``seen``."
+
+
+def test_a_body_schema_written_in_place_is_described_too() -> None:
+    """The CI-token exchange puts its body's schema in place, not in the components (#883).
+
+    Its description kept the numpydoc section, and its fields had no text.
+    """
+    router = APIRouter(route_class=AuthenticateFirstRoute)
+
+    @router.post(
+        "/x",
+        status_code=204,
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {"application/json": {"schema": ThingIn.model_json_schema()}},
+            }
+        },
+    )
+    def route() -> None:
+        """Take a thing read by hand."""
+
+    body = _app_with(router)["paths"]["/x"]["post"]["requestBody"]["content"]
+    schema = body["application/json"]["schema"]
+    assert schema["description"] == (
+        "Request body for a thing.\n\nSent by the web interface and the CLI."
+    )
+    assert schema["properties"]["name"]["description"] == "The thing's name, unique."

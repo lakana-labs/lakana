@@ -368,10 +368,12 @@ def _same_header(param: Mapping[str, Any], credential: Mapping[str, Any] | None)
     Returns
     -------
     bool
-        True when both name the same header with the same description.
+        True when both name the same header with the same description, need and type, so
+        a route whose header differs in any of them keeps its own row.
     """
     return credential is not None and all(
-        param.get(key) == credential.get(key) for key in ("name", "in", "description")
+        param.get(key) == credential.get(key)
+        for key in ("name", "in", "description", "required", "schema")
     )
 
 

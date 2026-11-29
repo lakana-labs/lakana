@@ -23,9 +23,9 @@ Every name the `lakana` package exports and every resource of its client, with t
 | `lakana.PayloadTooLarge` | error | [Errors](errors.md) |
 | `lakana.PermissionDenied` | error | [Errors](errors.md) |
 | `lakana.QueryFailed` | error | [Errors](errors.md) |
-| `lakana.ResultFileFormat` | value |  |
+| `lakana.ResultFileFormat` | type alias | `Literal['csv', 'xlsx']` |
 | `lakana.RunFailed` | error | [Errors](errors.md) |
-| `lakana.SavedQuery` | class |  |
+| `lakana.SavedQuery` | class | [Data classes](data-classes.md) |
 | `lakana.ServerError` | error | [Errors](errors.md) |
 | `lakana.ValidationError` | error | [Errors](errors.md) |
 | `lakana.__version__` | version text |  |
@@ -80,4 +80,4 @@ Every name the `lakana` package exports and every resource of its client, with t
 
 ## Data classes
 
-[Data classes](data-classes.md): the 196 classes the methods return or take besides plain values, with their fields.
+[Data classes](data-classes.md): the 197 classes the methods return or take besides plain values, with their fields.

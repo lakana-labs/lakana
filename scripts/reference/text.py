@@ -36,31 +36,46 @@ _ITEM = re.compile(r"(?:[-*+]|\d+[.)]) \S")
 """The start of a list item: a ``-``, ``*`` or ``+``, or a number with ``.`` or ``)``."""
 
 
-def _block_lines(block: str) -> list[str]:
+def _block_lines(block: str, *, after_item: bool = False) -> list[str]:
     """Rewrite one block of help text: a paragraph, a list, or a paragraph and a list.
 
     Parameters
     ----------
     block
         Lines without a blank line between them.
+    after_item
+        Whether the block before it ended with a list item, so an indented first item nests
+        under it.
 
     Returns
     -------
     list of str
         The paragraph on one line, then one line per list item: an item at the left margin as
-        it is, an indented one four spaces in, so Markdown nests it. A marker opens an item only
+        it is, an indented one four spaces in, so Markdown nests it, but only under an item: an
+        indented list under a paragraph starts at the margin, since four spaces after a
+        paragraph and a blank line would be a code block. A marker opens an item only
         at the start of the block, after another item or after a line that ends with ``:``; any
         other line continues the one before, so a wrapped sentence whose next line starts with
         ``1.`` stays a sentence.
     """
     units: list[tuple[str, list[str]]] = []
+    # The source indent and the level of the last item, to nest the next one under it.
+    last: tuple[int, int] | None = (0, 0) if after_item else None
     for line in block.splitlines():
         stripped = line.strip()
         if not stripped:
             continue
         opens = not units or units[-1][0] or units[-1][1][-1].endswith(":")
         if _ITEM.match(stripped) and (opens or _ITEM.match(units[-1][1][0])):
-            units.append(("    " if line[:1].isspace() else "", [stripped]))
+            source = len(line) - len(line.lstrip())
+            if last is None or source < last[0]:
+                level = 0
+            elif source == last[0]:
+                level = last[1]
+            else:
+                level = 1
+            last = (source, level)
+            units.append(("    " * level, [stripped]))
         elif units:
             units[-1][1].append(stripped)
         else:
@@ -86,8 +101,15 @@ def paragraphs(text: str) -> str:
         whitespace; a list has one line per item, a nested item indented by four spaces.
     """
     text = "\n".join(line for line in inspect.cleandoc(text).splitlines() if line.strip() != "\b")
-    blocks = ("\n".join(_block_lines(block)) for block in text.split("\n\n"))
-    return "\n\n".join(block for block in blocks if block)
+    blocks: list[str] = []
+    for block in text.split("\n\n"):
+        after_item = (
+            bool(blocks) and _ITEM.match(blocks[-1].rsplit("\n", 1)[-1].strip()) is not None
+        )
+        lines = _block_lines(block, after_item=after_item)
+        if lines:
+            blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
 
 
 def _generated_note(source: str = "the Typer app") -> list[str]:

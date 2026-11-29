@@ -422,6 +422,15 @@ def test_a_bullet_list_keeps_one_line_per_item() -> None:
     )
 
 
+def test_an_indented_list_under_a_paragraph_starts_at_the_margin() -> None:
+    """Four spaces after a paragraph and a blank line would be a code block, not a list."""
+    assert paragraphs("Summary.\n\nModes:\n  - a\n  - b") == "Summary.\n\nModes:\n\n- a\n- b"
+    assert paragraphs("Modes:\n\n  - a\n  - b") == "Modes:\n\n- a\n- b"
+    assert paragraphs("Lead:\n- top\n  - nested\n- next") == (
+        "Lead:\n\n- top\n    - nested\n- next"
+    )
+
+
 def test_a_wrapped_sentence_that_goes_on_with_a_number_or_a_dash_is_no_list() -> None:
     """A marker opens an item at the start, after an item, or after a line ending in a colon."""
     assert paragraphs("It starts at version\n1. The files go.") == (
@@ -639,20 +648,36 @@ are leaks too."""
 def test_no_description_in_the_document_shows_maintainer_text() -> None:
     """Internal names and ``Raises`` lines stay in the code, out of the contract.
 
-    The routes' summaries and descriptions, and since #654 the models', their fields' and the
-    answers' too, which the REST pages show; nearly every field has one (23 of 1,288 had before).
+    The routes' summaries, descriptions and parameters, and since #654 every model's (in the
+    components or written in place in a body), their fields' and the answers' texts too, which
+    the REST pages show; nearly every field has one (23 of 1,288 had before).
     """
     leaks = []
     for method, path, operation in _operations():
-        for field in ("summary", "description"):
-            found = _MAINTAINER_TEXT.search(operation.get(field, ""))
+        texts = [(field, operation.get(field, "")) for field in ("summary", "description")]
+        texts += [(p["name"], p.get("description", "")) for p in operation.get("parameters", [])]
+        for field, text in texts:
+            found = _MAINTAINER_TEXT.search(text)
             if found:
                 leaks.append(f"{method} {path} {field}: {found.group(0)!r}")
     doc = json.loads(real_pages()[SITE_PREFIX + OPENAPI_PAGE])
+    schemas: list[tuple[str, dict]] = []
+
+    def walk(node: object, where: str) -> None:
+        if isinstance(node, dict):
+            if node.get("type") == "object" and isinstance(node.get("properties"), dict):
+                schemas.append((where, node))  # not a field that is itself named `properties`
+            for key, value in node.items():
+                walk(value, f"{where}/{key}")
+        elif isinstance(node, list):
+            for index, value in enumerate(node):
+                walk(value, f"{where}/{index}")
+
+    walk(doc, "")
     texts = [
-        (f"{name}{f'.{field}' if field else ''}", part.get("description", ""))
-        for name, schema in doc["components"]["schemas"].items()
-        for field, part in [("", schema), *schema.get("properties", {}).items()]
+        (f"{where}{f'.{field}' if field else ''}", part.get("description", ""))
+        for where, schema in schemas
+        for field, part in [("", schema), *schema["properties"].items()]
     ]
     texts += [
         (f"{method.upper()} {path} {status}", answer.get("description", ""))
@@ -670,11 +695,12 @@ def test_no_description_in_the_document_shows_maintainer_text() -> None:
         where for where, text in texts if text in {"Successful Response", "Validation Error"}
     ]
     assert defaults == []
+    fastapi = ("/HTTPValidationError", "/ValidationError")  # FastAPI's own models
     undescribed = [
-        f"{name}.{field}"
-        for name, schema in doc["components"]["schemas"].items()
-        if name not in {"HTTPValidationError", "ValidationError"}  # FastAPI's own
-        for field, part in schema.get("properties", {}).items()
+        f"{where}.{field}"
+        for where, schema in schemas
+        if not where.endswith(fastapi)
+        for field, part in schema["properties"].items()
         if not part.get("description")
     ]
     assert undescribed == []

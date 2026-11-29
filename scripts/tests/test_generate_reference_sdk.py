@@ -16,6 +16,7 @@ from scripts.reference.sdk import (
     client_resources,
     data_classes,
     format_signature,
+    import_path,
     render_sdk_pages,
 )
 from scripts.reference.text import DocEntry, NumpyDoc, parse_numpydoc
@@ -36,6 +37,13 @@ class _Opaque:
 
 class _Transport:
     """Stands in for the HTTP transport."""
+
+
+class Colour(enum.Enum):
+    """A colour."""
+
+    RED = "red"
+    BLUE = "blue"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -684,15 +692,29 @@ def test_the_index_names_each_kind_and_links_each_page() -> None:
         FakeError=FakeError,
         helper=helper,
         LIMIT=3,
+        Mode=Literal["fast", "slow"],
+        Colour=Colour,
         __version__="1.2.3",
     )
     index = render_sdk_pages(package, FakeClient, "fake.resources")["reference/sdk/index.md"]
     assert index.startswith("# Python SDK reference\n")
     assert "| `lakana.Client` | class | [The client](client.md) |" in index
-    assert "| `lakana.Alpha` | class |  |" in index
+    assert "| `lakana.Alpha` | class | [Data classes](data-classes.md) |" in index
+    assert "| `lakana.Colour` | class | [Data classes](data-classes.md) |" in index
+    assert "| `lakana.Mode` | type alias | `Literal['fast', 'slow']` |" in index
     assert "| `lakana.FakeError` | error | [Errors](errors.md) |" in index
     assert "| `lakana.helper` | function | [Helpers](helpers.md) |" in index
     assert "| `lakana.LIMIT` | value |  |" in index
+    data = render_sdk_pages(package, FakeClient, "fake.resources")["reference/sdk/data-classes.md"]
+    # An exported class no signature names is on the page too, with the name it is imported by.
+    assert (
+        "## `Colour`\n\nImport: `lakana.Colour`\n\nA colour.\n\nValues: `'red'`, `'blue'`\n" in data
+    )
+    assert "## `Alpha`\n\nImport: `lakana.Alpha`\n" in data
+    # A class of a module with a public name says so; one of a private module says nothing.
+    assert "## `Part`\n\nImport: `scripts.tests.test_generate_reference_sdk.Part`\n" in data
+    hidden = type("Hidden", (), {"__module__": "scripts._private", "__doc__": "Hidden."})
+    assert import_path(hidden, {}, "lakana") is None
     assert "| `lakana.__version__` | version text |  |" in index
     assert "| `client.alphas` | [Alpha](alpha.md) | Read and write alphas. |" in index
     assert "| `client.betas` | [Beta gamma](beta-gamma.md) | Betas for tasks. |" in index
@@ -786,7 +808,8 @@ def test_the_data_classes_the_methods_return_have_a_page() -> None:
     """`QueryRun` and the like were named only as return types (#654).
 
     A class is on the page when a documented signature, attribute or field names it, it is
-    public, not exported (an exported one has its own page) and not an error.
+    public, has no page of its own (the client, a resource, an error) and is no error; an
+    exported class is on it even when nothing names it (`test_the_index_names_each_kind_...`).
     """
     pages = render_sdk_pages(FAKE, FakeClient, "fake.resources")
     page = pages["reference/sdk/data-classes.md"]
@@ -798,6 +821,8 @@ def test_the_data_classes_the_methods_return_have_a_page() -> None:
     alpha = page[page.index("## `Alpha`") : page.index("## `Part`")]
     assert alpha == (
         "## `Alpha`\n"
+        "\n"
+        "Import: `scripts.tests.test_generate_reference_sdk.Alpha`\n"
         "\n"
         "A returned thing.\n"
         "\n"
@@ -844,3 +869,53 @@ def test_two_data_classes_of_one_name_are_refused() -> None:
     two = type("Twin", (), {"__module__": "scripts.two"})
     with pytest.raises(ValueError, match=r"scripts\.one\.Twin and scripts\.two\.Twin"):
         data_classes([one, two], home="scripts", documented=())
+
+
+class BareClient:
+    """A client with nothing to return.
+
+    Parameters
+    ----------
+    url
+        Where the server is.
+    """
+
+    def __init__(self, url: str) -> None:
+        self.url = url
+
+    def ping(self) -> bool:
+        """Ask the server.
+
+        Returns
+        -------
+        bool
+            Whether it answers.
+        """
+        return bool(self.url)
+
+
+def _plain(path: str) -> str:
+    """Return a path.
+
+    Parameters
+    ----------
+    path
+        The path.
+
+    Returns
+    -------
+    str
+        The same path.
+    """
+    return path
+
+
+_plain.__module__ = "fake.plain"
+
+
+def test_an_sdk_without_data_classes_has_no_data_classes_page() -> None:
+    """Nothing names a class of the SDK, so there is no page and no link to one."""
+    pages = render_sdk_pages(_module(Client=BareClient, plain=_plain), BareClient, "none.resources")
+    assert "reference/sdk/data-classes.md" not in pages
+    assert "Data classes" not in "".join(pages.values())
+    assert "Part of the [Python SDK reference](index.md).\n" in pages["reference/sdk/plain.md"]

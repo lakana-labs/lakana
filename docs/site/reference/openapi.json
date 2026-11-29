@@ -23880,15 +23880,18 @@
                 "properties": {
                   "id_token": {
                     "type": "string",
-                    "title": "Id Token"
+                    "title": "Id Token",
+                    "description": "The CI job's OIDC ID token, requested for the audience in `LAKANA_CI_OIDC__AUDIENCE`."
                   },
                   "environment": {
                     "type": "string",
-                    "title": "Environment"
+                    "title": "Environment",
+                    "description": "The environment the job deploys to."
                   },
                   "repository": {
                     "type": "string",
-                    "title": "Repository"
+                    "title": "Repository",
+                    "description": "The registered Lakana repository it deploys."
                   }
                 },
                 "additionalProperties": false,
@@ -23899,7 +23902,7 @@
                   "repository"
                 ],
                 "title": "CiTokenExchangeIn",
-                "description": "Request body of the CI token exchange (at most 16 KiB).\n\nParameters\n----------\nid_token\n    The CI job's OIDC ID token, requested for the audience in `LAKANA_CI_OIDC__AUDIENCE`.\nenvironment\n    The environment the job deploys to.\nrepository\n    The registered Lakana repository it deploys."
+                "description": "Request body of the CI token exchange (at most 16 KiB)."
               }
             }
           },

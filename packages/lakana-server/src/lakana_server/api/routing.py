@@ -252,6 +252,46 @@ def _describe_schema(schema: dict[str, Any], model: type[BaseModel] | None) -> N
         del schema["description"]
 
 
+def _inline_schemas(operation: dict[str, Any]) -> list[dict[str, Any]]:
+    """Find the object schemas a route's bodies write in place rather than in the components.
+
+    A route that reads its body by hand gives its schema in ``openapi_extra`` (the CI-token
+    exchange does), so the schema and the ones nested in it are in the operation itself.
+
+    Parameters
+    ----------
+    operation
+        An operation of the document.
+
+    Returns
+    -------
+    list of dict
+        Every schema with ``properties`` in the request body and the answers, outermost first.
+    """
+    found: list[dict[str, Any]] = []
+
+    def walk(node: object) -> None:
+        """Collect the object schemas in a part of the operation.
+
+        Parameters
+        ----------
+        node
+            Any JSON value.
+        """
+        if isinstance(node, dict):
+            if node.get("type") == "object" and isinstance(node.get("properties"), dict):
+                found.append(node)  # an object schema, not a field named `properties`
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(operation.get("requestBody"))
+    walk(operation.get("responses"))
+    return found
+
+
 def _describe_answers(operation: dict[str, Any], returns: str | None) -> None:
     """Replace FastAPI's default text of a route's answers with what they mean.
 
@@ -287,7 +327,7 @@ def describe_openapi(app: FastAPI, routers: Iterable[APIRouter]) -> None:
     route's ``Parameters`` section; a successful answer the ``Returns`` text (else its status's
     name) instead of "Successful Response"; a 422 `VALIDATION_MEANING` instead of "Validation
     Error"; a model's field its entry of the model's ``Parameters`` section, and the model only
-    its public text (`public_text`).
+    its public text (`public_text`), in the components and in a body written in place.
 
     Parameters
     ----------
@@ -330,6 +370,8 @@ def describe_openapi(app: FastAPI, routers: Iterable[APIRouter]) -> None:
                     if not parameter.get("description") and parameter["name"] in texts:
                         parameter["description"] = texts[parameter["name"]]
                 _describe_answers(operation, returns.get((path, method)))
+                for schema in _inline_schemas(operation):
+                    _describe_schema(schema, models.get(schema.get("title", "")))
         for name, schema in document.get("components", {}).get("schemas", {}).items():
             _describe_schema(schema, models.get(name))
         return document

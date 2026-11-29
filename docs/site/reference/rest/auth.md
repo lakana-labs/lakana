@@ -15,9 +15,9 @@ Request body (application/json, required): object
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id_token` | text | yes |  |
-| `environment` | text | yes |  |
-| `repository` | text | yes |  |
+| `id_token` | text | yes | The CI job's OIDC ID token, requested for the audience in `LAKANA_CI_OIDC__AUDIENCE`. |
+| `environment` | text | yes | The environment the job deploys to. |
+| `repository` | text | yes | The registered Lakana repository it deploys. |
 
 Answers:
 

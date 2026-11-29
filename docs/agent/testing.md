@@ -495,7 +495,7 @@ markers; the rest of `rest-api.md` is written by hand. A route's text on those p
 summary and description in the OpenAPI document, so write them for a user. So are the docstrings
 of the request and response models and a route's `Returns` text: `describe_openapi`
 (`lakana_server.api.routing`) makes a model's text before its first section the model's
-description, each `Parameters` entry its field's (a base's entry for an inherited field, the
+description (in the components, and in a body schema a route writes in place), each `Parameters` entry its field's (a base's entry for an inherited field, the
 field's name for an alias), and the `Returns` text the successful answer's, instead of
 FastAPI's "Successful Response" (a 422 says what it means instead of "Validation Error"). Keep a
 note for maintainers in a `Notes` section, which stays out;
@@ -512,8 +512,11 @@ user; `scripts/tests/test_generate_reference_sdk.py` fails on a private `lakana.
 private name in a signature, a parameter without a description, or an error that `lakana` does
 not export. `data-classes.md` documents every public class of the SDK that a signature, a
 client attribute (`client.ci_token`, on `client.md`) or, in turn, a field of one names and that has
-no page of its own (`QueryRun`, `Table`, ...): its docstring, a field table from the dataclass
-fields and the `Parameters` sections of it and its bases, and its methods. A private class in a
+no page of its own (`QueryRun`, `Table`, ...), and every exported class but the client and the
+errors (`SavedQuery`): the name it is imported by where it has a public one (`lakana.X`,
+`lakana.resources.tables.ArrowSchemaLike`), its docstring, an enumeration's values, a field table
+from the dataclass fields and the `Parameters` sections of it and its bases, and its methods. The
+index shows an exported type alias's value (`ResultFileFormat`). A private class in a
 signature fails the generator, naming the method, unless it is the type of a sentinel default
 (`UNSET`); give a type a caller passes or gets a public name (`ArrowSchemaLike`). A bullet list
 in a docstring stays a list. After a
