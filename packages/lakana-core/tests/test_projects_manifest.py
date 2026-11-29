@@ -1783,6 +1783,27 @@ def test_a_malformed_training_set_entry_reads_as_none(raw: object) -> None:
     assert entry_training_sets({"kind": "python", "training_sets": raw}) is None
 
 
+@pytest.mark.parametrize(
+    "raw",
+    [
+        _set_entry(spine=""),
+        _set_entry(time=""),
+        _set_entry(features=[_feature_entry(table="")]),
+        _set_entry(features=[_feature_entry(key=[])]),
+        _set_entry(features=[_feature_entry(key=["customer_id", ""])]),
+        _set_entry(features=[_feature_entry(time="")]),
+        _set_entry(features=[_feature_entry(columns=["segment", ""])]),
+    ],
+    ids=["spine", "time", "table", "no-key", "key-item", "feature-time", "column"],
+)
+def test_an_empty_name_in_a_training_set_entry_reads_as_none(raw: object) -> None:
+    """No deploy writes an empty name, and an empty key would join every row to every row."""
+    assert entry_training_sets({"kind": "python", "training_sets": raw}) is None
+    assert entry_training_sets({"kind": "python", "training_sets": _TRAIN_ENTRY}) == {
+        "train": _TRAIN
+    }
+
+
 def test_a_training_set_entry_reads_into_tuples() -> None:
     """Lists come back as the resolver's tuples, in their order."""
     stored = _set_entry(

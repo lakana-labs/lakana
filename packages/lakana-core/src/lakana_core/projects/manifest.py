@@ -1299,8 +1299,10 @@ def _stored_feature(raw: object) -> FeatureJoin | None:
     Returns
     -------
     FeatureJoin or None
-        The join; `None` unless it is a mapping of exactly `table` (a string), `key` (a list of
-        strings), `time` (a string or null) and `columns` (a list of strings or null).
+        The join; `None` unless it is a mapping of exactly `table` (a string), `key` (a
+        non-empty list of strings), `time` (a string or null) and `columns` (a list of strings
+        or null), with no empty string anywhere: an empty key would join every spine row to
+        every feature row.
     """
     if not isinstance(raw, dict) or raw.keys() != _FEATURE_KEYS:
         return None
@@ -1313,6 +1315,8 @@ def _stored_feature(raw: object) -> FeatureJoin | None:
         or not (time is None or isinstance(time, str))
         or (raw_columns is not None and columns is None)
     ):
+        return None
+    if not table or not key or time == "" or "" in key or "" in (columns or ()):
         return None
     return FeatureJoin(table, key, time, columns)
 
@@ -1331,14 +1335,15 @@ def _stored_training_set(parameter: object, raw: object) -> ResolvedTrainingSet 
     -------
     ResolvedTrainingSet or None
         The training set; `None` unless `parameter` is a string and `raw` a mapping of exactly
-        `spine` and `time` (strings) and `features` (a non-empty list of stored features).
+        `spine` and `time` (non-empty strings) and `features` (a non-empty list of stored
+        features).
     """
     if not isinstance(parameter, str) or not isinstance(raw, dict):
         return None
     if raw.keys() != _TRAINING_SET_KEYS:
         return None
     spine, time, stored = raw["spine"], raw["time"], raw["features"]
-    if not isinstance(spine, str) or not isinstance(time, str):
+    if not isinstance(spine, str) or not isinstance(time, str) or not spine or not time:
         return None
     if not isinstance(stored, list) or not stored:
         return None
@@ -1364,7 +1369,8 @@ def entry_training_sets(entry: object) -> dict[str, ResolvedTrainingSet] | None:
     dict or None
         Parameter → its training set; `{}` for an entry without the key (and for anything that
         is not a mapping); `None` when the key is there but not exactly this shape (every
-        string a string, every list a list of strings, at least one feature).
+        string a non-empty string, every list a list of them, at least one feature and one key
+        column per feature).
     """
     if not isinstance(entry, Mapping) or "training_sets" not in entry:
         return {}
