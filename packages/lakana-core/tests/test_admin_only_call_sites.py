@@ -396,6 +396,8 @@ _EXEMPT = {
     ("PatService", "verify"): "authenticates a presented token: it reads the token row and "
     "writes `last_used_at`, but it is not an administrative operation and has no caller identity "
     "to check a role of",
+    ("PatService", "expiring"): "answers about the caller's own tokens only (`whoami`), reading "
+    "nothing about anyone else and writing nothing",
     ("GrantService", "check_target"): "validates without writing; its caller (`grant`/`create`, "
     "or `AccessService`) has authorized",
     ("GrantService", "has_any_grant"): "answers about the caller only (`whoami`), reading "
