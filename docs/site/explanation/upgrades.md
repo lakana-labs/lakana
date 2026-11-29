@@ -159,14 +159,9 @@ default); each one is then recorded in the audit log as `PAT_ISSUED` with `no_ex
 tokens) now show `exceeds_policy` (**Exceeds policy** in the web interface) for every token that
 lives longer than a new one may, so you can find them. To give one an expiry, replace it: issue a
 new token, put it where the old one is used (a CI secret, a script's `LAKANA_TOKEN`, a profile with
-`lakana login`), and revoke the old one:
-
-<!-- not tested: needs tokens issued before this release, and OLD_KEY_ID is a placeholder -->
-```bash
-lakana token list --all                       # exceeds_policy: True marks the old tokens
-lakana token issue ci-prod github-prod        # expires in 90 days; --expires-in up to the maximum
-lakana token revoke ci-prod OLD_KEY_ID --yes
-```
+`lakana login`), and revoke the old one. `lakana token list --all` shows `exceeds_policy` as
+`True` for the old tokens; `lakana token issue NAME LABEL` makes the new one (90 days, or
+`--expires-in` up to the maximum); `lakana token revoke NAME KEY_ID --yes` ends the old one.
 
 Scripts and CI jobs that store a token for good must now replace it before it expires: seven
 days before, `lakana whoami` and the web interface show a notice, and an expired token answers
