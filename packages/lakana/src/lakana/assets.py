@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypeVar
@@ -100,6 +100,14 @@ CURRENCY_CODES = CURRENT_CURRENCIES | WITHDRAWN_CURRENCIES
 
 MAX_MEASURES = 100
 """The most measures one asset declares (a parity test pins the number)."""
+
+MAX_FEATURE_NAMES = 100
+"""The most names one training set's `features` lists; deploy refuses more (a parity test pins
+both)."""
+
+MAX_FEATURE_TABLES = 16
+"""The most distinct feature tables one training set joins. The deploy enforces it, because only
+it knows which names are tables and which are columns; it is here for parity (a test pins both)."""
 
 _MEASURE_KEYS = (
     "aggregation",
@@ -229,6 +237,124 @@ def _set_output_dir(path: Path | None) -> None:
     _output_dir = path
 
 
+_SPINE_TEXT = 'spine= must name a table or view, such as "gold.churn_spine"'
+_FEATURES_TEXT = (
+    'features= must be a list of feature tables or "table.column" names, such as '
+    '["gold.customer_features"]'
+)
+_TRAINING_TIME_EMPTY = (
+    "time= must not be empty; name the spine's column that holds each row's time, or leave time= "
+    "out to use the time the spine's asset declares"
+)
+
+
+@dataclass(frozen=True)
+class TrainingSet:
+    """A training set, as `training_set` returns it: an input of an asset.
+
+    Parameters
+    ----------
+    spine
+        The dotted name of the table or view with one row per example.
+    features
+        Feature tables (``ns.table``) and feature columns (``ns.table.column``), in the order
+        given.
+    time
+        The spine's column that holds each row's time; `None` for the time the spine's asset
+        declares.
+    """
+
+    spine: str
+    features: tuple[str, ...]
+    time: str | None = None
+
+
+def _dotted(name: object) -> bool:
+    """Say whether a name is a dotted name of two or more parts that deploy accepts.
+
+    Parameters
+    ----------
+    name
+        The name as given.
+
+    Returns
+    -------
+    bool
+        True for a string of two or more parts, none of them blank, none holding ``/``, a NUL
+        byte or the unit separator, and no character deploy refuses in a name.
+    """
+    if not isinstance(name, str) or _unsafe(name):
+        return False
+    parts = name.split(".")
+    return len(parts) >= 2 and all(_component_ok(part) for part in parts)
+
+
+def training_set(*, spine: str, features: Sequence[str], time: str | None = None) -> TrainingSet:
+    """Declare a training set: an input of an asset joined point in time.
+
+    Each row of the spine is joined to the feature tables' values as they were at that row's
+    time, so no row sees a value from after it. A feature table is matched by name: the spine
+    has a column of the same name for each of its key columns.
+
+    Write it as the value of an input of `asset`, with literals only, since deploy reads it
+    without running the file: ``@lakana.asset(inputs={"train": lakana.training_set(
+    spine="gold.churn_spine", features=["gold.customer_features", "gold.orders.revenue_90d"])},
+    output="artifact")``. The function's parameter ``train`` then receives the joined rows.
+
+    Parameters
+    ----------
+    spine
+        The table or view with one row per example, such as ``gold.churn_spine``: its entity key
+        columns, its time and the label.
+    features
+        Feature tables (``kind="feature"``), such as ``gold.customer_features``, which give every
+        column but their key and time, and single feature columns as ``ns.table.column``. At
+        most 100 names, from at most 16 tables.
+    time
+        The spine's column that holds each row's time; leave it out to use the ``time`` the
+        spine's asset declares.
+
+    Returns
+    -------
+    TrainingSet
+        What was given, with `features` as a tuple.
+
+    Raises
+    ------
+    ValueError
+        For a `spine` that is not a dotted name of two or more parts; `features` that is a
+        string, empty, or holds anything but dotted names of two or more parts; more than 100
+        names or a name listed twice; and a `time` that is not a string, is empty or holds a
+        character deploy refuses.
+    """
+    if not _dotted(spine):
+        raise ValueError(_SPINE_TEXT)
+    if (
+        isinstance(features, str)
+        or not isinstance(features, (list, tuple))
+        or not features
+        or not all(_dotted(name) for name in features)
+    ):
+        raise ValueError(_FEATURES_TEXT)
+    if len(features) > MAX_FEATURE_NAMES:
+        raise ValueError(
+            f"features= lists {len(features)} names; at most {MAX_FEATURE_NAMES} can be joined "
+            "in one training set"
+        )
+    seen: set[str] = set()
+    for name in features:
+        if name in seen:
+            raise ValueError(f"features= lists {name!r} twice")
+        seen.add(name)
+    if time is not None and not isinstance(time, str):
+        raise ValueError("time= must be a string")
+    if time == "":
+        raise ValueError(_TRAINING_TIME_EMPTY)
+    if time is not None and _unsafe(time):
+        raise ValueError(f"time= {_IDENTIFIER_MESSAGE}")
+    return TrainingSet(spine=spine, features=tuple(features), time=time)
+
+
 @dataclass(frozen=True)
 class AssetSpec:
     """What `@asset` was given, mirroring SQL front-matter.
@@ -236,8 +362,8 @@ class AssetSpec:
     Parameters
     ----------
     inputs
-        Parameter name → dotted table name. Every parameter of the function
-        receives that table as a `polars.DataFrame`.
+        Parameter name → dotted table name, or a `TrainingSet`. Every parameter of the function
+        receives that table, or the joined training set, as a `polars.DataFrame`.
     description
         Human description; deploy falls back to the docstring's first paragraph.
     owner
@@ -301,7 +427,7 @@ class AssetSpec:
         one column, as the manifest stores it.
     """
 
-    inputs: dict[str, str]
+    inputs: dict[str, str | TrainingSet]
     description: str | None
     owner: str | None
     tags: tuple[str, ...]
@@ -1264,7 +1390,7 @@ def asset(
     function: object = None,
     /,
     *,
-    inputs: Mapping[str, str] | None = None,
+    inputs: Mapping[str, str | TrainingSet] | None = None,
     description: str | None = None,
     label: str | None = None,
     owner: str | None = None,
@@ -1302,7 +1428,7 @@ def asset(
     function
         Never pass this. It only catches a bare ``@asset``.
     inputs
-        Parameter name → dotted table name.
+        Parameter name → dotted table name, or a `training_set` joined point in time.
     description
         Human description.
     label

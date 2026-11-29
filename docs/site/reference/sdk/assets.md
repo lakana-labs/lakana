@@ -7,7 +7,7 @@ Part of the [Python SDK reference](index.md).
 
 ## `lakana.asset`
 
-Signature: `lakana.asset(function: object = None, /, *, inputs: Mapping[str, str] | None = None, description: str | None = None, label: str | None = None, owner: str | None = None, tags: Iterable[str] = (), materialize: str | None = None, columns: Mapping[str, str | Mapping[str, str]] | None = None, retries: int | None = None, retry_delay: int | str | None = None, timeout: int | str | None = None, output: str = 'table', keep_versions: int | None = None, decimals: str = 'float', connections: Iterable[str] = (), write: str = 'replace', key: Iterable[str] | str = (), watermark: str | None = None, evolve_schema: bool | None = False, valid_from: str | None = None, close_missing: bool | None = None, kind: str | None = None, grain: str | None = None, time: str | None = None, references: Mapping[str, str | Mapping[str, str]] | None = None, checks: Mapping[str, str] | None = None, measures: Mapping[str, Mapping[str, object]] | None = None, health: str | bool | Mapping[str, object] | None = None) -> Callable[[F], F]`
+Signature: `lakana.asset(function: object = None, /, *, inputs: Mapping[str, str | TrainingSet] | None = None, description: str | None = None, label: str | None = None, owner: str | None = None, tags: Iterable[str] = (), materialize: str | None = None, columns: Mapping[str, str | Mapping[str, str]] | None = None, retries: int | None = None, retry_delay: int | str | None = None, timeout: int | str | None = None, output: str = 'table', keep_versions: int | None = None, decimals: str = 'float', connections: Iterable[str] = (), write: str = 'replace', key: Iterable[str] | str = (), watermark: str | None = None, evolve_schema: bool | None = False, valid_from: str | None = None, close_missing: bool | None = None, kind: str | None = None, grain: str | None = None, time: str | None = None, references: Mapping[str, str | Mapping[str, str]] | None = None, checks: Mapping[str, str] | None = None, measures: Mapping[str, Mapping[str, object]] | None = None, health: str | bool | Mapping[str, object] | None = None) -> Callable[[F], F]`
 
 Declare a Python asset; returns the function unchanged with its metadata attached.
 
@@ -16,7 +16,7 @@ Every argument must be a literal in the source file: deploy reads the decorator 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `function` | `object` | `None` | Never pass this. It only catches a bare ``@asset``. |
-| `inputs` | `Mapping[str, str] | None` | `None` | Parameter name → dotted table name. |
+| `inputs` | `Mapping[str, str | TrainingSet] | None` | `None` | Parameter name → dotted table name, or a `training_set` joined point in time. |
 | `description` | `str | None` | `None` | Human description. |
 | `label` | `str | None` | `None` | A short name for the table in the project's main language: one line, at most 100 characters. |
 | `owner` | `str | None` | `None` | Owning team or person. |
@@ -66,3 +66,25 @@ Returns: `pathlib.Path`. An empty, private directory of this task attempt.
 | Error | When |
 |---|---|
 | `RuntimeError` | Outside a task, and in a task whose asset produces a table. |
+
+## `lakana.training_set`
+
+Signature: `lakana.training_set(*, spine: str, features: Sequence[str], time: str | None = None) -> TrainingSet`
+
+Declare a training set: an input of an asset joined point in time.
+
+Each row of the spine is joined to the feature tables' values as they were at that row's time, so no row sees a value from after it. A feature table is matched by name: the spine has a column of the same name for each of its key columns.
+
+Write it as the value of an input of `asset`, with literals only, since deploy reads it without running the file: ``@lakana.asset(inputs={"train": lakana.training_set( spine="gold.churn_spine", features=["gold.customer_features", "gold.orders.revenue_90d"])}, output="artifact")``. The function's parameter ``train`` then receives the joined rows.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `spine` | `str` | required | The table or view with one row per example, such as ``gold.churn_spine``: its entity key columns, its time and the label. |
+| `features` | `Sequence[str]` | required | Feature tables (``kind="feature"``), such as ``gold.customer_features``, which give every column but their key and time, and single feature columns as ``ns.table.column``. At most 100 names, from at most 16 tables. |
+| `time` | `str | None` | `None` | The spine's column that holds each row's time; leave it out to use the ``time`` the spine's asset declares. |
+
+Returns: `TrainingSet`. What was given, with `features` as a tuple.
+
+| Error | When |
+|---|---|
+| `ValueError` | For a `spine` that is not a dotted name of two or more parts; `features` that is a string, empty, or holds anything but dotted names of two or more parts; more than 100 names or a name listed twice; and a `time` that is not a string, is empty or holds a character deploy refuses. |
