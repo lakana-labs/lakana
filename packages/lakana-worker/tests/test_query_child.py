@@ -32,6 +32,7 @@ from hypothesis import strategies as st
 from lakana_worker import query_child
 from lakana_worker.ca_bundle import query_ca_bundle
 from lakana_worker.query_protocol import (
+    BIND,
     CHECK,
     DESCRIBE,
     END_OF_STREAM,
@@ -321,6 +322,83 @@ def test_a_write_and_a_describe_run_in_utc_and_a_read_in_the_session_zone() -> N
     assert write.schema.field("t").type == pa.timestamp("us", tz="UTC")
     assert describe.schema.field("t").type == pa.timestamp("us", tz="UTC")
     assert describe.num_rows == 0
+
+
+def test_a_bind_runs_nothing_and_streams_no_row() -> None:
+    """#176: `bind` binds the statement and never runs it, so `error()` is never called."""
+    code, stream, stderr = _main(_request("SELECT error('HIDDEN-X') AS x", mode=BIND))
+    assert (code, stderr) == (EXIT_OK, "")
+    assert _table(stream).num_rows == 0
+
+
+@pytest.mark.parametrize(
+    ("sql", "start"),
+    [
+        ("SELECT nope FROM range(1)", 'Query failed: Binder Error: Referenced column "nope"'),
+        ("SELECT lenght('a')", "Query failed: Catalog Error: Scalar Function with name lenght"),
+    ],
+)
+def test_a_bind_reports_a_binder_or_catalog_error_as_invalid(sql: str, start: str) -> None:
+    error = _failed(_request(sql, mode=BIND))
+    assert error.kind == "invalid"
+    assert error.message.startswith(start)
+
+
+def test_a_bind_reports_a_parser_error_as_invalid() -> None:
+    error = _failed(_request("SELECT 1 FROM (SELECT 2", mode=BIND))
+    assert error.kind == "invalid"
+    assert error.message.startswith("Query failed: Parser Error: ")
+
+
+class _BindFails(query_child.Session):
+    """A session whose connection raises a given error when it binds a statement."""
+
+    def __init__(self, exc: BaseException) -> None:
+        super().__init__()
+        self._exc = exc
+
+    def open(self, config: query_child.ConnectionConfig) -> duckdb.DuckDBPyConnection:
+        """Open the real connection and make its `sql` fail.
+
+        Parameters
+        ----------
+        config
+            The connection's configuration.
+
+        Returns
+        -------
+        duckdb.DuckDBPyConnection
+            The connection, whose `sql` raises the error.
+        """
+        connection = super().open(config)
+        exc = self._exc
+
+        class Failing:
+            def __getattr__(self, name: str) -> object:
+                return getattr(connection, name)
+
+            def sql(self, sql: str) -> None:
+                raise exc
+
+        return cast("duckdb.DuckDBPyConnection", Failing())
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        duckdb.ConversionException("Conversion Error: Could not convert 'HIDDEN-X'"),
+        duckdb.InvalidInputException("Invalid Input Error: HIDDEN-X"),
+        OSError("Binder Error: HIDDEN-X"),
+    ],
+)
+def test_a_bind_never_reports_another_class_of_error_as_the_readers_own(
+    exc: BaseException,
+) -> None:
+    """Only the parser's, the binder's and the catalog's errors are the reader's to read."""
+    error = query_child.serve(
+        _request("SELECT 1", mode=BIND), io.BytesIO(), _BindFails(exc), threading.Event()
+    )
+    assert error == ErrorDocument("internal", query_child.NOT_A_BIND_ERROR)
 
 
 _SETTINGS = (

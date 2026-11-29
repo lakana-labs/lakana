@@ -141,7 +141,10 @@ def _document(**changes: object) -> bytes:
         (_document(sql=...), "query request: sql must be text"),
         (_document(memory_limit=5), "query request: memory_limit must be text"),
         (_document(extension_directory=None), "query request: extension_directory must be text"),
-        (_document(mode="drop"), "query request: mode must be read, write, describe or check"),
+        (
+            _document(mode="drop"),
+            "query request: mode must be read, write, describe, bind or check",
+        ),
         (_document(spill="yes"), "query request: spill must be true or false"),
         (_document(spill=...), "query request: spill must be true or false"),
         (_document(ca_bundle=None), "query request: ca_bundle must be text"),
@@ -279,8 +282,11 @@ def test_decode_error_answers_none_for_any_last_line_that_is_not_a_document(
 @pytest.mark.parametrize(
     ("raw", "message"),
     [
-        (_document(mode=["read"]), "query request: mode must be read, write, describe or check"),
-        (_document(mode={}), "query request: mode must be read, write, describe or check"),
+        (
+            _document(mode=["read"]),
+            "query request: mode must be read, write, describe, bind or check",
+        ),
+        (_document(mode={}), "query request: mode must be read, write, describe, bind or check"),
         (b"[" * 100_000, "query request: not a JSON document"),
         (b'{"a":' * 100_000, "query request: not a JSON document"),
         (b" " * (MAX_REQUEST_BYTES + 1), "query request: larger than 64 MiB"),

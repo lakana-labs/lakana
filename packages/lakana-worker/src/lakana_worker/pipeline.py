@@ -206,6 +206,7 @@ from lakana_worker.executor import (
     ResultTooLarge,
     TransientQueryError,
     WorkerStaleQuery,
+    bind_query,
     cancel_requests,
     describe_query,
     execute_query,
@@ -1332,6 +1333,12 @@ class _Prepared:
         The column masks of the reader that applied, as pairs of the dotted base table and the
         column as the read names it, sorted: what a stored result records as
         `QueryRun.masked_columns`. A view is never named; the base table behind it is.
+    bind_sql
+        The reader's SQL, for a read under a policy that `_readers_own_error` can bind without
+        the policy; empty otherwise (no policy applies, the query reads a view, or a table's
+        columns are not known as the read gives them; see `_bind_sources`).
+    bind_sources
+        The typed empty relations `bind_sql` is bound against, one per table it reads.
     """
 
     rewritten: RewrittenQuery
@@ -1344,6 +1351,8 @@ class _Prepared:
     named: frozenset[str] = frozenset()
     read_prefixes: tuple[str, ...] = ()
     masked: tuple[tuple[str, str], ...] = ()
+    bind_sql: str = ""
+    bind_sources: Mapping[str, TableSource] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -1569,6 +1578,7 @@ def _resolve_and_rewrite(
     restricted = frozenset(
         name for name, source in sources.items() if source.row_filters or source.column_masks
     )
+    bind_sources = _bind_sources(sources) if restricted and not expanded.views else None
     return _Prepared(
         rewritten=rewritten,
         views=expanded.views,
@@ -1593,7 +1603,105 @@ def _resolve_and_rewrite(
                 (name, column) for name, source in sources.items() for column in source.column_masks
             )
         ),
+        bind_sql="" if bind_sources is None else expanded.sql,
+        bind_sources=bind_sources or {},
     )
+
+
+def _bind_sources(sources: Mapping[str, TableSource]) -> dict[str, TableSource] | None:
+    """Stand in for each table of a read with an empty relation of the columns the reader sees.
+
+    No row filter and no mask: each column has the type the read gives it, a masked one the
+    type its mask is cast to. Nothing is read and no policy's text is in the result.
+
+    Parameters
+    ----------
+    sources
+        The read's tables, as `_resolve_sources` resolved them for the reader.
+
+    Returns
+    -------
+    dict of str to TableSource or None
+        A source without files per table; `None` when a table's types are not known as the
+        read gives them: it declares no columns, it is a CSV or JSON table (DuckDB infers their
+        types while it reads), or a mask on it was not checked against its column's type or
+        has no cast (it is used as written, and gives the column a type of its own).
+    """
+    bound: dict[str, TableSource] = {}
+    for name, source in sources.items():
+        if source.file_format != "parquet" or not source.columns:
+            return None
+        if any(
+            column not in source.typed_masks or column not in source.mask_types
+            for column in source.column_masks
+        ):
+            return None
+        bound[name] = TableSource(
+            urls=(),
+            file_format=source.file_format,
+            columns={
+                column: (
+                    source.mask_types[column].sql(dialect="duckdb")
+                    if column in source.mask_types
+                    else type_name
+                )
+                for column, type_name in source.columns.items()
+            },
+        )
+    return bound
+
+
+_BIND_ERROR = re.compile(r"Query failed: (?:Parser|Binder|Catalog) Error: ")
+"""How the text of an error a bind may show starts (`lakana_worker.query_child.BIND_ERRORS`)."""
+
+
+def _readers_own_error(
+    failure: LakanaError, prepared: _Prepared, limits: QueryLimitsConfig
+) -> ValidationError | None:
+    """Find the reader's own mistake in a read under a row filter or column mask that failed.
+
+    The reader's SQL is bound, never run, against `_Prepared.bind_sources`: the columns the
+    reader sees, with no row filter and no mask (#176). If that bind fails too, the SQL fails
+    on its own, and its parser, binder or catalog error holds only the reader's SQL and the
+    names and types of columns the reader may see. If it binds, the read failed on something
+    else (a policy, a value) and `_without_the_value` gives the fixed message.
+
+    Parameters
+    ----------
+    failure
+        The read's failure.
+    prepared
+        The read.
+    limits
+        The query limits, for the bind's query process.
+
+    Returns
+    -------
+    ValidationError or None
+        The bind's error, for a failure with the engine's text (a plain `ValidationError`) of
+        a read that can be bound; `None` when the bind succeeds, fails in any other way or is
+        not tried.
+    """
+    if (
+        not prepared.bind_sql
+        or type(failure) is not ValidationError
+        or not str(failure).startswith("Query failed: ")
+    ):
+        return None
+    try:
+        bound = rewrite_query(prepared.bind_sql, prepared.bind_sources)
+        if bound.parameters:
+            return None
+        bind_query(bound.sql, limits=limits)
+    except ValidationError as exc:
+        if type(exc) is ValidationError and _BIND_ERROR.match(str(exc)):
+            return ValidationError(str(exc))
+        return None
+    # Deliberately broad: the bind only explains a failure that is already recorded, and
+    # nothing may escape `run_one`; the fixed message stands.
+    except Exception:
+        return None
+    return None
 
 
 def _require_the_previewed_object(
@@ -3181,7 +3289,12 @@ def _run_one(
                 or exc
             )
         if prepared is not None:
-            failure = _without_the_value(failure, prepared.restricted)
+            own = (
+                _readers_own_error(failure, prepared, limits)
+                if failure is exc and run.check_result_id is None
+                else None
+            )
+            failure = own or _without_the_value(failure, prepared.restricted)
         run.error_message = _redact(str(failure), locations)
         run.error_cause = failure_cause(failure).value
         if failure is exc:

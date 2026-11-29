@@ -8,6 +8,7 @@ read through a field-id map, and that a query with no policy keeps the engine's 
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import threading
 import uuid
@@ -39,8 +40,10 @@ from lakana_core.policy.column_masks import ColumnMaskService
 from lakana_core.policy.field_binding import FIELD_IDS, UNBOUND
 from lakana_core.policy.read_errors import policy_read_failure
 from lakana_core.policy.row_filters import RowFilterService
+from lakana_core.query_rewrite import RewrittenQuery, TableSource
 from lakana_core.storage.resolver import StorageResolver
 from lakana_worker import executor as executor_module
+from lakana_worker import pipeline as pipeline_module
 from lakana_worker import query_child
 from lakana_worker.executor import (
     _KINDS,
@@ -50,7 +53,15 @@ from lakana_worker.executor import (
     OutOfMemoryQuery,
     TransientQueryError,
 )
-from lakana_worker.pipeline import _without_the_value, failure_cause, run_one
+from lakana_worker.pipeline import (
+    _bind_sources,
+    _Prepared,
+    _readers_own_error,
+    _without_the_value,
+    failure_cause,
+    run_one,
+)
+from lakana_worker.query_child import NOT_A_BIND_ERROR
 from lakana_worker.query_process import ChildFailed, StopReason
 from lakana_worker.query_protocol import MEMORY_LIMIT_ADVICE, STORE_CERTIFICATE_UNVERIFIED
 
@@ -429,27 +440,166 @@ def test_a_conversion_error_on_a_table_without_a_policy_keeps_the_text_of_the_fi
     assert run.error_message.startswith("Query failed: a value could not be converted")
 
 
-def test_a_binder_error_under_a_policy_shows_the_fixed_message(
+def test_a_misspelt_column_under_a_mask_shows_the_databases_hint(
     session: Session, principal: PrincipalRef, catalog: CatalogService
 ) -> None:
-    """Errors on reads under a row filter or column mask always show the fixed message."""
+    """#176: the reader's own SQL, bound without the policy, says what to fix."""
     _mask(session, principal, catalog, "secret", "NULL")
 
-    run = _query(session, principal, "SELECT nope FROM gold.people")
+    run = _query(session, principal, "SELECT secre FROM gold.people")
 
-    _assert_fixed(run, "gold.people", "")
-    assert "Binder" not in (run.error_message or "")
+    assert run.status == QueryRunStatus.FAILED
+    assert run.error_cause == "invalid_query"
+    assert run.error_message == (
+        'Query failed: Binder Error: Referenced column "secre" not found in FROM clause!\n'
+        'Candidate bindings: "secret"'
+    )
 
 
-def test_a_catalog_error_under_a_policy_shows_the_fixed_message(
+def test_a_misspelt_column_under_a_row_filter_shows_the_databases_hint(
     session: Session, principal: PrincipalRef, catalog: CatalogService
 ) -> None:
-    """A function that does not exist is told the same way."""
+    """A row filter is left out of the bind as a mask is; the hint names visible columns."""
+    _filter(session, principal, catalog, "people", "id > 0", stored=False)
+
+    run = _query(session, principal, "SELECT p.cod FROM gold.people AS p")
+
+    assert run.status == QueryRunStatus.FAILED
+    assert run.error_message is not None
+    assert run.error_message.startswith("Query failed: Binder Error: ")
+    assert '"cod"' in run.error_message
+    assert "__lakana" not in run.error_message
+
+
+def test_an_unknown_function_under_a_policy_shows_the_databases_hint(
+    session: Session, principal: PrincipalRef, catalog: CatalogService
+) -> None:
+    """A catalog error of the reader's own SQL keeps DuckDB's suggestion."""
     _mask(session, principal, catalog, "secret", "NULL")
 
-    run = _query(session, principal, "SELECT no_such_function(id) FROM gold.people")
+    run = _query(session, principal, "SELECT lenght(code) FROM gold.people")
+
+    assert run.status == QueryRunStatus.FAILED
+    assert run.error_cause == "invalid_query"
+    assert run.error_message == (
+        "Query failed: Catalog Error: Scalar Function with name lenght does not exist!\n"
+        'Did you mean "length"?'
+    )
+
+
+def test_a_binder_error_the_policy_causes_shows_the_fixed_message(
+    session: Session, principal: PrincipalRef, catalog: CatalogService
+) -> None:
+    """A mask that names a column the table lacks fails the read; the reader's SQL binds.
+
+    The bind leaves the mask out, so it succeeds, and the fixed message stands: the reader
+    learns nothing of the mask's text.
+    """
+    _mask(session, principal, catalog, "secret", '"hidden_column"')
+
+    run = _query(session, principal, "SELECT secret FROM gold.people")
 
     _assert_fixed(run, "gold.people", "")
+    assert "hidden_column" not in (run.error_message or "")
+
+
+def test_the_bind_reads_no_file_and_holds_no_policy(
+    session: Session,
+    principal: PrincipalRef,
+    catalog: CatalogService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The bound statement reads empty relations of the visible columns, nothing else."""
+    _mask(session, principal, catalog, "secret", "'MASKTEXT'")
+    _filter(session, principal, catalog, "people", "id > 12345", stored=False)
+    bound: list[str] = []
+    real = pipeline_module.bind_query
+
+    def recording(sql: str, *, limits: QueryLimitsConfig) -> None:
+        bound.append(sql)
+        real(sql, limits=limits)
+
+    monkeypatch.setattr(pipeline_module, "bind_query", recording)
+
+    run = _query(session, principal, "SELECT secre FROM gold.people")
+
+    assert run.error_message is not None
+    assert run.error_message.startswith("Query failed: Binder Error: ")
+    assert len(bound) == 1
+    for text in ("read_parquet", "getvariable", "MASKTEXT", "12345"):
+        assert text not in bound[0]
+
+
+def test_a_query_that_binds_after_failing_is_not_bound_twice_when_it_succeeds(
+    session: Session,
+    principal: PrincipalRef,
+    catalog: CatalogService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only a failed read is bound: a read that succeeds costs no second query process."""
+    _mask(session, principal, catalog, "secret", "NULL")
+    calls: list[str] = []
+    monkeypatch.setattr(pipeline_module, "bind_query", lambda sql, *, limits: calls.append(sql))
+
+    run = _query(session, principal, "SELECT secret FROM gold.people")
+
+    assert run.status == QueryRunStatus.SUCCEEDED, run.error_message
+    assert calls == []
+
+
+def test_a_typo_through_a_view_under_a_policy_shows_the_fixed_message(
+    session: Session, principal: PrincipalRef, catalog: CatalogService
+) -> None:
+    """A view's columns are not bound on their own, so a read through one is not bound."""
+    _mask(session, principal, catalog, "secret", "NULL")
+    view = QueryService(session, AllowAllAuthorization()).submit_write(
+        principal,
+        "dev",
+        "SELECT id, secret FROM gold.people",
+        WriteTarget(table="gold.people_view", mode=WriteMode.VIEW),
+    )
+    run_one(session, view.id, AllowAllAuthorization())
+    session.refresh(view)
+    assert view.status == QueryRunStatus.SUCCEEDED, view.error_message
+
+    run = _query(session, principal, "SELECT secre FROM gold.people_view")
+
+    _assert_fixed(run, "gold.people", "")
+
+
+def test_a_typo_under_a_mask_of_an_earlier_release_shows_the_fixed_message(
+    session: Session, principal: PrincipalRef, catalog: CatalogService
+) -> None:
+    """A mask without `type_checked` gives its column an unknown type: nothing is bound."""
+    _mask(session, principal, catalog, "secret", "NULL")
+    session.execute(update(ColumnMask).values(type_checked=False))
+    session.commit()
+
+    run = _query(session, principal, "SELECT secre FROM gold.people")
+
+    _assert_fixed(run, "gold.people", "")
+
+
+def test_a_typo_in_an_asset_run_under_a_policy_shows_the_databases_hint(
+    session: Session, principal: PrincipalRef, catalog: CatalogService
+) -> None:
+    """A write's SELECT is bound the same way."""
+    _filter(session, principal, catalog, "people", "id > 0", stored=False)
+    run = QueryService(session, AllowAllAuthorization()).submit_write(
+        principal,
+        "dev",
+        "SELECT secre FROM gold.people",
+        WriteTarget(table="gold.copy", mode=WriteMode.CREATE),
+    )
+
+    run_one(session, run.id, AllowAllAuthorization())
+    session.refresh(run)
+
+    assert run.status == QueryRunStatus.FAILED
+    assert run.error_message is not None
+    assert run.error_message.startswith(
+        'Query failed: Binder Error: Referenced column "secre" not found'
+    )
 
 
 def test_a_parser_failure_on_the_text_of_a_row_filter_shows_the_fixed_message(
@@ -516,6 +666,33 @@ def test_a_conversion_failure_on_a_row_filters_literal_over_a_csv_shows_the_fixe
 
     captured = capfd.readouterr()
     _assert_fixed(run, "raw.events", captured.out + captured.err + caplog.text)
+
+
+def test_a_typo_on_a_csv_table_under_a_row_filter_shows_the_fixed_message(
+    session: Session, principal: PrincipalRef, catalog: CatalogService, tmp_path: Path
+) -> None:
+    """DuckDB infers a CSV file's types when it reads it, so no bind could match the read."""
+    catalog.create_namespace(principal, "dev", NamespacePath.from_parts(["raw"]))
+    (tmp_path / "raw" / "events").mkdir(parents=True)
+    (tmp_path / "raw" / "events" / "part-0.csv").write_text("id\n1\n2\n")
+    catalog.create_external_table(
+        principal,
+        TableRef(environment="dev", namespace=NamespacePath.from_parts(["raw"]), name="events"),
+        location_pattern="raw/events/*.csv",
+        format="csv",
+    )
+    RowFilterService(session, AllowAllAuthorization(), catalog).create(
+        principal,
+        principal="admin",
+        environment="dev",
+        namespace="raw",
+        table="events",
+        expression="id > 0",
+    )
+
+    run = _query(session, principal, "SELECT idd FROM raw.events")
+
+    _assert_fixed(run, "raw.events", "")
 
 
 _ENGINE_TEXTS = [
@@ -734,3 +911,82 @@ def test_the_memory_watchdogs_own_text_stays_under_a_policy() -> None:
     assert isinstance(raw, OutOfMemoryQuery)
 
     assert _without_the_value(raw, frozenset({"gold.people"})) is raw
+
+
+_PLAIN = TableSource(urls=("file:///x/a.parquet",), file_format="parquet", columns={"a": "BIGINT"})
+_BOUND = _Prepared(
+    rewritten=RewrittenQuery(sql="", parameters={}),
+    restricted=frozenset({"gold.t"}),
+    bind_sql="SELECT b FROM gold.t",
+    bind_sources={"gold.t": TableSource(urls=(), file_format="parquet", columns={"a": "BIGINT"})},
+)
+
+
+def test_a_bind_stands_in_for_a_table_with_its_columns_and_no_file() -> None:
+    assert _bind_sources({"gold.t": _PLAIN}) == {
+        "gold.t": TableSource(urls=(), file_format="parquet", columns={"a": "BIGINT"})
+    }
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        dataclasses.replace(_PLAIN, columns={}),
+        dataclasses.replace(_PLAIN, file_format="json"),
+        dataclasses.replace(_PLAIN, column_masks={"a": "NULL"}),
+        dataclasses.replace(_PLAIN, column_masks={"a": "NULL"}, typed_masks=frozenset({"a"})),
+    ],
+    ids=["no-columns", "json", "mask-not-type-checked", "mask-without-a-cast"],
+)
+def test_a_read_whose_types_are_not_known_is_not_bound(source: TableSource) -> None:
+    assert _bind_sources({"gold.t": source, "gold.u": _PLAIN}) is None
+
+
+def _never(sql: str, *, limits: QueryLimitsConfig) -> None:
+    raise AssertionError("the bind must not run")
+
+
+@pytest.mark.parametrize(
+    ("failure", "prepared"),
+    [
+        (TransientQueryError("Query failed: IO Error: x"), _BOUND),
+        (ValidationError("Lakana's own words"), _BOUND),
+        (ValidationError("Query failed: x"), dataclasses.replace(_BOUND, bind_sql="")),
+        (
+            ValidationError("Query failed: x"),
+            dataclasses.replace(_BOUND, bind_sources={"gold.t": _PLAIN}),
+        ),
+    ],
+    ids=["transient", "own-words", "not-bindable", "a-source-with-files"],
+)
+def test_a_failure_the_bind_cannot_explain_is_not_bound(
+    monkeypatch: pytest.MonkeyPatch, failure: ValidationError, prepared: _Prepared
+) -> None:
+    monkeypatch.setattr(pipeline_module, "bind_query", _never)
+    assert _readers_own_error(failure, prepared, QueryLimitsConfig()) is None
+
+
+@pytest.mark.parametrize(
+    "raised",
+    [
+        DuckDBInternalError(NOT_A_BIND_ERROR),
+        ValidationError("Query failed: Conversion Error: HIDDEN-X"),
+        RuntimeError("HIDDEN-X"),
+    ],
+)
+def test_a_bind_that_fails_another_way_explains_nothing(
+    monkeypatch: pytest.MonkeyPatch, raised: Exception
+) -> None:
+    def failing(sql: str, *, limits: QueryLimitsConfig) -> None:
+        raise raised
+
+    monkeypatch.setattr(pipeline_module, "bind_query", failing)
+    failure = ValidationError("Query failed: Binder Error: x")
+    assert _readers_own_error(failure, _BOUND, QueryLimitsConfig()) is None
+
+
+def test_a_bind_that_fails_like_the_read_gives_its_own_text() -> None:
+    failure = ValidationError("Query failed: Binder Error: x")
+    own = _readers_own_error(failure, _BOUND, QueryLimitsConfig())
+    assert type(own) is ValidationError
+    assert str(own).startswith('Query failed: Binder Error: Referenced column "b" not found')
