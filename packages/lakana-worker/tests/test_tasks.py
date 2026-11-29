@@ -67,8 +67,9 @@ from lakana_core.auth import (
     AllowAllAuthorization,
     PrincipalRef,
     Securable,
+    SecurableKind,
 )
-from lakana_core.catalog.identity import namespace_exists
+from lakana_core.catalog.identity import namespace_exists, resolve_table_id
 from lakana_core.catalog.service import (
     CatalogService,
 )
@@ -79,13 +80,16 @@ from lakana_core.errors import (
     PermissionDenied,
     ValidationError,
 )
+from lakana_core.grants.service import GrantService
 from lakana_core.identifiers import TableRef
 from lakana_core.models import (
     AttemptOutcome,
     AuditEvent,
     AuditEventType,
     CheckOutcome,
+    ColumnMask,
     Environment,
+    Grant,
     JobVersion,
     Namespace,
     Principal,
@@ -93,6 +97,7 @@ from lakana_core.models import (
     QueryRun,
     QueryRunStatus,
     RollbackOutcome,
+    RowFilter,
     Run,
     RunStatus,
     Table,
@@ -102,6 +107,8 @@ from lakana_core.models import (
     TaskStatus,
     WriteMode,
 )
+from lakana_core.policy.column_masks import ColumnMaskService
+from lakana_core.policy.row_filters import RowFilterService
 from lakana_core.projects.manifest import MANIFEST_VERSION
 from lakana_core.runs.checks import RUN_CANCELLED_MESSAGE, RUN_STOPPED_MESSAGE
 from lakana_core.runs.failures import FailureCode
@@ -2343,7 +2350,7 @@ _MISMATCH = "The result does not match silver.orders's schema (dropped region (s
 def test_a_sql_table_asset_whose_result_lost_a_column_is_told_a_step_it_can_take(
     world: World,
 ) -> None:
-    """A table asset cannot set `evolve_schema`, so it is not told to (#377)."""
+    """A table asset is told the key of its own header, `evolve_schema: true` (#377, #405)."""
     _outside_table(world, "bronze.events", [1, 2])
     _orders_with_region(world)
     world.set_manifest(
@@ -2362,10 +2369,126 @@ def test_a_sql_table_asset_whose_result_lost_a_column_is_told_a_step_it_can_take
     task = _task(world, "silver.orders")
     assert task.status is TaskStatus.FAILED
     assert task.error_message == (
-        f"{_MISMATCH} A SQL asset that replaces its table cannot drop, rename or retype the "
-        "table's columns: make its SELECT return the columns and types silver.orders has (list "
-        "them instead of `*`), then run it again."
+        f"{_MISMATCH} To let silver.orders take the new schema, add `evolve_schema: true` to "
+        "the asset's front matter and deploy again (a column the result no longer has is then "
+        "removed from the table); otherwise make its SELECT return the columns and types "
+        "silver.orders has."
     )
+
+
+def _orders_policies(world: World) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
+    """Grant READ_TABLE on `silver.orders` and set a filter on `region` and a mask on `id`.
+
+    Parameters
+    ----------
+    world
+        The world.
+
+    Returns
+    -------
+    tuple of uuid.UUID
+        The grant's, the filter's and the mask's ids.
+    """
+    with world.session() as session:
+        catalog = CatalogService(session, StorageResolver(session), AllowAllAuthorization())
+        grant = GrantService(session, AllowAllAuthorization()).grant(
+            world.admin,
+            principal=world.admin.name,
+            action=Action.READ_TABLE,
+            kind=SecurableKind.TABLE,
+            environment="dev",
+            namespace="silver",
+            table="orders",
+        )
+        row_filter = RowFilterService(session, AllowAllAuthorization(), catalog).create(
+            world.admin,
+            principal=world.admin.name,
+            environment="dev",
+            namespace="silver",
+            table="orders",
+            expression="region = 'eu'",
+        )
+        mask = ColumnMaskService(session, AllowAllAuthorization(), catalog).create(
+            world.admin,
+            principal=world.admin.name,
+            environment="dev",
+            namespace="silver",
+            table="orders",
+            column="id",
+            expression="id",
+        )
+        return grant.id, row_filter.id, mask.id
+
+
+def test_a_sql_table_asset_with_evolve_schema_takes_the_new_columns_and_keeps_its_policies(
+    world: World,
+) -> None:
+    """`evolve_schema: true` on a table asset: the next run applies the change (#405).
+
+    The table keeps its id, so its grant, its filter and its mask stay. The filter reads the
+    dropped column, so the run names it for an administrator, as any write that drops a
+    policy's column does; the mask on the kept column is not named.
+    """
+    _outside_table(world, "bronze.events", [1, 2])
+    _orders_with_region(world)
+    grant_id, filter_id, mask_id = _orders_policies(world)
+    with world.session() as session:
+        table_id = resolve_table_id(session, "dev", "silver", "orders")
+    world.set_manifest(
+        _entry(
+            "silver.orders",
+            "SELECT id FROM bronze.events",
+            references=["bronze.events"],
+            materialize="table",
+            evolve_schema=True,
+            retries=0,
+        )
+    )
+
+    _start(world)
+    _drain(world)
+
+    task = _task(world, "silver.orders")
+    assert task.status is TaskStatus.SUCCEEDED, task.error_message
+    assert task.schema_change_json is not None
+    assert task.schema_change_json["tables"] == ["silver.orders"]
+    assert [
+        (policy["kind"], policy["policy_id"], policy["column"], policy["change"])
+        for policy in task.schema_change_json["policies"]
+    ] == [("row_filter", str(filter_id), "region", "removed")]
+    with world.session() as session:
+        assert resolve_table_id(session, "dev", "silver", "orders") == table_id
+        assert session.get(Grant, grant_id) is not None
+        assert session.get(RowFilter, filter_id) is not None
+        assert session.get(ColumnMask, mask_id) is not None
+        catalog = CatalogService(session, StorageResolver(session), AllowAllAuthorization())
+        loaded = catalog.load_table(world.admin, TableRef.from_dotted("dev", "silver.orders"))
+        assert loaded.metadata.schema().column_names == ["id"]
+
+
+def test_a_sql_table_asset_with_evolve_schema_creates_its_table_on_the_first_run(
+    world: World,
+) -> None:
+    """The flag is harmless before the table exists: the first run creates it (#405)."""
+    _outside_table(world, "bronze.events", [1, 2])
+    world.set_manifest(
+        _entry(
+            "silver.orders",
+            "SELECT id FROM bronze.events",
+            references=["bronze.events"],
+            materialize="table",
+            evolve_schema=True,
+            retries=0,
+        )
+    )
+
+    _start(world)
+    _drain(world)
+
+    task = _task(world, "silver.orders")
+    assert task.status is TaskStatus.SUCCEEDED, task.error_message
+    assert task.schema_change_json is None
+    assert _ids(world, "silver.orders") == [1, 2]
 
 
 def test_a_sql_append_asset_whose_result_lost_a_column_is_told_its_front_matter_key(
