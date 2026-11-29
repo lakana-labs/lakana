@@ -22,7 +22,7 @@ from lakana_core.projects.sql_names import quote_identifier, quote_table
 NO_FEATURE = "a training set needs at least one feature: add a feature table or column"
 WITHIN = (
     "`within` must be more than zero and at most 3660 days: "
-    "set `within` to a value between 1 second and 3660 days"
+    "set `within` to more than zero and at most 3660 days"
 )
 
 
@@ -209,4 +209,54 @@ def test_a_feature_that_takes_no_column_is_refused() -> None:
     assert str(caught.value) == (
         "the feature table gold.f takes no column: name at least one column to take, "
         "or leave the columns out to take them all"
+    )
+
+
+@pytest.mark.parametrize(
+    ("features", "message"),
+    [
+        (
+            [FeatureJoin("gold.f", ("id",), "at", ("ID",))],
+            "the column ID comes from both the spine gold.s (as id) and the feature table gold.f: "
+            "rename one of the columns in a feature asset",
+        ),
+        (
+            [FeatureJoin("gold.f", ("id",), "at", ("T",))],
+            "the column T comes from both the spine gold.s (as t) and the feature table gold.f: "
+            "rename one of the columns in a feature asset",
+        ),
+        (
+            [
+                FeatureJoin("gold.f", ("id",), "at", ("score",)),
+                FeatureJoin("gold.g", ("id",), None, ("Score",)),
+            ],
+            "the column Score comes from both the feature table gold.f (as score) and the "
+            "feature table gold.g: rename one of the columns in a feature asset",
+        ),
+    ],
+)
+def test_a_column_two_sources_give_in_other_cases_is_refused(
+    features: list[FeatureJoin], message: str
+) -> None:
+    with pytest.raises(ValidationError) as caught:
+        point_in_time_sql("gold.s", "t", features)
+    assert str(caught.value) == message
+
+
+@pytest.mark.parametrize(
+    ("spine_time", "key", "name", "column"),
+    [
+        ("churned_at", ["id"], "churned", "churned_at"),
+        ("Churned_At", ["id"], "churned", "Churned_At"),
+        ("t", ["CHURNED_at"], "churned", "CHURNED_at"),
+    ],
+)
+def test_an_outcome_named_like_a_spine_column_is_refused(
+    spine_time: str, key: list[str], name: str, column: str
+) -> None:
+    with pytest.raises(ValidationError) as caught:
+        outcome_window_sql("gold.s", spine_time, key, "gold.o", "at", within=MAX_WITHIN, name=name)
+    assert str(caught.value) == (
+        f"the outcome column churned_at has the name of the spine gold.s's column {column}: "
+        "give the outcome another name"
     )

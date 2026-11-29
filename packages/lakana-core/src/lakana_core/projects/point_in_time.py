@@ -15,7 +15,8 @@ The meaning, which the worker's tests pin on DuckDB:
   time zone, and ``epoch_us`` gives the same instant for a ``DATE``, a ``TIMESTAMP`` and a
   ``TIMESTAMPTZ`` in every time zone;
 - the join never adds or drops a spine row, and the result is ordered ``ORDER BY ALL``, so the
-  same inputs always give the same rows in the same order.
+  same inputs always give the same rows in the same order when key and time are unique in each
+  event-time feature table, which its generated ``key_unique`` check enforces unless set to warn.
 
 The builders quote every identifier and check their arguments, not names against a catalog: the
 deploy does that.
@@ -41,7 +42,7 @@ NO_FEATURE_MESSAGE = "a training set needs at least one feature: add a feature t
 
 WITHIN_MESSAGE = (
     "`within` must be more than zero and at most 3660 days: "
-    "set `within` to a value between 1 second and 3660 days"
+    "set `within` to more than zero and at most 3660 days"
 )
 """The refusal of an outcome window that is empty, negative or longer than `MAX_WITHIN`."""
 
@@ -115,8 +116,9 @@ def _check_columns(spine: str, spine_time: str, features: Sequence[FeatureJoin])
     """Refuse a column the result would hold twice, among the names the arguments give.
 
     The spine keeps every column; of a feature table, the named columns can be checked against
-    the spine's key and time and against each other. Columns taken by ``*`` are not known here:
-    the deploy, which knows the tables, checks them.
+    the spine's key and time and against each other. Names are compared case-folded, as DuckDB
+    binds them (`Score` next to `score` would be renamed `Score_1`). Columns taken by ``*`` are
+    not known here: the deploy, which knows the tables, checks them.
 
     Parameters
     ----------
@@ -130,20 +132,23 @@ def _check_columns(spine: str, spine_time: str, features: Sequence[FeatureJoin])
     Raises
     ------
     ValidationError
-        If two sources give a column of the same name.
+        If two sources give a column of the same name, ignoring case.
     """
-    sources = {spine_time: f"the spine {shown(spine)}"}
+    the_spine = f"the spine {shown(spine)}"
+    sources = {spine_time.casefold(): (spine_time, the_spine)}
     for feature in features:
-        sources.update(dict.fromkeys(feature.key, f"the spine {shown(spine)}"))
+        sources.update({c.casefold(): (c, the_spine) for c in feature.key})
     for feature in features:
         here = f"the feature table {shown(feature.table)}"
         for column in feature.columns or ():
-            if column in sources:
+            if column.casefold() in sources:
+                name, source = sources[column.casefold()]
+                was = "" if name == column else f" (as {shown(name)})"
                 raise ValidationError(
-                    f"the column {shown(column)} comes from both {sources[column]} and {here}: "
+                    f"the column {shown(column)} comes from both {source}{was} and {here}: "
                     "rename one of the columns in a feature asset"
                 )
-            sources[column] = here
+            sources[column.casefold()] = (column, here)
 
 
 def _check_key(key: Sequence[str], message: str) -> None:
@@ -207,7 +212,8 @@ def _join(alias: str, feature: FeatureJoin, spine_time: str) -> str:
     -------
     str
         An ``ASOF LEFT JOIN`` for an event-time table, an interval ``LEFT JOIN`` for a history
-        table.
+        table. A history table's open version has ``valid_to IS NULL``, as the history write
+        stores it; a version whose ``valid_to`` were ``infinity`` would never match.
     """
     table, keys, at = (
         quote_table(feature.table),
@@ -314,8 +320,9 @@ def outcome_window_sql(
     Raises
     ------
     ValidationError
-        If `key` is empty, `within` is not more than zero or exceeds `MAX_WITHIN`, or `name`
-        has a character an identifier may not hold.
+        If `key` is empty, `within` is not more than zero or exceeds `MAX_WITHIN`, `name`
+        has a character an identifier may not hold, or ``<name>_at`` is, ignoring case, the
+        spine time or a key column.
     """
     _check_key(
         key,
@@ -329,6 +336,13 @@ def outcome_window_sql(
             f"the outcome name {shown(name)} {IDENTIFIER_MESSAGE}: "
             "remove that character from the name"
         )
+    column = f"{name}_at"
+    for known in (spine_time, *key):
+        if known.casefold() == column.casefold():
+            raise ValidationError(
+                f"the outcome column {shown(column)} has the name of the spine "
+                f"{shown(spine)}'s column {shown(known)}: give the outcome another name"
+            )
     at, happened = _epoch("s", spine_time), _epoch("o", outcome_time)
     window = within // _MICROSECOND
     after = f"{happened} > {at} AND {happened} <= {at} + {window}"
@@ -337,6 +351,6 @@ def outcome_window_sql(
         f" WHERE {_key_match('o', 's', key)} AND {after}"
     )
     return (
-        f"SELECT s.*, ({first}) AS {quote_identifier(f'{name}_at')}"  # nosec B608 -- identifiers quoted
+        f"SELECT s.*, ({first}) AS {quote_identifier(column)}"  # nosec B608 -- identifiers quoted
         f" FROM {quote_table(spine)} AS s ORDER BY ALL"
     )
