@@ -2375,6 +2375,20 @@ def test_the_weekly_scan_covers_each_task_image_with_the_server_image_s_rules() 
     assert scan(task)["with"] == {**scan(server)["with"], "image-ref": "lakana-task:scan"}
 
 
+def test_the_weekly_run_fails_on_a_stale_base_image_digest() -> None:
+    """Dependabot once opened no digest pull request for weeks (#516); the weekly run notices.
+
+    The check reads registries only, so the job has no write scope and keeps no token.
+    """
+    job = _jobs("security-deep.yml")["base-digests"]
+    assert job["permissions"] == {"contents": "read"}
+    assert job["timeout-minutes"] == 5
+    checkout, run = job["steps"]
+    assert checkout["uses"].split("@")[0] == "actions/checkout"
+    assert checkout["with"]["persist-credentials"] is False
+    assert run["run"] == "python3 scripts/check_base_digests.py"
+
+
 def test_codeql_analyses_python_on_pull_requests_main_and_weekly() -> None:
     """The CodeQL workflow is read-only except for the job that uploads to code scanning."""
     workflow = yaml.safe_load((WORKFLOWS / "codeql.yml").read_text())

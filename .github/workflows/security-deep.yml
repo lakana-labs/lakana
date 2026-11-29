@@ -52,6 +52,21 @@ jobs:
           sarif_file: sarif/semgrep.sarif
           category: semgrep
 
+  # Dependabot's weekly docker update once left the python base digests stale for weeks (#516);
+  # this fails when a base image of `Dockerfile` or `Dockerfile.task` is behind its tag and its
+  # pinned image is over three weeks old (scripts/check_base_digests.py, standard library only).
+  base-digests:
+    permissions:
+      contents: read
+    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - name: Check that no base image digest is stale
+        run: python3 scripts/check_base_digests.py
+
   trivy:
     runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 30

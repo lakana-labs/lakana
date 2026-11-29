@@ -8271,6 +8271,15 @@ layer fails the run. Fix it at the root, strictest first:
   the build rather than the scan. `_DEBIAN_FIXES` in `packages/lakana/tests/test_dockerfile.py`
   lists them; drop an entry, its two lines and their comments once a digest bump carries the fix.
   Since 2026-11-08: `zlib1g` (CVE-2026-85091, CVE-2026-76844).
+- **A stale digest, before any CVE:** the same weekly run's `base-digests` job
+  (`scripts/check_base_digests.py`) asks Docker Hub and ghcr.io where each tag pinned in
+  `Dockerfile` and `Dockerfile.task` points today. A pin on the tag's current digest passes however
+  old; a pin behind its tag fails once its own image (the linux/amd64 config's `created`) is over
+  three weeks old (`MAX_AGE`), which means Dependabot's weekly update missed at least a week, and
+  a registry that cannot answer fails it too. Find out why in Dependabot's log for the `docker`
+  ecosystem (Insights, Dependency graph, Dependabot) and fix the configuration; meanwhile raise the
+  digest by hand (`docker buildx imagetools inspect python:<tag>`), every stage of the tag in both
+  files.
 - **Python packages:** a finding under a `.dist-info/METADATA` path is one of ours: raise it in
   `uv.lock`. A finding under the target `Python` with no path comes from an SBOM file in the
   image (the run warns "Third-party SBOM may lead to inaccurate vulnerability detection"):
