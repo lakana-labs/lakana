@@ -5660,3 +5660,65 @@ def test_only_a_well_formed_table_that_does_not_exist_yet_reads_as_unbuilt(
     assert service._may_read_unbuilt(principal, "dev", "bronze.events") is False
     assert service._may_read_unbuilt(principal, "dev", "gold.") is False
     assert service._may_read_unbuilt(principal, "dev", "nodot") is False
+
+
+def test_a_feature_table_not_built_yet_resolves_through_a_namespace_grant(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """Under real grants: READ_TABLE on all of `gold` covers a table that does not exist yet."""
+    other = _repo(session, "other")
+    _deployed(session, principal, other, "a" * 40, _feature())
+    ensure_table(session, "dev", "gold", "s")
+    reader = _read_environment_only(session, principal, "bronze.events")
+    GrantService(session, AllowAllAuthorization()).grant(
+        principal,
+        principal="reader",
+        action=Action.READ_TABLE,
+        kind=SecurableKind.NAMESPACE,
+        environment="dev",
+        namespace="gold",
+    )
+    repo = _repo(session)
+    service = DeployService(session, GrantAuthorization(session))
+    assert service._may_read_unbuilt(reader, "dev", "gold.f") is True
+    assert service._may_read_unbuilt(reader, "dev", "silver.f") is False
+    resolved, issues = service.resolve_training_sets(
+        reader, "dev", repo.id, [_spine_fact(), _trains("gold.s", "gold.f")]
+    )
+    assert issues == []
+    assert resolved == {
+        "gold.m": (
+            ResolvedTrainingSet(
+                "train", "gold.s", "as_of", (FeatureJoin("gold.f", ("customer_id",), "day", None),)
+            ),
+        )
+    }
+
+
+@pytest.mark.parametrize("built", [False, True])
+def test_another_repositorys_artifact_named_as_a_feature_is_one_issue(
+    session: Session, env: None, principal: PrincipalRef, built: bool
+) -> None:
+    """An artifact is no feature table: one line that says so, not a second one beside it."""
+    other = _repo(session, "other")
+    _deployed(session, principal, other, "a" * 40, _python("models.churn", {}, output="artifact"))
+    if built:
+        _, table_id = ensure_table(session, "dev", "models", "churn")
+        row = session.get(Table, table_id)
+        assert row is not None
+        row.table_type = TableType.ARTIFACT
+        session.commit()
+    repo = _repo(session)
+    service = DeployService(session, AllowAllAuthorization())
+    resolved, issues = service.resolve_training_sets(
+        principal, "dev", repo.id, [_spine_fact(), _trains("gold.s", "models.churn")]
+    )
+    assert resolved == {}
+    assert [(i.path, i.line, i.message) for i in issues] == [
+        (
+            "assets/gold/m.py",
+            4,
+            "Training set `train`: `models.churn` is an artifact, not a table; name a table or "
+            "a view.",
+        )
+    ]

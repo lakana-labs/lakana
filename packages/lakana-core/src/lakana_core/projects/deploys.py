@@ -2219,15 +2219,29 @@ class DeployService:
             `False` for a missing, unreadable or malformed name — the three
             are indistinguishable to the caller on purpose.
         """
+        return self._table_exists(environment, dotted) and self._may_read(p, environment, dotted)
+
+    def _table_exists(self, environment: str, dotted: str) -> bool:
+        """Report whether a table, view or artifact of this name exists.
+
+        Parameters
+        ----------
+        environment
+            Environment name.
+        dotted
+            Dotted table name.
+
+        Returns
+        -------
+        bool
+            `False` for a missing or malformed name.
+        """
         try:
             ref = TableRef.from_dotted(environment, dotted)
         except ValidationError:
             return False
-        if resolve_table_id(self._session, environment, ref.namespace.joined(), ref.name) is None:
-            return False
-        return self._authz.permits(
-            p, Action.READ_TABLE, Securable.table_scope(environment, ref.namespace, ref.name)
-        )
+        found = resolve_table_id(self._session, environment, ref.namespace.joined(), ref.name)
+        return found is not None
 
     def _readable_type(self, p: PrincipalRef, environment: str, dotted: str) -> TableType | None:
         """Find the type of an existing object `p` may read.
@@ -2304,6 +2318,10 @@ class DeployService:
 
     def _may_read(self, p: PrincipalRef, environment: str, dotted: str) -> bool:
         """Report whether `p` would be allowed to read `dotted`, existing or not.
+
+        The one read-permission check of a deploy: `_readable_table` (a table that exists) and
+        `_may_read_unbuilt` (one that does not yet) add only whether the table exists, so their
+        grant semantics cannot drift apart.
 
         Parameters
         ----------
@@ -3899,17 +3917,8 @@ class DeployService:
             `False` for a name that exists (`_readable_table` answers for it), a malformed
             name, and one whose grants do not let `p` read it.
         """
-        try:
-            ref = TableRef.from_dotted(environment, dotted)
-        except ValidationError:
-            return False
-        if (
-            resolve_table_id(self._session, environment, ref.namespace.joined(), ref.name)
-            is not None
-        ):
-            return False
-        return self._authz.permits(
-            p, Action.READ_TABLE, Securable.table_scope(environment, ref.namespace, ref.name)
+        return not self._table_exists(environment, dotted) and self._may_read(
+            p, environment, dotted
         )
 
     def _bound_run_as(

@@ -15,9 +15,23 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import lakana_core.identity.task_tokens as task_tokens_module
-from lakana_core.auth import AllowAllAuthorization, BoundTask, PrincipalRef, RunContext
+from lakana_core.auth import (
+    Action,
+    AllowAllAuthorization,
+    BoundTask,
+    PrincipalRef,
+    RunContext,
+    Securable,
+)
 from lakana_core.catalog.json_schema import ColumnSpec
-from lakana_core.errors import AuthenticationError, ConflictError, NotFoundError, ValidationError
+from lakana_core.errors import (
+    AuthenticationError,
+    ConflictError,
+    NotFoundError,
+    PermissionDenied,
+    ValidationError,
+)
+from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.identity.task_tokens import (
     TaskTokenService,
@@ -99,6 +113,23 @@ def _verify(session: Session, token: str) -> PrincipalRef:
     assert parsed is not None
     session.expire_all()
     return _service(session).verify(*parsed).principal
+
+
+def _table(dotted: str) -> Securable:
+    """Build a table securable in `dev` from a dotted name.
+
+    Parameters
+    ----------
+    dotted
+        ``namespace.table``.
+
+    Returns
+    -------
+    Securable
+        The table.
+    """
+    namespace, name = dotted.split(".")
+    return Securable.table_scope("dev", NamespacePath.from_parts([namespace]), name)
 
 
 def _row(session: Session, key_id: str) -> TaskToken:
@@ -785,3 +816,131 @@ def test_a_bound_scope_defaults_to_no_connections_and_no_repository() -> None:
     """A `BoundTask` built without them (older callers, tests) declares nothing."""
     bound = BoundTask(uuid.uuid4(), 1, "gold.t", (), ())
     assert (bound.connections, bound.connections_readable, bound.repository) == ((), True, "")
+
+
+TRAINING_SETS: dict[str, Any] = {
+    "train": {
+        "spine": "gold.churn_spine",
+        "time": "as_of",
+        "features": [
+            {
+                "table": "gold.customer_features",
+                "key": ["customer_id"],
+                "time": "day",
+                "columns": None,
+            },
+            {
+                "table": "gold.customer_segments",
+                "key": ["customer_id"],
+                "time": None,
+                "columns": ["segment"],
+            },
+        ],
+    }
+}
+"""The manifest's `training_sets` of an asset that trains on `gold.churn_spine`."""
+
+
+def test_a_bound_token_reads_only_its_training_set_tables(
+    session: Session, dev: None, principal: PrincipalRef
+) -> None:
+    """The spine and each feature table are read as inputs are; nothing else, and no write."""
+    task = python_task_run(
+        session,
+        principal.id,
+        asset="gold.m",
+        inputs={"obs": "silver.weather"},
+        extra={"training_sets": TRAINING_SETS},
+    )
+    minted = _service(session).mint_for_task(task.id, 1, ttl_seconds=60)
+    tables = (
+        "gold.churn_spine",
+        "gold.customer_features",
+        "gold.customer_segments",
+        "silver.weather",
+    )
+    assert _row(session, minted.key_id).asset_scope == sorted({*tables, "gold.m"})
+    p = _verify(session, minted.token)
+    scope = p.task_scope
+    assert scope is not None and scope.bound is not None
+    assert scope.bound.inputs == tables
+    assert scope.bound.readable == tables
+    for dotted in ("gold.churn_spine", "gold.customer_features", "silver.weather"):
+        GrantAuthorization._check_task_scope(p, scope, Action.READ_TABLE, _table(dotted))
+    with pytest.raises(
+        PermissionDenied, match=r"may read only its declared inputs, not 'gold\.other'"
+    ):
+        GrantAuthorization._check_task_scope(p, scope, Action.READ_TABLE, _table("gold.other"))
+    with pytest.raises(PermissionDenied, match="may write only its own asset"):
+        GrantAuthorization._check_task_scope(
+            p, scope, Action.WRITE_TABLE, _table("gold.customer_features")
+        )
+
+
+def test_a_training_set_view_makes_the_tables_behind_it_readable(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """A spine that is a view is read with the reader's grants on its base table, as an input."""
+    bronze, gold = NamespacePath.from_parts(["bronze"]), NamespacePath.from_parts(["gold"])
+    catalog = _prepared_catalog(
+        session,
+        tmp_path,
+        AllowAllAuthorization(),
+        namespaces=[bronze, gold],
+        tables=[TableRef("dev", bronze, "events")],
+    )
+    catalog.create_or_replace_view(
+        principal,
+        TableRef.from_dotted("dev", "gold.churn_spine"),
+        sql="SELECT id FROM bronze.events",
+        references=catalog.resolve_lineage_sources(principal, "dev", ["bronze.events"]),
+        columns=[ColumnSpec(name="id", type="long", nullable=True)],
+    )
+    task = python_task_run(
+        session, principal.id, asset="gold.m", inputs={}, extra={"training_sets": TRAINING_SETS}
+    )
+    minted = _service(session).mint_for_task(task.id, 1, ttl_seconds=60)
+    scope = _verify(session, minted.token).task_scope
+    assert scope is not None and scope.bound is not None
+    assert scope.bound.readable == (
+        "bronze.events",
+        "gold.churn_spine",
+        "gold.customer_features",
+        "gold.customer_segments",
+    )
+
+
+@pytest.mark.parametrize(
+    "tampered",
+    [
+        "gold.other",
+        ["gold.other"],
+        {"train": "gold.other"},
+        {"train": {**TRAINING_SETS["train"], "features": []}},
+        {"train": {**TRAINING_SETS["train"], "spine": ["gold.other"]}},
+        {"train": {**TRAINING_SETS["train"], "extra": "gold.other"}},
+    ],
+)
+def test_a_malformed_training_set_entry_widens_nothing(
+    session: Session, dev: None, principal: PrincipalRef, tampered: object
+) -> None:
+    """Minting refuses it as a tampered manifest; a running token stops working at once."""
+    task = python_task_run(
+        session, principal.id, asset="gold.m", inputs={}, extra={"training_sets": TRAINING_SETS}
+    )
+    minted = _service(session).mint_for_task(task.id, 1, ttl_seconds=60)
+    run = session.get(Run, task.run_id)
+    assert run is not None
+    version = session.get(JobVersion, run.job_version_id)
+    assert version is not None
+    manifest = dict(version.manifest_json)
+    manifest["assets"] = [{**manifest["assets"][0], "training_sets": tampered}]
+    version.manifest_json = manifest
+    session.commit()
+    with pytest.raises(AuthenticationError, match="no longer valid"):
+        _verify(session, minted.token)
+    assert resolve_task_token_scope(session, _row(session, minted.key_id).id) is None
+    assert _resolve_bound(session, task.id, 1, "dev") is None
+    with pytest.raises(ValidationError, match=r"training sets for 'gold\.m'"):
+        _service(session).mint_for_task(task.id, 1, ttl_seconds=60)
+    assert [row.key_id for row in session.execute(select(TaskToken)).scalars()] == [minted.key_id]

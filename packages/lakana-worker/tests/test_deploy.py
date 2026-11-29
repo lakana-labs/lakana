@@ -76,10 +76,12 @@ from lakana_core.projects.glossary import DiscoveredGlossaryFile, parse_glossary
 from lakana_core.projects.issues import ProjectIssue, ProjectValidationError, error_for_reader
 from lakana_core.projects.layers import MEDALLION_LAYERS, MEDALLION_LAYERS_FLOW
 from lakana_core.projects.limits import DeployLimits
-from lakana_core.projects.manifest import manifest_assets
+from lakana_core.projects.manifest import FEATURES_VERSION, entry_training_sets, manifest_assets
 from lakana_core.projects.package_indexes import PackageIndexService
+from lakana_core.projects.point_in_time import FeatureJoin
 from lakana_core.projects.repositories import RepositoryService
 from lakana_core.projects.run_policy import RunCaps
+from lakana_core.projects.training_sets import ResolvedTrainingSet
 from lakana_core.projects.translations import DiscoveredTranslation, Translations
 from lakana_core.runs.store import DEPLOY_LOST_MESSAGE
 from lakana_core.secrets.keys import EnvKeyProvider
@@ -4622,7 +4624,7 @@ def _deploy_training_set(
 def test_a_deploy_orders_a_feature_table_before_its_training_set(
     session: Session, principal: PrincipalRef, world: World
 ) -> None:
-    """The spine and the feature table are edges into `gold.m` and in its `references`."""
+    """The spine and the feature table are edges into `gold.m`; the entry records the set."""
     run = _deploy_training_set(
         session,
         principal,
@@ -4642,6 +4644,15 @@ def test_a_deploy_orders_a_feature_table_before_its_training_set(
     entry = manifest_assets(manifest)["gold.m"]
     assert entry["references"] == ["gold.f", "gold.spine"]
     assert entry["inputs"] == {}
+    assert manifest["version"] == FEATURES_VERSION
+    assert entry_training_sets(entry) == {
+        "train": ResolvedTrainingSet(
+            "train",
+            "gold.spine",
+            "as_of",
+            (FeatureJoin("gold.f", ("customer_id",), "day", ("revenue",)),),
+        )
+    }
 
 
 def test_a_deploy_with_a_wrong_training_set_fails_with_its_issue(

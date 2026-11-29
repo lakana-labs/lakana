@@ -983,6 +983,7 @@ def _deploy(
             package_indexes=[index.name for index in used],
             checks=every_check,
             references=resolved,
+            training_sets=training_sets,
             main_language=project.main_language,
             translations=translation_entries(translations),
             glossary=glossary_entries(glossary, translations) if glossary is not None else None,

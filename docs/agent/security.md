@@ -4116,12 +4116,17 @@ a task-token-authenticated principal is checked:
 - **The existing table asset-pattern check**, unchanged, for `TABLE`-kind securables.
 
 A token the worker mints for one Python task attempt is **bound** (M5c2a) and narrower still:
-no `DROP_TABLE`; `READ_TABLE` only on the asset's declared inputs (and the tables behind an
-input that is a view); `CREATE_TABLE` and `WRITE_TABLE` only on the asset's own table or artifact, whether
+no `DROP_TABLE`; `READ_TABLE` only on the asset's declared inputs, the tables of its training sets,
+and the tables behind an input that is a view; `CREATE_TABLE` and `WRITE_TABLE` only on the asset's own table or artifact, whether
 or not the environment is protected (a token belongs to one environment); no table listing. It
 keeps `READ_ENVIRONMENT`, so it can read the deploys and runs of its environment. Its inputs are
 read from the project version manifest on every request, never from the token's `asset_scope` strings. Tables are compared as tuples of parts,
-and a manifest name that does not split into a valid namespace and table matches nothing.
+and a manifest name that does not split into a valid namespace and table matches nothing. A
+training set's tables (its spine and each feature table) are the entry's `training_sets`, which
+the deploy resolved and recorded; they are read all or nothing (`entry_training_sets`): a
+`training_sets` that is not exactly the recorded shape refuses the mint as a tampered manifest
+(the attempt fails with `code_changed`) and makes a running token invalid at once, so it never
+widens the scope.
 
 **A bound token's lifetime, and what the worker believes (M5c2a,
 `lakana_worker.python_tasks`).** The worker mints the token right before the process starts

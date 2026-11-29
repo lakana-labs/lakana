@@ -26,6 +26,7 @@ from lakana_core.grants.authorization import (
 )
 from lakana_core.grants.roles import Role
 from lakana_core.identifiers import NamespacePath
+from lakana_core.identity.task_tokens import _declared_inputs
 from lakana_core.models import AuditEvent, AuditEventType, Grant, Principal, PrincipalType
 
 _BOUND = BoundTask(
@@ -548,3 +549,75 @@ def test_an_escape_in_a_table_name_is_written_out_in_the_refusal() -> None:
     message = _refusal(Action.READ_TABLE, securable)
     assert "\x1b" not in message
     assert "a\\x1b[31mb" in message
+
+
+def test_a_training_set_widens_the_reads_to_its_tables_and_nothing_more(session: Session) -> None:
+    """Even under a grant that covers every table, the token reads only what the manifest names.
+
+    The scope comes from the manifest as minting reads it: the spine and each feature table of
+    the training set are readable; another table of the same namespace, and any write to a
+    training-set table, stay refused.
+    """
+    manifest = {
+        "assets": [
+            {
+                "table": "gold.m",
+                "kind": "python",
+                "inputs": {},
+                "training_sets": {
+                    "train": {
+                        "spine": "gold.churn_spine",
+                        "time": "as_of",
+                        "features": [
+                            {
+                                "table": "gold.customer_features",
+                                "key": ["customer_id"],
+                                "time": "day",
+                                "columns": None,
+                            }
+                        ],
+                    }
+                },
+            }
+        ]
+    }
+    inputs = _declared_inputs(manifest, "gold.m")
+    assert inputs == ("gold.churn_spine", "gold.customer_features")
+    bound = BoundTask(
+        task_run_id=uuid.uuid4(), claim=1, asset="gold.m", inputs=inputs, readable=inputs
+    )
+    row = Principal(
+        id=uuid.uuid4(), type=PrincipalType.SERVICE_ACCOUNT, name="runner", is_active=True
+    )
+    session.add(row)
+    session.commit()
+    session.add(
+        Grant(
+            id=uuid.uuid4(),
+            principal_id=row.id,
+            role=Role.ADMIN,
+            kind=SecurableKind.INSTANCE,
+            granted_by=row.id,
+            granted_at=datetime.now(UTC),
+        )
+    )
+    session.commit()
+    scope = TaskScope(environment="dev", asset_scope=[], token_id=uuid.uuid4(), bound=bound)
+    p = PrincipalRef(id=row.id, name=row.name, type=row.type, task_scope=scope)
+    authz = GrantAuthorization(session)
+    authz.authorize(p, Action.READ_TABLE, _table("gold.churn_spine"))
+    authz.authorize(p, Action.READ_TABLE, _table("gold.customer_features"))
+    with pytest.raises(
+        PermissionDenied, match=r"may read only its declared inputs, not 'gold\.other'"
+    ):
+        authz.authorize(p, Action.READ_TABLE, _table("gold.other"))
+    for action in (Action.WRITE_TABLE, Action.CREATE_TABLE):
+        with pytest.raises(PermissionDenied, match="may write only its own asset"):
+            authz.authorize(p, action, _table("gold.customer_features"))
+    with pytest.raises(PermissionDenied, match="may not DROP_TABLE"):
+        authz.authorize(p, Action.DROP_TABLE, _table("gold.churn_spine"))
+    lookalike = Securable.table_scope(
+        "dev", NamespacePath.from_parts(["gold"], allow_dots=True), "customer_features.x"
+    )
+    with pytest.raises(PermissionDenied, match="declared inputs"):
+        authz.authorize(p, Action.READ_TABLE, lookalike)
