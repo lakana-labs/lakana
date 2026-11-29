@@ -73,7 +73,7 @@ the version valid at its own time with `customer_id: {to: gold.dim_customer, at:
 A feature table (`kind: feature`) holds the values a model learns from, in gold. Its `key:` names
 the entity each value is about, and `time:` the column from which the row's values hold:
 
-<!-- not tested: a header the deploy's rules check; the unit tests of the feature rules cover it -->
+<!-- source: docs/examples/features/project/assets/gold/customer_revenue.sql -->
 ```sql
 /* lakana
 description: Each customer's revenue, from the day it was counted.
@@ -84,7 +84,9 @@ time: event_time
 write: append
 watermark: event_time
 */
-SELECT customer_id, event_time, revenue FROM silver.customer_revenue
+SELECT customer_id, ordered_at AS event_time, SUM(amount) AS revenue
+FROM silver.orders
+GROUP BY customer_id, ordered_at
 ```
 
 The time is never part of `key:`, and `key: none` is refused. Instead of `time:`, a feature table
@@ -95,7 +97,8 @@ run over `key:` and `time:` together: one value per entity and time. Before they
 worker checks that the `time:` column is a date or a timestamp; a time read as text must be cast
 in the asset (see
 [Before a generated check counts](../reference/checks.md#before-a-generated-check-counts)).
-The rules are in [Rules for each kind](../reference/asset-front-matter.md#rules-for-each-kind).
+The rules are in [Rules for each kind](../reference/asset-front-matter.md#rules-for-each-kind),
+and the whole of it in [Feature tables](../reference/features.md).
 
 ## Deploy, and see the generated checks
 

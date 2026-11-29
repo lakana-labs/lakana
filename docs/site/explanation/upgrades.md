@@ -145,7 +145,7 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 An asset can declare `kind: feature`: `key:` names the entity, and `time:` the column from which
 each row's values hold (or `write: history` keeps its versions). `time:` may also be declared on a
-fact.
+fact. See [Feature tables](../reference/features.md).
 
 - **Upgrade the server and every worker before you deploy a project that declares `kind: feature`
   or `time:`.** Such a project deploys manifest version 15, which a worker of an earlier release

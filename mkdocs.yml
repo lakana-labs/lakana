@@ -153,6 +153,7 @@ nav:
           - reference/load.md
           - reference/merge.md
           - reference/history.md
+          - reference/features.md
       - Catalog and tables:
           - reference/table-list.md
           - reference/search.md
