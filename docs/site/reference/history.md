@@ -6,6 +6,9 @@ to this year's regions. `write: history` keeps every version of every row instea
 changing dimension of type 2"), and a fact can point at the version that was valid when its row
 happened.
 
+A feature table (`kind: feature`) can keep its history the same way: its versions' `valid_from`
+and `valid_to` then say from when, and until when, each entity's values held.
+
 ## What a run does
 
 The asset's `SELECT` returns the **current state** of every row, as for a replace. Each run
@@ -62,7 +65,7 @@ version 2 fails the same way; read it as microseconds, or keep the Arrow type.
 
 | Key | Meaning | Rules |
 |---|---|---|
-| `write: history` | Keep every version. | Needs `kind: dimension`, with `grain:` and a `key:` (not `none`). The key is the natural key, at most 8 columns. No `watermark:`: the `SELECT` returns every row every time. No `evolve_schema`. |
+| `write: history` | Keep every version. | Needs `kind: dimension` or `kind: feature`, with `grain:` and a `key:` (not `none`); a feature table that keeps history takes no `time:`, as its versions' `valid_from` and `valid_to` are its time. The key is the natural key, at most 8 columns. No `watermark:`: the `SELECT` returns every row every time. No `evolve_schema`. |
 | `valid_from:` | The column that says when a row's values took effect. | Optional. Without it a change starts its new version at the run's start time. A key's first version starts at the earliest time either way ([When a version starts](#when-a-version-starts)). A `date` (midnight UTC), a `timestamp` (read as UTC) or a `timestamptz`; never a key column. The column is not stored: its value is the version's `valid_from`, so `columns:` may not describe it and `references:` may not name it. |
 | `close_missing:` | Close the open version of a key the `SELECT` no longer returns. | `true` or `false` (the default). The version is closed at the run's start time, never deleted. |
 

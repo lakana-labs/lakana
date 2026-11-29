@@ -68,6 +68,31 @@ A dimension whose rows change can keep every version with `write: history`; a fa
 the version valid at its own time with `customer_id: {to: gold.dim_customer, at: ordered_at}`. See
 [Keeping the history of a dimension](../reference/history.md).
 
+### A feature table
+
+A feature table (`kind: feature`) holds the values a model learns from, in gold. Its `key:` names
+the entity each value is about, and `time:` the column from which the row's values hold:
+
+<!-- not tested: a header the deploy's rules check; the unit tests of the feature rules cover it -->
+```sql
+/* lakana
+description: Each customer's revenue, from the day it was counted.
+kind: feature
+grain: One row per customer and day.
+key: customer_id
+time: event_time
+write: append
+watermark: event_time
+*/
+SELECT customer_id, event_time, revenue FROM silver.customer_revenue
+```
+
+The time is never part of `key:`, and `key: none` is refused. Instead of `time:`, a feature table
+can keep its history with `write: history`: its versions' `valid_from` and `valid_to` are then the
+time. `write: merge` is refused for a feature table with `time:`, because a merge on the entity
+alone would overwrite its earlier values. The rules are in
+[Model fields](../reference/asset-front-matter.md#rules-for-each-kind).
+
 ## Deploy, and see the generated checks
 
 <!-- source: docs/examples/see-a-tables-model/run.sh#deploy -->

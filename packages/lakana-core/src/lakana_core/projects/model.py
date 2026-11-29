@@ -26,6 +26,12 @@ _MODELLED = {
 }
 """The kinds that may not reference a staging table, with the article their message uses."""
 
+TIME_COLUMN_MISSING = (
+    "Time column `{time}` is not a column of `{table}`'s SELECT; add it to the SELECT, or change "
+    "`time:`."
+)
+"""An explicit SELECT that does not return the asset's `time:` column."""
+
 MAX_REFERENCE_BYTES = 1024
 """The most UTF-8 bytes of each part of a stored reference: column, target table, target column.
 
@@ -529,9 +535,10 @@ def project_model_issues(assets: Sequence[ParsedAsset]) -> list[ProjectIssue]:
     Returns
     -------
     list of ProjectIssue
-        One per key column, then per reference column, then per `at:` column that the SELECT
-        (with a history asset's added columns) does not return, then per measure column and
-        `not_over` column, that the asset's explicit SELECT does not return, in path order;
+        One per key column, then one for the `time:` column, then per reference column, then per
+        `at:` column that the SELECT (with a history asset's added columns) does not return, then
+        per measure column and `not_over` column, that the asset's explicit SELECT does not
+        return, in path order;
         for a history asset, also one per SELECT column named like an added column and one for a
         `valid_from:` column the SELECT does not return; nothing for a star or a Python asset,
         whose columns are checked at the run.
@@ -551,6 +558,13 @@ def project_model_issues(assets: Sequence[ParsedAsset]) -> list[ProjectIssue]:
                         "add it to the SELECT, or change `key:`.",
                     )
                 )
+        time = asset.metadata.time
+        if time is not None and time not in asset.columns:
+            issues.append(
+                ProjectIssue(
+                    asset.path, line, TIME_COLUMN_MISSING.format(time=time, table=asset.table)
+                )
+            )
         if asset.metadata.write == "history":
             reserved = {name.casefold() for name in added_columns(asset.table)}
             issues.extend(

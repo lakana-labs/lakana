@@ -140,8 +140,8 @@ EVOLVE_NEEDS_REPLACE = (
 """Why `evolve_schema` is refused with an append, a merge or a history write; deploy says the
 same (a parity test pins both)."""
 HISTORY_NEEDS_DIMENSION = (
-    "`write: history` keeps the versions of a dimension's rows; declare `kind: dimension`, with "
-    "`grain:` and `key:`"
+    "`write: history` keeps the versions of a dimension's or a feature table's rows; declare "
+    "`kind: dimension` or `kind: feature`, with `grain:` and `key:`"
 )
 """Why `write="history"` needs `kind="dimension"`; deploy says the same (a parity test pins
 both)."""

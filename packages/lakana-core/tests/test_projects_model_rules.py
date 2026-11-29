@@ -6,6 +6,13 @@ import pytest
 
 from lakana_core.errors import ValidationError
 from lakana_core.projects.asset_model import (
+    FEATURE_KEY_NONE,
+    FEATURE_NEEDS_TIME,
+    FEATURE_NO_MERGE,
+    HISTORY_NEEDS_DIMENSION,
+    TIME_IN_KEY,
+    TIME_NEEDS_KIND,
+    TIME_WITH_HISTORY,
     key_columns,
     key_issues,
     model_issues,
@@ -13,6 +20,7 @@ from lakana_core.projects.asset_model import (
     write_rule_issues,
 )
 from lakana_core.projects.frontmatter import AssetMetadata, consistency_issues
+from lakana_core.projects.manifest import declares_model
 
 _T = "gold.fact_orders"
 
@@ -181,15 +189,15 @@ _DIM = {"kind": "dimension", "grain": "One row per customer and version.", "key"
         (
             {"write": "history", "key": ("customer_id",)},
             [
-                "`write: history` keeps the versions of a dimension's rows; declare "
-                "`kind: dimension`, with `grain:` and `key:`"
+                "`write: history` keeps the versions of a dimension's or a feature table's "
+                "rows; declare `kind: dimension` or `kind: feature`, with `grain:` and `key:`"
             ],
         ),
         (
             {**_DIM, "write": "history", "kind": "fact"},
             [
-                "`write: history` keeps the versions of a dimension's rows; declare "
-                "`kind: dimension`, with `grain:` and `key:`"
+                "`write: history` keeps the versions of a dimension's or a feature table's "
+                "rows; declare `kind: dimension` or `kind: feature`, with `grain:` and `key:`"
             ],
         ),
         (
@@ -286,3 +294,119 @@ def test_a_block_passes_valid_from_and_close_missing_to_the_rules() -> None:
         "`valid_from:` works with `write: history` only",
         "`close_missing:` works with `write: history` only",
     ]
+
+
+def _feature(**fields: object) -> AssetMetadata:
+    """Build a feature table's metadata with a grain and an entity key.
+
+    Parameters
+    ----------
+    **fields
+        Fields that replace or add to the base.
+
+    Returns
+    -------
+    AssetMetadata
+        The validated metadata.
+    """
+    base = {"kind": "feature", "grain": "One row per customer and day.", "key": ["customer_id"]}
+    return AssetMetadata.model_validate({**base, **fields})
+
+
+def test_an_event_time_feature_table_is_accepted() -> None:
+    assert model_issues(_feature(time="event_time"), table="gold.f") == []
+
+
+def test_a_history_feature_table_is_accepted() -> None:
+    assert model_issues(_feature(write="history"), table="gold.f") == []
+
+
+def test_a_feature_table_without_a_time_is_refused() -> None:
+    assert model_issues(_feature(), table="gold.f") == [
+        "Asset `gold.f` is a feature table and needs its time: `time: <column>` names the column "
+        "from which each row's values hold, or `write: history` keeps versions whose "
+        "`valid_from` and `valid_to` are the time."
+    ]
+    assert FEATURE_NEEDS_TIME.format(table="gold.f") == model_issues(_feature(), table="gold.f")[0]
+
+
+def test_a_feature_table_needs_a_real_key() -> None:
+    assert model_issues(_feature(key="none", time="t"), table="gold.f") == [
+        FEATURE_KEY_NONE.format(table="gold.f")
+    ]
+    assert FEATURE_KEY_NONE.format(table="gold.f") == (
+        "Asset `gold.f` is a feature table and needs `key:`, the columns that name the entity "
+        "each value is about (such as `customer_id`); `key: none` is not allowed for a feature "
+        "table."
+    )
+
+
+def test_a_feature_table_without_a_key_needs_one() -> None:
+    assert model_issues(_feature(key=[], time="t"), table="gold.f") == [
+        "Asset `gold.f` is a feature table and needs `key:`: list the columns that identify one "
+        "row (usually the grain's columns), or write `key: none` and say in `grain` why no "
+        "columns are unique."
+    ]
+
+
+def test_time_on_a_dimension_or_on_no_kind_is_refused() -> None:
+    meta = AssetMetadata.model_validate(
+        {"kind": "dimension", "grain": "g", "key": ["id"], "time": "t"}
+    )
+    assert model_issues(meta, table="gold.d") == [TIME_NEEDS_KIND]
+    assert model_issues(AssetMetadata.model_validate({"time": "t"}), table="gold.d") == [
+        TIME_NEEDS_KIND
+    ]
+    assert TIME_NEEDS_KIND == (
+        "`time:` is for a feature table or a fact; declare `kind: feature` or `kind: fact`, or "
+        "remove `time:`"
+    )
+
+
+def test_time_on_a_fact_is_accepted() -> None:
+    meta = AssetMetadata.model_validate(
+        {"kind": "fact", "grain": "g", "key": "none", "time": "as_of"}
+    )
+    assert model_issues(meta, table="gold.s") == []
+
+
+def test_time_with_history_is_refused() -> None:
+    assert model_issues(_feature(write="history", time="t"), table="gold.f") == [TIME_WITH_HISTORY]
+    assert TIME_WITH_HISTORY == (
+        "`time:` says from when a feature row's values hold; with `write: history` the versions' "
+        "`valid_from` and `valid_to` say that. Remove `time:`."
+    )
+
+
+def test_the_time_in_the_key_is_refused() -> None:
+    meta = _feature(key=["customer_id", "event_time"], time="event_time")
+    assert model_issues(meta, table="gold.f") == [
+        "`time:` column `event_time` is also in `key:`; for a feature table `key:` names the "
+        "entity alone (such as `customer_id`) and `time:` the moment. Remove `event_time` from "
+        "`key:`."
+    ]
+    assert TIME_IN_KEY.format(time="event_time") == model_issues(meta, table="gold.f")[0]
+
+
+def test_merge_on_an_event_time_feature_is_refused() -> None:
+    assert model_issues(_feature(time="t", write="merge"), table="gold.f") == [
+        "`write: merge` merges on `key:` alone, which would overwrite a feature table's earlier "
+        "values; use `write: append` with `watermark: t`, or `write: replace`"
+    ]
+    assert (
+        FEATURE_NO_MERGE.format(time="t")
+        == model_issues(_feature(time="t", write="merge"), table="gold.f")[0]
+    )
+
+
+def test_history_on_a_fact_names_both_kinds() -> None:
+    meta = AssetMetadata.model_validate(
+        {"kind": "fact", "grain": "g", "key": ["id"], "write": "history"}
+    )
+    assert model_issues(meta, table="gold.f") == [HISTORY_NEEDS_DIMENSION]
+    assert "`kind: dimension` or `kind: feature`" in HISTORY_NEEDS_DIMENSION
+
+
+def test_a_time_alone_declares_a_model() -> None:
+    assert declares_model(AssetMetadata.model_validate({"time": "t"})) is True
+    assert declares_model(AssetMetadata()) is False

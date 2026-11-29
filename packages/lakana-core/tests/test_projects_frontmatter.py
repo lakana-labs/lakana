@@ -14,7 +14,7 @@ from lakana_core.projects.frontmatter import (
 )
 from lakana_core.projects.issues import ProjectValidationError
 from lakana_core.projects.limits import DeployLimits
-from lakana_core.projects.project_config import AssetDefaults
+from lakana_core.projects.project_config import IDENTIFIER_MESSAGE, AssetDefaults
 
 _PATH = "assets/silver/weather.sql"
 
@@ -597,6 +597,31 @@ def test_valid_from_and_close_missing_are_checked_where_they_are_read(
 ) -> None:
     with pytest.raises(ProjectValidationError) as info:
         parse_front_matter(f"/* lakana\n{block}*/\nSELECT 1", path=_PATH)
+    assert [issue.message for issue in info.value.issues] == [message]
+
+
+def test_a_feature_tables_time_is_read() -> None:
+    front = parse_front_matter(
+        "/* lakana\nkind: feature\ntime: event_time\n*/\nSELECT 1", path=_PATH
+    )
+    assert front.metadata.time == "event_time"
+    assert parse_front_matter("SELECT 1", path=_PATH).metadata.time is None
+
+
+@pytest.mark.parametrize(
+    ("block", "message"),
+    [
+        ('time: "e\\u2028t"\n', f"time: time {IDENTIFIER_MESSAGE}"),
+        (
+            'time: ""\n',
+            "time: time must not be empty; name the column that says from when each row's "
+            "values hold",
+        ),
+    ],
+)
+def test_time_is_checked_where_it_is_read(block: str, message: str) -> None:
+    with pytest.raises(ProjectValidationError) as info:
+        parse_front_matter(f"/* lakana\nkind: feature\n{block}*/\nSELECT 1", path=_PATH)
     assert [issue.message for issue in info.value.issues] == [message]
 
 

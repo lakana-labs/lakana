@@ -1298,8 +1298,8 @@ def test_a_python_asset_keeps_history_with_its_options() -> None:
     [
         (
             'write="history", key=["station_id"]',
-            "`write: history` keeps the versions of a dimension's rows; declare `kind: "
-            "dimension`, with `grain:` and `key:`",
+            "`write: history` keeps the versions of a dimension's or a feature table's rows; "
+            "declare `kind: dimension` or `kind: feature`, with `grain:` and `key:`",
         ),
         (
             f'{_DIMENSION}watermark="ts"',

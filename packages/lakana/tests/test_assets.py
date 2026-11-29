@@ -788,8 +788,8 @@ def test_the_history_options_reach_the_spec() -> None:
     [
         (
             {"write": "history", "key": "id"},
-            "`write: history` keeps the versions of a dimension's rows; declare `kind: "
-            "dimension`, with `grain:` and `key:`",
+            "`write: history` keeps the versions of a dimension's or a feature table's rows; "
+            "declare `kind: dimension` or `kind: feature`, with `grain:` and `key:`",
         ),
         (
             {"write": "history", "watermark": "ts", **_DIM},

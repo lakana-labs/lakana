@@ -192,12 +192,13 @@ def declares_model(metadata: AssetMetadata) -> bool:
     Returns
     -------
     bool
-        `True` for a `kind`, `grain`, `references`, `checks`, `measures`, or a `key` (columns
-        or ``none``).
+        `True` for a `kind`, `grain`, `time`, `references`, `checks`, `measures`, or a `key`
+        (columns or ``none``).
     """
     return bool(
         metadata.kind
         or metadata.grain
+        or metadata.time
         or metadata.references
         or metadata.checks
         or metadata.measures
