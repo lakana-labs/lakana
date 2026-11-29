@@ -32,8 +32,47 @@ def cell(text: str) -> str:
     return "".join(part if i % 2 else part.replace("|", "\\|") for i, part in enumerate(parts))
 
 
+_ITEM = re.compile(r"(?:[-*+]|\d+[.)]) \S")
+"""The start of a list item: a ``-``, ``*`` or ``+``, or a number with ``.`` or ``)``."""
+
+
+def _block_lines(block: str) -> list[str]:
+    """Rewrite one block of help text: a paragraph, a list, or a paragraph and a list.
+
+    Parameters
+    ----------
+    block
+        Lines without a blank line between them.
+
+    Returns
+    -------
+    list of str
+        The paragraph on one line, then one line per list item: an item at the left margin as
+        it is, an indented one four spaces in, so Markdown nests it. A marker opens an item only
+        at the start of the block, after another item or after a line that ends with ``:``; any
+        other line continues the one before, so a wrapped sentence whose next line starts with
+        ``1.`` stays a sentence.
+    """
+    units: list[tuple[str, list[str]]] = []
+    for line in block.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        opens = not units or units[-1][0] or units[-1][1][-1].endswith(":")
+        if _ITEM.match(stripped) and (opens or _ITEM.match(units[-1][1][0])):
+            units.append(("    " if line[:1].isspace() else "", [stripped]))
+        elif units:
+            units[-1][1].append(stripped)
+        else:
+            units.append(("", [stripped]))
+    lines = [indent + " ".join(words) for indent, words in units]
+    if len(lines) > 1 and not _ITEM.match(lines[0].strip()):
+        return [lines[0], "", *lines[1:]]  # a list needs a blank line after the paragraph
+    return lines
+
+
 def paragraphs(text: str) -> str:
-    r"""Rewrite help text as plain paragraphs that cannot turn into a code block.
+    r"""Rewrite help text as plain paragraphs and lists that cannot turn into a code block.
 
     Parameters
     ----------
@@ -43,10 +82,11 @@ def paragraphs(text: str) -> str:
     Returns
     -------
     str
-        Paragraphs separated by one blank line, every line without leading whitespace.
+        Paragraphs and lists separated by one blank line. A paragraph is one line without leading
+        whitespace; a list has one line per item, a nested item indented by four spaces.
     """
     text = "\n".join(line for line in inspect.cleandoc(text).splitlines() if line.strip() != "\b")
-    blocks = (" ".join(line.strip() for line in block.splitlines()) for block in text.split("\n\n"))
+    blocks = ("\n".join(_block_lines(block)) for block in text.split("\n\n"))
     return "\n\n".join(block for block in blocks if block)
 
 

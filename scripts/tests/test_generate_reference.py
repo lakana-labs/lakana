@@ -17,7 +17,7 @@ from scripts.reference.cli import CLI_PAGE, render_cli_pages
 from scripts.reference.rest import OPENAPI_PAGE, render_openapi
 from scripts.reference.settings import SETTINGS_PAGE, render_settings
 from scripts.reference.site import main, real_pages, render_api_nav, splice_region
-from scripts.reference.text import SITE_PREFIX, docstring_parameters, title_from_slug
+from scripts.reference.text import SITE_PREFIX, docstring_parameters, paragraphs, title_from_slug
 
 
 def _fixture_app(*, extra: bool = False) -> typer.Typer:
@@ -397,6 +397,40 @@ def test_main_reads_the_files_it_splices_from_its_root(
     assert seen == [tmp_path]
     assert (tmp_path / "docs/site/reference/cli.md").read_text(encoding="utf-8") == (
         "from the root\n"
+    )
+
+
+def test_a_bullet_list_keeps_one_line_per_item() -> None:
+    """A list in a docstring stays a list: one item per line, a nested one indented (#654)."""
+    text = """Does a thing:
+    - first item,
+      continued;
+    - second:
+
+      * nested a
+      * nested b
+    - third.
+
+    1. one
+    2. two
+    Last paragraph,
+    on two lines.
+    """
+    assert paragraphs(text) == (
+        "Does a thing:\n\n- first item, continued;\n- second:\n\n    * nested a\n    * nested b"
+        "\n- third.\n\n1. one\n2. two Last paragraph, on two lines."
+    )
+
+
+def test_a_wrapped_sentence_that_goes_on_with_a_number_or_a_dash_is_no_list() -> None:
+    """A marker opens an item at the start, after an item, or after a line ending in a colon."""
+    assert paragraphs("It starts at version\n1. The files go.") == (
+        "It starts at version 1. The files go."
+    )
+    assert paragraphs("A range of 2\n- 3 days.") == "A range of 2 - 3 days."
+    assert paragraphs("- an item\n- another") == "- an item\n- another"
+    assert paragraphs("- a line of spaces\n  \n- does not end the list") == (
+        "- a line of spaces\n- does not end the list"
     )
 
 
