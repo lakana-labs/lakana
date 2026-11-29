@@ -2742,7 +2742,7 @@ def _history_result(
         rows=kept.versions_opened + kept.versions_closed + kept.versions_filled,
         files=0,
         snapshot_id=kept.snapshot_id,
-        schema_diff=SchemaDiff(),
+        schema_diff=kept.schema_diff,
     )
 
 

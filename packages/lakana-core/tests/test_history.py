@@ -1030,8 +1030,11 @@ def test_a_cell_waits_only_while_empty_and_held_for_a_column_the_table_still_has
             "dim_customer_key": ["a" * 32, "b" * 32, "c" * 32],
         }
     )
-    cells = waiting_cells(
-        open_versions, schema, {2: {"a" * 32, "b" * 32}, 9: {"c" * 32}, 1: set()}, table=TABLE
-    )
+    waiting = {
+        2: pack_waiting_keys(["a" * 32, "b" * 32]),
+        9: pack_waiting_keys(["c" * 32]),
+        1: b"",
+    }
+    cells = waiting_cells(open_versions, schema, waiting, table=TABLE)
     assert list(cells) == ["segment"]
     assert cells["segment"].to_pylist() == [False, True, False]

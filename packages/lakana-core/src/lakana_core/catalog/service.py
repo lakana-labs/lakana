@@ -190,7 +190,7 @@ from lakana_core.catalog.history import (
     run_clock,
     stage_history,
     too_many_open_versions_message,
-    unpack_waiting_keys,
+    too_many_waiting_bytes_message,
     version_starts,
     waiting_cells,
     written_by_run,
@@ -285,7 +285,12 @@ from lakana_core.catalog.row_actions import (
     dropped_actions_each,
     readable_table_actions_each,
 )
-from lakana_core.catalog.schema_compat import SchemaDiff, arrow_to_iceberg_schema, plan_schema
+from lakana_core.catalog.schema_compat import (
+    ColumnType,
+    SchemaDiff,
+    arrow_to_iceberg_schema,
+    plan_schema,
+)
 from lakana_core.catalog.schema_inference import infer_schema
 from lakana_core.catalog.table_listing import TableFacts, TableOwner, table_facts
 from lakana_core.catalog.texts import (
@@ -6229,10 +6234,11 @@ class CatalogService:
             Only `CatalogService.roll_back` passes `True`: the commit may then remove the
             table's current snapshot. No request, route or token reaches this parameter.
         after_swap
-            Only `CatalogService.roll_back` passes one: called right after the pointer swap
-            and before the guard's last check, so the rollback's own statements run in the
-            swap's transaction, after the metadata file was uploaded and in the lock order of a
-            write (`tables`, then `task_runs`). No request, route or token reaches it.
+            Only `CatalogService.roll_back` and a history write that adds columns pass one:
+            called right after the pointer swap and before the guard's last check, so their own
+            statements run in the swap's transaction, after the metadata file was uploaded and in
+            the lock order of a write (`tables`, then `task_runs`); a commit that loses the swap
+            never runs it. No request, route or token reaches it.
         own_data_files
             Only `CatalogService.append`, `merge` and `write_batches` pass `True`: this service
             wrote the commit's data files through pyiceberg, which always writes field ids, so
@@ -8561,17 +8567,23 @@ class CatalogService:
                     holder=advice.holder,
                 )
             )
+        stored_waiting = self._waiting_keys(row.id)
+        waiting_bytes = sum(len(packed) for packed in stored_waiting.values())
+        if waiting_bytes > max_open_bytes:
+            raise ValidationError(
+                too_many_waiting_bytes_message(
+                    ref.dotted(), waiting_bytes, max_open_bytes, holder=advice.holder
+                )
+            )
         open_versions = read_open_versions(
             base,
             file_io,
             max_rows=max_rows,
-            max_bytes=max_open_bytes,
+            max_bytes=max_open_bytes - waiting_bytes,
             table=ref.dotted(),
             holder=advice.holder,
         )
-        waiting = waiting_cells(
-            open_versions, base.schema(), self._waiting_keys(row.id), table=ref.dotted()
-        )
+        waiting = waiting_cells(open_versions, base.schema(), stored_waiting, table=ref.dotted())
         for name in columns_added:
             waiting[name] = pa.repeat(pa.scalar(True), open_versions.num_rows)
         plan = plan_history(
@@ -8598,17 +8610,37 @@ class CatalogService:
             environment=ref.environment,
             waiting=waiting,
         )
-        if new_schema is not None:
-            self._store_waiting_keys(
-                row.id,
-                new_schema,
-                keys_left_waiting(open_versions, plan, columns_added, table=ref.dotted()),
-            )
         if not plan.changed and not schema_updates:
             return HistoryResult(None, 0, 0, 0, table_id=row.id)
+        schema_diff = SchemaDiff(
+            added=tuple(
+                ColumnType(name, str(base.schema().find_field(name).field_type))
+                for name in columns_added
+            )
+        )
+        store_waiting = self._waiting_keys_writer(
+            row.id,
+            new_schema,
+            keys_left_waiting(
+                rows, open_versions, plan, columns_added, key=key, table=ref.dotted()
+            ),
+        )
         if not plan.changed:
-            self.commit_table(p, ref, requirements=pins, updates=schema_updates)
-            return HistoryResult(None, 0, 0, 0, table_id=row.id, columns_added=columns_added)
+            self._commit_added_columns(
+                p,
+                ref,
+                table_id=row.id,
+                environment_id=ns.environment_id,
+                current=current,
+                requirements=pins,
+                updates=schema_updates,
+                schema_diff=schema_diff,
+                query_run_id=query_run_id,
+                after_swap=store_waiting,
+            )
+            return HistoryResult(
+                None, 0, 0, 0, table_id=row.id, columns_added=columns_added, schema_diff=schema_diff
+            )
         if written_by_run(current, p.run_context):
             raise ValidationError(RUN_WROTE_MESSAGE.format(table=ref.dotted()))
         remaining = open_count + plan.versions_opened - plan.versions_closed
@@ -8662,6 +8694,8 @@ class CatalogService:
                 "valid_from": valid_from or "run",
                 "run_started_at": clock.isoformat(),
             },
+            schema_diff=schema_diff,
+            after_swap=store_waiting,
         )
         return HistoryResult(
             snapshot_id=snapshot_id,
@@ -8671,9 +8705,10 @@ class CatalogService:
             table_id=row.id,
             versions_filled=plan.versions_filled,
             columns_added=columns_added,
+            schema_diff=schema_diff,
         )
 
-    def _waiting_keys(self, table_id: uuid.UUID) -> dict[int, set[str]]:
+    def _waiting_keys(self, table_id: uuid.UUID) -> dict[int, bytes]:
         """Read the open versions of a history table that wait for a first value (#426).
 
         Parameters
@@ -8684,38 +8719,129 @@ class CatalogService:
         Returns
         -------
         dict
-            The surrogate keys of the waiting versions, by the added column's field id.
+            The packed surrogate keys of the waiting versions (`pack_waiting_keys`), by the added
+            column's field id.
         """
         stored = self._session.scalars(
             select(HistoryWaitingFill).where(HistoryWaitingFill.table_id == table_id)
         )
-        return {row.field_id: set(unpack_waiting_keys(row.surrogate_keys)) for row in stored}
+        return {row.field_id: row.surrogate_keys for row in stored}
 
-    def _store_waiting_keys(
-        self, table_id: uuid.UUID, new_schema: Schema, waiting: Mapping[str, Sequence[str]]
-    ) -> None:
-        """Record the open versions a history write that adds columns leaves without a value.
+    def _waiting_keys_writer(
+        self,
+        table_id: uuid.UUID,
+        new_schema: Schema | None,
+        waiting: Mapping[str, Sequence[str]],
+    ) -> Callable[[], None] | None:
+        """Build the step that records the open versions an adding write leaves without a value.
 
-        Added to the session, so it commits with the write or not at all (#426).
+        It runs as `commit_table`'s `after_swap`, after the pointer swap and in its transaction:
+        a write that loses the race to another one adding the same column never reaches it, so it
+        ends with the conflict and never with a clash of the two rows, and a write refused before
+        the swap stores nothing.
 
         Parameters
         ----------
         table_id
             The table.
         new_schema
-            The schema the write gives the table.
+            The schema the write gives the table; `None` when it adds no column.
         waiting
             By added column, the surrogate keys of the versions left waiting
             (`keys_left_waiting`).
+
+        Returns
+        -------
+        Callable or None
+            The step; `None` when the write adds no column.
         """
-        for name, keys in waiting.items():
-            self._session.merge(
-                HistoryWaitingFill(
-                    table_id=table_id,
-                    field_id=new_schema.find_field(name).field_id,
-                    surrogate_keys=pack_waiting_keys(keys),
+        if new_schema is None:
+            return None
+
+        def store() -> None:
+            for name, keys in waiting.items():
+                self._session.merge(
+                    HistoryWaitingFill(
+                        table_id=table_id,
+                        field_id=new_schema.find_field(name).field_id,
+                        surrogate_keys=pack_waiting_keys(keys),
+                    )
                 )
+
+        return store
+
+    def _commit_added_columns(
+        self,
+        p: PrincipalRef,
+        ref: TableRef,
+        *,
+        table_id: uuid.UUID,
+        environment_id: uuid.UUID,
+        current: TableMetadata,
+        requirements: Sequence[TableRequirement],
+        updates: Sequence[TableUpdate],
+        schema_diff: SchemaDiff,
+        query_run_id: uuid.UUID | None,
+        after_swap: Callable[[], None] | None,
+    ) -> None:
+        """Commit a history write that adds columns and changes no version, with its event.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        ref
+            The table.
+        table_id
+            Its id.
+        environment_id
+            Its environment's id.
+        current
+            The metadata the write read.
+        requirements
+            The write's pins.
+        updates
+            The schema updates.
+        schema_diff
+            The columns added, for the `TABLE_WRITE` event.
+        query_run_id
+            The run writing, if any.
+        after_swap
+            Records the versions left waiting (`_waiting_keys_writer`).
+
+        Raises
+        ------
+        ConflictError
+            If another writer committed first, or a pin no longer holds.
+        """
+        self._record_write(
+            p,
+            Securable.table_scope(ref.environment, ref.namespace, ref.name),
+            ref,
+            WriteMode.HISTORY,
+            WriteResult(
+                table_id=table_id, rows=0, files=0, snapshot_id=None, schema_diff=schema_diff
+            ),
+            query_run_id,
+            None,
+            (),
+            environment_id,
+            snapshot_before=current.current_snapshot_id,
+            publishes=False,
+            detail={
+                "versions_opened": 0,
+                "versions_closed": 0,
+                "versions_filled": 0,
+                "columns_added": [column.name for column in schema_diff.added],
+                "closed_missing": 0,
+            },
+        )
+        try:
+            self.commit_table(
+                p, ref, requirements=requirements, updates=updates, after_swap=after_swap
             )
+        except ConflictError as exc:
+            raise ConflictError(target_changed_message(ref.dotted())) from exc
 
     def _write_pins(
         self,
@@ -8785,6 +8911,8 @@ class CatalogService:
         watermark: str | None,
         detail: Mapping[str, object],
         files_read: FilesReadReport | None = None,
+        schema_diff: SchemaDiff | None = None,
+        after_swap: Callable[[], None] | None = None,
     ) -> int | None:
         """Commit a staged single-snapshot write (a merge or a history write) with its evidence.
 
@@ -8829,6 +8957,10 @@ class CatalogService:
             The event's own fields.
         files_read
             The files the write's run read, recorded with its snapshot (`_record_write`).
+        schema_diff
+            The columns a history write adds, for the event; `None` for none.
+        after_swap
+            Passed to `commit_table`: a history write's record of the versions it leaves waiting.
 
         Returns
         -------
@@ -8864,7 +8996,7 @@ class CatalogService:
                     rows=rows,
                     files=len(written_paths),
                     snapshot_id=snapshot.snapshot_id,
-                    schema_diff=SchemaDiff(),
+                    schema_diff=schema_diff or SchemaDiff(),
                 ),
                 query_run_id,
                 watermark,
@@ -8876,7 +9008,12 @@ class CatalogService:
                 files_read=files_read,
             )
             self.commit_table(
-                p, ref, requirements=requirements, updates=updates, own_data_files=True
+                p,
+                ref,
+                requirements=requirements,
+                updates=updates,
+                own_data_files=True,
+                after_swap=after_swap,
             )
         except Exception as exc:
             landed = self._settle_failed_write(

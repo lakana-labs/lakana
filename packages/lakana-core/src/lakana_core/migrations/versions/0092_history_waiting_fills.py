@@ -46,6 +46,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Downgrade schema.
 
-    Drops `history_waiting_fills`; the release before refuses a run that adds a column.
+    Drops `history_waiting_fills`. The release before refuses a run that adds a column; a table
+    that already has one keeps it, and a first value for a version that waited then opens a new
+    version instead of filling it in place.
     """
     op.drop_table("history_waiting_fills")

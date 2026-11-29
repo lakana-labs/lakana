@@ -21,6 +21,7 @@ from lakana_core.models import (
     AuditEvent,
     AuditEventType,
     Environment,
+    HistoryWaitingFill,
     QueryOrigin,
     QueryRun,
     QueryRunStatus,
@@ -340,7 +341,9 @@ def _people(world: World, rows: list[tuple[int, str, str | None]]) -> None:
         )
 
 
-def _keeping_people(world: World, columns: str) -> None:
+def _keeping_people(
+    world: World, columns: str, checks: list[dict[str, object]] | None = None
+) -> None:
     """Deploy `gold.dim_people`, the history of `bronze.people` on `id`, with some columns.
 
     Parameters
@@ -349,6 +352,8 @@ def _keeping_people(world: World, columns: str) -> None:
         The world.
     columns
         The SELECT's columns.
+    checks
+        Checks of the table, as a deploy stores them.
     """
     world.set_manifest(
         _entry(
@@ -365,7 +370,8 @@ def _keeping_people(world: World, columns: str) -> None:
             history={"valid_from": None, "close_missing": False},
             retry_delay_seconds=0,
             retries=0,
-        )
+        ),
+        checks=checks,
     )
 
 
@@ -551,3 +557,118 @@ def test_dropping_or_retyping_a_column_of_a_history_table_stays_refused(
     assert task.error_message is not None
     assert change in task.error_message
     assert _versions(world) == [(1, "1", None, True)]
+
+
+def test_a_null_the_result_gives_when_the_column_is_added_is_a_value(world: World) -> None:
+    """Only a key the run lacks waits; a NULL it returns is the key's value (#426)."""
+    _people(world, [(1, "Ada", None), (2, "Grace", None)])
+    _keeping_people(world, "id, name")
+    assert _run_people(world).status is TaskStatus.SUCCEEDED
+    _keeping_people(world, "id, name, tier")
+    assert _run_people(world).status is TaskStatus.SUCCEEDED
+    _people(world, [(1, "Ada", "gold"), (2, "Grace", None)])
+
+    task = _run_people(world)
+
+    assert task.status is TaskStatus.SUCCEEDED, task.error_message
+    assert _versions(world) == [
+        (1, "Ada", "gold", True),
+        (1, "Ada", None, False),
+        (2, "Grace", None, True),
+    ]
+
+
+def test_an_add_that_fills_nothing_records_the_column_and_a_later_value_fills_the_lacked_key(
+    world: World,
+) -> None:
+    """A schema-only add has its event; the key it lacked is filled later (#426)."""
+    _people(world, [(1, "Ada", None), (2, "Grace", None)])
+    _keeping_people(world, "id, name")
+    assert _run_people(world).status is TaskStatus.SUCCEEDED
+    _people(world, [(1, "Ada", None)])
+    _keeping_people(world, "id, name, tier")
+
+    added = _run_people(world)
+
+    assert added.status is TaskStatus.SUCCEEDED, added.error_message
+    with world.session() as session:
+        events = session.scalars(
+            select(AuditEvent).where(AuditEvent.event_type == AuditEventType.TABLE_WRITE)
+        ).all()
+        details = [e.detail for e in events if e.detail.get("target") == "gold.dim_people"]
+    assert details[-1]["columns_added"] == ["tier"]
+    assert details[-1]["schema_diff"]["added"] == [{"name": "tier", "type": "string"}]
+    _people(world, [(1, "Ada", None), (2, "Grace", "silver")])
+
+    later = _run_people(world)
+
+    assert later.status is TaskStatus.SUCCEEDED, later.error_message
+    assert _versions(world) == [(1, "Ada", None, True), (2, "Grace", "silver", True)]
+
+
+def test_a_set_back_fill_waits_again(world: World) -> None:
+    """A failed check sets a fill back; the version waits again and the next value fills it."""
+    _people(world, [(1, "Ada", None), (2, "Grace", None)])
+    _keeping_people(world, "id, name")
+    assert _run_people(world).status is TaskStatus.SUCCEEDED
+    _people(world, [(1, "Ada", "gold")])
+    _keeping_people(world, "id, name, tier")
+    assert _run_people(world).status is TaskStatus.SUCCEEDED
+    _people(world, [(1, "Ada", "gold"), (2, "Grace", "lead")])
+    no_lead = _check(
+        "no_lead", "SELECT id FROM gold.dim_people WHERE tier = 'lead'", table="gold.dim_people"
+    )
+    _keeping_people(world, "id, name, tier", checks=[no_lead])
+
+    assert _run_people(world).status is TaskStatus.FAILED
+    assert _versions(world) == [(1, "Ada", "gold", True), (2, "Grace", None, True)]
+    _people(world, [(1, "Ada", "gold"), (2, "Grace", "silver")])
+    _keeping_people(world, "id, name, tier")
+
+    assert _run_people(world).status is TaskStatus.SUCCEEDED
+    assert _versions(world) == [(1, "Ada", "gold", True), (2, "Grace", "silver", True)]
+
+
+def test_a_set_back_add_is_added_again_by_the_next_run(world: World) -> None:
+    """A failed check sets the add back: the old schema returns, and a later add works."""
+    _people(world, [(1, "Ada", "gold"), (2, "Grace", None)])
+    _keeping_people(world, "id, name")
+    assert _run_people(world).status is TaskStatus.SUCCEEDED
+    no_gold = _check(
+        "no_gold", "SELECT id FROM gold.dim_people WHERE tier = 'gold'", table="gold.dim_people"
+    )
+    _keeping_people(world, "id, name, tier", checks=[no_gold])
+
+    assert _run_people(world).status is TaskStatus.FAILED
+    assert _versions(world) == [(1, "Ada", None, True), (2, "Grace", None, True)]
+    _people(world, [(1, "Ada", "silver")])
+    _keeping_people(world, "id, name, tier")
+
+    assert _run_people(world).status is TaskStatus.SUCCEEDED
+    assert _versions(world) == [(1, "Ada", "silver", True), (2, "Grace", None, True)]
+    _people(world, [(1, "Ada", "silver"), (2, "Grace", "bronze")])
+
+    assert _run_people(world).status is TaskStatus.SUCCEEDED
+    assert _versions(world) == [(1, "Ada", "silver", True), (2, "Grace", "bronze", True)]
+
+
+def test_a_dropped_and_undropped_history_table_keeps_its_waiting_versions(world: World) -> None:
+    """The waiting record goes into the tombstone and comes back with the table (#426)."""
+    _people(world, [(1, "Ada", None), (2, "Grace", None)])
+    _keeping_people(world, "id, name")
+    assert _run_people(world).status is TaskStatus.SUCCEEDED
+    _people(world, [(1, "Ada", "gold")])
+    _keeping_people(world, "id, name, tier")
+    assert _run_people(world).status is TaskStatus.SUCCEEDED
+    ref = TableRef.from_dotted("dev", "gold.dim_people")
+    with world.session() as session:
+        catalog = CatalogService(session, StorageResolver(session), AllowAllAuthorization())
+        catalog.drop_table(world.admin, ref)
+        assert session.scalars(select(HistoryWaitingFill)).all() == []
+        catalog.undrop_table(world.admin, ref)
+    _people(world, [(1, "Ada", "gold"), (2, "Grace", "silver")])
+
+    task = _run_people(world)
+
+    assert task.status is TaskStatus.SUCCEEDED, task.error_message
+    assert _versions(world) == [(1, "Ada", "gold", True), (2, "Grace", "silver", True)]

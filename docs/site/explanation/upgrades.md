@@ -148,10 +148,13 @@ asset whose `SELECT` returns a column its table lacks no longer fails with ``a h
 its columns``: the run adds the column and fills it in place in the versions that are current,
 without opening a version for it, and counts them as `versions_filled` in its `TABLE_WRITE` event
 and in the REST answer and the SDK's `HistoryResult` (which also name `columns_added`). A version
-whose key the `SELECT` lacks is filled the first time a value for it comes. Removing a column or
+whose key the `SELECT` lacks is filled the first time a value for it comes; a NULL the `SELECT`
+returns is a value, and a later value there opens a version. Removing a column or
 changing its type is still refused, now with ``a run may add a column, never remove one``. A worker
-of an earlier release refuses such a run as before, so upgrade the workers with the server. See
-[Adding a column](../reference/history.md#adding-a-column).
+of an earlier release refuses such a run as before, so upgrade the workers with the server. A
+downgrade below `0092` drops the record of the versions that wait: a table that already has the
+added column keeps working, but each first value for a waiting key then opens a version instead
+of filling it. See [Adding a column](../reference/history.md#adding-a-column).
 
 ### A SQL table asset can drop or retype a column with `evolve_schema: true`
 

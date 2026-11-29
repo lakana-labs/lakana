@@ -130,11 +130,14 @@ and no `evolve_schema` is involved. The run that first returns it adds it to the
 - A key whose other values changed in the same run is a change as always: its old version is
   closed with NULL in the new column, and its new version has the value.
 - An open version whose key the result lacks keeps NULL. When a later run first sees a value for
-  that key in the new column, it fills the version in place too; a NULL that the result itself
-  gives is filled the same way, the first time a value comes.
+  that key in the new column, it fills the version in place too, and only then.
+- A NULL the result itself gives is that key's value. A later value there is a change and opens a
+  new version, as for any other column.
 
 From then on the column is compared like any other: a version opened after the column was added,
-or one that already holds a value in it, opens a new version when the value changes. The run that
+one the result gave a value or a NULL for, and one already filled open a new version when the
+value changes. A table dropped and undropped keeps the record of the versions that still wait;
+a run that a failed check sets back leaves them waiting as before it. The run that
 adds the column counts the versions it filled (`versions_filled`, also in the run's rows written);
 see [Audit](#audit). Removing a column, or changing its type, stays refused.
 
@@ -333,7 +336,9 @@ masked for to run it, or ask an owner to lift the filter or mask for you.
 
 ## Audit
 
-One `TABLE_WRITE` event per run that changed the table, in the same transaction as the commit:
+One `TABLE_WRITE` event per run that changed the table, in the same transaction as the commit
+(also for a run that only adds a column and fills nothing: its `detail.snapshot_id` is empty, and
+`detail.schema_diff.added` names the column and its type, as for any write that adds one):
 `detail.mode` is `history`, `detail.versions_opened`, `detail.versions_closed` and
 `detail.closed_missing` count what changed, `detail.versions_filled` the open versions that took
 the first value of an added column in place and `detail.columns_added` names the columns the write
@@ -401,3 +406,10 @@ time. The first run, which creates the table, records the event of a create.
   82 MiB, and the worker stays about 0.34 GiB above where it started.
 - A key of several columns has no cap on its rows, unlike a merge.
 - A history table can take a new column ([Adding a column](#adding-a-column)), not lose one.
+- The record of the versions that wait for a first value of an added column takes 16 bytes per
+  waiting version and added column, in the catalog database. Every later run reads it whole, and
+  it counts against `LAKANA_RUN__MAX_HISTORY_OPEN_BYTES` together with the open versions: a run
+  whose record alone passes the setting is refused with ``The record of the open versions of
+  gold.dim_customer that wait for a first value of an added column holds … bytes …, more than
+  LAKANA_RUN__MAX_HISTORY_OPEN_BYTES … allows``, and the open versions get what is left. It is
+  kept as long as the table, so a set-back finds it.

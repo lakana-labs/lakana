@@ -22,6 +22,7 @@ import json
 import uuid
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -53,7 +54,11 @@ from lakana_core.catalog.merge import (
     check_merge_batch,
     fold_snapshots,
 )
-from lakana_core.catalog.schema_compat import arrow_to_iceberg_schema, arrow_to_iceberg_type
+from lakana_core.catalog.schema_compat import (
+    SchemaDiff,
+    arrow_to_iceberg_schema,
+    arrow_to_iceberg_type,
+)
 from lakana_core.catalog.writes import max_rows_message
 from lakana_core.errors import UnsupportedTableError, ValidationError
 from lakana_core.models import Run, TaskRun
@@ -2063,13 +2068,14 @@ def unpack_waiting_keys(packed: bytes) -> list[str]:
 
 
 def waiting_cells(
-    open_versions: pa.Table, schema: Schema, waiting: Mapping[int, Collection[str]], *, table: str
+    open_versions: pa.Table, schema: Schema, waiting: Mapping[int, bytes], *, table: str
 ) -> dict[str, pa.Array]:
     """Mark the cells of the open versions that wait for a first value of an added column.
 
-    A cell waits while it is NULL and its version was open when its column was added (its
-    surrogate key is stored for the column's field id). A version opened later, or one the
-    column has had a value in, does not wait: a value there is a change.
+    A cell waits while it is NULL and its version is stored as waiting for the column's field id:
+    a version whose key the run that added the column lacked. A version opened later, or one
+    the column has had a value in, does not wait: a value there is a change. The keys are
+    compared as 16-byte values, the stored bytes read without a copy.
 
     Parameters
     ----------
@@ -2078,7 +2084,7 @@ def waiting_cells(
     schema
         The table's schema; a stored field id it no longer has is skipped.
     waiting
-        The stored surrogate keys, by the added column's field id.
+        The stored keys (`pack_waiting_keys`), by the added column's field id.
     table
         The table's dotted name, for the surrogate column.
 
@@ -2088,49 +2094,123 @@ def waiting_cells(
         By column name, one boolean per open version.
     """
     ids = {field.field_id: field.name for field in schema.fields}
-    keys = open_versions.column(surrogate_column(table)).combine_chunks()
     cells: dict[str, pa.Array] = {}
-    for field_id, stored in waiting.items():
+    keys: pa.Array | None = None
+    for field_id, packed in waiting.items():
         name = ids.get(field_id)
-        if name is None or not stored:
+        if name is None or not packed:
             continue
-        held = pc.is_in(keys, value_set=pa.array(list(stored), pa.string()))
+        if keys is None:
+            keys = _key_bytes(open_versions.column(surrogate_column(table)))
+        stored = pa.FixedSizeBinaryArray.from_buffers(
+            _KEY_BYTES, len(packed) // 16, [None, pa.py_buffer(packed)]
+        )
+        held = pc.is_in(keys, value_set=stored)
         empty = pc.is_null(open_versions.column(name).combine_chunks())
         cells[name] = pc.and_(pc.fill_null(held, False), empty)
     return cells
 
 
-def keys_left_waiting(
-    open_versions: pa.Table, plan: HistoryPlan, columns: Sequence[str], *, table: str
-) -> dict[str, list[str]]:
-    """Find the open versions a write that adds columns leaves without a value in them (#426).
+_KEY_BYTES = pa.binary(16)
+"""A surrogate key as the bytes its 32 hex characters spell."""
+
+
+def _key_bytes(column: pa.ChunkedArray) -> pa.Array:
+    """Turn surrogate keys into their 16 bytes.
 
     Parameters
     ----------
+    column
+        The surrogate keys, 32 lowercase hex characters each.
+
+    Returns
+    -------
+    pa.Array
+        One 16-byte value per key.
+    """
+    return pa.array([bytes.fromhex(key) for key in column.to_pylist()], _KEY_BYTES)
+
+
+def too_many_waiting_bytes_message(
+    table: str, read: int, cap: int, *, holder: Literal["worker", "server"]
+) -> str:
+    """Refuse a history write whose record of waiting versions passes the byte setting.
+
+    Parameters
+    ----------
+    table
+        The table's dotted name.
+    read
+        The bytes of the record: 16 per waiting version and added column.
+    cap
+        `LAKANA_RUN__MAX_HISTORY_OPEN_BYTES`.
+    holder
+        The process that would hold it: ``"worker"`` or ``"server"``.
+
+    Returns
+    -------
+    str
+        The message, with the next step.
+    """
+    return (
+        f"The record of the open versions of {table} that wait for a first value of an added "
+        f"column holds {read} bytes ({_mib(read)}), more than LAKANA_RUN__MAX_HISTORY_OPEN_BYTES "
+        f"({cap} bytes, {_mib(cap)}) allows for it and the open versions together, so nothing "
+        f"was read or written. Ask an operator to raise LAKANA_RUN__MAX_HISTORY_OPEN_BYTES "
+        f"together with the {holder}'s memory."
+    )
+
+
+def keys_left_waiting(
+    data: pa.Table,
+    open_versions: pa.Table,
+    plan: HistoryPlan,
+    columns: Sequence[str],
+    *,
+    key: Sequence[str],
+    table: str,
+) -> dict[str, list[str]]:
+    """Find the open versions whose key a write that adds columns lacks (#426).
+
+    Only those wait for a first value: a NULL the batch gives is the value the key has, so a later
+    value there is a change. A version the write closes (`close_missing`) does not wait.
+
+    Parameters
+    ----------
+    data
+        The batch.
     open_versions
-        The open versions the write read, the added columns empty.
+        The open versions the write read.
     plan
         What the write does.
     columns
         The columns it adds.
+    key
+        The natural key's columns.
     table
         The table's dotted name, for the surrogate column.
 
     Returns
     -------
     dict
-        By added column, the surrogate keys of the versions that stay open and get no value.
+        By added column, the surrogate keys of the versions left waiting; the same for each.
     """
     surrogate = surrogate_column(table)
+    if not columns:
+        return {}
+    lacked = pa.table(
+        {
+            **{c: _plain(open_versions.column(c).combine_chunks()) for c in key},
+            surrogate: open_versions.column(surrogate).combine_chunks(),
+        }
+    ).join(
+        pa.table({c: _plain(data.column(c).combine_chunks()) for c in key}),
+        keys=list(key),
+        join_type="left anti",
+    )
     closed = set(plan.closed.column(surrogate).to_pylist())
-    filled = plan.filled
-    keys = [key for key in open_versions.column(surrogate).to_pylist() if key not in closed]
-    left: dict[str, list[str]] = {}
-    for name in columns:
-        valued = filled.filter(pc.is_valid(filled.column(name))).column(surrogate).to_pylist()
-        taken = set(valued)
-        left[name] = [key for key in keys if key not in taken]
-    return left
+    keys = [k for k in lacked.column(surrogate).to_pylist() if k not in closed]
+    return {name: list(keys) for name in columns}
 
 
 @dataclass(frozen=True)
@@ -2155,6 +2235,8 @@ class HistoryResult:
         Open versions that took the first value of an added column in place (#426).
     columns_added
         The columns the write added to the table.
+    schema_diff
+        The same columns with their types, as a write's run records them.
     """
 
     snapshot_id: int | None
@@ -2165,3 +2247,4 @@ class HistoryResult:
     table_id: uuid.UUID | None = None
     versions_filled: int = 0
     columns_added: tuple[str, ...] = ()
+    schema_diff: SchemaDiff = dataclass_field(default_factory=SchemaDiff)

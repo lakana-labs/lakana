@@ -9,7 +9,7 @@ from lakana_core.models.base import Base
 
 
 class HistoryWaitingFill(Base):
-    """The open versions a history table had when a run added a column, and left without a value.
+    """The open versions a history table had when a run added a column, and whose key it lacked.
 
     A later run fills such a version's cell in place the first time it sees a value for it,
     instead of opening a new version (`lakana_core.catalog.history.waiting_cells`). The row is

@@ -40,6 +40,7 @@ from lakana_core.catalog.history import (
     count_open_versions,
     read_last_ends,
     read_open_versions,
+    unpack_waiting_keys,
 )
 from lakana_core.catalog.merge import SDK_ADVICE, SQL_ADVICE, MergeAdvice
 from lakana_core.catalog.service import CatalogService
@@ -51,7 +52,14 @@ from lakana_core.errors import (
     ValidationError,
 )
 from lakana_core.identifiers import NamespacePath, TableRef
-from lakana_core.models import AuditEvent, AuditEventType, LineageEdge, Run, TaskRun
+from lakana_core.models import (
+    AuditEvent,
+    AuditEventType,
+    HistoryWaitingFill,
+    LineageEdge,
+    Run,
+    TaskRun,
+)
 from lakana_core.policy.column_masks import ColumnMaskService
 from lakana_core.policy.row_filters import RowFilterService
 from lakana_core.runs.lockdown import PROTECTED_MESSAGE
@@ -1642,3 +1650,76 @@ def test_an_iceberg_commit_of_other_properties_keeps_the_history_key(hist: Hist)
     assert json.loads(properties[HISTORY_KEY_PROPERTY]) == ["customer_id"]
     assert (properties["owner"], properties["lakanax.note"]) == ("data-team", "kept")
     assert hist.run([("A", "south")], T2).versions_opened == 1
+
+
+def test_two_writes_that_add_the_same_column_at_once_end_in_a_conflict(hist: Hist) -> None:
+    """The loser's waiting record is never written: it gets the conflict, not a clash (#426)."""
+    hist.run([("A", "north"), ("B", "south")], T1, first=True)
+    other_session = Session(hist.session.get_bind())
+    other = CatalogService(other_session, StorageResolver(other_session), AllowAllAuthorization())
+    real = service_module.stage_history
+    calls = {"n": 0}
+
+    def adding(rows: Sequence[Row], segment: str | None) -> pa.Table:
+        data = hist.batch(rows)
+        return data.append_column("segment", pa.array([segment] * len(rows), pa.string()))
+
+    def racing(*args: object, **kwargs: object) -> object:
+        calls["n"] += 1
+        staged = real(*args, **kwargs)  # ty: ignore[invalid-argument-type]
+        if calls["n"] == 1:
+            with mock.patch.object(service_module, "run_clock", return_value=T2):
+                other.history(
+                    hist.admin, hist.ref(), adding([("A", "north")], "x"), key=["customer_id"]
+                )
+            other_session.commit()
+        return staged
+
+    try:
+        with (
+            mock.patch.object(service_module, "stage_history", side_effect=racing),
+            mock.patch.object(service_module, "run_clock", return_value=T2),
+            pytest.raises(ConflictError, match="changed during the write"),
+        ):
+            hist.service.history(
+                hist.admin,
+                hist.ref(),
+                adding([("A", "north"), ("B", "south")], "y"),
+                key=["customer_id"],
+            )
+    finally:
+        other_session.close()
+    hist.session.rollback()
+    (stored,) = hist.session.scalars(select(HistoryWaitingFill)).all()
+    assert len(unpack_waiting_keys(stored.surrogate_keys)) == 1
+    rows = hist.static().scan().to_arrow()
+    assert sorted(
+        zip(rows["customer_id"].to_pylist(), rows["segment"].to_pylist(), strict=True)
+    ) == [
+        ("A", "x"),
+        ("B", None),
+    ]
+
+
+@pytest.mark.parametrize("fills", [True, False], ids=["with-fills", "schema-only"])
+def test_the_waiting_record_is_written_only_after_the_swap(hist: Hist, fills: bool) -> None:
+    """A write that loses the swap has stored nothing that could clash with the winner's row."""
+    hist.run([("A", "north"), ("B", "south")], T1, first=True)
+    data = hist.batch([("A", "north")]).append_column(
+        "segment", pa.array(["x" if fills else None], pa.string())
+    )
+    seen: dict[str, object] = {}
+
+    def losing(*args: object, **kwargs: object) -> object:
+        hist.session.flush()
+        seen["rows"] = hist.session.scalars(select(HistoryWaitingFill)).all()
+        raise ConflictError("lost the swap")
+
+    with (
+        mock.patch.object(hist.service, "commit_table", side_effect=losing),
+        mock.patch.object(service_module, "run_clock", return_value=T2),
+        pytest.raises(ConflictError, match="changed during the write"),
+    ):
+        hist.service.history(hist.admin, hist.ref(), data, key=["customer_id"])
+
+    assert seen["rows"] == []
