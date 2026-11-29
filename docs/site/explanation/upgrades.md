@@ -147,9 +147,9 @@ An asset can declare `kind: feature`: `key:` names the entity, and `time:` the c
 each row's values hold (or `write: history` keeps its versions). `time:` may also be declared on a
 fact.
 
-- **Upgrade the workers before deploying a project that declares `kind: feature` or `time:`.** Such
-  a project deploys manifest version 15, which a worker of an earlier release refuses. Every other
-  project keeps its manifest version.
+- **Upgrade the server and every worker before you deploy a project that declares `kind: feature`
+  or `time:`.** Such a project deploys manifest version 15, which a worker of an earlier release
+  refuses. Every other project keeps its manifest version.
 - The medallion default of `layers:` lists `feature` in gold's `kinds`; a project that pasted the
   earlier default keeps its own rules, and refuses `kind: feature` in gold until you add it.
 - `write: history` is allowed for a feature table as well as a dimension; its refusal now reads
