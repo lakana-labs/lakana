@@ -1669,27 +1669,27 @@ class CheckHealthOut(BaseModel):
     Parameters
     ----------
     name
-        ``<table>/<check>``.
+        The table's and the check's name, as ``<table>/<check>``.
     check
-        The check's short name.
+        The short name of the check.
     run_id
-        The run it belongs to.
+        The id of the run that ran it.
     outcome
-        ``passed``, ``failed``, ``warned`` or ``errored``.
+        How it ended: ``passed``, ``failed``, ``warned`` or ``errored``.
     on_failure
-        ``block``, ``keep`` or ``warn``.
+        What a failure does: ``block``, ``keep`` or ``warn``.
     failing_rows
-        The count of rows that are wrong, when the check ran.
+        How many rows broke the check, when it ran.
     error
-        Why the check could not run.
+        Why it could not run, if it could not.
     rollback_outcome
-        What the rollback after a failed blocking check did, if there was one.
+        What the rollback did after a blocking check failed, if there was one.
     kept
-        The check failed or errored and its `keep` setting left the data in the table.
+        `true` when it failed or errored and its `keep` setting left the data in the table.
     not_published
-        The rollback left the table not published.
+        `true` when the rollback left the table not published.
     finished_at
-        When the check ended.
+        When it ended.
     generated
         Whether the check was generated from the asset's header (`key:`, `references:`)
         rather than written under `checks/`.

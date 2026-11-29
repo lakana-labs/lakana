@@ -30377,28 +30377,28 @@
           "name": {
             "type": "string",
             "title": "Name",
-            "description": "``<table>/<check>``."
+            "description": "The table's and the check's name, as ``<table>/<check>``."
           },
           "check": {
             "type": "string",
             "title": "Check",
-            "description": "The check's short name."
+            "description": "The short name of the check."
           },
           "run_id": {
             "type": "string",
             "format": "uuid",
             "title": "Run Id",
-            "description": "The run it belongs to."
+            "description": "The id of the run that ran it."
           },
           "outcome": {
             "type": "string",
             "title": "Outcome",
-            "description": "``passed``, ``failed``, ``warned`` or ``errored``."
+            "description": "How it ended: ``passed``, ``failed``, ``warned`` or ``errored``."
           },
           "on_failure": {
             "type": "string",
             "title": "On Failure",
-            "description": "``block``, ``keep`` or ``warn``."
+            "description": "What a failure does: ``block``, ``keep`` or ``warn``."
           },
           "failing_rows": {
             "anyOf": [
@@ -30410,7 +30410,7 @@
               }
             ],
             "title": "Failing Rows",
-            "description": "The count of rows that are wrong, when the check ran."
+            "description": "How many rows broke the check, when it ran."
           },
           "error": {
             "anyOf": [
@@ -30422,7 +30422,7 @@
               }
             ],
             "title": "Error",
-            "description": "Why the check could not run."
+            "description": "Why it could not run, if it could not."
           },
           "rollback_outcome": {
             "anyOf": [
@@ -30434,23 +30434,23 @@
               }
             ],
             "title": "Rollback Outcome",
-            "description": "What the rollback after a failed blocking check did, if there was one."
+            "description": "What the rollback did after a blocking check failed, if there was one."
           },
           "kept": {
             "type": "boolean",
             "title": "Kept",
-            "description": "The check failed or errored and its `keep` setting left the data in the table."
+            "description": "`true` when it failed or errored and its `keep` setting left the data in the table."
           },
           "not_published": {
             "type": "boolean",
             "title": "Not Published",
-            "description": "The rollback left the table not published."
+            "description": "`true` when the rollback left the table not published."
           },
           "finished_at": {
             "type": "string",
             "format": "date-time",
             "title": "Finished At",
-            "description": "When the check ended."
+            "description": "When it ended."
           },
           "generated": {
             "type": "boolean",
