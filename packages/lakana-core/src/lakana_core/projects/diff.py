@@ -142,8 +142,8 @@ class DeployDiff:
     metadata_changed
         Description, owner, tags or column docs changed.
     model_changed
-        Kind, grain, references, the checks overrides, or the key of an asset that neither
-        merges nor keeps history, changed.
+        Kind, grain, time, references, the checks overrides, or the key of an asset that
+        neither merges nor keeps history, changed.
     jobs_added
         Names of jobs this manifest declares and the current one does not.
     jobs_removed

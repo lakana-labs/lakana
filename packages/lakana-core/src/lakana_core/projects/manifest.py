@@ -41,7 +41,7 @@ if TYPE_CHECKING:
     from lakana_core.projects.checks import ParsedCheck
     from lakana_core.projects.frontmatter import AssetMetadata
 
-MANIFEST_VERSION = 14
+MANIFEST_VERSION = 15
 """Bumped when the manifest's shape changes. Version 2 adds `kind` per asset and
 `lock_sha256`; a version-1 manifest is read as all-SQL. Version 3 adds `output`,
 `keep_versions` and `input_kinds` per Python asset; versions 1 and 2 are read as all-table.
@@ -84,6 +84,9 @@ and a `checks` list.
 Version 14 is written only when a table asset's resolved `health:` (the asset's over
 `lakana.yaml`'s) is not empty (`HEALTH_VERSION`); such an entry carries `health`, the flat map read
 with `lakana_core.projects.health.entry_effects`.
+Version 15 is written only when an asset declares `kind: feature` or `time:` (`FEATURES_VERSION`);
+such an entry's `model` carries `time` when declared (read with `entry_model`), its generated key
+checks carry `generated.time`, and the manifest has a `checks` list.
 """
 
 VERSION_WITHOUT_CHECKS = 3
@@ -136,7 +139,12 @@ HEALTH_VERSION = 14
 an earlier release refuses it, because it would neither block nor skip what it says. Only a project
 that declares `health:` needs the workers upgraded first."""
 
-LISTS_CHECKS = (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14)
+FEATURES_VERSION = 15
+"""The version of a manifest in which an asset declares `kind: feature` or `time:`; a worker of an
+earlier release refuses it, because it would run a feature table's key checks without its time.
+Only a project that declares a feature table or a `time:` needs the workers upgraded first."""
+
+LISTS_CHECKS = (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
 """The versions whose manifest always carries a `checks` list (version 4 a non-empty one). A
 tuple, not a set: a stored version may be any JSON value, a list too, and must not raise."""
 
@@ -336,6 +344,8 @@ def _entry(
             ],
             "checks": dict(sorted(asset.metadata.checks.items())),
         }
+        if asset.metadata.time is not None:
+            model["time"] = asset.metadata.time
         if asset.metadata.measures:
             model["measures"] = measure_entries(asset.metadata.measures)
         entry["model"] = model
@@ -394,6 +404,7 @@ def _version(
     uses_history: bool = False,
     uses_glossary: bool = False,
     uses_health: bool = False,
+    uses_features: bool = False,
 ) -> int:
     """Pick the lowest manifest version that carries everything the project declares.
 
@@ -419,10 +430,13 @@ def _version(
         Whether the project has a `glossary/` folder.
     uses_health
         Whether a table asset's resolved `health:` is not empty.
+    uses_features
+        Whether an asset declares `kind: feature` or `time:`.
 
     Returns
     -------
     int
+        `FEATURES_VERSION` when an asset declares `kind: feature` or `time:`, else
         `HEALTH_VERSION` when a table's `health:` is not empty, else
         `GLOSSARY_VERSION` when the project has a glossary, else
         `HISTORY_VERSION` when the project uses history, else `TEXTS_VERSION` when the project
@@ -434,6 +448,8 @@ def _version(
         `JOBS_VERSION` with jobs, `CHECKS_VERSION` with checks, `VERSION_WITHOUT_CHECKS`
         otherwise.
     """
+    if uses_features:
+        return FEATURES_VERSION
     if uses_health:
         return HEALTH_VERSION
     if uses_glossary:
@@ -592,6 +608,9 @@ def build_manifest(
         or any(r.at is not None for refs in resolved.values() for r in refs),
         uses_glossary=glossary is not None,
         uses_health=any(health.values()),
+        uses_features=any(
+            asset.metadata.kind == "feature" or asset.metadata.time is not None for asset in assets
+        ),
     )
     manifest: dict[str, Any] = {
         "version": version,
@@ -637,6 +656,7 @@ def build_manifest(
         HISTORY_VERSION,
         GLOSSARY_VERSION,
         HEALTH_VERSION,
+        FEATURES_VERSION,
     )
     if checks or config.jobs or version in lists_empty:
         manifest["checks"] = [_check_entry(check) for check in sorted(checks, key=lambda c: c.name)]
@@ -1034,6 +1054,8 @@ class EntryModel:
         Check family → failure mode.
     measures
         The readable measures, sorted by column; empty for an entry without them.
+    time
+        The feature or fact's `time:` column, or `None`.
     """
 
     kind: str | None
@@ -1043,6 +1065,7 @@ class EntryModel:
     references: tuple[ResolvedReference, ...]
     checks: dict[str, str]
     measures: tuple[MeasureEntry, ...] = ()
+    time: str | None = None
 
 
 def entry_model(entry: object) -> EntryModel | None:
@@ -1059,13 +1082,13 @@ def entry_model(entry: object) -> EntryModel | None:
         `None` for an entry without a `model` mapping. Otherwise each value that is not what a
         deploy writes reads as absent: a `kind` outside `MODEL_KINDS`, a `grain` that is not a
         string, a `key_none` other than `true`, a reference that is not a mapping of three
-        strings, a check family or mode Lakana does not know, and a measure
-        `read_measure_entries` cannot read.
+        strings, a check family or mode Lakana does not know, a measure
+        `read_measure_entries` cannot read, and a `time` that is not a non-empty string.
     """
     raw = entry.get("model") if isinstance(entry, Mapping) else None
     if not isinstance(raw, Mapping):
         return None
-    kind, grain = raw.get("kind"), raw.get("grain")
+    kind, grain, time = raw.get("kind"), raw.get("grain"), raw.get("time")
     items = raw.get("references")
     references = tuple(
         ResolvedReference(
@@ -1091,6 +1114,7 @@ def entry_model(entry: object) -> EntryModel | None:
             if family in CHECK_FAMILIES and isinstance(mode, str) and mode in CHECK_MODES
         },
         measures=read_measure_entries(raw.get("measures")),
+        time=time if isinstance(time, str) and time else None,
     )
 
 

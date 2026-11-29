@@ -139,6 +139,22 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 | 0.10.0 | A package index URL with a query string is refused; move a `uv.toml` into `pyproject.toml`; lineage and failure causes changed. | This row |
 | 0.9.0 | Upgrade every worker before you deploy Python assets; rewrite `asset(deps=...)` as `asset(inputs=...)`; move helper modules out of `assets/`; an older bundle needs three additions. | [Upgrading](../how-to/deploy-with-compose.md#upgrading), [Projects and deploys](../how-to/projects.md) |
 
+## Notes for the next release
+
+### Feature tables
+
+An asset can declare `kind: feature`: `key:` names the entity, and `time:` the column from which
+each row's values hold (or `write: history` keeps its versions). `time:` may also be declared on a
+fact.
+
+- **Upgrade the workers before deploying a project that declares `kind: feature` or `time:`.** Such
+  a project deploys manifest version 15, which a worker of an earlier release refuses. Every other
+  project keeps its manifest version.
+- The medallion default of `layers:` lists `feature` in gold's `kinds`; a project that pasted the
+  earlier default keeps its own rules, and refuses `kind: feature` in gold until you add it.
+- `write: history` is allowed for a feature table as well as a dimension; its refusal now reads
+  "declare `kind: dimension` or `kind: feature`".
+
 ## Notes for 0.23.0
 
 ### An empty single sign-on setting counts as not set; a client without an issuer stops the start (breaking)

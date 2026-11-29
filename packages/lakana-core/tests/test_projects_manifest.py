@@ -18,6 +18,7 @@ from lakana_core.projects.layers import MEDALLION_LAYERS
 from lakana_core.projects.manifest import (
     CHECKS_VERSION,
     CONNECTIONS_VERSION,
+    FEATURES_VERSION,
     GLOSSARY_VERSION,
     HEALTH_VERSION,
     HISTORY_VERSION,
@@ -547,7 +548,8 @@ def test_a_python_entry_records_decimals_and_the_manifest_version_is_unchanged(
     asset = dataclasses.replace(_python_asset(), decimals=decimals)
     manifest = build_manifest([asset], build_graph([asset]), ResolvedProjectConfig())
     assert manifest["version"] == VERSION_WITHOUT_CHECKS == 3
-    assert MANIFEST_VERSION == HEALTH_VERSION == 14
+    assert MANIFEST_VERSION == FEATURES_VERSION == 15
+    assert HEALTH_VERSION == 14
     assert manifest["assets"][0]["decimals"] == decimals
 
 
@@ -1145,7 +1147,8 @@ def test_texts_raise_the_version_only_when_used() -> None:
         translations={"gold.a": {"fr": {"label": "A"}}},
     )
     assert translated["assets"][0]["metadata"]["translations"] == {"fr": {"label": "A"}}
-    assert MANIFEST_VERSION == HEALTH_VERSION == 14
+    assert MANIFEST_VERSION == FEATURES_VERSION == 15
+    assert HEALTH_VERSION == 14
     assert GLOSSARY_VERSION == 13
     assert HISTORY_VERSION == 12
     assert TEXTS_VERSION == 11
@@ -1431,7 +1434,7 @@ def test_health_raises_the_version_to_14_and_only_then() -> None:
     """The header over the project default gives the entry; a project without health keeps 3."""
     asset = make_asset("gold.a", metadata=AssetMetadata(health={"volume": "block"}))
     manifest = _health_manifest(asset, {"range": "off"})
-    assert manifest["version"] == HEALTH_VERSION == MANIFEST_VERSION == 14
+    assert manifest["version"] == HEALTH_VERSION == 14 < MANIFEST_VERSION
     assert manifest["assets"][0]["health"] == {"range": "off", "volume": "block"}
     assert isinstance(manifest["checks"], list)
     assert "health" not in manifest["config"]
@@ -1457,13 +1460,13 @@ def test_a_view_and_an_artifact_never_get_health() -> None:
         assert "health" not in manifest["assets"][0]
 
 
-def _feature_manifest() -> dict[str, Any]:
-    """Build the manifest of the event-time feature table `gold.f`, with its generated checks.
+def _feature_asset() -> ParsedAsset:
+    """Build the event-time feature table `gold.f`, keyed on its customer, timed by `day`.
 
     Returns
     -------
-    dict
-        The manifest.
+    ParsedAsset
+        The asset.
     """
     metadata = AssetMetadata(
         materialize="table",
@@ -1472,7 +1475,18 @@ def _feature_manifest() -> dict[str, Any]:
         key=("customer_id",),
         time="day",
     )
-    asset = make_asset("gold.f", columns=("customer_id", "day"), metadata=metadata)
+    return make_asset("gold.f", columns=("customer_id", "day"), metadata=metadata)
+
+
+def _feature_manifest() -> dict[str, Any]:
+    """Build the manifest of the event-time feature table `gold.f`, with its generated checks.
+
+    Returns
+    -------
+    dict
+        The manifest.
+    """
+    asset = _feature_asset()
     checks = generated_checks([asset], {}, default_on_failure="block")
     return build_manifest([asset], build_graph([asset]), ResolvedProjectConfig(), checks=checks)
 
@@ -1517,3 +1531,83 @@ def test_a_stored_time_on_a_reference_check_leaves_it_out() -> None:
     for check in manifest["checks"]:
         check["generated"].update(family="references", target="gold.d", target_column="customer_id")
     assert read_manifest_checks(manifest).specs == ()
+
+
+def _fact_asset(time: str | None = None) -> ParsedAsset:
+    """Build the fact `gold.orders`, keyed on `id`.
+
+    Parameters
+    ----------
+    time
+        Its `time:`, or `None` for a fact without one.
+
+    Returns
+    -------
+    ParsedAsset
+        The asset.
+    """
+    metadata = AssetMetadata(
+        materialize="table",
+        kind="fact",
+        grain="One row per order.",
+        key=("id",),
+        time=time,
+    )
+    return make_asset("gold.orders", columns=("id", "ordered_at"), metadata=metadata)
+
+
+def test_a_feature_table_makes_the_manifest_version_15() -> None:
+    asset = _feature_asset()
+    manifest = build_manifest([asset], build_graph([asset]), ResolvedProjectConfig())
+    assert manifest["version"] == FEATURES_VERSION == MANIFEST_VERSION == 15
+    assert manifest["checks"] == []
+    assert manifest["assets"][0]["model"]["kind"] == "feature"
+    assert manifest["assets"][0]["model"]["time"] == "day"
+    assert 15 in LISTS_CHECKS
+
+
+def test_time_on_a_fact_makes_the_manifest_version_15() -> None:
+    timed = _fact_asset("ordered_at")
+    manifest = build_manifest([timed], build_graph([timed]), ResolvedProjectConfig())
+    assert manifest["version"] == FEATURES_VERSION
+    assert manifest["assets"][0]["model"]["time"] == "ordered_at"
+    plain = make_asset("gold.a")
+    assert build_manifest([plain], build_graph([plain]), ResolvedProjectConfig())["version"] == (
+        VERSION_WITHOUT_CHECKS
+    )
+
+
+def test_a_project_without_features_keeps_its_version() -> None:
+    """A fact without `time:` stays version 9, and its model records no `time`."""
+    fact = _fact_asset()
+    manifest = build_manifest([fact], build_graph([fact]), ResolvedProjectConfig())
+    assert manifest["version"] == MODEL_VERSION
+    assert "time" not in manifest["assets"][0]["model"]
+
+
+def test_features_outrank_every_earlier_version() -> None:
+    """A feature table beside a table that declares `health:` and a glossary is still 15."""
+    healthy = make_asset("gold.h", metadata=AssetMetadata(health={"volume": "block"}))
+    assets = [_feature_asset(), healthy]
+    manifest = build_manifest(assets, build_graph(assets), ResolvedProjectConfig(), glossary={})
+    assert manifest["version"] == FEATURES_VERSION
+
+
+def test_entry_model_reads_time_and_ignores_a_non_string() -> None:
+    asset = _feature_asset()
+    manifest = build_manifest([asset], build_graph([asset]), ResolvedProjectConfig())
+    assert entry_model(manifest["assets"][0]) == EntryModel(
+        kind="feature",
+        grain="One row per customer and day.",
+        key=("customer_id",),
+        key_none=False,
+        references=(),
+        checks={},
+        time="day",
+    )
+    for stored, read in (("day", "day"), (3, None), ("", None), (["day"], None), (True, None)):
+        model = entry_model({"model": {"kind": "feature", "time": stored}})
+        assert model is not None and model.time == read
+    without = entry_model({"model": {"kind": "feature"}})
+    assert without is not None
+    assert (without.kind, without.time) == ("feature", None)
