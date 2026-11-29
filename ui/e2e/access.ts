@@ -452,7 +452,7 @@ export const TOKENS_STUBBED = [
 ];
 
 /**
- * A personal token as the lists answer it.
+ * A personal token as the lists answer it: one from before the token policy, without expiry.
  *
  * @param token - Its key id, name and owner.
  * @param token.key_id - Its key id.
@@ -467,6 +467,8 @@ function personal(token: { key_id: string; name: string; owner: string }): Recor
     last_used_at: null,
     expires_at: null,
     revoked_at: null,
+    // Issued before the token policy (#517): no expiry, so past the policy.
+    exceeds_policy: true,
   };
 }
 

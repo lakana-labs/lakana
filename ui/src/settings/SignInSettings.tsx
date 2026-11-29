@@ -25,6 +25,7 @@ import { Loaded } from "../shell/Loaded";
 import { useResource } from "../shell/useResource";
 import { useAttempt } from "../sign-in/Attempt";
 import { SettingsFrame } from "./SettingsFrame";
+import "../access/accessFile.css";
 import "./settingsStrings";
 import "./signInStrings";
 import { PendingButton } from "../shell/PendingButton";
@@ -264,14 +265,14 @@ function LengthsForm({ current }: LengthsFormProps): JSX.Element {
 function TokenPolicyForm({ current }: LengthsFormProps): JSX.Element {
   const { t } = useTranslation();
   const attempt = useAttempt();
-  const [person, setPerson] = useState(String(current.person_token_max_days ?? 90));
-  const [service, setService] = useState(String(current.service_account_token_max_days ?? 90));
-  const [never, setNever] = useState(current.allow_no_expiry ?? false);
+  const [person, setPerson] = useState(String(current.person_token_max_days));
+  const [service, setService] = useState(String(current.service_account_token_max_days));
+  const [never, setNever] = useState(current.allow_no_expiry);
   const [problem, setProblem] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const bounds = {
-    min: current.bounds.token_max_days_min ?? 1,
-    max: current.bounds.token_max_days_max ?? 365,
+    min: current.bounds.token_max_days_min,
+    max: current.bounds.token_max_days_max,
   };
   const error = problem ?? attempt.error;
   return (
@@ -294,14 +295,14 @@ function TokenPolicyForm({ current }: LengthsFormProps): JSX.Element {
             service_account_token_max_days: serviceDays as number,
             allow_no_expiry: never,
           });
-          setPerson(String(changed.person_token_max_days ?? personDays));
-          setService(String(changed.service_account_token_max_days ?? serviceDays));
-          setNever(changed.allow_no_expiry ?? never);
+          setPerson(String(changed.person_token_max_days));
+          setService(String(changed.service_account_token_max_days));
+          setNever(changed.allow_no_expiry);
           setSaved(true);
         });
       }}
     >
-      <p>{t("settings.signIn.tokens.intro", { count: current.default_token_days ?? 90 })}</p>
+      <p>{t("settings.signIn.tokens.intro", { count: current.default_token_days })}</p>
       <TextField className="field" value={person} onChange={setPerson}>
         <Label>{t("settings.signIn.tokens.person")}</Label>
         <Input inputMode="numeric" />
