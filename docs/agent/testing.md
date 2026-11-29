@@ -504,7 +504,10 @@ private name in a signature, a parameter without a description, or an error that
 not export. The data classes of `lakana._models` are named only as return types. After a
 command, an option, a setting, a route or a public SDK docstring changes, run
 `uv run python scripts/generate_reference.py` and commit the pages; `--check` fails, naming the
-stale page, and runs in CI's `docs` job and in `scripts/tests/test_generate_reference.py`.
+stale page, and runs in CI's `docs` job and in `scripts/tests/test_generate_reference.py`. The
+script is only the entry point: the generator is `scripts/reference/`, one module per reference
+(`cli`, `settings`, `rest`, `sdk`), what they share in `text`, and the writing and checking in
+`site`.
 
 The generator also owns the directories `reference/cli/`, `reference/rest/` and `reference/sdk/`:
 a page there that the code no longer produces is deleted when it runs, and `--check` reports it

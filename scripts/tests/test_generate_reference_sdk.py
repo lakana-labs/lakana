@@ -9,14 +9,8 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
-from scripts.generate_reference import (
-    DocEntry,
-    NumpyDoc,
-    client_resources,
-    format_signature,
-    parse_numpydoc,
-    render_sdk_pages,
-)
+from scripts.reference.sdk import client_resources, format_signature, render_sdk_pages
+from scripts.reference.text import DocEntry, NumpyDoc, parse_numpydoc
 
 ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / "docs" / "site"

@@ -7,15 +7,9 @@ from typing import Any
 
 import pytest
 
-from scripts.generate_reference import (
-    REST_REGION,
-    escape_text,
-    render_rest_pages,
-    rest_index,
-    schema_type,
-    splice_region,
-    tag_slug,
-)
+from scripts.reference.rest import REST_REGION, render_rest_pages, rest_index, schema_type, tag_slug
+from scripts.reference.site import splice_region
+from scripts.reference.text import escape_text
 from scripts.tests.test_generate_reference import _MAINTAINER_TEXT
 
 ROOT = Path(__file__).resolve().parents[2]

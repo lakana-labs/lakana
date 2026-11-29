@@ -2,6 +2,7 @@
 
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -11,21 +12,12 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from scripts.generate_reference import (
-    CLI_PAGE,
-    OPENAPI_PAGE,
-    SETTINGS_PAGE,
-    SITE_PREFIX,
-    docstring_parameters,
-    main,
-    real_pages,
-    render_api_nav,
-    render_cli_pages,
-    render_openapi,
-    render_settings,
-    splice_region,
-    title_from_slug,
-)
+from scripts import generate_reference
+from scripts.reference.cli import CLI_PAGE, render_cli_pages
+from scripts.reference.rest import OPENAPI_PAGE, render_openapi
+from scripts.reference.settings import SETTINGS_PAGE, render_settings
+from scripts.reference.site import main, real_pages, render_api_nav, splice_region
+from scripts.reference.text import SITE_PREFIX, docstring_parameters, title_from_slug
 
 
 def _fixture_app(*, extra: bool = False) -> typer.Typer:
@@ -400,12 +392,30 @@ def test_main_reads_the_files_it_splices_from_its_root(
         seen.append(root)
         return {"docs/site/reference/cli.md": "from the root\n"}
 
-    monkeypatch.setattr("scripts.generate_reference.real_pages", fake)
+    monkeypatch.setattr("scripts.reference.site.real_pages", fake)
     assert main([], root=tmp_path) == 0
     assert seen == [tmp_path]
     assert (tmp_path / "docs/site/reference/cli.md").read_text(encoding="utf-8") == (
         "from the root\n"
     )
+
+
+@pytest.mark.parametrize("on_path", [True, False], ids=["root on the path", "run as a file"])
+def test_the_script_runs_the_generator_from_the_reference_package(
+    monkeypatch: pytest.MonkeyPatch, on_path: bool
+) -> None:
+    """``scripts/generate_reference.py`` is the entry point; ``scripts.reference`` does the work.
+
+    Run as a file, Python puts ``scripts/`` on the module path instead of the root, so the
+    script adds the root once.
+    """
+    calls: list[object] = []
+    monkeypatch.setattr("scripts.reference.site.main", lambda argv: calls.append(argv) or 3)
+    path = [p for p in sys.path if p != generate_reference._ROOT]
+    monkeypatch.setattr(sys, "path", [*path, generate_reference._ROOT] if on_path else path)
+    assert generate_reference.run(["--check"]) == 3
+    assert calls == [["--check"]]
+    assert sys.path.count(generate_reference._ROOT) == 1
 
 
 def test_a_group_page_links_back_to_the_cli_index() -> None:
