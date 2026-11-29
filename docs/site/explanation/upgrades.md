@@ -153,6 +153,20 @@ changing its type is still refused, now with ``a run may add a column, never rem
 of an earlier release refuses such a run as before, so upgrade the workers with the server. See
 [Adding a column](../reference/history.md#adding-a-column).
 
+### A SQL table asset can drop or retype a column with `evolve_schema: true`
+
+No migration. A SQL asset that replaces its table (`materialize: table`, the default) may now say
+`evolve_schema: true` in its header, as an append and a Python asset that replaces its table could
+already. The first run after the deploy gives the table the columns its `SELECT` returns: a column
+it no longer returns is removed, a column whose type changes without widening becomes a new
+column. The table keeps its grants, row filters and column masks; a filter or mask on a removed or
+retyped column refuses the reads it applies to until an administrator creates it again, and the run
+names it for an administrator. A run of such an asset without the key now names it as the next
+step, where it said to return the table's columns. `evolve_schema` on a view is refused with a
+message of its own, and on a merge or history asset with
+``` `evolve_schema` works with `write: replace` (the default) and `write: append` only ```. See
+[Change a table's columns on purpose](../reference/asset-front-matter.md#change-a-tables-columns-on-purpose).
+
 ### Your own SQL errors show on a table with a row filter or column mask
 
 No migration. When a query fails on a table with a row filter or column mask that applies to you,
