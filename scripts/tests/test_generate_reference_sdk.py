@@ -190,7 +190,7 @@ class Betas:
 
     def many(
         self,
-        mark: str | _Sentinel | None = None,
+        mark: str | _Sentinel | None = _Sentinel.UNSET,
         rows: dict[str, list[int | None]] | _Rows | None = None,
     ) -> _AlphaList:
         """List alphas.
@@ -533,14 +533,56 @@ def test_a_resource_with_a_note_and_no_parameters_or_members() -> None:
     assert "| Error |" not in beta
 
 
-def test_a_signature_spells_out_private_aliases_and_leaves_out_private_classes() -> None:
+def test_a_signature_spells_out_private_aliases_and_leaves_out_a_sentinel_s_type() -> None:
+    """The type of a sentinel default says only "left out"; the page names the sentinel."""
     assert format_signature("client.betas.many", Betas.many, bound=True) == (
-        "client.betas.many(mark: str | None = None,"
+        "client.betas.many(mark: str | None = UNSET,"
         " rows: dict[str, list[int | None]] | list[dict[str, object]] | None = None)"
         " -> list[Alpha]"
     )
     beta = render_sdk_pages(FAKE, FakeClient, "fake.resources")["reference/sdk/beta-gamma.md"]
-    assert "| `mark` | `str | None` | `None` | A mark. |" in beta
+    assert "| `mark` | `str | None` | `UNSET` | A mark. |" in beta
+
+
+class _SchemaLike:
+    """A private type a caller may pass: the page cannot name it."""
+
+
+def _takes(schema: str | _SchemaLike, mark: str | _Sentinel | None = None) -> _SchemaLike:
+    """Take a private type.
+
+    Parameters
+    ----------
+    schema
+        A schema.
+    mark
+        A mark.
+
+    Returns
+    -------
+    _SchemaLike
+        The schema.
+    """
+    raise NotImplementedError
+
+
+@pytest.mark.parametrize(
+    ("annotations", "private"),
+    [
+        ({"schema": "str | _SchemaLike", "return": "str"}, "_SchemaLike"),
+        ({"schema": "str", "return": "_SchemaLike"}, "_SchemaLike"),
+        ({"schema": "str", "mark": "str | _Sentinel | None", "return": "str"}, "_Sentinel"),
+    ],
+    ids=["an argument", "the answer", "a sentinel's type with another default"],
+)
+def test_a_private_class_a_caller_passes_or_gets_is_refused(
+    monkeypatch: pytest.MonkeyPatch, annotations: dict[str, str], private: str
+) -> None:
+    """Dropping it hid that `client.tables.create` takes any Arrow C schema object (#654)."""
+    monkeypatch.setattr(_takes, "__annotations__", annotations)
+    with pytest.raises(ValueError, match=rf"client\.x\.take: {private} is private") as error:
+        format_signature("client.x.take", _takes, bound=False)
+    assert "give it a public name" in str(error.value)
 
 
 def test_the_client_page_shows_the_constructor_and_each_member() -> None:

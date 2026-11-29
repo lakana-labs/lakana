@@ -356,7 +356,7 @@ Returns: `Iterator of DroppedTable`. Each dropped table, once.
 
 ### `client.tables.create`
 
-Signature: `client.tables.create(environment: str, qualified_name: str, schema: pa.Schema | list[dict[str, Any]], *, break_glass_reason: str | None = None) -> Table`
+Signature: `client.tables.create(environment: str, qualified_name: str, schema: pa.Schema | ArrowSchemaLike | list[dict[str, Any]], *, break_glass_reason: str | None = None) -> Table`
 
 Create a managed (Iceberg) table from a schema.
 
@@ -364,7 +364,7 @@ Create a managed (Iceberg) table from a schema.
 |---|---|---|---|
 | `environment` | `str` | required | The environment name. |
 | `qualified_name` | `str` | required | Dot-joined `"namespace.table"` name. |
-| `schema` | `pa.Schema | list[dict[str, Any]]` | required | The table's columns: a `pyarrow.Schema`, anything exposing the Arrow C schema interface such as a polars `Schema` (the SDK turns both into the list of columns the server takes), or an already-JSON-shaped list of `{"name", "type", "nullable"}` dicts. A polars `Schema` needs Polars 1.37 or newer; with an older Polars pass `pyarrow.schema(...)` or a list of columns instead. |
+| `schema` | `pa.Schema | ArrowSchemaLike | list[dict[str, Any]]` | required | The table's columns: a `pyarrow.Schema`, anything exposing the Arrow C schema interface such as a polars `Schema` (the SDK turns both into the list of columns the server takes), or an already-JSON-shaped list of `{"name", "type", "nullable"}` dicts. A polars `Schema` needs Polars 1.37 or newer; with an older Polars pass `pyarrow.schema(...)` or a list of columns instead. |
 | `break_glass_reason` | `str | None` | `None` | Write to a protected environment outside a run: 10-500 characters, needs `MANAGE_ENVIRONMENT`, audited. The next run of the deployed code may overwrite the fix. |
 
 Returns: `Table`. The created table.

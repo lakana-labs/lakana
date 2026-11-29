@@ -120,7 +120,13 @@ _PRIVATE_NAME = re.compile(r"(?<![\w.])_[A-Za-z]\w*")
 """A private name in an annotation: ``_Unset``, not ``lakana._x`` or ``__version__``."""
 
 
-def _annotation_text(annotation: object, namespace: Mapping[str, Any]) -> str:
+def _annotation_text(
+    annotation: object,
+    namespace: Mapping[str, Any],
+    *,
+    default: object = inspect.Parameter.empty,
+    where: str = "",
+) -> str:
     """Write an annotation the way its source spells it, without private names.
 
     Parameters
@@ -129,14 +135,25 @@ def _annotation_text(annotation: object, namespace: Mapping[str, Any]) -> str:
         A parameter or return annotation.
     namespace
         The globals of the function, to look a private name up in.
+    default
+        The parameter's default; a private class in the union is left out only when the default
+        is one of its values (a sentinel such as ``UNSET``, which the default column names).
+    where
+        What a caller writes, for example ``client.tables.create``, named in the error.
 
     Returns
     -------
     str
         A string annotation (``from __future__ import annotations``) as it is, any other
         through ``inspect.formatannotation``; empty for none. In a string annotation a private
-        alias is spelt out (``_TableList`` gives ``list[Table]``), and a private class, such as
-        the type of a sentinel, is left out of its union.
+        alias is spelt out (``_TableList`` gives ``list[Table]``), and the private class of a
+        sentinel default is left out of its union.
+
+    Raises
+    ------
+    ValueError
+        When any other private class is left: the page could not say what a caller passes or
+        gets, so it needs a public name in the SDK.
     """
     if annotation is inspect.Parameter.empty:
         return ""
@@ -160,7 +177,20 @@ def _annotation_text(annotation: object, namespace: Mapping[str, Any]) -> str:
         return match.group(0) if value is None or isinstance(value, type) else _alias_text(value)
 
     parts = _union_parts(_PRIVATE_NAME.sub(spell, annotation))
-    return " | ".join(part for part in parts if not _PRIVATE_NAME.fullmatch(part))
+    kept = [
+        part
+        for part in parts
+        if not (_PRIVATE_NAME.fullmatch(part) and type(default) is namespace.get(part))
+    ]
+    text = " | ".join(kept)
+    private = _PRIVATE_NAME.search(text)
+    if private is not None:
+        raise ValueError(
+            f"{where}: {private.group(0)} is private, so the reference cannot say what it is; "
+            "give it a public name in the SDK (a class or an alias without `_`), or use a private "
+            "class only as the type of a sentinel default"
+        )
+    return text
 
 
 def _alias_text(value: object) -> str:
@@ -270,7 +300,9 @@ def format_signature(call: str, func: Callable[..., Any], *, bound: bool) -> str
             annotation=(
                 param.empty
                 if param.annotation is param.empty
-                else _Shown(_annotation_text(param.annotation, namespace))
+                else _Shown(
+                    _annotation_text(param.annotation, namespace, default=param.default, where=call)
+                )
             ),
             default=param.empty
             if param.default is param.empty
@@ -284,7 +316,7 @@ def format_signature(call: str, func: Callable[..., Any], *, bound: bool) -> str
         return_annotation=(
             signature.empty
             if returns is signature.empty
-            else _Shown(_annotation_text(returns, namespace))
+            else _Shown(_annotation_text(returns, namespace, where=call))
         ),
     )
     return call + str(shown)
@@ -371,7 +403,9 @@ def _sdk_param_table(func: Callable[..., Any], doc: NumpyDoc, *, bound: bool) ->
             default = "required"
         else:
             default = f"`{_sdk_default(param.default)}`"
-        kind = _annotation_text(param.annotation, getattr(func, "__globals__", {}))
+        kind = _annotation_text(
+            param.annotation, getattr(func, "__globals__", {}), default=param.default
+        )
         text = described.get(name) or described.get(param.name) or NOT_DOCUMENTED
         lines.append(
             f"| `{name}` | {cell(f'`{kind}`' if kind else '')} | {cell(default)}"
@@ -429,7 +463,11 @@ def _render_member(
     doc = parse_numpydoc(func.__doc__)
     lines = [f"{'#' * level} `{call}`", ""]
     if kind == _PROPERTY:
-        returns = _annotation_text(inspect.signature(func).return_annotation, func.__globals__)
+        returns = _annotation_text(
+            inspect.signature(func).return_annotation,
+            getattr(func, "__globals__", {}),
+            where=call,
+        )
         lines += [f"Read-only attribute: `{returns}`" if returns else "Read-only attribute.", ""]
         return lines + _doc_text(doc)
     bound = kind != _STATIC
