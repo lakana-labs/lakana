@@ -417,7 +417,11 @@ every missing output of it means "run everything".
 - **`security-deep.yml`** runs semgrep and Trivy weekly. The semgrep scan (a pinned image, no write
   scope, no token in the workspace) keeps its SARIF as an artifact; `semgrep-upload` alone has
   `security-events: write` and does nothing but upload it to code scanning. Dependabot does not
-  read a workflow's `container:` image: bump the semgrep version and digest by hand.
+  read a workflow's `container:` image: bump the semgrep version and digest by hand. Its
+  `base-digests` job (`scripts/check_base_digests.py`, standard library only, no write scope) asks
+  the registries where each tag pinned in `Dockerfile` and `Dockerfile.task` points today and fails
+  when a pin is behind its tag and its own image is over three weeks old: Dependabot's docker
+  update missed a week (#516). See "Image scan" in `docs/agent/security.md`.
 - **`scheduled-failure.yml`** (Scheduled failure report) runs when a watched workflow completes
   (`workflow_run`) and acts only on a failed *scheduled* run of `canary.yml`, `codeql.yml`,
   `fuzz.yml`, `scorecard.yml` or `security-deep.yml`: GitHub tells only the last editor of a cron about a red
