@@ -75,6 +75,33 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
   def fact_orders(orders):
       return orders
   ```
+- **Feature tables.** `kind="feature"` declares a feature table: `key` names the entity the
+  features describe (such as `customer_id`), and `time` the column from which each row's values
+  hold, so one row is the entity at that time. Instead of `time`, a feature table may keep its
+  history with `write="history"`: its versions' `valid_from` and `valid_to` are then the time. The
+  rules are those of SQL front matter (see
+  [Rules for each kind](asset-front-matter.md#rules-for-each-kind)): `key="none"` is refused, the
+  `time` column is never in `key`, and an event-time feature table is written with
+  `write="append"` (with `watermark`) or `write="replace"`, never `write="merge"`. `time` may
+  also name when each row of a `kind="fact"` happened; it is refused on every other kind and with
+  `output="artifact"`. The decorator refuses at import what deploy refuses, in its own spelling:
+
+  ```python
+  from lakana import asset
+
+
+  @asset(
+      inputs={"orders": "silver.orders"},
+      kind="feature",
+      grain="One row per customer and day.",
+      key="customer_id",
+      time="day",
+      write="append",
+      watermark="day",
+  )
+  def customer_features(orders):
+      return orders
+  ```
 - **Measures.** `measures` says how the numbers of a fact or wide table are aggregated and what
   they are measured in. It is a dict of column to measure, with the keys and rules of SQL
   front matter (see [Measures](asset-front-matter.md#measures)): `aggregation` (required),
@@ -107,7 +134,7 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
   `write="append", watermark="updated_at"` creates the table on the first run and adds the rows
   of each later run; `write="merge", key=["id"]` updates the rows whose key the table has and
   adds the others, deleting none (`watermark` is optional); `write="history", key="customer_id"`
-  on a `kind="dimension"` asset keeps every version of each row (with `valid_from=` and
+  on a `kind="dimension"` or `kind="feature"` asset keeps every version of each row (with `valid_from=` and
   `close_missing=`, see [Keeping the history of a dimension](history.md#python-assets)). A key of
   one column may be written as a string: `key="id"`. A key of several columns takes at most 5,000
   rows per run. The platform does not filter what a Python asset returns: an append
@@ -337,7 +364,7 @@ there is one, the line, as `path:line: message`. Fix the cause and deploy again.
 | ``write must be one of replace, append, merge, history; got '…'``, ``` `write: append` needs `watermark:` … ```, ``` `write: merge` needs `key:` … ```, ``` `write: replace` takes no `watermark:`; to add only new rows use `write: append` ```, ``key column `id` is listed twice``, ``a key has at most 8 columns, and `key:` lists 9; …``, ``a key column must not be empty; …`` | A wrong write model. | See [Write modes](asset-front-matter.md#write-modes); the rules are the same as in SQL front-matter. |
 | ``Asset `gold.fact_orders` is a fact and needs `grain:`: …``, ``Reference target `gold.dim_store` does not exist in environment `dev`, or you may not read it; …``, ``Reference `store_id: gold.dim_store`: `gold.dim_store` declares no key. …`` | A model field breaks a rule of its kind, or a reference target cannot be resolved. | See [Model fields](asset-front-matter.md#model-fields-kind-grain-key-and-references): every text and its fix; the rules are the same as in SQL front-matter. |
 | ``measures.amount.currency: must be an ISO 4217 currency code in capitals, …``, ``Asset `gold.x` is a dimension and declares `measures:`; …``, `argument 'measures' must be a literal` | A measure breaks a rule, or the argument is not a literal. | See [Measures](asset-front-matter.md#measures); the rules are the same as in SQL front-matter. |
-| ``` `write: history` keeps the versions of a dimension's or a feature table's rows; declare `kind: dimension` or `kind: feature`, with `grain:` and `key:` ```, ``` `write: history` takes no `watermark:`; its SELECT returns the current state of every row, and each run compares it with the open versions ```, ``` `valid_from:` works with `write: history` only ```, ``` `close_missing:` works with `write: history` only ```, `argument 'close_missing' must be True or False`, ``` `valid_from: changed_at` names a key column; name the column that says when the row's values took effect, or leave `valid_from:` out to use the run's start time ```, `argument 'valid_from' must be a string`, `valid_from must not be empty; name the column that says when the row's values took effect, or leave `valid_from:` out to use the run's start time` | `write="history"` without `kind="dimension"`, `grain` and `key`, with a `watermark`, or `valid_from` or `close_missing` on another write mode, a `close_missing` that is not `True` or `False`, or a `valid_from` that is empty, not a string or a key column. | Declare the dimension's model, remove `watermark`, or write `write="history"`. See [Keeping the history of a dimension](history.md#python-assets). |
+| ``` `write: history` keeps the versions of a dimension's or a feature table's rows; declare `kind: dimension` or `kind: feature`, with `grain:` and `key:` ```, ``` `write: history` takes no `watermark:`; its SELECT returns the current state of every row, and each run compares it with the open versions ```, ``` `valid_from:` works with `write: history` only ```, ``` `close_missing:` works with `write: history` only ```, `argument 'close_missing' must be True or False`, ``` `valid_from: changed_at` names a key column; name the column that says when the row's values took effect, or leave `valid_from:` out to use the run's start time ```, `argument 'valid_from' must be a string`, `valid_from must not be empty; name the column that says when the row's values took effect, or leave `valid_from:` out to use the run's start time` | `write="history"` without `kind="dimension"` or `kind="feature"`, `grain` and `key`, with a `watermark`, or `valid_from` or `close_missing` on another write mode, a `close_missing` that is not `True` or `False`, or a `valid_from` that is empty, not a string or a key column. | Declare the dimension's or the feature table's model, remove `watermark`, or write `write="history"`. See [Keeping the history of a dimension](history.md#python-assets). |
 | ``evolve_schema=True works with write="replace" (the default) only; …``, `argument 'evolve_schema' must be True or False`, `argument 'evolve_schema' does not apply to an artifact asset; remove it` | `evolve_schema=True` on an asset that appends, merges or keeps history, or on an artifact asset, or a value that is not `True` or `False`. | Remove it, or write the asset with `write="replace"`. See [When the output changes shape](#when-the-output-changes-shape). |
 | `` `ctx` is the asset's context; give the input another parameter name `` | `inputs` names a parameter `ctx`. | Rename the parameter and its entry in `inputs`. |
 | `assets/a.sql and assets/a.py both produce table 'a'` | A SQL file and a Python file for one table. | Keep one. |

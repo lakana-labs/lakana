@@ -1360,3 +1360,38 @@ def test_health_is_refused_on_an_artifact_asset() -> None:
     )
     assert isinstance(issues, list)
     assert any("argument 'health' does not apply to an artifact asset" in i.message for i in issues)
+
+
+def test_a_python_feature_asset_reads_time() -> None:
+    parsed = _parsed(
+        _HEAD + '@asset(inputs={}, kind="feature", grain="g", key="id", time="day")' + _DEF
+    )
+    assert (parsed.metadata.kind, parsed.metadata.key, parsed.metadata.time) == (
+        "feature",
+        ("id",),
+        "day",
+    )
+
+
+def test_time_must_be_a_string() -> None:
+    issues = _issues(_HEAD + "@asset(inputs={}, time=3)" + _DEF)
+    assert [issue.message for issue in issues] == ["argument 'time' must be a string"]
+
+
+def test_an_artifact_asset_takes_no_time() -> None:
+    issues = _issues(_HEAD + '@asset(output="artifact", time="day")' + _DEF)
+    assert [issue.message for issue in issues] == [
+        "argument 'time' does not apply to an artifact asset; remove it",
+        "`time:` is for a feature table or a fact; declare `kind: feature` or `kind: fact`, or "
+        "remove `time:`",
+    ]
+
+
+def test_a_python_feature_asset_follows_the_feature_rules() -> None:
+    issues = _issues(
+        _HEAD + '@asset(kind="feature", grain="g", key=["id", "day"], time="day")' + _DEF
+    )
+    assert [issue.message for issue in issues] == [
+        "`time:` column `day` is also in `key:`; for a feature table `key:` names the entity "
+        "alone (such as `customer_id`) and `time:` the moment. Remove `day` from `key:`."
+    ]

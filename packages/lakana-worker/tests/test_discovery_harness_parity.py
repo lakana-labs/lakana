@@ -33,10 +33,18 @@ from lakana.assets import ASSET_ATTRIBUTE
 from lakana_core.connections.kinds import NAME
 from lakana_core.projects.asset_model import (
     EVOLVE_NEEDS_REPLACE,
+    FEATURE_KEY_NONE,
+    FEATURE_NEEDS_TIME,
+    FEATURE_NO_MERGE,
+    HISTORY_KINDS,
     HISTORY_NEEDS_DIMENSION,
     MAX_CONNECTIONS,
     MAX_KEEP_VERSIONS,
     MODEL_KINDS,
+    TIME_IN_KEY,
+    TIME_KINDS,
+    TIME_NEEDS_KIND,
+    TIME_WITH_HISTORY,
     WRITE_CHOICES,
     ParsedAsset,
     key_issues,
@@ -140,6 +148,11 @@ _ACCEPTED = {
     "decorator-over-several-lines": _DECORATOR_OVER_SEVERAL_LINES,
     "second-decorated-function-in-an-if": _NESTED_SECOND_IN_IF,
     "second-decorated-functions-in-a-class-and-a-function": _NESTED_SECOND_IN_CLASS_AND_FUNCTION,
+    "feature-table": _PLAIN.replace(
+        "@asset()",
+        '@asset(kind="feature", grain="One row per customer and day.", key="customer_id", '
+        'time="day")',
+    ),
 }
 
 _REFUSED = {
@@ -400,6 +413,24 @@ _ARGUMENT_CASES: dict[str, str] = {
     "health-freshness-block": 'health={"freshness": "block"}',
     "health-columns-on-volume": 'health={"volume": {"x": "off"}}',
     "health-on-artifact": 'output="artifact", health="off"',
+    "feature-with-time": 'kind="feature", grain="g", key="id", time="day"',
+    "feature-with-history": 'kind="feature", grain="g", key="id", write="history"',
+    "feature-with-time-and-append": 'kind="feature", grain="g", key="id", time="day", '
+    'write="append", watermark="day"',
+    "feature-without-time": 'kind="feature", grain="g", key="id"',
+    "feature-key-none": 'kind="feature", grain="g", key="none", time="day"',
+    "feature-time-in-key": 'kind="feature", grain="g", key=["id", "day"], time="day"',
+    "feature-time-with-history": 'kind="feature", grain="g", key="id", time="day", write="history"',
+    "feature-time-with-merge": 'kind="feature", grain="g", key="id", time="day", write="merge"',
+    "fact-with-time": 'kind="fact", grain="g", key="id", time="day"',
+    "fact-time-in-key": 'kind="fact", grain="g", key=["id", "day"], time="day"',
+    "fact-time-with-merge": 'kind="fact", grain="g", key="id", time="day", write="merge"',
+    "time-on-a-dimension": 'kind="dimension", grain="g", key="id", time="day"',
+    "time-without-kind": 'time="day"',
+    "time-number": "time=3",
+    "time-empty": 'time=""',
+    "time-unsafe": 'kind="fact", grain="g", key="id", time="d\\u200bay"',
+    "time-on-artifact": 'output="artifact", time="day"',
 }
 
 
@@ -906,3 +937,71 @@ def test_a_history_asset_is_accepted_by_both() -> None:
     assert parsed is not None
     assert (parsed.metadata.valid_from, parsed.metadata.close_missing) == ("changed_at", True)
     assert sdk_assets.HISTORY_NEEDS_DIMENSION == HISTORY_NEEDS_DIMENSION
+
+
+_FEATURE_RULES = {
+    "feature-without-time": (
+        sdk_assets._FEATURE_NEEDS_TIME,
+        FEATURE_NEEDS_TIME.format(table="gold.scores"),
+    ),
+    "feature-key-none": (
+        sdk_assets._FEATURE_KEY_NONE,
+        FEATURE_KEY_NONE.format(table="gold.scores"),
+    ),
+    "time-on-a-dimension": (sdk_assets._TIME_NEEDS_KIND, TIME_NEEDS_KIND),
+    "time-without-kind": (sdk_assets._TIME_NEEDS_KIND, TIME_NEEDS_KIND),
+    "feature-time-with-history": (sdk_assets._TIME_WITH_HISTORY, TIME_WITH_HISTORY),
+    "feature-time-in-key": (
+        sdk_assets._TIME_IN_KEY.format(time="day"),
+        TIME_IN_KEY.format(time="day"),
+    ),
+    "feature-time-with-merge": (
+        sdk_assets._FEATURE_NO_MERGE.format(time="day"),
+        FEATURE_NO_MERGE.format(time="day"),
+    ),
+}
+"""Each feature or `time` rule: the SDK's text (its `=` spelling) and core's (the header's)."""
+
+
+@pytest.mark.parametrize("name", sorted(_FEATURE_RULES))
+def test_the_feature_and_time_rules_refuse_with_the_same_rule_in_core_and_the_sdk(
+    name: str,
+) -> None:
+    """Both sides refuse each case first with the same rule, each in its own spelling."""
+    source = _PLAIN.replace("@asset()", f"@asset({_ARGUMENT_CASES[name]})")
+    sdk_text, core_text = _FEATURE_RULES[name]
+    assert _call(source) == sdk_text
+    assert _deploy_messages(source) == [core_text]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["feature-with-time", "feature-with-history", "feature-with-time-and-append", "fact-with-time"],
+)
+def test_a_feature_or_a_fact_with_its_time_is_accepted_by_both(name: str) -> None:
+    source = _PLAIN.replace("@asset()", f"@asset({_ARGUMENT_CASES[name]})")
+    assert _call(source) is None
+    parsed = _discovered(source)
+    assert parsed is not None
+    assert parsed.metadata.kind in ("feature", "fact")
+    namespace: dict[str, object] = {"__name__": "parity"}
+    exec(compile(source, _PATH, "exec"), namespace)  # nosec B102 -- the test's own literal
+    assert getattr(namespace["scores"], ASSET_ATTRIBUTE).time == parsed.metadata.time
+
+
+def test_a_history_feature_table_is_accepted_by_both() -> None:
+    source = _PLAIN.replace("@asset()", f"@asset({_ARGUMENT_CASES['feature-with-history']})")
+    assert _call(source) is None
+    parsed = _discovered(source)
+    assert parsed is not None
+    assert (parsed.metadata.kind, parsed.metadata.write, parsed.metadata.time) == (
+        "feature",
+        "history",
+        None,
+    )
+    assert sdk_assets.HISTORY_NEEDS_DIMENSION == HISTORY_NEEDS_DIMENSION
+
+
+def test_the_kinds_that_take_a_time_or_history_are_the_same_in_core_and_the_sdk() -> None:
+    assert sdk_assets._TIME_KINDS == TIME_KINDS == ("fact", "feature")
+    assert sdk_assets._HISTORY_KINDS == HISTORY_KINDS == ("dimension", "feature")

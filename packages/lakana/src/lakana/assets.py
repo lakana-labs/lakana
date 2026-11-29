@@ -143,8 +143,34 @@ HISTORY_NEEDS_DIMENSION = (
     "`write: history` keeps the versions of a dimension's or a feature table's rows; declare "
     "`kind: dimension` or `kind: feature`, with `grain:` and `key:`"
 )
-"""Why `write="history"` needs `kind="dimension"`; deploy says the same (a parity test pins
-both)."""
+"""Why `write="history"` needs `kind="dimension"` or `kind="feature"`; deploy says the same (a
+parity test pins both)."""
+_TIME_KINDS = ("fact", "feature")
+"""The kinds that may declare `time`; the same as deploy's (a parity test pins both)."""
+_HISTORY_KINDS = ("dimension", "feature")
+"""The kinds that may keep their rows' versions with ``write="history"``; the same as deploy's (a
+parity test pins both)."""
+_FEATURE_NEEDS_TIME = (
+    'a feature table needs its time: time="<column>" names the column from which each row\'s '
+    'values hold, or write="history" keeps versions whose valid_from and valid_to are the time'
+)
+_FEATURE_KEY_NONE = (
+    'a feature table needs a real key=, the columns that name the entity; key="none" is not allowed'
+)
+_TIME_NEEDS_KIND = (
+    'time= is for kind="feature" or kind="fact"; declare one of them, or remove time='
+)
+_TIME_WITH_HISTORY = (
+    'time= is not needed with write="history": the versions\' valid_from and valid_to are the '
+    "time; remove time="
+)
+_TIME_IN_KEY = (
+    "time= column {time!r} is also in key=; key= names the entity alone, so remove it from key="
+)
+_FEATURE_NO_MERGE = (
+    'write="merge" would overwrite a feature table\'s earlier values; use write="append" with '
+    "watermark={time!r}"
+)
 
 _UNSAFE_CATEGORIES = ("Cc", "Cf", "Cs", "Zl", "Zp")
 _BIDI_CONTROLS = frozenset("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e") | frozenset(
@@ -253,6 +279,9 @@ class AssetSpec:
         ``fact``, ``dimension``, ``wide``, ``staging`` or ``feature``; `None` when not declared.
     grain
         One line saying what one row is; `None` when not declared.
+    time
+        For a feature table (or a fact): the column from which each row's values hold; `None`
+        when not declared.
     references
         Column of this table → the table it refers to (``ns.table`` or ``ns.table.column``), or
         ``{"to": …, "at": …}`` for a table that keeps history.
@@ -289,6 +318,7 @@ class AssetSpec:
     close_missing: bool = False
     kind: str | None = None
     grain: str | None = None
+    time: str | None = None
     references: dict[str, str | dict[str, str]] = field(default_factory=dict)
     checks: dict[str, str] = field(default_factory=dict)
     measures: dict[str, dict[str, object]] = field(default_factory=dict)
@@ -557,7 +587,13 @@ def _unsafe_free_text(text: str) -> bool:
 
 
 def _check_model(
-    kind: object, grain: object, key: tuple[str, ...] | str, references: object, checks: object
+    kind: object,
+    grain: object,
+    key: tuple[str, ...] | str,
+    references: object,
+    checks: object,
+    time: object = None,
+    mode: str = "replace",
 ) -> tuple[str | None, str | None, dict[str, str | dict[str, str]], dict[str, str]]:
     """Read the decorator's model fields with the rules deploy applies.
 
@@ -573,6 +609,10 @@ def _check_model(
         Column → target table, or ``{"to": …, "at": …}``; `None` for none.
     checks
         Check family → failure mode; `None` for none.
+    time
+        The column from which a feature table's rows hold; `None` for none.
+    mode
+        `_check_write`'s write mode.
 
     Returns
     -------
@@ -586,13 +626,22 @@ def _check_model(
         is empty, long, several lines or unsafe, a reference column, target, mapping or `at`
         column deploy refuses,
         a `checks` family or mode that does not exist, a fact, dimension, wide or feature table
-        without what its kind needs, ``key="none"`` where the kind does not allow it, and a
-        `checks` family for which the asset declares nothing.
+        without what its kind needs, ``key="none"`` where the kind does not allow it, a `time`
+        that is empty or unsafe or that breaks a feature table's rules, and a `checks` family
+        for which the asset declares nothing.
     """
     if kind is not None and not isinstance(kind, str):
         raise ValueError("kind must be a string")
     if grain is not None and not isinstance(grain, str):
         raise ValueError("grain must be a string")
+    if time is not None and not isinstance(time, str):
+        raise ValueError("time must be a string")
+    if time == "":
+        raise ValueError(
+            "time must not be empty; name the column that says from when each row's values hold"
+        )
+    if time is not None and _unsafe(time):
+        raise ValueError(f"time {_IDENTIFIER_MESSAGE}")
     if checks is not None and (
         not isinstance(checks, Mapping)
         or not all(isinstance(k, str) and isinstance(v, str) for k, v in checks.items())
@@ -650,7 +699,7 @@ def _check_model(
             raise ValueError("checks takes only key, references and measures")
         if mode not in _CHECK_MODES:
             raise ValueError(f"checks: {family} must be block, keep or warn")
-    _check_kind_rules(kind, text, key, refs, modes)
+    _check_kind_rules(kind, text, key, refs, modes, time, mode)
     return kind, text, refs, modes
 
 
@@ -702,6 +751,8 @@ def _check_kind_rules(
     key: tuple[str, ...] | str,
     references: dict[str, str | dict[str, str]],
     checks: dict[str, str],
+    time: str | None = None,
+    mode: str = "replace",
 ) -> None:
     """Apply the rules of each kind to fields that are valid on their own.
 
@@ -717,11 +768,15 @@ def _check_kind_rules(
         Column → target table or ``{"to": …, "at": …}``; only its emptiness is read.
     checks
         Check family → failure mode.
+    time
+        The `time` column, already found safe, or `None`.
+    mode
+        The write mode.
 
     Raises
     ------
     ValueError
-        As `_check_model` says, for the rules between fields.
+        As `_check_model` says, for the rules between fields, in deploy's order.
     """
     article = {
         "fact": "a fact",
@@ -741,11 +796,25 @@ def _check_kind_rules(
             f"{article} needs key=: list the columns that identify one row, or write "
             'key="none" and say in grain why no columns are unique'
         )
-    if key == _KEY_NONE and kind not in ("fact", "wide"):
+    if key == _KEY_NONE and kind not in ("fact", "wide", "feature"):
         raise ValueError(
             "`key: none` is for a fact or a wide table whose rows no columns identify; "
             "declare `kind: fact` or `kind: wide`, or remove `key: none`"
         )
+    feature = kind == "feature"
+    if feature and time is None and mode != "history":
+        raise ValueError(_FEATURE_NEEDS_TIME)
+    if feature and key == _KEY_NONE:
+        raise ValueError(_FEATURE_KEY_NONE)
+    if time is not None:
+        if kind not in _TIME_KINDS:
+            raise ValueError(_TIME_NEEDS_KIND)
+        if feature and mode == "history":
+            raise ValueError(_TIME_WITH_HISTORY)
+        if feature and key != _KEY_NONE and time in key:
+            raise ValueError(_TIME_IN_KEY.format(time=time))
+        if feature and mode == "merge":
+            raise ValueError(_FEATURE_NO_MERGE.format(time=time))
     if "key" in checks and (not key or key == _KEY_NONE):
         raise ValueError(
             "checks: key sets how the key checks fail, but the asset declares no key; declare "
@@ -1211,6 +1280,7 @@ def asset(
     close_missing: bool | None = None,
     kind: str | None = None,
     grain: str | None = None,
+    time: str | None = None,
     references: Mapping[str, str | Mapping[str, str]] | None = None,
     checks: Mapping[str, str] | None = None,
     measures: Mapping[str, Mapping[str, object]] | None = None,
@@ -1275,10 +1345,13 @@ def asset(
         and needs `watermark`.
         ``merge``: rows whose `key` matches a row of the table update it, the others are
         added; nothing is deleted. Needs `key`.
+        ``history``: each run keeps the versions of every key's rows; only for
+        ``kind="dimension"`` or ``kind="feature"``.
     key
         The columns that identify a row: a list, or one string for a key of one column. It is
         also the key of ``write="merge"``. ``"none"`` says that no columns identify a row; only
-        for ``kind="fact"`` or ``kind="wide"``, never with ``merge``.
+        for ``kind="fact"`` or ``kind="wide"``, never with ``merge``. For ``kind="feature"`` it
+        names the entity (such as ``customer_id``), never the time.
     watermark
         The column whose largest value in the table the next run starts after: needed by
         ``write="append"``, optional for ``merge``.
@@ -1298,10 +1371,17 @@ def asset(
         returns. Never deletes.
     kind
         ``fact``, ``dimension``, ``wide``, ``staging`` or ``feature``. A fact and a wide table need
-        `grain` and `key`; a dimension needs `grain` and a real `key`; a staging table needs
-        nothing. Not allowed with ``output="artifact"``.
+        `grain` and `key`; a dimension needs `grain` and a real `key`; a feature table needs
+        `grain`, a real `key` (the entity) and its time: `time`, or ``write="history"``; a
+        staging table needs nothing. Not allowed with ``output="artifact"``.
     grain
         One line, at most 300 characters, saying what one row is.
+    time
+        For ``kind="feature"``: the column from which each row's values hold (a date or a
+        timestamp), so one row is the entity in `key` at that time. Never in `key`, and not
+        with ``write="history"`` (its versions' ``valid_from`` and ``valid_to`` are the time)
+        or ``write="merge"``. A ``kind="fact"`` may name it too: when each row happened. Not
+        allowed with another kind or with ``output="artifact"``.
     references
         Column of this table → the table it refers to, as ``ns.table`` (that table's single
         key column) or ``ns.table.column``; for a table that keeps history (``write="history"``),
@@ -1336,10 +1416,10 @@ def asset(
         distinct names or holds more than 16, a `write`, `key` or `watermark` deploy
         would refuse (also any of them on an artifact asset), an `evolve_schema` that is
         not a boolean, or is ``True`` on an artifact asset or with an append, a merge or a history
-        write, ``write="history"`` without ``kind="dimension"``, a `valid_from` or `close_missing`
-        that deploy would refuse, and a
-        `kind`, `grain`, `references`, `checks`, `measures` or `health` deploy would refuse (also
-        any of them on an artifact asset).
+        write, ``write="history"`` without ``kind="dimension"`` or ``kind="feature"``, a
+        `valid_from` or `close_missing` that deploy would refuse, and a
+        `kind`, `grain`, `time`, `references`, `checks`, `measures` or `health` deploy would
+        refuse (also any of them on an artifact asset).
     """
     if function is not None:
         raise TypeError(_PARENTHESES)
@@ -1376,6 +1456,7 @@ def asset(
             ("close_missing", close_missing),
             ("kind", kind),
             ("grain", grain),
+            ("time", time),
             ("references", references),
             ("checks", checks),
             ("measures", measures),
@@ -1397,8 +1478,8 @@ def asset(
     mode, key_columns, watermark_column = _check_write(
         write, key, watermark, valid_from, close_missing
     )
-    model = _check_model(kind, grain, key_columns, references, checks)
-    if mode == "history" and model[0] != "dimension":
+    model = _check_model(kind, grain, key_columns, references, checks, time, mode)
+    if mode == "history" and model[0] not in _HISTORY_KINDS:
         raise ValueError(HISTORY_NEEDS_DIMENSION)
     measured = _check_measures(measures, model[0], key_columns, model[3])
     checked_label = None if label is None else _check_label("label", label)
@@ -1428,6 +1509,7 @@ def asset(
         close_missing=bool(close_missing),
         kind=model[0],
         grain=model[1],
+        time=time,
         references=model[2],
         checks=model[3],
         measures=measured,

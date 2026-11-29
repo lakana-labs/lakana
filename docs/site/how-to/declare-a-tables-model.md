@@ -91,7 +91,7 @@ The time is never part of `key:`, and `key: none` is refused. Instead of `time:`
 can keep its history with `write: history`: its versions' `valid_from` and `valid_to` are then the
 time. `write: merge` is refused for a feature table with `time:`, because a merge on the entity
 alone would overwrite its earlier values. The rules are in
-[Model fields](../reference/asset-front-matter.md#rules-for-each-kind).
+[Rules for each kind](../reference/asset-front-matter.md#rules-for-each-kind).
 
 ## Deploy, and see the generated checks
 

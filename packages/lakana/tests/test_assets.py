@@ -465,8 +465,9 @@ UNSAFE_GRAIN = (
         ),
         (
             {"kind": "feature", "grain": "One row per customer.", "key": "none"},
-            "`key: none` is for a fact or a wide table whose rows no columns identify; "
-            "declare `kind: fact` or `kind: wide`, or remove `key: none`",
+            'a feature table needs its time: time="<column>" names the column from which each '
+            'row\'s values hold, or write="history" keeps versions whose valid_from and valid_to '
+            "are the time",
         ),
         (
             {"kind": "wide", "grain": "g"},
@@ -878,3 +879,100 @@ def test_a_bad_health_is_refused_with_the_next_step(value: object, message: str)
 def test_health_does_not_apply_to_an_artifact_asset() -> None:
     with pytest.raises(ValueError, match="health does not apply to an artifact asset; remove it"):
         lakana.asset(output="artifact", health="off")
+
+
+def test_a_feature_asset_keeps_its_time() -> None:
+    @asset(
+        inputs={},
+        kind="feature",
+        grain="One row per customer and day.",
+        key="customer_id",
+        time="day",
+    )
+    def f() -> None: ...
+
+    spec = getattr(f, ASSET_ATTRIBUTE)
+    assert (spec.kind, spec.key, spec.time) == ("feature", ("customer_id",), "day")
+    assert getattr(lakana.asset()(lambda: None), ASSET_ATTRIBUTE).time is None
+
+
+def test_a_fact_may_say_when_each_row_happened() -> None:
+    spec = getattr(
+        asset(kind="fact", grain="One row per order.", key="order_id", time="ordered_at")(
+            lambda: None
+        ),
+        ASSET_ATTRIBUTE,
+    )
+    assert (spec.kind, spec.time) == ("fact", "ordered_at")
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        (
+            {"kind": "feature", "grain": "g", "key": "id"},
+            'a feature table needs its time: time="<column>" names the column from which each '
+            'row\'s values hold, or write="history" keeps versions whose valid_from and valid_to '
+            "are the time",
+        ),
+        (
+            {"kind": "feature", "grain": "g", "key": "none", "time": "t"},
+            "a feature table needs a real key=, the columns that name the entity; "
+            'key="none" is not allowed',
+        ),
+        (
+            {"kind": "dimension", "grain": "g", "key": "id", "time": "t"},
+            'time= is for kind="feature" or kind="fact"; declare one of them, or remove time=',
+        ),
+        (
+            {"time": "t"},
+            'time= is for kind="feature" or kind="fact"; declare one of them, or remove time=',
+        ),
+        (
+            {"kind": "feature", "grain": "g", "key": "id", "time": "t", "write": "history"},
+            'time= is not needed with write="history": the versions\' valid_from and valid_to '
+            "are the time; remove time=",
+        ),
+        (
+            {"kind": "feature", "grain": "g", "key": ["id", "t"], "time": "t"},
+            "time= column 't' is also in key=; key= names the entity alone, so remove it from key=",
+        ),
+        (
+            {"kind": "feature", "grain": "g", "key": "id", "time": "t", "write": "merge"},
+            'write="merge" would overwrite a feature table\'s earlier values; use '
+            "write=\"append\" with watermark='t'",
+        ),
+        (
+            {"output": "artifact", "time": "t"},
+            "time does not apply to an artifact asset; remove it",
+        ),
+        ({"time": 3}, "time must be a string"),
+        (
+            {"time": ""},
+            "time must not be empty; name the column that says from when each row's values hold",
+        ),
+        ({"time": "d\u200bay"}, f"time {lakana.assets._IDENTIFIER_MESSAGE}"),
+    ],
+)
+def test_the_decorator_refuses_what_deploy_refuses(kwargs: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValueError, match=re.escape(message)) as caught:
+        asset(inputs={}, **kwargs)
+    assert str(caught.value) == message
+
+
+def test_history_works_for_a_feature_table() -> None:
+    spec = getattr(
+        asset(inputs={}, kind="feature", grain="g", key="id", write="history")(lambda: None),
+        ASSET_ATTRIBUTE,
+    )
+    assert (spec.kind, spec.write, spec.time) == ("feature", "history", None)
+
+
+def test_the_history_text_says_dimension_or_feature() -> None:
+    assert lakana.assets.HISTORY_NEEDS_DIMENSION == (
+        "`write: history` keeps the versions of a dimension's or a feature table's rows; "
+        "declare `kind: dimension` or `kind: feature`, with `grain:` and `key:`"
+    )
+    with pytest.raises(ValueError) as caught:
+        asset(kind="fact", grain="g", key="id", write="history")
+    assert str(caught.value) == lakana.assets.HISTORY_NEEDS_DIMENSION
