@@ -107,7 +107,11 @@ describe("SignInSettings", () => {
     await typeLengths(user, "60", "1440");
     const from = server.sent.length;
 
-    await user.click(within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", { name: "Save" }));
+    await user.click(
+      within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", {
+        name: "Save",
+      }),
+    );
 
     expect(await screen.findByText("Saved. New sessions use these lengths.")).toBeInTheDocument();
     expect(webauthn.get).toHaveBeenCalledTimes(1);
@@ -129,7 +133,11 @@ describe("SignInSettings", () => {
     const { user, server } = renderShell("/settings/sign-in", { routes: staleRoutes() });
     await typeLengths(user, "60", "1440");
 
-    await user.click(within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", { name: "Save" }));
+    await user.click(
+      within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", {
+        name: "Save",
+      }),
+    );
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "The passkey request was cancelled or took too long. Try again when you are ready.",
@@ -151,7 +159,11 @@ describe("SignInSettings", () => {
     });
     await typeLengths(user, "60", "1440");
 
-    await user.click(within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", { name: "Save" }));
+    await user.click(
+      within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", {
+        name: "Save",
+      }),
+    );
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(
@@ -169,13 +181,20 @@ describe("SignInSettings", () => {
     fakeWebAuthn();
     const { user } = renderShell("/settings/sign-in", { routes: staleRoutes() });
     await typeLengths(user, "60", "1440");
-    const save = within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", { name: "Save" });
+    const save = within(screen.getByRole("region", { name: "Session lengths" })).getByRole(
+      "button",
+      { name: "Save" },
+    );
 
     await user.click(save);
 
     expect(await screen.findByText("Saved. New sessions use these lengths.")).toBeInTheDocument();
     await waitFor(() => {
-      expect(within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", { name: "Save" })).toHaveFocus();
+      expect(
+        within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", {
+          name: "Save",
+        }),
+      ).toHaveFocus();
     });
     expect(screen.getByRole("textbox", { name: "Idle timeout in minutes" })).toHaveValue("60");
   });
@@ -216,7 +235,11 @@ describe("SignInSettings", () => {
     const input = await screen.findByRole("textbox", { name: field });
     await user.clear(input);
     await user.type(input, value);
-    await user.click(within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", { name: "Save" }));
+    await user.click(
+      within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", {
+        name: "Save",
+      }),
+    );
 
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
     expect(server.sent.some((request) => request.method === "PATCH")).toBe(false);
@@ -230,7 +253,11 @@ describe("SignInSettings", () => {
     const absolute = await screen.findByRole("textbox", { name: "Longest session in minutes" });
     await user.clear(absolute);
     await user.type(absolute, "600");
-    await user.click(within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", { name: "Save" }));
+    await user.click(
+      within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", {
+        name: "Save",
+      }),
+    );
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "The longest session cannot be shorter than the idle timeout (720 minutes).",
@@ -252,7 +279,11 @@ describe("SignInSettings", () => {
     const idle = await screen.findByRole("textbox", { name: "Idle timeout in minutes" });
     await user.clear(idle);
     await user.type(idle, "60");
-    await user.click(within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", { name: "Save" }));
+    await user.click(
+      within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", {
+        name: "Save",
+      }),
+    );
 
     expect(await screen.findByText("Saved. New sessions use these lengths.")).toBeInTheDocument();
     expect(server.sent.at(-1)?.body).toEqual({
@@ -272,7 +303,11 @@ describe("SignInSettings", () => {
     });
     await screen.findByRole("textbox", { name: "Idle timeout in minutes" });
 
-    await user.click(within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", { name: "Save" }));
+    await user.click(
+      within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", {
+        name: "Save",
+      }),
+    );
 
     expectPending(
       within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", {
@@ -296,7 +331,11 @@ describe("SignInSettings", () => {
     });
 
     await screen.findByRole("textbox", { name: "Idle timeout in minutes" });
-    await user.click(within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", { name: "Save" }));
+    await user.click(
+      within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", {
+        name: "Save",
+      }),
+    );
 
     expect(await screen.findByRole("alert")).toHaveTextContent("You need the ADMIN role.");
   });
@@ -374,7 +413,11 @@ describe("SignInSettings", () => {
     await user.type(field, "90");
     const from = server.sent.length;
 
-    await user.click(within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", { name: "Save" }));
+    await user.click(
+      within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", {
+        name: "Save",
+      }),
+    );
 
     expect(await screen.findByText("Saved. New sessions use these lengths.")).toBeInTheDocument();
     expect(webauthn.get).toHaveBeenCalledTimes(1);
@@ -400,7 +443,11 @@ describe("SignInSettings", () => {
     await user.clear(field);
     await user.type(field, typed);
 
-    await user.click(within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", { name: "Save" }));
+    await user.click(
+      within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", {
+        name: "Save",
+      }),
+    );
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "The token window is between 1 and 365 days. Enter a whole number in that range.",
@@ -423,7 +470,11 @@ describe("SignInSettings", () => {
     expect(screen.queryByRole("region", { name: "Single sign-on" })).not.toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Token window in days" })).not.toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/provider|token window/i);
-    await user.click(within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", { name: "Save" }));
+    await user.click(
+      within(screen.getByRole("region", { name: "Session lengths" })).getByRole("button", {
+        name: "Save",
+      }),
+    );
     await screen.findByText("Saved. New sessions use these lengths.");
     expect(webauthn.get).toHaveBeenCalledTimes(1);
     expect(server.sent.at(-1)?.body).not.toHaveProperty("token_provider_window_days");
@@ -511,4 +562,3 @@ describe("SignInSettings", () => {
     expect(server.sent.some((request) => request.method === "PATCH")).toBe(false);
   });
 });
-

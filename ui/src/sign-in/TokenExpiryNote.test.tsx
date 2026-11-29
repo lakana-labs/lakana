@@ -21,10 +21,9 @@ describe("TokenExpiryNote", () => {
       /^Your API token laptop stops working on .*2026.*\. Create a new one under API tokens and use it instead\.$/,
     );
     expect(items[1]).toHaveTextContent(/nightlyU\+202Eexport/);
-    expect(within(items[0] as HTMLElement).getByRole("link", { name: "API tokens" })).toHaveAttribute(
-      "href",
-      "/account",
-    );
+    expect(
+      within(items[0] as HTMLElement).getByRole("link", { name: "API tokens" }),
+    ).toHaveAttribute("href", "/account");
   });
 
   it("shows nothing without such a token", async () => {

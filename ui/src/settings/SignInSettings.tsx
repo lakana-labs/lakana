@@ -73,6 +73,55 @@ function within(value: number | null, min: number, max: number): value is number
   return value !== null && value >= min && value <= max;
 }
 
+/** Properties of {@link SaveFoot}. */
+interface SaveFootProps {
+  /** Whether the save runs. */
+  readonly busy: boolean;
+  /** The sentence once saved; empty before. */
+  readonly saved: string;
+  /** The refusal, or null. */
+  readonly error: string | null;
+  /** Whether the refusal is the missing passkey, which links to adding one. */
+  readonly addPasskey: boolean;
+}
+
+/**
+ * A form's foot: Save, the saved sentence, and the refusal with its next step.
+ *
+ * @param props - The state of the save.
+ * @param props.busy - Whether the save runs.
+ * @param props.saved - The sentence once saved.
+ * @param props.error - The refusal.
+ * @param props.addPasskey - Whether the refusal links to adding a passkey.
+ * @returns The foot.
+ */
+function SaveFoot({ busy, saved, error, addPasskey }: SaveFootProps): JSX.Element {
+  const { t } = useTranslation();
+  return (
+    <>
+      <div className="step-actions">
+        <PendingButton type="submit" className="button button-primary" pending={busy}>
+          {t("settings.signIn.save")}
+        </PendingButton>
+      </div>
+      <p className="step-status" role="status">
+        {saved}
+      </p>
+      {error !== null && (
+        <p className="step-error" role="alert">
+          {error}
+          {addPasskey && (
+            <>
+              {" "}
+              <Link to="/account">{t("passkey.add")}</Link>
+            </>
+          )}
+        </p>
+      )}
+    </>
+  );
+}
+
 /** Properties of {@link LengthsForm}. */
 interface LengthsFormProps {
   /** The settings as read. */
@@ -185,25 +234,12 @@ function LengthsForm({ current }: LengthsFormProps): JSX.Element {
         </TextField>
       )}
       <p>{t("settings.signIn.appliesLater")}</p>
-      <div className="step-actions">
-        <PendingButton type="submit" className="button button-primary" pending={attempt.busy}>
-          {t("settings.signIn.save")}
-        </PendingButton>
-      </div>
-      <p className="step-status" role="status">
-        {saved ? t("settings.signIn.saved") : ""}
-      </p>
-      {error !== null && (
-        <p className="step-error" role="alert">
-          {error}
-          {problem === null && attempt.addPasskey && (
-            <>
-              {" "}
-              <Link to="/account">{t("passkey.add")}</Link>
-            </>
-          )}
-        </p>
-      )}
+      <SaveFoot
+        busy={attempt.busy}
+        saved={saved ? t("settings.signIn.saved") : ""}
+        error={error}
+        addPasskey={problem === null && attempt.addPasskey}
+      />
     </Form>
   );
 }
@@ -238,8 +274,7 @@ function TokenPolicyForm({ current }: LengthsFormProps): JSX.Element {
         const personDays = whole(person);
         const serviceDays = whole(service);
         const fits =
-          within(personDays, bounds.min, bounds.max) &&
-          within(serviceDays, bounds.min, bounds.max);
+          within(personDays, bounds.min, bounds.max) && within(serviceDays, bounds.min, bounds.max);
         const refused = fits ? null : t("settings.signIn.tokens.outOfBounds", bounds);
         setProblem(refused);
         if (refused !== null) {
@@ -273,25 +308,12 @@ function TokenPolicyForm({ current }: LengthsFormProps): JSX.Element {
         <CheckboxButton className="checkbox">{t("settings.signIn.tokens.never")}</CheckboxButton>
         <Text slot="description">{t("settings.signIn.tokens.neverHelp")}</Text>
       </CheckboxField>
-      <div className="step-actions">
-        <PendingButton type="submit" className="button button-primary" pending={attempt.busy}>
-          {t("settings.signIn.save")}
-        </PendingButton>
-      </div>
-      <p className="step-status" role="status">
-        {saved ? t("settings.signIn.tokens.saved") : ""}
-      </p>
-      {error !== null && (
-        <p className="step-error" role="alert">
-          {error}
-          {problem === null && attempt.addPasskey && (
-            <>
-              {" "}
-              <Link to="/account">{t("passkey.add")}</Link>
-            </>
-          )}
-        </p>
-      )}
+      <SaveFoot
+        busy={attempt.busy}
+        saved={saved ? t("settings.signIn.tokens.saved") : ""}
+        error={error}
+        addPasskey={problem === null && attempt.addPasskey}
+      />
     </Form>
   );
 }

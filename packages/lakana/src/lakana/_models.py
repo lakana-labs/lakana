@@ -1947,9 +1947,9 @@ class SignInBounds:
     token_provider_window_days_max
         The longest token window, in days.
     token_max_days_min
-        The shortest maximum lifetime of new tokens, in days.
+        The least either maximum lifetime of new tokens may be set to, in days.
     token_max_days_max
-        The longest maximum lifetime of new tokens, in days.
+        The most either maximum lifetime of new tokens may be set to, in days.
     """
 
     idle_timeout_minutes_min: int

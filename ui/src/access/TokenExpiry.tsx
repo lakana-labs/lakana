@@ -18,7 +18,7 @@ import "./tokenStrings";
  * @param token - The token.
  * @returns True when the server says so.
  */
-export function exceedsPolicy(token: TokenOut): boolean {
+function exceedsPolicy(token: TokenOut): boolean {
   return token.exceeds_policy === true;
 }
 
@@ -50,7 +50,13 @@ export function ExpiresCell({ token }: { readonly token: TokenOut }): JSX.Elemen
  * @param props.tokens - The tokens.
  * @returns The note, or nothing.
  */
-export function ExceedsNote({ tokens }: { readonly tokens: readonly TokenOut[] }): JSX.Element | null {
+export function ExceedsNote({
+  tokens,
+}: {
+  readonly tokens: readonly TokenOut[];
+}): JSX.Element | null {
   const { t } = useTranslation();
-  return tokens.some(exceedsPolicy) ? <p className="panel-note">{t("tokens.exceedsNote")}</p> : null;
+  return tokens.some(exceedsPolicy) ? (
+    <p className="panel-note">{t("tokens.exceedsNote")}</p>
+  ) : null;
 }

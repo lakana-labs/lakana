@@ -2153,8 +2153,8 @@ The limits an administrator may set the session lengths between, in minutes.
 | `absolute_lifetime_minutes_max` | `int` | The longest absolute lifetime. |
 | `token_provider_window_days_min` | `int` | The shortest token window, in days. |
 | `token_provider_window_days_max` | `int` | The longest token window, in days. |
-| `token_max_days_min` | `int` | The shortest maximum lifetime of new tokens, in days. |
-| `token_max_days_max` | `int` | The longest maximum lifetime of new tokens, in days. |
+| `token_max_days_min` | `int` | The least either maximum lifetime of new tokens may be set to, in days. |
+| `token_max_days_max` | `int` | The most either maximum lifetime of new tokens may be set to, in days. |
 
 ## `SignInProvider`
 

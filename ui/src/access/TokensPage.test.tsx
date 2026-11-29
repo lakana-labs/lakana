@@ -556,4 +556,3 @@ describe("TokensPage's sorts", () => {
     ).toBeVisible();
   });
 });
-
