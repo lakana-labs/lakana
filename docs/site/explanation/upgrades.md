@@ -175,6 +175,18 @@ answers of `GET` and `PATCH /api/v1/settings/sign-in` gain `default_token_days`,
 settings and their bounds, a listed token `exceeds_policy`, a new token `expires_at`, and
 `GET /api/v1/whoami` `expiring_tokens`.
 
+### A row filter or column mask can compare a `timestamptz` column with a moment
+
+No migration. A row filter or column mask may now compare a `timestamptz` column with a moment
+written with its offset from UTC, `TIMESTAMPTZ '2026-01-01 00:00:00+00:00'`, and keeps the same rows
+whatever time zone the host runs in, on an Iceberg table and a Parquet table; a CSV or JSON table,
+whose timestamps the engine reads in the host's zone, refuses such a moment. Only that exact form is
+accepted: a moment without an offset,
+a zone name, `Z` or a space before the offset is refused when the policy is created. A date or
+timestamp literal against a `timestamptz` column stays refused, so no existing filter changes; the
+refusal now names the literal to write. See
+[Filter rows](../how-to/filter-rows.md#an-expression-must-not-fail-on-any-stored-value).
+
 ### A SQL table asset can drop or retype a column with `evolve_schema: true`
 
 No migration. A SQL asset that replaces its table (`materialize: table`, the default) may now say

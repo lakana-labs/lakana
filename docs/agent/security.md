@@ -105,8 +105,8 @@ types checked and the `schema_id` stored are one read. The same `TableDescriptio
 `field_ids` the policy stores (`policy.field_binding.bind_policy`, through
 `policy.columns.binding_for`), so schema id, types and binding are one read. Rules: a comparison is
 accepted only when DuckDB's implicit cast cannot fail. Both sides are of one kind (text; date/timestamp; otherwise
-the same type; a `timestamptz` only with a `timestamptz` column, because the read does not pin the
-time zone). For numbers, a literal must be exactly representable in the column's type (integer
+the same type; a `timestamptz` only with a `timestamptz` column or a `TIMESTAMPTZ` literal with
+its offset from UTC, because the read does not pin the time zone). For numbers, a literal must be exactly representable in the column's type (integer
 range, `decimal(p,s)` places and digits with no exponent, finite and in range for floats), and two
 columns must be integers, `float`/`double`, or decimals of the same precision and scale. A
 comparison with `NULL` is refused. `AND`/`OR`/`NOT` and a filter as a whole need booleans; a minus
@@ -120,10 +120,27 @@ closed list of the exact names pyarrow prints (decimals from two integers). It i
 from a type string, because a raw-zone struct's field name is free text. A column of any other
 type (struct, list, map, nanosecond timestamp, unknown) has no cast, and creation allows only
 `NULL` or the column itself as its mask. Creation accepts only values that cast cannot fail on. The check and the cast apply to Iceberg and Parquet tables only (`policy.columns.type_checks_apply`, from `TableDescription.file_format`): a CSV or JSON table has no stored schema, DuckDB infers its own types at read time, so its filters are checked against the subset only and its masks are stored with `type_checked` false. A type the table does not declare in a form the check knows is refused (fail
-closed, never guessed). The only conversion a policy may contain is a typed `DATE '...'` or
-`TIMESTAMP '...'` literal, which `validate_restricted_expression` accepts only for a string literal
-that is a real date or moment in the exact `YYYY-MM-DD[ HH:MM:SS[.ffffff]]` form; it is a constant, so it
-cannot fail on a stored value. Any other `CAST`, `TRY_CAST` or `::` stays outside the subset.
+closed, never guessed). The only conversion a policy may contain is a typed `DATE '...'`,
+`TIMESTAMP '...'` or `TIMESTAMPTZ '...'` literal, which `validate_restricted_expression` accepts
+only for a string literal that is a real date or moment in the exact `YYYY-MM-DD[ HH:MM:SS[.ffffff]]`
+form, and for `TIMESTAMPTZ` only as `YYYY-MM-DD HH:MM:SS[.ffffff]+HH:MM` with an offset from -12:00
+to +14:00 written right after the seconds; it is a constant, so it cannot fail on a stored value.
+The offset is what keeps a filter on a `timestamptz` column host-independent (#175): the read
+leaves the session's `TimeZone` at the host's (only the other modes pin UTC), and DuckDB reads a
+`TIMESTAMPTZ` text without an offset in that zone, and the text after a space (`... +00:00`,
+`... UTC`) as a zone name, which fails every read. So no form but the exact offset is accepted,
+and on a type-checked table no `DATE` or `TIMESTAMP` value is compared with a `timestamptz` (that
+conversion is in the host's zone too). A CSV or JSON table has no type check
+(`type_checks_apply`), and DuckDB reads its timestamps and dates without a zone, so a `TIMESTAMPTZ`
+literal there would be compared after a conversion in the host's zone: a filter or mask on such a
+table that holds one is refused (`refuse_zoned_literal_without_types`). A Parquet
+`timestamp[ns, tz=…]` column is read as TIMESTAMPTZ_NS and the literal is cast up to it, which
+fails outside the nanosecond range, so such a column gets the `ns` kind
+(`cast_types.is_zoned_nanoseconds`) and the literal's UTC moment is checked against that range.
+`test_a_filter_on_a_timestamptz_column_selects_the_same_rows_in_every_time_zone`,
+`test_a_mask_written_as_a_moment_reads_the_same_instant_in_every_time_zone` and
+`test_a_moment_is_refused_on_a_csv_table_whose_reads_move_with_the_time_zone` (`lakana-worker`)
+read with `TZ` set to Tokyo and to Los Angeles. Any other `CAST`, `TRY_CAST` or `::` stays outside the subset.
 A comparison of a date with a timestamp is accepted, and the read compiles its date side to
 `TRY_CAST(<date> AS <timestamp type>)` (`query_rewrite._compiled_row_filter`, from the column
 types in `TableSource.mask_types`): a date outside the timestamp range becomes `NULL`, the

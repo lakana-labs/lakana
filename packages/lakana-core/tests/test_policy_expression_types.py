@@ -14,6 +14,7 @@ from lakana_core.policy.expression_types import (
     _rule_for,
     _Type,
     check_expression_types,
+    refuse_zoned_literal_without_types,
 )
 
 COLUMNS = [
@@ -263,7 +264,6 @@ def test_a_filter_that_reads_no_column_is_checked_without_a_table() -> None:
         "born = DATE '2026-1-1'",
         "seen = TIMESTAMP 'banana'",
         "seen = TIMESTAMP '2026-01-01T00:00:00'",
-        "seen = TIMESTAMPTZ '2026-01-01 00:00:00+00'",
         "seen = TIMESTAMP '2026-01-01 00:00'",
         "seen = TIMESTAMP '2026-01-01 00:00:00.1234567'",
         "seen = TIMESTAMP '2026-01-01 00:00:00.12x'",
@@ -614,11 +614,104 @@ def test_a_clash_of_column_names_in_letter_case_is_refused_and_a_mask_is_typed_e
     check_expression_types("'***'", kind="mask", columns=columns, masked_column="Email")
 
 
-def test_timestamptz_literals_are_refused_with_the_reason() -> None:
-    """The message says why a time-zone-aware value is not accepted yet."""
-    message = _refusal("seen = TIMESTAMPTZ '2026-01-01 00:00:00+00'")
-    assert "UTC" not in message
-    assert "not supported yet" in message
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "seen_tz >= TIMESTAMPTZ '2026-01-01 00:00:00+00:00'",
+        "seen_tz < TIMESTAMPTZ '2026-01-01 09:00:00+09:00'",
+        "seen_tz > TIMESTAMPTZ '2025-12-31 16:00:00-08:00'",
+        "seen_tz = TIMESTAMPTZ '2026-01-01 00:00:00.250+05:30'",
+        "seen_tz <> TIMESTAMPTZ '2026-01-01 00:00:00.123456-12:00'",
+        "seen_tz <= TIMESTAMPTZ '2026-01-01 00:00:00+14:00'",
+        "TIMESTAMPTZ '2026-01-01 00:00:00+00:00' <= seen_tz",
+        "seen_tz >= TIMESTAMP WITH TIME ZONE '2026-01-01 00:00:00+00:00'",
+        "seen_tz >= TIMESTAMPTZ '0001-01-01 00:00:00+01:00'",
+        "seen_tz < TIMESTAMPTZ '9999-12-31 23:59:59.999999-12:00'",
+        "seen_tz >= TIMESTAMPTZ '2026-01-01 00:00:00+00:00' AND "
+        "seen_tz < TIMESTAMPTZ '2027-01-01 00:00:00+00:00'",
+    ],
+)
+def test_a_timestamptz_column_compares_with_a_moment_written_with_its_offset(
+    expression: str,
+) -> None:
+    """A literal with an explicit offset from UTC is one moment on every host (#175)."""
+    check_expression_types(expression, kind="filter", columns=COLUMNS)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2026-01-01 00:00:00",
+        "2026-01-01",
+        "2026-01-01 00:00:00 +00:00",
+        "2026-01-01 00:00:00+00",
+        "2026-01-01 00:00:00+0000",
+        "2026-01-01 00:00:00Z",
+        "2026-01-01 00:00:00 UTC",
+        "2026-01-01 00:00:00 Europe/Berlin",
+        "2026-01-01T00:00:00+00:00",
+        "2026-01-01 00:00+00:00",
+        "2026-13-01 00:00:00+00:00",
+        "2026-01-01 00:00:00.1234567+00:00",
+        "2026-01-01 00:00:00+14:01",
+        "2026-01-01 00:00:00+15:00",
+        "2026-01-01 00:00:00-12:01",
+        "2026-01-01 00:00:00+05:60",
+        "2026-01-01 00:00:00+1:00",
+        "2026-01-01+01:00",
+        "2026-01-01 00:00:00+05-30",
+        "2026-01-01 00:00:00+0a:00",
+        "2026-01-01 00:00:00\u00b100:00",
+        "2026-01-01 00:00:00+\u0661\u0662:00",
+        "banana",
+    ],
+)
+def test_a_timestamptz_literal_without_an_exact_offset_is_refused_at_creation(text: str) -> None:
+    """Only `YYYY-MM-DD HH:MM:SS[.ffffff]+HH:MM` is one moment whatever the host's time zone.
+
+    Without an offset the engine reads the text in the host's time zone; with a space before the
+    offset, or a zone name, it reads the rest as a zone name, which fails every query.
+    """
+    message = _refusal(f"seen_tz >= TIMESTAMPTZ '{text}'")
+    assert "is not a valid expression" in message
+    assert "is not a moment with its offset from UTC" in message
+    assert "TIMESTAMPTZ 'YYYY-MM-DD HH:MM:SS+HH:MM'" in message
+    assert "from -12:00 to +14:00" in message
+    assert "TIMESTAMPTZ '2026-01-01 00:00:00+00:00'" in message
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "seen > TIMESTAMPTZ '2026-01-01 00:00:00+00:00'",
+        "TIMESTAMPTZ '2026-01-01 00:00:00+00:00' < seen",
+        "born < TIMESTAMPTZ '2026-01-01 00:00:00+00:00'",
+        "seen_tz > TIMESTAMP '2026-01-01 00:00:00'",
+        "TIMESTAMPTZ '2026-01-01 00:00:00+00:00' = DATE '2026-01-01'",
+        "code = TIMESTAMPTZ '2026-01-01 00:00:00+00:00'",
+    ],
+)
+def test_a_moment_with_an_offset_compares_only_with_a_timestamptz(expression: str) -> None:
+    """Converting between a zoned and a plain value depends on the host's time zone."""
+    message = _refusal(expression)
+    assert "is timestamptz; the read does not fix a time zone" in message
+    assert (
+        "Compare it with another timestamptz column, or with a moment written with its offset "
+        "from UTC, such as TIMESTAMPTZ '2026-01-01 00:00:00+00:00'." in message
+    )
+
+
+def test_a_mask_on_a_timestamptz_column_can_be_a_moment_with_its_offset() -> None:
+    """The mask keeps the column's type and means one moment on every host."""
+    mask = "TIMESTAMPTZ '1970-01-01 00:00:00+00:00'"
+    assert check_expression_types(mask, kind="mask", columns=COLUMNS, masked_column="seen_tz")
+    message = _refusal("'x'", kind="mask", masked="seen_tz")
+    assert (
+        "`seen_tz` is timestamptz, but the mask is text. Use a value of its own type: "
+        "TIMESTAMPTZ '1970-01-01 00:00:00+00:00' or NULL." in message
+    )
+    message = _refusal(mask, kind="mask", masked="seen")
+    assert "`seen` is timestamp, but the mask is timestamptz" in message
 
 
 def test_a_decimal_without_parameters_has_duckdbs_default_precision_and_scale() -> None:
@@ -802,3 +895,57 @@ def test_a_mask_on_a_nanosecond_timestamp_still_has_its_own_expression_checked()
         check_expression_types("substr(c, 1, 2)", kind="mask", columns=columns, masked_column="c")
     with pytest.raises(ValidationError, match="but the mask is boolean"):
         check_expression_types("code = 'x'", kind="mask", columns=columns, masked_column="c")
+
+
+_NS_ZONED = [ColumnSpec(name="c", type=_stored(pa.timestamp("ns", tz="UTC")), nullable=True)]
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "c >= TIMESTAMPTZ '0001-01-01 00:00:00+01:00'",
+        "c < TIMESTAMPTZ '9999-12-31 23:59:59-12:00'",
+        "TIMESTAMPTZ '1677-09-21 00:12:43.145224+00:00' < c",
+        "c > TIMESTAMPTZ '2262-04-12 00:00:00+00:00'",
+    ],
+)
+def test_a_moment_outside_the_nanosecond_range_is_refused_for_a_zoned_nanosecond_column(
+    expression: str,
+) -> None:
+    """DuckDB reads such a column as TIMESTAMPTZ_NS and casts the literal up to it (#175)."""
+    with pytest.raises(ValidationError) as caught:
+        check_expression_types(expression, kind="filter", columns=_NS_ZONED)
+    assert "`c` is timestamp[ns, tz=UTC]; compare it with a moment from" in str(caught.value)
+    assert _NS_RANGE in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "c >= TIMESTAMPTZ '2026-01-01 00:00:00+00:00'",
+        "c >= TIMESTAMPTZ '1677-09-21 01:12:43.145225+01:00'",
+        "c = c",
+    ],
+)
+def test_a_moment_inside_the_nanosecond_range_is_accepted_for_a_zoned_nanosecond_column(
+    expression: str,
+) -> None:
+    check_expression_types(expression, kind="filter", columns=_NS_ZONED)
+
+
+def test_a_mask_on_a_zoned_nanosecond_column_is_still_cast() -> None:
+    """Only the comparison check reads the unit; the mask keeps its TIMESTAMPTZ cast."""
+    mask = "TIMESTAMPTZ '1970-01-01 00:00:00+00:00'"
+    assert check_expression_types(mask, kind="mask", columns=_NS_ZONED, masked_column="c")
+
+
+@pytest.mark.parametrize("kind", ["filter", "mask"])
+def test_a_moment_is_refused_in_a_policy_on_a_table_without_stored_types(kind: str) -> None:
+    """A CSV or JSON file's timestamps are read in the host's zone (#175)."""
+    expression = "seen >= TIMESTAMPTZ '2026-01-01 00:00:00+00:00'"
+    with pytest.raises(ValidationError) as caught:
+        refuse_zoned_literal_without_types(expression, kind=kind, table="raw.events")  # ty: ignore[invalid-argument-type]
+    message = str(caught.value)
+    assert "raw.events is a CSV or JSON file, whose columns have no stored types" in message
+    assert "Load the file into a table (lakana load)" in message
+    refuse_zoned_literal_without_types("seen >= '2026'", kind=kind, table="raw.events")  # ty: ignore[invalid-argument-type]

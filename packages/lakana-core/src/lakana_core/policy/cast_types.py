@@ -75,7 +75,9 @@ which has no cast target here (`arrow_cast_type` gives `None`), only a type for 
 
 _MAX_PRECISION = 38
 _ZONED_UNITS = ("s", "ms", "us", "ns")
-"""DuckDB reads a Parquet timestamp with a zone as TIMESTAMPTZ at every unit."""
+"""The units of a Parquet timestamp with a zone. DuckDB reads `s`, `ms` and `us` as TIMESTAMPTZ
+and `ns` as TIMESTAMPTZ_NS, which sqlglot has no name for: `arrow_type` gives TIMESTAMPTZ for
+each, the cast target of a mask, and `is_zoned_nanoseconds` tells the type check the unit."""
 _TZ_CHARACTERS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/_+-:")
 
 
@@ -120,6 +122,25 @@ def iceberg_cast_type(field_type: IcebergType) -> exp.DataType | None:
         return _decimal(field_type.precision, field_type.scale)
     kind = _ICEBERG.get(type(field_type))
     return None if kind is None else exp.DataType(this=kind)
+
+
+def is_zoned_nanoseconds(stored: str) -> bool:
+    """Say whether a stored Arrow name is a nanosecond timestamp with a zone.
+
+    DuckDB reads such a column as TIMESTAMPTZ_NS and casts a moment it is compared with up to
+    nanoseconds, which fails outside 1677-09-21 to 2262-04-11 (#175).
+
+    Parameters
+    ----------
+    stored
+        The type as `schema_inference.infer_schema` stored it.
+
+    Returns
+    -------
+    bool
+        `True` for a name `arrow_type` reads as a zoned timestamp of unit `ns`.
+    """
+    return stored.startswith("timestamp[ns, tz=") and arrow_type(stored) is not None
 
 
 def arrow_type(stored: str) -> tuple[exp.DType, tuple[int, ...]] | None:

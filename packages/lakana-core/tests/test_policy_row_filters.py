@@ -1018,9 +1018,9 @@ def _page_quotes() -> list[str]:
     ]
 
 
-def test_the_page_quotes_nineteen_refusals() -> None:
+def test_the_page_quotes_twenty_one_refusals() -> None:
     """The table the next tests read has the rows they expect."""
-    assert len(_page_quotes()) == 19
+    assert len(_page_quotes()) == 21
 
 
 def _create_error(session: Session, expression: str = "id > 1", **override: str) -> Exception:
@@ -1268,6 +1268,28 @@ def test_a_bad_typed_date_is_refused_as_the_page_says(session: Session) -> None:
         _create_filter(session, "born = DATE '2026-13-01'")
     [quoted] = [q for q in _page_quotes() if q.startswith("'born = DATE '2026-13-01''")]
     assert str(caught.value).startswith(quoted.removesuffix(" ...").rstrip())
+
+
+@pytest.mark.parametrize(
+    "expression",
+    ["seen >= TIMESTAMPTZ '2026-01-01 00:00:00 UTC'", "seen > TIMESTAMP '2026-01-01 00:00:00'"],
+)
+def test_a_timestamptz_comparison_without_an_offset_is_refused_as_the_page_says(
+    session: Session, expression: str
+) -> None:
+    """The two `timestamptz` rows of the page: the code's first words (#175)."""
+    catalog = FakeColumnCatalog(names=["seen"], types={"seen": "timestamptz"}, schema_id=7)
+    with pytest.raises(ValidationError) as caught:
+        _create_filter(session, expression, catalog)
+    [quoted] = [q for q in _page_quotes() if q.startswith(f"'{expression}'")]
+    assert str(caught.value).startswith(quoted.removesuffix(" ...").rstrip())
+
+
+def test_a_timestamptz_column_takes_a_moment_with_its_offset(session: Session) -> None:
+    """The page's example is accepted (#175)."""
+    catalog = FakeColumnCatalog(names=["seen"], types={"seen": "timestamptz"}, schema_id=7)
+    expression = "seen >= TIMESTAMPTZ '2026-01-01 00:00:00+00:00'"
+    assert _create_filter(session, expression, catalog).expression == expression
 
 
 @pytest.mark.parametrize("file_format", ["csv", "json"])
@@ -1524,3 +1546,13 @@ def test_row_filters_take_no_column_sort(session: Session) -> None:
     with pytest.raises(ValidationError, match="`sort` must be one of: created, on, who; got"):
         service.list_page(_admin(), sort="column")
     assert service.list_page(_admin(), sort="on", order="desc").items == []
+
+
+@pytest.mark.parametrize("file_format", ["csv", "json"])
+def test_a_moment_with_its_offset_is_refused_on_a_csv_or_json_table(
+    session: Session, file_format: str
+) -> None:
+    """Without stored types the file's timestamps are read in the host's zone (#175)."""
+    catalog = FakeColumnCatalog(names=["seen"], types={"seen": "string"}, file_format=file_format)
+    with pytest.raises(ValidationError, match="is a CSV or JSON file, whose columns have no"):
+        _create_filter(session, "seen >= TIMESTAMPTZ '2026-01-01 00:00:00+00:00'", catalog)
