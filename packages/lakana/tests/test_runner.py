@@ -59,8 +59,10 @@ from lakana.resources import tables as tables_module
 from lakana.runner import (
     DESCRIPTION_VERSIONS,
     MAX_ERROR_MESSAGE_CHARS,
+    TRAINING_SET_DUPLICATE,
     AssetLoadError,
     TaskDescription,
+    TrainingSetRead,
     _import_dependencies,
     main,
     parse_description,
@@ -3115,11 +3117,11 @@ _ARTIFACT_INPUT = {
 @pytest.mark.parametrize(
     ("overrides", "fragment"),
     [
-        ({"version": 1}, "expected a version 2, 3 or 4 document"),
-        ({"version": 5}, "expected a version 2, 3 or 4 document"),
-        ({"version": 2.0}, "expected a version 2, 3 or 4 document"),
-        ({"version": True}, "expected a version 2, 3 or 4 document"),
-        ({"version": "2"}, "expected a version 2, 3 or 4 document"),
+        ({"version": 1}, "expected a version 2, 3, 4 or 5 document"),
+        ({"version": 6}, "expected a version 2, 3, 4 or 5 document"),
+        ({"version": 2.0}, "expected a version 2, 3, 4 or 5 document"),
+        ({"version": True}, "expected a version 2, 3, 4 or 5 document"),
+        ({"version": "2"}, "expected a version 2, 3, 4 or 5 document"),
         ({"output": "model"}, "output must be 'table' or 'artifact'"),
         ({"output": None}, "output must be 'table' or 'artifact'"),
         ({"output": ["table"]}, "output must be 'table' or 'artifact'"),
@@ -3435,13 +3437,14 @@ def test_a_description_may_leave_decimals_out(world: _World) -> None:
     assert parse_description(world.description(decimals=None)).decimals is None
 
 
-def test_the_harness_reads_versions_2_3_and_4() -> None:
+def test_the_harness_reads_versions_2_to_5() -> None:
     """`decimals`, read with a default on both sides, needed no new version; the write mode did.
 
-    A worker sends version 3 only to an asset that uses its fields, and version 4 only to a
-    history asset, so a harness of the previous release keeps running every other asset.
+    A worker sends version 3 only to an asset that uses its fields, version 4 only to a history
+    asset and version 5 only to an asset with a training set, so a harness of the previous
+    release keeps running every other asset.
     """
-    assert DESCRIPTION_VERSIONS == (2, 3, 4)
+    assert DESCRIPTION_VERSIONS == (2, 3, 4, 5)
 
 
 def _nested() -> pa.Table:
@@ -4530,7 +4533,7 @@ def test_a_version_3_description_is_parsed(world: _World) -> None:
         ({"connections": {"crm": "postgresql"}}, "connections must map each declared connection"),
         ({"connections": {"crm": {}}}, "connections must map each declared connection"),
         ({"connections": {"crm": {"kind": 3}}}, "connections must map each declared connection"),
-        ({"version": 5}, "expected a version 2, 3 or 4 document"),
+        ({"version": 6}, "expected a version 2, 3, 4 or 5 document"),
     ],
 )
 def test_a_version_3_description_checks_its_fields(
@@ -5006,3 +5009,250 @@ def test_a_returned_type_whose_name_cannot_be_read_is_named_unknown() -> None:
 
     with pytest.raises(InvalidResult, match="got an unknown type"):
         _artifact_harness._returned_text(Odd())
+
+
+_TS_SQL = (
+    'SELECT s.*, f0."segment"\nFROM "gold"."spine" AS s\nASOF LEFT JOIN "gold"."segments" AS f0'
+)
+"""The training set's read, as the worker would have built it (the harness never builds one)."""
+_TS_TABLES = ["gold.segments", "gold.spine"]
+_TRAIN = pa.table(
+    {
+        "customer_id": pa.array([1, 2], pa.int64()),
+        "spend": pa.array([Decimal("12.50"), None], pa.decimal128(10, 2)),
+        "segment": pa.array(["a", "b"], pa.string()),
+    }
+)
+
+
+def _v5(write: str = "replace", **training_sets: object) -> dict[str, object]:
+    """Build the version 5 keys of a description: the write keys, then `training_sets`.
+
+    Parameters
+    ----------
+    write
+        The write mode; a history write also gets its history object.
+    **training_sets
+        Parameter → its read object; one ``train`` read by default.
+
+    Returns
+    -------
+    dict
+        Overrides for `_World.run` and `_World.description`.
+    """
+    key = ["customer_id"] if write in ("merge", "history") else []
+    fields: dict[str, object] = {**_v3(write, key=key), "version": 5}
+    if write == "history":
+        fields["history"] = {"valid_from": None, "close_missing": False}
+    fields["training_sets"] = training_sets or {"train": {"sql": _TS_SQL, "tables": _TS_TABLES}}
+    return fields
+
+
+def _training_world(world: _World, body: str, write: str = "replace") -> dict[str, object]:
+    """Write an asset that reads `obs` and the training set `train`; script the read.
+
+    Parameters
+    ----------
+    world
+        The world.
+    body
+        The function's body.
+    write
+        The write mode of the description.
+
+    Returns
+    -------
+    dict
+        The description overrides.
+    """
+    _write_asset(
+        world,
+        body,
+        signature="obs, train",
+        inputs=(
+            "inputs={'obs': 'silver.weather', 'train': lakana.training_set("
+            "spine='gold.spine', features=['gold.segments'])}"
+        ),
+    )
+    path = world.root / "assets" / "gold" / "scores.py"
+    path.write_text("import lakana\n" + path.read_text())
+    world.client.queries.results[_TS_SQL] = _TRAIN
+    return _v5(write)
+
+
+def test_a_version_5_description_is_read(world: _World) -> None:
+    description = parse_description(world.description(**_v5()))
+    assert description.training_sets == {
+        "train": TrainingSetRead(_TS_SQL, ("gold.segments", "gold.spine"))
+    }
+    assert description.inputs == {"obs": "silver.weather"}
+    assert (description.write, description.key, description.table_exists) == ("replace", (), True)
+
+
+@pytest.mark.parametrize(
+    ("write", "method"), [("merge", "merge"), ("history", "history"), ("append", "append")]
+)
+def test_a_version_5_description_keeps_its_write_mode(
+    world: _World, write: str, method: str
+) -> None:
+    """A training set never turns a merge, a history write or an append into a replace."""
+    overrides = _training_world(world, "return train", write)
+    if write == "append":
+        overrides["watermark"] = {"column": "customer_id", "value": None}
+    description = parse_description(world.description(**overrides))
+    assert description.write == write
+    assert world.run(**overrides) == 0, world.record()
+    (call,) = world.client.tables.calls
+    assert call["method"] == method
+    if write != "append":
+        assert call["key"] == ["customer_id"]
+
+
+def test_a_version_5_history_description_reads_its_history_object(world: _World) -> None:
+    fields = _v5("history")
+    fields["history"] = {"valid_from": "at", "close_missing": True}
+    description = parse_description(world.description(**fields))
+    assert (description.write, description.valid_from, description.close_missing) == (
+        "history",
+        "at",
+        True,
+    )
+
+
+_TS_SHAPE = "training_sets must map each training set's parameter to its read"
+
+
+@pytest.mark.parametrize(
+    ("overrides", "fragment"),
+    [
+        ({"training_sets": None}, _TS_SHAPE),
+        ({"training_sets": {}}, _TS_SHAPE),
+        ({"training_sets": []}, _TS_SHAPE),
+        ({"training_sets": {"train": "SELECT 1"}}, _TS_SHAPE),
+        ({"training_sets": {"train": {"sql": "", "tables": _TS_TABLES}}}, _TS_SHAPE),
+        ({"training_sets": {"train": {"sql": 1, "tables": _TS_TABLES}}}, _TS_SHAPE),
+        ({"training_sets": {"train": {"sql": _TS_SQL}}}, _TS_SHAPE),
+        ({"training_sets": {"train": {"sql": _TS_SQL, "tables": []}}}, _TS_SHAPE),
+        ({"training_sets": {"train": {"sql": _TS_SQL, "tables": "gold.spine"}}}, _TS_SHAPE),
+        ({"training_sets": {"train": {"sql": _TS_SQL, "tables": [""]}}}, _TS_SHAPE),
+        ({"training_sets": {"train": {"sql": _TS_SQL, "tables": [3]}}}, _TS_SHAPE),
+        ({"training_sets": {"": {"sql": _TS_SQL, "tables": _TS_TABLES}}}, _TS_SHAPE),
+        ({"training_sets": {"a b": {"sql": _TS_SQL, "tables": _TS_TABLES}}}, _TS_SHAPE),
+        ({"training_sets": {"1x": {"sql": _TS_SQL, "tables": _TS_TABLES}}}, _TS_SHAPE),
+        (
+            {"training_sets": {"obs": {"sql": _TS_SQL, "tables": _TS_TABLES}}},
+            "a training set's parameter must not also be an input",
+        ),
+        ({"write": None}, "write must be 'replace', 'append', 'merge' or 'history'"),
+        ({"version": 4}, "training_sets is for a version 5 document only"),
+    ],
+)
+def test_a_version_5_description_checks_its_training_sets(
+    world: _World, overrides: dict[str, object], fragment: str
+) -> None:
+    with pytest.raises(ValueError, match=fragment) as caught:
+        parse_description(world.description(**{**_v5(), **overrides}))
+    assert "SELECT" not in str(caught.value)
+
+
+@pytest.mark.parametrize("decimals", ["float", "exact"])
+def test_a_training_set_reaches_the_function_as_one_frame(world: _World, decimals: str) -> None:
+    """The read's rows arrive as one `pl.DataFrame`; decimals are floats unless exact."""
+    expected = "pl.Float64" if decimals == "float" else "pl.Decimal(10, 2)"
+    body = (
+        "assert isinstance(train, pl.DataFrame)\n"
+        f"assert train.schema['spend'] == {expected}, train.schema\n"
+        "assert train['segment'].to_list() == ['a', 'b']\n"
+        "assert obs.height == 2\n"
+        "return train.select('customer_id', 'segment')"
+    )
+    overrides = _training_world(world, body)
+    assert world.run(decimals=decimals, **overrides) == 0, world.record()
+    assert world.client.queries.submitted == [(_SELECT, "dev"), (_TS_SQL, "dev")]
+    assert world.client.queries.runs[1].waited == [120.0]
+    (call,) = world.client.tables.calls
+    assert call["method"] == "replace"
+    data = call["data"]
+    assert isinstance(data, pa.Table)
+    assert data.to_pydict() == {"customer_id": [1, 2], "segment": ["a", "b"]}
+
+
+@pytest.mark.parametrize("second", ["segment", "SEGMENT"])
+def test_a_column_twice_in_the_result_is_refused_in_words(world: _World, second: str) -> None:
+    """Never Polars' own error: the user is told which name and what to do."""
+    overrides = _training_world(world, "return train")
+    world.client.queries.results[_TS_SQL] = pa.Table.from_arrays(
+        [pa.array([1]), pa.array(["a"]), pa.array(["b"])],
+        names=["customer_id", "segment", second],
+    )
+    assert world.run(**overrides) == 1
+    record = world.record()
+    assert record["phase"] == "inputs"
+    assert record["retryable"] is False
+    assert record["message"] == TRAINING_SET_DUPLICATE.format(parameter="train", column=second)
+    assert world.client.tables.calls == []
+
+
+def test_the_duplicate_text_is_the_one_the_brief_gives() -> None:
+    assert TRAINING_SET_DUPLICATE == (
+        "training set {parameter!r}: column {column!r} appears more than once (from the spine "
+        "and a feature table, or from two feature tables); take the columns you need by name "
+        '("table.column"), or rename one in its asset'
+    )
+
+
+def test_a_failed_training_set_read_says_what_to_check(world: _World) -> None:
+    overrides = _training_world(world, "return train")
+    reason = "Binder Error: Could not find key customer_id"
+    world.client.queries.results[_TS_SQL] = QueryFailed(reason, cause="invalid_query")
+    record = _failing(world, "return train", **overrides)
+    assert record["phase"] == "inputs"
+    assert record["message"] == (
+        f"reading input 'train' (training set of gold.segments, gold.spine) failed: {reason}"
+        + runner._TRAINING_SET_HINT
+    )
+    assert runner._TRAINING_SET_HINT == (
+        " Check that the spine's time column and each feature table's time are a date or a "
+        "timestamp, and that the spine has every feature table's key columns."
+    )
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        TimeoutError(),
+        PermissionDenied("may read only its declared inputs", status=403),
+        QueryFailed("may read only its declared inputs", cause="permission_denied"),
+        QueryFailed("Table 'gold.spine' does not exist.", cause="not_found"),
+    ],
+)
+def test_a_training_set_read_that_timed_out_or_was_refused_gets_no_hint(
+    world: _World, error: Exception
+) -> None:
+    overrides = _training_world(world, "return train")
+    world.client.queries.results[_TS_SQL] = error
+    message = str(_failing(world, "return train", **overrides)["message"])
+    assert message.startswith("reading input 'train' (training set of gold.segments, gold.spine)")
+    assert "Check that the spine" not in message
+
+
+def test_a_training_set_over_the_result_limit_gets_the_size_hint(world: _World) -> None:
+    overrides = _training_world(world, "return train")
+    world.client.queries.results[_TS_SQL] = QueryFailed("too large", cause="result_too_large")
+    record = _failing(world, "return train", **overrides)
+    assert str(record["message"]).endswith(runner._INPUT_HINT)
+    assert record["retryable"] is False
+
+
+def test_the_upload_names_every_training_set_table_as_a_source(world: _World) -> None:
+    overrides = _training_world(world, "return train")
+    overrides["training_sets"] = {
+        "train": {"sql": _TS_SQL, "tables": _TS_TABLES},
+        "more": {"sql": _TS_SQL, "tables": ["gold.spine", "silver.weather", "gold.extra"]},
+    }
+    path = world.root / "assets" / "gold" / "scores.py"
+    path.write_text(path.read_text().replace("def f(obs, train)", "def f(obs, train, more)"))
+    assert world.run(**overrides) == 0, world.record()
+    (call,) = world.client.tables.calls
+    assert call["sources"] == ["gold.extra", "gold.segments", "gold.spine", "silver.weather"]
+    assert call["source_versions"] == {}
