@@ -24,7 +24,10 @@ from lakana_core.policy.columns import (
     type_checks_apply,
     validate_for_table,
 )
-from lakana_core.policy.expression_types import check_expression_types
+from lakana_core.policy.expression_types import (
+    check_expression_types,
+    refuse_zoned_literal_without_types,
+)
 from lakana_core.policy.expressions import columns_of
 from lakana_core.policy.field_binding import PolicyBinding
 from lakana_core.policy.shown import COLUMN_MASK_SORTS, PolicyShowing
@@ -89,6 +92,8 @@ def _check_column_exists(
         typed = type_checks_apply(description) and check_expression_types(
             expression, kind="mask", columns=description.columns, masked_column=column
         )
+        if not type_checks_apply(description):
+            refuse_zoned_literal_without_types(expression, kind="mask", table=dotted)
         # After the type check, so a column the table lacks gets its message, which names the
         # expression, before the binding's.
         binding = binding_for(description, columns_of(expression), masked_column=column)
