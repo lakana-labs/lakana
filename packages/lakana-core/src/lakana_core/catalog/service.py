@@ -436,6 +436,7 @@ from lakana_core.projects.definition import (
     owned_by_git,
     passes_content_gate,
 )
+from lakana_core.projects.history_columns import surrogate_column
 from lakana_core.projects.layers import LAYERS
 from lakana_core.projects.parse import sql_file_references
 from lakana_core.projects.translations import MAX_LANGUAGES
@@ -8620,11 +8621,12 @@ class CatalogService:
             all_waiting,
             {name: lacked for name in columns_added},
             lacked,
+            open_versions.column(surrogate_column(ref.dotted())).to_pylist(),
         )
         if not plan.changed and not schema_updates:
-            if store_waiting is not None:
+            if store_waiting is not None and self._still_current(row.id, loaded.metadata_location):
                 store_waiting()
-                self._session.commit()
+            self._session.commit()
             return HistoryResult(None, 0, 0, 0, table_id=row.id)
         schema_diff = SchemaDiff(
             added=tuple(
@@ -8741,16 +8743,21 @@ class CatalogService:
         stored: Mapping[int, bytes],
         added: Mapping[str, Sequence[str]],
         lacked: Sequence[str],
+        seen: Sequence[str],
     ) -> Callable[[], None] | None:
         """Build the step that brings the record of waiting versions up to date after a write.
 
         A version waits only while every run since its column was added lacked its key: each run
         takes off the keys it gave (with a value or with NULL) and the versions it closed, so a
         later value for such a key is a change. A row left empty, or one whose field id the schema
-        no longer has (a set-back add), is deleted. The step runs as `commit_table`'s
-        `after_swap`, after the pointer swap and in its transaction, so a write that loses the
-        race to another one never reaches it and a write refused before the swap changes nothing;
-        a run that commits nothing runs it on its own.
+        no longer has (a set-back add), is deleted.
+
+        The step reads each row again under a row lock and takes this run's keys off what is
+        stored then, so a run that wrote the record since this one read it keeps its own change.
+        It runs as `commit_table`'s `after_swap`, after the pointer swap and in its transaction:
+        a write that loses the race to another one never reaches it, and a write refused before
+        the swap changes nothing. A run that commits nothing runs it on its own, under the lock
+        of the table's row and only while the table is as the run read it (`_still_current`).
 
         Parameters
         ----------
@@ -8759,11 +8766,14 @@ class CatalogService:
         schema
             The schema the write gives the table.
         stored
-            The stored record, by field id (`_waiting_keys`).
+            The record as the run read it, by field id (`_waiting_keys`): only which rows to look
+            at again.
         added
             By column the write adds, the keys it leaves waiting (`keys_lacked`).
         lacked
             The surrogate keys of the open versions that stay open and whose key the batch lacks.
+        seen
+            The surrogate keys of every open version the run read.
 
         Returns
         -------
@@ -8772,38 +8782,77 @@ class CatalogService:
         """
         ids = {field.field_id for field in schema.fields}
         still = set(lacked)
-        changes: dict[int, list[str] | None] = {}
+        taken = {key for key in seen if key not in still}
+        new_rows = {schema.find_field(name).field_id: list(keys) for name, keys in added.items()}
+        touched: list[int] = list(new_rows)
         for field_id, packed in stored.items():
-            if field_id not in ids:
-                changes[field_id] = None
+            if field_id in new_rows:
                 continue
-            keys = unpack_waiting_keys(packed)
-            left = [k for k in keys if k in still]
-            if len(left) != len(keys):
-                changes[field_id] = left or None
-        for name, keys in added.items():
-            changes[schema.find_field(name).field_id] = list(keys) or None
-        if not changes:
+            if field_id not in ids or any(k in taken for k in unpack_waiting_keys(packed)):
+                touched.append(field_id)
+        if not touched:
             return None
 
         def store() -> None:
-            for field_id, keys in changes.items():
-                found = self._session.get(HistoryWaitingFill, (table_id, field_id))
-                if keys is None:
+            for field_id in touched:
+                found = self._session.scalars(
+                    select(HistoryWaitingFill)
+                    .where(
+                        HistoryWaitingFill.table_id == table_id,
+                        HistoryWaitingFill.field_id == field_id,
+                    )
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                ).one_or_none()
+                if field_id in new_rows:
+                    keys: list[str] = new_rows[field_id]
+                elif found is None or field_id not in ids:
+                    keys = []
+                else:
+                    keys = [k for k in unpack_waiting_keys(found.surrogate_keys) if k not in taken]
+                if not keys:
                     if found is not None:
                         self._session.delete(found)
-                    continue
-                packed = pack_waiting_keys(keys)
-                if found is None:
+                elif found is None:
                     self._session.add(
                         HistoryWaitingFill(
-                            table_id=table_id, field_id=field_id, surrogate_keys=packed
+                            table_id=table_id,
+                            field_id=field_id,
+                            surrogate_keys=pack_waiting_keys(keys),
                         )
                     )
                 else:
-                    found.surrogate_keys = packed
+                    found.surrogate_keys = pack_waiting_keys(keys)
+            self._session.flush()
 
         return store
+
+    def _still_current(self, table_id: uuid.UUID, metadata_location: str) -> bool:
+        """Lock a table's row and say whether it still points at the metadata a run read.
+
+        A committing write holds this lock from its pointer swap to its commit, so a run that
+        commits nothing and writes the record of waiting versions waits for it, then finds the
+        table changed and leaves the record to the next run.
+
+        Parameters
+        ----------
+        table_id
+            The table.
+        metadata_location
+            The metadata file the run read.
+
+        Returns
+        -------
+        bool
+            Whether the row still names it.
+        """
+        current = self._session.scalar(
+            select(Table.metadata_location)
+            .where(Table.id == table_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return current == metadata_location
 
     def _commit_added_columns(
         self,

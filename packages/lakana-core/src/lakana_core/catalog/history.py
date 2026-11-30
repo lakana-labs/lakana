@@ -2155,8 +2155,8 @@ def too_many_waiting_bytes_message(
     return (
         f"The record of the open versions of {table} that wait for a first value of an added "
         f"column holds {_mib(read)}, more than LAKANA_RUN__MAX_HISTORY_OPEN_BYTES "
-        f"({_mib(cap)}) allows for it and the open versions together, so no open "
-        "version was read and nothing was written. Ask an operator to raise "
+        f"({cap} bytes, {cap / 1024**2:.1f} MiB) allows for it and the open versions together, "
+        "so no open version was read and nothing was written. Ask an operator to raise "
         f"LAKANA_RUN__MAX_HISTORY_OPEN_BYTES together with the {holder}'s memory."
     )
 

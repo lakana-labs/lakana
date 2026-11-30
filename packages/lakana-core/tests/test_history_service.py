@@ -1741,7 +1741,7 @@ def test_the_waiting_record_counts_against_the_open_bytes_setting(hist: Hist) ->
     assert str(info.value).startswith(
         "The record of the open versions of gold.dim_customer that wait for a first value of an "
         "added column holds 16 bytes (0.0 MiB), more than LAKANA_RUN__MAX_HISTORY_OPEN_BYTES "
-        "(15 bytes (0.0 MiB)) allows for it and the open versions together, so no open version "
+        "(15 bytes, 0.0 MiB) allows for it and the open versions together, so no open version "
         "was read and nothing was written."
     )
     real = service_module.read_open_versions
@@ -1787,3 +1787,16 @@ def test_a_run_takes_the_keys_it_gives_off_the_waiting_record(hist: Hist) -> Non
     hist.session.expire_all()
     (stored,) = hist.session.scalars(select(HistoryWaitingFill)).all()
     assert len(unpack_waiting_keys(stored.surrogate_keys)) == 1
+
+    with mock.patch.object(service_module, "run_clock", return_value=T3):
+        closed = hist.service.history(
+            hist.admin,
+            hist.ref(),
+            batch([("A", "north"), ("B", "south")], ["x", None]),
+            key=["customer_id"],
+            close_missing=True,
+        )
+
+    assert (closed.versions_closed, closed.closed_missing) == (1, 1)
+    hist.session.expire_all()
+    assert hist.session.scalars(select(HistoryWaitingFill)).all() == []

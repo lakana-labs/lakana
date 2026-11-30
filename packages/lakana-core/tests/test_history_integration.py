@@ -20,13 +20,18 @@ from testcontainers.postgres import PostgresContainer
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef
 from lakana_core.bootstrap import ensure_bootstrap_principal
 from lakana_core.catalog import service as service_module
-from lakana_core.catalog.history import HistoryResult, read_last_ends
+from lakana_core.catalog.history import (
+    HistoryResult,
+    read_last_ends,
+    read_open_versions,
+    unpack_waiting_keys,
+)
 from lakana_core.catalog.service import CatalogService
 from lakana_core.config import DatabaseConfig, StorageConfig
 from lakana_core.db import create_engine
 from lakana_core.errors import ConflictError, ValidationError
 from lakana_core.identifiers import NamespacePath, TableRef
-from lakana_core.models import AuditEvent, AuditEventType, Base
+from lakana_core.models import AuditEvent, AuditEventType, Base, HistoryWaitingFill
 from lakana_core.storage.resolver import StorageResolver
 
 pytestmark = pytest.mark.integration
@@ -360,3 +365,113 @@ def test_a_uuid_key_is_refused_on_postgres_and_seaweedfs(stack: Stack) -> None:
     )
     with Session(stack.engine) as session:
         assert not stack.catalog(session).table_exists(stack.admin, ref)
+
+
+def _segments(rows: list[tuple[str, str]], segments: list[str | None]) -> pa.Table:
+    """Build an asset's result with the added column `segment`.
+
+    Parameters
+    ----------
+    rows
+        ``(customer_id, region)`` tuples.
+    segments
+        The `segment` of each row.
+
+    Returns
+    -------
+    pa.Table
+        The rows.
+    """
+    return _batch(rows).append_column("segment", pa.array(segments, pa.string()))
+
+
+def _waiting_keys(stack: Stack, ref: TableRef) -> list[list[str]]:
+    """Read the waiting keys of each record row of a table.
+
+    Parameters
+    ----------
+    stack
+        The stack.
+    ref
+        The table.
+
+    Returns
+    -------
+    list of list of str
+        The keys per row, by field id.
+    """
+    with Session(stack.engine) as session:
+        table_id = stack.catalog(session).load_table(stack.admin, ref).uuid
+        rows = session.scalars(
+            select(HistoryWaitingFill)
+            .where(HistoryWaitingFill.table_id == table_id)
+            .order_by(HistoryWaitingFill.field_id)
+        ).all()
+        return [unpack_waiting_keys(row.surrogate_keys) for row in rows]
+
+
+@pytest.mark.parametrize("first", ["unchanged", "committing"])
+def test_two_runs_at_once_never_put_back_a_key_the_other_gave(stack: Stack, first: str) -> None:
+    """A run that commits nothing and one that commits, interleaved both ways (#426).
+
+    The record holds K and J. The unchanged run gives K with NULL and commits nothing; the
+    committing run gives J with a new region. The run that reads the record first writes it
+    last, so a write from its old copy would bring back the key the other run gave.
+    """
+    ref = dataclasses.replace(REF, name=f"dim_waiting_{first}")
+    base = [("A", "north"), ("K", "north"), ("J", "north")]
+    with (
+        Session(stack.engine) as session,
+        mock.patch.object(service_module, "run_clock", return_value=T1),
+    ):
+        stack.catalog(session).history(
+            stack.admin, ref, _batch(base), key=["customer_id"], expected_snapshot_id="none"
+        )
+    with (
+        Session(stack.engine) as session,
+        mock.patch.object(service_module, "run_clock", return_value=T2),
+    ):
+        stack.catalog(session).history(
+            stack.admin, ref, _segments([("A", "north")], ["x"]), key=["customer_id"]
+        )
+    assert [len(keys) for keys in _waiting_keys(stack, ref)] == [2]
+    unchanged = _segments([("A", "north"), ("K", "north")], ["x", None])
+    committing = _segments([("A", "north"), ("J", "south")], ["x", None])
+    real = service_module.keys_lacked
+    calls = {"n": 0}
+
+    def write(rows: pa.Table) -> HistoryResult:
+        with (
+            Session(stack.engine) as session,
+            mock.patch.object(service_module, "run_clock", return_value=T3),
+        ):
+            return stack.catalog(session).history(stack.admin, ref, rows, key=["customer_id"])
+
+    def interleaving(*args: object, **kwargs: object) -> object:
+        calls["n"] += 1
+        found = real(*args, **kwargs)  # ty: ignore[invalid-argument-type]
+        if calls["n"] == 1:
+            write(committing if first == "unchanged" else unchanged)
+        return found
+
+    with mock.patch.object(service_module, "keys_lacked", side_effect=interleaving):
+        write(unchanged if first == "unchanged" else committing)
+
+    with Session(stack.engine) as session:
+        table = stack.catalog(session).load_table(stack.admin, ref)
+        file_io = StorageResolver(session).for_environment("dev").file_io
+        rows = read_open_versions(
+            table.metadata,
+            file_io,
+            max_rows=None,
+            max_bytes=None,
+            table=ref.dotted(),
+            holder="server",
+        )
+    current = {r["customer_id"]: r["region"] for r in rows.to_pylist()}
+    assert current == {"A": "north", "K": "north", "J": "south"}
+    surrogate = f"{ref.name}_key"
+    k_key = next(r[surrogate] for r in rows.to_pylist() if r["customer_id"] == "K")
+    # J was given by the committing run in both orders and never comes back. The run that
+    # commits nothing leaves K to the next run when the table changed under it.
+    assert _waiting_keys(stack, ref) == ([[k_key]] if first == "unchanged" else [])
