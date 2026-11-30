@@ -2363,7 +2363,7 @@ class TokenIssueIn(BaseModel):
     """
 
     name: str
-    expires_in_days: int | None = Field(default=None, ge=1, le=100_000)
+    expires_in_days: int | None = Field(default=None, ge=1)
     no_expiry: bool = False
 
 

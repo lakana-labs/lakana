@@ -6565,10 +6565,28 @@ Core: `lakana_core.identity.token_policy`, applied in `PatService.issue`; settin
   `allow_no_expiry` in `before` and `after`, in the same transaction, ADMIN role and step-up as the
   session lengths. A stored value is read strictly (`_whole_number`: JSON `true` is never a number
   of days), and anything unreadable falls back to the default, which is the strict side.
-- **Enforcement stays in `PatService.verify`,** which every credential path calls: REST and the
-  Iceberg REST catalog (`deps.get_principal`), a session a local link started from the token
-  (`source_pat_id`, ended as `token_revoked`), a task token minted with it (`_minting_pat_works`).
-  There is no PostgreSQL-wire endpoint. An expired token's 401 (`EXPIRED_MESSAGE`) names the
+- **Widening the policy needs a browser session and a fresh passkey touch** (maintainer decision,
+  2026-11-30). `SessionService.set_limits` refuses a change that `token_policy.widens` (either
+  maximum grows, or `allow_no_expiry` turns on) when `p.session is None`, whoever the
+  administrator: `PermissionDenied(WIDEN_FROM_BROWSER)`, which names Settings → Sign-in, audited
+  unconditionally as `AUTHORIZATION_DENIED` (`operation: widen_token_policy`, `reason:
+  not_from_a_browser`). A session goes through `require_step_up` as for the session lengths. Why:
+  the general rule lets a token skip step-up, but a stolen administrator's token must not be able
+  to switch on tokens that never expire and mint one. Narrowing (a shorter maximum, turning
+  `allow_no_expiry` off) stays open to a token, so `lakana sign-in settings` offers only those
+  (`--token-max-days`, `--service-account-token-max-days`, `--no-tokens-without-expiry`). Pins:
+  `test_token_policy.py` (`test_a_token_cannot_widen_the_policy`, `test_a_token_may_narrow_the_policy`,
+  `test_a_browser_widens_only_after_a_fresh_touch`), `test_token_expiry.py`
+  (`test_a_token_only_narrows_the_policy`, `test_a_stale_touch_or_a_non_administrator_changes_nothing`).
+- **Expiry is checked in three places, with one boundary.** A PAT is refused from its `expires_at`
+  on (`expires_at <= now`) by `PatService.verify` (REST and the Iceberg REST catalog, through
+  `deps.get_principal`), by `sessions._pat_valid` (a session a local link started from the token,
+  `source_pat_id`, ended as `token_revoked`) and by `task_tokens._minting_pat_works` (a task
+  token minted with it). A change to the condition in one of them goes into the other two in the
+  same change. There is no PostgreSQL-wire endpoint. `token_expiry` also refuses an expiry that
+  is not in the future, and judges a number of days (`expires_in_days`, the REST and CLI form)
+  against the maximum before working out a date, so any number past it gets the message that
+  names the limit. An expired token's 401 (`EXPIRED_MESSAGE`) names the
   date and the next step; it is raised only after the secret verified, so it tells nothing to
   someone without the token. Pins: `test_token_policy.py` (core), `test_token_expiry.py` (server:
   the 401 on `/api/v1/whoami` and `/v1/dev/namespaces`).

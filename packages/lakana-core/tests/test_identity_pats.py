@@ -161,12 +161,16 @@ def test_verify_rejects_an_expired_pat(session: Session) -> None:
     """A PAT past its expiry fails verification even with the right secret."""
     _add_principal(session, "alice")
     service = PatService(session, AllowAllAuthorization())
-    issued = service.issue(
-        _admin(session), "alice", name="laptop", expires_at=datetime.now(UTC) - timedelta(seconds=1)
-    )
+    issued = service.issue(_admin(session), "alice", name="laptop")
     parsed = parse_token(issued.token, "lakana_pat")
     assert parsed is not None
     _, secret = parsed
+    session.execute(
+        update(PersonalAccessToken)
+        .where(PersonalAccessToken.key_id == issued.key_id)
+        .values(expires_at=datetime.now(UTC) - timedelta(seconds=1))
+    )
+    session.commit()
     with pytest.raises(AuthenticationError):
         service.verify(issued.key_id, secret)
 

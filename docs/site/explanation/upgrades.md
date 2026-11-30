@@ -147,11 +147,14 @@ No migration. A personal or service-account token issued from this release on ex
 days unless its request says otherwise (`lakana token issue NAME LABEL --expires-in 30d`,
 `expires_in_days` over REST, **Expires** in the web interface), and at most after the instance's
 maximum, 90 days for people and for service accounts unless an administrator raises it (up to 365
-days: Settings → Sign-in, **API tokens**, or `lakana sign-in settings --token-max-days DAYS
---service-account-token-max-days DAYS`). A longer expiry is refused with `422` naming the limit. A
-token that never expires (`--expires-in never`, `no_expiry`) is refused unless an administrator
-allows it for the instance (`lakana sign-in settings --allow-tokens-without-expiry`; off by
-default); each one is then recorded in the audit log as `PAT_ISSUED` with `no_expiry: true`.
+days, in Settings → Sign-in, **API tokens**). A longer expiry is refused with `422` naming the
+limit. A token that never expires (`--expires-in never`, `no_expiry`) is refused unless an
+administrator allows it for the instance there (off by default); each one is then recorded in the
+audit log as `PAT_ISSUED` with `no_expiry: true`. Widening these rules, a longer maximum or
+allowing tokens without expiry, takes the web interface and a passkey touch: a token, the command
+line's included, is refused with `403`. With a token an administrator may only narrow them
+(`lakana sign-in settings --token-max-days DAYS --service-account-token-max-days DAYS
+--no-tokens-without-expiry`).
 `lakana login`'s token keeps its 90 days, or the shorter maximum.
 
 **Tokens you already have keep working, without expiry, until you revoke them.** The token lists

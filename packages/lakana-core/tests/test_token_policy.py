@@ -10,8 +10,23 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from lakana_core.auth import AllowAllAuthorization, PrincipalRef, TaskScope
-from lakana_core.errors import AuthenticationError, ValidationError
+from lakana_core.audit.authorization import AuditingAuthorization
+from lakana_core.audit.denial_limiter import DenialAuditLimiter
+from lakana_core.auth import (
+    AllowAllAuthorization,
+    PrincipalRef,
+    SecurableKind,
+    SessionContext,
+    TaskScope,
+)
+from lakana_core.errors import (
+    AuthenticationError,
+    PermissionDenied,
+    StepUpRequired,
+    ValidationError,
+)
+from lakana_core.grants.authorization import GrantAuthorization
+from lakana_core.grants.roles import Role
 from lakana_core.identity.pats import PatService
 from lakana_core.identity.sessions import SessionService
 from lakana_core.identity.token_policy import (
@@ -21,6 +36,7 @@ from lakana_core.identity.token_policy import (
     PERSON_MAX_KEY,
     TOKEN_MAX_DAYS_BOUNDS,
     TOKEN_POLICY_DEFAULTS,
+    WIDEN_FROM_BROWSER,
     TokenPolicy,
     read_token_policy,
 )
@@ -28,6 +44,7 @@ from lakana_core.identity.tokens import parse_token
 from lakana_core.models import (
     AuditEvent,
     AuditEventType,
+    Grant,
     InstanceSetting,
     PersonalAccessToken,
     Principal,
@@ -124,7 +141,7 @@ def _set(
     service_account_token_max_days: int | None = None,
     allow_no_expiry: bool | None = None,
 ) -> None:
-    """Change the token policy as an administrator would.
+    """Change the token policy as an administrator would, from a browser after a passkey touch.
 
     Parameters
     ----------
@@ -140,13 +157,39 @@ def _set(
         Whether tokens without expiry are allowed; `None` keeps it.
     """
     SessionService(session, AllowAllAuthorization()).set_limits(
-        _ref(admin),
+        _in_browser(admin),
         idle=None,
         absolute=None,
         person_token_max_days=person_token_max_days,
         service_account_token_max_days=service_account_token_max_days,
         allow_no_expiry=allow_no_expiry,
     )
+
+
+def _in_browser(row: Principal) -> PrincipalRef:
+    """Refer to a principal as a browser session whose passkey touch is fresh.
+
+    Parameters
+    ----------
+    row
+        The principal.
+
+    Returns
+    -------
+    PrincipalRef
+        With a `SessionContext` touched now.
+    """
+    now = datetime.now(UTC)
+    context = SessionContext(
+        session_id=uuid.uuid4(),
+        key_id="abc",
+        via="passkey",
+        created_at=now,
+        last_touch_at=now,
+        source_pat_id=None,
+        verified_at=now,
+    )
+    return replace(_ref(row), credential="session", session=context)
 
 
 @pytest.fixture
@@ -383,7 +426,9 @@ def test_an_expired_token_names_the_date_and_the_next_step(
 ) -> None:
     _principal(session, "alice")
     ended = datetime(2026, 11, 1, 8, 30, tzinfo=UTC)
-    issued = pats.issue(_ref(admin), "alice", name="laptop", expires_at=ended)
+    issued = pats.issue(_ref(admin), "alice", name="laptop")
+    _row(session, issued.key_id).expires_at = ended
+    session.commit()
     parsed = parse_token(issued.token, "lakana_pat")
     assert parsed is not None
     with pytest.raises(AuthenticationError) as refused:
@@ -401,7 +446,9 @@ def test_expiring_lists_ones_own_tokens_ending_within_seven_days(
     now = datetime.now(UTC)
     soon = pats.issue(_ref(admin), "alice", name="soon", expires_at=now + timedelta(days=6))
     pats.issue(_ref(admin), "alice", name="later", expires_at=now + timedelta(days=8))
-    pats.issue(_ref(admin), "alice", name="gone", expires_at=now - timedelta(days=1))
+    gone = pats.issue(_ref(admin), "alice", name="gone")
+    _row(session, gone.key_id).expires_at = now - timedelta(days=1)
+    session.commit()
     revoked = pats.issue(_ref(admin), "alice", name="revoked", expires_at=now + timedelta(days=2))
     pats.revoke(_ref(admin), "alice", revoked.key_id)
     pats.issue(_ref(admin), "bob", name="bobs", expires_at=now + timedelta(days=1))
@@ -434,3 +481,200 @@ def test_an_ended_token_is_never_marked(
     _set(session, admin, allow_no_expiry=False, person_token_max_days=30)
     marks = {listed.token.name: listed.exceeds_policy for listed in pats.list(_ref(admin), "alice")}
     assert marks == {"expired": False, "revoked": False}
+
+
+# -- widening needs a browser and a fresh passkey touch (maintainer, #517) -------------------------
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"person_token_max_days": 91},
+        {"service_account_token_max_days": 365},
+        {"allow_no_expiry": True},
+    ],
+)
+def test_a_token_cannot_widen_the_policy(
+    session: Session, admin: Principal, change: dict[str, int | bool]
+) -> None:
+    service = SessionService(session, AllowAllAuthorization())
+    with pytest.raises(PermissionDenied, match="Only the web interface can widen") as refused:
+        service.set_limits(
+            _ref(admin),
+            idle=None,
+            absolute=None,
+            person_token_max_days=_int(change, "person_token_max_days"),
+            service_account_token_max_days=_int(change, "service_account_token_max_days"),
+            allow_no_expiry=_flag(change, "allow_no_expiry"),
+        )
+    assert str(refused.value) == WIDEN_FROM_BROWSER
+    assert "Settings → Sign-in" in WIDEN_FROM_BROWSER
+    assert read_token_policy(session) == TOKEN_POLICY_DEFAULTS
+    [detail] = session.execute(
+        select(AuditEvent.detail).where(
+            AuditEvent.event_type == AuditEventType.AUTHORIZATION_DENIED
+        )
+    ).scalars()
+    assert detail == {"operation": "widen_token_policy", "reason": "not_from_a_browser"}
+
+
+def test_a_token_may_narrow_the_policy(session: Session, admin: Principal) -> None:
+    _set(
+        session,
+        admin,
+        person_token_max_days=200,
+        service_account_token_max_days=300,
+        allow_no_expiry=True,
+    )
+    SessionService(session, AllowAllAuthorization()).set_limits(
+        _ref(admin),
+        idle=None,
+        absolute=None,
+        person_token_max_days=30,
+        service_account_token_max_days=300,
+        allow_no_expiry=False,
+    )
+    assert read_token_policy(session) == TokenPolicy(30, 300, allow_no_expiry=False)
+
+
+def test_a_browser_widens_only_after_a_fresh_touch(session: Session, admin: Principal) -> None:
+    service = SessionService(session, AllowAllAuthorization())
+    stale = _in_browser(admin)
+    assert stale.session is not None
+    stale = replace(
+        stale,
+        session=replace(stale.session, last_touch_at=datetime.now(UTC) - timedelta(hours=1)),
+    )
+    with pytest.raises(StepUpRequired):
+        service.set_limits(stale, idle=None, absolute=None, allow_no_expiry=True)
+    service.set_limits(_in_browser(admin), idle=None, absolute=None, allow_no_expiry=True)
+    assert read_token_policy(session).allow_no_expiry is True
+
+
+def test_a_non_administrator_cannot_change_the_policy(session: Session) -> None:
+    root = _principal(session, "root")
+    session.add(
+        Grant(
+            id=uuid.uuid4(),
+            principal_id=root.id,
+            role=Role.ADMIN,
+            kind=SecurableKind.INSTANCE,
+            granted_by=root.id,
+            granted_at=datetime.now(UTC),
+        )
+    )
+    session.commit()
+    kim = _principal(session, "kim")
+    authz = AuditingAuthorization(GrantAuthorization(session), session, DenialAuditLimiter(10_000))
+    service = SessionService(session, authz)
+    for allowed in (False, True):
+        with pytest.raises(PermissionDenied):
+            service.set_limits(_in_browser(kim), idle=None, absolute=None, allow_no_expiry=allowed)
+    assert read_token_policy(session) == TOKEN_POLICY_DEFAULTS
+
+
+def _int(change: dict[str, int | bool], key: str) -> int | None:
+    """Read a whole number from a change, if it names one.
+
+    Parameters
+    ----------
+    change
+        The change.
+    key
+        Its field.
+
+    Returns
+    -------
+    int or None
+        The number, or `None`.
+    """
+    value = change.get(key)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _flag(change: dict[str, int | bool], key: str) -> bool | None:
+    """Read a flag from a change, if it names one.
+
+    Parameters
+    ----------
+    change
+        The change.
+    key
+        Its field.
+
+    Returns
+    -------
+    bool or None
+        The flag, or `None`.
+    """
+    value = change.get(key)
+    return value if isinstance(value, bool) else None
+
+
+# -- boundaries ------------------------------------------------------------------------------------
+
+
+def test_a_token_is_refused_from_the_moment_it_expires(
+    session: Session, admin: Principal, pats: PatService
+) -> None:
+    _principal(session, "alice")
+    issued = pats.issue(_ref(admin), "alice", name="laptop")
+    assert issued.expires_at is not None
+    parsed = parse_token(issued.token, "lakana_pat")
+    assert parsed is not None
+    ends = issued.expires_at
+    assert pats.verify(*parsed, now=ends - timedelta(microseconds=1)).name == "alice"
+    with pytest.raises(AuthenticationError, match="expired on"):
+        pats.verify(*parsed, now=ends)
+
+
+def test_exactly_the_maximum_passes_and_a_part_of_a_day_more_is_refused(
+    session: Session, admin: Principal, pats: PatService
+) -> None:
+    _principal(session, "alice")
+    now = datetime(2026, 11, 30, 9, 0, tzinfo=UTC)
+    exact = now + timedelta(days=90)
+    assert pats.issue(_ref(admin), "alice", name="a", expires_at=exact, now=now).expires_at == exact
+    with pytest.raises(ValidationError, match=r"at most 90 days .*asked for 91 days"):
+        pats.issue(_ref(admin), "alice", name="b", expires_at=exact + timedelta(hours=1), now=now)
+
+
+def test_an_expiry_in_the_past_or_now_is_refused(
+    session: Session, admin: Principal, pats: PatService
+) -> None:
+    _principal(session, "alice")
+    now = datetime(2026, 11, 30, 9, 0, tzinfo=UTC)
+    for ends in (now, now - timedelta(days=1)):
+        with pytest.raises(ValidationError, match="must lie in the future"):
+            pats.issue(_ref(admin), "alice", name="laptop", expires_at=ends, now=now)
+
+
+def test_days_are_judged_against_the_maximum_whatever_their_size(
+    session: Session, admin: Principal, pats: PatService
+) -> None:
+    _principal(session, "alice")
+    now = datetime(2026, 11, 30, 9, 0, tzinfo=UTC)
+    issued = pats.issue(_ref(admin), "alice", name="a", expires_in_days=90, now=now)
+    assert issued.expires_at == now + timedelta(days=90)
+    for days in (91, 10**12):
+        with pytest.raises(ValidationError, match=rf"at most 90 days .*asked for {days} days"):
+            pats.issue(_ref(admin), "alice", name="b", expires_in_days=days, now=now)
+    with pytest.raises(ValidationError, match="at least 1 day"):
+        pats.issue(_ref(admin), "alice", name="c", expires_in_days=0, now=now)
+    with pytest.raises(ValidationError, match="not both"):
+        pats.issue(_ref(admin), "alice", name="d", expires_in_days=3, expires_at=now, now=now)
+    _set(session, admin, allow_no_expiry=True)
+    with pytest.raises(ValidationError, match="not both"):
+        pats.issue(_ref(admin), "alice", name="e", expires_in_days=3, no_expiry=True, now=now)
+
+
+def test_a_token_ending_exactly_seven_days_ahead_is_announced(
+    session: Session, admin: Principal, pats: PatService
+) -> None:
+    alice = _principal(session, "alice")
+    now = datetime.now(UTC)
+    week = pats.issue(_ref(admin), "alice", name="week", expires_at=now + timedelta(days=7))
+    pats.issue(
+        _ref(admin), "alice", name="after", expires_at=now + timedelta(days=7, microseconds=1)
+    )
+    assert [row.key_id for row in pats.expiring(_ref(alice), now=now)] == [week.key_id]

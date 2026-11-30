@@ -439,7 +439,7 @@ describe("OwnTokensPanel", () => {
       "Never",
     ]);
     await shell.user.click(screen.getByRole("option", { name: "Never" }));
-    expect(within(dialog).getByText(/never stops working/)).toBeVisible();
+    expect(within(dialog).getByText(/works until it is revoked/)).toBeVisible();
     await shell.user.click(within(dialog).getByRole("button", { name: "Create" }));
 
     const shown = await screen.findByRole("dialog", { name: "Your new token laptop" });

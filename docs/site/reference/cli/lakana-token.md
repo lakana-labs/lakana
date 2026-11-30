@@ -15,7 +15,7 @@ Usage: `lakana token issue [OPTIONS] {principal} {name}`
 
 Issue a personal access token named NAME for PRINCIPAL; the token is shown once.
 
-The token expires after 90 days unless --expires-in says otherwise. The maximum is 90 days for people and for service accounts unless an administrator raised it (up to 365 days, 'lakana sign-in settings'); a token that never expires needs an administrator to allow it.
+The token expires after 90 days unless --expires-in says otherwise. The maximum is 90 days for people and for service accounts unless an administrator raised it (up to 365 days, in the web interface under Settings, Sign-in); a token that never expires needs an administrator to allow it there.
 
 | Name | Type | Default | Description |
 |---|---|---|---|

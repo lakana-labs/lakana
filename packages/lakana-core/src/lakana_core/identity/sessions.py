@@ -51,9 +51,11 @@ from lakana_core.identity.token_policy import (
     NO_EXPIRY_KEY,
     PERSON_MAX_KEY,
     SERVICE_ACCOUNT_MAX_KEY,
+    WIDEN_FROM_BROWSER,
     TokenPolicy,
     check_token_policy,
     read_token_policy,
+    widens,
 )
 from lakana_core.identity.tokens import hash_secret, verify_secret
 from lakana_core.models import (
@@ -688,7 +690,10 @@ class SessionService:
         Raises
         ------
         PermissionDenied
-            If `p` is not an instance administrator.
+            If `p` is not an instance administrator; or the change widens the token policy (a
+            longer maximum, or allowing tokens without expiry) and `p` acts with a token, not a
+            browser session (`WIDEN_FROM_BROWSER`, audited as `AUTHORIZATION_DENIED` with
+            ``reason: not_from_a_browser``).
         StepUpRequired
             If `p`'s session needs a fresh passkey touch.
         ValidationError
@@ -723,6 +728,15 @@ class SessionService:
             ),
         )
         check_token_policy(policy_after)
+        if p.session is None and widens(policy_before, policy_after):
+            AuditService(self._session).record(
+                p.id,
+                AuditEventType.AUTHORIZATION_DENIED,
+                securable=Securable.instance_scope(),
+                detail={"operation": "widen_token_policy", "reason": "not_from_a_browser"},
+                commit=True,
+            )
+            raise PermissionDenied(WIDEN_FROM_BROWSER)
         now = self._clock()
         values: list[tuple[str, int | bool]] = [
             (IDLE_KEY, _seconds(after.idle)),

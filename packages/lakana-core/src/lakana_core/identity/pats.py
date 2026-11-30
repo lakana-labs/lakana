@@ -200,6 +200,7 @@ class PatService:
         name: str,
         expires_at: datetime | None = None,
         no_expiry: bool = False,
+        expires_in_days: int | None = None,
         now: datetime | None = None,
         key_id: str | None = None,
         secret: str | None = None,
@@ -223,6 +224,9 @@ class PatService:
         no_expiry
             Ask for a token that never expires; refused unless an administrator allows tokens
             without expiry on the instance. Recorded in the audit event as ``no_expiry``.
+        expires_in_days
+            The expiry as a number of days from `now`, instead of `expires_at` (the REST
+            route's form); any number past the maximum is refused naming the limit.
         now
             The time of issue; the current time by default.
         key_id
@@ -311,6 +315,7 @@ class PatService:
                 now=now,
                 expires_at=expires_at,
                 no_expiry=no_expiry,
+                expires_in_days=expires_in_days,
             )
         fixed_credential = key_id is not None and secret is not None
         if fixed_credential:
@@ -656,7 +661,7 @@ class PatService:
         if commit:
             self._session.commit()
 
-    def verify(self, key_id: str, secret: str) -> PrincipalRef:
+    def verify(self, key_id: str, secret: str, *, now: datetime | None = None) -> PrincipalRef:
         """Verify a presented PAT and resolve it to its principal.
 
         Parameters
@@ -665,6 +670,9 @@ class PatService:
             The PAT's public lookup key.
         secret
             The plaintext secret presented by the caller.
+        now
+            The time to verify at; the current time by default. A token is refused from its
+            `expires_at` on, that moment included.
 
         Returns
         -------
@@ -688,14 +696,14 @@ class PatService:
             raise AuthenticationError("Invalid credentials.")
         if pat.revoked_at is not None:
             raise AuthenticationError("This PAT has been revoked.")
-        if pat.expires_at is not None and pat.expires_at <= datetime.now(UTC):
+        now = now if now is not None else datetime.now(UTC)
+        if pat.expires_at is not None and pat.expires_at <= now:
             raise AuthenticationError(
                 EXPIRED_MESSAGE.format(date=f"{pat.expires_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC")
             )
         principal = self._session.get(Principal, pat.principal_id)
         if principal is None or not principal.is_active:
             raise AuthenticationError("This principal is not active.")
-        now = datetime.now(UTC)
         days = token_window_days(self._session)
         ends = token_window_ends_at(self._session, principal, days=days)
         if ends is not None and now >= ends:

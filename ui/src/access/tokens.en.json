@@ -35,7 +35,7 @@
     "defaultDays_one": "{{count}} day (the default)",
     "defaultDays_other": "{{count}} days (the default)",
     "never": "Never",
-    "neverHelp": "A token that never expires never stops working until it is revoked. The audit log records it."
+    "neverHelp": "A token that never expires works until it is revoked. The audit log records it."
   },
   "shown": {
     "title": "Your new token {{name}}",

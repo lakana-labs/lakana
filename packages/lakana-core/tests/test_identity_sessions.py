@@ -469,7 +469,7 @@ def test_session_from_a_token_ends_when_the_token_is_revoked(
     """A session created through a PAT ends once that PAT is revoked or expired."""
     admin = _principal(session, "root")
     issued = PatService(session, AllowAllAuthorization()).issue(
-        _ref(admin), "alice", name="laptop", expires_at=START + timedelta(hours=1)
+        _ref(admin), "alice", name="laptop", expires_at=START + timedelta(hours=1), now=START
     )
     pat = session.execute(
         select(PersonalAccessToken).where(PersonalAccessToken.key_id == issued.key_id)

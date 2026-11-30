@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
-
 from fastapi import APIRouter, Depends, Query, Response
 
 from lakana_core.auth import PrincipalRef
@@ -104,16 +102,12 @@ def issue_token(
     lakana_core.errors.NotFoundError
         Mapped to 404 by `install_exception_handlers`.
     """
-    now = datetime.now(UTC)
     issued = service.issue(
         principal,
         name,
         name=body.name,
-        expires_at=(
-            None if body.expires_in_days is None else now + timedelta(days=body.expires_in_days)
-        ),
+        expires_in_days=body.expires_in_days,
         no_expiry=body.no_expiry,
-        now=now,
     )
     return TokenIssueOut(
         key_id=issued.key_id, name=issued.name, token=issued.token, expires_at=issued.expires_at

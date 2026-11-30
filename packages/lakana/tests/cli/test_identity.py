@@ -348,6 +348,7 @@ def test_cli_unlink_provider_asks_then_unlinks(tmp_path: Path) -> None:
         (("--expires-in", "30d"), {"name": "ci", "expires_in_days": 30}),
         (("--expires-in", "7"), {"name": "ci", "expires_in_days": 7}),
         (("--expires-in", "never"), {"name": "ci", "no_expiry": True}),
+        (("--expires-in", "1000000d"), {"name": "ci", "expires_in_days": 1000000}),
     ],
 )
 def test_token_issue_sends_the_expiry(

@@ -23,7 +23,7 @@ _TASK_DROPPABLE = ("asset_scope", "issued_at", "job", "asset")
 
 _YES = Annotated[bool, typer.Option("--yes", help="Don't ask for confirmation.")]
 
-_EXPIRES_IN = re.compile(r"([1-9][0-9]{0,5})d?")
+_EXPIRES_IN = re.compile(r"([1-9][0-9]*)d?")
 """An expiry in days: a whole number, optionally followed by ``d``."""
 
 NEVER = "never"
@@ -94,8 +94,9 @@ def issue(
     """Issue a personal access token named NAME for PRINCIPAL; the token is shown once.
 
     The token expires after 90 days unless --expires-in says otherwise. The maximum is 90 days
-    for people and for service accounts unless an administrator raised it (up to 365 days,
-    'lakana sign-in settings'); a token that never expires needs an administrator to allow it.
+    for people and for service accounts unless an administrator raised it (up to 365 days, in
+    the web interface under Settings, Sign-in); a token that never expires needs an
+    administrator to allow it there.
 
     Parameters
     ----------

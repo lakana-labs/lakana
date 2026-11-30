@@ -170,13 +170,19 @@ number of days, up to the maximum for the owner's kind:
 
 | Instance setting | Default | Range | Where |
 |---|---|---|---|
-| Longest lifetime of a person's new token | 90 days | 1 to 365 days | `lakana sign-in settings --token-max-days DAYS`, `person_token_max_days` |
-| Longest lifetime of a service account's new token | 90 days | 1 to 365 days | `--service-account-token-max-days DAYS`, `service_account_token_max_days` |
-| Allow tokens that never expire | off | on or off | `--allow-tokens-without-expiry` / `--no-tokens-without-expiry`, `allow_no_expiry` |
+| Longest lifetime of a person's new token | 90 days | 1 to 365 days | `person_token_max_days`; shorter also `lakana sign-in settings --token-max-days DAYS` |
+| Longest lifetime of a service account's new token | 90 days | 1 to 365 days | `service_account_token_max_days`; shorter also `--service-account-token-max-days DAYS` |
+| Allow tokens that never expire | off | on or off | `allow_no_expiry`; off also `--no-tokens-without-expiry` |
 
 They are instance settings in the database, changed by an administrator in **Settings → Sign-in**,
-**API tokens**, with `lakana sign-in settings` or `PATCH /api/v1/settings/sign-in` (a value outside
-the range is `422` naming it), and recorded in the audit log (`SIGN_IN_SETTINGS_CHANGED`). An
+**API tokens**, or with `PATCH /api/v1/settings/sign-in` (a value outside the range is `422` naming
+it), and recorded in the audit log (`SIGN_IN_SETTINGS_CHANGED`). **Widening them needs the web
+interface:** a longer maximum, or allowing tokens that never expire, is accepted only from a
+browser session with a passkey touch in the last 15 minutes. A token, an administrator's included,
+gets `403` "Only the web interface can widen the token policy … change it under Settings → Sign-in,
+API tokens", recorded as `AUTHORIZATION_DENIED` (`operation: widen_token_policy`), so a stolen token
+cannot open the way to tokens that never end. Narrowing works with a token too, with
+`lakana sign-in settings`. An
 expiry past the maximum is refused with `422`, for example "Tokens of people may live at most 90
 days on this instance (asked for 120 days)"; so is a token that never expires
 (`--expires-in never`, `no_expiry`) while the instance does not allow one. Where it is allowed, each

@@ -196,6 +196,9 @@ def set_sign_in_settings(
     to the next request with a token; a new token policy to tokens issued afterwards (tokens
     already issued keep their expiry, and the token lists mark those that exceed it).
     `allow_no_expiry` lets a token be issued that never expires, when its request asks for it.
+    Widening the token policy (a longer maximum, or turning `allow_no_expiry` on) is accepted only
+    from the web interface with a fresh passkey touch: with a token it answers 403 naming
+    Settings → Sign-in, and is recorded in the audit log. Narrowing works with a token too.
     Recorded in the audit log.
 
     Parameters

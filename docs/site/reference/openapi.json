@@ -27402,7 +27402,7 @@
           "settings"
         ],
         "summary": "Change how long browser sessions last",
-        "description": "Needs the ADMIN role on the instance and, from the web interface, a passkey touch within the last 15 minutes. Both are in minutes: the idle timeout 15 to 1440 (24 hours), the absolute lifetime 60 (1 hour) to 43200 (30 days) and not shorter than the idle timeout; the token window of people linked to the identity provider 1 to 365 days; the longest lifetime of a new token of a person and of a service account 1 to 365 days. A value outside answers 422 naming the bound. Sessions already open keep their lengths; a new token window applies to the next request with a token; a new token policy to tokens issued afterwards (tokens already issued keep their expiry, and the token lists mark those that exceed it). `allow_no_expiry` lets a token be issued that never expires, when its request asks for it. Recorded in the audit log.",
+        "description": "Needs the ADMIN role on the instance and, from the web interface, a passkey touch within the last 15 minutes. Both are in minutes: the idle timeout 15 to 1440 (24 hours), the absolute lifetime 60 (1 hour) to 43200 (30 days) and not shorter than the idle timeout; the token window of people linked to the identity provider 1 to 365 days; the longest lifetime of a new token of a person and of a service account 1 to 365 days. A value outside answers 422 naming the bound. Sessions already open keep their lengths; a new token window applies to the next request with a token; a new token policy to tokens issued afterwards (tokens already issued keep their expiry, and the token lists mark those that exceed it). `allow_no_expiry` lets a token be issued that never expires, when its request asks for it. Widening the token policy (a longer maximum, or turning `allow_no_expiry` on) is accepted only from the web interface with a fresh passkey touch: with a token it answers 403 naming Settings → Sign-in, and is recorded in the audit log. Narrowing works with a token too. Recorded in the audit log.",
         "operationId": "set_sign_in_settings_api_v1_settings_sign_in_patch",
         "parameters": [
           {
@@ -43849,7 +43849,6 @@
             "anyOf": [
               {
                 "type": "integer",
-                "maximum": 100000.0,
                 "minimum": 1.0
               },
               {

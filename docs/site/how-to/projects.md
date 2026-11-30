@@ -654,7 +654,7 @@ lakana grant create --principal ci-prod --role VIEWER --kind ENVIRONMENT --env p
 
 Each token expires after 90 days, the default; issue the next one before then and replace the CI
 secret (`lakana token list ci-prod` shows the date). An administrator may allow longer ones, up to
-365 days (`lakana sign-in settings --service-account-token-max-days 365`), and then
+365 days, in the web interface (Settings → Sign-in, **API tokens**), and then
 `lakana token issue ci-prod github-prod --expires-in 365d`. CI OIDC needs no stored token at all
 ([GitHub Actions](deploy-from-github-actions.md), [GitLab CI](deploy-from-gitlab-ci.md)).
 

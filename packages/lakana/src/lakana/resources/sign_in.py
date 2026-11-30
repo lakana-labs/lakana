@@ -686,7 +686,9 @@ class SignInSettingsResource:
             keeps it.
         allow_no_expiry
             Whether a new token may be issued that never expires, when asked for; `None` keeps
-            it.
+            it. A longer maximum, or `True` here, widens the policy: the server accepts that only
+            from the web interface after a passkey touch, so with a token it raises
+            `lakana.errors.PermissionDenied`.
 
         Returns
         -------

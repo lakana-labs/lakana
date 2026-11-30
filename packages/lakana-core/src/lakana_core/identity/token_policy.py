@@ -16,7 +16,8 @@ is never marked.
 
 The settings live in `instance_settings` next to the session lengths, and change through
 `lakana_core.identity.sessions.SessionService.set_limits`, audited as
-`SIGN_IN_SETTINGS_CHANGED`.
+`SIGN_IN_SETTINGS_CHANGED`. A change that widens the policy (`widens`) is accepted only from a
+browser session with a fresh passkey touch, never from a token (`WIDEN_FROM_BROWSER`).
 """
 
 from __future__ import annotations
@@ -51,6 +52,13 @@ NO_EXPIRY_KEY = "tokens.allow_no_expiry"  # nosec B105 -- a setting name, not a 
 
 POLICY_KEYS = (PERSON_MAX_KEY, SERVICE_ACCOUNT_MAX_KEY, NO_EXPIRY_KEY)
 """Every key of the token policy."""
+
+WIDEN_FROM_BROWSER = (
+    "Only the web interface can widen the token policy (a longer maximum, or allowing tokens "  # nosec B105 -- a refusal message, not a credential
+    "that never expire), after a passkey touch: change it under Settings → Sign-in, API "
+    "tokens. With a token you may only shorten a maximum or stop allowing tokens without expiry."
+)
+"""The refusal of a token credential that tries to widen the token policy (maintainer, #517)."""
 
 
 @dataclass(frozen=True)
@@ -160,6 +168,28 @@ def read_token_policy(session: Session) -> TokenPolicy:
     )
 
 
+def widens(before: TokenPolicy, after: TokenPolicy) -> bool:
+    """Say whether a change lets new tokens live longer than before.
+
+    Parameters
+    ----------
+    before
+        The policy in force.
+    after
+        The policy asked for.
+
+    Returns
+    -------
+    bool
+        `True` when either maximum grows, or tokens without expiry become allowed.
+    """
+    return (
+        after.person_max_days > before.person_max_days
+        or after.service_account_max_days > before.service_account_max_days
+        or (after.allow_no_expiry and not before.allow_no_expiry)
+    )
+
+
 def check_token_policy(policy: TokenPolicy) -> None:
     """Refuse a maximum lifetime outside `TOKEN_MAX_DAYS_BOUNDS`, naming the bound.
 
@@ -213,6 +243,7 @@ def token_expiry(
     now: datetime,
     expires_at: datetime | None,
     no_expiry: bool,
+    expires_in_days: int | None = None,
 ) -> datetime | None:
     """Work out a new token's expiry under the policy, or refuse it naming the limit.
 
@@ -228,6 +259,10 @@ def token_expiry(
         The expiry asked for; `None` for the default.
     no_expiry
         Whether the request asks for a token that never expires.
+    expires_in_days
+        The expiry asked for as a number of days from `now`, instead of `expires_at`; judged
+        against the maximum before any date is worked out, so any number gets the message
+        that names the limit.
 
     Returns
     -------
@@ -237,11 +272,23 @@ def token_expiry(
     Raises
     ------
     ValidationError
-        When both an expiry and no expiry are asked for; when no expiry is asked for and the
-        instance does not allow it; or when the expiry lies past the maximum for this kind of
-        owner. Each message names the limit and how to change it.
+        When both an expiry and no expiry are asked for (or both forms of expiry); when no
+        expiry is asked for and the instance does not allow it; when the expiry is not in the
+        future; or when it lies past the maximum for this kind of owner. Each message names the
+        limit and how to change it.
     """
     longest = policy.max_days(kind)
+    if expires_in_days is not None:
+        if expires_at is not None:
+            raise ValidationError("Ask for an expiry as a date or as a number of days, not both.")
+        if expires_in_days < 1:
+            raise ValidationError(
+                f"A token works at least 1 day (asked for {expires_in_days} days)."
+            )
+        _refuse_past_maximum(longest, kind, expires_in_days)
+        if no_expiry:
+            raise ValidationError("Ask for an expiry or for a token that never expires, not both.")
+        return now + timedelta(days=expires_in_days)
     if no_expiry:
         if expires_at is not None:
             raise ValidationError("Ask for an expiry or for a token that never expires, not both.")
@@ -249,19 +296,43 @@ def token_expiry(
             raise ValidationError(
                 "This instance does not allow tokens that never expire. Choose an expiry of at "
                 f"most {longest} days, the maximum for {_who(kind)}; an administrator may allow "
-                "tokens without expiry: lakana sign-in settings --allow-tokens-without-expiry."
+                "tokens without expiry in the web interface, under Settings → Sign-in, API tokens."
             )
         return None
     if expires_at is None:
         return now + timedelta(days=policy.default_days(kind))
-    asked = math.ceil((expires_at - now) / timedelta(days=1))
+    if expires_at <= now:
+        raise ValidationError(
+            f"A token's expiry must lie in the future (asked for {expires_at.isoformat()})."
+        )
+    _refuse_past_maximum(longest, kind, math.ceil((expires_at - now) / timedelta(days=1)))
+    return expires_at
+
+
+def _refuse_past_maximum(longest: int, kind: PrincipalType, asked: int) -> None:
+    """Refuse an expiry longer than the maximum, naming it and how to change it.
+
+    Parameters
+    ----------
+    longest
+        The maximum for this kind of owner, in days.
+    kind
+        The type of the principal the token signs in as.
+    asked
+        The days asked for, a part of a day counting as a whole one.
+
+    Raises
+    ------
+    ValidationError
+        When `asked` is above `longest`.
+    """
     if asked > longest:
         raise ValidationError(
             f"Tokens of {_who(kind)} may live at most {longest} days on this instance (asked "
             f"for {asked} days). Choose {longest} days or fewer, or ask an administrator to "
-            "raise the maximum (up to 365 days): lakana sign-in settings."
+            "raise the maximum (up to 365 days) in the web interface, under Settings → Sign-in, "
+            "API tokens."
         )
-    return expires_at
 
 
 def exceeds_policy(

@@ -300,7 +300,7 @@ Open sessions keep their lengths; a new token window applies to the next request
 | `token_provider_window_days` | `int | None` | `None` | How long a person linked to the identity provider may use their personal tokens after their last sign-in there, 1 to 365 days; `None` keeps it. |
 | `person_token_max_days` | `int | None` | `None` | The longest a new token of a person may work, 1 to 365 days; `None` keeps it. |
 | `service_account_token_max_days` | `int | None` | `None` | The longest a new token of a service account may work, 1 to 365 days; `None` keeps it. |
-| `allow_no_expiry` | `bool | None` | `None` | Whether a new token may be issued that never expires, when asked for; `None` keeps it. |
+| `allow_no_expiry` | `bool | None` | `None` | Whether a new token may be issued that never expires, when asked for; `None` keeps it. A longer maximum, or `True` here, widens the policy: the server accepts that only from the web interface after a passkey touch, so with a token it raises `lakana.errors.PermissionDenied`. |
 
 Returns: `SignInSettings`. The lengths now in force for new sessions.
 

@@ -156,7 +156,10 @@ def settings(
             "--token-max-days",
             min=1,
             metavar="DAYS",
-            help="Let a person's new token work at most this many days (1 to 365; default 90).",
+            help=(
+                "Let a person's new token work at most this many days (1 to 365; default 90). "
+                "Only a shorter maximum: a longer one is set in the web interface."
+            ),
         ),
     ] = None,
     service_account_token_max_days: Annotated[
@@ -167,20 +170,20 @@ def settings(
             metavar="DAYS",
             help=(
                 "Let a service account's new token work at most this many days (1 to 365; "
-                "default 90)."
+                "default 90). Only a shorter maximum: a longer one is set in the web interface."
             ),
         ),
     ] = None,
-    allow_no_expiry: Annotated[
-        bool | None,
+    no_tokens_without_expiry: Annotated[
+        bool,
         typer.Option(
-            "--allow-tokens-without-expiry/--no-tokens-without-expiry",
+            "--no-tokens-without-expiry",
             help=(
-                "Allow, or stop allowing, new tokens that never expire, for whoever asks for "
-                "one explicitly (lakana token issue --expires-in never). Off by default."
+                "Stop allowing new tokens that never expire. Allowing them is done in the web "
+                "interface, after a passkey touch."
             ),
         ),
-    ] = None,
+    ] = False,
 ) -> None:
     """Show or change how long browser sessions last, the token window and the token policy.
 
@@ -189,7 +192,9 @@ def settings(
     provider with its counts. Changing them needs the ADMIN role; new lengths apply to new
     sessions (open ones keep theirs), a new token window to the next request with a token, a
     new token policy to tokens issued from now on (issued ones keep their expiry; 'lakana token
-    list' marks those that exceed it).
+    list' marks those that exceed it). The token policy can only be narrowed here: a longer
+    maximum, or allowing tokens that never expire, needs the web interface (Settings → Sign-in,
+    API tokens) and a passkey touch.
 
     Parameters
     ----------
@@ -205,8 +210,8 @@ def settings(
         `--token-max-days`: the longest a person's new token may work, in days.
     service_account_token_max_days
         `--service-account-token-max-days`: the same for a service account's.
-    allow_no_expiry
-        `--allow-tokens-without-expiry` or `--no-tokens-without-expiry`.
+    no_tokens_without_expiry
+        `--no-tokens-without-expiry`: stop allowing tokens that never expire.
     """
     state = state_of(ctx)
     resource = state.client().sign_in_settings
@@ -214,7 +219,7 @@ def settings(
     policy = (
         token_max_days is not None
         or service_account_token_max_days is not None
-        or allow_no_expiry is not None
+        or no_tokens_without_expiry
     )
     changing = lengths or token_window is not None or policy
     if changing:
@@ -224,7 +229,7 @@ def settings(
             token_provider_window_days=token_window,
             person_token_max_days=token_max_days,
             service_account_token_max_days=service_account_token_max_days,
-            allow_no_expiry=allow_no_expiry,
+            allow_no_expiry=False if no_tokens_without_expiry else None,
         )
     else:
         current = resource.get()
