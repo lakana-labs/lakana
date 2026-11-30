@@ -9,9 +9,10 @@ is accepted only when DuckDB's implicit cast cannot fail:
 
 * A comparison (`=`, `<>`, `<`, `<=`, `>`, `>=`) needs both sides of one kind. Text with text;
   `boolean`, `time`, `uuid` and `binary` only with their own kind; a `date` or `timestamp` with a
-  `date`, a `timestamp` or a typed literal; a `timestamptz` only with a `timestamptz` column,
-  because the read does not fix a time zone and any literal would mean another moment on another
-  host. Comparing with `NULL` is refused (it never matches a row).
+  `date`, a `timestamp` or a typed literal; a `timestamptz` only with a `timestamptz` column or
+  a `TIMESTAMPTZ` literal written with its offset from UTC, because the read does not fix a time
+  zone and any other value would mean another moment on another host (#175). Comparing with
+  `NULL` is refused (it never matches a row).
 * Numbers, column against literal: the literal must be exactly representable in the column's
   type. An integer column takes a whole number within the type's range; `decimal(p,s)` takes at
   most `s` decimal places and `p - s` digits before the point, written without an exponent;
@@ -34,7 +35,8 @@ The types of the expression's parts (the function table):
 * decimal number: any other number;
 * text: `'text'`, `current_user()`, `substr(...)`, `substring(...)`, `md5(...)` and the
   concatenation operator;
-* date: `DATE 'YYYY-MM-DD'`; timestamp: `TIMESTAMP 'YYYY-MM-DD HH:MM:SS'`;
+* date: `DATE 'YYYY-MM-DD'`; timestamp: `TIMESTAMP 'YYYY-MM-DD HH:MM:SS'`; timestamptz:
+  `TIMESTAMPTZ 'YYYY-MM-DD HH:MM:SS+HH:MM'`;
 * `NULL`: fits any type (as a mask);
 * a column: its declared type.
 """
@@ -43,7 +45,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Literal
 
@@ -52,7 +54,7 @@ import sqlglot.expressions as exp
 from lakana_core.catalog.json_schema import ColumnSpec
 from lakana_core.errors import ValidationError
 from lakana_core.identifiers import shown
-from lakana_core.policy.cast_types import arrow_type
+from lakana_core.policy.cast_types import arrow_type, is_zoned_nanoseconds
 from lakana_core.policy.expressions import HAS_GROUP, validate_restricted_expression
 
 _COMPARISONS: tuple[type[exp.Expression], ...] = (exp.EQ, exp.NEQ, exp.GT, exp.LT, exp.GTE, exp.LTE)
@@ -197,6 +199,8 @@ def _arrow_column_type(declared: str, kind: exp.DType, params: tuple[int, ...]) 
     if kind is exp.DType.DECIMAL:
         return _Type("fractional", declared, kind="decimal", precision=params[0], scale=params[1])
     family, number, bits = _ARROW_FAMILIES[kind]
+    if is_zoned_nanoseconds(declared):
+        number = "ns"
     return _Type(family, "text" if family == "text" else declared, kind=number, bits=bits)
 
 
@@ -360,6 +364,11 @@ def _column_fits(target: _Type, found: _Type) -> bool:
     return False
 
 
+_TIMESTAMPTZ_EXAMPLE = (
+    "a moment written with its offset from UTC, such as TIMESTAMPTZ '2026-01-01 00:00:00+00:00'"
+)
+"""What a `timestamptz` column compares with, for the messages."""
+
 _EXAMPLE_VALUE = {
     "text": "text such as 'x'",
     "integer": "a number",
@@ -377,6 +386,7 @@ _MASK_VALUE = {
     "boolean": "FALSE or NULL",
     "date": "DATE '1970-01-01' or NULL",
     "timestamp": "TIMESTAMP '1970-01-01 00:00:00' or NULL",
+    "timestamptz": "TIMESTAMPTZ '1970-01-01 00:00:00+00:00' or NULL",
 }
 """A value that keeps a masked column's type, by family, for the message."""
 
@@ -740,9 +750,10 @@ class _Checker:
                 "`IS NULL` is not supported yet; compare the column with a value instead."
             )
         if "timestamptz" in (left_type.family, right_type.family):
-            if left_type.family == right_type.family and all(
-                isinstance(_unwrap(side), exp.Column) for side in (left, right)
-            ):
+            # Each side is a column or a literal with its offset: the same moment on every host.
+            if left_type.family == right_type.family:
+                if "ns" in (left_type.kind, right_type.kind):
+                    self._check_nanoseconds(left, left_type, right, right_type)
                 return
             self._refuse_timestamptz(left, left_type, right, right_type)
         if "ns" in (left_type.kind, right_type.kind):
@@ -792,10 +803,16 @@ class _Checker:
             )
         if other_type.kind == "ns":
             return
-        moment = other_type.moment
+        moment = _utc_moment(other_type.moment)
         if moment is not None and _NS_LOW <= moment <= _NS_HIGH:
             return
         text = shown(_unwrap(other).sql(dialect="duckdb"))
+        if left_type.family == "timestamptz" and moment is not None:
+            subject_type = left_type if left_type.kind == "ns" else right_type
+            raise self.refuse(
+                f"{self.describe(subject)} is {subject_type.name}; compare it with a moment from "
+                f"{_NS_RANGE[len('from ') :]} UTC, not {text}."
+            )
         if moment is None:
             raise self.refuse(
                 f"{self.describe(subject)} is timestamp[ns]; it can only be compared with another "
@@ -810,7 +827,7 @@ class _Checker:
     def _refuse_timestamptz(
         self, left: exp.Expression, left_type: _Type, right: exp.Expression, right_type: _Type
     ) -> None:
-        """Refuse a comparison that involves a `timestamptz` and anything but another column.
+        """Refuse a comparison of a `timestamptz` with a value of another type.
 
         Parameters
         ----------
@@ -832,8 +849,8 @@ class _Checker:
         raise self.refuse(
             f"{self.describe(subject)} is timestamptz; the read does not fix a time zone, so "
             f"comparing it with {self.describe(other)} would select different rows on different "
-            "hosts. Compare it only with another timestamptz column, or store the column as a "
-            "timestamp. Time-zone-aware literals are not supported yet."
+            "hosts. Compare it with another timestamptz column, or with "
+            f"{_TIMESTAMPTZ_EXAMPLE}."
         )
 
     def _check_numbers(
@@ -961,10 +978,14 @@ class _Checker:
         Returns
         -------
         bool
-            `True` for a nanosecond timestamp: DuckDB's TIMESTAMP_NS has no target here.
+            `True` for a nanosecond timestamp without a zone: DuckDB's TIMESTAMP_NS has no target
+            here. One with a zone is cast to TIMESTAMPTZ.
         """
         spec = self._exact.get(column or "")
-        return spec is not None and _column_type(spec.type).kind == "ns"
+        if spec is None:
+            return False
+        found = _column_type(spec.type)
+        return found.kind == "ns" and found.family == "timestamp"
 
     def check_nanosecond_mask(self, node: exp.Expression, column: str | None) -> None:
         """Check a mask on a nanosecond timestamp, which has no cast target.
@@ -1063,6 +1084,28 @@ class _Checker:
         )
 
 
+def _utc_moment(moment: datetime | None) -> datetime | None:
+    """Give a literal's moment in UTC without a zone, to compare it with the nanosecond range.
+
+    Parameters
+    ----------
+    moment
+        A date's or a timestamp's moment (no zone), or a `TIMESTAMPTZ` literal's (with one).
+
+    Returns
+    -------
+    datetime or None
+        The moment as it was for a date or a timestamp; a zoned one in UTC, or `datetime.min`
+        when UTC falls outside the years Python counts (which is outside the range as well).
+    """
+    if moment is None or moment.tzinfo is None:
+        return moment
+    try:
+        return moment.astimezone(UTC).replace(tzinfo=None)
+    except OverflowError:
+        return datetime.min
+
+
 def _unwrap(node: exp.Expression) -> exp.Expression:
     """Strip the parentheses around a part.
 
@@ -1087,16 +1130,18 @@ def _typed_literal_type(node: exp.Cast) -> _Type:
     Parameters
     ----------
     node
-        A `DATE '...'` or `TIMESTAMP '...'` literal, already validated.
+        A `DATE '...'`, `TIMESTAMP '...'` or `TIMESTAMPTZ '...'` literal, already validated.
 
     Returns
     -------
     _Type
-        `date` or `timestamp`.
+        `date`, `timestamp` or `timestamptz`.
     """
     moment = datetime.fromisoformat(node.this.name)  # validated to be a date or a moment
     if node.to.this is exp.DType.DATE:
         return _Type("date", "date", moment=moment)
+    if node.to.this is exp.DType.TIMESTAMPTZ:
+        return _Type("timestamptz", "timestamptz", moment=moment)
     return _Type("timestamp", "timestamp", moment=moment)
 
 
@@ -1146,3 +1191,42 @@ def check_expression_types(
     else:
         checker.require_condition(parsed)
     return True
+
+
+def refuse_zoned_literal_without_types(
+    sql_expr: str, *, kind: Literal["filter", "mask"], table: str
+) -> None:
+    """Refuse a `TIMESTAMPTZ` literal in a policy on a table whose types cannot be checked.
+
+    A CSV or JSON table has no stored types (`policy.columns.type_checks_apply`), and the engine
+    reads a timestamp or a date in such a file without a time zone. Compared with a moment that
+    has one, it is converted in the host's time zone, so the policy would select different rows
+    on different hosts (#175): the one thing the offset in the literal is there to rule out.
+
+    Parameters
+    ----------
+    sql_expr
+        The expression, as written; it has passed `validate_restricted_expression`.
+    kind
+        `"filter"` or `"mask"`, which words the message.
+    table
+        The table's dotted name, for the message.
+
+    Raises
+    ------
+    ValidationError
+        If the expression holds a `TIMESTAMPTZ` literal, naming the cause and the next step.
+    """
+    parsed = validate_restricted_expression(sql_expr, kind=kind)
+    zoned = any(node.to.this is exp.DType.TIMESTAMPTZ for node in parsed.find_all(exp.Cast))
+    if not zoned:
+        return
+    policy = "row filter" if kind == "filter" else "column mask"
+    raise ValidationError(
+        f"'{shown(sql_expr)}' is not a valid {kind} expression: {shown(table)} is a CSV or JSON "
+        "file, whose columns have no stored types; the query engine reads its timestamps and "
+        "dates without a time zone, in the host's, so a moment written as TIMESTAMPTZ '...' "
+        f"would make the {policy} select different rows on different hosts. Load the file "
+        f"into a table (lakana load) and create the {policy} there, or compare a column of the "
+        "file with text or a number instead."
+    )
