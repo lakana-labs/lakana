@@ -15,6 +15,7 @@ from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from typing import Any, Literal
 
 import pyarrow as pa
@@ -8614,18 +8615,23 @@ class CatalogService:
             environment=ref.environment,
             waiting=waiting,
         )
-        lacked = keys_lacked(rows, open_versions, plan, key=key, table=ref.dotted())
-        store_waiting = self._waiting_keys_writer(
-            row.id,
-            base.schema(),
-            all_waiting,
-            {name: lacked for name in columns_added},
-            lacked,
-            open_versions.column(surrogate_column(ref.dotted())).to_pylist(),
-        )
+        store_waiting: Callable[[bool], None] | None = None
+        if all_waiting or columns_added:  # an ordinary run lists no open key
+            lacked = keys_lacked(rows, open_versions, plan, key=key, table=ref.dotted())
+            store_waiting = self._waiting_keys_writer(
+                row.id,
+                base.schema(),
+                all_waiting,
+                {name: lacked for name in columns_added},
+                lacked,
+                open_versions.column(surrogate_column(ref.dotted())).to_pylist(),
+            )
         if not plan.changed and not schema_updates:
-            if store_waiting is not None and self._still_current(row.id, loaded.metadata_location):
-                store_waiting()
+            if store_waiting is not None:
+                # Its own keys come off a row read again under lock whatever happened since; a
+                # row of a field id it does not know is left alone unless the table is as it
+                # read it, since a re-add after a set-back may reuse that id.
+                store_waiting(self._still_current(row.id, loaded.metadata_location))
             self._session.commit()
             return HistoryResult(None, 0, 0, 0, table_id=row.id)
         schema_diff = SchemaDiff(
@@ -8645,7 +8651,7 @@ class CatalogService:
                 updates=schema_updates,
                 schema_diff=schema_diff,
                 query_run_id=query_run_id,
-                after_swap=store_waiting,
+                after_swap=None if store_waiting is None else partial(store_waiting, True),
             )
             return HistoryResult(
                 None, 0, 0, 0, table_id=row.id, columns_added=columns_added, schema_diff=schema_diff
@@ -8704,7 +8710,7 @@ class CatalogService:
                 "run_started_at": clock.isoformat(),
             },
             schema_diff=schema_diff,
-            after_swap=store_waiting,
+            after_swap=None if store_waiting is None else partial(store_waiting, True),
         )
         return HistoryResult(
             snapshot_id=snapshot_id,
@@ -8744,7 +8750,7 @@ class CatalogService:
         added: Mapping[str, Sequence[str]],
         lacked: Sequence[str],
         seen: Sequence[str],
-    ) -> Callable[[], None] | None:
+    ) -> Callable[[bool], None] | None:
         """Build the step that brings the record of waiting versions up to date after a write.
 
         A version waits only while every run since its column was added lacked its key: each run
@@ -8756,8 +8762,10 @@ class CatalogService:
         stored then, so a run that wrote the record since this one read it keeps its own change.
         It runs as `commit_table`'s `after_swap`, after the pointer swap and in its transaction:
         a write that loses the race to another one never reaches it, and a write refused before
-        the swap changes nothing. A run that commits nothing runs it on its own, under the lock
-        of the table's row and only while the table is as the run read it (`_still_current`).
+        the swap changes nothing. A run that commits nothing runs it on its own, after locking
+        the table's row (`_still_current`): its own keys come off whatever happened since, and a
+        row whose field id its schema lacks is deleted only while the table is as it read it, as
+        a re-add after a set-back may have reused that id.
 
         Parameters
         ----------
@@ -8778,7 +8786,8 @@ class CatalogService:
         Returns
         -------
         Callable or None
-            The step; `None` when the record stays as it is.
+            The step, called with whether rows of unknown field ids may be deleted; `None` when
+            the record stays as it is.
         """
         ids = {field.field_id for field in schema.fields}
         still = set(lacked)
@@ -8793,8 +8802,10 @@ class CatalogService:
         if not touched:
             return None
 
-        def store() -> None:
+        def store(delete_unknown: bool) -> None:
             for field_id in touched:
+                if field_id not in ids and not delete_unknown:
+                    continue
                 found = self._session.scalars(
                     select(HistoryWaitingFill)
                     .where(

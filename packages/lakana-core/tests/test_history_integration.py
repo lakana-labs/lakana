@@ -416,7 +416,8 @@ def test_two_runs_at_once_never_put_back_a_key_the_other_gave(stack: Stack, firs
 
     The record holds K and J. The unchanged run gives K with NULL and commits nothing; the
     committing run gives J with a new region. The run that reads the record first writes it
-    last, so a write from its old copy would bring back the key the other run gave.
+    last, so a write from its old copy would bring back the key the other run gave, and a run
+    that skipped its write because the table changed would leave K waiting.
     """
     ref = dataclasses.replace(REF, name=f"dim_waiting_{first}")
     base = [("A", "north"), ("K", "north"), ("J", "north")]
@@ -470,8 +471,7 @@ def test_two_runs_at_once_never_put_back_a_key_the_other_gave(stack: Stack, firs
         )
     current = {r["customer_id"]: r["region"] for r in rows.to_pylist()}
     assert current == {"A": "north", "K": "north", "J": "south"}
-    surrogate = f"{ref.name}_key"
-    k_key = next(r[surrogate] for r in rows.to_pylist() if r["customer_id"] == "K")
-    # J was given by the committing run in both orders and never comes back. The run that
-    # commits nothing leaves K to the next run when the table changed under it.
-    assert _waiting_keys(stack, ref) == ([[k_key]] if first == "unchanged" else [])
+    # Each run takes the keys it gave off the row as it is when it writes, so neither K nor J
+    # comes back in either order, also when the run that commits nothing finds the table
+    # changed under it.
+    assert _waiting_keys(stack, ref) == []
