@@ -63,7 +63,10 @@ _SEGMENTS = pa.table(
         "segment": pa.array(["a", "after", "b"], pa.string()),
     }
 )
-_OTHER = pa.table({"customer_id": pa.array([1], pa.int64())})
+_OTHER = pa.table(
+    {"customer_id": pa.array([1], pa.int64()), "day": pa.array([_DAY], pa.timestamp("us"))}
+)
+"""A table the training set does not name; the run principal may read it."""
 _TYPES = {pa.int64(): "long", pa.timestamp("us"): "timestamp", pa.string(): "string"}
 _TRAINING_SET = {
     "spine": "gold.spine",
@@ -415,6 +418,18 @@ def test_the_token_cannot_read_a_table_the_training_set_does_not_name(task: _Tas
         'f0."segment"', 'f0."customer_id" AS segment'
     )
     assert '"gold"."other"' in tampered
+    # The control: `etl` itself may read `gold.other`. With an ordinary token of its own (no
+    # binding to a task) the same query runs, so the refusal below comes from the binding.
+    issued = task.client.post(
+        "/api/v1/principals/etl/tokens", headers=AUTH_HEADER, json={"name": "etl"}
+    )
+    assert issued.status_code == 201, issued.text
+    with lakana.Client(
+        url="http://testserver", token=issued.json()["token"], http_client=task.client
+    ) as etl:
+        run = _RunningQueries(etl, task.client.app.state.engine).submit(tampered, "dev")
+        run.wait(timeout=60)
+        assert run.result().column("segment").to_pylist() == [1, None]
     status, record, submitted = task.run(tampered)
     assert status == 1
     assert submitted == [tampered]
@@ -426,6 +441,7 @@ def test_the_token_cannot_read_a_table_the_training_set_does_not_name(task: _Tas
 
 
 def test_the_upload_names_the_spine_and_each_feature_table_in_lineage(task: _Task) -> None:
+    """The write's lineage sources are the spine and every feature table, and nothing else."""
     status, record, _ = task.run()
     assert (status, record["status"]) == (0, "succeeded"), record
     response = task.client.get(
