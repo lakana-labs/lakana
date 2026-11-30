@@ -5236,12 +5236,39 @@ def test_a_training_set_read_that_timed_out_or_was_refused_gets_no_hint(
     assert "Check that the spine" not in message
 
 
-def test_a_training_set_over_the_result_limit_gets_the_size_hint(world: _World) -> None:
+@pytest.mark.parametrize(
+    ("cause", "hint", "retryable"),
+    [
+        ("result_too_large", "_TRAINING_SET_SIZE_HINT", False),
+        ("out_of_memory", "_TRAINING_SET_MEMORY_HINT", True),
+    ],
+)
+def test_a_training_set_too_large_to_read_says_how_to_make_it_smaller(
+    world: _World, cause: str, hint: str, retryable: bool
+) -> None:
+    """A training set has no upstream SQL asset to narrow: the hint names its own levers."""
     overrides = _training_world(world, "return train")
-    world.client.queries.results[_TS_SQL] = QueryFailed("too large", cause="result_too_large")
+    world.client.queries.results[_TS_SQL] = QueryFailed("too large", cause=cause)
     record = _failing(world, "return train", **overrides)
-    assert str(record["message"]).endswith(runner._INPUT_HINT)
-    assert record["retryable"] is False
+    message = str(record["message"])
+    assert message == (
+        "reading input 'train' (training set of gold.segments, gold.spine) failed: too large"
+        + getattr(runner, hint)
+    )
+    assert "upstream SQL asset" not in message
+    assert record["retryable"] is retryable
+
+
+def test_the_training_set_size_hints_are_the_final_texts() -> None:
+    assert runner._TRAINING_SET_SIZE_HINT == (
+        " A training set is read whole into memory: if it is too large, use a smaller spine "
+        "(fewer rows or a narrower time range) or fewer features or columns."
+    )
+    assert runner._TRAINING_SET_MEMORY_HINT == (
+        " The worker ran out of memory reading it: use a smaller spine (fewer rows or a "
+        "narrower time range) or fewer features or columns, or ask the operator to raise the "
+        "memory limit that the message above names."
+    )
 
 
 def test_the_upload_names_every_training_set_table_as_a_source(world: _World) -> None:

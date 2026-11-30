@@ -196,6 +196,18 @@ _MEMORY_HINT = (
     "memory limit that the message above names."
 )
 """What to do when an input read ran out of memory."""
+_TRAINING_SET_SIZE_HINT = (
+    " A training set is read whole into memory: if it is too large, use a smaller spine "
+    "(fewer rows or a narrower time range) or fewer features or columns."
+)
+"""What to do when a training set's read is over the query result limit; it has no upstream
+SQL asset to narrow."""
+_TRAINING_SET_MEMORY_HINT = (
+    " The worker ran out of memory reading it: use a smaller spine (fewer rows or a "
+    "narrower time range) or fewer features or columns, or ask the operator to raise the "
+    "memory limit that the message above names."
+)
+"""What to do when a training set's read ran out of memory."""
 _TRAINING_SET_HINT = (
     " Check that the spine's time column and each feature table's time are a date or a "
     "timestamp, and that the spine has every feature table's key columns."
@@ -206,6 +218,13 @@ _NO_TRAINING_SET_HINT = frozenset(
     {"not_found", "permission_denied", "result_too_large", "out_of_memory", "timeout", "cancelled"}
 )
 """Causes of a failed training-set read that the time and key hint does not explain."""
+_INPUT_SIZE_HINTS = {"result_too_large": _INPUT_HINT, "out_of_memory": _MEMORY_HINT}
+"""The hint for an input read that was too large or ran out of memory, by its cause."""
+_TRAINING_SET_SIZE_HINTS = {
+    "result_too_large": _TRAINING_SET_SIZE_HINT,
+    "out_of_memory": _TRAINING_SET_MEMORY_HINT,
+}
+"""The hint for a training-set read that was too large or ran out of memory, by its cause."""
 TRAINING_SET_DUPLICATE = (
     "training set {parameter!r}: column {column!r} appears more than once (from the spine and a "
     "feature table, or from two feature tables); take the columns you need by name "
@@ -1252,7 +1271,8 @@ def _read_query(
     except (LakanaError, TimeoutError) as exc:
         reason = str(exc) or type(exc).__name__
         cause = exc.cause if isinstance(exc, QueryFailed) else None
-        hint = {"result_too_large": _INPUT_HINT, "out_of_memory": _MEMORY_HINT}.get(cause or "", "")
+        hints = _TRAINING_SET_SIZE_HINTS if training_set else _INPUT_SIZE_HINTS
+        hint = hints.get(cause or "", "")
         if training_set and isinstance(exc, QueryFailed) and cause not in _NO_TRAINING_SET_HINT:
             hint = _TRAINING_SET_HINT
         raise InputError(f"reading input {parameter!r} ({what}) failed: {reason}{hint}") from exc
