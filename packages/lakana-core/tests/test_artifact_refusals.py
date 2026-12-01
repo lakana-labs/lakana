@@ -142,6 +142,8 @@ def test_the_iceberg_surface_never_sees_an_artifact(session: Session, tmp_path: 
     assert str(dropped.value) == not_exposed
     with pytest.raises(NotFoundError, match="artifacts can't be renamed"):
         catalog.rename_table(p, _REF, TableRef("dev", _REF.namespace, "other"))
+    with pytest.raises(NotFoundError, match="artifacts can't be renamed"):
+        catalog.rename_in_place(p, _REF, "other")
 
 
 def test_a_rename_that_loses_a_race_for_the_name_is_the_already_exists_conflict(
@@ -820,6 +822,7 @@ _ARTIFACT_HANDLING = {
         "maintain": "refuses",
         "drop_table": "refuses",
         "rename_table": "refuses",
+        "rename_in_place": "refuses",
         "undrop_table": "name-taken",
         "list_dropped_tables": "hides",
         "list_environment_dropped_tables": "hides",

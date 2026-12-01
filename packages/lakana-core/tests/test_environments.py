@@ -573,6 +573,7 @@ def test_every_public_catalog_method_calls_authorize() -> None:
     authorizes (`check_can_merge` and `check_can_history` through `_check_can_compare`).
     `commit_answer` asks
     `list_namespace_page` delegates to `list_namespaces`, which authorizes before it lists.
+    `rename_in_place` delegates to `_move_table`, which authorizes before it looks anything up.
     `row_actions` and `with_row_actions` ask the rights through `_row_actions`, whose
     `readable_table_actions_each` is one `permits_each` batch, `READ_TABLE` included.
     `_may_see_state`, which calls `permits` for READ_TABLE. `set_table_description` and
@@ -597,6 +598,7 @@ def test_every_public_catalog_method_calls_authorize() -> None:
             or "self._find_table_to_describe(" in source
             or "self._readable_environments(" in source
             or "self._row_actions(" in source
+            or "self._move_table(" in source
         ), name
     assert "readable_table_actions_each(\n            self._authz," in inspect.getsource(
         CatalogService._row_actions
