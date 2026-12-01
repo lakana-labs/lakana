@@ -85,6 +85,7 @@ from lakana_core.catalog.external_location import check_claim_free, parse_extern
 from lakana_core.catalog.field_ids import read_fields, refuse_changed_nested_fields
 from lakana_core.catalog.health import record_table_reads
 from lakana_core.catalog.identity import resolve_table_id
+from lakana_core.catalog.legacy_names import legacy_reference_refusal, legacy_tables_by_dotted
 from lakana_core.catalog.maintenance import (
     DEFAULT_KEEP_DAYS,
     DEFAULT_KEEP_LAST,
@@ -627,7 +628,11 @@ def _resolve_sources(
         that name is safe to surface (the submitter already used it in
         their own query) and is what makes the failure legible in
         `error_message` once `_resolve_sources_opaquely` passes it through
-        unredacted. Applying deletes instead of refusing the table is M5.
+        unredacted. Applying deletes instead of refusing the table is M5. Also, before the
+        name is resolved, if it is the dotted name of a table whose namespace or own name
+        holds a dot inside one part and the principal may read that table
+        (`lakana_core.catalog.legacy_names.legacy_reference_refusal`): the text names the
+        table and the command that renames it.
     CheckResultGoneError
         If the query is bound to a check result that no longer exists in this environment
         (`CHECK_RESULT_REMOVED`, before any table is looked at), or, from the catalog, that
@@ -705,7 +710,11 @@ def _resolve_sources(
     left_out: dict[str, str] = {}
     pinned: str | None = None
     sources: dict[str, TableSource] = {}
+    # The tables whose name holds a dot inside one part: a dotted name splits on every dot, so
+    # such a table cannot be named, and a reader who may read it is told the rename command.
+    legacy = legacy_tables_by_dotted(session, environment_name)
     for dotted in dotted_refs:
+        legacy_reference_refusal(authz, principal, dotted, legacy)
         declared_columns_only = False
         field_ids: tuple[ReadField, ...] = ()
         mask_types: dict[str, exp.DataType] = {}

@@ -125,6 +125,7 @@ class WriteOperation(enum.StrEnum):
     CREATE_NAMESPACE = "create_namespace"
     DROP_NAMESPACE = "drop_namespace"
     UPDATE_NAMESPACE = "update_namespace"
+    RENAME_NAMESPACE = "rename_namespace"
     ARTIFACT_VERSION = "artifact_version"
     DELETE_ARTIFACT_VERSION = "delete_artifact_version"
     DROP_ARTIFACT = "drop_artifact"
@@ -169,6 +170,7 @@ _NAMESPACE_OPERATIONS = frozenset(
         WriteOperation.CREATE_NAMESPACE,
         WriteOperation.DROP_NAMESPACE,
         WriteOperation.UPDATE_NAMESPACE,
+        WriteOperation.RENAME_NAMESPACE,
     }
 )
 """Operations whose target is a namespace, which is not the asset even if it has its name."""

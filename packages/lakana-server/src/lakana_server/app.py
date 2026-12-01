@@ -17,6 +17,7 @@ from lakana_core.audit.authorization import flush_suppressed
 from lakana_core.audit.content import install_query_text
 from lakana_core.audit.denial_limiter import DenialAuditLimiter
 from lakana_core.bootstrap import bootstrap_if_needed
+from lakana_core.catalog.legacy_names import legacy_names_warning
 from lakana_core.ci_oidc.verification import IdTokenVerifier
 from lakana_core.config import warn_about_tokens_in_url_paths
 from lakana_core.db import create_engine
@@ -76,6 +77,7 @@ from lakana_server.api.platform.queries import all_router as queries_all_router
 from lakana_server.api.platform.queries import router as queries_router
 from lakana_server.api.platform.recovery_links import links_router as recovery_links_router
 from lakana_server.api.platform.recovery_links import router as recovery_link_router
+from lakana_server.api.platform.renames import router as renames_router
 from lakana_server.api.platform.repositories import router as repositories_router
 from lakana_server.api.platform.repository_probes import router as repository_probes_router
 from lakana_server.api.platform.row_filters import router as row_filters_router
@@ -130,6 +132,7 @@ logger = logging.getLogger(__name__)
 ROUTERS = (
     environments_router,
     namespaces_router,
+    renames_router,
     queries_router,
     queries_all_router,
     saved_queries_environment_router,
@@ -282,8 +285,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             bootstrap below raises. Also names, in one WARNING, every
             single-action grant of `MANAGE_GRANT`, `MANAGE_GROUP` or
             `MANAGE_TOKEN`: such a grant has no effect, because those actions
-            work only with the `ADMIN` role. A database error while looking
-            for them is logged and start-up goes on.
+            work only with the `ADMIN` role; and, in another, every namespace
+            or table name with a dot inside one part, with the command that
+            renames it (`lakana_core.catalog.legacy_names`). A database error
+            while looking for either is logged and start-up goes on.
         """
         warn_about_tokens_in_url_paths(
             logger,
@@ -438,6 +443,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             else:
                 if ineffective is not None:
                     logger.warning(ineffective)
+            try:
+                with Session(engine) as session:
+                    legacy = legacy_names_warning(session)
+            except SQLAlchemyError:
+                logger.warning(
+                    "The names with a dot inside one part could not be listed at start-up (a "
+                    "database error); start-up continues. Needs your attention on Home lists "
+                    "them once the database answers.",
+                    exc_info=True,
+                )
+            else:
+                if legacy is not None:
+                    logger.warning(legacy)
             yield
         finally:
             try:

@@ -65,6 +65,7 @@ describe("links", () => {
     ["query_failed", "dev", "Query 3f9c2a1b", "3f9c2a1b", "/queries/dev/runs/3f9c2a1b"],
     ["recovery_link_open", null, "sam", "link-1", "/settings/sign-in/recovery-links"],
     ["worker_lost", null, "worker-2", "w-2", "/settings/status"],
+    ["legacy_name", "dev", "le.gacy", "le.gacy", null],
   ] as const)(
     "opens a %s row at its failure or its place (%s, %s)",
     (kind: AttentionKind, environment, title, ref, path) => {

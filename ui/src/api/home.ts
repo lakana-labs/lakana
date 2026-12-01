@@ -13,7 +13,8 @@ export type AttentionKind =
   | "check_failed"
   | "query_failed"
   | "recovery_link_open"
-  | "worker_lost";
+  | "worker_lost"
+  | "legacy_name";
 
 /** One row of Needs your attention. */
 export interface AttentionItemOut {
@@ -37,6 +38,11 @@ export interface AttentionItemOut {
   readonly count: number;
   /** When the first of those failures ended; null when `count` is 1. */
   readonly since: string | null;
+  /**
+   * For `legacy_name` (a namespace or table name with a dot inside one part, which no query can
+   * name), the command that renames it; null or absent for every other kind.
+   */
+  readonly command?: string | null;
 }
 
 /** Needs your attention, as `GET /api/v1/home/attention` answers it. */

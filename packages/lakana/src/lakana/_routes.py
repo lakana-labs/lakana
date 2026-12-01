@@ -101,6 +101,8 @@ ROUTES: dict[str, Route] = {
     "namespaces.get": Route("GET", "/api/v1/environments/{env}/namespaces/{path}"),
     "namespaces.list": Route("GET", "/api/v1/environments/{env}/namespaces"),
     "namespaces.delete": Route("DELETE", "/api/v1/environments/{env}/namespaces/{path}"),
+    "namespaces.rename": Route("POST", "/api/v1/environments/{env}/namespace-renames"),
+    "tables.rename": Route("POST", "/api/v1/environments/{env}/table-renames"),
     "tables.create": Route("POST", "/api/v1/environments/{env}/namespaces/{path}/tables"),
     "tables.list": Route("GET", "/api/v1/environments/{env}/namespaces/{path}/tables"),
     "tables.get": Route("GET", "/api/v1/environments/{env}/namespaces/{path}/tables/{name}"),

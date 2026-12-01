@@ -1,7 +1,8 @@
 # Organise tables in namespaces
 
-After this guide you can create a namespace, see the namespaces of an environment, and delete one
-that is empty, on the command line or in the web interface, also in a protected environment. You
+After this guide you can create a namespace, see the namespaces of an environment, rename a namespace
+or a table, and delete a namespace that is empty, on the command line or in the web interface, also
+in a protected environment. You
 need an environment (see [Getting started](../tutorials/getting-started.md)).
 
 ## Why namespaces
@@ -122,6 +123,58 @@ presses the action again
 touch fails, the dialog stays open with the reason and nothing is deleted. The Catalog then opens
 the namespace above, or the environment, with fresh counts, and says "Deleted namespace gold.sales."
 
+## Rename a namespace or a table
+
+Renaming moves no data. Renaming a namespace gives its last part a new name; the namespaces,
+tables, views and artifacts below it move with it. It needs `MANAGE_ENVIRONMENT`, since the grants
+on the namespace and below it move to the new path:
+
+<!-- source: docs/examples/organise-tables-in-namespaces/run.sh#rename-namespace -->
+```bash
+lakana ns rename gold.team --to people --env dev
+```
+
+A table, view or external table gets a new name in its own namespace. It needs `DROP_TABLE` on
+the table and `CREATE_TABLE` on the new name:
+
+<!-- source: docs/examples/organise-tables-in-namespaces/run.sh#rename-table -->
+```bash
+lakana table rename gold.people.orders --to sales_orders --env dev
+```
+
+A table keeps its grants, row filters, column masks and history; queries, views and project files
+that name the old name must be changed to the new one. The new name follows the rules of a new
+name (see [Create a namespace](#create-a-namespace)), and a name that is taken is refused. A table
+that a deployed project builds is renamed in its project, in git, and deployed: the command
+refuses it and names the file. There is no rename in the web interface.
+
+### A name with a dot inside one part
+
+Before dots in names were refused, a namespace or table could be named with a dot inside one part,
+such as a namespace `le.gacy`. A dotted name splits on every dot, so no query can name a table
+there: `le.gacy.orders` means the table `orders` in the namespace `gacy` below `le`. Such a
+name must be renamed; everything else works meanwhile. Lakana tells you each one with the command
+that renames it:
+
+- the server's log at start, in one warning that lists them all;
+- **Needs your attention** on Home, for an administrator: a row **Rename needed** per name, with
+  its command;
+- the refusal of a query or a preview of such a table, to anyone who may read it.
+
+The command names each part as its own argument with `--parts`, so a part with a dot is named
+exactly, and proposes the old part with `_` for each dot:
+
+<!-- not tested: a name with a dot inside one part cannot be made by this release -->
+```bash
+lakana ns rename --parts le.gacy --to le_gacy --env dev
+lakana table rename --parts gold q1.v2 --to q1_v2 --env dev
+```
+
+Choose another name after `--to` if you like. When a namespace and a namespace or table below it
+both hold a dot, the outer one is listed first; the inner one is listed under its new path once
+the outer one is renamed. After the rename, change the queries, views and project files that
+named the table.
+
 ## In a protected environment
 
 A protected environment accepts writes only from runs of the deployed code (see
@@ -155,13 +208,18 @@ button can be pressed once it is given. A pasted reason stays on one line.
   protected environment the create takes `break_glass_reason` in its body, the delete as
   `?break_glass_reason=`. `GET /api/v1/tables/tree` says for each place what you may do there
   (see [Table list](../reference/table-list.md)).
-- **SDK.** `client.namespaces.create(env, "gold.sales")`, `client.namespaces.list(env)` and
-  `client.namespaces.delete(env, "gold.sales")`, each with `break_glass_reason=` for a protected
-  environment.
+- **SDK.** `client.namespaces.create(env, "gold.sales")`, `client.namespaces.list(env)`,
+  `client.namespaces.rename(env, "gold.team", "people")`, `client.tables.rename(env,
+  "gold.people.orders", "sales_orders")` and `client.namespaces.delete(env, "gold.sales")`, each
+  with `break_glass_reason=` for a protected environment. A rename takes the name's parts as a
+  list too, such as `["le.gacy"]`.
+- **Renames.** `POST /api/v1/environments/{env}/namespace-renames` and `…/table-renames` name the
+  old name by its parts, one string each, and answer the new dotted name.
 
 ## What the audit log records
 
-`NAMESPACE_CREATED` for a namespace created, and `NAMESPACE_DROPPED` for one deleted, with the
-number of grants it revoked, by the person who did it, from the command line, the SDK or the web
+`NAMESPACE_CREATED` for a namespace created, `NAMESPACE_DROPPED` for one deleted, with the
+number of grants it revoked, `NAMESPACE_RENAMED` for one renamed, with the new path and the number
+of namespace grants that moved, and `TABLE_RENAMED` for a table renamed, with its new name, by the person who did it, from the command line, the SDK or the web
 interface alike. A write with a break-glass reason also records `BREAK_GLASS_WRITE` (see
 [Export and keep the audit log](export-and-keep-the-audit-log.md)).
