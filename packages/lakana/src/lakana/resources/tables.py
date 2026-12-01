@@ -2358,6 +2358,8 @@ class Tables:
             versions_closed=body["versions_closed"],
             closed_missing=body["closed_missing"],
             created=body["created"],
+            versions_filled=body.get("versions_filled", 0),
+            columns_added=tuple(body.get("columns_added", ())),
         )
 
     def lineage(

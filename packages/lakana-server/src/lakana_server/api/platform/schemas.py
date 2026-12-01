@@ -1104,6 +1104,11 @@ class HistoryOut(BaseModel):
         The part of `versions_closed` that ended because the key is gone from the rows.
     created
         `True` when this write created the table (`expected_snapshot_id=none`).
+    versions_filled
+        Open versions that took the first value of a column added since they were opened, in
+        place, without a new version.
+    columns_added
+        The columns this write added to the table.
     """
 
     snapshot_id: int | None
@@ -1111,6 +1116,8 @@ class HistoryOut(BaseModel):
     versions_closed: int
     closed_missing: int
     created: bool
+    versions_filled: int = 0
+    columns_added: list[str] = Field(default_factory=list)
 
 
 class ReplaceOut(BaseModel):

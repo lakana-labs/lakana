@@ -967,6 +967,8 @@ The outcome of a governed Arrow history write.
 | `versions_closed` | `int` | Open versions closed: one per key whose values changed and per missing key closed. |
 | `closed_missing` | `int` | How many of `versions_closed` were keys the rows no longer contain. |
 | `created` | `bool` | Whether the write created the table. |
+| `versions_filled` | `int` | Open versions that took the first value of a column added since they were opened, in place, without a new version. |
+| `columns_added` | `tuple[str, ...]` | The columns the write added to the table. |
 
 ## `HostKey`
 

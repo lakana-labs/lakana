@@ -1095,6 +1095,8 @@ Answer fields: `HistoryOut`
 | `versions_closed` | whole number | yes | Ended versions: a key with changed values, or a key the rows lack (`close_missing`). |
 | `closed_missing` | whole number | yes | The part of `versions_closed` that ended because the key is gone from the rows. |
 | `created` | true or false | yes | `True` when this write created the table (`expected_snapshot_id=none`). |
+| `versions_filled` | whole number | no | Open versions that took the first value of a column added since they were opened, in place, without a new version. |
+| `columns_added` | list of text | no | The columns this write added to the table. |
 
 ## `POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/load`
 
