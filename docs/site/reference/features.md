@@ -215,6 +215,8 @@ Each is one issue of the deploy, with what to change:
 | The call written in a way the deploy cannot read | ``input 'train': a training set is written `lakana.training_set(spine=..., features=[...])` with `import lakana`, or `training_set(...)` with `from lakana import training_set`; aliases, variables and positional arguments are not resolved`` |
 | More than 100 names in `features` | `training set 'train': features= lists 101 names; at most 100 can be joined in one training set` |
 | A name listed twice | `training set 'train': features= lists 'gold.f' twice; list it once` |
+| A table listed whole and by column | ``Training set `train`: `gold.f` is listed whole and by column; list it once.`` |
+| A name that reads as a table and as a column of a shorter table | ``Training set `train`: feature `gold.f.x`: `gold.f.x` is a table, and so is `gold.f`, which has a column `x`; rename one of them so that the reference names one thing.`` |
 | More than 16 feature tables | ``Training set `train` joins 17 feature tables; at most 16 can be joined in one training set: combine some of them in one feature asset.`` |
 | A spine that is missing, or that you may not read | ``Training set `train`: spine `gold.s` does not exist in environment `dev`, or you may not read it; build it first, or ask for READ_TABLE on it.`` |
 | A feature that names no table you may read | ``Training set `train`: feature `gold.f` names no table in environment `dev` that you may read; build it first, or ask for READ_TABLE on it.`` |

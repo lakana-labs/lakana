@@ -5239,8 +5239,8 @@ def test_a_training_set_read_that_timed_out_or_was_refused_gets_no_hint(
 @pytest.mark.parametrize(
     ("cause", "hint", "retryable"),
     [
-        ("result_too_large", "_TRAINING_SET_SIZE_HINT", False),
-        ("out_of_memory", "_TRAINING_SET_MEMORY_HINT", True),
+        ("result_too_large", runner._TRAINING_SET_SIZE_HINT, False),
+        ("out_of_memory", runner._TRAINING_SET_MEMORY_HINT, True),
     ],
 )
 def test_a_training_set_too_large_to_read_says_how_to_make_it_smaller(
@@ -5252,8 +5252,7 @@ def test_a_training_set_too_large_to_read_says_how_to_make_it_smaller(
     record = _failing(world, "return train", **overrides)
     message = str(record["message"])
     assert message == (
-        "reading input 'train' (training set of gold.segments, gold.spine) failed: too large"
-        + getattr(runner, hint)
+        "reading input 'train' (training set of gold.segments, gold.spine) failed: too large" + hint
     )
     assert "upstream SQL asset" not in message
     assert record["retryable"] is retryable

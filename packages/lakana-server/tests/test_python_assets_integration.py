@@ -2824,10 +2824,11 @@ def test_a_training_set_reads_as_the_run_principal(stack: _Stack, training: _Pro
     assert finished.status == "failed"
     (task,) = finished.tasks
     assert task.status == "failed"
-    assert task.error_message is not None
-    # The text of a failure at phase `inputs`: the harness names the parameter and its tables.
-    assert task.error_message.startswith(
+    # The text of a failure at phase `inputs`: the harness names the parameter and its tables,
+    # and the server's refusal, which does not say which table it refused.
+    assert task.error_message == (
         "reading input 'train' (training set of gold.churn_spine, gold.customer_revenue) failed: "
+        "Resolving the tables this query reads failed (PermissionDenied)."
     ), task.error_message
     # The worker records every failure the harness reports as `build_failed`; the class names
     # the phase's error, and the refusal is not retried.

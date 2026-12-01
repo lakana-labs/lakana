@@ -416,11 +416,11 @@ only while it runs. With it, your code can:
   the environment is protected (a token belongs to one environment);
 - read the deploys and runs of its environment.
 
-It can do nothing else: no other table or artifact, no `DROP`, no deleting an artifact version,
-no listing of tables, no administrative action. It also cannot do more than the run principal could (see [Run principals](../how-to/projects.md#run-principals)): grant that
-principal `READ_TABLE` on the inputs (tables, artifacts, and each training set's tables) and `CREATE_TABLE` and `WRITE_TABLE` on
-the output. The
-token never appears on a command line, in the environment or in the task log.
+It can do nothing else: no other table or artifact, no `DROP`, no deleting an artifact version, no
+listing of tables, no administrative action. It also cannot do more than the run principal could
+(see [Run principals](../how-to/projects.md#run-principals)): grant that principal `READ_TABLE` on
+the inputs (tables, artifacts, and each training set's tables) and `CREATE_TABLE` and `WRITE_TABLE`
+on the output. The token never appears on a command line, in the environment or in the task log.
 
 The worker unpacks your repository fresh for every attempt into a private, read-only
 directory, which is the process's working directory. The process gets a private temporary

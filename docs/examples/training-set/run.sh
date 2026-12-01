@@ -100,5 +100,10 @@ sed -i 's/features=\["gold.customer_revenue"\]/features=["gold.customer_revenue"
   assets/gold/churn_training_frame.py
 grep -Fq '"gold.churn_training_frame"]' assets/gold/churn_training_frame.py
 git commit -q -am "The frame as its own feature"
-out=$(lakana deploy --env dev --dry-run 2>&1) && { echo "the deploy accepted a training set over its own table" >&2; exit 1; }
-tr -s '\n ' ' ' <<<"$out" | grep -Fq 'gold.churn_training_frame'
+# The refused dry run exits with a status other than zero; it is recorded, not left to `set -e`.
+status=0
+out=$(lakana deploy --env dev --dry-run 2>&1) || status=$?
+echo "the refused dry run exited with status $status"
+test "$status" -ne 0
+# The terminal wraps the message; join its lines before looking for it.
+tr -s '\n ' ' ' <<<"$out" | grep -Fq 'Training set `train` reads `gold.churn_training_frame`, the table this asset writes; an asset'"'"'s own output can be neither its spine nor its feature.'
