@@ -154,6 +154,12 @@ fact. See [Feature tables](../reference/features.md).
   earlier default keeps its own rules, and refuses `kind: feature` in gold until you add it.
 - `write: history` is allowed for a feature table as well as a dimension; its refusal now reads
   "declare `kind: dimension` or `kind: feature`".
+- **Training sets.** A Python asset can declare a training set (`lakana.training_set`). Its
+  project deploys manifest version 15 and its tasks get task description version 5: upgrade the
+  server and every worker first, and lock the project with the `lakana` of this release (an
+  earlier `lakana` refuses the description and says which field). See
+  [Training sets](../reference/features.md#training-sets) and
+  [Build a training set](../how-to/build-a-training-set.md).
 
 ## Notes for 0.23.0
 

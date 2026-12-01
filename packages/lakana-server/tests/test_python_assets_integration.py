@@ -779,7 +779,7 @@ def _deploy(
         finished = admin.deploys.wait(env, deploy.id, timeout=120)
     except DeployFailed as failed:
         finished = failed.deploy
-    assert finished.status == status, finished
+    assert finished.status == status, (finished.error_message, finished)
     return _Project(env, repo, finished)
 
 
@@ -2687,3 +2687,150 @@ def test_a_python_asset_declaring_a_connection_records_it_in_lineage(
         ).scalar_one()
     assert fetched.detail["asset"] == "bronze.crm_rows"
     assert _CRM_PASSWORD not in json.dumps(fetched.detail)
+
+
+_TRAINING_SET_EXAMPLE = Path(__file__).resolve().parents[3] / "docs/examples/training-set/project"
+"""The project of the tested example "Build a training set"; these tests deploy its assets."""
+
+_TRAINING_FRAME = (
+    "SELECT customer_id, CAST(as_of AS VARCHAR) AS as_of, revenue "
+    "FROM gold.churn_training_frame ORDER BY ALL"
+)
+"""The training frame's spine columns and its one feature, in a fixed order."""
+
+
+@pytest.fixture
+def training(stack: _Stack, wheelhouse: Path) -> _Project:
+    """Deploy the example's project: orders, a feature table, a spine and a training set.
+
+    Parameters
+    ----------
+    stack
+        The stack.
+    wheelhouse
+        The offline wheel directory.
+
+    Returns
+    -------
+    _Project
+        The deployed project, in an environment of its own, not run yet.
+    """
+    files = {
+        path.relative_to(_TRAINING_SET_EXAMPLE).as_posix(): path.read_text()
+        for path in sorted((_TRAINING_SET_EXAMPLE / "assets").rglob("*"))
+        if path.is_file()
+    }
+    return _deploy(stack, wheelhouse, files)
+
+
+def _training_frame(stack: _Stack, env: str) -> list[tuple[object, ...]]:
+    """Read the training frame as (customer, spine time, revenue) rows.
+
+    Parameters
+    ----------
+    stack
+        The stack.
+    env
+        The environment.
+
+    Returns
+    -------
+    list of tuple
+        The rows, ordered.
+    """
+    return [
+        (row["customer_id"], row["as_of"], row["revenue"])
+        for row in stack.sql(_TRAINING_FRAME, env)
+    ]
+
+
+@pytest.mark.integration
+def test_a_training_set_sees_no_value_from_after_its_time(
+    stack: _Stack, training: _Project
+) -> None:
+    """The real query path runs the point-in-time read: each spine row sees its past only.
+
+    C-1's revenue on 01-10 is seen at 01-10 (a time is inclusive) and still at 02-10, never the
+    02-11 order; C-2 has no revenue and keeps its row. The frame's lineage names the spine and
+    the feature table it was read from.
+    """
+    admin, env = stack.admin, training.environment
+    stack.succeed(env, admin.runs.start(env, training.repository).id)
+    assert _training_frame(stack, env) == [
+        ("C-1", "2026-01-10", 20.0),
+        ("C-1", "2026-02-10", 20.0),
+        ("C-2", "2026-01-10", None),
+    ]
+    lineage = admin.tables.lineage(env, "gold.churn_training_frame")
+    by_id = {node.id: node.name for node in lineage.nodes}
+    assert {by_id[e.source_id] for e in lineage.edges if e.target_id == lineage.root_id} == {
+        "gold.churn_spine",
+        "gold.customer_revenue",
+    }
+
+
+@pytest.mark.integration
+def test_a_training_set_reads_as_the_run_principal(stack: _Stack, training: _Project) -> None:
+    """A mask the run principal has applies; without read on a feature table the read fails.
+
+    After a first run builds the tables, the run's principal `etl` sees
+    `gold.customer_revenue.revenue` masked, so the frame holds the masked value. Then `etl`
+    keeps only what the frame's task needs besides that table (read on the spine, write on the
+    frame): the task fails reading its training set, at phase `inputs`, and the frame is not
+    written again.
+    """
+    admin, env, repo = stack.admin, training.environment, training.repository
+    stack.succeed(env, admin.runs.start(env, repo).id)  # a mask needs its table to exist
+    account = "etl-" + env
+    admin.principals.create(account, "SERVICE_ACCOUNT")
+    everything = admin.grants.grant(
+        principal=account, role="DATA_ENGINEER", kind="ENVIRONMENT", environment=env
+    )
+    admin.column_masks.create(
+        principal=account,
+        environment=env,
+        namespace="gold",
+        table="customer_revenue",
+        column="revenue",
+        expression="0",
+    )
+    admin.deployments.set_run_as(env, repo, account)
+    try:
+        stack.succeed(env, admin.runs.start(env, repo).id)
+        assert _training_frame(stack, env) == [
+            ("C-1", "2026-01-10", 0.0),
+            ("C-1", "2026-02-10", 0.0),
+            ("C-2", "2026-01-10", None),
+        ]
+        snapshot = admin.tables.get(env, "gold.churn_training_frame").snapshot_id
+
+        admin.grants.revoke(everything.id)
+        admin.grants.grant(
+            principal=account, action="SUBMIT_QUERY", kind="ENVIRONMENT", environment=env
+        )
+        for table, role in (("churn_spine", "VIEWER"), ("churn_training_frame", "DATA_ENGINEER")):
+            admin.grants.grant(
+                principal=account,
+                role=role,
+                kind="TABLE",
+                environment=env,
+                namespace="gold",
+                table=table,
+            )
+        run = admin.runs.start(env, repo, select=["gold.churn_training_frame"])
+        finished = stack.finish(env, run.id)
+    finally:
+        admin.deployments.clear_run_as(env, repo)
+    assert finished.status == "failed"
+    (task,) = finished.tasks
+    assert task.status == "failed"
+    assert task.error_message is not None
+    # The text of a failure at phase `inputs`: the harness names the parameter and its tables.
+    assert task.error_message.startswith(
+        "reading input 'train' (training set of gold.churn_spine, gold.customer_revenue) failed: "
+    ), task.error_message
+    # The worker records every failure the harness reports as `build_failed`; the class names
+    # the phase's error, and the refusal is not retried.
+    assert task.failure is not None and task.failure.error_type == "InputError", task.failure
+    assert len(_attempts(stack, run.id, "gold.churn_training_frame")) == 1
+    assert admin.tables.get(env, "gold.churn_training_frame").snapshot_id == snapshot

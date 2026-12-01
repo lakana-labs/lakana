@@ -21,7 +21,11 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
   the [reference](artifacts.md)). It is read as the run principal,
   so row filters and column masks apply, and it is bound by the query limits
   (`LAKANA_QUERY_LIMITS__MAX_RESULT_ROWS`, default one million rows). If an input is too large,
-  narrow it first with a SQL asset (usually a `view`) and declare that as the input. An asset
+  narrow it first with a SQL asset (usually a `view`) and declare that as the input. An entry
+  may also be a training set, `lakana.training_set(spine=..., features=[...])`: its parameter
+  receives a spine joined to feature tables "as of" each spine row's time, as one
+  `polars.DataFrame` ([Training sets](features.md#training-sets),
+  [Build a training set](../how-to/build-a-training-set.md)). An asset
   that reads its own table declares it as an input. The table must exist before such an asset
   runs: the first run of an asset that reads itself fails at once, before its environment is
   built and without retries, with
@@ -406,14 +410,15 @@ worker gives the process a **task token**: a credential that is valid for this o
 only while it runs. With it, your code can:
 
 - read the tables and artifacts declared in `inputs` (and, when an input is a view, the tables that
-  view reads: a view is not a security boundary here);
+  view reads: a view is not a security boundary here), and the spine and feature tables of each
+  training set in `inputs`;
 - replace its own table, or add a version to its own artifact if it produces one, whether or not
   the environment is protected (a token belongs to one environment);
 - read the deploys and runs of its environment.
 
 It can do nothing else: no other table or artifact, no `DROP`, no deleting an artifact version,
 no listing of tables, no administrative action. It also cannot do more than the run principal could (see [Run principals](../how-to/projects.md#run-principals)): grant that
-principal `READ_TABLE` on the inputs (tables and artifacts) and `CREATE_TABLE` and `WRITE_TABLE` on
+principal `READ_TABLE` on the inputs (tables, artifacts, and each training set's tables) and `CREATE_TABLE` and `WRITE_TABLE` on
 the output. The
 token never appears on a command line, in the environment or in the task log.
 
