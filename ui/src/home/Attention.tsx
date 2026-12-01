@@ -144,8 +144,11 @@ function Rows({ items, truncated, expanded, setExpanded }: RowsProps): JSX.Eleme
                   item.command != null
                     ? item.command
                     : item.count > 1 && item.since !== null
-                    ? t("home.attention.repeated", { count: item.count, since: since(item.since) })
-                    : when(item.at)
+                      ? t("home.attention.repeated", {
+                          count: item.count,
+                          since: since(item.since),
+                        })
+                      : when(item.at)
                 }
                 aside={
                   <StatusLabel
