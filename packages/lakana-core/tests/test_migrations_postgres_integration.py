@@ -4438,3 +4438,60 @@ def test_0091_on_postgres() -> None:
             kept = conn.execute(sqlalchemy.text("SELECT id FROM deploy_runs")).scalars().all()
             assert kept == [deploy_id]
         engine.dispose()
+
+
+def test_0092_on_postgres() -> None:
+    """0092 adds a nullable `credential_scan_json` to runs and versions, and `stored_credentials`.
+
+    Existing rows have none; the downgrade drops both columns and keeps the rows.
+    """
+    revision_0091 = "4b8d2f6a1c93"
+    revision_0092 = "9e4a7c2d1b58"
+    deploy_id = uuid.uuid4()
+    column = sqlalchemy.text(
+        "SELECT table_name, is_nullable, data_type FROM information_schema.columns"
+        " WHERE column_name = 'credential_scan_json' ORDER BY table_name"
+    )
+    with PostgresContainer("postgres:16", driver="pg8000") as pg:
+        url = pg.get_connection_url()
+        migrate.upgrade(url, revision_0091)
+        engine = sqlalchemy.create_engine(url)
+        with engine.begin() as conn:
+            conn.execute(sqlalchemy.text("SET LOCAL session_replication_role = replica"))
+            conn.execute(
+                sqlalchemy.text(
+                    "INSERT INTO deploy_runs (id, environment_id, repository_id, kind, status, "
+                    "resolved_sha, created_at) VALUES (:id, :env, :repo, 'DEPLOY', 'SUCCEEDED', "
+                    ":sha, :now)"
+                ),
+                {
+                    "id": deploy_id,
+                    "env": uuid.uuid4(),
+                    "repo": uuid.uuid4(),
+                    "sha": "a" * 40,
+                    "now": datetime(2026, 12, 1, 9, 0, tzinfo=UTC),
+                },
+            )
+        with engine.connect() as conn:
+            assert conn.execute(column).all() == []
+        migrate.upgrade(url, revision_0092)
+        assert _alembic_version(engine) == revision_0092
+        assert "stored_credentials" in sqlalchemy.inspect(engine).get_table_names()
+        with engine.connect() as conn:
+            assert [tuple(row) for row in conn.execute(column)] == [
+                ("deploy_runs", "YES", "json"),
+                ("job_versions", "YES", "json"),
+            ]
+            scan = conn.execute(
+                sqlalchemy.text("SELECT credential_scan_json FROM deploy_runs WHERE id = :id"),
+                {"id": deploy_id},
+            ).scalar_one()
+            assert scan is None
+        migrate.downgrade(url, revision_0091)
+        assert _alembic_version(engine) == revision_0091
+        assert "stored_credentials" not in sqlalchemy.inspect(engine).get_table_names()
+        with engine.connect() as conn:
+            assert conn.execute(column).all() == []
+            kept = conn.execute(sqlalchemy.text("SELECT id FROM deploy_runs")).scalars().all()
+            assert kept == [deploy_id]
+        engine.dispose()

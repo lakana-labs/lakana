@@ -75,6 +75,37 @@ class JobVersion(Base):
         ForeignKey("principals.id", ondelete="SET NULL"), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    credential_scan_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    """What looked like a credential in the version's project files
+    (`lakana_core.projects.credential_scan.ScanRecord`): written by the deploy that recorded the
+    version, again by each later deploy of its commit, and for a version deployed before the
+    column existed by the worker's sweep (`credential_sweep`); `None` until then."""
+
+
+class StoredCredential(Base):
+    """A line of a version deployed before credentials were scanned that looks like one.
+
+    Written by the worker's sweep (`lakana_core.projects.credential_sweep`) for each flagged line
+    it finds, in the transaction that records the version's scan; read by Needs your attention.
+    Deleted with its version or environment.
+    """
+
+    __tablename__ = "stored_credentials"
+    __table_args__ = (
+        Index("ix_stored_credentials_environment_found", "environment_id", "found_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    job_version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("job_versions.id", ondelete="CASCADE"), index=True
+    )
+    environment_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("environments.id", ondelete="CASCADE")
+    )
+    path: Mapped[str] = mapped_column(Text)
+    line: Mapped[int] = mapped_column(Integer)
+    rule: Mapped[str] = mapped_column(String(100))
+    found_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
 
 class ProjectFileText(Base):
@@ -176,6 +207,10 @@ class DeployRun(Base):
     warnings_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
     """What the deploy leaves for its owner to act on and only the deploy could tell, as
     sentences: a waiting job start it dropped, a scheduled job with no run principal."""
+    credential_scan_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    """What looked like a credential in the project files a deploy or dry run read, each excused
+    line with why (`lakana_core.projects.credential_scan.ScanRecord`); `None` for a rollback, a
+    run that failed before the scan, and a run written before the column existed."""
     job_starts_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
     """The jobs with ``on_deploy: true`` that a successful deploy starts, one entry per job:
     ``job``, ``outcome`` (``pending`` until the worker started it) and what came of the start

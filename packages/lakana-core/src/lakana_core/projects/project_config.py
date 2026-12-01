@@ -30,6 +30,7 @@ from lakana_core.identifiers import (
 from lakana_core.jobs.cron import validate_cron_can_fire, validate_cron_syntax
 from lakana_core.jobs.tz import load_zone
 from lakana_core.languages import language_problem
+from lakana_core.projects.credential_scan import MAX_ALLOW_PATTERN_CHARS, MAX_ALLOW_PATTERNS
 from lakana_core.projects.health import normalize_health
 from lakana_core.projects.issues import ProjectIssue, ProjectValidationError
 from lakana_core.projects.layers import LayersConfig, layer_config_issues
@@ -360,6 +361,81 @@ class ChecksDefaults(StrictModel):
     """
 
     on_failure: Literal["block", "warn"] = "block"
+
+
+def _scan_shorthand(value: object) -> object:
+    """Read ``secrets_scan: warn`` or ``secrets_scan: block`` as the mapping it stands for.
+
+    Parameters
+    ----------
+    value
+        The value as YAML gave it.
+
+    Returns
+    -------
+    object
+        ``{"on_match": value}`` for a string; anything else unchanged.
+    """
+    return {"on_match": value} if isinstance(value, str) else value
+
+
+def _allow_pattern(value: str) -> str:
+    """Refuse a pattern of ``secrets_scan: allow:`` that could name no file of the repository.
+
+    Parameters
+    ----------
+    value
+        The pattern.
+
+    Returns
+    -------
+    str
+        `value`, unchanged.
+
+    Raises
+    ------
+    ValueError
+        For an empty or too long pattern, one with a hidden character or a backslash, one that
+        starts with ``/`` or holds a ``..`` part.
+    """
+    if not value.strip():
+        raise ValueError("a pattern must not be empty")
+    if len(value) > MAX_ALLOW_PATTERN_CHARS:
+        raise ValueError(f"a pattern is at most {MAX_ALLOW_PATTERN_CHARS} characters long")
+    if unsafe_identifier(value) or "\\" in value:
+        raise ValueError(
+            "a pattern must not contain a backslash, a control, format or surrogate character "
+            "or a line separator"
+        )
+    if value.startswith("/") or ".." in value.split("/"):
+        raise ValueError(
+            "a pattern is a path from the repository's root, such as `assets/examples/*.sql`, "
+            "without a leading `/` or a `..` part"
+        )
+    return value
+
+
+AllowPattern = Annotated[str, AfterValidator(_allow_pattern)]
+"""A path or pattern of ``secrets_scan: allow:``."""
+
+
+class SecretsScan(StrictModel):
+    """What a deploy does with a project file that looks like it holds a credential.
+
+    Written ``secrets_scan: block`` (or ``warn``), or as a mapping with an allow list.
+
+    Parameters
+    ----------
+    on_match
+        ``warn`` (the default): the deploy goes ahead and names each line. ``block``: the deploy
+        is refused and names each line.
+    allow
+        Paths and patterns of files whose matches are not credentials (fixtures, examples): a
+        match there is recorded with the deploy, never warned about, refused or hidden.
+    """
+
+    on_match: Literal["warn", "block"] = "warn"
+    allow: Annotated[tuple[AllowPattern, ...], Field(max_length=MAX_ALLOW_PATTERNS)] = ()
 
 
 def _cron_syntax(value: str) -> str:
@@ -695,6 +771,9 @@ class ProjectSettings(StrictModel):
         `lakana_core.projects.health.normalize_health`, with no columns.
     properties
         Free-form string map, stored for M5c/M5d.
+    secrets_scan
+        What a deploy does with a file that looks like it holds a credential (`SecretsScan`):
+        warns by default.
     """
 
     defaults: AssetDefaults = AssetDefaults()
@@ -702,6 +781,7 @@ class ProjectSettings(StrictModel):
     checks: ChecksDefaults = ChecksDefaults()
     health: dict[str, str] = {}
     properties: dict[str, str] = {}
+    secrets_scan: Annotated[SecretsScan, BeforeValidator(_scan_shorthand)] = SecretsScan()
 
     @field_validator("health", mode="before")
     @classmethod

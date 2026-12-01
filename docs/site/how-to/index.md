@@ -51,6 +51,7 @@ A how-to guide solves one task by the shortest path, for someone who knows what 
 - [Show some people only some rows](filter-rows.md): hide the rows that fail a condition, and what Lakana refuses when you create a filter.
 - [Mask a column for some people](mask-a-column.md): show a replacement value instead of a column, and what masks do not protect.
 - [Manage secrets](manage-secrets.md): see how each stored secret is encrypted and set an older one again.
+- [Keep credentials out of project files](keep-credentials-out-of-project-files.md): what a deploy does with a line that looks like a credential, how to move it into a secret, and how to say a match is none.
 
 ## The catalog and the web interface
 

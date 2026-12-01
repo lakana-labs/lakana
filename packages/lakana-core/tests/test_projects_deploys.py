@@ -3568,6 +3568,8 @@ def test_a_checks_sql_is_hidden_from_a_reader_without_access_to_one_of_its_table
         "hidden_references": 1,
         "content_reason": "restricted",
         "content_message": RESTRICTED_MESSAGE,
+        "hidden_credentials": 0,
+        "credential_message": None,
     }
     assert "sql" in version.manifest_json["checks"][0]
 

@@ -17,6 +17,7 @@ from lakana._http import (
 from lakana._models import (
     Deploy,
     DeployAccepted,
+    DeployCredential,
     DeployJobStart,
     Deployment,
     DeployPage,
@@ -110,6 +111,12 @@ def deploy_from_json(data: dict[str, Any]) -> Deploy:
         submitted_by=data.get("submitted_by"),
         jobs=None if data.get("jobs") is None else tuple(data["jobs"]),
         commit_subject=data.get("commit_subject"),
+        credentials=tuple(
+            DeployCredential(
+                path=item["path"], line=item["line"], rule=item["rule"], excused=item.get("excused")
+            )
+            for item in data.get("credentials", ())
+        ),
     )
 
 

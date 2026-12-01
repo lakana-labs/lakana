@@ -171,6 +171,17 @@ def test_definition_show_writes_the_location_to_stderr_and_the_file_to_stdout(
     assert result.stderr == LINES + f"Open        {_LINK}\n"
 
 
+def test_definition_show_says_on_stderr_why_a_value_is_hidden(tmp_path: Path) -> None:
+    """The server's sentence about hidden values follows the location on standard error."""
+    note = "1 value that looks like a credential is shown as ••••."
+    result = invoke_show(
+        tmp_path, content="SELECT '••••' AS k\n", hidden_credentials=1, hidden_message=note
+    )
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == "SELECT '••••' AS k\n"
+    assert result.stderr.endswith(f"{note}\n")
+
+
 def test_definition_show_escapes_control_characters(tmp_path: Path) -> None:
     out = invoke_show(tmp_path, content="SELECT 1\x1b[2J\r\n\x00\x85\tok\n")
     assert out.stdout == "SELECT 1\\x1b[2J\\x0d\n\\x00\\x85\tok\n"

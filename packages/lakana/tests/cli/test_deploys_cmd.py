@@ -648,6 +648,8 @@ def test_project_version_show_says_why_an_assets_sql_is_withheld(tmp_path: Path)
                     asset("gold.c", 0, "not_recorded", not_recorded),
                     asset("gold.d", 2, "restricted", restricted),
                     asset("gold.e", 0, "restricted", restricted),
+                    {**asset("gold.f", 0, None, None), "hidden_credentials": 1},
+                    {**asset("gold.g", 0, None, None), "hidden_credentials": 3},
                 ],
                 "edges": [],
             },
@@ -665,6 +667,8 @@ def test_project_version_show_says_why_an_assets_sql_is_withheld(tmp_path: Path)
         "gold.c": "not recorded",
         "gold.d": "hidden (2 references)",
         "gold.e": "hidden (restricted)",
+        "gold.f": "shown, 1 value hidden",
+        "gold.g": "shown, 3 values hidden",
     }
     assert shown.stdout.count(restricted) == 1 and shown.stdout.count(not_recorded) == 1
 
@@ -1616,3 +1620,23 @@ def test_deploys_show_lists_the_jobs(tmp_path: Path) -> None:
         invoke(state, "--output", "json", "deploys", "show", _ID, "--env", "dev").stdout
     )
     assert (as_json["submitted_by"], as_json["jobs"]) == ("ada", ["hourly", "nightly"])
+
+
+def test_deploys_show_names_each_line_that_looked_like_a_credential(tmp_path: Path) -> None:
+    """`credentials` lists file, line and rule, and why an excused line was excused."""
+    api = FakeApi()
+    path = f"/api/v1/environments/dev/deploys/{_ID}"
+    found = [
+        {"path": "assets/a.sql", "line": 2, "rule": "aws-access-token", "excused": None},
+        {"path": "assets/b.sql", "line": 4, "rule": "generic-api-key", "excused": "inline"},
+    ]
+    api.on("GET", path, json=_deploy("succeeded", credentials=found))
+    state = make_state(tmp_path, api)
+    shown = _plain(invoke(state, "deploys", "show", _ID, "--env", "dev", env=_CI).stdout)
+    assert "assets/a.sql:2 aws-access-token; assets/b.sql:4 generic-api-key (excused: inline)" in (
+        " ".join(shown.split())
+    )
+    as_json = json.loads(
+        invoke(state, "--output", "json", "deploys", "show", _ID, "--env", "dev").stdout
+    )
+    assert as_json["credentials"] == found

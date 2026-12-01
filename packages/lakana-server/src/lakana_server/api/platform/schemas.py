@@ -892,6 +892,11 @@ class TableDefinitionFileOut(TableDefinitionOut):
         1 MiB); `null` with content and for a table no deployment defines.
     message
         The sentence for `reason`, naming no table, or `null`.
+    hidden_credentials
+        How many values of `content` are shown as `••••` because they look like credentials;
+        the stored file keeps them. `0` when nothing is hidden.
+    hidden_message
+        The sentence that says why they are hidden and what to do, or `null`.
 
     Notes
     -----
@@ -905,6 +910,8 @@ class TableDefinitionFileOut(TableDefinitionOut):
     bytes: int | None
     reason: Literal["restricted", "not_recorded", "too_large"] | None
     message: str | None
+    hidden_credentials: int = 0
+    hidden_message: str | None = None
     # jscpd:ignore-end
 
 
@@ -1506,6 +1513,11 @@ class TableOut(BaseModel):
         or column mask applies to the caller on a referenced table; `None` otherwise.
     content_message
         What `content_reason` means and what to do, in one sentence; `None` when it is `None`.
+    hidden_credentials
+        How many values of a view's `sql` are shown as `••••` because they look like
+        credentials; `0` when none is.
+    credential_message
+        Why they are hidden and what to do; `None` when nothing is.
     snapshot_id
         The current snapshot of a managed table; `None`
         without one, and for a view or an external table.
@@ -1600,6 +1612,8 @@ class TableOut(BaseModel):
     hidden_references: int = 0
     content_reason: Literal["restricted"] | None = None
     content_message: str | None = None
+    hidden_credentials: int = 0
+    credential_message: str | None = None
     snapshot_id: int | None = None
     state: Literal["published", "not_published", "kept"] = "published"
     state_message: str | None = None
@@ -3394,6 +3408,33 @@ class GetStartedOut(BaseModel):
     complete: bool
 
 
+class StoredCredentialOut(BaseModel):
+    """The line a `credential_stored` row of Needs your attention is about.
+
+    Parameters
+    ----------
+    repository
+        The repository's name.
+    path
+        The file's path in the repository.
+    line
+        The line, from 1.
+    rule
+        The id of the gitleaks rule that matched, such as `aws-access-token`.
+    commit
+        The commit of the newest stored version that holds it.
+    versions
+        How many stored versions hold it.
+    """
+
+    repository: str
+    path: str
+    line: int
+    rule: str
+    commit: str
+    versions: int
+
+
 class AttentionItemOut(BaseModel):
     """One row of Needs your attention on Home.
 
@@ -3403,8 +3444,10 @@ class AttentionItemOut(BaseModel):
         `run_failed` (a job's newest finished run failed), `deploy_failed` (a repository's
         newest finished deploy or rollback there failed), `table_late` (its freshness signal
         fired), `check_failed` (a check's newest result failed or errored), `query_failed`
-        (one of your own queries failed), `recovery_link_open` or `worker_lost`; the last two
-        only for administrators, failed runs and deploys for everyone who may read the
+        (one of your own queries failed), `recovery_link_open`, `worker_lost` or
+        `credential_stored` (a version deployed before credentials were scanned holds a line
+        that looks like one: rotate it); recovery links and workers only for administrators,
+        failed runs and deploys and stored credentials for everyone who may read the
         environment.
     environment
         The environment's name; `null` for a recovery link and a worker.
@@ -3423,6 +3466,9 @@ class AttentionItemOut(BaseModel):
         every other kind.
     since
         When the first of those failures ended; `null` when `count` is 1.
+    credential
+        For `credential_stored`, the file, line, rule and commit (the title is the path, the
+        ref the newest version's id, `at` when the scan found it); `null` for every other kind.
     """
 
     kind: AttentionKind
@@ -3432,6 +3478,7 @@ class AttentionItemOut(BaseModel):
     at: datetime
     count: int
     since: datetime | None
+    credential: StoredCredentialOut | None = None
 
 
 class AttentionOut(BaseModel):
@@ -4657,6 +4704,29 @@ class DeployAccepted(BaseModel):
     status: str
 
 
+class DeployCredentialOut(BaseModel):
+    """A line of a deploy's project files that looked like a credential.
+
+    Parameters
+    ----------
+    path
+        The file's path in the repository.
+    line
+        The line, from 1.
+    rule
+        The id of the gitleaks rule that matched, such as `aws-access-token`.
+    excused
+        `inline` (a `lakana: not-a-secret` comment on the line), `allow` (a pattern of
+        `secrets_scan: allow:`) or `null`: not excused, so the deploy warned (or refused) and
+        Lakana shows the value as `••••`.
+    """
+
+    path: str
+    line: int
+    rule: str
+    excused: Literal["inline", "allow"] | None = None
+
+
 class DeployJobStartOut(BaseModel):
     """What a deploy did with one job that starts after each deploy (`on_deploy: true`).
 
@@ -4746,6 +4816,10 @@ class DeployOut(BaseModel):
         The sorted names of the jobs the deploy's project version defines. Set on the single
         read only; null in the history, and for a run that made no project version (queued,
         failed, a dry run).
+    credentials
+        Each line of the deploy's or dry run's project files that looked like a credential,
+        those a comment or `secrets_scan: allow:` excused included; empty for a rollback and a
+        run from before credentials were scanned.
     job_starts
         The jobs with `on_deploy: true` that a successful deploy started, by name, each with
         what came of its start; empty for a run that starts no job (a dry run, a rollback, a
@@ -4788,6 +4862,7 @@ class DeployOut(BaseModel):
     jobs: list[str] | None = None
     job_starts: list[DeployJobStartOut] = Field(default_factory=list)
     actions: list[str] = Field(default_factory=list)
+    credentials: list[DeployCredentialOut] = Field(default_factory=list)
 
 
 class DeployPageOut(BaseModel):

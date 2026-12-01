@@ -43,6 +43,11 @@ defaults:
   materialize: table
 requirements:
   fields: [description]
+# A deploy to prod is refused when a project file looks like it holds a credential; elsewhere it
+# warns. Keep credentials in secrets: https://lakana-labs.github.io/lakana/how-to/keep-credentials-out-of-project-files/
+environments:
+  prod:
+    secrets_scan: block
 """
 
 _SQL_CHECK = '''

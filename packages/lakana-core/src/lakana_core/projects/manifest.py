@@ -605,7 +605,7 @@ def build_manifest(
         ],
         "edges": [list(edge) for edge in graph.edges],
         "external_inputs": list(graph.external_inputs),
-        "config": config.model_dump(mode="json", exclude={"jobs", "health"}),
+        "config": config.model_dump(mode="json", exclude={"jobs", "health", "secrets_scan"}),
     }
     if config.jobs:
         manifest["jobs"] = {

@@ -15,8 +15,10 @@ from lakana_core.models import (
     DeployRun,
     DeployStatus,
     Environment,
+    JobVersion,
     Repository,
     RepositoryKind,
+    StoredCredential,
     Worker,
 )
 from tests.api.platform.test_runs import _failed_run
@@ -144,3 +146,63 @@ def test_attention_lists_failed_runs_for_a_reader(client: TestClient) -> None:
     ]
     failed = client.get("/api/v1/runs/failed", headers=header).json()
     assert [row["run"]["id"] for row in failed["items"]] == [run_id]
+
+
+def test_a_stored_credential_row_names_its_file_line_rule_and_commit(client: TestClient) -> None:
+    """`credential_stored` carries `credential`; every other kind has `null` there."""
+    with Session(client.app.state.engine) as session:
+        env_id, repo_id, version_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        session.add(
+            Environment(id=env_id, name="prod", storage_root="file:///dev/null", storage_options={})
+        )
+        session.add(
+            Repository(
+                id=repo_id,
+                name="analytics",
+                kind=RepositoryKind.HTTPS,
+                url="https://git.example.com/analytics.git",
+            )
+        )
+        session.flush()
+        session.add(
+            JobVersion(
+                id=version_id,
+                repository_id=repo_id,
+                environment_id=env_id,
+                commit_sha="c" * 40,
+                manifest_json={},
+                code_uri="file:///c.tar.gz",
+                code_sha256="0" * 64,
+            )
+        )
+        session.flush()
+        session.add(
+            StoredCredential(
+                job_version_id=version_id,
+                environment_id=env_id,
+                path="assets/gold/f.sql",
+                line=3,
+                rule="aws-access-token",
+                found_at=db_now(session),
+            )
+        )
+        beat = db_now(session) - timedelta(minutes=10)
+        session.add(Worker(id="w-1", host="box", version="1.0", started_at=beat, heartbeat_at=beat))
+        session.commit()
+    items = client.get(_ATTENTION, headers=AUTH_HEADER).json()["items"]
+    by_kind = {item["kind"]: item for item in items}
+    assert by_kind["worker_lost"]["credential"] is None
+    stored = by_kind["credential_stored"]
+    assert (stored["environment"], stored["title"], stored["ref"]) == (
+        "prod",
+        "assets/gold/f.sql",
+        str(version_id),
+    )
+    assert stored["credential"] == {
+        "repository": "analytics",
+        "path": "assets/gold/f.sql",
+        "line": 3,
+        "rule": "aws-access-token",
+        "commit": "c" * 40,
+        "versions": 1,
+    }

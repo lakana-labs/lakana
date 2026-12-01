@@ -837,6 +837,10 @@ export interface TableDefinitionFileOut extends TableDefinitionOut {
   readonly reason: "restricted" | "not_recorded" | "too_large" | null;
   /** The server's sentence for `reason`, naming no table, or null. */
   readonly message: string | null;
+  /** How many values of `content` the server shows as `••••` because they look like credentials. */
+  readonly hidden_credentials?: number;
+  /** The server's sentence for why they are hidden, or null when none is. */
+  readonly hidden_message?: string | null;
 }
 
 /**

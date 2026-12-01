@@ -411,6 +411,8 @@ def test_the_flat_rest_shape_maps_every_field_of_the_core_answer() -> None:
         "bytes": None,
         "reason": "restricted",
         "message": RESTRICTED_MESSAGE,
+        "hidden_credentials": 0,
+        "hidden_message": None,
     }
 
 
@@ -550,4 +552,6 @@ def test_definition_of_a_table_no_project_defines_is_not_defined(defs: TestClien
         "defined": False,
         **{k: None for k in LOCATION_KEYS},
         **{k: None for k in FILE_KEYS},
+        "hidden_credentials": 0,
+        "hidden_message": None,
     }

@@ -1,0 +1,81 @@
+# Keep credentials out of project files
+
+A password, token or key typed into a project file is stored with every version Lakana deploys,
+and anyone who may read the file in git, or see it in Lakana, may read it. Lakana checks the files
+of every deploy for something that looks like a credential, using the rules of
+[gitleaks](https://github.com/gitleaks/gitleaks), and tells you about each one. This page says what
+it checks, what it does with a match, and what to do about one.
+
+## What a deploy checks
+
+Every deploy and dry run checks the project files it reads: `lakana.yaml`, `pyproject.toml` and
+every file under `assets/`, `checks/`, `translations/` and `glossary/`. Each match names the file,
+the line and the rule that matched, such as `aws-access-token` or `generic-api-key`. Lakana uses
+gitleaks' own default rules (release 8.30.1) and one rule of its own, `url-credentials`, for a URL
+with a password in it, such as a database connection string `postgresql://user:password@host/db`.
+A placeholder in the password's place (`${PASSWORD}`, `{{ password }}`, `<password>`, `****`) is
+no match. A file larger than 1 MiB, or one that is not UTF-8 text, is not checked; the deploy says
+so.
+
+## What happens with a match
+
+By default the deploy goes ahead and warns: `lakana deploy` prints one warning per line, with the
+file, the line and the rule, and the deploy's record keeps them (`lakana deploys show ID`). An
+environment can refuse such a deploy instead, with `secrets_scan: block` in its override; the
+deploy then fails and names every line. `lakana init` writes this for `prod`:
+
+```yaml
+environments:
+  prod:
+    secrets_scan: block
+```
+
+Either way, Lakana never shows the value. Wherever it shows a stored file (a table's **Defined
+in** in the web interface, `lakana table definition --show`, a project version's SQL, a view's
+SQL), the matched value reads `••••` and a note says why; the rest of the line stays as it is.
+The stored file itself stays exactly as it was deployed.
+
+## Move the credential into a secret
+
+1. Rotate the credential where it was issued: it was in git, so treat it as known.
+2. Store the new value as a secret of the environment: `lakana secret create NAME --env ENV
+   --values-stdin` ([Manage secrets](manage-secrets.md)).
+3. Name the secret where the value was. A source system is a
+   [connection](../reference/connections.md), whose secret a task reads at run time; a webhook is
+   a secret too ([Get told when a job fails](get-told-when-a-job-fails.md#create-the-secret)).
+4. Remove the value from the file, commit and deploy.
+
+## When a match is no credential
+
+A test fixture, an example key or a hash can look like a credential. Two ways say so:
+
+- **One line:** end the line with a comment in the file's own syntax that says
+  `lakana: not-a-secret`: `-- lakana: not-a-secret` in SQL, `# lakana: not-a-secret` in Python,
+  YAML and TOML.
+- **Whole files:** list them under `secrets_scan: allow:` in `lakana.yaml`, as paths or patterns
+  from the repository's root. `*` matches within one folder, `?` one character, `**` any depth,
+  and a path that ends with `/` names a folder and everything in it.
+
+```yaml
+secrets_scan:
+  allow:
+    - assets/examples/          # every file under assets/examples/
+    - checks/**/fixture_*.sql   # fixture files at any depth under checks/
+environments:
+  prod:
+    secrets_scan: block         # the allow list above applies here too
+```
+
+An excused match is recorded with the deploy, with why it was excused, but it neither warns, nor
+is refused, nor is hidden. The full form of the setting is in
+[`lakana.yaml`](../reference/lakana-yaml.md#secrets_scan).
+
+## Versions deployed before this check
+
+The first start of a worker after the upgrade to the release with this check scans every project
+version stored before, once, in the background ([Upgrade notes](../explanation/upgrades.md)).
+Nothing is refused or changed: Lakana hides each matched value the same way from then on, and
+lists each line under **Needs your attention** on Home, with the file, the line, the rule and the
+commit, for 30 days, to everyone who may read its environment. The worker's log has a line with
+the code `credential_stored` for each ([Log events](../reference/log-events.md)). Rotate each of
+these credentials: it has been stored since that deploy.

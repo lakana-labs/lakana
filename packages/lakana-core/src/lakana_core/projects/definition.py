@@ -51,6 +51,7 @@ from lakana_core.models import (
 from lakana_core.policy.field_binding import UnreadablePolicyError
 from lakana_core.policy.resolver import PolicyResolver
 from lakana_core.projects.browse import browse_url
+from lakana_core.projects.credential_scan import ScanRecord, hidden_message, hide_credentials
 from lakana_core.projects.manifest import entry_output, manifest_assets
 from lakana_core.projects.source_map import (
     GATE_VERSION,
@@ -158,6 +159,11 @@ class TableDefinitionFile:
         Why `content` is `None`; `None` with content, and for a table no deployment defines.
     message
         The sentence for `reason`, or `None`.
+    hidden_credentials
+        How many values of `content` are shown as ``••••`` because they look like credentials
+        (`credential_scan.hide_credentials`).
+    hidden_message
+        The sentence that says why, or `None` when nothing is hidden.
     """
 
     definition: TableDefinition
@@ -165,6 +171,8 @@ class TableDefinitionFile:
     bytes: int | None
     reason: DefinitionReason | None
     message: str | None
+    hidden_credentials: int = 0
+    hidden_message: str | None = None
 
 
 def _refused(definition: TableDefinition, reason: DefinitionReason) -> TableDefinitionFile:
@@ -427,6 +435,46 @@ def defining_ref(session: Session, environment_id: uuid.UUID, ref: TableRef) -> 
     return definition_for(deployed_definitions(session, environment_id), ref)
 
 
+def defining_scan(
+    session: Session, environment_id: uuid.UUID, ref: TableRef
+) -> tuple[str, ScanRecord | None] | None:
+    """Find the file that declares a table, with the scan record of the version that holds it.
+
+    Repositories are walked by name and the first to name the table wins, as in `_locate`, with
+    the legacy-name guard of `definition_for`.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    environment_id
+        The environment.
+    ref
+        The table.
+
+    Returns
+    -------
+    tuple of (str, ScanRecord or None) or None
+        The file's path and the record (`None` for a version not scanned yet); `None` when no
+        current deployment declares this exact table.
+    """
+    dotted = ref.dotted()
+    if TableRef.from_dotted(ref.environment, dotted) != ref:
+        return None
+    versions = session.execute(
+        select(JobVersion.manifest_json, JobVersion.credential_scan_json)
+        .join(EnvironmentDeployment, EnvironmentDeployment.current_job_version_id == JobVersion.id)
+        .join(Repository, Repository.id == EnvironmentDeployment.repository_id)
+        .where(EnvironmentDeployment.environment_id == environment_id)
+        .order_by(Repository.name)
+    ).all()
+    for manifest, scan in versions:
+        path = manifest_assets(manifest).get(dotted, {}).get("path")
+        if isinstance(path, str):
+            return path, ScanRecord.from_json(scan)
+    return None
+
+
 def owned_by_git(found: DefiningFile | None, kind: str) -> bool:
     """Tell whether a deployed project owns a catalog row, so only git may change it.
 
@@ -501,6 +549,7 @@ def _locate(
             JobVersion.id,
             JobVersion.commit_sha,
             JobVersion.created_at,
+            JobVersion.credential_scan_json,
             Repository.name,
             Repository.kind,
             Repository.url,
@@ -902,7 +951,9 @@ def table_definition_file(
     reason; a version without a current row for the file (none, or one whose `gate_version`
     is not this release's) is `not_recorded`; a reader or file that fails the content rule
     is `restricted`; a file above `SOURCE_FILE_MAX_BYTES` is `too_large`. Otherwise the text is
-    read by its digest, the read is recorded as `SOURCE_VIEWED`, and the text is returned.
+    read by its digest, the read is recorded as `SOURCE_VIEWED`, and the text is returned with
+    each value that looks like a credential shown as ``••••`` (`hide_credentials`, with the
+    version's scan record).
 
     Parameters
     ----------
@@ -949,6 +1000,9 @@ def table_definition_file(
     )
     if content is None:
         return _refused(definition, DefinitionReason.NOT_RECORDED)
+    shown_text, hidden = hide_credentials(
+        row.path, content, ScanRecord.from_json(row.credential_scan_json)
+    )
     record_source_view(
         session_factory,
         p,
@@ -958,4 +1012,12 @@ def table_definition_file(
         commit=row.commit_sha,
         window_minutes=window_minutes,
     )
-    return TableDefinitionFile(definition, content, row.bytes, None, None)
+    return TableDefinitionFile(
+        definition,
+        shown_text,
+        len(shown_text.encode()) if hidden else row.bytes,
+        None,
+        None,
+        hidden,
+        hidden_message(hidden),
+    )

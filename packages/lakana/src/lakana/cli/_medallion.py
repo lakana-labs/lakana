@@ -38,6 +38,11 @@ layers:
 # Table health runs at its defaults: every signal warns and none stops a run. To stop a run
 # whose row count falls outside the usual band, see the commented line in
 # assets/gold/fact_sales.sql and https://lakana-labs.github.io/lakana/reference/table-health/
+# A deploy to prod is refused when a project file looks like it holds a credential; elsewhere it
+# warns. Keep credentials in secrets: https://lakana-labs.github.io/lakana/how-to/keep-credentials-out-of-project-files/
+environments:
+  prod:
+    secrets_scan: block
 """
 
 _README = """\

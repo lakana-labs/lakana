@@ -263,7 +263,7 @@ Usage: `lakana table definition [OPTIONS] {name}`
 
 Show the file and line that define table NAME, at the deployed commit.
 
-The answer comes from the environment's current deployment, never the branch head: the repository, the file and line, the commit, and a link to the line when the repository is on github.com, gitlab.com, codeberg.org, gitea.com, bitbucket.org or Azure DevOps. With `--show`, the file itself goes to standard output, with every control and invisible formatting character written as an escape, and the location to standard error; when the file is not shown to you, a line on standard error says why and what to do.
+The answer comes from the environment's current deployment, never the branch head: the repository, the file and line, the commit, and a link to the line when the repository is on github.com, gitlab.com, codeberg.org, gitea.com, bitbucket.org or Azure DevOps. With `--show`, the file itself goes to standard output, with every control and invisible formatting character written as an escape, and the location to standard error; when the file is not shown to you, a line on standard error says why and what to do. A value that looks like a credential is printed as `••••`, and a line on standard error says so.
 
 | Name | Type | Default | Description |
 |---|---|---|---|

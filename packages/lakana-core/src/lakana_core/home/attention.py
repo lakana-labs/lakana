@@ -4,7 +4,9 @@ Everyone sees the jobs whose newest finished run failed in the environments they
 (`READ_ENVIRONMENT`), by the one rule the failed runs list also uses
 (`lakana_core.runs.failed`), so Home and that list never disagree, and there too the
 repositories whose newest finished deploy or rollback failed (a dry run changes nothing, so it
-counts neither way). A job, a deploy or a check that failed several times in a row is one row:
+counts neither way), and the lines of versions deployed before credentials were scanned that the
+upgrade's scan found to hold one (`credential_sweep`), for 30 days after it found them. A job, a
+deploy or a check that failed several times in a row is one row:
 its newest failure, with how many there were and when the first ended
 (`lakana_core.runs.failed.failure_streaks`). An administrator
 (`holds_instance_admin`), who may read every environment, also sees the late tables, the checks
@@ -26,6 +28,7 @@ first, in a few indexed statements; the rows are then filtered, merged and cut t
 from __future__ import annotations
 
 import uuid
+from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -57,12 +60,14 @@ from lakana_core.models import (
     DeployRun,
     DeployStatus,
     Environment,
+    JobVersion,
     Namespace,
     Principal,
     QueryRun,
     QueryRunStatus,
     RecentOpen,
     Repository,
+    StoredCredential,
     Table,
     TableHealthSignal,
     TableRead,
@@ -90,12 +95,44 @@ AttentionKind = Literal[
     "query_failed",
     "recovery_link_open",
     "worker_lost",
+    "credential_stored",
 ]
 """What a row reports."""
+
+STORED_CREDENTIAL_WINDOW = timedelta(days=30)
+"""How long a line the upgrade's credential scan found stays listed after it was found."""
 
 _CHECK_FAILED = (CheckOutcome.FAILED, CheckOutcome.ERRORED)
 
 _DEPLOY_FINISHED = (DeployStatus.SUCCEEDED, DeployStatus.FAILED)
+
+
+@dataclass(frozen=True)
+class StoredCredentialItem:
+    """What a ``credential_stored`` row says beyond its title.
+
+    Parameters
+    ----------
+    repository
+        The repository's name.
+    path
+        The file's path.
+    line
+        The line.
+    rule
+        The id of the rule that matched.
+    commit
+        The commit of the newest version that holds it.
+    versions
+        How many stored versions hold it (the same file, line and rule).
+    """
+
+    repository: str
+    path: str
+    line: int
+    rule: str
+    commit: str
+    versions: int
 
 
 @dataclass(frozen=True)
@@ -124,6 +161,8 @@ class AttentionItem:
         everything else.
     since
         When the first of those failures ended; `None` when `count` is 1.
+    stored
+        For a ``credential_stored`` row, the line it is about; `None` for every other kind.
     """
 
     kind: AttentionKind
@@ -133,6 +172,7 @@ class AttentionItem:
     at: datetime
     count: int = 1
     since: datetime | None = None
+    stored: StoredCredentialItem | None = None
 
 
 def _repeated(
@@ -236,6 +276,7 @@ class AttentionService:
             items = [
                 *self._failed_runs(p, since, environments),
                 *self._failed_deploys(since, environments),
+                *self._stored_credentials(now, environments),
                 *self._late_tables(None),
                 *self._failed_checks(p, since, None),
                 *self._recovery_links(now),
@@ -247,6 +288,7 @@ class AttentionService:
             items = [
                 *self._failed_runs(p, since, environments),
                 *self._failed_deploys(since, environments),
+                *self._stored_credentials(now, environments),
                 *self._late_tables(tables),
                 *self._failed_checks(p, since, tables),
                 *self._failed_queries(p, since),
@@ -603,6 +645,74 @@ class AttentionService:
                 cast("datetime", finished_at),
                 failures,
                 first,
+            )
+
+    def _stored_credentials(
+        self, now: datetime, environments: dict[uuid.UUID, str]
+    ) -> Iterator[AttentionItem]:
+        """List the lines of earlier versions the upgrade's scan found to hold a credential.
+
+        One row per environment, repository, file, line and rule, for the newest version that
+        holds it, with how many versions do. Only the environments the caller may read count,
+        as a project version needs `READ_ENVIRONMENT`; a row stays `STORED_CREDENTIAL_WINDOW`
+        after the scan found it.
+
+        Parameters
+        ----------
+        now
+            The database's time.
+        environments
+            The environments the caller may read (`run_environments`), by id.
+
+        Yields
+        ------
+        AttentionItem
+            A ``credential_stored`` row titled with the file's path, its ref the newest
+            version's id.
+        """
+        if not environments:
+            return
+        rows = self._session.execute(
+            select(
+                StoredCredential.job_version_id,
+                StoredCredential.path,
+                StoredCredential.line,
+                StoredCredential.rule,
+                StoredCredential.found_at,
+                Environment.name,
+                Repository.name,
+                JobVersion.commit_sha,
+            )
+            .join(JobVersion, JobVersion.id == StoredCredential.job_version_id)
+            .join(Environment, Environment.id == StoredCredential.environment_id)
+            .join(Repository, Repository.id == JobVersion.repository_id)
+            .where(
+                StoredCredential.environment_id.in_(list(environments)),
+                StoredCredential.found_at >= now - STORED_CREDENTIAL_WINDOW,
+                LIVE_ENVIRONMENT,
+            )
+            .order_by(
+                StoredCredential.found_at.desc(),
+                JobVersion.created_at.desc(),
+                StoredCredential.id,
+            )
+            .limit(CANDIDATE_LIMIT)
+        ).all()
+        versions: Counter[tuple[str, str, str, int, str]] = Counter()
+        newest: dict[tuple[str, str, str, int, str], tuple[uuid.UUID, datetime, str]] = {}
+        for version_id, path, line, rule, found_at, env, repository, sha in rows:
+            key = (env, repository, path, line, rule)
+            versions[key] += 1
+            newest.setdefault(key, (version_id, found_at, sha))
+        for key, (version_id, found_at, sha) in newest.items():
+            env, repository, path, line, rule = key
+            yield AttentionItem(
+                "credential_stored",
+                env,
+                path,
+                str(version_id),
+                found_at,
+                stored=StoredCredentialItem(repository, path, line, rule, sha, versions[key]),
             )
 
     def _failed_queries(self, p: PrincipalRef, since: datetime) -> Iterator[AttentionItem]:

@@ -69,7 +69,8 @@ class AssetRow:
     owner
         Owner.
     sql
-        ``shown``, ``hidden (N references)``, ``hidden (restricted)`` or ``not recorded``.
+        ``shown``, ``shown, N values hidden``, ``hidden (N references)``,
+        ``hidden (restricted)`` or ``not recorded``.
     """
 
     table: str
@@ -535,6 +536,10 @@ def list_deploys(
 def show_deploy(ctx: typer.Context, deploy_id: str, env: _ENV = None) -> None:
     """Show deploy DEPLOY_ID.
 
+    `credentials` lists each line of its project files that looked like a credential, as
+    `path:line rule`, with `(excused: inline)` or `(excused: allow)` after one a comment or
+    `secrets_scan: allow:` excused.
+
     Parameters
     ----------
     ctx
@@ -549,7 +554,31 @@ def show_deploy(ctx: typer.Context, deploy_id: str, env: _ENV = None) -> None:
         state,
         state.client().deploys.get(resolve_environment(state, env), deploy_id),
         columns=[f.name for f in fields(Deploy)],
-        derived={"jobs": lambda deploy: "" if deploy.jobs is None else ", ".join(deploy.jobs)},
+        derived={
+            "jobs": lambda deploy: "" if deploy.jobs is None else ", ".join(deploy.jobs),
+            "credentials": _credential_lines,
+        },
+    )
+
+
+def _credential_lines(deploy: Deploy) -> str:
+    """Say which lines of a deploy looked like a credential, and which were excused.
+
+    Parameters
+    ----------
+    deploy
+        The deploy.
+
+    Returns
+    -------
+    str
+        ``path:line rule`` per line, ``(excused: inline)`` or ``(excused: allow)`` after an
+        excused one, joined by ``; ``; empty for none.
+    """
+    return "; ".join(
+        f"{found.path}:{found.line} {found.rule}"
+        + ("" if found.excused is None else f" (excused: {found.excused})")
+        for found in deploy.credentials
     )
 
 
@@ -735,8 +764,9 @@ def _sql_state(asset: dict[str, Any]) -> str:
     -------
     str
         ``hidden (N references)`` for tables the caller may not read, ``hidden (restricted)``
-        for the content rule, ``not recorded`` when Lakana kept no record of the file, else
-        ``shown``.
+        for the content rule, ``not recorded`` when Lakana kept no record of the file,
+        ``shown, N values hidden`` when values that look like a credential are shown as
+        ``••••``, else ``shown``.
     """
     if asset.get("hidden_references"):
         return f"hidden ({asset['hidden_references']} references)"
@@ -745,6 +775,9 @@ def _sql_state(asset: dict[str, Any]) -> str:
         return "not recorded"
     if reason is not None:
         return "hidden (restricted)"
+    hidden = asset.get("hidden_credentials")
+    if isinstance(hidden, int) and hidden > 0:
+        return f"shown, {hidden} {'value' if hidden == 1 else 'values'} hidden"
     return "shown"
 
 

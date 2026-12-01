@@ -710,6 +710,8 @@ def _describe_out(namespace: str, description: TableDescription) -> TableOut:
         hidden_references=description.hidden_references,
         content_reason=description.content_reason,  # ty: ignore[invalid-argument-type]
         content_message=description.content_message,
+        hidden_credentials=description.hidden_credentials,
+        credential_message=description.credential_message,
         snapshot_id=description.snapshot_id,
         state=description.state,
         state_message=description.state_message,
@@ -1995,6 +1997,8 @@ def _definition_file_out(f: TableDefinitionFile) -> TableDefinitionFileOut:
         bytes=f.bytes,
         reason=None if f.reason is None else f.reason.value,
         message=f.message,
+        hidden_credentials=f.hidden_credentials,
+        hidden_message=f.hidden_message,
     )
 
 
@@ -2077,7 +2081,9 @@ def get_table_definition_file(
     version has no record of the file (deploy a new commit), and `too_large` a file over 1 MiB.
     Each read of a text is recorded in the audit log as `SOURCE_VIEWED`, once per reader, table
     and commit within `LAKANA_VIEW_AUDIT__WINDOW_MINUTES`, before the text is returned. Needs
-    `READ_TABLE` on the table. Answers 403 alike for a table you may not read and one that does
+    `READ_TABLE` on the table. A value in the text that looks like a credential (gitleaks' rules)
+    is shown as `••••`, and `hidden_credentials` and `hidden_message` say how many and why; the
+    rest of its line is shown. Answers 403 alike for a table you may not read and one that does
     not exist, 404 when the environment does not exist or for a table you may read that is gone,
     and 503 with `Retry-After` when the audit row could not be written; no text is returned then.
 

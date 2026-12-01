@@ -6,3 +6,6 @@ This product includes software developed at the Lakana project
 
 The container image also ships these programs, unmodified, under their own licences:
 - uv (MIT OR Apache-2.0), https://github.com/astral-sh/uv, builds the venvs of Python assets.
+
+lakana-core includes the default rules of gitleaks 8.30.1 (MIT, Copyright (c) 2019 Zachary Rice),
+https://github.com/gitleaks/gitleaks, unmodified, in lakana_core/projects/gitleaks/ with its licence.

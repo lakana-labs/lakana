@@ -415,10 +415,12 @@ from lakana_core.policy.schema_change import (
     broken_policies,
     changed_columns,
 )
+from lakana_core.projects.credential_scan import hidden_message, hide_credentials
 from lakana_core.projects.definition import (
     REASON_MESSAGES,
     DefiningFile,
     DefinitionReason,
+    defining_scan,
     definition_for,
     deployed_definitions,
     owned_by_git,
@@ -865,6 +867,10 @@ class TableDescription:
         may read every reference; `None` otherwise.
     content_message
         The sentence of `content_reason` (`REASON_MESSAGES`); `None` when it is `None`.
+    hidden_credentials
+        How many values of `sql` are shown as ``••••`` because they look like credentials.
+    credential_message
+        Why, and what to do; `None` when nothing is hidden.
     snapshot_id
         The current snapshot of a managed table; `None` without one, and for
         a view or an external table.
@@ -972,6 +978,8 @@ class TableDescription:
     hidden_references: int = 0
     content_reason: str | None = None
     content_message: str | None = None
+    hidden_credentials: int = 0
+    credential_message: str | None = None
     snapshot_id: int | None = None
     state: Literal["published", "not_published", "kept"] = "published"
     state_message: str | None = None
@@ -5329,7 +5337,9 @@ class CatalogService:
         Returns
         -------
         TableDescription
-            `described`, with its SQL, or without it and with the reason.
+            `described`, with its SQL, or without it and with the reason. In SQL a project
+            declares, each value that looks like a credential is shown as ``••••``
+            (`hide_credentials`, with the declaring version's scan record).
 
         Raises
         ------
@@ -5371,7 +5381,21 @@ class CatalogService:
             sql_sha256=hashlib.sha256(sql.encode()).hexdigest(),
             window_minutes=window_minutes,
         )
-        return described
+        environment_id = self._session.scalar(
+            select(Namespace.environment_id).where(Namespace.id == row.namespace_id)
+        )
+        found = (
+            None if environment_id is None else defining_scan(self._session, environment_id, ref)
+        )
+        if found is None:
+            return described
+        shown_sql, hidden = hide_credentials(found[0], sql, found[1])
+        return replace(
+            described,
+            sql=shown_sql,
+            hidden_credentials=hidden,
+            credential_message=hidden_message(hidden),
+        )
 
     @staticmethod
     def _restricted_view_sql(described: TableDescription) -> TableDescription:

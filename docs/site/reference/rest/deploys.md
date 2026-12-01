@@ -124,6 +124,7 @@ Answer fields: `DeployOut`
 | `jobs` | list of text or null | no | The sorted names of the jobs the deploy's project version defines. Set on the single read only; null in the history, and for a run that made no project version (queued, failed, a dry run). |
 | `job_starts` | list of `DeployJobStartOut` | no | The jobs with `on_deploy: true` that a successful deploy started, by name, each with what came of its start; empty for a run that starts no job (a dry run, a rollback, a failed deploy, a deploy of the commit already current). |
 | `actions` | list of text | no | The words of what the caller's rights allow on it: ``rollback`` and ``undeploy`` (to undeploy its repository from the environment). Rights only, as for a table's `actions`: offer a control only when the word is listed and the deploy's state allows it (Roll back for a succeeded deploy, Undeploy for the one that made the repository's current version); the server decides every request again. |
+| `credentials` | list of `DeployCredentialOut` | no | Each line of the deploy's or dry run's project files that looked like a credential, those a comment or `secrets_scan: allow:` excused included; empty for a rollback and a run from before credentials were scanned. |
 
 ## `GET /api/v1/environments/{env}/deployments`
 

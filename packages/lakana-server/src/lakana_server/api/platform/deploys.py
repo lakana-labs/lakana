@@ -26,6 +26,7 @@ from lakana_server.api.platform.listing import (
 from lakana_server.api.platform.schemas import (
     DeployAccepted,
     DeployCreate,
+    DeployCredentialOut,
     DeployJobStartOut,
     DeploymentOut,
     DeployOut,
@@ -116,6 +117,10 @@ def _to_out(view: DeployRunView, actions: Sequence[str] = ()) -> DeployOut:
         job_starts=[DeployJobStartOut(**dataclasses.asdict(start)) for start in view.job_starts],
         jobs=None if view.jobs is None else list(view.jobs),
         actions=list(actions),
+        credentials=[
+            DeployCredentialOut(path=c.path, line=c.line, rule=c.rule, excused=c.excused)
+            for c in view.credentials
+        ],
     )
 
 

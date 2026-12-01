@@ -101,6 +101,7 @@ nav:
           - how-to/filter-rows.md
           - how-to/mask-a-column.md
           - how-to/manage-secrets.md
+          - how-to/keep-credentials-out-of-project-files.md
       - The catalog and the web interface:
           - how-to/start-in-the-web-interface.md
           - how-to/find-a-table.md

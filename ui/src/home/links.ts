@@ -50,7 +50,10 @@ const PLACES: Record<ObjectKind, (environment: string | null, ref: string) => st
  * The object each kind of Needs your attention row opens; a failed deploy has no page of its
  * own and opens its repository's deploys instead (see {@link attentionPath}).
  */
-const ATTENTION_OBJECTS: Record<Exclude<AttentionKind, "deploy_failed">, ObjectKind> = {
+const ATTENTION_OBJECTS: Record<
+  Exclude<AttentionKind, "deploy_failed" | "credential_stored">,
+  ObjectKind
+> = {
   run_failed: "run",
   table_late: "table",
   check_failed: "check",
@@ -84,7 +87,8 @@ export function objectPath(
 /**
  * The path a row of Needs your attention opens: a failed run's or check's run, a failed
  * deploy's repository on the Deploys tab of its environment (where its deploys are listed,
- * newest first, each failed one with why it failed), or the object's place.
+ * newest first, each failed one with why it failed), a stored credential's repository there too
+ * (its versions are its deploys), or the object's place.
  *
  * @param item - The row.
  * @returns The interface path; null when the object has no place.
@@ -92,6 +96,9 @@ export function objectPath(
 export function attentionPath(item: AttentionItemOut): string | null {
   if (item.kind === "deploy_failed") {
     return deploysPath(item.environment, item.title);
+  }
+  if (item.kind === "credential_stored") {
+    return item.credential ? deploysPath(item.environment, item.credential.repository) : null;
   }
   return objectPath(ATTENTION_OBJECTS[item.kind], item.environment, item.ref);
 }

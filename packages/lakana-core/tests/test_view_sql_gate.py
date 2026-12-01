@@ -13,11 +13,11 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
-from core_test_helpers import ensure_table
+from core_test_helpers import deploy_files, ensure_table
 from sqlalchemy import update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
-from test_projects_definition import _analyst, _person, _policy, _source_viewed, _tables
+from test_projects_definition import _analyst, _person, _policy, _rec, _source_viewed, _tables
 
 from lakana_core.audit.service import AuditService
 from lakana_core.auth import PrincipalRef
@@ -26,6 +26,7 @@ from lakana_core.errors import AuditUnavailableError
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.models import RowFilter, Table, TableType
+from lakana_core.projects.credential_scan import HIDDEN
 from lakana_core.projects.definition import RESTRICTED_MESSAGE, passes_content_gate
 from lakana_core.storage.resolver import StorageResolver
 
@@ -285,3 +286,20 @@ def test_a_failed_audit_write_returns_no_sql(
         _get(session, analyst)
     monkeypatch.undo()
     assert _source_viewed(session) == []
+
+
+def test_a_credential_in_the_sql_of_a_view_a_project_declares_is_shown_hidden(
+    session: Session,
+) -> None:
+    """Only a project's view hides the value, with the declaring version's record (#561)."""
+    key = "AKIA" + "Z3MXQ7LPV2KDT4NB"
+    sql = f"SELECT a, '{key}' AS k FROM silver.a JOIN gold.f USING (a)"
+    _view(session, sql=sql)
+    analyst = _analyst(session)
+    by_hand = _get(session, analyst)
+    assert (by_hand.sql, by_hand.hidden_credentials, by_hand.credential_message) == (sql, 0, None)
+    deploy_files(session, "dev", "analytics", [_rec("gold.v", "silver.a", "gold.f")])
+    got = _get(session, analyst)
+    assert got.sql == f"SELECT a, '{HIDDEN}' AS k FROM silver.a JOIN gold.f USING (a)"
+    assert got.hidden_credentials == 1
+    assert got.credential_message is not None

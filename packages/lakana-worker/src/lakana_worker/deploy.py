@@ -53,6 +53,7 @@ from lakana_core.models import (
 )
 from lakana_core.projects.asset_model import deploy_hints, normalized_write
 from lakana_core.projects.checks import check_issues, checks_listing, parse_checks
+from lakana_core.projects.credential_scan import block_issues, scan_archive
 from lakana_core.projects.dag import build_graph, validate_project
 from lakana_core.projects.deploys import DeclaredConnections, DeployService, connection_issues
 from lakana_core.projects.diff import diff_manifests
@@ -881,6 +882,9 @@ def _deploy(
         checkout = discover(fetched.tree, limits=limits)
         project = parse_project_config(checkout.config_text or "", limits=limits)
         config = project.resolved_for(environment_name)
+        allow = config.secrets_scan.allow
+        scanned = scan_archive(fetched.archive, allow=allow)
+        credentials = scanned.record(allow, source="deploy", at=datetime.now(UTC))
         assets = parse_assets(checkout.assets, defaults=config.defaults, limits=limits)
         checks = parse_checks(
             checkout.checks, limits=limits, default_on_failure=config.checks.on_failure
@@ -915,7 +919,8 @@ def _deploy(
         sources = KnownSources(registered_indexes(session), settings.index_url)
         used = used_indexes(checkout.lock, sources) if has_python else ()
         issues = (
-            validate_project(assets, config)
+            (block_issues(scanned) if config.secrets_scan.on_match == "block" else [])
+            + validate_project(assets, config)
             + job_issues(
                 config,
                 assets,
@@ -1004,6 +1009,7 @@ def _deploy(
                 worker_id=worker_id,
                 checks=checks_listing(every_check) or None,
                 manifest=manifest,
+                credentials=credentials,
             )
             return
         existing = session.execute(
@@ -1053,6 +1059,7 @@ def _deploy(
                 checks=checks_listing(every_check) or None,
                 code_bytes=code_bytes,
                 files=files,
+                credentials=credentials,
             )
             if uploaded is not None:
                 _restore_if_missing(

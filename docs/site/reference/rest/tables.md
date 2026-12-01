@@ -54,6 +54,8 @@ Answer fields: `TableOut`
 | `hidden_references` | whole number | no | The number of the view's references the caller may not read, and so are withheld from `sql` and `references`. |
 | `content_reason` | `restricted` or null | no | ``restricted`` when a view's `sql` is withheld because the caller lacks READ_ENVIRONMENT, a referenced table is a view, the SQL reads a file, or a row filter or column mask applies to the caller on a referenced table; `None` otherwise. |
 | `content_message` | text or null | no | What `content_reason` means and what to do, in one sentence; `None` when it is `None`. |
+| `hidden_credentials` | whole number | no | How many values of a view's `sql` are shown as `••••` because they look like credentials; `0` when none is. |
+| `credential_message` | text or null | no | Why they are hidden and what to do; `None` when nothing is. |
 | `snapshot_id` | whole number or null | no | The current snapshot of a managed table; `None` without one, and for a view or an external table. |
 | `state` | one of `published`, `not_published`, `kept` | no | ``not_published`` for a table whose first build did not finish, or failed a blocking check, and that no later run has published; ``published`` for everything else. |
 | `state_message` | text or null | no | Why it is not published, naming the check and the run; `None` otherwise. |
@@ -152,6 +154,8 @@ Answer fields: `TableOut`
 | `hidden_references` | whole number | no | The number of the view's references the caller may not read, and so are withheld from `sql` and `references`. |
 | `content_reason` | `restricted` or null | no | ``restricted`` when a view's `sql` is withheld because the caller lacks READ_ENVIRONMENT, a referenced table is a view, the SQL reads a file, or a row filter or column mask applies to the caller on a referenced table; `None` otherwise. |
 | `content_message` | text or null | no | What `content_reason` means and what to do, in one sentence; `None` when it is `None`. |
+| `hidden_credentials` | whole number | no | How many values of a view's `sql` are shown as `••••` because they look like credentials; `0` when none is. |
+| `credential_message` | text or null | no | Why they are hidden and what to do; `None` when nothing is. |
 | `snapshot_id` | whole number or null | no | The current snapshot of a managed table; `None` without one, and for a view or an external table. |
 | `state` | one of `published`, `not_published`, `kept` | no | ``not_published`` for a table whose first build did not finish, or failed a blocking check, and that no later run has published; ``published`` for everything else. |
 | `state_message` | text or null | no | Why it is not published, naming the check and the run; `None` otherwise. |
@@ -232,6 +236,8 @@ Answer fields: `TableOut`
 | `hidden_references` | whole number | no | The number of the view's references the caller may not read, and so are withheld from `sql` and `references`. |
 | `content_reason` | `restricted` or null | no | ``restricted`` when a view's `sql` is withheld because the caller lacks READ_ENVIRONMENT, a referenced table is a view, the SQL reads a file, or a row filter or column mask applies to the caller on a referenced table; `None` otherwise. |
 | `content_message` | text or null | no | What `content_reason` means and what to do, in one sentence; `None` when it is `None`. |
+| `hidden_credentials` | whole number | no | How many values of a view's `sql` are shown as `••••` because they look like credentials; `0` when none is. |
+| `credential_message` | text or null | no | Why they are hidden and what to do; `None` when nothing is. |
 | `snapshot_id` | whole number or null | no | The current snapshot of a managed table; `None` without one, and for a view or an external table. |
 | `state` | one of `published`, `not_published`, `kept` | no | ``not_published`` for a table whose first build did not finish, or failed a blocking check, and that no later run has published; ``published`` for everything else. |
 | `state_message` | text or null | no | Why it is not published, naming the check and the run; `None` otherwise. |
@@ -416,6 +422,8 @@ Answer fields: `TableOut`
 | `hidden_references` | whole number | no | The number of the view's references the caller may not read, and so are withheld from `sql` and `references`. |
 | `content_reason` | `restricted` or null | no | ``restricted`` when a view's `sql` is withheld because the caller lacks READ_ENVIRONMENT, a referenced table is a view, the SQL reads a file, or a row filter or column mask applies to the caller on a referenced table; `None` otherwise. |
 | `content_message` | text or null | no | What `content_reason` means and what to do, in one sentence; `None` when it is `None`. |
+| `hidden_credentials` | whole number | no | How many values of a view's `sql` are shown as `••••` because they look like credentials; `0` when none is. |
+| `credential_message` | text or null | no | Why they are hidden and what to do; `None` when nothing is. |
 | `snapshot_id` | whole number or null | no | The current snapshot of a managed table; `None` without one, and for a view or an external table. |
 | `state` | one of `published`, `not_published`, `kept` | no | ``not_published`` for a table whose first build did not finish, or failed a blocking check, and that no later run has published; ``published`` for everything else. |
 | `state_message` | text or null | no | Why it is not published, naming the check and the run; `None` otherwise. |
@@ -630,7 +638,7 @@ Answer fields: `TableDefinitionOut`
 
 Give the file that defines a table, when you may see its text
 
-Answers the location as `…/definition` does, with the file's text read from what Lakana recorded at deploy, never from the repository or the git host. The text is shown only to someone who may read the environment (`READ_ENVIRONMENT`) and every table the file uses, the table itself included, with no row filter or column mask applying to them on any of those tables, when no other table the file uses is a view, and when the file reads no file path and uses no connection. Anyone else gets `content: null` with `reason: restricted` and one sentence that names no table and no failed condition. `not_recorded` means the deployed version has no record of the file (deploy a new commit), and `too_large` a file over 1 MiB. Each read of a text is recorded in the audit log as `SOURCE_VIEWED`, once per reader, table and commit within `LAKANA_VIEW_AUDIT__WINDOW_MINUTES`, before the text is returned. Needs `READ_TABLE` on the table. Answers 403 alike for a table you may not read and one that does not exist, 404 when the environment does not exist or for a table you may read that is gone, and 503 with `Retry-After` when the audit row could not be written; no text is returned then.
+Answers the location as `…/definition` does, with the file's text read from what Lakana recorded at deploy, never from the repository or the git host. The text is shown only to someone who may read the environment (`READ_ENVIRONMENT`) and every table the file uses, the table itself included, with no row filter or column mask applying to them on any of those tables, when no other table the file uses is a view, and when the file reads no file path and uses no connection. Anyone else gets `content: null` with `reason: restricted` and one sentence that names no table and no failed condition. `not_recorded` means the deployed version has no record of the file (deploy a new commit), and `too_large` a file over 1 MiB. Each read of a text is recorded in the audit log as `SOURCE_VIEWED`, once per reader, table and commit within `LAKANA_VIEW_AUDIT__WINDOW_MINUTES`, before the text is returned. Needs `READ_TABLE` on the table. A value in the text that looks like a credential (gitleaks' rules) is shown as `••••`, and `hidden_credentials` and `hidden_message` say how many and why; the rest of its line is shown. Answers 403 alike for a table you may not read and one that does not exist, 404 when the environment does not exist or for a table you may read that is gone, and 503 with `Retry-After` when the audit row could not be written; no text is returned then.
 
 Parameters:
 
@@ -667,6 +675,8 @@ Answer fields: `TableDefinitionFileOut`
 | `bytes` | whole number or null | yes | The size of the text's UTF-8 encoding, set only with `content`. |
 | `reason` | one of `restricted`, `not_recorded`, `too_large` or null | yes | Why `content` is `null`: `restricted` (the reader does not pass the content rule), `not_recorded` (the deployed version has no record of the file) or `too_large` (over 1 MiB); `null` with content and for a table no deployment defines. |
 | `message` | text or null | yes | The sentence for `reason`, naming no table, or `null`. |
+| `hidden_credentials` | whole number | no | How many values of `content` are shown as `••••` because they look like credentials; the stored file keeps them. `0` when nothing is hidden. |
+| `hidden_message` | text or null | no | The sentence that says why they are hidden and what to do, or `null`. |
 
 ## `POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/undrop`
 
@@ -715,6 +725,8 @@ Answer fields: `TableOut`
 | `hidden_references` | whole number | no | The number of the view's references the caller may not read, and so are withheld from `sql` and `references`. |
 | `content_reason` | `restricted` or null | no | ``restricted`` when a view's `sql` is withheld because the caller lacks READ_ENVIRONMENT, a referenced table is a view, the SQL reads a file, or a row filter or column mask applies to the caller on a referenced table; `None` otherwise. |
 | `content_message` | text or null | no | What `content_reason` means and what to do, in one sentence; `None` when it is `None`. |
+| `hidden_credentials` | whole number | no | How many values of a view's `sql` are shown as `••••` because they look like credentials; `0` when none is. |
+| `credential_message` | text or null | no | Why they are hidden and what to do; `None` when nothing is. |
 | `snapshot_id` | whole number or null | no | The current snapshot of a managed table; `None` without one, and for a view or an external table. |
 | `state` | one of `published`, `not_published`, `kept` | no | ``not_published`` for a table whose first build did not finish, or failed a blocking check, and that no later run has published; ``published`` for everything else. |
 | `state_message` | text or null | no | Why it is not published, naming the check and the run; `None` otherwise. |

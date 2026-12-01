@@ -33,7 +33,11 @@ const GLYPHS: Record<AttentionKind, StatusKind> = {
   query_failed: "failed",
   recovery_link_open: "warning",
   worker_lost: "failed",
+  credential_stored: "warning",
 };
+
+/** How many characters of a commit a stored credential's row shows. */
+const SHORT_COMMIT = 7;
 
 /** The days of the week a failure in a row is named by: within six days, so never ambiguous. */
 const WEEKDAY_DAYS = 6;
@@ -120,6 +124,19 @@ function Rows({ items, truncated, expanded, setExpanded }: RowsProps): JSX.Eleme
     (first?.querySelector<HTMLElement>("a") ?? first)?.focus();
   }, [expanded, table]);
   const shown = expanded ? items : items.slice(0, SHOWN);
+  const secondLine = (item: AttentionItemOut): string => {
+    if (item.credential) {
+      return t("home.attention.credential", {
+        line: String(item.credential.line),
+        rule: item.credential.rule,
+        commit: item.credential.commit.slice(0, SHORT_COMMIT),
+        count: item.credential.versions,
+      });
+    }
+    return item.count > 1 && item.since !== null
+      ? t("home.attention.repeated", { count: item.count, since: since(item.since) })
+      : when(item.at);
+  };
   return (
     <>
       <div
@@ -139,11 +156,7 @@ function Rows({ items, truncated, expanded, setExpanded }: RowsProps): JSX.Eleme
                 to={to}
                 name={item.title}
                 environment={item.environment}
-                second={
-                  item.count > 1 && item.since !== null
-                    ? t("home.attention.repeated", { count: item.count, since: since(item.since) })
-                    : when(item.at)
-                }
+                second={secondLine(item)}
                 aside={
                   <StatusLabel
                     kind={GLYPHS[item.kind]}

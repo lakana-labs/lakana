@@ -95,6 +95,40 @@ describe("Attention", () => {
     },
   );
 
+  it.each([
+    [1, "Line 3 · aws-access-token · commit c0ffee1 · rotate it"],
+    [4, "Line 3 · aws-access-token · commit c0ffee1 and 4 versions in all · rotate it"],
+  ])(
+    "names a stored credential's line, rule and commit and opens its deploys (%i versions)",
+    async (versions, second) => {
+      const credential = {
+        ...once("credential_stored", "prod", "assets/gold/fact_sales.sql", "version-1"),
+        credential: {
+          repository: "analytics",
+          path: "assets/gold/fact_sales.sql",
+          line: 3,
+          rule: "aws-access-token",
+          commit: "c0ffee1234567890c0ffee1234567890c0ffee12",
+          versions,
+        },
+      };
+      const { user, router } = renderShell("/", { routes: answering([credential]) });
+
+      const list = await region();
+      const link = await within(list).findByRole("link", { name: "assets/gold/fact_sales.sql" });
+      const row = link.closest("tr") as HTMLElement;
+      expect(within(row).getByText("Credential stored").closest(".pill")).not.toBeNull();
+      expect(within(row).getByText(second)).toBeVisible();
+      await user.click(link);
+      await waitFor(() => {
+        expect(router.state.location.pathname + router.state.location.search).toBe(
+          "/jobs/deploys?environment=prod&repository=analytics",
+        );
+      });
+      cleanup();
+    },
+  );
+
   it("shows the newest five, then Show all N that opens the rest in place", async () => {
     const { user, router } = renderShell("/", { routes: answering(ITEMS) });
 

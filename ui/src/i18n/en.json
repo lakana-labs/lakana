@@ -182,6 +182,8 @@
       "showAllMore": "Show all {{count}}+",
       "showFewer": "Show fewer",
       "repeated": "Failed {{count}} times since {{since}}",
+      "credential_one": "Line {{line}} · {{rule}} · commit {{commit}} · rotate it",
+      "credential_other": "Line {{line}} · {{rule}} · commit {{commit}} and {{count}} versions in all · rotate it",
       "kinds": {
         "run_failed": "Run failed",
         "deploy_failed": "Deploy failed",
@@ -189,7 +191,8 @@
         "check_failed": "Check failed",
         "query_failed": "Query failed",
         "recovery_link_open": "Recovery link open",
-        "worker_lost": "Worker down"
+        "worker_lost": "Worker down",
+        "credential_stored": "Credential stored"
       }
     },
     "recent": {

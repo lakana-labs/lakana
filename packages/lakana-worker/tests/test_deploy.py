@@ -4534,3 +4534,97 @@ def test_a_control_character_fails_the_deploy_with_file_and_line(
         in run.error_message
     )
     assert session.scalar(select(func.count()).select_from(ProjectFile)) == 0
+
+
+_AWS = "AKIA" + "Z3MXQ7LPV2KDT4NB"
+"""A made-up AWS key id, put together so that the repository's own gitleaks scan finds none."""
+
+
+def test_a_credential_in_a_project_file_warns_and_is_recorded(
+    session: Session, principal: PrincipalRef, world: World
+) -> None:
+    """By default the deploy goes ahead, names file, line and rule, and records the finding."""
+    commit(
+        world.repo_path,
+        {"assets/silver/keyed.sql": f"SELECT id,\n  '{_AWS}' AS k\nFROM bronze.events\n"},
+    )
+    dry = _submit_and_run(session, principal, world, DeployKind.DRY_RUN)
+    run = _submit_and_run(session, principal, world)
+    for each in (dry, run):
+        assert each.status is DeployStatus.SUCCEEDED, each.error_message
+        assert each.warnings_json is not None
+        assert each.warnings_json[0].startswith(
+            "assets/silver/keyed.sql line 2 looks like it holds a credential "
+            "(rule aws-access-token)"
+        )
+        assert each.credential_scan_json is not None
+        assert each.credential_scan_json["found"] == [
+            {
+                "path": "assets/silver/keyed.sql",
+                "line": 2,
+                "rule": "aws-access-token",
+                "excused": None,
+            }
+        ]
+    version = session.get(JobVersion, run.job_version_id)
+    assert version is not None
+    assert version.credential_scan_json is not None
+    assert version.credential_scan_json == run.credential_scan_json
+    assert version.credential_scan_json["source"] == "deploy"
+
+
+def test_an_environment_that_blocks_refuses_the_deploy_naming_the_line(
+    session: Session, principal: PrincipalRef, world: World
+) -> None:
+    """`secrets_scan: block` for the environment fails the deploy with every flagged line."""
+    commit(
+        world.repo_path,
+        {
+            "lakana.yaml": (
+                "repo: analytics\ndefaults:\n  owner: data-eng\n"
+                "environments:\n  dev:\n    secrets_scan: block\n"
+            ),
+            "assets/silver/keyed.sql": f"SELECT id, '{_AWS}' AS k FROM bronze.events\n",
+        },
+    )
+    run = _submit_and_run(session, principal, world)
+    assert run.status is DeployStatus.FAILED
+    assert run.error_message is not None
+    assert run.error_message.startswith(
+        "assets/silver/keyed.sql:1: looks like it holds a credential (rule aws-access-token), "
+        "and this environment refuses one (`secrets_scan: block` in lakana.yaml)"
+    )
+    assert session.query(JobVersion).count() == 0
+
+
+def test_excused_lines_and_files_deploy_without_a_warning_and_are_recorded(
+    session: Session, principal: PrincipalRef, world: World
+) -> None:
+    """A comment and an allow pattern excuse a match even where the environment blocks."""
+    commit(
+        world.repo_path,
+        {
+            "lakana.yaml": (
+                "repo: analytics\ndefaults:\n  owner: data-eng\nsecrets_scan:\n"
+                "  on_match: block\n  allow: [assets/examples/]\n"
+            ),
+            "assets/silver/keyed.sql": (
+                f"SELECT id, '{_AWS}' AS k -- lakana: not-a-secret\nFROM bronze.events\n"
+            ),
+            "assets/examples/sample.sql": f"SELECT id, '{_AWS}' AS k FROM bronze.events\n",
+        },
+    )
+    run = _submit_and_run(session, principal, world)
+    assert run.status is DeployStatus.SUCCEEDED, run.error_message
+    assert not any("credential" in warning for warning in run.warnings_json or [])
+    assert run.credential_scan_json is not None
+    assert run.credential_scan_json["allow"] == ["assets/examples/"]
+    assert [(f["path"], f["excused"]) for f in run.credential_scan_json["found"]] == [
+        ("assets/examples/sample.sql", "allow"),
+        ("assets/silver/keyed.sql", "inline"),
+    ]
+    view = DeployService(session, AllowAllAuthorization()).get(principal, "dev", run.id)
+    assert [(c.path, c.line, c.rule, c.excused) for c in view.credentials] == [
+        ("assets/examples/sample.sql", 1, "aws-access-token", "allow"),
+        ("assets/silver/keyed.sql", 1, "aws-access-token", "inline"),
+    ]

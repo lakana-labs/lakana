@@ -13,7 +13,24 @@ export type AttentionKind =
   | "check_failed"
   | "query_failed"
   | "recovery_link_open"
-  | "worker_lost";
+  | "worker_lost"
+  | "credential_stored";
+
+/** The line a `credential_stored` row is about. */
+export interface StoredCredentialOut {
+  /** The repository. */
+  readonly repository: string;
+  /** The file's path in the repository. */
+  readonly path: string;
+  /** The line, from 1. */
+  readonly line: number;
+  /** The id of the gitleaks rule that matched, such as `aws-access-token`. */
+  readonly rule: string;
+  /** The commit of the newest stored version that holds it. */
+  readonly commit: string;
+  /** How many stored versions hold it. */
+  readonly versions: number;
+}
 
 /** One row of Needs your attention. */
 export interface AttentionItemOut {
@@ -37,6 +54,8 @@ export interface AttentionItemOut {
   readonly count: number;
   /** When the first of those failures ended; null when `count` is 1. */
   readonly since: string | null;
+  /** For `credential_stored`, the file, line, rule and commit; null or absent otherwise. */
+  readonly credential?: StoredCredentialOut | null;
 }
 
 /** Needs your attention, as `GET /api/v1/home/attention` answers it. */

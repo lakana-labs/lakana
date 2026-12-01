@@ -141,6 +141,26 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 ## Notes for the next release
 
+### A deploy warns of a project file that looks like it holds a credential
+
+Migration `0092` adds a column to the deploys and one to the project versions (both empty) and
+the table `stored_credentials`. From this release every deploy and dry run checks its project files
+with gitleaks' rules and warns once per line that looks like a credential, naming the file, the
+line and the rule; nothing is refused unless an environment says `secrets_scan: block` in
+`lakana.yaml`. Wherever Lakana shows a stored file (Defined in, a project version's SQL, a view's
+SQL), such a value is shown as `••••`; the stored files stay as they were deployed. A line that is
+no credential is excused with a `lakana: not-a-secret` comment or `secrets_scan: allow:`. See
+[Keep credentials out of project files](../how-to/keep-credentials-out-of-project-files.md).
+
+The first start of the workers after the upgrade scans every project version deployed before,
+once, in the background (the worker with the scheduler role, in its hourly sweep, five minutes at
+a time until all are done). Nothing is blocked; until a version is scanned, its files are scanned
+whenever they are shown. Each line it finds is hidden from then on, logged with the code
+`credential_stored`, and listed under **Needs your attention** on Home for 30 days with the file,
+the line and the commit. **Rotate each of those credentials:** it has been stored since that
+deploy. A version whose code archive is gone from storage is recorded as unread and its files are
+always scanned when shown.
+
 ### A row filter or column mask can compare a `timestamptz` column with a moment
 
 No migration. A row filter or column mask may now compare a `timestamptz` column with a moment

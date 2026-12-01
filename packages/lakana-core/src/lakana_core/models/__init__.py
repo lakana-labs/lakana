@@ -58,6 +58,7 @@ from lakana_core.models.deploy import (
     JobVersion,
     ProjectFile,
     ProjectFileText,
+    StoredCredential,
 )
 from lakana_core.models.ci_oidc import CiOidcJti, CiToken, CiTrustRule
 from lakana_core.models.cli_grant import CliGrant
@@ -178,6 +179,7 @@ __all__ = [
     "SecretUseKind",
     "SignInLink",
     "SignInNotice",
+    "StoredCredential",
     "Table",
     "TableColumn",
     "TableHealthSignal",

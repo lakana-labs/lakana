@@ -22,6 +22,8 @@ checks:                      # see "The default of the checks"
   on_failure: warn           # block or warn; each check may state its own
 health:                      # see "Health"
   volume: block              # warn (the default), block or off, per signal
+secrets_scan:                # see "secrets_scan"
+  allow: [assets/examples/]  # files whose matches are no credentials
 jobs:                        # see "Jobs"
   daily_gold:
     select: ["gold.*"]
@@ -32,6 +34,7 @@ environments:                # per-environment overrides, deep-merged over the b
     requirements: { column_docs: true }
     defaults: { retries: 4, timeout: 15m }
     checks: { on_failure: block }
+    secrets_scan: block      # refuse a deploy with a line that looks like a credential
   dev:
     jobs:
       daily_gold: { schedule: null }   # no schedule in dev
@@ -318,6 +321,24 @@ An asset's own `health:` goes over it, signal by signal, and only an asset can n
 `freshness` cannot `block`. A view and an artifact take no `health:`, also not from here. An
 `environments:` override may set `health:` too, for example `off` in `dev`. A project that declares
 `health:` deploys manifest version 14, which needs workers of this release or later.
+
+## `secrets_scan`
+
+What a deploy does with a project file line that looks like a credential, by gitleaks' rules
+([Keep credentials out of project files](../how-to/keep-credentials-out-of-project-files.md)):
+
+| Key | Default | What it does |
+|---|---|---|
+| `on_match` | `warn` | `warn`: the deploy goes ahead and warns once per line, naming the file, the line and the rule. `block`: the deploy (and a dry run) is refused with the same lines. |
+| `allow` | `[]` | Paths and patterns, from the repository's root, of files whose matches are no credentials. `*` matches within one folder, `?` one character, `**` any depth; a path that ends with `/` names a folder and everything in it. At most 200 patterns of 500 characters each; no leading `/`, no `..` part, no backslash. |
+
+`secrets_scan: block` and `secrets_scan: warn` are short for `on_match: block` and `on_match: warn`.
+An `environments:` override merges key by key, so `secrets_scan: block` there keeps the top level's
+`allow` list; `lakana init` writes `secrets_scan: block` for `prod`. A single line is excused by a
+comment in the file's syntax that says `lakana: not-a-secret` (`-- lakana: not-a-secret` in SQL,
+`# lakana: not-a-secret` in Python, YAML and TOML). An excused match, by a comment or by `allow`,
+is recorded with the deploy (`credentials` of `lakana deploys show`) but neither warns, nor is
+refused, nor is shown as `••••`.
 
 ## Retries and timeouts
 

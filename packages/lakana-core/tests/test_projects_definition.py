@@ -47,6 +47,8 @@ from lakana_core.models import (
     Table,
     TableType,
 )
+from lakana_core.projects.credential_rules import RULE_SET
+from lakana_core.projects.credential_scan import HIDDEN, ScanRecord
 from lakana_core.projects.definition import (
     NOT_DEFINED,
     NOT_RECORDED_MESSAGE,
@@ -57,6 +59,7 @@ from lakana_core.projects.definition import (
     TableDefinitionFile,
     defining_file,
     defining_ref,
+    defining_scan,
     definition_for,
     deployed_definitions,
     deployed_entries,
@@ -1536,3 +1539,80 @@ def test_a_legacy_dotted_name_is_defined_by_nothing(session: Session) -> None:
     definitions = deployed_definitions(session, env)
     assert definition_for(definitions, legacy) is None
     assert definition_for(definitions, plain) == definitions["a.b.c"]
+
+
+_AWS = "AKIA" + "Z3MXQ7LPV2KDT4NB"
+"""A made-up AWS key id, put together so that the repository's gitleaks scan finds none."""
+
+
+def test_a_value_that_looks_like_a_credential_is_shown_hidden_with_a_note(
+    session: Session,
+) -> None:
+    """Only the value is replaced; the line, the stored text and an excused line stay."""
+    excused = f"SELECT '{_AWS}' AS j -- lakana: not-a-secret\n"
+    body = f"SELECT a, '{_AWS}' AS k FROM silver.a\n{excused}"
+    _tables(session, "gold.f", "silver.a")
+    version = deploy_files(session, "dev", "analytics", [_rec("gold.f", "silver.a", body=body)])
+    analyst = _analyst(session)
+    got = _file(session, analyst)
+    assert got.content == f"SELECT a, '{HIDDEN}' AS k FROM silver.a\n{excused}"
+    assert got.bytes == len(got.content.encode())
+    assert got.hidden_credentials == 1
+    assert got.hidden_message is not None
+    assert got.hidden_message.startswith("1 value that looks like a credential is shown as ••••")
+    assert session.scalar(select(ProjectFileText.text)) == body
+    version.credential_scan_json = ScanRecord(rules=RULE_SET).to_json()
+    session.commit()
+    nothing = _file(session, analyst)
+    assert (nothing.content, nothing.bytes, nothing.hidden_credentials) == (body, len(body), 0)
+    assert nothing.hidden_message is None
+
+
+def test_a_project_versions_sql_shows_the_value_hidden_in_both_texts(session: Session) -> None:
+    """`sql` and `normalized_sql` hide the value; a check's SQL too; counts and the note."""
+    _tables(session, "gold.f", "silver.a")
+    version = deploy_files(session, "dev", "analytics", [_rec("gold.f", "silver.a")])
+    sql = f"SELECT a, '{_AWS}' AS k FROM silver.a"
+    version.manifest_json = {
+        **version.manifest_json,
+        "assets": [
+            {**version.manifest_json["assets"][0], "sql": sql, "normalized_sql": sql.upper()}
+        ],
+        "checks": [
+            {
+                "name": "gold.f/no_key",
+                "table": "gold.f",
+                "check": "no_key",
+                "path": "checks/gold/f/no_key.sql",
+                "on_failure": "block",
+                "sql": f"SELECT * FROM gold.f WHERE a = '{_AWS}'",
+                "references": ["gold.f"],
+            }
+        ],
+    }
+    session.commit()
+    view = _version(session, _analyst(session))
+    [asset] = view.manifest["assets"]
+    assert asset["sql"] == f"SELECT a, '{HIDDEN}' AS k FROM silver.a"
+    assert asset["normalized_sql"] == f"SELECT A, '{HIDDEN}' AS K FROM SILVER.A"
+    assert (asset["hidden_credentials"], asset["content_reason"]) == (1, None)
+    assert asset["credential_message"].startswith("1 value that looks like a credential")
+    [check] = view.manifest["checks"]
+    assert check["sql"] == f"SELECT * FROM gold.f WHERE a = '{HIDDEN}'"
+    assert check["hidden_credentials"] == 1
+
+
+def test_defining_scan_finds_the_first_repository_that_declares_the_exact_table(
+    session: Session,
+) -> None:
+    """Repositories by name; another's table is passed over; a legacy dotted part is no match."""
+    _tables(session, "gold.f", "silver.a", "gold.g")
+    deploy_files(session, "dev", "aaa", [_rec("gold.g", "silver.a")])
+    version = deploy_files(session, "dev", "analytics", [_rec("gold.f", "silver.a")])
+    version.credential_scan_json = ScanRecord(rules=RULE_SET).to_json()
+    session.commit()
+    env_id = version.environment_id
+    assert defining_scan(session, env_id, F_REF) == ("assets/gold/f.sql", ScanRecord(RULE_SET))
+    legacy = TableRef("dev", NamespacePath.from_parts(["gold.x"], allow_dots=True), "f")
+    assert defining_scan(session, env_id, legacy) is None
+    assert defining_scan(session, env_id, TableRef.from_dotted("dev", "gold.none")) is None
