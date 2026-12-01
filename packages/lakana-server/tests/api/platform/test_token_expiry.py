@@ -259,6 +259,7 @@ def test_a_token_only_narrows_the_policy(browser_client: TestClient) -> None:
         {"person_token_max_days": 120},
         {"service_account_token_max_days": 365},
         {"allow_no_expiry": True},
+        {"person_token_max_days": 30, "service_account_token_max_days": 120},
     ):
         refused = client.patch("/api/v1/settings/sign-in", headers=AUTH_HEADER, json=body)
         assert refused.status_code == 403, (body, refused.text)

@@ -6571,8 +6571,14 @@ Core: `lakana_core.identity.token_policy`, applied in `PatService.issue`; settin
   administrator: `PermissionDenied(WIDEN_FROM_BROWSER)`, which names Settings → Sign-in, audited
   unconditionally as `AUTHORIZATION_DENIED` (`operation: widen_token_policy`, `reason:
   not_from_a_browser`). A session goes through `require_step_up` as for the session lengths. Why:
-  the general rule lets a token skip step-up, but a stolen administrator's token must not be able
-  to switch on tokens that never expire and mint one. Narrowing (a shorter maximum, turning
+  the general rule lets a token skip step-up, but a token itself must never be what widens the
+  policy: every widening comes from a browser session with a passkey touch, and is audited.
+  **Residual:** a stolen administrator's token still skips step-up for an invite
+  (`links.issue_invite`), so it can invite a new person, grant them `ADMIN`, and let them register
+  a first passkey and widen with a fresh touch; on `--local`, a local link minted from the token
+  lets an administrator without a passkey register one. That attacker already holds lasting
+  access through the new passkey, and each step is audited (threat model, "Credential theft").
+  Narrowing (a shorter maximum, turning
   `allow_no_expiry` off) stays open to a token, so `lakana sign-in settings` offers only those
   (`--token-max-days`, `--service-account-token-max-days`, `--no-tokens-without-expiry`). Pins:
   `test_token_policy.py` (`test_a_token_cannot_widen_the_policy`, `test_a_token_may_narrow_the_policy`,

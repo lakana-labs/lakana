@@ -387,7 +387,7 @@ def test_token_issue_says_a_token_never_expires(tmp_path: Path) -> None:
     assert "never expires" in result.stdout
 
 
-@pytest.mark.parametrize("value", ["0d", "3w", "soon", "-1"])
+@pytest.mark.parametrize("value", ["0d", "3w", "soon", "-1", "9" * 19, "9" * 5000 + "d"])
 def test_token_issue_refuses_an_expiry_it_cannot_read(tmp_path: Path, value: str) -> None:
     api = FakeApi()
     result = invoke(make_state(tmp_path, api), "token", "issue", "bob", "ci", "--expires-in", value)

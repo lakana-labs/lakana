@@ -23,8 +23,9 @@ _TASK_DROPPABLE = ("asset_scope", "issued_at", "job", "asset")
 
 _YES = Annotated[bool, typer.Option("--yes", help="Don't ask for confirmation.")]
 
-_EXPIRES_IN = re.compile(r"([1-9][0-9]*)d?")
-"""An expiry in days: a whole number, optionally followed by ``d``."""
+_EXPIRES_IN = re.compile(r"([1-9][0-9]{0,17})d?")
+"""An expiry in days: a whole number of at most 18 digits, optionally followed by ``d``. Any
+such number past the instance's maximum reaches the server, which refuses it naming the limit."""
 
 NEVER = "never"
 """The `--expires-in` value of a token that never expires."""
@@ -51,7 +52,8 @@ def _expires_in(value: str | None) -> str | None:
     if value is None or value == NEVER or _EXPIRES_IN.fullmatch(value):
         return value
     raise typer.BadParameter(
-        f"{value!r} is no expiry: give a number of days, such as 30d, or 'never'."
+        f"{value[:40]!r} is no expiry: give a number of days, such as 30d (at most 18 digits), "
+        "or 'never'."
     )
 
 

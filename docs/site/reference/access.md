@@ -180,8 +180,11 @@ it), and recorded in the audit log (`SIGN_IN_SETTINGS_CHANGED`). **Widening them
 interface:** a longer maximum, or allowing tokens that never expire, is accepted only from a
 browser session with a passkey touch in the last 15 minutes. A token, an administrator's included,
 gets `403` "Only the web interface can widen the token policy … change it under Settings → Sign-in,
-API tokens", recorded as `AUTHORIZATION_DENIED` (`operation: widen_token_policy`), so a stolen token
-cannot open the way to tokens that never end. Narrowing works with a token too, with
+API tokens", recorded as `AUTHORIZATION_DENIED` (`operation: widen_token_policy`). So a token
+itself never widens the policy: every widening comes from a browser session with a fresh passkey
+touch, and is in the audit log. (A stolen administrator's token can still invite a new person,
+make them an administrator and let them register a passkey, but that is lasting access of its own,
+and each step is in the audit log too.) Narrowing works with a token too, with
 `lakana sign-in settings`. An
 expiry past the maximum is refused with `422`, for example "Tokens of people may live at most 90
 days on this instance (asked for 120 days)"; so is a token that never expires

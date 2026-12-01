@@ -10,6 +10,8 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+import lakana_core.identity.sessions as sessions_module
+import lakana_core.identity.task_tokens as task_tokens_module
 from lakana_core.audit.authorization import AuditingAuthorization
 from lakana_core.audit.denial_limiter import DenialAuditLimiter
 from lakana_core.auth import (
@@ -678,3 +680,43 @@ def test_a_token_ending_exactly_seven_days_ahead_is_announced(
         _ref(admin), "alice", name="after", expires_at=now + timedelta(days=7, microseconds=1)
     )
     assert [row.key_id for row in pats.expiring(_ref(alice), now=now)] == [week.key_id]
+
+
+def test_a_mixed_change_that_raises_one_maximum_is_a_widening(
+    session: Session, admin: Principal
+) -> None:
+    service = SessionService(session, AllowAllAuthorization())
+    with pytest.raises(PermissionDenied, match="Only the web interface can widen"):
+        service.set_limits(
+            _ref(admin),
+            idle=None,
+            absolute=None,
+            person_token_max_days=30,
+            service_account_token_max_days=120,
+        )
+    with pytest.raises(PermissionDenied, match="Only the web interface can widen"):
+        service.set_limits(
+            _ref(admin),
+            idle=None,
+            absolute=None,
+            person_token_max_days=30,
+            service_account_token_max_days=30,
+            allow_no_expiry=True,
+        )
+    assert read_token_policy(session) == TOKEN_POLICY_DEFAULTS
+
+
+def test_the_session_and_task_token_checks_end_a_token_at_its_expiry(
+    session: Session, admin: Principal, pats: PatService
+) -> None:
+    """`sessions._pat_valid` and `task_tokens._minting_pat_works` share `verify`'s boundary."""
+    _principal(session, "alice")
+    issued = pats.issue(_ref(admin), "alice", name="laptop")
+    row = _row(session, issued.key_id)
+    assert row.expires_at is not None
+    ends = row.expires_at
+    before = ends - timedelta(microseconds=1)
+    assert sessions_module._pat_valid(row, before) is True
+    assert sessions_module._pat_valid(row, ends) is False
+    assert task_tokens_module._minting_pat_works(session, row.id, before) is True
+    assert task_tokens_module._minting_pat_works(session, row.id, ends) is False
