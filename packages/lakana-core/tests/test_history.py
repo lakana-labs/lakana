@@ -1022,11 +1022,13 @@ def test_a_cell_waits_only_while_empty_and_held_for_a_column_the_table_still_has
     schema = Schema(
         NestedField(1, "customer_id", StringType(), required=False),
         NestedField(2, "segment", StringType(), required=False),
+        NestedField(3, "tier", StringType(), required=False),
     )
     open_versions = pa.table(
         {
             "customer_id": ["A", "B", "C"],
             "segment": ["x", None, None],
+            "tier": [None, None, None],
             "dim_customer_key": ["a" * 32, "b" * 32, "c" * 32],
         }
     )
@@ -1034,7 +1036,9 @@ def test_a_cell_waits_only_while_empty_and_held_for_a_column_the_table_still_has
         2: pack_waiting_keys(["a" * 32, "b" * 32]),
         9: pack_waiting_keys(["c" * 32]),
         1: b"",
+        3: pack_waiting_keys(["c" * 32]),
     }
     cells = waiting_cells(open_versions, schema, waiting, table=TABLE)
-    assert list(cells) == ["segment"]
+    assert list(cells) == ["segment", "tier"]
     assert cells["segment"].to_pylist() == [False, True, False]
+    assert cells["tier"].to_pylist() == [False, False, True]

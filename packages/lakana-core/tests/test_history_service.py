@@ -38,6 +38,7 @@ from lakana_core.catalog.history import (
     HistoryResult,
     check_history_table,
     count_open_versions,
+    pack_waiting_keys,
     read_last_ends,
     read_open_versions,
     unpack_waiting_keys,
@@ -1798,5 +1799,75 @@ def test_a_run_takes_the_keys_it_gives_off_the_waiting_record(hist: Hist) -> Non
         )
 
     assert (closed.versions_closed, closed.closed_missing) == (1, 1)
+    hist.session.expire_all()
+    assert hist.session.scalars(select(HistoryWaitingFill)).all() == []
+
+
+def test_a_run_that_finds_the_table_changed_takes_its_keys_off_and_keeps_unknown_rows(
+    hist: Hist,
+) -> None:
+    """A run that commits nothing after another writer committed takes its own keys off (#426).
+
+    It leaves a row of a field id its schema lacks (as a set-back add leaves one), since a
+    re-add may reuse that id; the next run that finds the table as it read it deletes it.
+    """
+    hist.run([("A", "north"), ("K", "north"), ("J", "north")], T1, first=True)
+
+    def batch(rows: Sequence[Row], segments: Sequence[str | None]) -> pa.Table:
+        return hist.batch(rows).append_column("segment", pa.array(list(segments), pa.string()))
+
+    with mock.patch.object(service_module, "run_clock", return_value=T2):
+        hist.service.history(
+            hist.admin, hist.ref(), batch([("A", "north")], ["x"]), key=["customer_id"]
+        )
+    table_id = hist.service.load_table(hist.admin, hist.ref()).uuid
+    hist.session.add(
+        HistoryWaitingFill(
+            table_id=table_id, field_id=999, surrogate_keys=pack_waiting_keys(["f" * 32])
+        )
+    )
+    hist.session.commit()
+    other = CatalogService(hist.session, StorageResolver(hist.session), AllowAllAuthorization())
+    real = service_module.keys_lacked
+    calls = {"n": 0}
+
+    def interleaving(*args: object, **kwargs: object) -> object:
+        calls["n"] += 1
+        found = real(*args, **kwargs)  # ty: ignore[invalid-argument-type]
+        if calls["n"] == 1:  # another writer changes the table: here, one of its properties
+            other.commit_table(
+                hist.admin,
+                hist.ref(),
+                requirements=[],
+                updates=[SetPropertiesUpdate(updates={"owner-note": "changed"})],
+            )
+        return found
+
+    with (
+        mock.patch.object(service_module, "run_clock", return_value=T3),
+        mock.patch.object(service_module, "keys_lacked", side_effect=interleaving),
+    ):
+        unchanged = hist.service.history(
+            hist.admin,
+            hist.ref(),
+            batch([("A", "north"), ("K", "north")], ["x", None]),
+            key=["customer_id"],
+        )
+
+    assert unchanged.snapshot_id is None
+    hist.session.expire_all()
+    left = {
+        w.field_id: unpack_waiting_keys(w.surrogate_keys)
+        for w in hist.session.scalars(select(HistoryWaitingFill))
+    }
+    assert left.pop(999) == ["f" * 32]
+    assert [len(keys) for keys in left.values()] == [1]  # J waits; K, which it gave, does not
+    with mock.patch.object(service_module, "run_clock", return_value=T3):
+        hist.service.history(
+            hist.admin,
+            hist.ref(),
+            batch([("A", "north"), ("K", "north"), ("J", "north")], ["x", None, None]),
+            key=["customer_id"],
+        )
     hist.session.expire_all()
     assert hist.session.scalars(select(HistoryWaitingFill)).all() == []

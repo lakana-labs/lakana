@@ -8793,12 +8793,11 @@ class CatalogService:
         still = set(lacked)
         taken = {key for key in seen if key not in still}
         new_rows = {schema.find_field(name).field_id: list(keys) for name, keys in added.items()}
-        touched: list[int] = list(new_rows)
-        for field_id, packed in stored.items():
-            if field_id in new_rows:
-                continue
-            if field_id not in ids or any(k in taken for k in unpack_waiting_keys(packed)):
-                touched.append(field_id)
+        touched = set(new_rows) | {
+            field_id
+            for field_id, packed in stored.items()
+            if field_id not in ids or any(k in taken for k in unpack_waiting_keys(packed))
+        }
         if not touched:
             return None
 
@@ -8842,8 +8841,10 @@ class CatalogService:
         """Lock a table's row and say whether it still points at the metadata a run read.
 
         A committing write holds this lock from its pointer swap to its commit, so a run that
-        commits nothing and writes the record of waiting versions waits for it, then finds the
-        table changed and leaves the record to the next run.
+        commits nothing and writes the record of waiting versions waits for it. Finding the table
+        changed, that run still takes its own keys off the rows it reads again, and only leaves
+        the rows of field ids its schema lacks to the next run (a re-add after a set-back may
+        have reused such an id).
 
         Parameters
         ----------
