@@ -193,14 +193,15 @@ def find_legacy_names(session: Session) -> list[LegacyName]:
         .where(LIVE_ENVIRONMENT, Namespace.path.contains(".", autoescape=True))
     ).all()
     for environment, path in namespaces:
-        namespace = NamespacePath.parse(path)
-        legacy = legacy_name_of(environment, namespace, "")
-        if legacy is not None:
-            found.add(legacy)
+        legacy = legacy_name_of(environment, NamespacePath.parse(path), "")
+        # The path holds a dot, so one of its parts does.
+        assert legacy is not None  # nosec B101
+        found.add(legacy)
     for environment, path, name in _dotted_tables(session, None):
         legacy = legacy_name_of(environment, NamespacePath.parse(path), name)
-        if legacy is not None:
-            found.add(legacy)
+        # The name or the path holds a dot, so one of the parts does.
+        assert legacy is not None  # nosec B101
+        found.add(legacy)
     return sorted(found, key=lambda legacy: (legacy.environment, legacy.parts))
 
 
