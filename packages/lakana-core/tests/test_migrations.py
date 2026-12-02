@@ -7130,11 +7130,45 @@ def test_0091_adds_the_commit_subject_to_deploy_runs(migrated_db: MigratedDb) ->
         engine.dispose()
 
 
-_REVISION_0092 = "9e4a7c2d1b58"
+_REVISION_0092 = "9e2c5a7d1b40"
 
 
-def test_0092_adds_the_credential_scans(migrated_db: MigratedDb) -> None:
-    """Revision `0092`: the credential scans of runs and versions, null at first, and their table.
+def test_0092_adds_the_waiting_fills_of_history_tables(migrated_db: MigratedDb) -> None:
+    """Revision `0092`: `history_waiting_fills`, keyed by table and field id, and back (#426).
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0091)
+    config = Config(str(ALEMBIC_INI))
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        assert "history_waiting_fills" not in inspect(engine).get_table_names()
+        command.upgrade(config, _REVISION_0092)
+        columns = {c["name"]: c for c in inspect(engine).get_columns("history_waiting_fills")}
+        assert set(columns) == {"table_id", "field_id", "surrogate_keys"}
+        assert not any(column["nullable"] for column in columns.values())
+        assert inspect(engine).get_pk_constraint("history_waiting_fills")[
+            "constrained_columns"
+        ] == ["table_id", "field_id"]
+        (foreign,) = inspect(engine).get_foreign_keys("history_waiting_fills")
+        assert (foreign["referred_table"], foreign["options"].get("ondelete")) == (
+            "tables",
+            "CASCADE",
+        )
+        command.downgrade(config, _REVISION_0091)
+        assert "history_waiting_fills" not in inspect(engine).get_table_names()
+    finally:
+        engine.dispose()
+
+
+_REVISION_0093 = "9e4a7c2d1b58"
+
+
+def test_0093_adds_the_credential_scans(migrated_db: MigratedDb) -> None:
+    """Revision `0093`: the credential scans of runs and versions, null at first, and their table.
 
     A run and a version from before keep every other value and have no scan (the sweep scans the
     version later); the downgrade drops both columns and keeps the rows.
@@ -7144,7 +7178,7 @@ def test_0092_adds_the_credential_scans(migrated_db: MigratedDb) -> None:
     migrated_db
         Copies the file migrated to the revision the test starts from.
     """
-    db_path = migrated_db(_REVISION_0091)
+    db_path = migrated_db(_REVISION_0092)
     config = Config(str(ALEMBIC_INI))
     engine = create_engine(f"sqlite:///{db_path}")
     deploy_id, version_id = uuid.uuid4().hex, uuid.uuid4().hex
@@ -7187,7 +7221,7 @@ def test_0092_adds_the_credential_scans(migrated_db: MigratedDb) -> None:
         assert "credential_scan_json" not in columns("deploy_runs")
         assert "credential_scan_json" not in columns("job_versions")
         assert "stored_credentials" not in inspect(engine).get_table_names()
-        command.upgrade(config, _REVISION_0092)
+        command.upgrade(config, _REVISION_0093)
         assert "stored_credentials" in inspect(engine).get_table_names()
         assert columns("deploy_runs")["credential_scan_json"]["nullable"]
         assert columns("job_versions")["credential_scan_json"]["nullable"]
@@ -7200,7 +7234,7 @@ def test_0092_adds_the_credential_scans(migrated_db: MigratedDb) -> None:
             ).one()
         assert tuple(run) == ("a" * 40, None)
         assert tuple(version) == ("b" * 64, None)
-        command.downgrade(config, _REVISION_0091)
+        command.downgrade(config, _REVISION_0092)
         assert "stored_credentials" not in inspect(engine).get_table_names()
         assert "credential_scan_json" not in columns("deploy_runs")
         assert "credential_scan_json" not in columns("job_versions")

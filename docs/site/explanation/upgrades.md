@@ -143,7 +143,7 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 ### A deploy warns of a project file that looks like it holds a credential
 
-Migration `0092` adds a column to the deploys and one to the project versions (both empty) and
+Migration `0093` adds a column to the deploys and one to the project versions (both empty) and
 the table `stored_credentials`. From this release every deploy and dry run checks its project files
 with gitleaks' rules and warns once per line that looks like a credential, naming the file, the
 line and the rule; nothing is refused unless an environment says `secrets_scan: block` in
@@ -160,6 +160,20 @@ whenever they are shown. Each line it finds is hidden from then on, logged with 
 the line and the commit. **Rotate each of those credentials:** it has been stored since that
 deploy. A version whose code archive is gone from storage is recorded as unread and its files are
 always scanned when shown.
+### A history table can take a new column
+
+Migration `0092` adds the table `history_waiting_fills`; nothing in it has to be filled. A history
+asset whose `SELECT` returns a column its table lacks no longer fails with ``a history table keeps
+its columns``: the run adds the column and fills it in place in the versions that are current,
+without opening a version for it, and counts them as `versions_filled` in its `TABLE_WRITE` event
+and in the REST answer and the SDK's `HistoryResult` (which also name `columns_added`). A version
+whose key the `SELECT` lacks is filled when it comes back with a value; a NULL the `SELECT`
+returns, then or later, is a value, and a later value there opens a version. Removing a column or
+changing its type is still refused, now with ``a run may add a column, never remove one``. A worker
+of an earlier release refuses such a run as before, so upgrade the workers with the server. A
+downgrade below `0092` drops the record of the versions that wait: a table that already has the
+added column keeps working, but each first value for a waiting key then opens a version instead
+of filling it. See [Adding a column](../reference/history.md#adding-a-column).
 
 ### A row filter or column mask can compare a `timestamptz` column with a moment
 

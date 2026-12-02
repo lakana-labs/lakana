@@ -87,6 +87,8 @@ def test_the_first_write_creates_and_later_ones_answer_the_counts(client: TestCl
         "versions_closed": 0,
         "closed_missing": 0,
         "created": False,
+        "versions_filled": 0,
+        "columns_added": [],
     }
     with Session(client.app.state.engine) as session:
         modes = session.scalars(
@@ -343,3 +345,30 @@ def test_a_history_write_refused_by_the_shared_slot_frees_the_history_slot(
         assert refused.status_code == 503, refused.text
         assert _free_slots(client.app.state.history_concurrency_limiter, 1) == 1  # type: ignore[attr-defined]
         appends.release()
+
+
+def test_a_write_that_adds_a_column_answers_what_it_filled(client: TestClient) -> None:
+    """The open versions take the new column's value in place; nothing opens (#426)."""
+    create_environment(client)
+    assert _history(client, [("A", "north")], expected_snapshot_id="none").status_code == 200
+    rows = pa.table(
+        {
+            "customer_id": ["A"],
+            "region": ["north"],
+            "segment": ["retail"],
+        }
+    )
+    added = client.post(
+        f"{_TABLES}/dim_customer/history",
+        headers=_HEADERS,
+        params={"key": "customer_id"},
+        content=_ipc(rows),
+    )
+
+    assert added.status_code == 200, added.text
+    body = added.json()
+    assert (body["versions_opened"], body["versions_filled"], body["columns_added"]) == (
+        0,
+        1,
+        ["segment"],
+    )

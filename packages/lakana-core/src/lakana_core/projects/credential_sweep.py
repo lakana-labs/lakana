@@ -1,6 +1,6 @@
 """Scan the project versions deployed before this release for credentials, once each.
 
-Migration `0092` leaves each project version's `credential_scan_json` empty. The worker that holds
+Migration `0093` leaves each project version's `credential_scan_json` empty. The worker that holds
 the scheduler role runs `sweep_credentials` with its hourly sweep, from its first start after the
 upgrade: it reads each unscanned version's code archive from its environment's storage, scans its
 project files as a deploy does (`credential_scan.scan_archive`, no allow list: no version of before

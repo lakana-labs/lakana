@@ -106,6 +106,16 @@ A fact that stores the version's key points at it with
 also proves that the stored version is the one valid at the order's time. A deploy refuses a
 reference to a history dimension without `at:`, and says what to write.
 
+## Add a column later
+
+Add the column to the asset's `SELECT` and deploy. The next run adds it to the table and fills it
+in place in the versions that are current, so the history does not get a new version for every
+customer at once; a customer whose other values changed in that run gets a new version as usual,
+and one the `SELECT` no longer returns is filled the first time a value comes. Later changes of
+the column open versions like any other column. A column cannot be removed from the table, or
+change its type: build a new history asset for that. The details are in
+[Adding a column](../reference/history.md#adding-a-column).
+
 ## From a Python asset
 
 A Python asset takes the same settings as arguments: `@asset(kind="dimension", key="customer_id",

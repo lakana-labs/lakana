@@ -34900,6 +34900,20 @@
             "type": "boolean",
             "title": "Created",
             "description": "`True` when this write created the table (`expected_snapshot_id=none`)."
+          },
+          "versions_filled": {
+            "type": "integer",
+            "title": "Versions Filled",
+            "default": 0,
+            "description": "Open versions that took the first value of a column added since they were opened, in place, without a new version."
+          },
+          "columns_added": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Columns Added",
+            "description": "The columns this write added to the table."
           }
         },
         "type": "object",

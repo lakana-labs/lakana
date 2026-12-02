@@ -9,7 +9,7 @@ of an unscanned version are scanned with every rule whenever they are shown. `st
 holds each line that sweep finds, for Needs your attention.
 
 Revision ID: 9e4a7c2d1b58
-Revises: 4b8d2f6a1c93
+Revises: 9e2c5a7d1b40
 Create Date: 2026-12-01 12:00:00.000000
 
 """
@@ -21,7 +21,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "9e4a7c2d1b58"
-down_revision: str | Sequence[str] | None = "4b8d2f6a1c93"
+down_revision: str | Sequence[str] | None = "9e2c5a7d1b40"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
