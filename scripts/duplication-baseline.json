@@ -1,6 +1,6 @@
 {
-  "duplicated_lines": 942,
-  "clones": 55,
+  "duplicated_lines": 930,
+  "clones": 54,
   "pairs": {
     "lakana/_artifact_manifest.py ↔ lakana_core/artifacts/manifest.py": {
       "clones": 1,
@@ -45,10 +45,6 @@
     "lakana/resources/row_filters.py ↔ lakana_server/api/platform/schemas.py": {
       "clones": 1,
       "lines": 14
-    },
-    "lakana/runner.py ↔ lakana_core/projects/python_assets.py": {
-      "clones": 1,
-      "lines": 12
     },
     "lakana_core/artifacts/store.py ↔ lakana_core/artifacts/store.py": {
       "clones": 1,

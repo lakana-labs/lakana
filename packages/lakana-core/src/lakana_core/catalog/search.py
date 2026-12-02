@@ -176,7 +176,7 @@ class SearchHit:
         For a table, ``TABLE``, ``EXTERNAL``, ``VIEW`` or ``ARTIFACT``.
     model_kind
         For a table whose asset header declares one, its ``kind``: ``fact``, ``dimension``,
-        ``wide`` or ``staging``.
+        ``wide``, ``staging`` or ``feature``.
     column
         For a column, its name.
     column_type
@@ -550,8 +550,8 @@ class CatalogSearch:
             Only this kind of hit.
         model_kind
             Only tables whose asset header declares this ``kind``: ``fact``, ``dimension``,
-            ``wide`` or ``staging``. Columns, runs, principals and terms have none, so they are
-            left out.
+            ``wide``, ``staging`` or ``feature``. Columns, runs, principals and terms have none, so
+            they are left out.
         limit
             The page size, 1 to 100.
         offset

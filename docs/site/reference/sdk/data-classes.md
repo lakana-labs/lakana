@@ -2090,7 +2090,7 @@ One search hit.
 | `namespace` | `str | None` | For a table or column, its namespace, dotted. |
 | `table` | `str | None` | For a table or column, the table's name. |
 | `table_kind` | `str | None` | For a table, ``TABLE``, ``EXTERNAL``, ``VIEW`` or ``ARTIFACT``. |
-| `model_kind` | `str | None` | For a table whose asset header declares one, its ``kind``: ``fact``, ``dimension``, ``wide`` or ``staging``. |
+| `model_kind` | `str | None` | For a table whose asset header declares one, its ``kind``: ``fact``, ``dimension``, ``wide``, ``staging`` or ``feature``. |
 | `column` | `str | None` | For a column, its name. |
 | `column_type` | `str | None` | For a column, its type. |
 | `run_id` | `str | None` | For a run, its id. |
@@ -2342,7 +2342,7 @@ The model a table's asset header declares.
 
 | Field | Type | Description |
 |---|---|---|
-| `kind` | `str | None` | The declared kind (``fact``, ``dimension``, ``wide``, ``staging``), or `None` without one. |
+| `kind` | `str | None` | The declared kind (``fact``, ``dimension``, ``wide``, ``staging``, ``feature``), or `None` without one. |
 | `grain` | `str | None` | The header's one sentence on what a row stands for, or `None` without one. |
 | `key` | `tuple[str, ...]` | Which columns identify a row; empty when there is no key or it is `key: none`. |
 | `key_none` | `bool` | `True` for `key: none`, where no set of columns is unique and nothing checks the grain. |
@@ -2594,6 +2594,18 @@ One page of every owner's live tokens, newest first.
 |---|---|---|
 | `items` | `list[Token]` | The tokens on this page. |
 | `next_cursor` | `str | None` | Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page. |
+
+## `TrainingSet`
+
+Import: `lakana.assets.TrainingSet`
+
+A training set, as `training_set` returns it: an input of an asset.
+
+| Field | Type | Description |
+|---|---|---|
+| `spine` | `str` | The dotted name of the table or view with one row per example. |
+| `features` | `tuple[str, ...]` | Feature tables (``ns.table``) and feature columns (``ns.table.column``), in the order given. |
+| `time` | `str | None` | The spine's column that holds each row's time; `None` for the time the spine's asset declares. |
 
 ## `TranslationCoverage`
 

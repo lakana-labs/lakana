@@ -116,7 +116,7 @@ Returns: `Whoami`. Who you are, with the language now stored, in its canonical s
 
 ## `client.search`
 
-Signature: `client.search(environment: str, q: str, *, kind: Literal['table', 'column', 'run', 'principal', 'term'] | None = None, model_kind: Literal['fact', 'dimension', 'wide', 'staging'] | None = None, limit: int = 20, offset: int = 0, lang: str | None = None) -> SearchPage`
+Signature: `client.search(environment: str, q: str, *, kind: Literal['table', 'column', 'run', 'principal', 'term'] | None = None, model_kind: Literal['fact', 'dimension', 'wide', 'staging', 'feature'] | None = None, limit: int = 20, offset: int = 0, lang: str | None = None) -> SearchPage`
 
 Find tables, columns, labels, descriptions, runs, principals and terms by a text.
 
@@ -127,7 +127,7 @@ Matching ignores case and finds the text anywhere in a name, label or descriptio
 | `environment` | `str` | required | The environment name. |
 | `q` | `str` | required | The text, 1 to 200 characters after trimming. |
 | `kind` | `Literal['table', 'column', 'run', 'principal', 'term'] | None` | `None` | Only this kind of hit: ``table``, ``column``, ``run``, ``principal`` or ``term``. |
-| `model_kind` | `Literal['fact', 'dimension', 'wide', 'staging'] | None` | `None` | Only tables whose asset header declares this ``kind``: ``fact``, ``dimension``, ``wide`` or ``staging``; other hits are left out. |
+| `model_kind` | `Literal['fact', 'dimension', 'wide', 'staging', 'feature'] | None` | `None` | Only tables whose asset header declares this ``kind``: ``fact``, ``dimension``, ``wide``, ``staging`` or ``feature``; other hits are left out. |
 | `limit` | `int` | `20` | Hits per page, 1 to 100. |
 | `offset` | `int` | `0` | Hits to skip, for the next page. |
 | `lang` | `str | None` | `None` | The language to match translated texts in, such as ``de`` or ``fr-CH``; without it, your profile's language, else the instance's main language. |

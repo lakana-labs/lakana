@@ -7,7 +7,7 @@ existing `from lakana_core.projects.asset_model import MODEL_KINDS` keeps workin
 
 from __future__ import annotations
 
-MODEL_KINDS = ("fact", "dimension", "wide", "staging")
+MODEL_KINDS = ("fact", "dimension", "wide", "staging", "feature")
 """What an asset's `kind:` may say. `lakana.assets.MODEL_KINDS` repeats it (a parity test
 pins both, added with the decorator's arguments)."""
 

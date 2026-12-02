@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import dataclasses
+
+from lakana_core.projects.asset_model import TrainingSetDecl
 from lakana_core.projects.dag import build_graph, find_cycle, validate_project
 from lakana_core.projects.frontmatter import AssetMetadata
 from lakana_core.projects.parse import ParsedAsset
+from lakana_core.projects.point_in_time import FeatureJoin
 from lakana_core.projects.project_config import Requirements, ResolvedProjectConfig
+from lakana_core.projects.training_sets import ResolvedTrainingSet, with_training_set_reads
 
 
 def make_asset(
@@ -322,4 +327,29 @@ def test_the_reference_hint_names_a_reference_cycle_beside_a_sql_cycle() -> None
     ]
     assert [i.message for i in validate_project([sql_one, sql_two], ResolvedProjectConfig())] == [
         "cycle: z.p -> z.q -> z.p"
+    ]
+
+
+def test_a_training_set_that_closes_a_cycle_is_refused() -> None:
+    """`gold.f` (a feature) reads `gold.m`'s table; `gold.m`'s training set names `gold.f`.
+
+    The feature names are not in `references` until the deploy resolves them; once they are,
+    the cycle is a DAG cycle like any other, with no reference hint.
+    """
+    f = make_asset("gold.f", ("gold.m",))
+    declared = TrainingSetDecl("gold.s", ("gold.f.a",))
+    m = dataclasses.replace(
+        make_asset("gold.m", ("gold.s",), columns=None),
+        kind="python",
+        training_sets=(("train", declared),),
+    )
+    assert find_cycle([f, m]) is None
+    resolved = ResolvedTrainingSet(
+        "train", "gold.s", "as_of", (FeatureJoin("gold.f", ("id",), "day", ("a",)),)
+    )
+    assets = with_training_set_reads([f, m], {"gold.m": (resolved,)})
+    assert find_cycle(assets) == ["gold.f", "gold.m", "gold.f"]
+    assert build_graph(assets).edges == (("gold.f", "gold.m"), ("gold.m", "gold.f"))
+    assert [i.message for i in validate_project(assets, ResolvedProjectConfig())] == [
+        "cycle: gold.f -> gold.m -> gold.f"
     ]

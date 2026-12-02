@@ -4195,10 +4195,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Only tables whose asset header declares this kind: fact, dimension, wide or staging.",
+              "description": "Only tables whose asset header declares this kind: fact, dimension, wide, staging or feature.",
               "title": "Model Kind"
             },
-            "description": "Only tables whose asset header declares this kind: fact, dimension, wide or staging."
+            "description": "Only tables whose asset header declares this kind: fact, dimension, wide, staging or feature."
           },
           {
             "name": "lang",
@@ -8364,10 +8364,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Only tables whose asset header declares this kind: fact, dimension, wide or staging.",
+              "description": "Only tables whose asset header declares this kind: fact, dimension, wide, staging or feature.",
               "title": "Model Kind"
             },
-            "description": "Only tables whose asset header declares this kind: fact, dimension, wide or staging."
+            "description": "Only tables whose asset header declares this kind: fact, dimension, wide, staging or feature."
           },
           {
             "name": "limit",
@@ -8578,10 +8578,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Only tables whose asset header declares this kind: fact, dimension, wide or staging.",
+              "description": "Only tables whose asset header declares this kind: fact, dimension, wide, staging or feature.",
               "title": "Model Kind"
             },
-            "description": "Only tables whose asset header declares this kind: fact, dimension, wide or staging."
+            "description": "Only tables whose asset header declares this kind: fact, dimension, wide, staging or feature."
           },
           {
             "name": "sort",
@@ -40628,7 +40628,7 @@
               }
             ],
             "title": "Model Kind",
-            "description": "For a table whose asset header declares one, its ``kind``: ``fact``, ``dimension``, ``wide`` or ``staging``."
+            "description": "For a table whose asset header declares one, its ``kind``: ``fact``, ``dimension``, ``wide``, ``staging`` or ``feature``."
           },
           "column": {
             "anyOf": [
@@ -42179,7 +42179,7 @@
               }
             ],
             "title": "Kind",
-            "description": "``fact``, ``dimension``, ``wide`` or ``staging``; `None` when the header names none."
+            "description": "``fact``, ``dimension``, ``wide``, ``staging`` or ``feature``; `None` when the header names none."
           },
           "grain": {
             "anyOf": [

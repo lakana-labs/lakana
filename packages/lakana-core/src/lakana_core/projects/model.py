@@ -18,8 +18,19 @@ from lakana_core.projects.history_columns import (
 )
 from lakana_core.projects.issues import ProjectIssue
 
-_MODELLED = {"fact": "a fact", "dimension": "a dimension", "wide": "a wide table"}
+_MODELLED = {
+    "fact": "a fact",
+    "dimension": "a dimension",
+    "wide": "a wide table",
+    "feature": "a feature table",
+}
 """The kinds that may not reference a staging table, with the article their message uses."""
+
+TIME_COLUMN_MISSING = (
+    "Time column `{time}` is not a column of `{table}`'s SELECT; add it to the SELECT, or change "
+    "`time:`."
+)
+"""An explicit SELECT that does not return the asset's `time:` column."""
 
 MAX_REFERENCE_BYTES = 1024
 """The most UTF-8 bytes of each part of a stored reference: column, target table, target column.
@@ -47,6 +58,15 @@ class TargetInfo:
         Whether it is an artifact: a versioned file with no rows, which nothing can point at.
     history
         Whether it keeps history (`write: history`): a reference to it must say `at:`.
+    time
+        Its declared `time:` column (a feature table's or a fact's), or `None`.
+    key_checks
+        The failure mode its `checks: key` sets (``block``, ``keep`` or ``warn``), or `None`
+        when it sets none or it is not known.
+    key_checks_default
+        The mode its key checks run in when it sets none: its project's `checks.on_failure`
+        (for this environment), or `None` when not known. The effective mode is `key_checks`,
+        else this one (`family_mode` of `lakana_core.projects.model_checks`).
     """
 
     kind: str | None
@@ -55,6 +75,9 @@ class TargetInfo:
     columns: tuple[str, ...] | None
     artifact: bool = False
     history: bool = False
+    time: str | None = None
+    key_checks: str | None = None
+    key_checks_default: str | None = None
 
 
 class AmbiguousReference(Exception):
@@ -212,21 +235,51 @@ def _split(
     try:
         split = split_reference(raw, is_table)
     except AmbiguousReference as exc:
-        shorter = lookup(exc.prefix)
-        known = shorter.columns if shorter is not None else None
-        if known is not None and exc.column not in known:
+        text = ambiguity_text(raw, exc, lookup)
+        if text is None:
             return raw, None
-        reading = (
-            f"which has a column `{exc.column}`"
-            if known is not None
-            else f"which would read `{exc.column}` as its column"
-        )
-        return _Told(
-            f"Reference `{column}: {raw}`: `{raw}` is a table, and so is `{exc.prefix}`, "
-            f"{reading}; rename one of them so that the reference names one thing.",
-            (raw, exc.prefix),
-        )
+        return _Told(f"Reference `{column}: {raw}`: {text}", (raw, exc.prefix))
     return split if split is not None else _Told(missing_target_message(raw, environment))
+
+
+def ambiguity_text(
+    raw: str,
+    exc: AmbiguousReference,
+    lookup: Callable[[str], TargetInfo | None],
+    what: str = "reference",
+) -> str | None:
+    """Settle a name that reads as a table and as a column of a shorter table, or say why not.
+
+    Parameters
+    ----------
+    raw
+        The name as written.
+    exc
+        The two readings.
+    lookup
+        Finds a table's info.
+    what
+        What the name is, for the advice: ``reference``, or ``feature`` in a training set.
+
+    Returns
+    -------
+    str or None
+        `None` when the shorter table's columns are known and lack the column, so `raw` is the
+        table; otherwise the text after the problem's prefix, naming both tables.
+    """
+    shorter = lookup(exc.prefix)
+    known = shorter.columns if shorter is not None else None
+    if known is not None and exc.column not in known:
+        return None
+    reading = (
+        f"which has a column `{exc.column}`"
+        if known is not None
+        else f"which would read `{exc.column}` as its column"
+    )
+    return (
+        f"`{raw}` is a table, and so is `{exc.prefix}`, {reading}; rename one of them so that "
+        f"the {what} names one thing."
+    )
 
 
 def _resolve_one(
@@ -524,9 +577,10 @@ def project_model_issues(assets: Sequence[ParsedAsset]) -> list[ProjectIssue]:
     Returns
     -------
     list of ProjectIssue
-        One per key column, then per reference column, then per `at:` column that the SELECT
-        (with a history asset's added columns) does not return, then per measure column and
-        `not_over` column, that the asset's explicit SELECT does not return, in path order;
+        One per key column, then one for the `time:` column, then per reference column, then per
+        `at:` column that the SELECT (with a history asset's added columns) does not return, then
+        per measure column and `not_over` column, that the asset's explicit SELECT does not
+        return, in path order;
         for a history asset, also one per SELECT column named like an added column and one for a
         `valid_from:` column the SELECT does not return; nothing for a star or a Python asset,
         whose columns are checked at the run.
@@ -546,6 +600,13 @@ def project_model_issues(assets: Sequence[ParsedAsset]) -> list[ProjectIssue]:
                         "add it to the SELECT, or change `key:`.",
                     )
                 )
+        time = asset.metadata.time
+        if time is not None and time not in asset.columns:
+            issues.append(
+                ProjectIssue(
+                    asset.path, line, TIME_COLUMN_MISSING.format(time=time, table=asset.table)
+                )
+            )
         if asset.metadata.write == "history":
             reserved = {name.casefold() for name in added_columns(asset.table)}
             issues.extend(

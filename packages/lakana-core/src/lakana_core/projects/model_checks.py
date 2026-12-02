@@ -1,8 +1,9 @@
 """The checks an asset's header generates: ``key_*``, ``ref_<column>`` and ``measures``.
 
-``key_unique`` and ``key_not_null`` come from a key, ``ref_<column>`` from each reference, and
-``measures`` from `measures:`; a history dimension's ``key_unique`` checks versions, and
-``surrogate_key_unique`` comes from `write: history`.
+``key_unique`` and ``key_not_null`` come from a key (an event-time feature table's key and its
+`time:` together), ``ref_<column>`` from each reference, and ``measures`` from `measures:`; a
+history table's ``key_unique`` checks versions, and ``surrogate_key_unique`` comes from
+`write: history`.
 
 A deploy turns each declared key and each resolved reference into an ordinary `ParsedCheck`, so the
 generated checks run, count, block and show exactly like hand-written ones. The SQL quotes every
@@ -20,6 +21,7 @@ from lakana_core.projects.discovery import _fold
 from lakana_core.projects.history_columns import IS_CURRENT, VALID_FROM, VALID_TO, surrogate_column
 from lakana_core.projects.issues import ProjectIssue
 from lakana_core.projects.measures import MEASURES_CHECK
+from lakana_core.projects.sql_names import quote_identifier, quote_table
 
 KEY_UNIQUE = "key_unique"
 """The check that returns the rows whose key appears more than once."""
@@ -37,36 +39,27 @@ GENERATED_MARK = " (generated)"
 """What the CLI shows after a generated check's name; no hand-written check's name may end in it."""
 
 
-def _quote(identifier: str) -> str:
-    """Quote one identifier for DuckDB.
+def family_mode(checks: Mapping[str, str], family: str, default_on_failure: str) -> str:
+    """Return the failure mode a family of generated checks runs in.
+
+    The generated checks and a training set's history-feature refusal both read it here, so the
+    two cannot disagree.
 
     Parameters
     ----------
-    identifier
-        A table part or a column name.
+    checks
+        The header's `checks:` (family → mode).
+    family
+        The family, such as ``key``.
+    default_on_failure
+        The project's `checks.on_failure` for the environment.
 
     Returns
     -------
     str
-        The identifier in double quotes, inner quotes doubled.
+        The header's mode for the family, else the default.
     """
-    return '"' + identifier.replace('"', '""') + '"'
-
-
-def _table(dotted: str) -> str:
-    """Quote a dotted table name part by part.
-
-    Parameters
-    ----------
-    dotted
-        ``ns.table`` or a deeper namespace.
-
-    Returns
-    -------
-    str
-        The quoted name.
-    """
-    return ".".join(_quote(part) for part in dotted.split("."))
+    return checks.get(family, default_on_failure)
 
 
 def key_unique_sql(table: str, key: Sequence[str]) -> str:
@@ -84,8 +77,8 @@ def key_unique_sql(table: str, key: Sequence[str]) -> str:
     str
         One SELECT.
     """
-    columns = ", ".join(_quote(c) for c in key)
-    return f"SELECT * FROM {_table(table)} QUALIFY count(*) OVER (PARTITION BY {columns}) > 1"  # nosec B608 -- identifiers quoted
+    columns = ", ".join(quote_identifier(c) for c in key)
+    return f"SELECT * FROM {quote_table(table)} QUALIFY count(*) OVER (PARTITION BY {columns}) > 1"  # nosec B608 -- identifiers quoted
 
 
 def key_not_null_sql(table: str, key: Sequence[str]) -> str:
@@ -103,8 +96,8 @@ def key_not_null_sql(table: str, key: Sequence[str]) -> str:
     str
         One SELECT.
     """
-    nulls = " OR ".join(f"{_quote(c)} IS NULL" for c in key)
-    return f"SELECT * FROM {_table(table)} WHERE {nulls}"  # nosec B608 -- identifiers quoted
+    nulls = " OR ".join(f"{quote_identifier(c)} IS NULL" for c in key)
+    return f"SELECT * FROM {quote_table(table)} WHERE {nulls}"  # nosec B608 -- identifiers quoted
 
 
 def reference_sql(table: str, column: str, target: str, target_column: str) -> str:
@@ -126,9 +119,9 @@ def reference_sql(table: str, column: str, target: str, target_column: str) -> s
     str
         One SELECT: a ``LEFT JOIN … WHERE target IS NULL``.
     """
-    own, other = _quote(column), _quote(target_column)
-    source = f"SELECT s.* FROM {_table(table)} AS s"  # nosec B608 -- identifiers quoted
-    join = f" LEFT JOIN {_table(target)} AS t ON s.{own} = t.{other}"
+    own, other = quote_identifier(column), quote_identifier(target_column)
+    source = f"SELECT s.* FROM {quote_table(table)} AS s"  # nosec B608 -- identifiers quoted
+    join = f" LEFT JOIN {quote_table(target)} AS t ON s.{own} = t.{other}"
     return f"{source}{join} WHERE s.{own} IS NOT NULL AND t.{other} IS NULL"
 
 
@@ -159,12 +152,12 @@ def valid_at_reference_sql(
     str
         One SELECT: a ``LEFT JOIN … WHERE target IS NULL``.
     """
-    own, other = _quote(column), _quote(target_column)
-    start, end = _quote(VALID_FROM), _quote(VALID_TO)
-    moment = f"CAST(s.{_quote(at)} AS TIMESTAMPTZ)"
-    source = f"SELECT s.* FROM {_table(table)} AS s"  # nosec B608 -- identifiers quoted
+    own, other = quote_identifier(column), quote_identifier(target_column)
+    start, end = quote_identifier(VALID_FROM), quote_identifier(VALID_TO)
+    moment = f"CAST(s.{quote_identifier(at)} AS TIMESTAMPTZ)"
+    source = f"SELECT s.* FROM {quote_table(table)} AS s"  # nosec B608 -- identifiers quoted
     join = (
-        f" LEFT JOIN {_table(target)} AS t ON s.{own} = t.{other} AND t.{start} <= {moment}"
+        f" LEFT JOIN {quote_table(target)} AS t ON s.{own} = t.{other} AND t.{start} <= {moment}"
         f" AND (t.{end} IS NULL OR {moment} < t.{end})"
     )
     return f"{source}{join} WHERE s.{own} IS NOT NULL AND t.{other} IS NULL"
@@ -183,7 +176,7 @@ def measures_sql(table: str) -> str:
     str
         One SELECT that returns nothing; the worker's pre-check decides the outcome.
     """
-    return f"SELECT * FROM {_table(table)} WHERE false"  # nosec B608 -- identifiers quoted
+    return f"SELECT * FROM {quote_table(table)} WHERE false"  # nosec B608 -- identifiers quoted
 
 
 def _generated(
@@ -224,7 +217,7 @@ def _generated(
         table=asset.table,
         check=check,
         path=f"{asset.path}:{line}",
-        on_failure=asset.metadata.checks.get(family, default_on_failure),
+        on_failure=family_mode(asset.metadata.checks, family, default_on_failure),
         description=description,
         sql=sql,
         references=tuple(sorted(tables)),
@@ -254,10 +247,14 @@ def history_key_unique_sql(table: str, key: Sequence[str]) -> str:
     str
         One SELECT.
     """
-    columns = ", ".join(_quote(c) for c in key)
-    start, end, current = _quote(VALID_FROM), _quote(VALID_TO), _quote(IS_CURRENT)
+    columns = ", ".join(quote_identifier(c) for c in key)
+    start, end, current = (
+        quote_identifier(VALID_FROM),
+        quote_identifier(VALID_TO),
+        quote_identifier(IS_CURRENT),
+    )
     return (
-        f"SELECT * FROM {_table(table)} QUALIFY lead({start}) OVER (PARTITION BY {columns} "  # nosec B608 -- identifiers quoted
+        f"SELECT * FROM {quote_table(table)} QUALIFY lead({start}) OVER (PARTITION BY {columns} "  # nosec B608 -- identifiers quoted
         f"ORDER BY {start}) < coalesce({end}, 'infinity'::TIMESTAMPTZ) OR {end} <= {start} "
         f"OR {current} IS DISTINCT FROM ({end} IS NULL)"
     )
@@ -277,6 +274,30 @@ def surrogate_key_unique_sql(table: str) -> str:
         One SELECT.
     """
     return key_unique_sql(table, [surrogate_column(table)])
+
+
+_FEATURE_KEY = "generated from `key:` and `time:` (one value per entity and time)"
+"""The description of an event-time feature table's key checks."""
+
+
+def _feature_time(asset: ParsedAsset) -> str | None:
+    """Name the time column an asset's key checks run over, besides its key.
+
+    Parameters
+    ----------
+    asset
+        The asset.
+
+    Returns
+    -------
+    str or None
+        The `time:` of an event-time feature table; `None` for every other asset: a history
+        feature's time is its versions' validity, and a fact's `time:` generates no check.
+    """
+    metadata = asset.metadata
+    if metadata.kind != "feature" or metadata.write == "history":
+        return None
+    return metadata.time
 
 
 def generated_checks(
@@ -300,8 +321,9 @@ def generated_checks(
     Returns
     -------
     list of ParsedCheck
-        ``key_not_null`` and ``key_unique`` for a declared key (none for ``key: none``; a history
-        dimension's ``key_unique`` checks versions, and it has ``surrogate_key_unique`` too),
+        ``key_not_null`` and ``key_unique`` for a declared key (none for ``key: none``; an
+        event-time feature table's run over its key and its time together; a history table's
+        ``key_unique`` checks versions, and it has ``surrogate_key_unique`` too),
         ``ref_<column>`` per resolved reference, and one ``measures`` for an asset that
         declares measures; sorted by name.
     """
@@ -310,9 +332,13 @@ def generated_checks(
         columns = key_columns(asset.metadata.key)
         if columns:
             history = asset.metadata.write == "history"
-            source = GeneratedFrom("key", columns, history=history)
+            time = _feature_time(asset)
+            if time is not None:
+                columns = (*columns, time)
+            source = GeneratedFrom("key", columns, history=history, time=time)
+            plain = _FEATURE_KEY if time is not None else "generated from `key:`"
             keyed: list[tuple[str, str, str]] = [
-                (KEY_NOT_NULL, key_not_null_sql(asset.table, columns), "generated from `key:`"),
+                (KEY_NOT_NULL, key_not_null_sql(asset.table, columns), plain),
                 (
                     (
                         KEY_UNIQUE,
@@ -320,7 +346,7 @@ def generated_checks(
                         "generated from `key:` (one version per key at any time)",
                     )
                     if history
-                    else (KEY_UNIQUE, key_unique_sql(asset.table, columns), "generated from `key:`")
+                    else (KEY_UNIQUE, key_unique_sql(asset.table, columns), plain)
                 ),
             ]
             if history:
