@@ -50,8 +50,9 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
   connection cannot be deleted. An asset without `connections` deploys as before. A project
   version in which an asset declares connections has manifest version 7 (8 when an asset also
   appends or merges, 9 when an asset declares a model field, 10 when an asset declares
-  measures, 12 when an asset keeps history), so a worker of an earlier release refuses its runs instead of running the
-  asset without them: upgrade the workers first. The kinds of connection and the commands that manage them are in
+  measures, 12 when an asset keeps history, 14 when an asset declares `health`, 15 when an asset
+  declares `kind="feature"` or `time`), so a worker of an earlier release refuses its runs instead
+  of running the asset without them: upgrade the workers first. The kinds of connection and the commands that manage them are in
   [Connections](connections.md).
 - **Model fields.** `kind` (`fact`, `dimension`, `wide`, `staging` or `feature`), `grain`, `key`,
   `references` and `checks` take the same values and follow the same rules as in SQL front
@@ -147,7 +148,8 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
   ``a Python asset appends with write="append" and watermark="<column>", not materialize='incremental'``.
   A project version in which an asset appends or merges has manifest version 8 (9 when an asset
   declares a model field, a `key` included, so every merge, 10 when an asset declares measures,
-  and 12 when an asset keeps history): a worker of an earlier release refuses it instead of
+  12 when an asset keeps history, 14 when an asset declares `health`, and 15 when an asset
+  declares `kind="feature"` or `time`): a worker of an earlier release refuses it instead of
   replacing the table.
 - **Schema changes.** `evolve_schema=True` lets a replace give the table the columns the
   function returns, a removed column included; without it, a changed schema fails the run. See

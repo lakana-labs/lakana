@@ -24,15 +24,15 @@ lakana run --env dev >/dev/null
 # The run's id, as `lakana runs list --env dev` shows it first.
 RUN_ID=$(lakana --output json runs list --env dev --limit 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')
 
-# One row per customer and day, with that day's revenue.
+# One row per customer and day, with that day's revenue, known at the midnight after the day.
 out=$(lakana --output json sql "SELECT customer_id, CAST(event_time AS VARCHAR) AS event_time, revenue FROM gold.customer_revenue ORDER BY ALL" --env dev)
 python3 -c '
 import json, sys
 rows = [(r["customer_id"], r["event_time"], float(r["revenue"])) for r in json.loads(sys.argv[1])]
 assert rows == [
-    ("C-001", "2026-01-10", 40.0),
-    ("C-001", "2026-01-12", 80.0),
-    ("C-002", "2026-01-15", 30.0),
+    ("C-001", "2026-01-11 00:00:00", 40.0),
+    ("C-001", "2026-01-13 00:00:00", 80.0),
+    ("C-002", "2026-01-16 00:00:00", 30.0),
 ], rows
 ' "$out"
 

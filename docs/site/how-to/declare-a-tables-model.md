@@ -71,20 +71,24 @@ the version valid at its own time with `customer_id: {to: gold.dim_customer, at:
 ### A feature table
 
 A feature table (`kind: feature`) holds the values a model learns from, in gold. Its `key:` names
-the entity each value is about, and `time:` the column from which the row's values hold:
+the entity each value is about, and `time:` the moment from which the row's values were known.
+Here each day's revenue is known at the midnight after the day:
 
 <!-- source: docs/examples/features/project/assets/gold/customer_revenue.sql -->
 ```sql
 /* lakana
-description: Each customer's revenue, from the day it was counted.
+description: Each customer's revenue per day, known once the day is over.
 kind: feature
 grain: One row per customer and day.
 key: customer_id
 time: event_time
-write: append
-watermark: event_time
+columns:
+  event_time: When the day's revenue was known, the midnight after the day it counts.
 */
-SELECT customer_id, ordered_at AS event_time, SUM(amount) AS revenue
+SELECT
+  customer_id,
+  CAST(ordered_at + INTERVAL 1 DAY AS TIMESTAMP) AS event_time,
+  SUM(amount) AS revenue
 FROM silver.orders
 GROUP BY customer_id, ordered_at
 ```
