@@ -9112,6 +9112,20 @@ def test_a_spine_the_run_principal_may_not_read_is_left_to_the_query(py: PyWorld
     assert any(securable.table == "spine" for _, securable in denier.asked)
 
 
+def test_a_storage_error_reading_the_spine_is_retried(
+    py: PyWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def explode(*_args: object, **_kwargs: object) -> object:
+        raise OSError("connection reset")
+
+    _spine(py, StringType())
+    py.deploy(training_sets=_training_entry())
+    monkeypatch.setattr(CatalogService, "describe_table", explode)
+    task, message = _fails(py, py.engine(_refused))
+    assert (task.status, task.attempt) == (TaskStatus.PENDING, 1)
+    assert message == "the spine bronze.spine could not be read (storage error)"
+
+
 def test_a_read_the_builder_refuses_fails_the_task_with_its_text(py: PyWorld) -> None:
     """The spine's time is also a feature column: the builder's own refusal, never a crash."""
     py.deploy(

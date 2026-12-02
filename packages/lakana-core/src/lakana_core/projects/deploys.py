@@ -3916,7 +3916,7 @@ class DeployService:
         ours = {asset.table for asset in assets}
         known = self._reference_lookup(p, environment, repository_id, assets)
 
-        def with_default(name: str, info: TargetInfo | None) -> TargetInfo | None:
+        def with_default(name: str, info: TargetInfo) -> TargetInfo:
             """Add the mode a table's key checks run in when it sets none.
 
             Parameters
@@ -3928,13 +3928,11 @@ class DeployService:
 
             Returns
             -------
-            TargetInfo or None
+            TargetInfo
                 `info` with `key_checks_default` set: a project table's is this deploy's
                 default; another repository's is the mode its manifest records, and only when
                 the table sets none (otherwise that mode is its own, and its default unknown).
             """
-            if info is None:
-                return None
             if name in ours:
                 return dataclasses.replace(info, key_checks_default=default_on_failure)
             if info.key_checks is None:

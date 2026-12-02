@@ -5650,7 +5650,11 @@ def test_another_repositorys_history_feature_inherits_its_projects_mode(
         [seg],
         build_graph([seg]),
         ResolvedProjectConfig(),
-        checks=generated_checks([seg], {}, default_on_failure=default),
+        checks=[
+            *generated_checks([seg], {}, default_on_failure=default),
+            # A check the author wrote is no key check: it says nothing of the mode.
+            _check_of("SELECT 1 FROM gold.seg", table="gold.seg"),
+        ],
     )
     service.record_deploy(
         principal,

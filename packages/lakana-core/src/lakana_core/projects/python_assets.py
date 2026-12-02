@@ -417,13 +417,11 @@ def _literal(node: ast.expr) -> object:
         items = _strings(node.elts)
         return items if items is not None else _NOT_LITERAL
     if isinstance(node, ast.Dict):
-        if any(key is None for key in node.keys):
-            return _NOT_LITERAL
-        keys = _strings([key for key in node.keys if key is not None])
-        if keys is not None and len(set(keys)) != len(keys):
-            return _DUPLICATE_KEYS
+        keys = _display_keys(node)
+        if not isinstance(keys, list):
+            return keys
         values = _strings(node.values)
-        if keys is None or values is None:
+        if values is None:
             return _NOT_LITERAL
         return dict(zip(keys, values, strict=True))
     return _NOT_LITERAL

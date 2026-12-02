@@ -348,6 +348,26 @@ _HEAD = "from lakana import asset\n"
         ),
         (_HEAD + "@asset(tags='x')\ndef f():\n    pass\n", 2, "'tags' must be a list of strings"),
         (_HEAD + "@asset(owner=3)\ndef f():\n    pass\n", 2, "'owner' must be a string"),
+        (
+            _HEAD + "@asset(owner={'a': 'b'})\ndef f():\n    pass\n",
+            2,
+            "'owner' must be a string",
+        ),
+        (
+            _HEAD + "@asset(owner={'a': 1})\ndef f():\n    pass\n",
+            2,
+            "'owner' must be a literal",
+        ),
+        (
+            _HEAD + "@asset(owner={**base})\ndef f():\n    pass\n",
+            2,
+            "'owner' must be a literal",
+        ),
+        (
+            _HEAD + "@asset(owner={'a': 'b', 'a': 'c'})\ndef f():\n    pass\n",
+            2,
+            "argument 'owner' repeats a key",
+        ),
         (_HEAD + "@asset(retries='two')\ndef f():\n    pass\n", 2, "retries"),
         (_HEAD + "@asset(retries=-1)\ndef f():\n    pass\n", 2, "retries"),
         (_HEAD + "@asset(timeout='soon')\ndef f():\n    pass\n", 2, "timeout"),
