@@ -47,7 +47,8 @@ The replacement is a small SQL expression. It may use:
 - `current_user()` and `has_group('name')`;
 - `substr(...)` or `substring(...)`, the `||` operator that joins text, and `md5(...)`;
 - a date or a timestamp written as a typed literal: `DATE '1970-01-01'`,
-  `TIMESTAMP '1970-01-01 00:00:00'`.
+  `TIMESTAMP '1970-01-01 00:00:00'`, and for a `timestamptz` column a moment with its offset from
+  UTC, `TIMESTAMPTZ '1970-01-01 00:00:00+00:00'`.
 
 Everything else is refused when you create the mask, for example `sha256(ssn)`, `upper(ssn)`,
 `id + 1`, `CASE` and a subquery. The expression is kept as written and may be at most 100,000
@@ -191,14 +192,16 @@ and `'***'` is accepted for the same column. Which value keeps the type of which
 | `date` | `DATE '1970-01-01'`, `NULL`, a `date` column |
 | `timestamp` | `TIMESTAMP '1970-01-01 00:00:00'`, `NULL`, a `timestamp` column |
 | Parquet `timestamp[ns]` (nanoseconds) | `NULL`, a `timestamp` column of any precision, or `TIMESTAMP '1970-01-01 00:00:00'`; its own comparisons and functions are type-checked, but it is not cast, because it has no type to cast to |
-| any other type (a struct, a list, `uuid`, `time`, `binary`, `timestamptz`) | `NULL`, or a column of the same type |
+| `timestamptz` | `TIMESTAMPTZ '1970-01-01 00:00:00+00:00'` (a moment written with its offset from UTC, as in [Filter rows](filter-rows.md#an-expression-must-not-fail-on-any-stored-value)), `NULL`, a `timestamptz` column |
+| any other type (a struct, a list, `uuid`, `time`, `binary`) | `NULL`, or a column of the same type |
 
 A number that does not fit is refused, for example `99999999999` on an `int` column, `1.234` on a
 `decimal(10,2)` column, or a `long` column as the mask of an `int` column. An integer column is not
 accepted as the mask of a `float` or `double` column.
 
 How Lakana decides the type of a mask: a literal has its own type (`'x'` is text, `5` is an integer,
-`1.5` a decimal number, `TRUE` a boolean, `DATE '...'` a date), a column has its declared type, and
+`1.5` a decimal number, `TRUE` a boolean, `DATE '...'` a date, `TIMESTAMPTZ '...'` a
+`timestamptz`), a column has its declared type, and
 these parts have a fixed type:
 
 | Part | Type | It needs |
@@ -215,7 +218,8 @@ timestamp column, or the other way round. An expression whose type Lakana cannot
 so that nothing unchecked is stored.
 
 A mask cannot convert a value (`CAST`, `try_cast` and `TRY` are refused; the typed literals
-`DATE '...'` and `TIMESTAMP '...'`, which Lakana checks when you create the mask, are the exception,
+`DATE '...'`, `TIMESTAMP '...'` and `TIMESTAMPTZ '...'`, which Lakana checks when you create the
+mask, are the exception,
 also when they are written as `CAST('...' AS DATE)`). If a mask needs the value
 in another type, store the column in that type, or add a column of that type and mask that one.
 
@@ -243,8 +247,14 @@ The query failed on a value it could not convert or compute, under a row filter 
 
 The same message appears when a person's own query fails on a value of a table under a filter or
 mask. In their own query, `try_cast`, `try_strptime` and `TRY(...)` return
-`NULL` instead of failing. Every other error on such a table also shows this message; errors on a table with no filter
-or mask are shown as before.
+`NULL` instead of failing.
+
+A mistake in the SQL itself, such as a misspelt column or an unknown function, shows the
+database's own error with its hint, as on any other table. Lakana finds it by binding the query
+again, without running it, against the columns the person can see and with no filter or mask; if
+the query binds, the fixed message stands. The query is not bound, and keeps the fixed message,
+when it reads a view, a CSV or JSON table, or a column whose mask is not type-checked or has no
+cast.
 
 ## When Lakana refuses
 

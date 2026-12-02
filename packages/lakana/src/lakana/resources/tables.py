@@ -827,7 +827,7 @@ def _lineage_from_json(data: dict[str, Any]) -> Lineage:
     )
 
 
-class _ArrowSchemaLike(Protocol):
+class ArrowSchemaLike(Protocol):
     """Anything exposing the Arrow PyCapsule schema interface, e.g. a polars `Schema`."""
 
     def __arrow_c_schema__(self) -> object:
@@ -1778,7 +1778,7 @@ class Tables:
         self,
         environment: str,
         qualified_name: str,
-        schema: pa.Schema | _ArrowSchemaLike | _ColumnSchema,
+        schema: pa.Schema | ArrowSchemaLike | _ColumnSchema,
         *,
         break_glass_reason: str | None = None,
     ) -> Table:
@@ -2358,6 +2358,8 @@ class Tables:
             versions_closed=body["versions_closed"],
             closed_missing=body["closed_missing"],
             created=body["created"],
+            versions_filled=body.get("versions_filled", 0),
+            columns_added=tuple(body.get("columns_added", ())),
         )
 
     def lineage(

@@ -215,7 +215,7 @@ class AssetMetadata(SafeTextModel):
     incremental_key
         The watermark column; required exactly when ``incremental``.
     evolve_schema
-        Let an incremental append evolve the table's schema.
+        Let a replace or an append give the table the schema of the asset's result.
     write
         ``replace``, ``append``, ``merge`` or ``history``; `None` when the asset does not say (it
         then replaces, or appends for ``materialize: incremental``).

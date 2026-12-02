@@ -264,6 +264,7 @@ nav:
               - reference/sdk/index.md
               - reference/sdk/client.md
               - reference/sdk/errors.md
+              - reference/sdk/data-classes.md
               - reference/sdk/assets.md
               - reference/sdk/access.md
               - reference/sdk/artifacts.md

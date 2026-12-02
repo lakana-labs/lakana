@@ -5,40 +5,36 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page but `POST /api/v1/sign-in/links/describe`, `POST /api/v1/sign-in/links/redeem`, `POST /api/v1/sign-in/passkey/options`, `POST /api/v1/sign-in/passkey`, `GET /api/v1/sign-in/oidc`, `GET /api/v1/sign-in/oidc/callback`, `POST /api/v1/sign-in/oidc/start` and `POST /api/v1/sign-in/oidc/finish` takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `GET /api/v1/sign-in/session`
 
 Describe your browser session
 
 Answers who is signed in, until when step-up actions need no new passkey touch, and whether a passkey must or may be registered now. A request with a token gets 409: a token has no session. Answers 409 while the web interface is off.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `SessionOut` |
+| `200` | The session, without its secret. | `SessionOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `SessionOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `display_name` | text or null | yes |  |
-| `type` | one of `USER`, `SERVICE_ACCOUNT` | yes |  |
-| `via` | text | yes |  |
-| `step_up_until` | text (date-time) or null | yes |  |
-| `needs_passkey` | true or false | yes |  |
-| `offer_passkey` | true or false | yes |  |
-| `absolute_expires_at` | text (date-time) | yes |  |
-| `provider_linked` | true or false | no |  |
+| `name` | text | yes | The signed-in person's principal name. |
+| `display_name` | text or null | yes | The person's display name; `null` for none. |
+| `type` | one of `USER`, `SERVICE_ACCOUNT` | yes | The principal type (always ``USER``: service accounts cannot sign in). |
+| `via` | text | yes | How the session began: ``setup``, ``invite``, ``recovery``, ``local``, ``passkey`` or ``oidc`` (the organisation's identity provider). |
+| `step_up_until` | text (date-time) or null | yes | Until when actions that need a fresh passkey touch are allowed without another touch; `null` when the session has no touch. |
+| `needs_passkey` | true or false | yes | Whether the person must register a passkey before going on (a session from a setup, invite or recovery link on an account without a usable passkey). |
+| `offer_passkey` | true or false | yes | Whether the interface offers, without forcing, to register a passkey (a local sign-in on an account without one). |
+| `absolute_expires_at` | text (date-time) | yes | When the session ends at the latest, however active. |
+| `provider_linked` | true or false | no | Whether the person signs in through the identity provider: their step-up is a fresh sign-in there (`POST /api/v1/sign-in/oidc/step-up/start`), not a passkey touch. |
 
 ## `DELETE /api/v1/sign-in/session`
 
@@ -46,20 +42,14 @@ Sign out
 
 Ends the browser session the request came with, at once, and tells the browser to drop its cookie. A request with a token gets 409: a token has no session to end (revoke the token instead).
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content: clearing the session cookie. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `POST /api/v1/sign-in/links/describe`
 
@@ -71,28 +61,28 @@ Request body (application/json, required): `LinkIdIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `link_id` | text | yes |  |
+| `link_id` | text | yes | The public id, the ``l=`` part after the ``#`` of the link. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `LinkDescriptionOut` |
+| `200` | The kind, the name it signs in as and ``state: open``. | `LinkDescriptionOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `410` | The sign-in link cannot be used: `state` says whether it was used, expired, withdrawn or is not known; ask for a new link. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `LinkDescriptionOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `kind` | text | yes |  |
-| `name` | text | yes |  |
-| `display_name` | text or null | yes |  |
-| `state` | text | yes |  |
-| `provider_only` | true or false | no |  |
-| `offers_provider` | true or false | no |  |
+| `kind` | text | yes | ``setup``, ``invite``, ``recovery`` or ``local``. |
+| `name` | text | yes | The principal name the link signs in as (an invite: the account it creates). |
+| `display_name` | text or null | yes | The person's display name, if one is known. |
+| `state` | text | yes | Always ``open`` here; a link that cannot be used answers 410 with its state. |
+| `provider_only` | true or false | no | Whether this link can be used only through the identity provider: an administrator's recovery link for a person linked to it. `/links/redeem` then answers 403 `ProviderSignInRequired`; start the provider's sign-in with the link instead (`POST /api/v1/sign-in/oidc/start`, `purpose: recovery`). |
+| `offers_provider` | true or false | no | Whether the sign-in page offers "Sign in with &lt;provider&gt;" for this link: an invite or a recovery link while OIDC sign-in is on. |
 
 ## `POST /api/v1/sign-in/links/redeem`
 
@@ -104,27 +94,27 @@ Request body (application/json, required): `LinkRedeemIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `link_id` | text | yes |  |
-| `secret` | text | yes |  |
+| `link_id` | text | yes | The public id, the ``l=`` part after the ``#`` of the link. |
+| `secret` | text | yes | The secret, the ``s=`` part. Never logged and never stored. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `SignInOut` |
+| `200` | Who is signed in, the passkey flags and the session's CSRF token. | `SignInOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `410` | The sign-in link cannot be used: `state` says whether it was used, expired, withdrawn or is not known; ask for a new link. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `SignInOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `needs_passkey` | true or false | yes |  |
-| `offer_passkey` | true or false | yes |  |
-| `csrf_token` | text | yes |  |
+| `name` | text | yes | The principal name now signed in. |
+| `needs_passkey` | true or false | yes | Whether the person must register a passkey now (setup, invite and recovery links on an account without one). |
+| `offer_passkey` | true or false | yes | Whether the interface offers, never forces, a passkey (a local link on an account without one). |
+| `csrf_token` | text | yes | The session's CSRF token, shown here only: send it in `X-Lakana-CSRF` with every request that carries the session cookie, reads too. Keep it in the page's own storage; the server keeps only its hash and never returns it again. |
 
 ## `POST /api/v1/sign-in/setup-link`
 
@@ -132,28 +122,22 @@ Issue the setup link that signs the first administrator in
 
 Only the server operator's bootstrap token (the one the server wrote to `LAKANA_BOOTSTRAP_TOKEN_FILE` or was given) may ask, and only while the first administrator has no passkey; afterwards 409 names a recovery link instead. The link works once, for 10 minutes; earlier open setup links are withdrawn.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `IssuedLinkOut` |
+| `200` | The link, shown only here. | `IssuedLinkOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `IssuedLinkOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `url` | text | yes |  |
-| `expires_at` | text (date-time) | yes |  |
+| `url` | text | yes | The link, shown only here: whoever has it can sign in once until it expires. |
+| `expires_at` | text (date-time) | yes | When it stops working. |
 
 ## `POST /api/v1/sign-in/local-link`
 
@@ -161,29 +145,23 @@ Issue a sign-in link for yourself, with your own token, on your own machine
 
 Only while local sign-in is on (`LAKANA_UI__LOCAL_SIGN_IN`, which `lakana server start --local` sets; 404 otherwise), only with a person's own personal access token (never a task, CI or service-account token, and never a browser session). The link works once, for 60 seconds (the start opens it in the browser at once), signs in without a passkey touch, and its session ends when the token is revoked.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `IssuedLinkOut` |
+| `200` | The link, shown only here. | `IssuedLinkOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `IssuedLinkOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `url` | text | yes |  |
-| `expires_at` | text (date-time) | yes |  |
+| `url` | text | yes | The link, shown only here: whoever has it can sign in once until it expires. |
+| `expires_at` | text (date-time) | yes | When it stops working. |
 
 ## `POST /api/v1/sign-in/step-up/options`
 
@@ -191,27 +169,21 @@ Start confirming your browser session with a passkey touch (step-up)
 
 Some actions in the web interface need a passkey touch no older than 15 minutes, such as adding or removing a passkey, issuing invites and recovery links and ending other people's sessions; without one they answer 403 `StepUpRequired`. The options list your own passkeys. An account with no passkey at this address gets 409 `NoPasskeyError`: add a passkey on your account page first. A person linked to the identity provider gets 409 `ProviderStepUpRequired`: confirm by signing in there again (`POST /api/v1/sign-in/oidc/step-up/start`). A token has no browser session, so it gets 409: step-up never applies to a token's requests.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `PasskeyOptionsOut` |
+| `200` | The ceremony id and the options for `navigator.credentials.get`. | `PasskeyOptionsOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `PasskeyOptionsOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `ceremony_id` | text (uuid) | yes |  |
-| `public_key` | mapping of text to any | yes |  |
+| `ceremony_id` | text (uuid) | yes | Sent back with the browser's answer. The challenge works once, for 5 minutes. |
+| `public_key` | mapping of text to any | yes | The ``publicKey`` options in their JSON form: the interface passes them to `PublicKeyCredential.parseCreationOptionsFromJSON` (adding a passkey) or `parseRequestOptionsFromJSON` (signing in, step-up). |
 
 ## `POST /api/v1/sign-in/step-up`
 
@@ -219,34 +191,28 @@ Confirm your browser session with a touch of one of your passkeys
 
 Send the browser's `credential.toJSON()` for the ceremony `/step-up/options` started. Only a passkey of the account the session is signed in as counts; another person's, an answer from another address or without user verification, or a used or expired challenge answers 403 `PasskeyRefused` and the session stays as it was.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Request body (application/json, required): `PasskeyAnswerIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `ceremony_id` | text (uuid) | yes |  |
-| `credential` | mapping of text to any | yes |  |
+| `ceremony_id` | text (uuid) | yes | The id the options route returned. |
+| `credential` | mapping of text to any | yes | Sent as ``credential``: the browser's `credential.toJSON()` for that ceremony. Never logged and never stored. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `StepUpOut` |
+| `200` | Until when step-up actions need no new touch. | `StepUpOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `StepUpOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `step_up_until` | text (date-time) | yes |  |
+| `step_up_until` | text (date-time) | yes | Until when step-up actions (such as adding or removing a passkey) need no new passkey touch in this session. |
 
 ## `POST /api/v1/sign-in/passkey/options`
 
@@ -258,7 +224,7 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `PasskeyOptionsOut` |
+| `200` | The ceremony id and the options for `navigator.credentials.get`. | `PasskeyOptionsOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
 | `429` | Too many attempts from this address; ask again after the time in `Retry-After`. | `ErrorOut` |
@@ -267,8 +233,8 @@ Answer fields: `PasskeyOptionsOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `ceremony_id` | text (uuid) | yes |  |
-| `public_key` | mapping of text to any | yes |  |
+| `ceremony_id` | text (uuid) | yes | Sent back with the browser's answer. The challenge works once, for 5 minutes. |
+| `public_key` | mapping of text to any | yes | The ``publicKey`` options in their JSON form: the interface passes them to `PublicKeyCredential.parseCreationOptionsFromJSON` (adding a passkey) or `parseRequestOptionsFromJSON` (signing in, step-up). |
 
 ## `POST /api/v1/sign-in/passkey`
 
@@ -280,28 +246,28 @@ Request body (application/json, required): `PasskeyAnswerIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `ceremony_id` | text (uuid) | yes |  |
-| `credential` | mapping of text to any | yes |  |
+| `ceremony_id` | text (uuid) | yes | The id the options route returned. |
+| `credential` | mapping of text to any | yes | Sent as ``credential``: the browser's `credential.toJSON()` for that ceremony. Never logged and never stored. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `SignInOut` |
+| `200` | Who is signed in and the session's CSRF token; a passkey sign-in never needs another passkey. | `SignInOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `SignInOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `needs_passkey` | true or false | yes |  |
-| `offer_passkey` | true or false | yes |  |
-| `csrf_token` | text | yes |  |
+| `name` | text | yes | The principal name now signed in. |
+| `needs_passkey` | true or false | yes | Whether the person must register a passkey now (setup, invite and recovery links on an account without one). |
+| `offer_passkey` | true or false | yes | Whether the interface offers, never forces, a passkey (a local link on an account without one). |
+| `csrf_token` | text | yes | The session's CSRF token, shown here only: send it in `X-Lakana-CSRF` with every request that carries the session cookie, reads too. Keep it in the page's own storage; the server keeps only its hash and never returns it again. |
 
 ## `GET /api/v1/sign-in/oidc`
 
@@ -313,15 +279,15 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `OidcInfoOut` |
+| `200` | Whether OIDC sign-in is on, and the provider's name for the button. | `OidcInfoOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 
 Answer fields: `OidcInfoOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `enabled` | true or false | yes |  |
-| `display_name` | text or null | yes |  |
+| `enabled` | true or false | yes | Whether OIDC sign-in is on (`LAKANA_OIDC__ISSUER` is set). |
+| `display_name` | text or null | yes | The provider's name for the sign-in button (`LAKANA_OIDC__DISPLAY_NAME`, else the issuer's host name); `null` while OIDC sign-in is off. |
 
 ## `GET /api/v1/sign-in/oidc/callback`
 
@@ -343,7 +309,7 @@ Answers:
 |---|---|---|
 | `303` | To `<LAKANA_UI__PUBLIC_URL>/sign-in/oidc`, or `/sign-in/oidc/confirmed` for a link from the profile or a provider step-up. | none |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `POST /api/v1/sign-in/oidc/link/start`
 
@@ -351,33 +317,27 @@ Start linking your account to the identity provider, from your profile
 
 Needs a browser session with a passkey touch from the last 15 minutes (403 `StepUpRequired`). Answers the provider's sign-in page: send the browser there; the provider sends it back to `<LAKANA_UI__PUBLIC_URL>/sign-in/oidc/confirmed`, which finishes with `POST /api/v1/sign-in/oidc/finish-in-session`. Once linked you sign in only through the provider: your passkeys stay stored, unused, and no session ends. 403 `OidcSignInRefused` with `reason` `already_linked`, `cannot_link_operator` (the server operator's account) or `last_unlinked_admin` (the last administrator who signs in with a passkey, who keeps the way in when the provider is down); 409 for a token.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Request body (application/json, required): `OidcInSessionStartIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `return_to` | text or null | no |  |
+| `return_to` | text or null | no | The page of the interface to open afterwards, as a path; anything else becomes ``/``. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `OidcStartOut` |
+| `200` | The provider's authorization URL for this flow. | `OidcStartOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `OidcStartOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `authorization_url` | text | yes |  |
+| `authorization_url` | text | yes | The identity provider's sign-in page for this flow: send the browser there. |
 
 ## `POST /api/v1/sign-in/oidc/step-up/start`
 
@@ -385,33 +345,27 @@ Start confirming your browser session at the identity provider (provider step-up
 
 For a person linked to the provider, who signs in only there: it stands in for the passkey touch that actions such as creating a token ask for (403 `StepUpRequired`). The provider is asked for a fresh sign-in (`prompt=login`, `max_age=0`), and the finish checks the `auth_time` it reports. Then press the action again: for 15 minutes it needs no other confirmation. 409 for a token, or for a person who is not linked (confirm with a passkey, `POST /api/v1/sign-in/step-up/options`).
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Request body (application/json, required): `OidcInSessionStartIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `return_to` | text or null | no |  |
+| `return_to` | text or null | no | The page of the interface to open afterwards, as a path; anything else becomes ``/``. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `OidcStartOut` |
+| `200` | The provider's authorization URL for this flow. | `OidcStartOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `OidcStartOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `authorization_url` | text | yes |  |
+| `authorization_url` | text | yes | The identity provider's sign-in page for this flow: send the browser there. |
 
 ## `POST /api/v1/sign-in/oidc/finish-in-session`
 
@@ -419,28 +373,22 @@ Finish a link from the profile or a provider step-up, in the session that starte
 
 The interface's page at `/sign-in/oidc/confirmed` calls this once, with the session's CSRF token: the session stays, and so does its token. A link links the caller to the identity the provider verified (403 `OidcSignInRefused` `identity_taken` when another account holds it, `last_unlinked_admin`). A step-up needs the caller's own identity (`identity_mismatch` otherwise) and an `auth_time` no earlier than the start, less 60 seconds (`auth_too_old`, also when the provider sent none); it then counts as the session's step-up touch, and as a provider sign-in for the token window. Also 403 `flow_expired` for a flow of another session, and the callback's refusals. 409 for a token and for a sign-in flow, which finishes at `/finish`.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `OidcInSessionOut` |
+| `200` | The page to open and until when step-up actions need no other confirmation. | `OidcInSessionOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `OidcInSessionOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `return_to` | text | yes |  |
-| `step_up_until` | text (date-time) or null | yes |  |
+| `return_to` | text | yes | The page to open now: the path the start was given, checked, or ``/``. |
+| `step_up_until` | text (date-time) or null | yes | Until when actions that need step-up are allowed without confirming again; `null` when the session has no fresh confirmation. |
 
 ## `POST /api/v1/sign-in/oidc/start`
 
@@ -452,28 +400,28 @@ Request body (application/json, required): `OidcStartIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `return_to` | text or null | no |  |
-| `purpose` | one of `sign_in`, `invite`, `recovery` | no |  |
-| `link_id` | text or null | no |  |
-| `secret` | text or null | no |  |
+| `return_to` | text or null | no | The page of the interface to open after signing in, as a path such as ``/catalog/prod``. Anything that is not a path inside the interface (another site, a sign-in page, more than 2048 characters) is replaced by ``/``. |
+| `purpose` | one of `sign_in`, `invite`, `recovery` | no | ``sign_in`` (the default) for a person already linked; ``invite`` to accept an invite, or ``recovery`` to use a recovery link, through the provider: both need `link_id` and `secret`. |
+| `link_id` | text or null | no | The link's public id (``l=`` after the ``#``), with `purpose` ``invite`` or ``recovery``. |
+| `secret` | text or null | no | The link's secret (``s=``), with `link_id`. Checked here and never stored, logged or audited: the flow keeps only the link's row id, and the link is used at the finish. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `OidcStartOut` |
+| `200` | The provider's authorization URL for this flow. | `OidcStartOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `410` | The sign-in link cannot be used: `state` says whether it was used, expired, withdrawn or is not known; ask for a new link. | `ErrorOut` |
 | `429` | Too many attempts from this address; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `OidcStartOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `authorization_url` | text | yes |  |
+| `authorization_url` | text | yes | The identity provider's sign-in page for this flow: send the browser there. |
 
 ## `POST /api/v1/sign-in/oidc/finish`
 
@@ -485,7 +433,7 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `OidcSignInOut` |
+| `200` | Who is signed in, the session's CSRF token and the page to open. | `OidcSignInOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
@@ -494,9 +442,9 @@ Answer fields: `OidcSignInOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `csrf_token` | text | yes |  |
-| `return_to` | text | yes |  |
+| `name` | text | yes | The principal name now signed in. |
+| `csrf_token` | text | yes | The session's CSRF token, shown here only: send it in `X-Lakana-CSRF` with every request that carries the session cookie, reads too. Keep it in the page's own storage; the server keeps only its hash and never returns it again. |
+| `return_to` | text | yes | The page to open now: the path `start` was given, checked, or ``/``. |
 
 ## `POST /api/v1/sign-in/cli/approvals`
 
@@ -504,36 +452,30 @@ Confirm signing `lakana login` in on a computer, and answer its one-time code
 
 The interface's page `/sign-in/cli` calls this after the person pressed Create token. Needs a browser session with a passkey or provider touch from the last 15 minutes (403 `StepUpRequired`); a token is refused (403): it needs no command-line sign-in. The code works once, for 2 minutes, and only with the PKCE verifier of `code_challenge`: send the browser to `http://127.0.0.1:<port>/?code=<code>&state=<state>`, with the answer's port.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Request body (application/json, required): `CliApprovalIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `port` | whole number | yes |  |
-| `code_challenge` | text | yes |  |
-| `host` | text | yes |  |
+| `port` | whole number | yes | The port `lakana login` listens on at ``127.0.0.1``, 1024 to 65535. |
+| `code_challenge` | text | yes | The S256 challenge of its PKCE verifier: 43 characters of ``A-Z a-z 0-9 - _``. |
+| `host` | text | yes | Its computer's name: 1 to 64 characters of ``A-Z a-z 0-9 . _ -`` (422 otherwise), shown in the confirmation and kept in the token's name. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `CliApprovalOut` |
+| `200` | The code and the port. | `CliApprovalOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `CliApprovalOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `code` | text | yes |  |
-| `port` | whole number | yes |  |
+| `code` | text | yes | The one-time code for `lakana login`: it works once, for 2 minutes, and only with the PKCE verifier of the challenge it was approved for. |
+| `port` | whole number | yes | The port to send the browser back to, at ``http://127.0.0.1:&lt;port&gt;/``. |
 
 ## `POST /api/v1/sign-in/cli/device/describe`
 
@@ -543,38 +485,32 @@ Answers the name the command line gave its computer, the address it asked from a
 
 Needs a browser session; a token is refused (403). 404 when no sign-in waits for the code (it expired, or was used, approved or denied); 429 past 5 such codes in 10 minutes for one person.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Request body (application/json, required): `CliUserCodeIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `user_code` | text | yes |  |
+| `user_code` | text | yes | The code, in any letter case, with or without its dash. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `CliDeviceHostOut` |
+| `200` | The computer's name, the requesting address and the time. | `CliDeviceHostOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `429` | Too many attempts from this address; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `CliDeviceHostOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `host` | text | yes |  |
-| `requested_from` | text | yes |  |
-| `requested_at` | text (date-time) | yes |  |
-| `age_seconds` | whole number | yes |  |
+| `host` | text | yes | The name the command line gave its computer, for the confirmation. |
+| `requested_from` | text | yes | The client address that started the sign-in, as the server saw it, so the person can tell their own request from someone else's. |
+| `requested_at` | text (date-time) | yes | When it was started. |
+| `age_seconds` | whole number | yes | How long ago it was started, by the server's clock, never below 0: show this, not a difference with the browser's clock. |
 
 ## `POST /api/v1/sign-in/cli/device/approve`
 
@@ -582,29 +518,23 @@ Approve a sign-in of `lakana login --device`: its command line receives the toke
 
 Needs a browser session with a passkey or provider touch from the last 15 minutes (403 `StepUpRequired`); a token is refused (403). 404 and 429 as `/device/describe`.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Request body (application/json, required): `CliUserCodeIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `user_code` | text | yes |  |
+| `user_code` | text | yes | The code, in any letter case, with or without its dash. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `429` | Too many attempts from this address; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `POST /api/v1/sign-in/cli/device/deny`
 
@@ -612,29 +542,23 @@ Refuse a sign-in of `lakana login --device`: its command line is told so and sto
 
 Needs a browser session; a token is refused (403). A refusal needs no touch: it gives no access. 404 and 429 as `/device/describe`.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Request body (application/json, required): `CliUserCodeIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `user_code` | text | yes |  |
+| `user_code` | text | yes | The code, in any letter case, with or without its dash. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content: once the command line will be told at its next poll. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `429` | Too many attempts from this address; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/sign-in/notices`
 
@@ -642,20 +566,14 @@ List your sign-in notices that you have not dismissed, newest first
 
 A notice tells you about a sign-in event: `recovery_used` when a recovery link was used on your account or, for an administrator, on another person's. Dismiss one when you have read it.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `SignInNoticeOut` |
+| `200` | Your open notices. | list of `SignInNoticeOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `DELETE /api/v1/sign-in/notices/{notice_id}`
 
@@ -668,17 +586,16 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `notice_id` | path | yes | text (uuid) | The notice's id. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `POST /api/v1/invites`
 
@@ -686,38 +603,32 @@ Invite a new person
 
 Answers the link to send them, shown only here: it works once, for 7 days, and creates their account with no rights; grant roles after you have confirmed who signed up. Needs the ADMIN role and, in a browser, a passkey touch in the last 15 minutes (403 `StepUpRequired`). 409 when a principal (active or not) or another open invite has the name in any letter case, or it is the first administrator's name.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Request body (application/json, required): `InviteIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `display_name` | text or null | no |  |
+| `name` | text | yes | The new person's principal name; refused if any principal or open invite has it in any letter case. |
+| `display_name` | text or null | no | The person's name as the interface shows it; optional. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `InviteOut` |
+| `201` | The invite and its link. | `InviteOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `InviteOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `name` | text | yes |  |
-| `display_name` | text or null | yes |  |
-| `url` | text | yes |  |
-| `expires_at` | text (date-time) | yes |  |
+| `id` | text (uuid) | yes | The invite's id, to withdraw it by. |
+| `name` | text | yes | The principal name the invite creates. |
+| `display_name` | text or null | yes | The display name, if one was given. |
+| `url` | text | yes | The link to send to the person; valid for 7 days, once. |
+| `expires_at` | text (date-time) | yes | When it stops working. |
 
 ## `GET /api/v1/invites`
 
@@ -725,21 +636,15 @@ List the open invites, oldest first
 
 Without their links, which are shown only when issued. Needs the ADMIN role.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `OpenInviteOut` |
+| `200` | Invites neither used, withdrawn nor expired. | list of `OpenInviteOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `DELETE /api/v1/invites/{invite_id}`
 
@@ -752,18 +657,17 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `invite_id` | path | yes | text (uuid) | The invite's id. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `POST /api/v1/principals/{name}/recovery-link`
 
@@ -776,27 +680,26 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The person's principal name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `RecoveryLinkOut` |
+| `201` | The link. | `RecoveryLinkOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `RecoveryLinkOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `name` | text | yes |  |
-| `url` | text | yes |  |
-| `expires_at` | text (date-time) | yes |  |
+| `id` | text (uuid) | yes | The link's id, to withdraw it by. |
+| `name` | text | yes | The person it recovers. |
+| `url` | text | yes | The link to send to the person; valid for 1 hour, once. |
+| `expires_at` | text (date-time) | yes | When it stops working. |
 
 ## `GET /api/v1/recovery-links`
 
@@ -804,21 +707,15 @@ List the open recovery links, oldest first, without the links themselves
 
 Needs the ADMIN role.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `OpenRecoveryLinkOut` |
+| `200` | Links neither used, withdrawn nor expired. | list of `OpenRecoveryLinkOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `DELETE /api/v1/recovery-links/{link_id}`
 
@@ -831,15 +728,14 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `link_id` | path | yes | text (uuid) | The link's id. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |

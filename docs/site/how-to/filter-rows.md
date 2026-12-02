@@ -137,6 +137,11 @@ allowed SQL subset only, as before, and nothing guarantees that its comparisons 
 `'007'` for a column of text that looks like a number, and check the values. The same holds for the
 columns of a Parquet table whose type is not supported yet (unsigned integers, nested types):
 filter on another column, or on an Iceberg table made with `lakana sql ... --into`.
+A filter or mask on a CSV or JSON table may not compare with a moment written as
+`TIMESTAMPTZ '...'`: the engine reads the file's timestamps and dates without a time zone, in the
+host's, so the comparison would keep other rows on another host. Such a filter is refused when you
+create it; load the file into a table (`lakana load`) and filter there, or compare a column of the
+file with text or a number.
 
 A Parquet timestamp is read as a `timestamp` whatever its stored precision (seconds,
 milliseconds or microseconds), so `ts > TIMESTAMP '2026-01-01 00:00:00'` works on it. A
@@ -144,7 +149,8 @@ milliseconds or microseconds), so `ts > TIMESTAMP '2026-01-01 00:00:00'` works o
 date or timestamp from `1677-09-21 00:12:43.145225` to `2262-04-11 23:47:16.854775`, the range
 the nanosecond type holds; a literal outside it is refused with that range. It cannot be compared
 with a date column or a microsecond timestamp column. A timestamp with a time zone (any
-precision) compares only with another such column.
+precision) compares only with another such column or with a moment written with its offset from
+UTC (see the next section).
 
 This is refused (the exit code is 8):
 
@@ -172,10 +178,9 @@ types and what to write:
   `double` columns with each other, and two `decimal` columns only when they have the same
   precision and scale. An integer against a `decimal` or a `double` column, and two different
   decimals, are refused, because the engine would convert one of them and that conversion can fail.
-- A `timestamptz` column against anything but another `timestamptz` column. The read does not fix
-  a time zone, so a date or timestamp literal would select different rows on different hosts.
-  Time-zone-aware literals are not supported yet; store the column as a `timestamp` to compare it
-  with a literal.
+- A `timestamptz` column against anything but another `timestamptz` column or a moment written
+  with its offset from UTC (`TIMESTAMPTZ '2026-01-01 00:00:00+00:00'`). The read does not fix a
+  time zone, so a date or timestamp literal would select different rows on different hosts.
 - A comparison with `NULL` (`region = NULL`): it never matches a row and would hide every row.
   `IS NULL` is not supported yet.
 - A column or value that is not boolean used as a condition, on its own or beside `AND`, `OR` or
@@ -195,10 +200,29 @@ What stays accepted:
   A typed literal is checked when you create the filter and must be written exactly
   `DATE 'YYYY-MM-DD'` or `TIMESTAMP 'YYYY-MM-DD HH:MM:SS'` (with an optional fraction). The engine
   also reads `DATETIME '...'` and `TIMESTAMP WITHOUT TIME ZONE '...'` as a timestamp.
+- A `timestamptz` column against another `timestamptz` column, or against a moment written with
+  its offset from UTC (below).
 - `TRUE`, `FALSE`, a boolean column on its own, and `has_group('name')`.
 
+**A `timestamptz` column** (a timestamp with a time zone) is compared with a moment that carries
+its offset from UTC, written exactly `TIMESTAMPTZ 'YYYY-MM-DD HH:MM:SS+HH:MM'` (an optional fraction
+of up to six digits after the seconds, and a minus sign for an offset west of UTC):
+`seen >= TIMESTAMPTZ '2026-01-01 00:00:00+00:00'` keeps the rows from midnight UTC on 1 January
+2026. `TIMESTAMPTZ '2026-01-01 01:00:00+01:00'` is the same moment, written in Berlin's winter
+offset. Because the offset is part of the value, the filter keeps the same rows on every host,
+whatever time zone the query engine runs in, on an Iceberg table and on a Parquet table whose
+column has a time zone. (A CSV or JSON table takes no such moment, see above.) On a Parquet column
+of nanosecond precision the moment must lie from `1677-09-21 00:12:43.145225` to
+`2262-04-11 23:47:16.854775` UTC, the range that precision holds. The offset follows the seconds without a space and
+lies from `-12:00` to `+14:00`. A moment without an offset, a zone name (`UTC`,
+`Europe/Berlin`), `Z` and a space before the offset are refused when you create the filter: the
+engine would read the first in the host's time zone and fails on the others. `TIMESTAMP WITH TIME
+ZONE '...'` is the same literal. A date or timestamp literal against a `timestamptz` column, and a
+moment with an offset against a `date` or `timestamp` column, stay refused.
+
 A date column is compared with `DATE '2026-01-01'`, a timestamp column with
-`TIMESTAMP '2026-01-01 00:00:00'`; text such as `'2026-01-01'` against a date column is refused,
+`TIMESTAMP '2026-01-01 00:00:00'`, a `timestamptz` column with
+`TIMESTAMPTZ '2026-01-01 00:00:00+00:00'`; text such as `'2026-01-01'` against a date column is refused,
 because the engine would have to convert it. Lakana cannot convert for you (`CAST`, `try_cast` and `TRY` are refused; the typed
 literals above are the exception, also when written as `CAST('...' AS DATE)`). If a comparison needs the value in another type, store the column in that type,
 or add a column of that type and filter on that one.
@@ -221,8 +245,14 @@ The query failed on a value it could not convert or compute, under a row filter 
 
 The same message appears when a person's own query fails on a value of a table under a filter or
 mask. In their own query, `try_cast`, `try_strptime` and `TRY(...)` return
-`NULL` instead of failing. Every other error on such a table also shows this message; errors on a table with no filter
-or mask are shown as before.
+`NULL` instead of failing.
+
+A mistake in the SQL itself, such as a misspelt column or an unknown function, shows the
+database's own error with its hint, as on any other table. Lakana finds it by binding the query
+again, without running it, against the columns the person can see and with no filter or mask; if
+the query binds, the fixed message stands. The query is not bound, and keeps the fixed message,
+when it reads a view, a CSV or JSON table, or a column whose mask is not type-checked or has no
+cast.
 
 ## When Lakana refuses
 
@@ -241,6 +271,8 @@ someone's query later. The messages are the ones the commands print; the exit co
 | `'region = 5' is not a valid filter expression: `region` is text; compare it with '5', not 5.` (8) | A comparison puts a text against a number, or two columns of different types. Write the value in the column's own type, as the message says. |
 | `'region' is not a valid filter expression: `region` is text, not boolean; a condition is needed here. ...` (8) | A column that is not boolean stands where a condition is needed. Compare it with a value. |
 | `'born = DATE '2026-13-01'' is not a valid expression: '2026-13-01' is not a date. Write DATE 'YYYY-MM-DD', ...` (8) | A typed date or timestamp literal that is not one. Write `DATE '2026-01-01'` or `TIMESTAMP '2026-01-01 00:00:00'`. |
+| `'seen >= TIMESTAMPTZ '2026-01-01 00:00:00 UTC'' is not a valid expression: '2026-01-01 00:00:00 UTC' is not a moment with its offset from UTC. Write TIMESTAMPTZ 'YYYY-MM-DD HH:MM:SS+HH:MM', ...` (8) | A moment for a `timestamptz` column without an exact offset. Write the offset right after the seconds: `TIMESTAMPTZ '2026-01-01 00:00:00+00:00'`. |
+| `'seen > TIMESTAMP '2026-01-01 00:00:00'' is not a valid filter expression: `seen` is timestamptz; the read does not fix a time zone, ...` (8) | A `timestamptz` column compared with a date or timestamp. Write the moment with its offset, as above. |
 | `The policy names column 'Mass', and the table has the columns 'MASS' and 'Maß', which Lakana cannot tell apart for a policy. Ask the owner of the table to rename one of them, then create the policy again.` (8) | Two columns of the table differ only in case. Lakana will not guess which one the filter means. Have the owner rename one of them, then create the filter again. |
 | `A row filter or column mask stored on this table could not be read. Ask an administrator to correct or remove it.` | Shown to whoever queries the table. A stored policy row can no longer be read, so the query is refused rather than run without it. An administrator finds it with `lakana row-filter list`, revokes it and creates it again. |
 | `Pass exactly one of --principal or --group` (2) | Name one person or one group, not both and not neither. |

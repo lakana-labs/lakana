@@ -155,6 +155,62 @@ fact. See [Feature tables](../reference/features.md).
 - `write: history` is allowed for a feature table as well as a dimension; its refusal now reads
   "declare `kind: dimension` or `kind: feature`".
 
+### A history table can take a new column
+
+Migration `0092` adds the table `history_waiting_fills`; nothing in it has to be filled. A history
+asset whose `SELECT` returns a column its table lacks no longer fails with ``a history table keeps
+its columns``: the run adds the column and fills it in place in the versions that are current,
+without opening a version for it, and counts them as `versions_filled` in its `TABLE_WRITE` event
+and in the REST answer and the SDK's `HistoryResult` (which also name `columns_added`). A version
+whose key the `SELECT` lacks is filled when it comes back with a value; a NULL the `SELECT`
+returns, then or later, is a value, and a later value there opens a version. Removing a column or
+changing its type is still refused, now with ``a run may add a column, never remove one``. A worker
+of an earlier release refuses such a run as before, so upgrade the workers with the server. A
+downgrade below `0092` drops the record of the versions that wait: a table that already has the
+added column keeps working, but each first value for a waiting key then opens a version instead
+of filling it. See [Adding a column](../reference/history.md#adding-a-column).
+
+### A row filter or column mask can compare a `timestamptz` column with a moment
+
+No migration. A row filter or column mask may now compare a `timestamptz` column with a moment
+written with its offset from UTC, `TIMESTAMPTZ '2026-01-01 00:00:00+00:00'`, and keeps the same rows
+whatever time zone the host runs in, on an Iceberg table and a Parquet table; a CSV or JSON table,
+whose timestamps the engine reads in the host's zone, refuses such a moment. Only that exact form is
+accepted: a moment without an offset,
+a zone name, `Z` or a space before the offset is refused when the policy is created. A date or
+timestamp literal against a `timestamptz` column stays refused, so no existing filter changes; the
+refusal now names the literal to write. See
+[Filter rows](../how-to/filter-rows.md#an-expression-must-not-fail-on-any-stored-value).
+
+### A SQL table asset can drop or retype a column with `evolve_schema: true`
+
+No migration. A SQL asset that replaces its table (`materialize: table`, the default) may now say
+`evolve_schema: true` in its header, as an append and a Python asset that replaces its table could
+already. The first run after the deploy gives the table the columns its `SELECT` returns: a column
+it no longer returns is removed, a column whose type changes without widening becomes a new
+column. The table keeps its grants, row filters and column masks; a filter or mask on a removed or
+retyped column refuses the reads it applies to until an administrator creates it again, and the run
+names it for an administrator. A run of such an asset without the key now names it as the next
+step, where it said to return the table's columns. `evolve_schema` on a view is refused with a
+message of its own, and on a merge or history asset with
+``` `evolve_schema` works with `write: replace` (the default) and `write: append` only ```. See
+[Change a table's columns on purpose](../reference/asset-front-matter.md#change-a-tables-columns-on-purpose).
+
+### Your own SQL errors show on a table with a row filter or column mask
+
+No migration. When a query fails on a table with a row filter or column mask that applies to you,
+the worker now binds your SQL again, without running it, against the columns you can see and with
+no filter or mask applied. If your SQL fails there too, you get the database's own parser, binder
+or catalog error, with its hint, as on any other table: a misspelt `regon` is answered with
+`Referenced column "regon" not found` and the columns it may mean. If your SQL binds, the failure
+came from a value or from a filter or mask, and you get the fixed message as before.
+
+The fixed message also stays when Lakana cannot know your columns' types without reading: for a
+query that reads a view, a CSV or JSON table, or a column whose mask is not type-checked (a mask
+created before 0.16.0, or one on a struct, list or map column). A check's query of its rows keeps
+its own message. Nothing runs and no data is read for the bind; it costs one more query process,
+on a failed query only.
+
 ## Notes for 0.23.0
 
 ### An empty single sign-on setting counts as not set; a client without an issuer stops the start (breaking)

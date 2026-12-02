@@ -5,30 +5,26 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `GET /api/v1/info`
 
 Describe the instance
 
 Shows the platform version of the running server the limits it applies to artifacts and the largest Arrow upload it accepts. Any authenticated caller may ask, a task token included.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `InfoOut` |
+| `200` | The platform version, the artifact limits and the upload limit. | `InfoOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `InfoOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `version` | text | yes |  |
-| `artifact_limits` | `ArtifactLimitsOut` | yes |  |
-| `upload_max_bytes` | whole number | yes |  |
+| `version` | text | yes | The platform version the server runs. A project's `lakana[assets]` pin must be compatible with it. |
+| `artifact_limits` | `ArtifactLimitsOut` | yes | The artifact limits the operator set, so a client can check a tree against them before it sends a byte. An older server does not send it. |
+| `upload_max_bytes` | whole number | yes | The largest Arrow body one append, replace, merge or load may send (`LAKANA_APPEND__MAX_BYTES`), so `lakana load` can refuse a file before it reads or sends it. An older server does not send it. |

@@ -1611,3 +1611,18 @@ def test_entry_model_reads_time_and_ignores_a_non_string() -> None:
     without = entry_model({"model": {"kind": "feature"}})
     assert without is not None
     assert (without.kind, without.time) == ("feature", None)
+
+
+def test_a_table_asset_that_evolves_its_schema_records_it_for_its_replace() -> None:
+    """The worker reads `evolve_schema` from the entry of a replace as of an append (#405)."""
+    from lakana_core.projects.run_policy import RunCaps
+
+    asset = make_asset("silver.clean", ("bronze.raw",), metadata=AssetMetadata(evolve_schema=True))
+    config = ResolvedProjectConfig(repo="analytics")
+    manifest = build_manifest([asset], build_graph([asset]), config, caps=RunCaps())
+    entry = manifest["assets"][0]
+    assert (entry["write_mode"], entry["first_write_mode"], entry["evolve_schema"]) == (
+        "replace",
+        "create",
+        True,
+    )

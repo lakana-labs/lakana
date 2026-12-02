@@ -38,8 +38,10 @@ from lakana_core.catalog.history import (
     HistoryResult,
     check_history_table,
     count_open_versions,
+    pack_waiting_keys,
     read_last_ends,
     read_open_versions,
+    unpack_waiting_keys,
 )
 from lakana_core.catalog.merge import SDK_ADVICE, SQL_ADVICE, MergeAdvice
 from lakana_core.catalog.service import CatalogService
@@ -51,7 +53,14 @@ from lakana_core.errors import (
     ValidationError,
 )
 from lakana_core.identifiers import NamespacePath, TableRef
-from lakana_core.models import AuditEvent, AuditEventType, LineageEdge, Run, TaskRun
+from lakana_core.models import (
+    AuditEvent,
+    AuditEventType,
+    HistoryWaitingFill,
+    LineageEdge,
+    Run,
+    TaskRun,
+)
 from lakana_core.policy.column_masks import ColumnMaskService
 from lakana_core.policy.row_filters import RowFilterService
 from lakana_core.runs.lockdown import PROTECTED_MESSAGE
@@ -569,9 +578,49 @@ def test_a_changed_key_is_refused(hist: Hist) -> None:
     )
 
 
-def test_a_result_with_another_column_is_refused(hist: Hist) -> None:
+def test_a_result_with_another_column_adds_it_and_fills_the_open_versions(hist: Hist) -> None:
+    """A history write may add a column; the open versions take its value in place (#426)."""
+    hist.run([("A", "north"), ("B", "south")], T1, first=True)
+    data = hist.batch([("A", "north"), ("B", "south")]).append_column(
+        "segment", pa.array(["x", None])
+    )
+
+    with mock.patch.object(service_module, "run_clock", return_value=T2):
+        result = hist.service.history(hist.admin, hist.ref(), data, key=["customer_id"])
+
+    assert (result.versions_opened, result.versions_closed, result.versions_filled) == (0, 0, 1)
+    assert result.columns_added == ("segment",)
+    rows = hist.static().scan().to_arrow()
+    assert sorted(
+        zip(rows["customer_id"].to_pylist(), rows["segment"].to_pylist(), strict=True)
+    ) == [
+        ("A", "x"),
+        ("B", None),
+    ]
+
+
+def test_a_column_added_with_no_value_anywhere_commits_the_schema_alone(hist: Hist) -> None:
+    """Nothing to fill: the write adds the column and no snapshot (#426)."""
     hist.run([("A", "north")], T1, first=True)
-    data = hist.batch([("A", "north")]).append_column("segment", pa.array(["x"]))
+    before = hist.static().metadata.current_snapshot_id
+    data = hist.batch([("A", "north")]).append_column("segment", pa.array([None], pa.string()))
+
+    with mock.patch.object(service_module, "run_clock", return_value=T2):
+        result = hist.service.history(hist.admin, hist.ref(), data, key=["customer_id"])
+
+    assert (result.snapshot_id, result.versions_filled, result.columns_added) == (
+        None,
+        0,
+        ("segment",),
+    )
+    table = hist.static()
+    assert table.metadata.current_snapshot_id == before
+    assert "segment" in table.schema().column_names
+
+
+def test_a_result_without_a_column_of_the_table_is_refused(hist: Hist) -> None:
+    hist.run([("A", "north")], T1, first=True)
+    data = hist.batch([("A", "north")]).drop_columns(["region"])
 
     with (
         mock.patch.object(service_module, "run_clock", return_value=T2),
@@ -580,10 +629,10 @@ def test_a_result_with_another_column_is_refused(hist: Hist) -> None:
         hist.service.history(hist.admin, hist.ref(), data, key=["customer_id"])
 
     assert str(info.value) == (
-        "The result does not match gold.dim_customer's columns (added segment (string)); a "
-        "history table keeps its columns. Make the SELECT (or the Python asset's result) return "
-        "the columns and types gold.dim_customer has; to add a column, build a new history asset "
-        "(its history starts with its first run)."
+        "The result does not match gold.dim_customer's columns (removed region); a history "
+        "table keeps its columns: a run may add a column, never remove one. Make the SELECT (or "
+        "the Python asset's result) return every column gold.dim_customer has, in its type; to "
+        "drop a column, build a new history asset (its history starts with its first run)."
     )
 
 
@@ -1602,3 +1651,223 @@ def test_an_iceberg_commit_of_other_properties_keeps_the_history_key(hist: Hist)
     assert json.loads(properties[HISTORY_KEY_PROPERTY]) == ["customer_id"]
     assert (properties["owner"], properties["lakanax.note"]) == ("data-team", "kept")
     assert hist.run([("A", "south")], T2).versions_opened == 1
+
+
+def test_two_writes_that_add_the_same_column_at_once_end_in_a_conflict(hist: Hist) -> None:
+    """The loser's waiting record is never written: it gets the conflict, not a clash (#426)."""
+    hist.run([("A", "north"), ("B", "south")], T1, first=True)
+    other_session = Session(hist.session.get_bind())
+    other = CatalogService(other_session, StorageResolver(other_session), AllowAllAuthorization())
+    real = service_module.stage_history
+    calls = {"n": 0}
+
+    def adding(rows: Sequence[Row], segment: str | None) -> pa.Table:
+        data = hist.batch(rows)
+        return data.append_column("segment", pa.array([segment] * len(rows), pa.string()))
+
+    def racing(*args: object, **kwargs: object) -> object:
+        calls["n"] += 1
+        staged = real(*args, **kwargs)  # ty: ignore[invalid-argument-type]
+        if calls["n"] == 1:
+            with mock.patch.object(service_module, "run_clock", return_value=T2):
+                other.history(
+                    hist.admin, hist.ref(), adding([("A", "north")], "x"), key=["customer_id"]
+                )
+            other_session.commit()
+        return staged
+
+    try:
+        with (
+            mock.patch.object(service_module, "stage_history", side_effect=racing),
+            mock.patch.object(service_module, "run_clock", return_value=T2),
+            pytest.raises(ConflictError, match="changed during the write"),
+        ):
+            hist.service.history(
+                hist.admin,
+                hist.ref(),
+                adding([("A", "north"), ("B", "south")], "y"),
+                key=["customer_id"],
+            )
+    finally:
+        other_session.close()
+    hist.session.rollback()
+    (stored,) = hist.session.scalars(select(HistoryWaitingFill)).all()
+    assert len(unpack_waiting_keys(stored.surrogate_keys)) == 1
+    rows = hist.static().scan().to_arrow()
+    assert sorted(
+        zip(rows["customer_id"].to_pylist(), rows["segment"].to_pylist(), strict=True)
+    ) == [
+        ("A", "x"),
+        ("B", None),
+    ]
+
+
+@pytest.mark.parametrize("fills", [True, False], ids=["with-fills", "schema-only"])
+def test_the_waiting_record_is_written_only_after_the_swap(hist: Hist, fills: bool) -> None:
+    """A write that loses the swap has stored nothing that could clash with the winner's row."""
+    hist.run([("A", "north"), ("B", "south")], T1, first=True)
+    data = hist.batch([("A", "north")]).append_column(
+        "segment", pa.array(["x" if fills else None], pa.string())
+    )
+    seen: dict[str, object] = {}
+
+    def losing(*args: object, **kwargs: object) -> object:
+        hist.session.flush()
+        seen["rows"] = hist.session.scalars(select(HistoryWaitingFill)).all()
+        raise ConflictError("lost the swap")
+
+    with (
+        mock.patch.object(hist.service, "commit_table", side_effect=losing),
+        mock.patch.object(service_module, "run_clock", return_value=T2),
+        pytest.raises(ConflictError, match="changed during the write"),
+    ):
+        hist.service.history(hist.admin, hist.ref(), data, key=["customer_id"])
+
+    assert seen["rows"] == []
+
+
+def test_the_waiting_record_counts_against_the_open_bytes_setting(hist: Hist) -> None:
+    """The record's bytes come off the budget of the open versions, and alone can refuse a run."""
+    hist.run([("A", "north"), ("B", "south")], T1, first=True)
+    added = hist.batch([("A", "north")]).append_column("segment", pa.array(["x"], pa.string()))
+    with mock.patch.object(service_module, "run_clock", return_value=T2):
+        hist.service.history(hist.admin, hist.ref(), added, key=["customer_id"])
+    again = hist.batch([("A", "north")]).append_column("segment", pa.array(["x"], pa.string()))
+
+    with (
+        mock.patch.object(service_module, "run_clock", return_value=T3),
+        pytest.raises(ValidationError) as info,
+    ):
+        hist.service.history(hist.admin, hist.ref(), again, key=["customer_id"], max_open_bytes=15)
+    assert str(info.value).startswith(
+        "The record of the open versions of gold.dim_customer that wait for a first value of an "
+        "added column holds 16 bytes (0.0 MiB), more than LAKANA_RUN__MAX_HISTORY_OPEN_BYTES "
+        "(15 bytes, 0.0 MiB) allows for it and the open versions together, so no open version "
+        "was read and nothing was written."
+    )
+    real = service_module.read_open_versions
+    budgets: list[object] = []
+
+    def reading(*args: object, **kwargs: object) -> object:
+        budgets.append(kwargs["max_bytes"])
+        return real(*args, **kwargs)  # ty: ignore[invalid-argument-type]
+
+    with (
+        mock.patch.object(service_module, "run_clock", return_value=T3),
+        mock.patch.object(service_module, "read_open_versions", side_effect=reading),
+    ):
+        hist.service.history(
+            hist.admin, hist.ref(), again, key=["customer_id"], max_open_bytes=10_000
+        )
+    assert budgets == [10_000 - 16]
+
+
+def test_a_run_takes_the_keys_it_gives_off_the_waiting_record(hist: Hist) -> None:
+    """A key the batch gives, with a value or NULL, no longer waits; the rest still do (#426)."""
+    hist.run([("A", "north"), ("B", "south"), ("C", "east")], T1, first=True)
+
+    def batch(rows: Sequence[Row], segments: Sequence[str | None]) -> pa.Table:
+        return hist.batch(rows).append_column("segment", pa.array(list(segments), pa.string()))
+
+    with mock.patch.object(service_module, "run_clock", return_value=T2):
+        hist.service.history(
+            hist.admin, hist.ref(), batch([("A", "north")], ["x"]), key=["customer_id"]
+        )
+    (stored,) = hist.session.scalars(select(HistoryWaitingFill)).all()
+    assert len(unpack_waiting_keys(stored.surrogate_keys)) == 2
+
+    with mock.patch.object(service_module, "run_clock", return_value=T3):
+        result = hist.service.history(
+            hist.admin,
+            hist.ref(),
+            batch([("A", "north"), ("B", "south")], ["x", None]),
+            key=["customer_id"],
+        )
+
+    assert result.snapshot_id is None
+    hist.session.expire_all()
+    (stored,) = hist.session.scalars(select(HistoryWaitingFill)).all()
+    assert len(unpack_waiting_keys(stored.surrogate_keys)) == 1
+
+    with mock.patch.object(service_module, "run_clock", return_value=T3):
+        closed = hist.service.history(
+            hist.admin,
+            hist.ref(),
+            batch([("A", "north"), ("B", "south")], ["x", None]),
+            key=["customer_id"],
+            close_missing=True,
+        )
+
+    assert (closed.versions_closed, closed.closed_missing) == (1, 1)
+    hist.session.expire_all()
+    assert hist.session.scalars(select(HistoryWaitingFill)).all() == []
+
+
+def test_a_run_that_finds_the_table_changed_takes_its_keys_off_and_keeps_unknown_rows(
+    hist: Hist,
+) -> None:
+    """A run that commits nothing after another writer committed takes its own keys off (#426).
+
+    It leaves a row of a field id its schema lacks (as a set-back add leaves one), since a
+    re-add may reuse that id; the next run that finds the table as it read it deletes it.
+    """
+    hist.run([("A", "north"), ("K", "north"), ("J", "north")], T1, first=True)
+
+    def batch(rows: Sequence[Row], segments: Sequence[str | None]) -> pa.Table:
+        return hist.batch(rows).append_column("segment", pa.array(list(segments), pa.string()))
+
+    with mock.patch.object(service_module, "run_clock", return_value=T2):
+        hist.service.history(
+            hist.admin, hist.ref(), batch([("A", "north")], ["x"]), key=["customer_id"]
+        )
+    table_id = hist.service.load_table(hist.admin, hist.ref()).uuid
+    hist.session.add(
+        HistoryWaitingFill(
+            table_id=table_id, field_id=999, surrogate_keys=pack_waiting_keys(["f" * 32])
+        )
+    )
+    hist.session.commit()
+    other = CatalogService(hist.session, StorageResolver(hist.session), AllowAllAuthorization())
+    real = service_module.keys_lacked
+    calls = {"n": 0}
+
+    def interleaving(*args: object, **kwargs: object) -> object:
+        calls["n"] += 1
+        found = real(*args, **kwargs)  # ty: ignore[invalid-argument-type]
+        if calls["n"] == 1:  # another writer changes the table: here, one of its properties
+            other.commit_table(
+                hist.admin,
+                hist.ref(),
+                requirements=[],
+                updates=[SetPropertiesUpdate(updates={"owner-note": "changed"})],
+            )
+        return found
+
+    with (
+        mock.patch.object(service_module, "run_clock", return_value=T3),
+        mock.patch.object(service_module, "keys_lacked", side_effect=interleaving),
+    ):
+        unchanged = hist.service.history(
+            hist.admin,
+            hist.ref(),
+            batch([("A", "north"), ("K", "north")], ["x", None]),
+            key=["customer_id"],
+        )
+
+    assert unchanged.snapshot_id is None
+    hist.session.expire_all()
+    left = {
+        w.field_id: unpack_waiting_keys(w.surrogate_keys)
+        for w in hist.session.scalars(select(HistoryWaitingFill))
+    }
+    assert left.pop(999) == ["f" * 32]
+    assert [len(keys) for keys in left.values()] == [1]  # J waits; K, which it gave, does not
+    with mock.patch.object(service_module, "run_clock", return_value=T3):
+        hist.service.history(
+            hist.admin,
+            hist.ref(),
+            batch([("A", "north"), ("K", "north"), ("J", "north")], ["x", None, None]),
+            key=["customer_id"],
+        )
+    hist.session.expire_all()
+    assert hist.session.scalars(select(HistoryWaitingFill)).all() == []

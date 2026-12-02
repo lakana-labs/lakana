@@ -894,7 +894,7 @@ def _execute(
     else:
         kind, message = classify(failure), failure_message(failure, stored)
         if isinstance(failure, SchemaMismatchError):
-            message = sql_asset_mismatch_message(message, claimed.asset, prepared.mode)
+            message = sql_asset_mismatch_message(message, claimed.asset)
         code = failure_code_of(failure, write.error_cause)
     return TaskOutcome(
         kind,

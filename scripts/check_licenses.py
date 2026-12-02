@@ -1,7 +1,11 @@
-"""Fail the build when a dependency carries a copyleft or source-available licence.
+"""Fail the build when a dependency carries a licence that is not known to be permissive.
 
 Covers Python (installed distributions) and npm (any ``package-lock.json`` in the
-repository) under one policy and one ``ALLOWLIST``.
+repository) under one policy. A licence passes when it is on `PERMISSIVE` (or an expression
+built from such licences); a copyleft or source-available one fails with its family, and any
+other (``Custom``, ``Proprietary``, ``CC-BY-4.0``) fails as ``UNLISTED`` unless the package is
+listed with that licence and a reason in `ACCEPTED_LICENCES` (#695). Weak copyleft passes only for
+the packages in ``ALLOWLIST``.
 
 Lakana ships under Apache-2.0 and its default dependency set is kept fully
 permissive, so the licence gate stays meaningful rather than exception-ridden.
@@ -49,6 +53,61 @@ FORBIDDEN: dict[str, tuple[str, ...]] = {
     # the OFL). Accepted only for FONT_PACKAGES on the npm side; everywhere else it fails.
     "OFL": ("open font license", "ofl"),
 }
+
+PERMISSIVE: frozenset[str] = frozenset(
+    {
+        # SPDX ids, as PEP 639 metadata and package-lock.json write them.
+        "Apache-2.0",
+        "MIT",
+        "MIT-0",
+        "MIT-CMU",
+        "BSD-2-Clause",
+        "BSD-3-Clause",
+        "PSF-2.0",
+        "Python-2.0",
+        "ISC",
+        "0BSD",
+        "BlueOak-1.0.0",
+        "CC0-1.0",
+        # Trove classifier names, as pip-licenses reports a package without an SPDX licence.
+        "Apache Software License",
+        "Apache License 2.0",
+        "BSD License",
+        "MIT License",
+        "ISC License (ISCL)",
+        "Python Software Foundation License",
+    }
+)
+"""The licences a dependency may carry without an entry: the permissive ones some dependency
+uses. Another permissive licence is added here when a dependency first needs it, not before.
+Compared without regard to case."""
+
+ACCEPTED_LICENCES: dict[tuple[str, str], str] = {
+    ("spdx-exceptions", "CC-BY-3.0"): (
+        "npm, dev only: the list of SPDX licence exceptions that eslint-plugin-jsdoc reads "
+        "(through spdx-expression-parse); data, never in the bundle"
+    ),
+    ("caniuse-lite", "CC-BY-4.0"): (
+        "npm, dev only: the browser support data browserslist reads at build time; never in "
+        "the bundle"
+    ),
+    ("pycryptodome", "Public Domain"): (
+        "Python, test only: minio (testcontainers' minio extra) pulls it in; its other licence "
+        "is BSD, and only some of its files are public domain; never shipped"
+    ),
+}
+"""A licence off `PERMISSIVE` that one package may carry, by ``(package, licence)``, with why.
+
+The name is exact, as the listing or the lock reports it, and the licence is one term of the
+package's licence text, so a package that changes its licence fails until it is checked again.
+An entry no package uses any longer is stale and fails too. Adding one is a deliberate
+decision, like an ``ALLOWLIST`` entry."""
+
+UNLISTED = "UNLISTED"
+"""The family of a licence that is neither forbidden nor on `PERMISSIVE`."""
+
+_PERMISSIVE_LOWER = frozenset(licence.lower() for licence in PERMISSIVE)
+
 
 # Bundled, unmodified, never subset: IBM Plex reserves the name "Plex" (OFL-1.1 with a
 # Reserved Font Name), so only the complete upstream woff2 files ship (M7 part-1 design).
@@ -182,22 +241,32 @@ def _needle_matches(needle: str, lowered: str) -> bool:
     return re.search(rf"(?<![a-z0-9]){re.escape(needle)}(?:v?\d|[^a-z]|$)", lowered) is not None
 
 
-def classify(license_text: str) -> str | None:
-    """Match a licence string against the forbidden families.
+def classify(
+    license_text: str,
+    accepted: frozenset[str] = frozenset(),
+    used: set[str] | None = None,
+) -> str | None:
+    """Match a licence string against the forbidden families and the permissive list.
 
     Licences that grant nothing (``UNLICENSED``) or are opaque
     (``SEE LICENSE IN ...``, ``LicenseRef-*``) also fail, as ``NO-GRANT`` and
-    ``OPAQUE``, so they need an allowlist entry like any other exception.
+    ``OPAQUE``, so they need an allowlist entry like any other exception. A licence that
+    matches no family passes only when it is on `PERMISSIVE` or in `accepted`; otherwise it
+    is `UNLISTED`.
 
     Parameters
     ----------
     license_text
         Licence name as reported by package metadata.
+    accepted
+        Licences this package may carry besides `PERMISSIVE` (its `ACCEPTED_LICENCES`).
+    used
+        Collects each licence of `accepted` that a match relied on, to find stale entries.
 
     Returns
     -------
     str or None
-        The forbidden family matched, or ``None`` when acceptable.
+        The forbidden family matched, `UNLISTED`, or ``None`` when acceptable.
     """
     lowered = license_text.lower().strip()
     if lowered == "unlicensed":
@@ -209,11 +278,72 @@ def classify(license_text: str) -> str | None:
             # LGPL contains "general public license" too, so the more specific
             # families are checked first by dict ordering.
             return family
+    if lowered in _PERMISSIVE_LOWER:
+        return None
+    match = next((a for a in accepted if a.lower() == lowered), None)
+    if match is None:
+        return UNLISTED
+    if used is not None:
+        used.add(match)
     return None
 
 
+def accepted_for(name: str) -> frozenset[str]:
+    """Name the licences off `PERMISSIVE` that one package may carry.
+
+    Parameters
+    ----------
+    name
+        The package's name, as the listing or the lock reports it.
+
+    Returns
+    -------
+    frozenset of str
+        Its licences in `ACCEPTED_LICENCES`.
+    """
+    return frozenset(licence for package, licence in ACCEPTED_LICENCES if package == name)
+
+
+def classify_python(
+    license_text: str, accepted: frozenset[str] = frozenset(), used: set[str] | None = None
+) -> str | None:
+    """Classify what ``pip-licenses`` reports for one distribution.
+
+    A distribution with several licence classifiers is reported with them joined by ``"; "``;
+    any of them may be chosen, so they count as alternatives (``OR``). Each part is an SPDX
+    expression (PEP 639) or a classifier name, which can hold parentheses (``ISC License
+    (ISCL)``) and so is read as one name when it does not parse as an expression.
+
+    Parameters
+    ----------
+    license_text
+        The ``License`` text of the listing.
+    accepted
+        Licences this distribution may carry besides `PERMISSIVE`.
+    used
+        Collects each licence of `accepted` that a part relied on.
+
+    Returns
+    -------
+    str or None
+        ``None`` when any part is acceptable, else the first part's family.
+    """
+    results = []
+    for part in (p.strip() for p in license_text.split("; ")):
+        if part.lower() in _PERMISSIVE_LOWER:
+            results.append(None)
+            continue
+        try:
+            results.append(classify_expression(part, accepted, used))
+        except ValueError:
+            results.append(classify(part, accepted, used))
+    return None if any(r is None for r in results) else results[0]
+
+
 def find_violations(
-    entries: list[dict[str, str]], allowlist: frozenset[str]
+    entries: list[dict[str, str]],
+    allowlist: frozenset[str],
+    used: set[tuple[str, str]] | None = None,
 ) -> list[tuple[str, str, str]]:
     """Find every entry with a forbidden licence, skipping the allowlist.
 
@@ -225,6 +355,8 @@ def find_violations(
     allowlist
         Distribution names exempted regardless of their reported licence.
         An unknown licence fails unless the name is in `UNKNOWN_PYTHON_LICENCES`.
+    used
+        Collects the ``(name, licence)`` entries of `ACCEPTED_LICENCES` a pass relied on.
 
     Returns
     -------
@@ -239,8 +371,13 @@ def find_violations(
         if is_unknown(text):
             if (_canonical(name), entry.get("Version", "")) not in UNKNOWN_PYTHON_LICENCES:
                 violations.append((name, text, "UNKNOWN"))
-        elif (family := classify(text)) is not None:
-            violations.append((name, text, family))
+        else:
+            relied: set[str] = set()
+            family = classify_python(text, accepted_for(name), relied)
+            if used is not None:
+                used.update((name, licence) for licence in relied)
+            if family is not None:
+                violations.append((name, text, family))
     return violations
 
 
@@ -269,7 +406,11 @@ UNSUPPORTED_LOCKFILES = ("pnpm-lock.yaml", "yarn.lock")
 _TOKEN = re.compile(r"\(|\)|[^\s()]+")
 
 
-def classify_expression(expression: str) -> str | None:
+def classify_expression(
+    expression: str,
+    accepted: frozenset[str] = frozenset(),
+    used: set[str] | None = None,
+) -> str | None:
     """Classify an SPDX licence expression such as ``MIT OR GPL-3.0``.
 
     ``OR`` passes when any alternative is acceptable; ``AND`` fails when any
@@ -280,6 +421,10 @@ def classify_expression(expression: str) -> str | None:
     ----------
     expression
         The licence string, optionally with ``AND``/``OR`` and parentheses.
+    accepted
+        Licences this package may carry besides `PERMISSIVE`.
+    used
+        Collects each licence of `accepted` that a term relied on.
 
     Returns
     -------
@@ -326,7 +471,7 @@ def classify_expression(expression: str) -> str | None:
             pos += 1
         if not words:
             raise ValueError(f"empty term in licence expression {expression!r}")
-        return classify(" ".join(words))
+        return classify(" ".join(words), accepted, used)
 
     result = parse_or()
     if pos < len(tokens):
@@ -361,7 +506,9 @@ def find_lockfiles(root: Path) -> tuple[list[Path], list[Path]]:
 
 
 def find_npm_violations(
-    lock: dict[str, object], allowlist: frozenset[str]
+    lock: dict[str, object],
+    allowlist: frozenset[str],
+    used: set[tuple[str, str]] | None = None,
 ) -> list[tuple[str, str, str]]:
     """Find every npm dependency with a forbidden or missing licence.
 
@@ -371,6 +518,8 @@ def find_npm_violations(
         A parsed ``package-lock.json`` (``lockfileVersion`` 2 or 3).
     allowlist
         Package names exempted regardless of licence.
+    used
+        Collects the ``(name, licence)`` entries of `ACCEPTED_LICENCES` a pass relied on.
 
     Returns
     -------
@@ -421,11 +570,14 @@ def find_npm_violations(
         elif not isinstance(licence, str):
             violations.append((name, str(licence), "UNPARSEABLE"))
         else:
+            relied: set[str] = set()
             try:
-                family = classify_expression(licence)
+                family = classify_expression(licence, accepted_for(name), relied)
             except ValueError:
                 violations.append((name, licence, "UNPARSEABLE"))
                 continue
+            if used is not None:
+                used.update((name, accepted) for accepted in relied)
             if family == "OFL" and name in FONT_PACKAGES:
                 continue
             if family is not None:
@@ -433,7 +585,56 @@ def find_npm_violations(
     return violations
 
 
-def check_npm(root: Path, allowlist: frozenset[str]) -> list[str]:
+NEXT_STEP = (
+    "not on the permissive list: allow it for this package with a reason in "
+    "ACCEPTED_LICENCES (scripts/check_licenses.py), or pick another dependency"
+)
+"""What to do about an `UNLISTED` licence, said with each one."""
+
+
+def describe(name: str, text: str, family: str) -> str:
+    """Say what is wrong with one package's licence.
+
+    Parameters
+    ----------
+    name
+        The package.
+    text
+        Its licence text.
+    family
+        What `classify` found.
+
+    Returns
+    -------
+    str
+        ``name: text (family)``, with the next step for an `UNLISTED` licence.
+    """
+    return (
+        f"{name}: {text} ({family}: {NEXT_STEP})"
+        if family == UNLISTED
+        else (f"{name}: {text} ({family})")
+    )
+
+
+def find_stale_accepted_entries(used: set[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Find the `ACCEPTED_LICENCES` entries no package relied on.
+
+    Parameters
+    ----------
+    used
+        The entries the Python and npm checks relied on.
+
+    Returns
+    -------
+    list of tuple of str
+        The ``(name, licence)`` keys of the entries nothing used, in their order.
+    """
+    return [key for key in ACCEPTED_LICENCES if key not in used]
+
+
+def check_npm(
+    root: Path, allowlist: frozenset[str], used: set[tuple[str, str]] | None = None
+) -> list[str]:
     """Check every npm lockfile under ``root``.
 
     Parameters
@@ -442,6 +643,8 @@ def check_npm(root: Path, allowlist: frozenset[str]) -> list[str]:
         Repository root.
     allowlist
         Package names exempted regardless of licence.
+    used
+        Collects the ``(name, licence)`` entries of `ACCEPTED_LICENCES` a pass relied on.
 
     Returns
     -------
@@ -456,11 +659,13 @@ def check_npm(root: Path, allowlist: frozenset[str]) -> list[str]:
     for path in npm:
         rel = path.relative_to(root)
         try:
-            violations = find_npm_violations(json.loads(path.read_text()), allowlist)
+            violations = find_npm_violations(json.loads(path.read_text()), allowlist, used)
         except ValueError as error:
             problems.append(f"{rel}: {error}")
             continue
-        problems.extend(f"{rel}: {name}: {text} ({family})" for name, text, family in violations)
+        problems.extend(
+            f"{rel}: {describe(name, text, family)}" for name, text, family in violations
+        )
     return problems
 
 
@@ -494,23 +699,31 @@ def main() -> int:
     raw = subprocess.run(
         list(PIP_LICENSES_COMMAND), capture_output=True, text=True, check=True, cwd=REPO_ROOT
     ).stdout
-    violations = find_violations(json.loads(raw), ALLOWLIST)
+    used: set[tuple[str, str]] = set()
+    violations = find_violations(json.loads(raw), ALLOWLIST, used)
 
     entries = json.loads(raw)
     stale = find_stale_unknown_entries(entries)
-    npm_problems = check_npm(REPO_ROOT, ALLOWLIST)
+    npm_problems = check_npm(REPO_ROOT, ALLOWLIST, used)
+    stale_accepted = find_stale_accepted_entries(used)
 
-    if violations or npm_problems or stale:
+    if violations or npm_problems or stale or stale_accepted:
         print("Forbidden dependency licences:", file=sys.stderr)
         for name, license_text, family in violations:
-            print(f"  {name}: {license_text} ({family})", file=sys.stderr)
+            print(f"  {describe(name, license_text, family)}", file=sys.stderr)
         for name, version in stale:
             print(f"  {name} {version}: stale UNKNOWN_PYTHON_LICENCES entry", file=sys.stderr)
+        for name, licence in stale_accepted:
+            print(
+                f"  {name} {licence}: stale ACCEPTED_LICENCES entry (no package relies on it); "
+                "remove it",
+                file=sys.stderr,
+            )
         for problem in npm_problems:
             print(f"  npm {problem}", file=sys.stderr)
         return 1
 
-    print("All dependency licences are permissive.")
+    print("All dependency licences are permissive or accepted for their package.")
     return 0
 
 

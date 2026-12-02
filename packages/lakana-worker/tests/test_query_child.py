@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import dataclasses
 import datetime as dt
 import io
 import json
@@ -32,6 +33,7 @@ from hypothesis import strategies as st
 from lakana_worker import query_child
 from lakana_worker.ca_bundle import query_ca_bundle
 from lakana_worker.query_protocol import (
+    BIND,
     CHECK,
     DESCRIBE,
     END_OF_STREAM,
@@ -321,6 +323,96 @@ def test_a_write_and_a_describe_run_in_utc_and_a_read_in_the_session_zone() -> N
     assert write.schema.field("t").type == pa.timestamp("us", tz="UTC")
     assert describe.schema.field("t").type == pa.timestamp("us", tz="UTC")
     assert describe.num_rows == 0
+
+
+def test_a_bind_runs_nothing_and_streams_no_row() -> None:
+    """#176: `bind` binds the statement and never runs it, so `error()` is never called."""
+    code, stream, stderr = _main(_request("SELECT error('HIDDEN-X') AS x", mode=BIND))
+    assert (code, stderr) == (EXIT_OK, "")
+    assert _table(stream).num_rows == 0
+
+
+@pytest.mark.parametrize(
+    ("sql", "start"),
+    [
+        ("SELECT nope FROM range(1)", 'Query failed: Binder Error: Referenced column "nope"'),
+        ("SELECT lenght('a')", "Query failed: Catalog Error: Scalar Function with name lenght"),
+    ],
+)
+def test_a_bind_reports_a_binder_or_catalog_error_as_invalid(sql: str, start: str) -> None:
+    error = _failed(_request(sql, mode=BIND))
+    assert error.kind == "invalid"
+    assert error.message.startswith(start)
+
+
+def test_a_bind_reports_a_parser_error_as_invalid() -> None:
+    error = _failed(_request("SELECT 1 FROM (SELECT 2", mode=BIND))
+    assert error.kind == "invalid"
+    assert error.message.startswith("Query failed: Parser Error: ")
+
+
+class _BindFails(query_child.Session):
+    """A session whose connection raises a given error when it binds a statement."""
+
+    def __init__(self, exc: BaseException) -> None:
+        super().__init__()
+        self._exc = exc
+
+    def open(self, config: query_child.ConnectionConfig) -> duckdb.DuckDBPyConnection:
+        """Open the real connection and make its `sql` fail.
+
+        Parameters
+        ----------
+        config
+            The connection's configuration.
+
+        Returns
+        -------
+        duckdb.DuckDBPyConnection
+            The connection, whose `sql` raises the error.
+        """
+        connection = super().open(config)
+        exc = self._exc
+
+        class Failing:
+            def __getattr__(self, name: str) -> object:
+                return getattr(connection, name)
+
+            def sql(self, sql: str) -> None:
+                raise exc
+
+        return cast("duckdb.DuckDBPyConnection", Failing())
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        duckdb.ConversionException("Conversion Error: Could not convert 'HIDDEN-X'"),
+        duckdb.InvalidInputException("Invalid Input Error: HIDDEN-X"),
+        OSError("Binder Error: HIDDEN-X"),
+    ],
+)
+def test_a_bind_never_reports_another_class_of_error_as_the_readers_own(
+    exc: BaseException,
+) -> None:
+    """Only the parser's, the binder's and the catalog's errors are the reader's to read."""
+    error = query_child.serve(
+        _request("SELECT 1", mode=BIND), io.BytesIO(), _BindFails(exc), threading.Event()
+    )
+    assert error == ErrorDocument("internal", query_child.NOT_A_BIND_ERROR)
+
+
+def test_a_bind_of_a_file_outside_the_prefixes_opens_nothing(tmp_path: Path) -> None:
+    """DuckDB opens a table function's file while it binds; the lockdown refuses it first.
+
+    The refusal is a permission error, not the reader's own mistake, so it is not passed on.
+    """
+    secret = tmp_path / "secret.csv"
+    secret.write_text("value\nHIDDEN-X\n")
+    request = _request(f"SELECT * FROM read_csv('{secret}')", mode=BIND)
+    error = _failed(request)
+    assert error == ErrorDocument("internal", query_child.NOT_A_BIND_ERROR)
+    assert "HIDDEN-X" not in error.message
 
 
 _SETTINGS = (
@@ -1960,6 +2052,12 @@ _REMOTE = "http://store:8333/bucket/root/managed/ns/t1-ab/"
 _LOCAL = "/srv/lakana/managed/ns/t1-ab/"
 
 
+_MODES_THAT_RUN_SQL = pytest.mark.parametrize("mode", [READ, BIND])
+"""The lockdown holds for a ``bind`` as for a ``read``: DuckDB binds a table function's files and
+runs a statement that is not a SELECT at once, so the guards before the bind are what keep it
+safe (#176)."""
+
+
 def _files(*urls: str, prefixes: tuple[str, ...] = (_REMOTE, _LOCAL)) -> Request:
     """Build a request whose one file list holds `urls`.
 
@@ -2023,12 +2121,14 @@ def test_a_file_under_a_prefix_passes(url: str) -> None:
         pytest.param("relative/a.parquet", id="relative"),
     ],
 )
+@_MODES_THAT_RUN_SQL
 def test_a_file_outside_the_prefixes_is_refused_before_anything_runs(
-    url: str, monkeypatch: pytest.MonkeyPatch
+    url: str, mode: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert query_child.file_outside_prefixes(_files(f"{_LOCAL}ok.parquet", url))
     monkeypatch.setattr(query_child.duckdb, "connect", lambda *_a, **_k: pytest.fail("ran"))
-    assert _failed(_files(url)) == ErrorDocument("internal", query_child.OUTSIDE_PREFIXES)
+    request = dataclasses.replace(_files(url), mode=mode)
+    assert _failed(request) == ErrorDocument("internal", query_child.OUTSIDE_PREFIXES)
 
 
 @pytest.mark.parametrize(
@@ -2128,12 +2228,15 @@ def test_no_generated_file_that_passes_reaches_outside_its_prefix(rest: str, rem
         "ATTACH ':memory:' AS m",
     ],
 )
+@_MODES_THAT_RUN_SQL
 def test_anything_but_one_select_is_refused_before_the_connection_is_configured(
-    sql: str, monkeypatch: pytest.MonkeyPatch
+    sql: str, mode: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """In this process, for coverage; `test_query_allow_list.py` runs the real child."""
     monkeypatch.setattr(query_child, "configure", lambda *_a: pytest.fail("configured"))
-    assert _failed(_request(sql)) == ErrorDocument("internal", query_child.NOT_ONE_SELECT)
+    assert _failed(_request(sql, mode=mode)) == ErrorDocument(
+        "internal", query_child.NOT_ONE_SELECT
+    )
 
 
 _COPY = "COPY (SELECT 1 AS a) TO '/nonexistent/lakana-test-copy.csv'"
@@ -2191,12 +2294,15 @@ def _serialised_execute(target: Path) -> str:
 
 
 @pytest.mark.parametrize("sql", NESTED_WRITES)
+@_MODES_THAT_RUN_SQL
 def test_a_write_nested_in_a_select_is_refused_before_the_connection_is_configured(
-    sql: str, monkeypatch: pytest.MonkeyPatch
+    sql: str, mode: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Red on 2.0.0 before the tree check: each one parsed as one SELECT and reached DuckDB."""
     monkeypatch.setattr(query_child, "configure", lambda *_a: pytest.fail("configured"))
-    assert _failed(_request(sql)) == ErrorDocument("internal", query_child.WRITES_IN_SELECT)
+    assert _failed(_request(sql, mode=mode)) == ErrorDocument(
+        "internal", query_child.WRITES_IN_SELECT
+    )
 
 
 @pytest.mark.parametrize("serialised", [False, True], ids=["nested COPY", "serialised COPY"])

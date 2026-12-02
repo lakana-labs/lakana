@@ -1449,3 +1449,13 @@ def test_masks_sort_by_whom_where_and_column_and_page_without_a_gap(session: Ses
     assert walk(sort="created", order="asc") == [m1, m2, m3]
     with pytest.raises(ValidationError, match="`sort` must be one of: column, created, on, who"):
         service.list_page(admin, sort="expression")
+
+
+@pytest.mark.parametrize("file_format", ["csv", "json"])
+def test_a_moment_with_its_offset_is_refused_as_a_mask_on_a_csv_or_json_table(
+    session: Session, file_format: str
+) -> None:
+    """Without stored types the file's timestamps are read in the host's zone (#175)."""
+    catalog = FakeColumnCatalog(types={"id": "int64"}, file_format=file_format)
+    with pytest.raises(ValidationError, match="is a CSV or JSON file, whose columns have no"):
+        _create_mask(session, "id", "TIMESTAMPTZ '1970-01-01 00:00:00+00:00'", catalog)

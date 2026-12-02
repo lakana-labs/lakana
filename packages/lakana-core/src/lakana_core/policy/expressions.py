@@ -61,6 +61,11 @@ _TIMESTAMP_DTYPES = (exp.DType.TIMESTAMP, exp.DType.TIMESTAMPNTZ)
 
 _DATE_FORMAT = "YYYY-MM-DD"
 _TIMESTAMP_FORMAT = "YYYY-MM-DD HH:MM:SS"
+_TIMESTAMPTZ_FORMAT = "YYYY-MM-DD HH:MM:SS+HH:MM"
+
+_OFFSET_MINUTES = {"+": 14 * 60, "-": 12 * 60}
+"""The widest offset from UTC on each side that a moment may be written with: the offsets in use
+on Earth run from -12:00 to +14:00, so a wider one is a typing error."""
 
 
 def _valid_date_text(text: str) -> bool:
@@ -116,11 +121,41 @@ def _valid_timestamp_text(text: str) -> bool:
     return written == whole
 
 
+def _valid_timestamptz_text(text: str) -> bool:
+    """Say whether text is a moment written as `YYYY-MM-DD HH:MM:SS[.ffffff]+HH:MM`.
+
+    The offset from UTC follows the seconds directly. The engine reads anything after a space as
+    the name of a time zone, and a moment without an offset in the host's time zone, so only this
+    form means one moment on every host.
+
+    Parameters
+    ----------
+    text
+        The text between the quotes of a `TIMESTAMPTZ '...'` literal.
+
+    Returns
+    -------
+    bool
+        `True` for a real moment in that form with an offset from -12:00 to +14:00, every digit in
+        its place.
+    """
+    moment, offset = text[:-6], text[-6:]
+    if len(moment.partition(".")[0]) != len(_TIMESTAMP_FORMAT) or not _valid_timestamp_text(moment):
+        return False
+    sign, hours, colon, minutes = offset[0], offset[1:3], offset[3], offset[4:]
+    digits = hours + minutes
+    if sign not in _OFFSET_MINUTES or colon != ":" or not (digits.isascii() and digits.isdecimal()):
+        return False
+    return int(minutes) < 60 and int(hours) * 60 + int(minutes) <= _OFFSET_MINUTES[sign]
+
+
 def _check_typed_literal(node: exp.Cast, sql_expr: str) -> bool:
-    """Accept `DATE '...'` and `TIMESTAMP '...'` when the text is a real date or moment.
+    """Accept `DATE '...'`, `TIMESTAMP '...'` and `TIMESTAMPTZ '...'` when the text is exact.
 
     A typed literal is the one conversion a policy may contain, because it is a constant that is
-    checked here, once: a text that is not a date would fail on every row.
+    checked here, once: a text that is not a date would fail on every row. A `TIMESTAMPTZ`
+    literal must carry its offset from UTC, so that it is the same moment whatever the host's
+    time zone (#175).
 
     Parameters
     ----------
@@ -139,7 +174,7 @@ def _check_typed_literal(node: exp.Cast, sql_expr: str) -> bool:
     ------
     ValidationError
         If it is a typed literal whose text is not a valid date or timestamp, or a
-        `TIMESTAMPTZ` literal.
+        `TIMESTAMPTZ` literal that is not a moment with its offset from UTC.
     """
     target = node.to
     literal = node.this
@@ -170,9 +205,13 @@ def _check_typed_literal(node: exp.Cast, sql_expr: str) -> bool:
             f"TIMESTAMP '{_TIMESTAMP_FORMAT}', for example TIMESTAMP '2026-01-01 00:00:00'."
         )
     if target.this is exp.DType.TIMESTAMPTZ:
+        if _valid_timestamptz_text(literal.name):
+            return True
         raise ValidationError(
-            f"{head}a timestamp with a time zone is not supported yet. Write "
-            f"TIMESTAMP '{_TIMESTAMP_FORMAT}' to compare a timestamp column."
+            f"{head}'{shown_text}' is not a moment with its offset from UTC. Write "
+            f"TIMESTAMPTZ '{_TIMESTAMPTZ_FORMAT}', the offset from -12:00 to +14:00 right after "
+            "the seconds, for example TIMESTAMPTZ '2026-01-01 00:00:00+00:00': with its offset "
+            "it is the same moment whatever the host's time zone."
         )
     return False
 

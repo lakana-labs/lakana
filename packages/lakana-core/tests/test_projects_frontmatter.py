@@ -137,7 +137,8 @@ def test_merge_takes_front_matter_over_defaults_and_defaults_materialize() -> No
         (AssetMetadata(materialize="table", incremental_key="ts"), "only with materialize"),
         (
             AssetMetadata(materialize="view", evolve_schema=True),
-            "`evolve_schema` works with `write: append` only",
+            "`materialize: view` cannot take `evolve_schema`; a view always has the columns its "
+            "SELECT returns",
         ),
     ],
 )
@@ -345,6 +346,17 @@ def test_a_merge_block_parses() -> None:
 
 
 @pytest.mark.parametrize(
+    "block",
+    ["evolve_schema: true\n", "write: replace\nevolve_schema: true\n", "evolve_schema: false\n"],
+)
+def test_a_table_asset_that_replaces_its_table_may_evolve_its_schema(block: str) -> None:
+    """A SQL table asset declares `evolve_schema` in its header, as a Python replace does (#405)."""
+    metadata = _merged(block)
+    assert metadata.evolve_schema is ("true" in block)
+    assert consistency_issues(metadata, path=_PATH, line=1) == []
+
+
+@pytest.mark.parametrize(
     ("block", "message"),
     [
         ("materialize: view\nwrite: replace\n", "`materialize: view` cannot take `write:`"),
@@ -354,7 +366,7 @@ def test_a_merge_block_parses() -> None:
         ),
         (
             "write: merge\nkey: [id]\nevolve_schema: true\n",
-            "`evolve_schema` works with `write: append` only",
+            "`evolve_schema` works with `write: replace` (the default) and `write: append` only",
         ),
         (
             "write: append\n",

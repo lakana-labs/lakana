@@ -5,36 +5,32 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `GET /api/v1/home/get-started`
 
 Show your Get started list
 
 The steps follow what you may do: an administrator connects a repository, invites the team, adds a passkey, deploys the first project and lets CI deploy; a person who may deploy deploys, opens a table and runs a query; a person who may read opens a table and runs a query; a person without access yet gets no steps. In local mode (`lakana server start --local`) an administrator gets add a passkey, deploy from a local folder, open a table and run a query. Each step is ticked from the server's state. A task or CI token is refused with 403.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `GetStartedOut` |
+| `200` | The audience, the steps with whether each is done, and whether the list is hidden or complete. | `GetStartedOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `GetStartedOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `audience` | one of `admin`, `deployer`, `reader`, `none` | yes |  |
-| `local` | true or false | yes |  |
-| `steps` | list of `GetStartedStepOut` | yes |  |
-| `hidden` | true or false | yes |  |
-| `complete` | true or false | yes |  |
+| `audience` | one of `admin`, `deployer`, `reader`, `none` | yes | `admin`, `deployer` (may deploy somewhere), `reader` (has other access) or `none` (no access yet: the interface says to ask an administrator). |
+| `local` | true or false | yes | Whether the server runs in local mode (`lakana server start --local`), which leaves out what needs a team: inviting, CI, connecting a repository. |
+| `steps` | list of `GetStartedStepOut` | yes | The rows in order, each with whether it is done; empty for `none`. |
+| `hidden` | true or false | yes | Whether you hid the list. |
+| `complete` | true or false | yes | Whether every step is done; the interface then shows the list no more. |
 
 ## `GET /api/v1/home/attention`
 
@@ -42,27 +38,21 @@ Show what needs your attention
 
 Everyone sees the jobs whose newest finished run failed in the last seven days, in every environment they may read (`READ_ENVIRONMENT`), by the rule of `GET /api/v1/runs/failed`, and there the repositories whose newest finished deploy or rollback failed (dry runs do not count). A job, deploy or check that failed several times in a row is one row: the newest failure, with `count` and `since` saying how many and since when. An administrator also sees the late tables, the checks whose newest result failed or errored, the open recovery links, the lost workers and their own queries that failed in that time. Anyone else also sees the late tables and failed checks among the tables they read in the last seven days or opened, and their own queries that failed in that time. A row you may no longer read is left out, never refused. At most 50 rows, newest first. A task or CI token is refused with 403: this is a person's list.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `AttentionOut` |
+| `200` | The rows and whether more were left out. | `AttentionOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `AttentionOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `items` | list of `AttentionItemOut` | yes |  |
-| `truncated` | true or false | yes |  |
+| `items` | list of `AttentionItemOut` | yes | At most 50 rows, newest first; empty when nothing needs you. |
+| `truncated` | true or false | yes | Whether more rows were left out. |
 
 ## `GET /api/v1/home/work`
 
@@ -70,24 +60,18 @@ Show your work: the repositories you created or deployed, and their jobs
 
 Only for a person who may deploy somewhere; anyone else gets two empty lists. Environments and jobs are shown where you may read the environment. At most 20 of each. A task or CI token is refused with 403.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `WorkOut` |
+| `200` | The repositories and their jobs. | `WorkOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `WorkOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `repositories` | list of `WorkRepositoryOut` | yes |  |
-| `jobs` | list of `WorkJobOut` | yes |  |
+| `repositories` | list of `WorkRepositoryOut` | yes | At most 20, the most recently deployed (else created) first. |
+| `jobs` | list of `WorkJobOut` | yes | At most 20 of their jobs, the most recently run first. |
