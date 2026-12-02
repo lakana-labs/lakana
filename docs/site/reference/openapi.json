@@ -41426,7 +41426,6 @@
         "properties": {
           "id": {
             "type": "string",
-            "format": "uuid",
             "title": "Id",
             "description": "What `POST …/stored-credentials/{id}/rotated` takes."
           },
@@ -41455,16 +41454,16 @@
             "title": "Commit",
             "description": "The commit of the newest stored version that holds it."
           },
-          "project_version_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Project Version Id",
-            "description": "That version's id."
-          },
           "versions": {
             "type": "integer",
             "title": "Versions",
             "description": "How many stored versions hold it."
+          },
+          "project_version_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Project Version Id",
+            "description": "The newest stored version that holds it."
           },
           "found_at": {
             "type": "string",
@@ -41481,12 +41480,12 @@
           "line",
           "rule",
           "commit",
-          "project_version_id",
           "versions",
+          "project_version_id",
           "found_at"
         ],
         "title": "StoredCredentialListOut",
-        "description": "One line of a stored project version that looks like a credential, not marked rotated."
+        "description": "One line of `GET …/stored-credentials`.\n\nThe fields of `StoredCredentialLineOut`, and:"
       },
       "StoredCredentialOut": {
         "properties": {
@@ -41545,7 +41544,7 @@
           "versions"
         ],
         "title": "StoredCredentialOut",
-        "description": "The line a `credential_stored` row of Needs your attention is about."
+        "description": "The line a `credential_stored` row of Needs your attention is about.\n\nThe fields of `StoredCredentialLineOut`, and:"
       },
       "StoredCredentialRotatedOut": {
         "properties": {

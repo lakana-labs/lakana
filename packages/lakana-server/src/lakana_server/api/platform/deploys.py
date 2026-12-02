@@ -601,7 +601,7 @@ def list_stored_credentials(
     """
     return [
         StoredCredentialListOut(
-            id=group.id,
+            id=str(group.id),
             repository=group.repository,
             path=group.path,
             line=group.line,

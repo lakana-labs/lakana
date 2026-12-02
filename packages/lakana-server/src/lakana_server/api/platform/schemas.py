@@ -3416,8 +3416,8 @@ class GetStartedOut(BaseModel):
     complete: bool
 
 
-class StoredCredentialOut(BaseModel):
-    """The line a `credential_stored` row of Needs your attention is about.
+class StoredCredentialLineOut(BaseModel):
+    """A line of stored project versions that looks like a credential, not marked rotated.
 
     Parameters
     ----------
@@ -3435,8 +3435,6 @@ class StoredCredentialOut(BaseModel):
         The commit of the newest stored version that holds it.
     versions
         How many stored versions hold it.
-    actions
-        `rotate` when you may manage the environment, so may mark it rotated.
     """
 
     id: str
@@ -3446,42 +3444,36 @@ class StoredCredentialOut(BaseModel):
     rule: str
     commit: str
     versions: int
-    actions: list[str] = Field(default_factory=list)
 
 
-class StoredCredentialListOut(BaseModel):
-    """One line of a stored project version that looks like a credential, not marked rotated.
+class StoredCredentialOut(StoredCredentialLineOut):
+    """The line a `credential_stored` row of Needs your attention is about.
+
+    The fields of `StoredCredentialLineOut`, and:
 
     Parameters
     ----------
-    id
-        What `POST …/stored-credentials/{id}/rotated` takes.
-    repository
-        The repository's name.
-    path
-        The file's path in the repository.
-    line
-        The line, from 1.
-    rule
-        The id of the gitleaks rule that matched, such as `aws-access-token`.
-    commit
-        The commit of the newest stored version that holds it.
+    actions
+        `rotate` when you may manage the environment, so may mark it rotated.
+    """
+
+    actions: list[str] = Field(default_factory=list)
+
+
+class StoredCredentialListOut(StoredCredentialLineOut):
+    """One line of `GET …/stored-credentials`.
+
+    The fields of `StoredCredentialLineOut`, and:
+
+    Parameters
+    ----------
     project_version_id
-        That version's id.
-    versions
-        How many stored versions hold it.
+        The newest stored version that holds it.
     found_at
         When the scan found it.
     """
 
-    id: uuid.UUID
-    repository: str
-    path: str
-    line: int
-    rule: str
-    commit: str
     project_version_id: uuid.UUID
-    versions: int
     found_at: datetime
 
 
