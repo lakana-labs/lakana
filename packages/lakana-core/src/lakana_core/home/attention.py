@@ -9,7 +9,9 @@ its newest failure, with how many there were and when the first ended
 (`lakana_core.runs.failed.failure_streaks`). An administrator
 (`holds_instance_admin`), who may read every environment, also sees the late tables, the checks
 whose newest result failed or errored, the open recovery links, the lost workers and their own
-failed ad-hoc queries. Anyone else also sees the late tables and failed checks among the tables
+failed ad-hoc queries, and every namespace or table name with a dot inside one part, which no
+query can name until it is renamed (`lakana_core.catalog.legacy_names`), with the command that
+renames it. Anyone else also sees the late tables and failed checks among the tables
 they read (`table_reads`) or opened (`recent_opens`), and their own failed ad-hoc queries.
 Each row is checked when the list is read, so a revoked grant or a dropped table makes its row
 disappear (for anyone but an administrator, who still sees a dropped table's failed check),
@@ -43,6 +45,7 @@ from lakana_core.auth import (
 )
 from lakana_core.catalog.health_read import newest_freshness
 from lakana_core.catalog.health_record import NOT_SET_BACK
+from lakana_core.catalog.legacy_names import find_legacy_names
 from lakana_core.db import db_now
 from lakana_core.errors import ValidationError
 from lakana_core.grants.admin import holds_instance_admin
@@ -90,6 +93,7 @@ AttentionKind = Literal[
     "query_failed",
     "recovery_link_open",
     "worker_lost",
+    "legacy_name",
 ]
 """What a row reports."""
 
@@ -111,19 +115,23 @@ class AttentionItem:
     title
         The object's name: a job (or the repository, for a run of the whole repository), the
         repository of a failed deploy, a dotted table name, a check, ``Query <first 8 of id>``,
-        the person a recovery link signs in, a worker's host.
+        the person a recovery link signs in, a worker's host, the dotted name of a namespace
+        or table to rename.
     ref
         The object the row opens: a run's id (for a failed run and a failed check), a deploy's
-        id, a dotted table name, a query's id, a recovery link's id, a worker's id. For a
-        repeated failure, the newest.
+        id, a dotted table name, a query's id, a recovery link's id, a worker's id, the dotted
+        name to rename. For a repeated failure, the newest.
     at
         When it happened: the run, deploy or check ended, the table was found late, the query
-        was submitted, the link was issued, the worker last reported.
+        was submitted, the link was issued, the worker last reported; for a name to rename, when
+        the list was read, since it is found anew on every read.
     count
         How many times in a row the job, deploy or check failed within the window; 1 for
         everything else.
     since
         When the first of those failures ended; `None` when `count` is 1.
+    command
+        For a name to rename, the command that renames it; `None` for every other kind.
     """
 
     kind: AttentionKind
@@ -133,6 +141,7 @@ class AttentionItem:
     at: datetime
     count: int = 1
     since: datetime | None = None
+    command: str | None = None
 
 
 def _repeated(
@@ -241,6 +250,7 @@ class AttentionService:
                 *self._recovery_links(now),
                 *self._lost_workers(now),
                 *self._failed_queries(p, since),
+                *self._legacy_names(now),
             ]
         else:
             tables = self._readable_tables(p, since)
@@ -697,3 +707,27 @@ class AttentionService:
                 lost.host, lost.heartbeat_at, restarts
             ):
                 yield AttentionItem("worker_lost", None, lost.host, lost.id, lost.heartbeat_at)
+
+    def _legacy_names(self, now: datetime) -> Iterator[AttentionItem]:
+        """List every namespace and table name to rename, because one part holds a dot.
+
+        Parameters
+        ----------
+        now
+            The database's time: such a name is found anew on every read, not at a moment.
+
+        Yields
+        ------
+        AttentionItem
+            A ``legacy_name`` row per name, titled with its dotted form, with its command.
+        """
+        for legacy in find_legacy_names(self._session):
+            dotted = legacy.dotted()
+            yield AttentionItem(
+                "legacy_name",
+                legacy.environment,
+                dotted,
+                dotted,
+                now,
+                command=legacy.command(),
+            )

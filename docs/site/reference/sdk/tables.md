@@ -621,6 +621,30 @@ Returns: `QueryRun`. A handle to the maintenance run.
 | `lakana.PermissionDenied` | Without MAINTAIN_TABLE on the table or SUBMIT_QUERY on the environment. |
 | `lakana.ValidationError` | If `keep_days` is negative, `keep_last` is below 1, or `older_than_hours` is outside 1 to 87600. |
 
+### `client.tables.rename`
+
+Signature: `client.tables.rename(environment: str, table: str | Sequence[str], new_name: str, *, break_glass_reason: str | None = None) -> str`
+
+Give a table, view or external table a new name in its namespace.
+
+No data moves, and the table keeps its grants, row filters, column masks and history. Needs `DROP_TABLE` on the table and `CREATE_TABLE` on the new name. A table a deployed project builds is renamed in git instead.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `table` | `str | Sequence[str]` | required | Dot-joined `"namespace.table"` name; or its parts, namespace first, such as `["gold", "a.b"]`, to name a table whose name or namespace holds a dot, from before dots were refused, exactly. |
+| `new_name` | `str` | required | The new name, without a dot. |
+| `break_glass_reason` | `str | None` | `None` | Write to a protected environment outside a run: 10-500 characters, needs `MANAGE_ENVIRONMENT`, audited. |
+
+Returns: `str`. The new dotted name.
+
+| Error | When |
+|---|---|
+| `lakana.ValidationError` | If `table` names no namespace, or the server refuses `new_name`. |
+| `lakana.NotFound` | If the table does not exist, or is an artifact. |
+| `lakana.Conflict` | If the new name is taken, or a deployed project builds the table or declares the new name. |
+| `lakana.PermissionDenied` | Without the rights to drop the table and create the new name. |
+
 ### `client.tables.preview`
 
 Signature: `client.tables.preview(environment: str, qualified_name: str) -> QueryRun`
@@ -640,7 +664,7 @@ Returns: `QueryRun`. A handle to the preview run.
 |---|---|
 | `lakana.NotFound` | If the table does not exist. |
 | `lakana.PermissionDenied` | Without the right to run queries in the environment, or to read the table. |
-| `lakana.Conflict` | If the name is an artifact's, which holds files, not rows, or its namespace or table name contains a dot, which a query cannot name yet; the message names the next step. |
+| `lakana.Conflict` | If the name is an artifact's, which holds files, not rows, or its namespace or table name holds a dot inside one part, which no query can name; the message names the command that renames it. |
 
 ### `client.tables.definition`
 

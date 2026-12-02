@@ -990,3 +990,27 @@ def test_two_jobs_of_one_repository_count_their_own_failures(
         ),
         AttentionItem("run_failed", "dev", "shop", str(runs[None].id), _ago(hours=12)),
     ]
+
+
+def test_admin_sees_each_name_to_rename_with_its_command(
+    svc: AttentionService, admin: PrincipalRef, analyst: PrincipalRef, session: Session
+) -> None:
+    """A name with a dot inside one part is listed for an administrator only, found on read."""
+    ensure_table(session, "dev", "le.gacy", "t")
+    ensure_table(session, "dev", "gold", "a.b")
+
+    items, _ = svc.for_caller(admin)
+    others, _ = svc.for_caller(analyst)
+
+    legacy = [item for item in items if item.kind == "legacy_name"]
+    assert [(item.environment, item.title, item.ref, item.command) for item in legacy] == [
+        ("dev", "le.gacy", "le.gacy", "lakana ns rename --parts le.gacy --to le_gacy --env dev"),
+        (
+            "dev",
+            "gold.a.b",
+            "gold.a.b",
+            "lakana table rename --parts gold a.b --to a_b --env dev",
+        ),
+    ]
+    assert all(item.at >= _NOW[0] for item in legacy)
+    assert not [item for item in others if item.kind == "legacy_name"]

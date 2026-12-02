@@ -58,6 +58,7 @@ from lakana_core.identity.tokens import hash_secret, parse_token
 from lakana_core.models import (
     AuditEvent,
     AuditEventType,
+    Namespace,
     PersonalAccessToken,
     Principal,
     PrincipalType,
@@ -306,6 +307,56 @@ def test_a_stored_result_records_its_rows_and_its_file_size(
     assert run.result_rows == 3
     assert run.result_bytes == len((tmp_path / run.result_location).read_bytes())
     assert run.result_bytes > 0
+
+
+@pytest.mark.parametrize("sql", ['SELECT * FROM "le.gacy".sales', "SELECT * FROM le.gacy.sales"])
+def test_a_query_of_a_table_in_a_dotted_namespace_names_the_rename_and_the_rename_fixes_it(
+    session: Session, principal: PrincipalRef, tmp_path: Path, sql: str
+) -> None:
+    """Both spellings reach the dotted name; after the command's rename the table reads."""
+    _sales(session, principal, tmp_path)
+    session.execute(update(Namespace).where(Namespace.path == "gold").values(path="le.gacy"))
+    session.commit()
+    queries = QueryService(session, AllowAllAuthorization())
+    run = queries.submit_query(principal, "dev", sql)
+    run_one(session, run.id, AllowAllAuthorization())
+    session.refresh(run)
+    assert run.status == QueryRunStatus.FAILED
+    assert run.error_cause == "invalid_query"
+    assert run.error_message == (
+        "le.gacy.sales is in the namespace le.gacy, whose name holds a dot, so no query can "
+        "name it. Renaming the namespace keeps its tables' grants, row filters, column masks "
+        "and history; an administrator of the environment can run: "
+        "`lakana ns rename --parts le.gacy --to le_gacy --env dev`"
+    )
+
+    CatalogService(session, StorageResolver(session), AllowAllAuthorization()).rename_namespace(
+        principal, "dev", NamespacePath(("le.gacy",)), "le_gacy"
+    )
+    renamed = queries.submit_query(principal, "dev", "SELECT * FROM le_gacy.sales")
+    run_one(session, renamed.id, AllowAllAuthorization())
+    session.refresh(renamed)
+    assert renamed.status == QueryRunStatus.SUCCEEDED, renamed.error_message
+    assert renamed.result_rows == 3
+
+
+@pytest.mark.parametrize("legacy", [True, False], ids=["legacy-exists", "no-legacy"])
+def test_a_reader_who_may_not_read_a_dotted_table_gets_the_same_answer_either_way(
+    session: Session, principal: PrincipalRef, tmp_path: Path, legacy: bool
+) -> None:
+    """Without the read right, `gold.a.b` fails alike whether or not `gold."a.b"` exists."""
+    _sales(session, principal, tmp_path)
+    if legacy:
+        session.execute(update(Table).where(Table.name == "sales").values(name="a.b"))
+        session.commit()
+    run = QueryService(session, AllowAllAuthorization()).submit_query(
+        principal, "dev", "SELECT * FROM gold.a.b"
+    )
+    run_one(session, run.id, ActionAllowList(Action.SUBMIT_QUERY))
+    session.refresh(run)
+    assert run.status == QueryRunStatus.FAILED
+    assert run.error_cause == "permission_denied"
+    assert run.error_message == "Resolving the tables this query reads failed (PermissionDenied)."
 
 
 def test_a_pivot_with_its_values_listed_returns_rows(

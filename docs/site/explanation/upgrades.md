@@ -178,6 +178,36 @@ answers of `GET` and `PATCH /api/v1/settings/sign-in` gain `default_token_days`,
 settings and their bounds, a listed token `exceeds_policy`, a new token `expires_at`, and
 `GET /api/v1/whoami` `expiring_tokens`.
 
+### Rename a name with a dot inside one part; queries of its tables are refused until then
+
+No migration, and nothing to do unless Lakana names such a name. A namespace or table created
+before dots in names were refused may still hold a dot inside one part, such as a namespace
+`le.gacy`. A dotted name splits on every dot, so a query of `le.gacy.orders` read another table, or
+none. Now:
+
+- **The server starts as always** and lists every such name in one warning in its log, each with
+  the command that renames it. An administrator sees each one under **Needs your attention** on
+  Home as **Rename needed**, with its command. A name inside a namespace that is listed appears
+  once that namespace is renamed.
+- **A query or a preview of such a table is refused**, to anyone who may read it, with the cause
+  and the command. Everything else works as before.
+- **Rename it with the command,** such as `lakana ns rename --parts le.gacy --to le_gacy --env
+  prod` or `lakana table rename --parts gold q1.v2 --to q1_v2 --env prod`. `--parts` names each
+  part as its own argument. A namespace rename needs `MANAGE_ENVIRONMENT`; a table rename
+  `DROP_TABLE` and `CREATE_TABLE`. The tables keep their grants, row filters, column masks and
+  history, grants on a renamed namespace move to its new path, and a table dropped below it is
+  restored there within its undo period. Then change the queries, views
+  and project files that named the old name.
+
+The two commands rename any namespace or table, not only these: `lakana ns rename gold.team --to
+people` and `lakana table rename gold.people.orders --to sales_orders`, with
+`client.namespaces.rename` and `client.tables.rename` in the SDK and
+`POST /api/v1/environments/{env}/namespace-renames` and `…/table-renames` in the REST API. Each
+rename is recorded, as the new audit events `NAMESPACE_RENAMED` and `TABLE_RENAMED`; a rename
+through the Iceberg REST catalog records `TABLE_RENAMED` too. The dotted names stay what the
+audit log, the lineage and the API store, so nothing already recorded changes. See
+[A name with a dot inside one part](../how-to/organise-tables-in-namespaces.md#a-name-with-a-dot-inside-one-part).
+
 ### A history table can take a new column
 
 Migration `0092` adds the table `history_waiting_fills`; nothing in it has to be filled. A history
