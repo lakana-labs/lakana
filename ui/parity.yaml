@@ -175,6 +175,11 @@
   }
 "ns create": { class: ui, part: 3, done: true, note: "properties are set from the CLI" }
 "ns delete": { class: ui, part: 3, done: true }
+"ns rename":
+  {
+    class: git,
+    reason: "a rename runs from the command that Needs your attention names for a name with a dot in one part (#563); no screen renames",
+  }
 "ns get":
   {
     class: read,
@@ -312,6 +317,11 @@
 "table retention": { class: ui, part: 3, done: true }
 "table undrop": { class: ui, part: 3, done: true }
 "table rebuild": { class: ui, part: 3, done: true }
+"table rename":
+  {
+    class: git,
+    reason: "a rename runs from the command that Needs your attention names for a name with a dot in one part (#563); no screen renames",
+  }
 "task history":
   {
     class: git,
@@ -770,7 +780,17 @@
   { class: ui, part: 3, done: true }
 "POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/undrop":
   { class: ui, part: 3, done: true }
+"POST /api/v1/environments/{env}/namespace-renames":
+  {
+    class: git,
+    reason: "a rename runs from the command that Needs your attention names for a name with a dot in one part (#563); no screen renames",
+  }
 "POST /api/v1/environments/{env}/queries": { class: ui, part: 4, done: true }
+"POST /api/v1/environments/{env}/table-renames":
+  {
+    class: git,
+    reason: "a rename runs from the command that Needs your attention names for a name with a dot in one part (#563); no screen renames",
+  }
 "POST /api/v1/environments/{env}/queries/{query_id}/cancel": { class: ui, part: 4, done: true }
 "POST /api/v1/environments/{env}/runs":
   {

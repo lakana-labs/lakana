@@ -52,7 +52,8 @@ from pyiceberg.table.update import (
 from pyiceberg.types import NestedField
 from sqlalchemy import String, cast, delete, event, func, null, or_, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
-from sqlalchemy.orm import ORMExecuteState, Session, SessionTransaction
+from sqlalchemy.orm import InstrumentedAttribute, ORMExecuteState, Session, SessionTransaction
+from sqlalchemy.sql.elements import ColumnElement
 
 from lakana_core.artifacts.store import current_version, version_row
 from lakana_core.audit.service import AuditService
@@ -69,6 +70,7 @@ from lakana_core.auth import (
     PrincipalRef,
     RunContext,
     Securable,
+    SecurableKind,
     permits_each,
 )
 from lakana_core.catalog.append import (
@@ -402,6 +404,7 @@ from lakana_core.models import (
     RowFilter,
     Table,
     TableHealthSignal,
+    TableLocation,
     TableLocationState,
     TableType,
     TaskRun,
@@ -580,6 +583,27 @@ def _holds(template: str, namespace: NamespacePath, n: int) -> str:
         The message, with the plural ``s`` only when `n` is not 1.
     """
     return template.format(namespace=namespace, n=n, s="" if n == 1 else "s")
+
+
+def _at_or_below(
+    column: InstrumentedAttribute[str] | InstrumentedAttribute[str | None], joined: str
+) -> ColumnElement[bool]:
+    """Match a stored namespace path that is `joined` or lies below it.
+
+    Parameters
+    ----------
+    column
+        A column of stored (unit-separator-joined) namespace paths.
+    joined
+        The stored path.
+
+    Returns
+    -------
+    ColumnElement of bool
+        The condition; a ``%`` or ``_`` in the path matches itself only.
+    """
+    below = escape_like(joined + NAMESPACE_SEPARATOR) + "%"
+    return or_(column == joined, column.like(below, escape="\\"))
 
 
 def _name_taken_message(existing: Table, name: str, namespace: NamespacePath) -> str:
@@ -3113,6 +3137,180 @@ class CatalogService:
         if len(held) > artifacts:
             raise ConflictError(_holds(NAMESPACE_HOLDS_TABLES, path, len(held) - artifacts))
         raise ConflictError(_holds(NAMESPACE_HOLDS_ARTIFACTS, path, artifacts))
+
+    def rename_namespace(
+        self, p: PrincipalRef, environment: str, path: NamespacePath, new_name: str
+    ) -> NamespacePath:
+        """Give a namespace's last part a new name, with everything below it.
+
+        Its child namespaces, tables, views and artifacts move with it; no data moves. Every
+        grant, row filter and column mask of a table keeps its binding to the table's id, and
+        only its display-only namespace column is rewritten. A namespace grant is bound by the
+        path itself, so every live one on the namespace or below it is rewritten to the new
+        path, and keeps applying there. A table dropped below it moves too: its tombstone's
+        namespace is rewritten, so it is listed and restored under the new path. One
+        `NAMESPACE_RENAMED` audit event records both dotted paths and how many namespace grants
+        moved, in the transaction of the change.
+
+        Authorized with `MANAGE_ENVIRONMENT`: the rename moves every table below the
+        namespace and the namespace grants of other people with it. It is how a namespace
+        whose name holds a dot, from before dots were refused, is renamed
+        (`lakana_core.catalog.legacy_names`); the old path may hold dots, the new last part
+        follows the rules of a new name.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        environment
+            Environment name.
+        path
+            The namespace to rename. A path with no row of its own but namespaces below it is
+            renamed too, since a namespace's parents need not exist.
+        new_name
+            The new last part.
+
+        Returns
+        -------
+        NamespacePath
+            The new path.
+
+        Raises
+        ------
+        ValidationError
+            If `new_name` breaks the rules of a new name (it holds a dot, for one).
+        PermissionDenied
+            Without `MANAGE_ENVIRONMENT` on the environment.
+        NotFoundError
+            If the environment does not exist, or no namespace has this path or lies below it.
+        AlreadyExistsError
+            If a namespace has the new path or lies below it.
+        ConflictError
+            If a deployed project builds a table below the namespace or declares one of the
+            new names (`GIT_OWNED_RENAME`, `GIT_OWNED_CREATE`), or the write failed for another
+            reason.
+        """
+        validate_path_component(new_name, what="Namespace component")
+        check_new_name(new_name, what="Namespace component")
+        destination = NamespacePath((*path.parts[:-1], new_name))
+        self._authz.authorize(
+            p, Action.MANAGE_ENVIRONMENT, Securable.environment_scope(environment)
+        )
+        self._guard.check(p, environment, WriteOperation.RENAME_NAMESPACE, path.parts)
+        env = self._find_environment(environment)
+        environment_id = env.id
+        old, new = path.joined(), destination.joined()
+        moved = list(
+            self._session.execute(
+                select(Namespace)
+                .where(
+                    Namespace.environment_id == environment_id, _at_or_below(Namespace.path, old)
+                )
+                .with_for_update()
+            ).scalars()
+        )
+        if not moved:
+            raise NotFoundError(f"Namespace {shown(str(path))} not found in {environment!r}.")
+        taken = self._session.execute(
+            select(func.count())
+            .select_from(Namespace)
+            .where(Namespace.environment_id == environment_id, _at_or_below(Namespace.path, new))
+        ).scalar_one()
+        if taken:
+            raise AlreadyExistsError(
+                f"Namespace {shown(str(destination))} already exists in {environment!r}; "
+                "choose another name."
+            )
+
+        def renamed(joined: str) -> str:
+            return new + joined[len(old) :]
+
+        paths = {ns.id: ns.path for ns in moved}
+        held = self._session.execute(
+            select(Table.id, Table.name, Table.namespace_id, Table.table_type).where(
+                Table.namespace_id.in_(list(paths))
+            )
+        ).all()
+        for _table_id, name, namespace_id, table_type in held:
+            source = TableRef(environment, NamespacePath.parse(paths[namespace_id]), name)
+            refuse_owned_drop(
+                self._session,
+                self._authz,
+                p,
+                source,
+                environment_id,
+                table_kind(table_type),
+                rename=True,
+            )
+            target = TableRef(environment, NamespacePath.parse(renamed(paths[namespace_id])), name)
+            refuse_declared_name(self._session, self._authz, p, target, environment_id)
+        for ns in moved:
+            ns.path = renamed(ns.path)
+        by_namespace: dict[uuid.UUID, list[uuid.UUID]] = {}
+        for table_id, _name, namespace_id, _table_type in held:
+            by_namespace.setdefault(namespace_id, []).append(table_id)
+        for namespace_id, table_ids in by_namespace.items():
+            for bound in (Grant, RowFilter, ColumnMask):
+                self._session.execute(
+                    update(bound)
+                    .where(bound.table_id.in_(table_ids))
+                    .values(namespace=renamed(paths[namespace_id]))
+                )
+        namespace_grants = list(
+            self._session.execute(
+                select(Grant).where(
+                    Grant.kind == SecurableKind.NAMESPACE,
+                    Grant.environment_id == environment_id,
+                    Grant.revoked_at.is_(None),
+                    _at_or_below(Grant.namespace, old),
+                )
+            ).scalars()
+        )
+        for grant in namespace_grants:
+            # `at_or_below` matched it, so its namespace is set.
+            grant.namespace = renamed(str(grant.namespace))
+        # A table dropped below the namespace is found by the parts its tombstone stores, so
+        # they move too: it is listed and restored under the new path until its undo period ends.
+        moved_parts = len(path.parts)
+        for record in self._session.scalars(
+            select(TableLocation).where(
+                TableLocation.environment_id == environment_id,
+                TableLocation.state == TableLocationState.DROPPED,
+            )
+        ):
+            snapshot = record.dropped_table
+            if snapshot and snapshot["namespace"][:moved_parts] == list(path.parts):
+                record.dropped_table = {
+                    **snapshot,
+                    "namespace": [*destination.parts, *snapshot["namespace"][moved_parts:]],
+                }
+        AuditService(self._session).record(
+            p.id,
+            AuditEventType.NAMESPACE_RENAMED,
+            securable=Securable.namespace_scope(environment, destination),
+            detail={
+                "namespace": str(path),
+                "renamed_to": str(destination),
+                "moved_grants": len(namespace_grants),
+            },
+        )
+        try:
+            self._guard.record_pending()
+            self._session.commit()
+        except IntegrityError as exc:
+            self._session.rollback()
+            # Another writer took the new path between the check above and this write (the
+            # unique constraint arbitrates), or a live namespace grant there collides with a
+            # moved one.
+            logger.warning(
+                "A namespace rename failed on an integrity error: %s", type(exc).__name__
+            )
+            raise ConflictError(
+                f"Could not rename namespace {shown(str(path))} to {shown(str(destination))} "
+                f"in {environment!r}: the write failed. Check that the new name is free, then "
+                "try again."
+            ) from exc
+        return destination
 
     def update_namespace_properties(
         self,
@@ -11277,6 +11475,61 @@ class CatalogService:
         ]
 
     def rename_table(self, p: PrincipalRef, source: TableRef, destination: TableRef) -> LoadedTable:
+        """Move a table to a new namespace or name, for the Iceberg REST catalog.
+
+        The checks and the change are `_move_table`'s; a view is refused, since the Iceberg
+        REST catalog exposes tables only.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        source
+            The table to move.
+        destination
+            Where to move it.
+
+        Returns
+        -------
+        LoadedTable
+            The table at its new reference.
+        """
+        row = self._move_table(p, source, destination, include_views=False)
+        return self._to_loaded_table(destination, row)
+
+    def rename_in_place(self, p: PrincipalRef, source: TableRef, new_name: str) -> TableRef:
+        """Give a table, view or external table a new name in its own namespace.
+
+        The platform API's rename (`lakana table rename`). The checks and the change are
+        `_move_table`'s. It is how a table whose name holds a dot, from before dots were
+        refused, is renamed (`lakana_core.catalog.legacy_names`).
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        source
+            The table to rename; its namespace and name may hold dots.
+        new_name
+            The new name, which follows the rules of a new name.
+
+        Returns
+        -------
+        TableRef
+            The table's new reference.
+        """
+        destination = TableRef(source.environment, source.namespace, new_name)
+        self._move_table(p, source, destination, include_views=True)
+        return destination
+
+    def _move_table(
+        self,
+        p: PrincipalRef,
+        source: TableRef,
+        destination: TableRef,
+        *,
+        include_views: bool,
+    ) -> Table:
         """Move a table to a new namespace or name.
 
         Authorization is checked against **both** securables before
@@ -11295,7 +11548,8 @@ class CatalogService:
         keeps that binding and so keeps applying at the new
         name; only their display-only `namespace`/`table` columns are
         updated here, in the same transaction, so they stay accurate for
-        anyone reading them directly rather than through the id.
+        anyone reading them directly rather than through the id. One `TABLE_RENAMED` audit
+        event records both dotted names, in the same transaction.
 
         Parameters
         ----------
@@ -11305,11 +11559,14 @@ class CatalogService:
             The table to move.
         destination
             Where to move it.
+        include_views
+            Rename a view too; the Iceberg REST catalog, which exposes tables only, leaves it
+            `False`.
 
         Returns
         -------
-        LoadedTable
-            The table at its new reference.
+        Table
+            The moved row.
 
         Raises
         ------
@@ -11319,8 +11576,8 @@ class CatalogService:
             checked, so a table named before that rule can be renamed away.
         NotFoundError
             If the source table or the destination namespace does not
-            exist, or the source is a view or an artifact (an artifact is
-            never renamed).
+            exist, or the source is a view (unless `include_views`) or an artifact (an
+            artifact is never renamed on its own).
         AlreadyExistsError
             If a table, view or artifact already exists at the destination,
             also when another writer took the name at the same moment; for an
@@ -11354,7 +11611,7 @@ class CatalogService:
                 f"({source.environment!r} to {destination.environment!r})."
             )
         source_ns, row = self._find_table(source)
-        if row.table_type is TableType.VIEW:
+        if row.table_type is TableType.VIEW and not include_views:
             raise NotFoundError(f"{source.dotted()} is a view; views can't be renamed here.")
         if row.table_type is TableType.ARTIFACT:
             raise NotFoundError(f"{source.dotted()} is an artifact; artifacts can't be renamed.")
@@ -11380,6 +11637,14 @@ class CatalogService:
                     .where(bound.table_id == row.id)
                     .values(namespace=destination_namespace, table=destination.name)
                 )
+            AuditService(self._session).record(
+                p.id,
+                AuditEventType.TABLE_RENAMED,
+                securable=Securable.table_scope(
+                    destination.environment, destination.namespace, destination.name
+                ),
+                detail={"table": source.dotted(), "renamed_to": destination.dotted()},
+            )
             self._guard.record_pending()
             self._session.commit()
         except IntegrityError as exc:
@@ -11405,7 +11670,7 @@ class CatalogService:
                 f"{destination.namespace}: the write failed for a reason other than a name "
                 "collision. Check that the namespace still exists, then try again."
             ) from exc
-        return self._to_loaded_table(destination, row)
+        return row
 
     def table_exists(self, p: PrincipalRef, ref: TableRef) -> bool:
         """Report whether a table exists.

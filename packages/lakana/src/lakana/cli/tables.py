@@ -32,6 +32,7 @@ from lakana._models import (
 from lakana.cli import _files, _output, _retention
 from lakana.cli._break_glass import BREAK_GLASS, REASON, break_glass_reason, warn_break_glass
 from lakana.cli._paging import CURSOR, LIMIT, more_results
+from lakana.cli._renames import PARTS, name_parts
 from lakana.cli._state import CliError, CliState, confirm, resolve_environment, state_of
 from lakana.cli.artifacts import human_size
 from lakana.cli.checks import check_shown, withheld_line
@@ -1658,6 +1659,53 @@ def undrop(
     if new_name is not None:
         message += f" as {_output.inline(f'{table.namespace}.{table.name}')}"
     _output.done(state, message, table)
+
+
+@table_app.command("rename")
+def rename(
+    ctx: typer.Context,
+    names: Annotated[list[str], typer.Argument(help="The table's qualified name, or its parts.")],
+    to: Annotated[str, typer.Option("--to", help="The new name, in the same namespace.")],
+    parts: PARTS = False,
+    env: _ENV = None,
+    break_glass: BREAK_GLASS = False,
+    reason: REASON = None,
+) -> None:
+    """Give table NAME a new name in its namespace; it keeps its grants, filters, masks and history.
+
+    No data moves. Needs the rights to drop the table and to create the new name. A table a
+    deployed project builds is renamed in git. A name from before dots were refused, with a
+    dot inside one part, is named with `--parts`, one argument per part:
+    `lakana table rename --parts gold a.b --to a_b`. Needs `DROP_TABLE` and `CREATE_TABLE`.
+
+    Parameters
+    ----------
+    ctx
+        The Typer context.
+    names
+        The qualified name, or with `--parts` its parts.
+    to
+        `--to`: the new name.
+    parts
+        `--parts`.
+    env
+        The environment.
+    break_glass
+        `--break-glass`.
+    reason
+        `--reason`.
+    """
+    state = state_of(ctx)
+    environment = resolve_environment(state, env)
+    glass = break_glass_reason(break_glass, reason, environment)
+    table = name_parts(names, parts, "table rename")
+    renamed = state.client().tables.rename(environment, table, to, break_glass_reason=glass)
+    _output.done(
+        state,
+        f"Renamed table {_output.inline(environment)}/{_output.inline('.'.join(table))} to "
+        f"{_output.inline(renamed)}",
+        {"environment": environment, "name": renamed},
+    )
 
 
 @table_app.command("rebuild")

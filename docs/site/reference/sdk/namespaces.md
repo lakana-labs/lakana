@@ -120,3 +120,27 @@ Drop a namespace.
 |---|---|
 | `lakana.NotFound` | If no such namespace exists. |
 | `lakana.Conflict` | If the namespace still contains tables or child namespaces. |
+
+### `client.namespaces.rename`
+
+Signature: `client.namespaces.rename(environment: str, namespace: str | Sequence[str], new_name: str, *, break_glass_reason: str | None = None) -> str`
+
+Give a namespace's last part a new name, with everything below it.
+
+Its child namespaces, tables, views and artifacts move with it; no data moves. The tables keep their grants, row filters, column masks and history, and grants on the namespace and below it move to the new path. Needs `MANAGE_ENVIRONMENT`.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `namespace` | `str | Sequence[str]` | required | Dot-joined namespace path, such as `"gold.sales"`; or its parts, such as `["le.gacy"]`, to name a namespace whose name holds a dot, from before dots were refused, exactly. |
+| `new_name` | `str` | required | The new last part, without a dot. |
+| `break_glass_reason` | `str | None` | `None` | Write to a protected environment outside a run: 10-500 characters, needs `MANAGE_ENVIRONMENT`, audited. |
+
+Returns: `str`. The new dotted path.
+
+| Error | When |
+|---|---|
+| `lakana.ValidationError` | If `namespace` has no part, or the server refuses `new_name`. |
+| `lakana.NotFound` | If no namespace has this path or lies below it. |
+| `lakana.Conflict` | If the new path is taken, or a deployed project builds a table below the namespace. |
+| `lakana.PermissionDenied` | Without `MANAGE_ENVIRONMENT` on the environment. |

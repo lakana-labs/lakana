@@ -63,6 +63,26 @@ describe("Attention", () => {
     expect(await within(await region()).findByText("Nothing needs your attention.")).toBeVisible();
   });
 
+  it("shows a name to rename with its command, opening nothing", async () => {
+    renderShell("/", {
+      routes: answering([
+        {
+          ...once("legacy_name", "dev", "le.gacy", "le.gacy"),
+          command: "lakana ns rename --parts le.gacy --to le_gacy --env dev",
+        },
+      ]),
+    });
+
+    const row = (await within(await region()).findByText("le.gacy")).closest("tr");
+    expect(row).not.toBeNull();
+    const cells = within(row as HTMLElement);
+    expect(cells.getByText("Rename needed")).toBeVisible();
+    expect(
+      cells.getByText("lakana ns rename --parts le.gacy --to le_gacy --env dev"),
+    ).toBeVisible();
+    expect(cells.queryByRole("link")).toBeNull();
+  });
+
   it.each([
     [0, "daily_sales", "Run failed", "prod", "/jobs/prod/runs/run-1"],
     [

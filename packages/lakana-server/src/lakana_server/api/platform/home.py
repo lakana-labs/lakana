@@ -136,8 +136,10 @@ def read_attention(
     (`credential.actions` holds `rotate` for them; `POST
     /api/v1/environments/{env}/stored-credentials/{id}/rotated`).
     An administrator also sees the late tables, the checks whose newest result failed or
-    errored, the open recovery links, the lost workers and their own queries that failed in
-    that time. Anyone else also sees the late tables and failed checks among the tables they
+    errored, the open recovery links, the lost workers, their own queries that failed in
+    that time, and every namespace or table name with a dot inside one part, which no query can
+    name until it is renamed (`legacy_name`, with the command that renames it in `command`).
+    Anyone else also sees the late tables and failed checks among the tables they
     read in the last seven days or opened, and their own queries that failed in that time. A
     row you may no longer read is left out, never refused. At most 50 rows, newest first. A
     task or CI token is refused with 403: this is a person's list.
@@ -166,6 +168,7 @@ def read_attention(
                 count=item.count,
                 since=item.since,
                 credential=None if item.stored is None else _stored_out(item.stored),
+                command=item.command,
             )
             for item in items
         ],

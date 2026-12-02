@@ -1517,6 +1517,7 @@ def test_a_claim_form_task_may_do_only_what_the_literal_list_says(
                 WriteOperation.CREATE_NAMESPACE,
                 WriteOperation.DROP_NAMESPACE,
                 WriteOperation.UPDATE_NAMESPACE,
+                WriteOperation.RENAME_NAMESPACE,
             }
             else "its own asset",
         )

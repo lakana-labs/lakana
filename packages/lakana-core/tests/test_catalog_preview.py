@@ -26,8 +26,6 @@ from lakana_core.catalog.preview import (
     PREVIEW_NOT_FOR_A_TASK,
     PREVIEW_ROW_LIMIT,
     preview_needs_submit_query_message,
-    preview_of_a_dotted_name_message,
-    preview_of_a_dotted_table_name_message,
     preview_of_an_artifact_message,
     preview_parts,
     preview_sql,
@@ -261,29 +259,30 @@ def _refusal_of_a_dotted_name(
     return str(caught.value)
 
 
-def test_a_table_in_a_namespace_with_a_dot_is_refused_with_the_cause(
+def test_a_table_in_a_namespace_with_a_dot_is_refused_with_the_rename_command(
     session: Session, principal: PrincipalRef
 ) -> None:
-    """No query can name such a table yet; the next step is renaming the namespace."""
+    """No query can name such a table; the next step is the command that renames the namespace."""
     refusal = _refusal_of_a_dotted_name(session, principal, "legacy.ns", "t")
 
-    assert refusal == preview_of_a_dotted_name_message("legacy.ns.t")
     assert refusal == (
-        "legacy.ns.t is in a namespace whose name contains a dot, which a query cannot name "
-        "yet; rename the namespace to preview it."
+        "legacy.ns.t is in the namespace legacy.ns, whose name holds a dot, so no query can "
+        "name it. Renaming the namespace keeps its tables' grants, row filters, column masks "
+        "and history; an administrator of the environment can run: "
+        "`lakana ns rename --parts legacy.ns --to legacy_ns --env dev`"
     )
 
 
-def test_a_table_whose_own_name_has_a_dot_is_told_to_rename_the_table(
+def test_a_table_whose_own_name_has_a_dot_is_told_the_command_that_renames_it(
     session: Session, principal: PrincipalRef
 ) -> None:
-    """The dot is in the table's name, so renaming the namespace would not help."""
+    """The dot is in the table's name, so the command renames the table, not the namespace."""
     refusal = _refusal_of_a_dotted_name(session, principal, "gold", "a.b")
 
-    assert refusal == preview_of_a_dotted_table_name_message("gold.a.b")
     assert refusal == (
-        "gold.a.b has a table name that contains a dot, which a query cannot name yet; "
-        "rename the table to preview it."
+        "gold.a.b has a dot in its name, so no query can name it. Renaming it keeps its "
+        "grants, row filters, column masks and history; an administrator of the environment "
+        "can run: `lakana table rename --parts gold a.b --to a_b --env dev`"
     )
 
 

@@ -42,6 +42,7 @@ const GLYPHS: Record<AttentionKind, StatusKind> = {
   recovery_link_open: "warning",
   worker_lost: "failed",
   credential_stored: "warning",
+  legacy_name: "warning",
 };
 
 /** How many characters of a commit a stored credential's row shows. */
@@ -195,6 +196,9 @@ function Rows({ items, truncated, expanded, setExpanded, reload }: RowsProps): J
   }, [expanded, table]);
   const shown = expanded ? items : items.slice(0, SHOWN);
   const secondLine = (item: AttentionItemOut): string => {
+    if (item.command != null) {
+      return item.command;
+    }
     if (item.credential) {
       return t("home.attention.credential", {
         line: String(item.credential.line),

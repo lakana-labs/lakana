@@ -161,7 +161,7 @@ SHOWN_FIELDS: frozenset[str] = frozenset(
         "manifest_sha256",
         "mode",
         "name",
-        # a namespace's dotted path (`NAMESPACE_CREATED`, `NAMESPACE_DROPPED`)
+        # a namespace's dotted path (`NAMESPACE_CREATED`, `NAMESPACE_DROPPED`, `NAMESPACE_RENAMED`)
         "namespace",
         "operation",
         # a saved query's owner: a principal's name, `null` once that principal is deleted
@@ -242,6 +242,8 @@ SHOWN_FIELDS: frozenset[str] = frozenset(
         "kept_reason",
         "kept_restored",
         "kept_unknown",
+        # how many namespace grants a namespace rename moved to the new path
+        "moved_grants",
         "note",
         "outcome",
         "problem",
@@ -321,6 +323,8 @@ SHOWN_FIELDS: frozenset[str] = frozenset(
         "previous_days",
         "purge_after",
         "removed",
+        # the new dotted name of a renamed namespace or table (`NAMESPACE_RENAMED`, `TABLE_RENAMED`)
+        "renamed_to",
         "restored_policies",
         "retention",
         "retention_cleared",

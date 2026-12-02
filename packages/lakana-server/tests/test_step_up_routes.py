@@ -1146,6 +1146,10 @@ NO_STEP_UP: dict[tuple[str, str], str] = {
         "/api/v1/environments/{env}/saved-queries/{saved_query_id}",
     ): "removes text; the owner or an administrator",
     ("POST", "/api/v1/environments/{env}/namespaces"): "data operation under existing rights",
+    ("POST", "/api/v1/environments/{env}/namespace-renames"): (
+        "moves other people's grants with their namespace; nobody's access changes"
+    ),
+    ("POST", "/api/v1/environments/{env}/table-renames"): "data operation; moves no data",
     (
         "POST",
         "/api/v1/environments/{env}/namespaces/{path}/tables",

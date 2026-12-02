@@ -153,6 +153,23 @@ Works until the end of the undo period that `lakana table list NAMESPACE --dropp
 | `--break-glass` | flag | off | Write to a protected environment outside a run (needs MANAGE_ENVIRONMENT; audited). |
 | `--reason` | text | none | Why, 10-500 characters on one line (with --break-glass). |
 
+## `lakana table rename`
+
+Usage: `lakana table rename [OPTIONS] {names}...`
+
+Give table NAME a new name in its namespace; it keeps its grants, filters, masks and history.
+
+No data moves. Needs the rights to drop the table and to create the new name. A table a deployed project builds is renamed in git. A name from before dots were refused, with a dot inside one part, is named with `--parts`, one argument per part: `lakana table rename --parts gold a.b --to a_b`. Needs `DROP_TABLE` and `CREATE_TABLE`.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `NAMES` | text, repeatable | required | The table's qualified name, or its parts. |
+| `--to` | text | required | The new name, in the same namespace. |
+| `--parts` | flag | off | Each argument is one part of the name, so a part with a dot in it is named exactly. |
+| `--env` | text | none | Environment (default: the profile's). |
+| `--break-glass` | flag | off | Write to a protected environment outside a run (needs MANAGE_ENVIRONMENT; audited). |
+| `--reason` | text | none | Why, 10-500 characters on one line (with --break-glass). |
+
 ## `lakana table rebuild`
 
 Usage: `lakana table rebuild [OPTIONS] {name}`

@@ -51,7 +51,7 @@ const PLACES: Record<ObjectKind, (environment: string | null, ref: string) => st
  * own and opens its repository's deploys instead (see {@link attentionPath}).
  */
 const ATTENTION_OBJECTS: Record<
-  Exclude<AttentionKind, "deploy_failed" | "credential_stored">,
+  Exclude<AttentionKind, "deploy_failed" | "credential_stored" | "legacy_name">,
   ObjectKind
 > = {
   run_failed: "run",
@@ -88,7 +88,8 @@ export function objectPath(
  * The path a row of Needs your attention opens: a failed run's or check's run, a failed
  * deploy's repository on the Deploys tab of its environment (where its deploys are listed,
  * newest first, each failed one with why it failed), a stored credential's repository there too
- * (its versions are its deploys), or the object's place.
+ * (its versions are its deploys), or the object's place. A name to rename opens nothing: no
+ * page can name it, and its row shows the command that renames it.
  *
  * @param item - The row.
  * @returns The interface path; null when the object has no place.
@@ -96,6 +97,9 @@ export function objectPath(
 export function attentionPath(item: AttentionItemOut): string | null {
   if (item.kind === "deploy_failed") {
     return deploysPath(item.environment, item.title);
+  }
+  if (item.kind === "legacy_name") {
+    return null;
   }
   if (item.kind === "credential_stored") {
     return item.credential ? deploysPath(item.environment, item.credential.repository) : null;
