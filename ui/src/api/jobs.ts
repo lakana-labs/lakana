@@ -1,8 +1,8 @@
 /**
  * The calls of the Jobs screen: an environment's jobs, the runs of every environment and the
- * failed ones, a job and its runs, a run with its tasks, a task's log, starting, pausing and
- * resuming a job, testing its webhook and reading the delivery, cancelling and resuming a run, and
- * the rows a failed check found. The same routes `lakana jobs`, `lakana job`, `lakana runs` and
+ * failed ones, a job and its runs, a run with its tasks, a task's log and its history across
+ * runs, starting, pausing and resuming a job, testing its webhook and reading the delivery,
+ * cancelling and resuming a run, and the rows a failed check found. The same routes `lakana jobs`, `lakana job`, `lakana runs` and
  * `lakana check` use.
  *
  * @packageDocumentation
@@ -282,6 +282,44 @@ export interface TaskAttemptOut {
   /** Bytes read; null when unknown. */
   readonly bytes_read: number | null;
 }
+
+/** One attempt in a task's history across its job's runs (`GET …/tasks/{task}/attempts`). */
+export interface TaskHistoryEntryOut {
+  /** The run the attempt belongs to. */
+  readonly run_id: string;
+  /** The attempt's number within its task run, from 1. */
+  readonly attempt: number;
+  /**
+   * How it ended: `succeeded`, `failed`, `timed_out`, `lost`, `released` or `cancelled`;
+   * `running` while it has not ended. A newer server may send another.
+   */
+  readonly status: string;
+  /** When it started. */
+  readonly started_at: string;
+  /** When it ended; null while it runs. */
+  readonly finished_at: string | null;
+  /** Seconds from start to end; null while it runs. */
+  readonly duration_seconds: number | null;
+  /** Highest resident memory in bytes; null when not measured. */
+  readonly peak_memory_bytes: number | null;
+  /** Processor time in seconds; null when not measured. */
+  readonly cpu_seconds: number | null;
+  /** Bytes read; null when unknown. */
+  readonly bytes_read: number | null;
+  /** Why it failed, when it did and the reason is known; else null. */
+  readonly failure_code: string | null;
+}
+
+/** A page of a task's history, newest first. */
+export interface TaskHistoryPageOut {
+  /** The attempts on this page. */
+  readonly items: readonly TaskHistoryEntryOut[];
+  /** The next page's cursor; null on the last page. */
+  readonly next_cursor: string | null;
+}
+
+/** How many attempts a page of a task's history asks for. */
+const TASK_HISTORY_PAGE = 20;
 
 /** One piece of a task's log. */
 export interface TaskLogOut {
@@ -591,6 +629,40 @@ export function getTaskLog(
     undefined,
     { background: true },
   );
+}
+
+/**
+ * Lists a task's attempts across its job's runs, newest first, one page at a time. It always
+ * names the repository, since several repositories may run a job of the same name.
+ *
+ * @param environment - The environment.
+ * @param repository - The repository the job is in.
+ * @param job - The job's name.
+ * @param task - The task's name (its table, such as `silver.orders`).
+ * @param cursor - The cursor of the page; none or null for the first.
+ * @returns The page, its attempts as `items`.
+ * @throws {ApiError} for a refusal; 404 for a job or task the server does not know, 422 for a
+ *   cursor it did not issue.
+ */
+export async function listTaskHistory(
+  environment: string,
+  repository: string,
+  job: string,
+  task: string,
+  cursor: string | null = null,
+): Promise<TaskHistoryPageOut> {
+  const query = new URLSearchParams({ repository, limit: String(TASK_HISTORY_PAGE) });
+  if (cursor !== null) {
+    query.set("cursor", cursor);
+  }
+  const page = await api.request<{
+    readonly attempts: readonly TaskHistoryEntryOut[];
+    readonly next_cursor: string | null;
+  }>(
+    "GET",
+    withQuery(jobApiPath(environment, job, `/tasks/${encodeURIComponent(task)}/attempts`), query),
+  );
+  return { items: page.attempts, next_cursor: page.next_cursor };
 }
 
 /**

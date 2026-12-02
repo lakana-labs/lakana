@@ -177,6 +177,9 @@
     "attemptOf": "{{n}} of {{max}}",
     "waits": "Waits",
     "attempts": "Attempts",
+    "history": "History of this task",
+    "loadingHistory": "Loading the history of this task…",
+    "noHistory": "This run belongs to no job, so this task has no history across runs.",
     "log": "Log"
   },
   "attempts": {

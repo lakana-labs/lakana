@@ -19,7 +19,7 @@ import { When } from "../cells";
 import { ReadFailed } from "../ReadFailed";
 import { SignalState, SignalValueCells, SignalWhatCells } from "./signalCells";
 import { useTableData } from "./TableContext";
-import { useLaterPages } from "./useLaterPages";
+import { useLaterPages } from "../../shell/useLaterPages";
 import "./tableStrings";
 
 /** Where the strings of the history are. */

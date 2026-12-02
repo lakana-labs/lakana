@@ -100,6 +100,14 @@ of `GET /api/v1/environments/{env}/runs/{run_id}/tasks/{asset}/log`, on the stat
 (`GET /api/v1/environments/{env}/queries/{query_id}`), in the SDK (`Run.tasks[].attempts`,
 `TaskAttempt`, `QueryStatus`), and are described in [the OpenAPI document](../reference/openapi.json).
 
+In the web interface, a task's page (open a task in a run's list of tasks) shows the same figures
+under **Attempts**, and lists below them **History of this task**: the task's attempts across all
+the runs of its job, newest first, with each attempt's outcome, duration, peak memory, processor
+time and bytes read. A dash means the figure was not measured. Each row opens that run's page of
+the task; the attempts of the run you are looking at are named **This run**. **Show more** reads
+older attempts. A run that belongs to no job (an ad-hoc `lakana run`) has no history across runs,
+and its task page says so.
+
 ## Page through a long list
 
 A list shows 100 rows unless you ask for fewer with `--limit`. When there are more, it ends with a

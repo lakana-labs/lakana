@@ -1,0 +1,16 @@
+{
+  "region": "History of {{asset}}",
+  "columns": {
+    "run": "Run",
+    "attempt": "Attempt",
+    "outcome": "Outcome",
+    "duration": "Duration",
+    "memory": "Peak memory",
+    "cpu": "Processor time",
+    "read": "Bytes read"
+  },
+  "thisRun": "This run",
+  "none": "This task has not run before.",
+  "refused": "You cannot see this task's history: it is kept with the runs of the environment {{environment}}, which you may not read. Ask an administrator for read access to {{environment}}.",
+  "showMore": "Show more"
+}

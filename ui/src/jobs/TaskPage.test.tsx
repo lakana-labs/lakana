@@ -2,13 +2,22 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import i18next from "i18next";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { aFailure, aJobRun, anAttempt, aTask, aTaskLog, JOB_RUN_ID } from "../test/jobs";
+import {
+  aFailure,
+  aHistoryEntry,
+  aJobRun,
+  anAttempt,
+  aTask,
+  aTaskLog,
+  JOB_RUN_ID,
+} from "../test/jobs";
 import { held } from "../test/pending";
 import { renderShell } from "../test/render";
 
 const RUN = `/api/v1/environments/prod/runs/${JOB_RUN_ID}`;
 const LOG = `${RUN}/tasks/gold.sales/log`;
 const PAGE = `/jobs/prod/runs/${JOB_RUN_ID}/tasks/gold.sales`;
+const HISTORY = "/api/v1/environments/prod/jobs/nightly_sales/tasks/gold.sales/attempts";
 
 const when = (iso: string): string =>
   new Intl.DateTimeFormat(i18next.language, { dateStyle: "medium", timeStyle: "short" }).format(
@@ -153,6 +162,52 @@ describe("TaskPage", () => {
     expect(screen.getByText("Waits").nextElementSibling).toHaveTextContent(
       "Waits for U+202Esilver.orders.",
     );
+  });
+
+  it("shows the history of the task between its attempts and its log", async () => {
+    renderShell(PAGE, {
+      routes: {
+        [`GET ${RUN}`]: { status: 200, body: aJobRun({ tasks: [FAILED] }) },
+        [`GET ${LOG}`]: { status: 200, body: aTaskLog({ attempts: [anAttempt()] }) },
+        [`GET ${HISTORY}`]: {
+          status: 200,
+          body: { attempts: [aHistoryEntry()], next_cursor: null },
+        },
+      },
+    });
+
+    expect(
+      await screen.findByRole("region", { name: "History of gold.sales" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent),
+    ).toEqual(["Facts", "Attempts", "History of this task", "Log"]);
+    const heading = screen.getByRole("heading", { level: 2, name: "History of this task" });
+    expect(heading).toHaveAttribute("tabindex", "-1");
+    expect(heading.closest("section")).toContainElement(
+      screen.getByRole("region", { name: "History of gold.sales" }),
+    );
+  });
+
+  it("asks nothing about history for a task of a run of no job", async () => {
+    const run = aJobRun({ job: null, trigger: null, tasks: [FAILED] });
+    const { server } = renderShell(PAGE, {
+      routes: {
+        [`GET ${RUN}`]: { status: 200, body: run },
+        [`GET ${LOG}`]: { status: 200, body: aTaskLog() },
+      },
+    });
+
+    expect(
+      await screen.findByText(
+        "This run belongs to no job, so this task has no history across runs.",
+      ),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(server.sent.some((request) => request.path.startsWith(RUN))).toBe(true);
+    });
+    expect(screen.getByRole("heading", { level: 2, name: "History of this task" })).toBeVisible();
+    expect(server.sent.filter((request) => request.path.includes("/attempts"))).toEqual([]);
   });
 
   it("an unknown task is not found with the servers sentence", async () => {

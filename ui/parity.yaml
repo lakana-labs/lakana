@@ -326,11 +326,7 @@
     class: git,
     reason: "a rename runs from the command that Needs your attention names for a name with a dot in one part (#563); no screen renames",
   }
-"task history":
-  {
-    class: git,
-    reason: "after M7: the screen for `task history` comes with #832; until then the CLI and REST API do it",
-  }
+"task history": { class: read, part: 5, done: true, note: "History of this task, on a task's page" }
 "task-token list": { class: ui, part: 7, done: true }
 "task-token mint":
   { class: exception, reason: "debugging tool; minted by the platform for running tasks" }
@@ -477,10 +473,7 @@
 "GET /api/v1/environments/{env}/jobs": { class: read, part: 5, done: true }
 "GET /api/v1/environments/{env}/jobs/{job}": { class: read, part: 5, done: true }
 "GET /api/v1/environments/{env}/jobs/{job}/tasks/{task}/attempts":
-  {
-    class: git,
-    reason: "after M7: the screen for `task history` comes with #832; until then the CLI and REST API do it",
-  }
+  { class: read, part: 5, done: true, note: "History of this task, on a task's page" }
 "GET /api/v1/environments/{env}/namespaces": { class: read, part: 3, done: true }
 "GET /api/v1/environments/{env}/namespaces/{path}":
   {

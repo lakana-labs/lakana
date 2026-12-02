@@ -1,9 +1,10 @@
 /**
- * A task's page: its state and why it failed, its attempts and its log, followed while it runs.
+ * A task's page: its state and why it failed, its attempts, its history across its job's runs and
+ * its log, followed while it runs.
  *
  * @packageDocumentation
  */
-import { type JSX, type ReactNode, useId } from "react";
+import { type JSX, lazy, type ReactNode, type RefObject, Suspense, useId, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router";
 
@@ -25,12 +26,19 @@ import { EXPLAINED, TaskControls } from "./TaskRow";
 import { runTitle, runTrail, useRun } from "./useRun";
 import { useTaskLog } from "./useTaskLog";
 
+const TaskHistory = lazy(() => import("./TaskHistory"));
+
 /** Properties of {@link Panel}. */
 interface PanelProps {
   /** The panel's heading. */
   readonly heading: string;
   /** What the panel holds. */
   readonly children: ReactNode;
+  /**
+   * Makes the heading take the focus by script (`tabIndex={-1}`) and hands it to this ref, for a
+   * list inside that moves the focus to it.
+   */
+  readonly headingRef?: RefObject<HTMLHeadingElement | null>;
 }
 
 /**
@@ -39,13 +47,19 @@ interface PanelProps {
  * @param props - The heading and the content.
  * @param props.heading - The heading.
  * @param props.children - The content.
+ * @param props.headingRef - The ref of a heading that takes the focus by script.
  * @returns The panel.
  */
-function Panel({ heading, children }: PanelProps): JSX.Element {
+function Panel({ heading, children, headingRef }: PanelProps): JSX.Element {
   const id = useId();
   return (
     <section className="flat-panel" aria-labelledby={id}>
-      <h2 className="jobs-panel-heading" id={id}>
+      <h2
+        className="jobs-panel-heading"
+        id={id}
+        ref={headingRef}
+        tabIndex={headingRef === undefined ? undefined : -1}
+      >
         {heading}
       </h2>
       {children}
@@ -134,6 +148,7 @@ function TaskView({ environment, runId, asset }: TaskViewProps): JSX.Element {
   });
   const run = poll.data;
   const task = run?.tasks.find((each) => each.asset === asset);
+  const historyHeading = useRef<HTMLHeadingElement>(null);
   // A run that is gone says so once, above; a task that is gone in a run that is there, here.
   let body: ReactNode = null;
   if (log.gone && !isGone(poll)) {
@@ -148,6 +163,22 @@ function TaskView({ environment, runId, asset }: TaskViewProps): JSX.Element {
         </Panel>
         <Panel heading={t("jobs.taskPage.attempts")}>
           <Attempts asset={asset} attempts={log.attempts} />
+        </Panel>
+        <Panel heading={t("jobs.taskPage.history")} headingRef={historyHeading}>
+          {run !== undefined &&
+            (run.job === null ? (
+              // A run of no job has no history across runs, and the server none to answer.
+              <p>{t("jobs.taskPage.noHistory")}</p>
+            ) : (
+              <Suspense fallback={<Reading label={t("jobs.taskPage.loadingHistory")} />}>
+                <TaskHistory
+                  environment={environment}
+                  run={run}
+                  asset={asset}
+                  heading={historyHeading}
+                />
+              </Suspense>
+            ))}
         </Panel>
         <Panel heading={t("jobs.taskPage.log")}>
           <LogView environment={environment} runId={runId} asset={asset} log={log} />
@@ -170,8 +201,9 @@ function TaskView({ environment, runId, asset }: TaskViewProps): JSX.Element {
 }
 
 /**
- * Renders a task's page: Jobs › environment › job › run › task, its facts, its attempts and its
- * log. A run of no job leaves the job out and names its repository in the run's part.
+ * Renders a task's page: Jobs › environment › job › run › task, its facts, its attempts, its
+ * history across its job's runs and its log. A run of no job leaves the job out and names its
+ * repository in the run's part.
  *
  * @returns The page of the task the address names.
  */

@@ -14,6 +14,7 @@ import {
   listFailedRuns,
   listJobRuns,
   listJobs,
+  listTaskHistory,
   notifyTest,
   pauseJob,
   resumeJob,
@@ -29,6 +30,7 @@ import {
   aDelivery,
   aDeploy,
   aDeployment,
+  aHistoryEntry,
   aFailedRun,
   aFailure,
   aJob,
@@ -37,6 +39,7 @@ import {
   aTaskLog,
   DELIVERY_ID,
   DEPLOY_ID,
+  EARLIER_RUN_ID,
   JOB_RUN_ID,
 } from "../test/jobs";
 import { fakeServer } from "../test/server";
@@ -111,6 +114,58 @@ describe("the job calls", () => {
       "/api/v1/environments/my%20env/runs/x%2Fy",
       "/api/v1/environments/my%20env/runs/r1/tasks/silver.orders/log?offset=0",
       "/api/v1/environments/my%20env/runs/r1/tasks/a%2Fb/log?offset=0",
+    ]);
+  });
+
+  it("lists a task's attempts across runs, naming the run's repository, a page at a time", async () => {
+    const older = aHistoryEntry({
+      run_id: JOB_RUN_ID,
+      attempt: 2,
+      status: "failed",
+      started_at: "2026-11-15T01:00:09Z",
+      failure_code: "build_failed",
+    });
+    const server = fakeServer({
+      "GET /api/v1/environments/prod/jobs/daily_sales/tasks/silver.customers/attempts": (
+        request,
+      ) =>
+        request.path.includes("cursor=c2")
+          ? { status: 200, body: { attempts: [older], next_cursor: null } }
+          : { status: 200, body: { attempts: [aHistoryEntry()], next_cursor: "c2" } },
+    });
+
+    const first = await listTaskHistory("prod", "analytics", "daily_sales", "silver.customers");
+    const second = await listTaskHistory(
+      "prod",
+      "analytics",
+      "daily_sales",
+      "silver.customers",
+      first.next_cursor,
+    );
+
+    expect(first).toEqual({ items: [aHistoryEntry()], next_cursor: "c2" });
+    expect(first.items[0]?.run_id).toBe(EARLIER_RUN_ID);
+    expect(second).toEqual({ items: [older], next_cursor: null });
+    expect(server.sent.map((request) => request.path)).toEqual([
+      "/api/v1/environments/prod/jobs/daily_sales/tasks/silver.customers/attempts?repository=analytics&limit=20",
+      "/api/v1/environments/prod/jobs/daily_sales/tasks/silver.customers/attempts?repository=analytics&limit=20&cursor=c2",
+    ]);
+  });
+
+  it("encodes a task name with a slash or a space", async () => {
+    const server = fakeServer({
+      "GET /api/v1/environments/my env/jobs/a/b/tasks/raw/odd name/attempts": {
+        status: 200,
+        body: { attempts: [], next_cursor: null },
+      },
+    });
+
+    expect(await listTaskHistory("my env", "a repo", "a/b", "raw/odd name", null)).toEqual({
+      items: [],
+      next_cursor: null,
+    });
+    expect(server.sent.map((request) => request.path)).toEqual([
+      "/api/v1/environments/my%20env/jobs/a%2Fb/tasks/raw%2Fodd%20name/attempts?repository=a+repo&limit=20",
     ]);
   });
 

@@ -1,12 +1,12 @@
 /**
  * The pages after the first of a list read page by page, and where the focus goes as they come:
- * shared by a table's Signal history and a check's history.
+ * shared by a table's Signal history, a check's history and a task's history.
  *
  * @packageDocumentation
  */
 import { type RefObject, useEffect, useRef, useState } from "react";
 
-import type { Resource } from "../../shell/useResource";
+import type { Resource } from "./useResource";
 
 /** A page of a list: its items and the cursor of the next page, null after the last. */
 interface Page {
@@ -47,12 +47,15 @@ export interface LaterPages<P extends Page> {
  * @param first - The first page's read.
  * @param readPage - Reads the page at a cursor.
  * @param target - The selector, under `holder`, of the element of each row that takes the focus.
+ * @param given - The heading above the list when the list's owner renders it (a panel's eager
+ *   heading around a lazy list); the hook's own otherwise.
  * @returns The pages and the ways to read on.
  */
 export function useLaterPages<P extends Page>(
   first: Resource<P>,
   readPage: (cursor: string | null) => Promise<P>,
   target: string,
+  given?: RefObject<HTMLHeadingElement | null>,
 ): LaterPages<P> {
   const [later, setLater] = useState<readonly P[]>([]);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -60,7 +63,8 @@ export function useLaterPages<P extends Page>(
   // How many rows there were when Show more was pressed; null when no page is awaited.
   const focusFrom = useRef<number | null>(null);
   const holder = useRef<HTMLDivElement>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
+  const own = useRef<HTMLHeadingElement>(null);
+  const heading = given ?? own;
   const pages = first.data === undefined ? [] : [first.data, ...later];
   const count = pages.reduce((sum, page) => sum + page.items.length, 0);
   const cursor = pages.at(-1)?.next_cursor ?? null;

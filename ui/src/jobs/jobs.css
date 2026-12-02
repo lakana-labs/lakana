@@ -507,3 +507,8 @@ h2.jobs-section-heading {
 .jobs-delivery-why {
   overflow-wrap: anywhere;
 }
+
+/* A task's history scrolls in its own region on a narrow screen, as its attempts do. */
+.list-scroll.jobs-history-scroll .list {
+  min-width: 720px;
+}

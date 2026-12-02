@@ -16,6 +16,7 @@ import type {
   NotificationOut,
   RunOut,
   TaskAttemptOut,
+  TaskHistoryEntryOut,
   TaskLogOut,
   TaskRunOut,
 } from "../api/jobs";
@@ -226,6 +227,32 @@ export function anAttempt(over: Partial<TaskAttemptOut> = {}): TaskAttemptOut {
     peak_memory_bytes: 268_435_456,
     cpu_seconds: 12,
     bytes_read: 52_428_800,
+    ...over,
+  };
+}
+
+/** The id of an earlier run of `nightly_sales`, which `aHistoryEntry` names. */
+export const EARLIER_RUN_ID = "3b4c5d6e-7f80-4912-a3b4-c5d6e7f80912";
+
+/**
+ * An attempt of a task in an earlier run of its job that succeeded, with everything measured,
+ * as `GET …/jobs/{job}/tasks/{task}/attempts` lists it.
+ *
+ * @param over - The fields that differ.
+ * @returns The entry.
+ */
+export function aHistoryEntry(over: Partial<TaskHistoryEntryOut> = {}): TaskHistoryEntryOut {
+  return {
+    run_id: EARLIER_RUN_ID,
+    attempt: 1,
+    status: "succeeded",
+    started_at: "2026-11-16T01:00:07Z",
+    finished_at: "2026-11-16T01:00:48Z",
+    duration_seconds: 41,
+    peak_memory_bytes: 301_989_888,
+    cpu_seconds: 17,
+    bytes_read: 73_400_320,
+    failure_code: null,
     ...over,
   };
 }

@@ -291,7 +291,11 @@ const NAMED_LIMITS = [
   // caught up at most 16 pieces in a row, kept to 2,000,000 characters cut at a line, drawn in
   // memoised parts of 200 lines, with the command that prints it whole and Save log.
   // #856: measured 3.14 kB (2026-11-28) + 10 %, its lists sorting by every column.
-  { name: "the task page", prefix: "TaskPage-", limit: "3.46 kB" },
+  // #832: raised to the measured 3.74 kB (2026-12-03, from 3.13 kB) + 10 %, with the panel History
+  // of this task, its eager heading and loading line, the sentence for a run of no job, and the
+  // lazy import of the history (TaskHistory-, 1.86 kB, within the shared on-demand limit): the
+  // import's list of chunks to preload is about 0.38 kB of this.
+  { name: "the task page", prefix: "TaskPage-", limit: "4.11 kB" },
   // Measured 21.38 kB (2026-11-17) + 10 %: the result grid (React Aria's Table, the cells as
   // text, the Value panel, the masked and cut lines and the grid's strings), which the Preview
   // tab and the Queries screen share; loaded with the first of them.

@@ -380,6 +380,10 @@ fails with `memory`.
 command says so. Name the repository with `--repo` when two repositories have a job with the
 same name, and the environment with `--env`. `--output json` prints every figure for a script.
 
+The web interface shows the same list on a task's page, under **History of this task**: one row
+per attempt across the job's runs, newest first, each opening that run's page of the task, with
+**Show more** for older attempts ([See what a task used](find-a-run.md#see-what-a-task-used)).
+
 A `—`, or a missing part, means nobody measured it. Find the cause in this list; each has a
 next step:
 
