@@ -12,6 +12,8 @@ import {
 
 const KEY = "lakana.preferences";
 const TABLE = "/catalog/prod/gold.sales/fact_sales";
+/** The stubbed table's failed check, named as the server names it: `<namespace>.<table>/<check>`. */
+const CHECK = "gold.sales.fact_sales/unique_sale_id";
 const RUN = "/api/v1/environments/prod/queries/5b0e7c1a-3d2f-4e6a-9b8c-7d6e5f4a3b2c";
 
 /**
@@ -236,8 +238,8 @@ for (const theme of ["light", "dark"] as const) {
         expect(await violations(page), `the join-path dialog at ${width} px`).toEqual([]);
         await page.keyboard.press("Escape");
 
-        await openTable(page, "/health?check=unique_sale_id");
-        const history = page.getByRole("dialog", { name: "History of unique_sale_id" });
+        await openTable(page, `/health?check=${encodeURIComponent(CHECK)}`);
+        const history = page.getByRole("dialog", { name: `History of ${CHECK}` });
         await expect(history.getByText("The table could not be read.")).toBeVisible();
         expect(await violations(page), `the check history at ${width} px`).toEqual([]);
         expect(await sidewaysOverflow(page), `the Health tab at ${width} px`).toBeLessThanOrEqual(
@@ -251,7 +253,7 @@ for (const theme of ["light", "dark"] as const) {
     }) => {
       await page.setViewportSize({ width: 1920, height: 1080 });
       await openTable(page);
-      await expect(page.getByText("Check unique_sale_id failed")).toBeVisible();
+      await expect(page.getByText(`Check ${CHECK} failed`)).toBeVisible();
       const looks = [...(await panelLooks(page))];
       for (const entry of NEW_TABS) {
         await openNewTab(page, entry);
@@ -304,7 +306,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(
         page.getByRole("button", { name: /models\/gold\/fact_sales\.sql/ }),
       ).toBeVisible();
-      await expect(page.getByText("Check unique_sale_id failed")).toBeVisible();
+      await expect(page.getByText(`Check ${CHECK} failed`)).toBeVisible();
       const room = await page.evaluate(() => {
         const scrolling = [document.documentElement, ...document.querySelectorAll("main, body")];
         return scrolling.map((node) => node.scrollHeight - node.clientHeight);
@@ -935,10 +937,10 @@ test.describe("the table page", () => {
     await expect(page).toHaveURL(/\/fact_sales\/health$/);
     await expect(page.getByRole("heading", { level: 2, name: "Checks" })).toBeVisible();
     // A check's row opens its history; Escape closes it, and the focus is back on the row's link.
-    const check = page.getByRole("link", { name: "unique_sale_id", exact: true });
+    const check = page.getByRole("link", { name: CHECK, exact: true });
     await tabTo(page, check);
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("dialog", { name: "History of unique_sale_id" })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: `History of ${CHECK}` })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(check).toBeFocused();

@@ -506,7 +506,7 @@ export const SHOTS: readonly Shot[] = [
     name: "table-health",
     stub: signInAsAdmin,
     path: `${TABLE}/health`,
-    ready: text("unique_sale_id"),
+    ready: text("gold.sales.fact_sales/unique_sale_id"),
   },
   {
     name: "table-used-by",
@@ -528,7 +528,7 @@ export const SHOTS: readonly Shot[] = [
   {
     name: "table-check-history",
     stub: signInAsAdmin,
-    path: `${TABLE}/health?check=unique_sale_id`,
+    path: `${TABLE}/health?check=${encodeURIComponent("gold.sales.fact_sales/unique_sale_id")}`,
     ready: (page) => page.getByRole("dialog").getByText("The table could not be read."),
   },
   { name: "table-access", stub: signInAsAdmin, path: `${TABLE}/access`, ready: text("kim.schulz") },

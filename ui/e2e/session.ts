@@ -440,7 +440,7 @@ const HEALTH = {
   hidden_checks: 0,
   checks: [
     {
-      name: "unique_sale_id",
+      name: "gold.sales.fact_sales/unique_sale_id",
       check: "unique",
       run_id: "5b1f0c52-0e0d-4b0a-9b53-6a53b8d2f001",
       outcome: "failed",
@@ -453,7 +453,7 @@ const HEALTH = {
       finished_at: "2026-11-10T06:05:00Z",
     },
     {
-      name: "amount_positive",
+      name: "gold.sales.fact_sales/amount_positive",
       check: "expression",
       run_id: "5b1f0c52-0e0d-4b0a-9b53-6a53b8d2f002",
       outcome: "passed",

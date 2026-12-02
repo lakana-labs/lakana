@@ -506,7 +506,7 @@ walk(
     await visit(page, `${TABLE}/columns`, ["store_id"]);
     await visit(page, `${TABLE}/lineage`, ["gold.sales.daily_sales"]);
     await visit(page, `${TABLE}/references`, ["gold.dim_store"]);
-    await visit(page, `${TABLE}/health`, ["unique_sale_id"]);
+    await visit(page, `${TABLE}/health`, ["gold.sales.fact_sales/unique_sale_id"]);
     await visit(page, `${TABLE}/access`, ["kim.schulz"]);
     await visit(page, `${TABLE}/preview`, ["customer_email"]);
     await page.getByRole("gridcell").nth(2).click();
@@ -542,8 +542,8 @@ walk(
     await askJoinPath(page, "gold.dim_store");
     await expectMarked(page, "the join-path dialog", ["gold.dim_store"]);
     await page.keyboard.press("Escape");
-    await visit(page, `${TABLE}/health`, ["unique_sale_id"]);
-    await page.getByRole("link", { name: /^unique_sale_id/ }).click();
+    await visit(page, `${TABLE}/health`, ["gold.sales.fact_sales/unique_sale_id"]);
+    await page.getByRole("link", { name: /^gold\.sales\.fact_sales\/unique_sale_id/ }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await expectMarked(page, "the check history dialog", ["The table could not be read."]);
     await page.keyboard.press("Escape");
