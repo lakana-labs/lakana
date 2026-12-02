@@ -5,6 +5,21 @@
     "queued": "Queued",
     "retrying": "Retrying"
   },
+  "events": {
+    "failed": "Run failed",
+    "recovered": "Run recovered",
+    "columns_changed": "Columns changed",
+    "health": "Health signal",
+    "test": "Test message"
+  },
+  "columns": {
+    "event": "Event",
+    "when": "When",
+    "outcome": "Outcome",
+    "why": "Why"
+  },
+  "queuedAt": "queued {{when}}",
+  "attemptOf": "attempt {{n}} of {{max}}",
   "whatItMeans": "What this means",
   "lastAnswer": "Last answer: <reason/>",
   "test": {

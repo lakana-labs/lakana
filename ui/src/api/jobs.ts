@@ -245,6 +245,8 @@ export interface RunOut {
   readonly job: string | null;
   /** What started it; null for an ad-hoc run. */
   readonly trigger: "schedule" | "api" | "manual" | "deploy" | null;
+  /** Its notifications and how each was delivered, oldest first; empty in a listing. */
+  readonly notifications: readonly NotificationOut[];
   /** How many tasks ended `failed`; also in a listing. */
   readonly failed_tasks: number;
   /** How many tasks the run has. */

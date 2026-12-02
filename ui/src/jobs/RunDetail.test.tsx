@@ -5,7 +5,8 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { RunOut } from "../api/jobs";
-import { aFailure, aJobRun, aTask, JOB_RUN_ID } from "../test/jobs";
+import { aFailure, aJobRun, aNotification, aTask, JOB_RUN_ID } from "../test/jobs";
+import { renderShell } from "../test/render";
 import { type FakeRoute, fakeServer } from "../test/server";
 import { sortBy, sortState } from "../test/sorting";
 import { RunDetail } from "./RunDetail";
@@ -100,6 +101,29 @@ function row(asset: string): HTMLElement {
   }
   return tr;
 }
+
+/** A run that failed and then recovered: two messages, the second being tried again. */
+const NOTIFIED: RunOut = aJobRun({
+  notifications: [
+    aNotification({
+      id: "2a3b4c5d-6e7f-4081-92a3-b4c5d6e7f809",
+      event: "failed",
+      state: "delivered",
+      attempts: 1,
+      created_at: "2026-11-17T01:00:41Z",
+      delivered_at: "2026-11-17T01:00:44Z",
+    }),
+    aNotification({
+      id: "3b4c5d6e-7f80-4192-a3b4-c5d6e7f8091a",
+      event: "recovered",
+      state: "pending",
+      attempts: 2,
+      last_result: "the server answered 502",
+      created_at: "2026-11-17T01:00:42Z",
+      delivered_at: null,
+    }),
+  ],
+});
 
 const FAILED: RunOut = aJobRun({
   status: "failed",
@@ -629,6 +653,45 @@ describe("RunDetail", () => {
     });
 
     expect(logs).toHaveFocus();
+  });
+
+  it("shows the run's notifications under its tasks", async () => {
+    renderShell(`/jobs/prod/runs/${JOB_RUN_ID}`, {
+      routes: { [RUN]: { status: 200, body: NOTIFIED } },
+    });
+
+    const heading = await screen.findByRole("heading", { level: 2, name: "Notifications" });
+    const tasks = screen.getByRole("region", { name: "Tasks of the run" });
+    expect(tasks.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const table = await screen.findByRole("table", { name: "Notifications" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.map((tr) => within(tr).getAllByRole("cell")[0]?.textContent)).toEqual([
+      "Run failed",
+      "Run recovered",
+    ]);
+    expect(within(rows[0] as HTMLElement).getByText("Delivered")).toBeInTheDocument();
+    expect(within(rows[1] as HTMLElement).getByText("Retrying")).toBeInTheDocument();
+  });
+
+  it("puts them one level under the run's heading on the job page", async () => {
+    renderRun({ status: 200, body: NOTIFIED });
+
+    expect(
+      await screen.findByRole("heading", { level: 3, name: "Notifications" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 2, name: "Notifications" })).toBeNull();
+    expect(await screen.findByRole("table", { name: "Notifications" })).toBeInTheDocument();
+  });
+
+  it("shows no Notifications for a run that queued none", async () => {
+    const server = renderRun({ status: 200, body: aJobRun() });
+
+    expect(await screen.findByRole("link", { name: "silver.orders" })).toBeInTheDocument();
+    await settle();
+    expect(server.sent).toHaveLength(1);
+    expect(screen.queryByRole("heading", { name: "Notifications" })).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: "Event" })).toBeNull();
+    expect(screen.queryByText("Loading the notifications…")).toBeNull();
   });
 
   it("says the server's sentence when the run cannot be read", async () => {

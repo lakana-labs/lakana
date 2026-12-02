@@ -156,8 +156,10 @@
 "job list": { class: read, part: 5, done: true }
 "job notification":
   {
-    class: git,
-    reason: "after M7: the screen for `job notification` comes with #832; until then the CLI and REST API do it",
+    class: read,
+    part: 5,
+    done: true,
+    note: "a delivery has no page: a run's deliveries are on its page, a test's outcome beside Send a test",
   }
 "job notify-test":
   { class: ui, part: 5, done: true, note: "Send a test, in the job's Notifies fact" }

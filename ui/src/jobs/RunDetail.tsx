@@ -8,6 +8,8 @@ import {
   type FocusEvent,
   type JSX,
   type ReactNode,
+  lazy,
+  Suspense,
   useEffect,
   useId,
   useLayoutEffect,
@@ -38,6 +40,9 @@ import { SortHeader } from "../shell/SortHeader";
 import { useListSort } from "../shell/useListSort";
 import { runTitle, runTrail, useRun } from "./useRun";
 
+/** The run's notifications, loaded only for a run that queued one. */
+const RunNotifications = lazy(() => import("./RunNotifications"));
+
 /**
  * The task the run's Logs opens: the failed task that ended first, then by asset, as the server
  * orders "the first failure".
@@ -63,6 +68,8 @@ interface RunBodyProps {
   readonly run: RunOut;
   /** The controls and the note above the tasks. */
   readonly controls: ReactNode;
+  /** 1 on a run's page, where its sections are `h2`; 2 on a job's page, where they are `h3`. */
+  readonly level: 1 | 2;
 }
 
 /** The columns a run's tasks sort by, in the browser; without one, the run's own order. */
@@ -73,16 +80,20 @@ const TASK_SORT: ListSortSpec<"state" | "task" | "duration" | "rows" | "attempt"
 };
 
 /**
- * The run's facts, its controls, why it failed when no task did, and its tasks.
+ * The run's facts, its controls, why it failed when no task did, its tasks, and the
+ * notifications it queued, under a heading one level below the run's.
  *
  * @param props - The run and its controls.
  * @param props.environment - The run's environment.
  * @param props.run - The run.
  * @param props.controls - The controls and the note.
+ * @param props.level - 1 on a run's page, 2 on a job's page.
  * @returns The body.
  */
-function RunBody({ environment, run, controls }: RunBodyProps): JSX.Element {
+function RunBody({ environment, run, controls, level }: RunBodyProps): JSX.Element {
   const { t } = useTranslation();
+  const notificationsHeading = useId();
+  const Heading = level === 1 ? "h2" : "h3";
   const when = useWhen();
   const active = isActive(run);
   const taskFailed = run.tasks.some((task) => task.status === "failed");
@@ -174,6 +185,16 @@ function RunBody({ environment, run, controls }: RunBodyProps): JSX.Element {
             </tbody>
           </table>
         </div>
+      )}
+      {run.notifications.length > 0 && (
+        <>
+          <Heading className="jobs-section-heading" id={notificationsHeading}>
+            {t("jobs.run.notifications")}
+          </Heading>
+          <Suspense fallback={<Reading label={t("jobs.run.loadingNotifications")} />}>
+            <RunNotifications notifications={run.notifications} labelledBy={notificationsHeading} />
+          </Suspense>
+        </>
       )}
     </>
   );
@@ -303,6 +324,7 @@ function RunView({
       <RunBody
         environment={environment}
         run={run}
+        level={level}
         controls={
           <>
             {/* Only listens to the focus of the controls inside; the div itself takes no focus. */}

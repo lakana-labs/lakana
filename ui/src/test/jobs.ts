@@ -132,6 +132,7 @@ export function aJobRun(over: Partial<RunOut> = {}): RunOut {
     tasks: [aTask()],
     job: "nightly_sales",
     trigger: "schedule",
+    notifications: [],
     failed_tasks: 0,
     total_tasks: 1,
     ended_tasks: 1,

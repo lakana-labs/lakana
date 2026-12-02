@@ -9,17 +9,13 @@ import { useTranslation } from "react-i18next";
 
 import type { DeliveryOut, JobOut, NotifyOut } from "../api/jobs";
 import { ReadFailed } from "../catalog/ReadFailed";
-import { DOCS_URL } from "../shell/docs";
 import { PendingButton } from "../shell/PendingButton";
 import { useWhen } from "../shell/useWhen";
 import { markedText } from "../shell/VisibleText";
 import { problemText } from "../sign-in/messages";
-import { DeliveryReason, DeliveryState } from "./delivery";
+import { DeliveryReason, DeliveryState, WhatItMeans } from "./delivery";
 import "./notifyStrings";
 import { useTestDelivery } from "./useTestDelivery";
-
-/** The how-to's table of what a delivery can show, on the documentation site. */
-const OUTCOMES_URL = `${DOCS_URL}how-to/get-told-when-a-job-fails/#what-a-delivery-can-show`;
 
 /** Properties of {@link SendTest}. */
 export interface SendTestProps {
@@ -158,11 +154,7 @@ function Outcome({ delivery, notify }: OutcomeProps): JSX.Element {
         {notify.secret === undefined
           ? t("jobs.notify.test.failedNextNoSecret")
           : t("jobs.notify.test.failedNext", { secret: markedText(notify.secret) })}{" "}
-        <a href={OUTCOMES_URL} target="_blank" rel="noopener noreferrer">
-          {t("jobs.notify.whatItMeans")}
-          <span className="visually-hidden"> {t("home.newTab")}</span>
-        </a>{" "}
-        <DeliveryReason notification={delivery} />
+        <WhatItMeans /> <DeliveryReason notification={delivery} />
       </>
     );
   }

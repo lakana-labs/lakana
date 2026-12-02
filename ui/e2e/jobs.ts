@@ -396,6 +396,7 @@ function run(id: string, over: Partial<RunOut> = {}): RunOut {
     ],
     job: JOB,
     trigger: "manual",
+    notifications: [],
     failed_tasks: 0,
     total_tasks: 1,
     ended_tasks: 0,

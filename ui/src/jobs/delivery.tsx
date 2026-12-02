@@ -8,10 +8,14 @@ import type { JSX } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
 import type { NotificationOut } from "../api/jobs";
+import { DOCS_URL } from "../shell/docs";
 import type { StatusKind } from "../status/status";
 import { VisibleText } from "../shell/VisibleText";
 import { StatusLabel } from "../status/StatusLabel";
 import "./notifyStrings";
+
+/** The how-to's table of what a delivery can show, on the documentation site. */
+const OUTCOMES_URL = `${DOCS_URL}how-to/get-told-when-a-job-fails/#what-a-delivery-can-show`;
 
 /** Where a delivery is, in the words of its states. */
 type DeliveryStep = "delivered" | "failed" | "queued" | "retrying";
@@ -99,5 +103,20 @@ export function DeliveryReason({ notification }: DeliveryReasonProps): JSX.Eleme
         components={{ reason: <VisibleText text={notification.last_result} /> }}
       />
     </span>
+  );
+}
+
+/**
+ * "What this means": the how-to's table of what a delivery can show, in a new tab.
+ *
+ * @returns The link.
+ */
+export function WhatItMeans(): JSX.Element {
+  const { t } = useTranslation();
+  return (
+    <a href={OUTCOMES_URL} target="_blank" rel="noopener noreferrer">
+      {t("jobs.notify.whatItMeans")}
+      <span className="visually-hidden"> {t("home.newTab")}</span>
+    </a>
   );
 }

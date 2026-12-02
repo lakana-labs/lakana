@@ -141,6 +141,8 @@
     "noTasks": "This run has no tasks.",
     "tasksRegion": "Tasks of the run",
     "attempt": "attempt {{n}} of {{max}}",
+    "notifications": "Notifications",
+    "loadingNotifications": "Loading the notifications…",
     "columns": {
       "state": "State",
       "task": "Task",

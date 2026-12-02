@@ -471,3 +471,39 @@
   display: block;
   color: var(--color-text-muted);
 }
+
+/* A run's notifications under its tasks: a section of the run's page (h2, the section step), or
+   of the run's panel on a job's page (h3, the body step at the heavier weight). */
+.jobs-section-heading {
+  margin: var(--space-5) 0 var(--space-2);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+  font-weight: 500;
+}
+
+h2.jobs-section-heading {
+  font-size: var(--type-section-size);
+  line-height: var(--type-section-line);
+  font-weight: var(--type-section-weight);
+}
+
+.list-scroll.jobs-notifications-scroll .list {
+  min-width: 560px;
+}
+
+/* A delivery's state, and the attempt beside it while it is tried again. */
+.jobs-delivery-outcome {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+
+.jobs-delivery-attempt {
+  color: var(--color-text-muted);
+}
+
+/* Why a delivery failed: the server's sentence wraps in its cell, the link under it. */
+.jobs-delivery-why {
+  overflow-wrap: anywhere;
+}

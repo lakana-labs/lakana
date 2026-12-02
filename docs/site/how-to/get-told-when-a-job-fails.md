@@ -110,10 +110,10 @@ shows the outcome under the button:
   of 5.", with the last answer under it), with **Look again**, which waits another 30 seconds for
   the same message without sending a new one.
 
-The reason is the worker's own sentence, in English, after **Last answer:** on a line of its own. When the test could
-not be sent at all (the server could not be reached, or failed), only that problem shows: the request may
-still have queued a message, so nothing is sent again by itself. Press **Send a test** to try
-again.
+The reason is the worker's own sentence, in English, after **Last answer:** on a line of its own.
+When the test could not be sent at all (the server could not be reached, or failed), only that
+problem shows: the request may still have queued a message, so nothing is sent again by itself.
+Press **Send a test** to try again.
 
 ## See where a job reports
 
@@ -290,6 +290,15 @@ While a message is being sent you see `sending (attempt 1 of 5)`; after a failed
 `retrying (attempt 2 of 5); last: the server answered 503`; at the end `delivered` or
 `failed: the server answered 404`. Right after the run, before a worker has taken the message, it
 reads `queued`.
+
+In the web interface, a run's page lists the same messages under **Notifications**, after the
+tasks (on a job's page, under the selected run): the event, when the message was delivered (or
+when it was queued, until then), the outcome (**Delivered**, **Failed**, **Queued**, or
+**Retrying** with the attempt) and, for a failed or retried one, the reason after **Last
+answer:**. A failed one links to [What a delivery can show](#what-a-delivery-can-show), which
+explains each reason. While the run is queued or running, the page reads it again every two
+seconds, so a delivery's outcome changes in place. A run that queued no message shows no
+**Notifications**. The delivery id is not shown there; `lakana runs show` has it.
 
 The same list is the `notifications` field of the run in `--output json`, the REST answer and the
 SDK.
