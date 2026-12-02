@@ -91,7 +91,11 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
   also name when each row of a `kind="fact"` happened; it is refused on every other kind and with
   `output="artifact"`. The decorator refuses at import what deploy refuses, in its own spelling:
 
+  The table is replaced on each run, and each day's value is stamped at the midnight after the
+  day, when the day's revenue was known:
+
   ```python
+  import polars as pl
   from lakana import asset
 
 
@@ -100,12 +104,15 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
       kind="feature",
       grain="One row per customer and day.",
       key="customer_id",
-      time="day",
-      write="append",
-      watermark="day",
+      time="known_at",
   )
-  def customer_features(orders):
-      return orders
+  def customer_features(orders: pl.DataFrame) -> pl.DataFrame:
+      return (
+          orders.group_by("customer_id", pl.col("ordered_at").dt.date().alias("day"))
+          .agg(revenue=pl.col("amount").sum())
+          .with_columns(known_at=(pl.col("day") + pl.duration(days=1)).cast(pl.Datetime))
+          .drop("day")
+      )
   ```
 - **Measures.** `measures` says how the numbers of a fact or wide table are aggregated and what
   they are measured in. It is a dict of column to measure, with the keys and rules of SQL

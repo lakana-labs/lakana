@@ -173,7 +173,8 @@ A value holds from its time on. These are the rules a read "as of" a moment `t` 
   answer does not depend on a session's time zone.
 
 **A feature row's time is the moment its value was known** ([An event time](#an-event-time)).
-The join keeps each spine row only from rows stamped after its time, so the stamp decides what
+A feature row joins a spine row only if the feature row's time is at or before the spine row's
+time (`<=`, so a row stamped at exactly the spine row's time is seen), so the stamp decides what
 was really known: a daily total stamped with its own day would be seen by a spine row at 09:00
 on that day, before the day's later orders happened. In the same way, a `DATE` spine time is the
 start of its day.
