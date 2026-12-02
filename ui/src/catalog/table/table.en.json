@@ -62,6 +62,11 @@
     "nullable": "Allowed",
     "required": "Never",
     "joinsTo": "Joins",
+    "usedBy": "Used by",
+    "usedByHead": "What uses it",
+    "usedByFor": "Used by {{column}}",
+    "usedByTitle": "What uses {{column}}",
+    "usedByClose": "Close",
     "roles": {
       "key": "Key",
       "measure": "Measure"

@@ -192,6 +192,20 @@
   display: block;
 }
 
+/* Used by ›, the last data cell of a column: one line; its `›` is quiet beside the accent. */
+.column-used-by {
+  white-space: nowrap;
+}
+
+.used-by-mark {
+  color: var(--color-text-muted);
+}
+
+/* Used by: the impact list of a column, as wide as the Defined in dialog. */
+.dialog.used-by-dialog {
+  width: min(960px, 100%);
+}
+
 .facts dl {
   margin: 0;
 }
@@ -253,7 +267,8 @@
 .health-tab a,
 .access-tab a,
 .references-tab a,
-.source-dialog a {
+.source-dialog a,
+.used-by-dialog a {
   color: var(--color-accent);
 }
 

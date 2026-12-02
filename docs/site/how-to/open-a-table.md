@@ -139,7 +139,20 @@ Columns lists every column of the table. Its address ends in `/columns`. A row s
 - **Description**, or a dash with "No description". If you may edit the table's texts, each row
   has **Edit** for the column's label and description, and **Back to the text from Git** once the
   text was edited here; see [In the web interface](describe-a-table.md#in-the-web-interface);
-- **Terms**: the glossary terms that link the column, as plain text.
+- **Terms**: the glossary terms that link the column, as plain text;
+- **Used by ›**, which opens what uses the column in a dialog (see below).
+
+**Used by ›** carries no number: what uses a column is read only when you open it. The dialog, such
+as "What uses store_id", lists what depends on the column, as `lakana graph impact --column` does
+(see [Ask what depends on a column](find-what-a-change-breaks.md#ask-what-depends-on-a-column)):
+the asset that builds the table, the checks of a key the column is part of, the references to the
+column and their checks, and the glossary terms that link it. Each row opens its object as in [If
+this table changes](#if-this-table-changes). Below them, under **May use this column**, are the
+objects that do not name the column but may read it: the table's own checks and row filters, and
+everything built from the table. Lakana does not read their SQL, so check those yourself. With
+nothing in either group it says "Nothing declared depends on this column." The dialog has its own
+address (the tab's address with `?usedBy=store_id`), so you can share the link; **Back** closes it,
+as do **Close** and ×.
 
 A table with many columns, or long names, scrolls inside the list: press <kbd>Tab</kbd> to
 focus the list and use the arrow keys. The page itself never scrolls sideways.

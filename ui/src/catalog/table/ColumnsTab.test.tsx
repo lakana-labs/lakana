@@ -2,7 +2,15 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { renderShell } from "../../test/render";
-import { permissions, table, TABLE, TABLE_PATH } from "../../test/table";
+import {
+  graphNode,
+  IMPACT_PATH,
+  impactNode,
+  permissions,
+  table,
+  TABLE,
+  TABLE_PATH,
+} from "../../test/table";
 import { columnTexts, sortBy, sortState } from "../../test/sorting";
 import { columnJoins, columnRole } from "./ColumnsTab";
 
@@ -87,6 +95,7 @@ describe("ColumnsTab", () => {
       "",
       "The sale's id.",
       "Sale",
+      "Used by ›",
     ]);
     expect(cells(all[1] as HTMLElement).slice(0, 4)).toEqual(["store_id", "long", "Allowed", ""]);
     expect(cells(all[1] as HTMLElement)[4]).toContain("gold.dim_store.store_id");
@@ -627,5 +636,127 @@ describe("ColumnsTab editing", () => {
 
     expect(await screen.findByText("<img src=x onerror=alert(1)>")).toBeVisible();
     expect(document.querySelector("img")).toBeNull();
+  });
+
+  it("gives each column a Used by link that opens its impact in a dialog", async () => {
+    const { router, server, user } = renderShell(`${PAGE}?up=2`, {
+      routes: { [PERMISSIONS]: READ_ONLY },
+    });
+    await rows();
+
+    await user.click(screen.getByRole("link", { name: "Used by store_id" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "What uses store_id" });
+    expect(new URLSearchParams(router.state.location.search).get("usedBy")).toBe("store_id");
+    expect(new URLSearchParams(router.state.location.search).get("up")).toBe("2");
+    await within(dialog).findByRole("region", { name: "What depends on it" });
+    const asked = server.sent.filter((request) => request.path.startsWith(IMPACT_PATH));
+    expect(asked).toHaveLength(1);
+    const query = new URLSearchParams((asked[0] as { path: string }).path.split("?")[1]);
+    expect(query.get("node")).toBe(`column:${TABLE.uuid}/store_id`);
+  });
+
+  it("closes the dialog with Back and with ×", async () => {
+    const { router, user } = renderShell(PAGE, { routes: { [PERMISSIONS]: READ_ONLY } });
+    await rows();
+    const link = screen.getByRole("link", { name: "Used by store_id" });
+
+    await user.click(link);
+    await screen.findByRole("dialog", { name: "What uses store_id" });
+    await router.navigate(-1);
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(router.state.location.search).toBe("");
+
+    await user.click(link);
+    const dialog = await screen.findByRole("dialog", { name: "What uses store_id" });
+    await user.click(within(dialog).getByRole("button", { name: "Close dialog" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(router.state.location.search).toBe("");
+    await waitFor(() => {
+      expect(link).toHaveFocus();
+    });
+    // Closing went back, so Back now leaves the Columns tab's open dialog behind.
+    expect(router.state.historyAction).toBe("POP");
+  });
+
+  it("closes a dialog the address opened by dropping it from the address", async () => {
+    const { router, user } = renderShell(`${PAGE}?usedBy=store_id`, {
+      routes: { [PERMISSIONS]: READ_ONLY },
+    });
+
+    const dialog = await screen.findByRole("dialog", { name: "What uses store_id" });
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(router.state.location.pathname).toBe(PAGE);
+    expect(router.state.location.search).toBe("");
+  });
+
+  it("opens no dialog for a column the table does not have", async () => {
+    const { server } = renderShell(`${PAGE}?usedBy=gone`, {
+      routes: { [PERMISSIONS]: READ_ONLY },
+    });
+    await rows();
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(server.sent.filter((request) => request.path.startsWith(IMPACT_PATH))).toEqual([]);
+  });
+
+  it("encodes a column name with a slash, a space or a quote in the node", async () => {
+    const odd = 'net / gross "eur"';
+    const { router, server, user } = renderShell(PAGE, {
+      routes: {
+        [PERMISSIONS]: READ_ONLY,
+        [`GET ${TABLE_PATH}`]: {
+          status: 200,
+          body: table({
+            schema: TABLE.schema.map((column) =>
+              column.name === "amount" ? { ...column, name: odd } : column,
+            ),
+          }),
+        },
+        [`GET ${IMPACT_PATH}`]: {
+          status: 200,
+          body: {
+            nodes: [
+              graphNode("column", `gold.sales.fact_sales.${odd}`, 0),
+              impactNode(
+                graphNode("check", "gold.sales.fact_sales/net_positive", 1),
+                "checks",
+                `gold.sales.fact_sales.${odd}`,
+                { table: "gold.sales.fact_sales" },
+              ),
+            ],
+            edges: [],
+            next_cursor: null,
+          },
+        },
+      },
+    });
+    await rows();
+
+    await user.click(screen.getByRole("link", { name: `Used by ${odd}` }));
+
+    const dialog = await screen.findByRole("dialog", { name: `What uses ${odd}` });
+    expect(new URLSearchParams(router.state.location.search).get("usedBy")).toBe(odd);
+    await within(dialog).findByRole("link", { name: "gold.sales.fact_sales/net_positive" });
+    const asked = server.sent.filter((request) => request.path.startsWith(IMPACT_PATH));
+    const query = new URLSearchParams((asked[0] as { path: string }).path.split("?")[1]);
+    expect(query.get("node")).toBe(`column:${TABLE.uuid}/${odd}`);
+  });
+
+  it("leaves Used by out of the Overview's columns", async () => {
+    renderShell("/catalog/prod/gold.sales/fact_sales", { routes: { [PERMISSIONS]: READ_ONLY } });
+
+    await screen.findByText("sale_id");
+
+    expect(screen.queryByRole("link", { name: /^Used by / })).toBeNull();
+    expect(screen.queryByText("Used by")).toBeNull();
   });
 });
