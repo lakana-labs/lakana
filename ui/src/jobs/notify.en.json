@@ -3,6 +3,7 @@
     "delivered": "Delivered",
     "failed": "Failed",
     "queued": "Queued",
+    "sending": "Sending",
     "retrying": "Retrying"
   },
   "events": {

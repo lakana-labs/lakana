@@ -4,7 +4,7 @@
  *
  * @packageDocumentation
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiError } from "../api";
@@ -39,14 +39,15 @@ interface State<T> {
  * never overlaps the next read. No timer runs in a hidden tab: when the tab shows again it reads
  * at once and starts over. While `active` is false nothing is read. After a failed read the wait
  * doubles from `everyMs` up to {@link POLL_BACKOFF_MAX_MS}; the last data stays and `stale` is
- * true. The screen decides what to show from `failures` (see {@link POLL_FAILURES_SHOWN}) and
+ * true. A change of `everyMs` alone keeps the chain going: the next read comes after the new
+ * interval, not at once. The screen decides what to show from `failures` (see {@link POLL_FAILURES_SHOWN}) and
  * `error`. `load` must be a background request (`{ background: true }`), so the polls never keep a
  * session alive.
  *
  * @template T - What is read.
  * @param load - Reads it; keep it stable (a module function or `useCallback`).
  * @param options - How to read.
- * @param options.everyMs - The calm interval in milliseconds.
+ * @param options.everyMs - The calm interval in milliseconds; a change waits the new interval.
  * @param options.active - False stops the reads; true reads again at once.
  * @returns The answer, the error, the typed failure, `reload`, `stale` and `failures`.
  */
@@ -64,10 +65,16 @@ export function useLivePoll<T>(
     round: -1,
   });
   const [round, setRound] = useState(0);
+  // The chain the last reads belong to: the same `load` and `reload` round, still active. A new
+  // interval alone goes on with it, after a wait; anything else starts with a read.
+  const chain = useRef<{ readonly load: () => Promise<T>; readonly round: number } | null>(null);
   useEffect(() => {
     if (!active) {
+      chain.current = null;
       return undefined;
     }
+    const goingOn = chain.current?.load === load && chain.current.round === round;
+    chain.current = { load, round };
     let latest = true;
     let reading = false;
     let failed = 0;
@@ -121,7 +128,11 @@ export function useLivePoll<T>(
     };
     document.addEventListener("visibilitychange", onVisibility);
     if (visible()) {
-      read();
+      if (goingOn) {
+        arm();
+      } else {
+        read();
+      }
     }
     return () => {
       latest = false;

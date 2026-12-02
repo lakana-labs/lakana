@@ -146,6 +146,23 @@ describe("useLivePoll", () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
+  it("waits its new interval, with no read at once, when only the interval changes", async () => {
+    const load = vi.fn(() => Promise.resolve("a"));
+    const { rerender } = renderHook(({ everyMs }) => useLivePoll(load, { everyMs, active: true }), {
+      initialProps: { everyMs: 1000 },
+    });
+    await tick(0);
+    expect(load).toHaveBeenCalledTimes(1);
+
+    rerender({ everyMs: 5000 });
+    await tick(4999);
+    expect(load).toHaveBeenCalledTimes(1);
+    await tick(1);
+    expect(load).toHaveBeenCalledTimes(2);
+    await tick(5000);
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
   it("doubles the wait after each failure up to a minute and keeps the last data as stale", async () => {
     let fail = false;
     const load = vi.fn(() =>

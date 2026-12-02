@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18next from "i18next";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
@@ -74,6 +74,23 @@ async function settle(): Promise<void> {
 }
 
 /**
+ * Lets the run's answer and the notifications' chunk arrive under fake timers, which
+ * `findByRole` would wait on for ever.
+ *
+ * @returns The table of the notifications.
+ */
+async function shownTable(): Promise<HTMLElement> {
+  for (let turn = 0; turn < 20; turn += 1) {
+    await settle();
+    const table = screen.queryByRole("table", { name: "Notifications" });
+    if (table !== null) {
+      return table;
+    }
+  }
+  throw new Error("no table of notifications");
+}
+
+/**
  * The answer beside a term.
  *
  * @param term - The term's words.
@@ -124,6 +141,18 @@ const NOTIFIED: RunOut = aJobRun({
     }),
   ],
 });
+
+/** The same run once both messages were delivered. */
+const NOTIFIED_DONE: RunOut = {
+  ...NOTIFIED,
+  notifications: NOTIFIED.notifications.map((notification, index) => ({
+    ...notification,
+    state: "delivered" as const,
+    attempts: index + 1,
+    last_result: "the server answered 204",
+    delivered_at: `2026-11-17T01:0${String(index + 1)}:07Z`,
+  })),
+};
 
 const FAILED: RunOut = aJobRun({
   status: "failed",
@@ -392,6 +421,95 @@ describe("RunDetail", () => {
     expect(reads()).toBe(3);
     expect(vi.getTimerCount()).toBe(0);
     expect(onRunChanged.mock.calls.map(([run]) => run.status)).toEqual(["running", "succeeded"]);
+  });
+
+  it("reads an ended run again every ten seconds while a delivery is pending, the row changing in place", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const queued = aNotification({
+      id: "4c5d6e7f-8091-42a3-b4c5-d6e7f8091a2b",
+      event: "failed",
+      state: "pending",
+      attempts: 0,
+      last_result: null,
+      created_at: "2026-11-17T01:00:41Z",
+      delivered_at: null,
+    });
+    const delivered = {
+      ...queued,
+      state: "delivered" as const,
+      attempts: 1,
+      last_result: "the server answered 204",
+      delivered_at: "2026-11-17T01:00:53Z",
+    };
+    const answers = [
+      aJobRun({ status: "failed", notifications: [queued] }),
+      aJobRun({ status: "failed", notifications: [queued] }),
+      aJobRun({ status: "failed", notifications: [delivered] }),
+    ];
+    const server = renderRun(() => ({
+      status: 200,
+      body: answers.shift() ?? aJobRun({ status: "failed", notifications: [delivered] }),
+    }));
+    const reads = () => server.sent.filter((request) => request.method === "GET").length;
+    const table = await shownTable();
+    expect(within(table).getByText("Queued")).toBeInTheDocument();
+    expect(reads()).toBe(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(9_999);
+    });
+    await settle();
+    expect(reads()).toBe(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    await settle();
+    expect(reads()).toBe(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    await settle();
+    expect(reads()).toBe(3);
+    expect(screen.getByRole("table", { name: "Notifications" })).toBe(table);
+    expect(within(table).getByText("Delivered")).toBeInTheDocument();
+    expect(within(table).queryByText("Queued")).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    await settle();
+    expect(reads()).toBe(3);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not read an ended run again when none of its deliveries is pending", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const server = renderRun({ status: 200, body: NOTIFIED_DONE });
+    await shownTable();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    await settle();
+
+    expect(server.sent).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("reads nothing more once the run is left while a delivery is pending", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const server = renderRun({ status: 200, body: NOTIFIED });
+    await shownTable();
+    expect(server.sent).toHaveLength(1);
+
+    cleanup();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    await settle();
+
+    expect(server.sent).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("Logs opens the first failed task", async () => {

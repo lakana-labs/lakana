@@ -303,7 +303,7 @@ function RunView({
   };
   const [changed, setChanged] = useState<Changed | null>(null);
   // A run that ended, or one that is gone, is not read again.
-  const poll = useRun(environment, runId);
+  const poll = useRun(environment, runId, true);
   const read = poll.data;
   const run = changed !== null && changed.over === read ? changed.run : read;
   const told = useRef("");

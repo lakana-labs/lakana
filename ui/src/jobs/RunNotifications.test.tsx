@@ -172,6 +172,41 @@ describe("RunNotifications", () => {
     expect(within(why).queryByRole("link")).toBeNull();
   });
 
+  it("says Sending for a first attempt that has no answer yet", () => {
+    const sending = aNotification({
+      id: "5d6e7f80-91a2-4b3c-8d5e-6f708192a3b4",
+      event: "recovered",
+      state: "pending",
+      attempts: 1,
+      max_attempts: 5,
+      last_result: null,
+      created_at: "2026-11-17T01:06:58Z",
+      delivered_at: null,
+    });
+    const [row] = list([sending]) as [HTMLElement];
+
+    const [, , outcome, why] = cells(row) as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
+    expect(outcome).toHaveTextContent("Sending attempt 1 of 5");
+    expect(outcome).not.toHaveTextContent("Retrying");
+    expect(why).toBeEmptyDOMElement();
+  });
+
+  it("leaves the time of a delivered message empty when the server sent none", () => {
+    const [row] = list([
+      aNotification({
+        id: "6e7f8091-a2b3-4c4d-9e6f-708192a3b4c5",
+        state: "delivered",
+        attempts: 1,
+        created_at: "2026-11-17T01:07:31Z",
+        delivered_at: null,
+      }),
+    ]) as [HTMLElement];
+
+    const [, time, outcome] = cells(row) as [HTMLElement, HTMLElement, HTMLElement];
+    expect(time).toBeEmptyDOMElement();
+    expect(outcome).toHaveTextContent("Delivered");
+  });
+
   it("says Failed without a reason when the server has none", () => {
     const lost = aNotification({
       id: "0e1f2a3b-4c5d-4e6f-a071-8293a4b5c6d7",

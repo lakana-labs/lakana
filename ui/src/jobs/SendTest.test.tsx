@@ -328,6 +328,32 @@ describe("SendTest", () => {
     expect(within(notifies()).getByRole("button", { name: "Look again" })).toBeInTheDocument();
   });
 
+  it("says Sending for a first attempt still without an answer after the wait", async () => {
+    const sending = aDelivery({
+      state: "pending",
+      attempts: 1,
+      max_attempts: 5,
+      delivered_at: null,
+      next_attempt_at: null,
+      last_result: null,
+    });
+    const { server, user } = await openJob(JOB, {
+      [TEST]: QUEUED,
+      [READ]: { status: 200, body: sending },
+    });
+    await user.click(within(notifies()).getByRole("button", { name: "Send a test" }));
+    await waitFor(() => {
+      expect(reads(server)).toBe(1);
+    });
+
+    await tick(TEST_READ_EVERY_MS * (TEST_READS - 1));
+
+    expect(outcome()).toHaveTextContent("Sending Still trying: attempt 1 of 5.");
+    expect(outcome()).not.toHaveTextContent("Retrying");
+    expect(outcome()).not.toHaveTextContent("Last answer");
+    expect(within(notifies()).getByRole("button", { name: "Look again" })).toBeInTheDocument();
+  });
+
   it("shows the server's refusal when the job has no usable notify any more", async () => {
     const { server, user } = await openJob(JOB, {
       [TEST]: {

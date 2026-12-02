@@ -78,9 +78,9 @@ export default function RunNotifications({
                   )}
                 </td>
                 <td>
-                  {notification.delivered_at === null
-                    ? t("jobs.notify.queuedAt", { when: when(notification.created_at) })
-                    : when(notification.delivered_at)}
+                  {notification.state === "delivered"
+                    ? notification.delivered_at !== null && when(notification.delivered_at)
+                    : t("jobs.notify.queuedAt", { when: when(notification.created_at) })}
                 </td>
                 <td>
                   <span className="jobs-delivery-outcome">
