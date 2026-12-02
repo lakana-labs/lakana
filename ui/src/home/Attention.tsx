@@ -18,6 +18,7 @@ import { runsTabPath } from "../jobs/paths";
 import { Loaded } from "../shell/Loaded";
 import { PendingButton } from "../shell/PendingButton";
 import { useWhen } from "../shell/useWhen";
+import { problemText } from "../sign-in/messages";
 import { VisibleText } from "../shell/VisibleText";
 import { StatusLabel } from "../status/StatusLabel";
 import type { StatusKind } from "../status/status";
@@ -127,7 +128,7 @@ function RotatedButton({ item, onMarked }: RotatedButtonProps): JSX.Element | nu
             },
             (error: unknown) => {
               setPending(false);
-              setFailed(error instanceof Error ? error.message : String(error));
+              setFailed(problemText(t, error));
             },
           );
         }}
