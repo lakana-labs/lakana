@@ -9443,7 +9443,7 @@
           "graph"
         ],
         "summary": "List everything the projects declare that depends on a table, a column or a table's key",
-        "description": "The start is a table or a column; `key=true` asks about a table's declared key. The answer holds the references to it and their generated checks, the measures, masks and glossary terms on its columns, its checks, row filters and terms, the asset that builds it, everything downstream of it, and the jobs that run any asset listed. Each node but the start carries `reason`, such as `references gold.dim_store.store_id` or `downstream of silver.orders`. For a column or a key, what only may use it carries `may_use: true`: the table's hand-written checks, its row filters and everything downstream, because SQL is not parsed. You see what lineage and neighbours would show you, and nothing beyond a node you may not see. Answers 404 as lineage does, 422 for a start that is not a table or column, for `key=true` with a column or on a table that declares no key, and for a limit or cursor out of bounds or a question too large to walk, and 503 with `Retry-After` when the walk ran past its time.",
+        "description": "The start is a table or a column; `key=true` asks about a table's declared key. The answer holds the references to it and their generated checks, the measures, masks and glossary terms on its columns, its checks, row filters and terms, the asset that builds it, everything downstream of it, and the jobs that run any asset listed. Each node but the start carries `reason`, such as `references gold.dim_store.store_id` or `downstream of silver.orders`, and the same reason as `reason_code` (`references`, `downstream_of`) and `reason_names`, the one name it names (`gold.dim_store.store_id`, `silver.orders`), for a client that words it in its own language. For a column or a key, what only may use it carries `may_use: true`: the table's hand-written checks, its row filters and everything downstream, because SQL is not parsed. You see what lineage and neighbours would show you, and nothing beyond a node you may not see. Answers 404 as lineage does, 422 for a start that is not a table or column, for `key=true` with a column or on a table that declares no key, and for a limit or cursor out of bounds or a question too large to walk, and 503 with `Retry-After` when the walk ran past its time.",
         "operationId": "graph_impact_api_v1_environments__env__graph_impact_get",
         "parameters": [
           {
@@ -34641,7 +34641,7 @@
               }
             ],
             "title": "Reason",
-            "description": "Always `null` for lineage and neighbours."
+            "description": "Why impact lists it, in English. Always `null` for lineage and neighbours."
           },
           "may_use": {
             "type": "boolean",
@@ -34660,6 +34660,53 @@
             ],
             "title": "Connection Kind",
             "description": "A connection's kind, such as `postgresql`; `null` for any other node, and for a connection the manifest names that the environment does not have."
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImpactReasonCode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why impact lists it, as a code to word in your own language, such as `references` or `downstream_of`; `null` wherever `reason` is, so always for lineage and neighbours."
+          },
+          "reason_names": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Names",
+            "description": "The one name the reason names: a dotted table, `<table>.<column>`, or for `runs` an asset's name. `null` wherever `reason` is."
+          },
+          "table": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table",
+            "description": "The dotted table a check, measure, row filter or column mask belongs to, or the table that declares a reference; `null` for any other node. Set in every answer."
+          },
+          "column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column",
+            "description": "The column of a column mask or a measure, or the column that declares a reference; `null` for any other node. Set in every answer."
           }
         },
         "type": "object",
@@ -35159,6 +35206,29 @@
         ],
         "title": "HostKeyOut",
         "description": "One SSH host key a check found."
+      },
+      "ImpactReasonCode": {
+        "type": "string",
+        "enum": [
+          "key_column",
+          "column_of",
+          "references",
+          "declared_on",
+          "checks_key",
+          "measure_on",
+          "masks",
+          "links",
+          "checks_reference",
+          "builds",
+          "filters",
+          "checks",
+          "reads",
+          "built_from",
+          "downstream_of",
+          "runs"
+        ],
+        "title": "ImpactReasonCode",
+        "description": "Why impact lists a node, as a code a client words in its own language.\n\nEach code names one thing, given beside it as `reason_names`: a dotted table, `<table>.<column>`, or for `runs` an asset's name."
       },
       "ImpactUseOut": {
         "properties": {

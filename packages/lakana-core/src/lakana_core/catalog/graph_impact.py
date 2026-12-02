@@ -13,6 +13,9 @@ For a column or a key, only what names those columns is certain. The table's han
 its row filters and everything downstream may use them, and carry `may_use` (SQL is not parsed).
 References to the table and terms on the table name the table, not the column, and are left out.
 
+A reason is an `ImpactReason`: a code and the one name it names, so a client can word it in its
+own language; `ImpactReason.text` gives the English sentence answers and warnings carry.
+
 The walk goes only through `_Context.around`, so it is cut at every node the reader may not see,
 and the budget counts it as it counts lineage. A reason names only the start, a table the walk
 reached, or the other end of a visible reference or asset; never a hidden node.
@@ -37,6 +40,7 @@ from lakana_core.catalog.graph_load import AssetRecord, CheckRecord, ReferenceRe
 from lakana_core.catalog.graph_model import (
     EdgeKind,
     GraphEdge,
+    ImpactReasonCode,
     NodeKind,
     column_node,
     node_kind,
@@ -72,11 +76,64 @@ WARNING_KINDS = NAMING_KINDS | {NodeKind.ASSET}
 """What a warning about a removed or retyped table or column lists: those declarations, and the
 assets that read it (`impact_of` with ``named_only``)."""
 
-_COLUMN_VERBS = {
-    EdgeKind.MEASURES: "a measure on",
-    EdgeKind.MASKS: "masks",
-    EdgeKind.LINKS: "links",
+_COLUMN_CODES = {
+    EdgeKind.MEASURES: ImpactReasonCode.MEASURE_ON,
+    EdgeKind.MASKS: ImpactReasonCode.MASKS,
+    EdgeKind.LINKS: ImpactReasonCode.LINKS,
 }
+"""The reason of what names a column by each edge other than a reference or a key check."""
+
+_WORDING = {
+    ImpactReasonCode.KEY_COLUMN: "a key column of {}",
+    ImpactReasonCode.COLUMN_OF: "a column of {}",
+    ImpactReasonCode.REFERENCES: "references {}",
+    ImpactReasonCode.DECLARED_ON: "declared on {}",
+    ImpactReasonCode.CHECKS_KEY: "checks the key of {}",
+    ImpactReasonCode.MEASURE_ON: "a measure on {}",
+    ImpactReasonCode.MASKS: "masks {}",
+    ImpactReasonCode.LINKS: "links {}",
+    ImpactReasonCode.CHECKS_REFERENCE: "checks the reference {}",
+    ImpactReasonCode.BUILDS: "builds {}",
+    ImpactReasonCode.FILTERS: "filters {}",
+    ImpactReasonCode.CHECKS: "checks {}",
+    ImpactReasonCode.READS: "reads {}",
+    ImpactReasonCode.BUILT_FROM: "built from {}",
+    ImpactReasonCode.DOWNSTREAM_OF: "downstream of {}",
+    ImpactReasonCode.RUNS: "runs {}",
+}
+"""Each code's English sentence, around the name it names."""
+
+
+@dataclass(frozen=True)
+class ImpactReason:
+    """Why impact lists a node.
+
+    Parameters
+    ----------
+    code
+        What kind of reason it is.
+    names
+        The one name it names: a dotted table, ``<table>.<column>``, or an asset's name.
+    may_use
+        What a row filter or check may use, for a column or key start (the column's name, or
+        ``its key``); `None` otherwise.
+    """
+
+    code: ImpactReasonCode
+    names: str
+    may_use: str | None = None
+
+    def text(self) -> str:
+        """Word the reason in English.
+
+        Returns
+        -------
+        str
+            The sentence, such as ``references gold.dim_store.store_id`` or
+            ``filters gold.fact_sales; may use store_id``.
+        """
+        text = _WORDING[self.code].format(self.names)
+        return text if self.may_use is None else f"{text}; may use {self.may_use}"
 
 
 @dataclass(frozen=True)
@@ -99,7 +156,7 @@ class Hit:
     """
 
     distance: int
-    reason: str | None
+    reason: ImpactReason | None
     may_use: bool
     via: tuple[str, ...] = ()
 
@@ -117,7 +174,9 @@ class _Answer:
         self.hits: dict[str, Hit] = {root: Hit(0, None, False)}
         self.edges: set[GraphEdge] = set()
 
-    def add(self, node: str, distance: int, reason: str, may_use: bool, edge: GraphEdge) -> bool:
+    def add(
+        self, node: str, distance: int, reason: ImpactReason, may_use: bool, edge: GraphEdge
+    ) -> bool:
         """Add a node reached through `edge`, whose other end is in the answer.
 
         A node found again keeps its shortest distance. Its reason changes only when it was
@@ -196,7 +255,8 @@ def impact_of(
         base, subject = 1, ("its key" if key else None)
         for column in columns if key else ():
             edge = GraphEdge(EdgeKind.HAS_COLUMN, table, column)
-            answer.add(column, 1, f"a key column of {dotted}", False, edge)
+            reason = ImpactReason(ImpactReasonCode.KEY_COLUMN, dotted)
+            answer.add(column, 1, reason, False, edge)
     for column in columns:
         _on_column(ctx, answer, column, dotted, base)
     _on_table(ctx, answer, table, dotted, subject, builders=not named_only)
@@ -236,7 +296,9 @@ def _referencing_tables(ctx: _Context, answer: _Answer, table_id: uuid.UUID) -> 
     ctx.graph.preload_columns({record.source_table_id for _, record in references})
     for node, record in references:
         hit = answer.hits[node]
-        reason = f"references {record.target_name}.{record.target_column}"
+        reason = ImpactReason(
+            ImpactReasonCode.REFERENCES, f"{record.target_name}.{record.target_column}"
+        )
         source = column_node(record.source_table_id, record.source_column)
         for edge, column in ctx.around(node, (EdgeKind.REFERENCES,)):
             if column != source:
@@ -294,14 +356,15 @@ def _on_column(ctx: _Context, answer: _Answer, column: str, dotted: str, base: i
         record = ctx.graph.records[other]
         if isinstance(record, ReferenceRecord):
             own = record.source_table_id == table_id and record.source_column == name
-            reason = f"declared on {shown}" if own else f"references {shown}"
+            code = ImpactReasonCode.DECLARED_ON if own else ImpactReasonCode.REFERENCES
+            reason = ImpactReason(code, shown)
         elif edge.kind is EdgeKind.CHECKS:
-            reason = f"checks the key of {dotted}"
+            reason = ImpactReason(ImpactReasonCode.CHECKS_KEY, dotted)
         else:
-            reason = f"{_COLUMN_VERBS[edge.kind]} {shown}"
+            reason = ImpactReason(_COLUMN_CODES[edge.kind], shown)
         if column not in answer.hits:
             has = GraphEdge(EdgeKind.HAS_COLUMN, table_node(table_id), column)
-            answer.add(column, base, f"a column of {dotted}", False, has)
+            answer.add(column, base, ImpactReason(ImpactReasonCode.COLUMN_OF, dotted), False, has)
         if answer.add(other, base + 1, reason, False, edge) and isinstance(record, ReferenceRecord):
             _reference_checks(ctx, answer, record, base + 2)
 
@@ -323,7 +386,7 @@ def _reference_checks(
         The check's distance.
     """
     source = ctx.graph.tables[reference.source_table_id].ref.dotted()
-    reason = f"checks the reference {source}.{reference.source_column}"
+    reason = ImpactReason(ImpactReasonCode.CHECKS_REFERENCE, f"{source}.{reference.source_column}")
     for edge, check in ctx.around(reference.id, (EdgeKind.CHECKS,)):
         answer.add(check, distance, reason, False, edge)
 
@@ -355,25 +418,28 @@ def _on_table(
     builders
         Whether the asset that builds the table is listed.
     """
-    may = "" if subject is None else f"; may use {subject}"
     for edge, other in ctx.around(table, _ON_TABLE):
         record = ctx.graph.records[other]
         if edge.kind is EdgeKind.BUILDS:
             if builders:
-                answer.add(other, 1, f"builds {dotted}", False, edge)
+                answer.add(other, 1, ImpactReason(ImpactReasonCode.BUILDS, dotted), False, edge)
         elif edge.kind is EdgeKind.FILTERS:
-            answer.add(other, 1, f"filters {dotted}{may}", subject is not None, edge)
+            reason = ImpactReason(ImpactReasonCode.FILTERS, dotted, subject)
+            answer.add(other, 1, reason, subject is not None, edge)
         elif isinstance(record, CheckRecord):
             if subject is None or record.family is None:
-                answer.add(other, 1, f"checks {dotted}{may}", subject is not None, edge)
+                reason = ImpactReason(ImpactReasonCode.CHECKS, dotted, subject)
+                answer.add(other, 1, reason, subject is not None, edge)
         elif subject is not None:
             continue
         elif isinstance(record, ReferenceRecord):
-            reason = f"references {record.target_name}.{record.target_column}"
+            reason = ImpactReason(
+                ImpactReasonCode.REFERENCES, f"{record.target_name}.{record.target_column}"
+            )
             if answer.add(other, 1, reason, False, edge):
                 _reference_checks(ctx, answer, record, 2)
         else:
-            answer.add(other, 1, f"links {dotted}", False, edge)
+            answer.add(other, 1, ImpactReason(ImpactReasonCode.LINKS, dotted), False, edge)
 
 
 def _derived(ctx: _Context, asset: str, dotted: str, wanted: str) -> set[str]:
@@ -441,16 +507,18 @@ def _readers(ctx: _Context, answer: _Answer, table: str, dotted: str, column: st
         )
     for read, asset in readers:
         if wanted is None:
-            answer.add(asset, 1, f"reads {dotted}", False, read)
+            answer.add(asset, 1, ImpactReason(ImpactReasonCode.READS, dotted), False, read)
             continue
         derived = _derived(ctx, asset, dotted, wanted)
         if not derived:
             continue
-        answer.add(asset, 1, f"reads {dotted}.{column}", False, read)
+        shown = f"{dotted}.{column}"
+        answer.add(asset, 1, ImpactReason(ImpactReasonCode.READS, shown), False, read)
         for built_edge, built in ctx.around(asset, (EdgeKind.BUILDS,)):
             built_id = table_part(built)
             built_dotted = ctx.graph.tables[built_id].ref.dotted()
-            answer.add(built, 2, f"built from {dotted}.{column}", False, built_edge)
+            reason = ImpactReason(ImpactReasonCode.BUILT_FROM, shown)
+            answer.add(built, 2, reason, False, built_edge)
             for name in ctx.graph.columns_of(built_id):
                 node = column_node(built_id, name)
                 if name.casefold() in derived and ctx.visible.node(node):
@@ -483,7 +551,9 @@ def _downstream(ctx: _Context, answer: _Answer, table: str, *, may_use: bool) ->
     queue, seen = deque([table]), {table}
     while queue:
         current = queue.popleft()
-        reason = f"downstream of {ctx.graph.tables[table_part(current)].ref.dotted()}"
+        reason = ImpactReason(
+            ImpactReasonCode.DOWNSTREAM_OF, ctx.graph.tables[table_part(current)].ref.dotted()
+        )
         distance = answer.hits[current].distance + 1
         for read, asset in ctx.around(current, (EdgeKind.READS,)):
             answer.add(asset, distance, reason, may_use, read)
@@ -509,4 +579,5 @@ def _jobs(ctx: _Context, answer: _Answer) -> None:
         if not isinstance(record, AssetRecord):
             continue
         for edge, job in ctx.around(node, (EdgeKind.RUNS,)):
-            answer.add(job, hit.distance + 1, f"runs {record.name}", hit.may_use, edge)
+            reason = ImpactReason(ImpactReasonCode.RUNS, record.name)
+            answer.add(job, hit.distance + 1, reason, hit.may_use, edge)
