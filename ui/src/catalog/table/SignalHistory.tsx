@@ -24,9 +24,6 @@ import { SIGNAL_NAMES, SIGNAL_STATES, wordOr } from "./healthWords";
 import { useTableData } from "./TableContext";
 import "./tableStrings";
 
-/** The days the server's signal history covers when it is not asked for another window. */
-const WINDOW_DAYS = 30;
-
 /** Where the strings of the history are. */
 const WORDS = "table.healthTab.signalHistory";
 
@@ -93,12 +90,12 @@ function HistoryRow({ signal }: { readonly signal: HealthSignalOut }): JSX.Eleme
 
 /**
  * The Signal history panel: every observation of the table's health signals over the server's
- * window, newest first, with Show more while the server has another page; once a page arrives,
- * its first row takes the focus, or the panel's heading when it brought none and no more or
- * failed. It says
- * while the first page reads, and that no signal was recorded only when the server has none at
- * all. A refusal (403) says why and whom to ask, with no Try again; any other failure says why
- * with Try again, inside this panel only, which leaves the focus on the panel's heading.
+ * window, newest first, with Show more while the server has another page. Once a page arrives,
+ * its first row takes the focus, or the panel's heading when it brought none and no more, or
+ * failed. It says while the first page reads, and that no signal was recorded only when the
+ * server has none at all. A refusal (403) says why and whom to ask, with no Try again; any other
+ * failure says why with Try again, inside this panel only, which puts the focus on the panel's
+ * heading while it reads again.
  *
  * @returns The panel.
  */
@@ -123,6 +120,7 @@ export function SignalHistory(): JSX.Element {
   const pages = first.data === undefined ? [] : [first.data, ...later];
   const shown = pages.flatMap((page) => page.items);
   const cursor = pages.at(-1)?.next_cursor ?? null;
+  // No dependency list on purpose: it runs after every render, and `focusFrom` says when to act.
   useEffect(() => {
     const from = focusFrom.current;
     if (from === null || loadingMore) {
@@ -157,10 +155,14 @@ export function SignalHistory(): JSX.Element {
       },
     );
   };
-  // Try again gives way to the reading line: the heading keeps the focus meanwhile.
+  // Try again gives way to the reading line or to Show more: the heading keeps the focus meanwhile.
   const retry = (): void => {
     (heading.current as HTMLHeadingElement).focus();
     first.reload();
+  };
+  const retryMore = (): void => {
+    (heading.current as HTMLHeadingElement).focus();
+    more();
   };
   const refused = [first.failure, laterError].some(
     (error) => error instanceof ApiError && error.status === 403,
@@ -208,9 +210,7 @@ export function SignalHistory(): JSX.Element {
             </table>
           </div>
         )}
-        {shown.length === 0 && cursor === null && (
-          <p className="second">{t(`${WORDS}.none`, { count: WINDOW_DAYS })}</p>
-        )}
+        {shown.length === 0 && cursor === null && <p className="second">{t(`${WORDS}.none`)}</p>}
         {laterError === null ? (
           cursor !== null && (
             <div className="button-row">
@@ -220,7 +220,7 @@ export function SignalHistory(): JSX.Element {
             </div>
           )
         ) : (
-          <ReadFailed message={problemText(t, laterError)} onRetry={more} />
+          <ReadFailed message={problemText(t, laterError)} onRetry={retryMore} />
         )}
       </div>
     );

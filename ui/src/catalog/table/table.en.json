@@ -346,8 +346,7 @@
       "value": "Value",
       "usual": "Usual value",
       "outcome": "Outcome",
-      "none_one": "No signal was recorded in the last day.",
-      "none_other": "No signal was recorded in the last {{count}} days.",
+      "none": "No signal has been recorded for this table lately.",
       "refused": "You cannot see this table's signal history. Ask an administrator for read access to the table.",
       "showMore": "Show more"
     },

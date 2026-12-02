@@ -229,7 +229,7 @@ describe("SignalHistory", () => {
     });
     expect(rows(history)).toHaveLength(3);
     expect(within(history).queryByRole("button", { name: "Show more" })).toBeNull();
-    expect(within(history).queryByText(/No signal was recorded/)).toBeNull();
+    expect(within(history).queryByText(/No signal has been recorded/)).toBeNull();
   });
 
   it("keeps the focus on Show more when a page brings no row but more remain", async () => {
@@ -272,7 +272,7 @@ describe("SignalHistory", () => {
     }));
     const history = await section("Signal history");
     const more = await within(history).findByRole("button", { name: "Show more" });
-    expect(within(history).queryByText(/No signal was recorded/)).toBeNull();
+    expect(within(history).queryByText(/No signal has been recorded/)).toBeNull();
     expect(within(history).queryByRole("region")).toBeNull();
 
     await user.click(more);
@@ -290,7 +290,7 @@ describe("SignalHistory", () => {
 
     const history = await section("Signal history");
     expect(
-      await within(history).findByText("No signal was recorded in the last 30 days."),
+      await within(history).findByText("No signal has been recorded for this table lately."),
     ).toBeVisible();
     expect(within(history).queryByRole("region")).toBeNull();
     expect(within(history).queryByRole("button", { name: "Show more" })).toBeNull();
@@ -352,6 +352,37 @@ describe("SignalHistory", () => {
     await waitFor(() => {
       expect(rows(history)).toHaveLength(4);
     });
+    await waitFor(() => {
+      expect(history.querySelectorAll("tbody tr")[3]).toHaveFocus();
+    });
+    expect(within(history).queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the focus on the heading when Try again brings no row but more remain", async () => {
+    let calls = 0;
+    const { user } = tabWith((request) => {
+      if (!request.path.includes("cursor=")) {
+        return { status: 200, body: page({ next_cursor: "page-2" }) };
+      }
+      calls += 1;
+      return calls === 1
+        ? { status: 502, body: { detail: "The catalog store did not answer." } }
+        : { status: 200, body: page({ items: [], next_cursor: "page-3" }) };
+    });
+    const history = await section("Signal history");
+    await within(history).findByRole("region", { name: "Recent signals" });
+    await user.click(within(history).getByRole("button", { name: "Show more" }));
+    await within(history).findByRole("alert");
+
+    await user.click(within(history).getByRole("button", { name: "Try again" }));
+
+    const more = await within(history).findByRole("button", { name: "Show more" });
+    await waitFor(() => {
+      expect(more).not.toHaveAttribute("aria-disabled");
+    });
+    expect(within(history).getByRole("heading", { name: "Signal history" })).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(rows(history)).toHaveLength(3);
     expect(within(history).queryByRole("alert")).toBeNull();
   });
 
