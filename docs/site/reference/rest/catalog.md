@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `GET /api/v1/tables`
 
 List the tables you may read, across environments and namespaces
@@ -25,24 +27,23 @@ Parameters:
 | `limit` | query | no | whole number | Tables per page, 1 to 200. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same filters and sort. |
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `TableListPageOut` |
+| `200` | The page. | `TableListPageOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TableListPageOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `items` | list of `TableListItemOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
-| `capped` | true or false | yes |  |
+| `items` | list of `TableListItemOut` | yes | The tables, in the list's order. |
+| `next_cursor` | text or null | yes | Pass it as `cursor` for the next page; `null` on the last. |
+| `capped` | true or false | yes | Whether a search text stopped early while a further readable table matched. |
 
 ## `GET /api/v1/tables/tree`
 
@@ -50,23 +51,17 @@ Count the tables you may read, by environment and namespace
 
 A node's count is what the list answers for it without a search text: only tables you may read are counted, an environment is shown with `READ_ENVIRONMENT` or a readable table in it, a namespace with `READ_NAMESPACE` on its environment or a readable table in it or beneath it. Each environment and namespace also carries ``actions``: what your rights allow there (``create_namespace``, ``create_external_table``, ``drop``), asked in one batch for the whole tree. They are rights only, and say nothing about protection, git or emptiness. Writes no audit event.
 
-Parameters:
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
-
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `TableTreeOut` |
+| `200` | The counts. | `TableTreeOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `TableTreeOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `count` | whole number | yes |  |
-| `environments` | list of `TreeEnvironmentOut` | yes |  |
+| `count` | whole number | yes | The readable tables in every environment. |
+| `environments` | list of `TreeEnvironmentOut` | yes | The environments the caller is shown, by name. |

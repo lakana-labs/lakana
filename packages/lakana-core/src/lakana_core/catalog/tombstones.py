@@ -24,6 +24,7 @@ is only uncatalogued, as before; its files stay.
 
 from __future__ import annotations
 
+import base64
 import enum
 import uuid
 from collections.abc import Callable, Iterable, Mapping
@@ -49,6 +50,7 @@ from lakana_core.models import (
     DeclaredMeasure,
     DeclaredReference,
     Grant,
+    HistoryWaitingFill,
     Namespace,
     Principal,
     RowFilter,
@@ -312,7 +314,9 @@ def snapshot_table(session: Session, row: Table, namespace: NamespacePath) -> di
         ``column_descriptions`` and ``columns`` (their rows without the table id) and
         ``references`` and ``measures`` (the model's reference and measure rows without the table
         and environment ids) and ``translations`` (its translated texts without the table id); the
-        rows a table's id cascades to and that only describe it.
+        rows a table's id cascades to and that only describe it. ``waiting_fills`` holds a
+        history table's open versions that wait for a first value of an added column (#426),
+        their keys in base64, so an undrop does not turn each later value into a new version.
     """
     descriptions = session.scalars(
         select(ColumnDescription).where(ColumnDescription.table_id == row.id)
@@ -327,6 +331,9 @@ def snapshot_table(session: Session, row: Table, namespace: NamespacePath) -> di
         else ()
     )
     translations = translation_rows(session, row)
+    waiting = session.scalars(
+        select(HistoryWaitingFill).where(HistoryWaitingFill.table_id == row.id)
+    ).all()
     leave_out = frozenset({"table_id"})
     return {
         "namespace": list(namespace.parts),
@@ -341,6 +348,13 @@ def snapshot_table(session: Session, row: Table, namespace: NamespacePath) -> di
             _row_json(m, leave_out=frozenset({"table_id", "environment_id"})) for m in measures
         ],
         "translations": [_row_json(t, leave_out=leave_out) for t in translations],
+        "waiting_fills": [
+            {
+                "field_id": w.field_id,
+                "surrogate_keys": base64.b64encode(w.surrogate_keys).decode("ascii"),
+            }
+            for w in waiting
+        ],
     }
 
 
@@ -706,7 +720,7 @@ def _known_principals(session: Session, ids: Iterable[object]) -> set[str]:
 def restore_table(
     session: Session, snapshot: Mapping[str, Any], *, namespace_id: uuid.UUID, name: str
 ) -> Table:
-    """Insert a dropped table's row, descriptions, columns, model and translations, uncommitted.
+    """Insert a dropped table's row and the rows that describe it, uncommitted.
 
     The row's health word is computed again from what remains (its check results).
 
@@ -801,6 +815,15 @@ def restore_table(
                 translation,
                 table_id=row.id,
                 updated_by=uuid.UUID(author) if author in known else None,
+            )
+        )
+    # A tombstone written before the waiting fills were kept has none.
+    for waiting in snapshot.get("waiting_fills", ()):
+        session.add(
+            HistoryWaitingFill(
+                table_id=row.id,
+                field_id=int(waiting["field_id"]),
+                surrogate_keys=base64.b64decode(waiting["surrogate_keys"]),
             )
         )
     session.flush()

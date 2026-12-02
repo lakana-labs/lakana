@@ -14,7 +14,7 @@ owner: data-eng
 tags: [weather, hourly]
 write: append                 # replace | append | merge | history, see "Write modes" below
 watermark: ts                 # append needs it; merge may have it
-evolve_schema: false          # append only
+evolve_schema: false          # replace and append, see "Change a table's columns on purpose"
 retries: 3                    # run policy, see lakana.yaml: "Retries and timeouts"
 retry_delay: 1m
 timeout: 5m
@@ -128,18 +128,8 @@ the second run added both rows and kept the first ones:
 4 rows
 ```
 
-`evolve_schema: true` lets an append change the table's schema when the result's columns change;
-it works with `write: append` only. A column the result no longer has is removed from the table,
-and every query, view and downstream asset that names it fails: see
-[When a table's columns change](../explanation/when-columns-change.md). A Python asset takes
-`evolve_schema=True` the other way round, with `write="replace"` only, and accepts
-`evolve_schema=False` with every `write` (see
-[When the output changes shape](python-assets.md#when-the-output-changes-shape)).
-
-Without it, a run whose result lost a column or changed a type fails and leaves the table as it
-was: ``The result does not match silver.orders's schema (dropped region (string)). To let silver.orders take the new schema, add `evolve_schema: true` to the asset's front matter and deploy again (a column the result no longer has is then removed from the table); otherwise make its SELECT return the columns and types silver.orders has.``
-A `materialize: table` asset cannot take `evolve_schema`, so its message says to make its SELECT
-return the columns and types the table has instead.
+An append can change the table's columns with `evolve_schema: true`, as a replace can; see
+[Change a table's columns on purpose](#change-a-tables-columns-on-purpose).
 
 ### `merge`
 
@@ -196,6 +186,30 @@ finds a version. See [Keeping the history of a dimension](history.md).
 
 `replace` needs nothing more: leave `write:` out, or write `write: replace`.
 
+### Change a table's columns on purpose
+
+When the `SELECT` of an asset is to return other columns than its table has (to drop a column,
+change a column's type, or rename one, which is a drop and an add), declare it in the asset's header with `evolve_schema: true` (a line of the block at the top of
+this page). It works with `write: replace` (the default) and `write: append`.
+
+The change is part of the asset's file, so it is reviewed in the pull request with the `SELECT`
+that causes it; the first run after the deploy applies it. The table stays the same table, so its
+grants, row filters and column masks stay. A column the result no longer has is removed from the
+table, and every query, view and downstream asset that names it fails; a column whose type changes
+in a way that does not widen becomes a new column. A row filter or column mask on a removed or
+retyped column refuses the reads it applies to until an administrator creates it again for the
+column it is meant for: the run names each such policy, with its id and the revoke command, for an
+administrator. Ask whoever manages the table's policies before you deploy such a change. All of
+it is in [When a table's columns change](../explanation/when-columns-change.md).
+
+Without `evolve_schema: true`, a run whose result lost a column or changed a type fails and leaves
+the table as it was: ``The result does not match silver.orders's schema (dropped region (string)). To let silver.orders take the new schema, add `evolve_schema: true` to the asset's front matter and deploy again (a column the result no longer has is then removed from the table); otherwise make its SELECT return the columns and types silver.orders has.``
+
+A merge and a history write keep their table's columns and cannot take `evolve_schema`; a view
+always has the columns its `SELECT` returns. A Python asset takes `evolve_schema=True` with
+`write="replace"` only, and accepts `evolve_schema=False` with every `write` (see
+[When the output changes shape](python-assets.md#when-the-output-changes-shape)).
+
 ### Rules
 
 Each of these fails the deploy with an issue at the block's line:
@@ -208,7 +222,8 @@ Each of these fails the deploy with an issue at the block's line:
 | ``` `write: replace` takes no `watermark:`; to add only new rows use `write: append` ``` | `replace` with `watermark:`. |
 | ``key column `id` is listed twice`` | A repeated key column. |
 | ``` `materialize: view` cannot take `write:` ``` | A view with `write:`. |
-| ``` `evolve_schema` works with `write: append` only ``` | `evolve_schema` on any other asset. |
+| ``` `evolve_schema` works with `write: replace` (the default) and `write: append` only ``` | `evolve_schema` on a merge or a history asset. |
+| ``` `materialize: view` cannot take `evolve_schema`; a view always has the columns its SELECT returns ``` | `evolve_schema` on a view. |
 | ``` `write: history` keeps the versions of a dimension's or a feature table's rows; declare `kind: dimension` or `kind: feature`, with `grain:` and `key:` ``` | `history` on another kind. |
 | ``` `write: history` takes no `watermark:`; its SELECT returns the current state of every row, and each run compares it with the open versions ``` | `history` with `watermark:`. |
 | ``` `valid_from:` works with `write: history` only ``` (the same for `close_missing:`) | Either key on another write mode. |

@@ -1,5 +1,5 @@
 {
-  "duplicated_lines": 933,
+  "duplicated_lines": 930,
   "clones": 54,
   "pairs": {
     "lakana/_artifact_manifest.py ↔ lakana_core/artifacts/manifest.py": {
@@ -32,7 +32,7 @@
     },
     "lakana/resources/column_masks.py ↔ lakana_server/api/platform/schemas.py": {
       "clones": 1,
-      "lines": 16
+      "lines": 14
     },
     "lakana/resources/grants.py ↔ lakana_server/api/platform/schemas.py": {
       "clones": 1,
@@ -44,7 +44,7 @@
     },
     "lakana/resources/row_filters.py ↔ lakana_server/api/platform/schemas.py": {
       "clones": 1,
-      "lines": 15
+      "lines": 14
     },
     "lakana_core/artifacts/store.py ↔ lakana_core/artifacts/store.py": {
       "clones": 1,

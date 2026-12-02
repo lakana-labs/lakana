@@ -1439,6 +1439,8 @@ def test_tables_history_posts_the_stream_with_its_parameters() -> None:
                 "versions_closed": 1,
                 "closed_missing": 0,
                 "created": False,
+                "versions_filled": 3,
+                "columns_added": ["segment"],
             },
         )
 
@@ -1460,7 +1462,13 @@ def test_tables_history_posts_the_stream_with_its_parameters() -> None:
         ("source", "silver.customers"),
     ]
     assert result == HistoryResult(
-        snapshot_id=11, versions_opened=2, versions_closed=1, closed_missing=0, created=False
+        snapshot_id=11,
+        versions_opened=2,
+        versions_closed=1,
+        closed_missing=0,
+        created=False,
+        versions_filled=3,
+        columns_added=("segment",),
     )
 
 

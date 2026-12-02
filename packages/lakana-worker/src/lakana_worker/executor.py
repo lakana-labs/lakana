@@ -51,6 +51,7 @@ from lakana_worker import query_process
 from lakana_worker.ca_bundle import query_ca_bundle
 from lakana_worker.query_process import ChildFailed, StopReason, Stops
 from lakana_worker.query_protocol import (
+    BIND,
     CHECK,
     DESCRIBE,
     EXTENSION_SOURCE_DUCKDB,
@@ -535,7 +536,7 @@ def _child(
     Parameters
     ----------
     mode
-        The child's mode (`READ`, `WRITE`, `DESCRIBE` or `CHECK`).
+        The child's mode (`READ`, `WRITE`, `DESCRIBE`, `BIND` or `CHECK`).
     sql
         The rewritten SQL.
     named
@@ -894,6 +895,40 @@ def describe_query(
         for _batch in batches:
             pass
         return schema
+
+
+def bind_query(sql: str, *, limits: QueryLimitsConfig) -> None:
+    """Bind one rewritten query in a query child, without running it.
+
+    Used on a failed read under a row filter or column mask, to learn whether the reader's own
+    SQL fails on its own (`lakana_worker.pipeline`). The child opens nothing: it gets no prefix,
+    no variable and no spill, so `sql` must read only relations it spells out itself (the
+    rewriter's typed empty relations). DuckDB binds the statement and nothing runs.
+
+    Parameters
+    ----------
+    sql
+        Rewritten SQL that reads no file.
+    limits
+        Supplies `memory_limit`, `threads`, `timeout_seconds` and `kill_grace_seconds`.
+
+    Raises
+    ------
+    ValidationError
+        A plain one, with DuckDB's text, when the statement does not parse or bind (a parser,
+        binder or catalog error); one of this module's subclasses for every other failure,
+        whose text is never DuckDB's own (`lakana_worker.query_child.NOT_A_BIND_ERROR`).
+    """
+    with _child(
+        BIND,
+        sql,
+        None,
+        read_prefixes=(),
+        spill=False,
+        limits=limits,
+        batch_rows=_FETCH_BATCH_ROWS,
+    ) as (_schema, batches):
+        list(batches)  # an empty stream; reading it to its end proves the bind complete
 
 
 def check_limits(limits: QueryLimitsConfig) -> None:

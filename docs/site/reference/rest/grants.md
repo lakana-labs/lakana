@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `POST /api/v1/grants`
 
 Grant a role or an action
@@ -21,50 +23,49 @@ Parameters:
 |---|---|---|---|---|
 | `override_managed` | query | no | true or false | Change access in a scope an access file manages anyway, in an emergency. Needs the ADMIN role on the instance and `override_reason`; audited, and shown as drift until the next apply. |
 | `override_reason` | query | no | text or null | Why, 10 to 500 characters on one line; with `override_managed=true`. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `GrantCreate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `principal` | text or null | no |  |
-| `group` | text or null | no |  |
-| `role` | `Role` or null | no |  |
-| `action` | `Action` or null | no |  |
-| `kind` | `SecurableKind` | yes |  |
-| `environment` | text or null | no |  |
-| `namespace` | text or null | no |  |
-| `table` | text or null | no |  |
+| `principal` | text or null | no | Name of the principal to grant to, or `None` if granting to a group. |
+| `group` | text or null | no | Name of the group to grant to, or `None` if granting to a principal. |
+| `role` | `Role` or null | no | A role template to grant, or `None` if granting a raw action. |
+| `action` | `Action` or null | no | A raw action to grant, or `None` if granting a role. |
+| `kind` | `SecurableKind` | yes | Which tier of the securable hierarchy this grant applies to. |
+| `environment` | text or null | no | The environment, for an ENVIRONMENT/NAMESPACE/TABLE-scoped grant. |
+| `namespace` | text or null | no | The dot-joined namespace path, such as ``gold.sales``, for a NAMESPACE/TABLE-scoped grant. |
+| `table` | text or null | no | The table name, for a TABLE-scoped grant. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `GrantOut` |
+| `201` | The created grant. | `GrantOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `GrantOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `principal_id` | text (uuid) or null | yes |  |
-| `group_id` | text (uuid) or null | yes |  |
-| `role` | `Role` or null | yes |  |
-| `action` | `Action` or null | yes |  |
-| `kind` | `SecurableKind` | yes |  |
-| `environment` | text or null | yes |  |
-| `namespace` | text or null | yes |  |
-| `table` | text or null | yes |  |
-| `granted_by` | text (uuid) | yes |  |
-| `granted_at` | text (date-time) | yes |  |
-| `note` | text or null | no |  |
-| `principal` | `SubjectPrincipalOut` or null | no |  |
-| `group` | text or null | no |  |
+| `id` | text (uuid) | yes | The grant's id. |
+| `principal_id` | text (uuid) or null | yes | The principal this grant applies to, or `None` if it applies to a group. |
+| `group_id` | text (uuid) or null | yes | The group this grant applies to, or `None` if it applies to a principal. |
+| `role` | `Role` or null | yes | The role template granted, or `None` if a raw action was granted. |
+| `action` | `Action` or null | yes | The raw action granted, or `None` if a role was granted. |
+| `kind` | `SecurableKind` | yes | Which tier of the securable hierarchy this grant applies to. |
+| `environment` | text or null | yes | The environment this grant applies to, if any. |
+| `namespace` | text or null | yes | The dot-joined namespace path this grant applies to, if any. |
+| `table` | text or null | yes | The table this grant applies to, if any. |
+| `granted_by` | text (uuid) | yes | The principal who created this grant. |
+| `granted_at` | text (date-time) | yes | When this grant was created. |
+| `note` | text or null | no | ``no effect: &lt;ACTION&gt; needs the ADMIN role`` for a single-action grant of `MANAGE_GRANT`, `MANAGE_GROUP` or `MANAGE_TOKEN`, which work only with the `ADMIN` role on the instance; `None` otherwise. |
+| `principal` | `SubjectPrincipalOut` or null | no | Who the principal is by name: its id, name and type (`user` or `service`), or `None` when the grant applies to a group, or when a server read the name just as the principal was deleted. |
+| `group` | text or null | no | The name of the group, or `None` when the grant applies to a principal. |
 
 ## `GET /api/v1/grants`
 
@@ -88,17 +89,16 @@ Parameters:
 | `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page; send the same filters. |
 | `sort` | query | no | text or null | What the list is sorted by: `granted` (the default), `who`, `what` or `on`. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `granted`, `asc` for the others. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `GrantOut` |
+| `200` | The matching grants. | list of `GrantOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `DELETE /api/v1/grants/{grant_id}`
 
@@ -117,15 +117,14 @@ Parameters:
 | `grant_id` | path | yes | text (uuid) | The grant's id. |
 | `override_managed` | query | no | true or false | Change access in a scope an access file manages anyway, in an emergency. Needs the ADMIN role on the instance and `override_reason`; audited, and shown as drift until the next apply. |
 | `override_reason` | query | no | text or null | Why, 10 to 500 characters on one line; with `override_managed=true`. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |

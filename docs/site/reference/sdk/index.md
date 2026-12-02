@@ -23,9 +23,9 @@ Every name the `lakana` package exports and every resource of its client, with t
 | `lakana.PayloadTooLarge` | error | [Errors](errors.md) |
 | `lakana.PermissionDenied` | error | [Errors](errors.md) |
 | `lakana.QueryFailed` | error | [Errors](errors.md) |
-| `lakana.ResultFileFormat` | value |  |
+| `lakana.ResultFileFormat` | type alias | `Literal['csv', 'xlsx']` |
 | `lakana.RunFailed` | error | [Errors](errors.md) |
-| `lakana.SavedQuery` | class |  |
+| `lakana.SavedQuery` | class | [Data classes](data-classes.md) |
 | `lakana.ServerError` | error | [Errors](errors.md) |
 | `lakana.ValidationError` | error | [Errors](errors.md) |
 | `lakana.__version__` | version text |  |
@@ -78,3 +78,7 @@ Every name the `lakana` package exports and every resource of its client, with t
 | `client.workers` | [Runs](runs.md) | The workers of this instance (admin). |
 | `client.jobs` | [Jobs](jobs.md) | List the jobs of a project, start one, pause and resume its schedule. |
 | `client.checks` | [Checks](checks.md) | Read the results of the data quality checks a run made. |
+
+## Data classes
+
+[Data classes](data-classes.md): the 198 classes the methods return or take besides plain values, with their fields.

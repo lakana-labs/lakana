@@ -88,7 +88,15 @@ APPEND_NEEDS_WATERMARK = (
 MERGE_NEEDS_KEY = "`write: merge` needs `key:` — the columns that identify a row"
 VIEW_TAKES_NO_WRITE = "`materialize: view` cannot take `write:`"
 USE_ONE_SPELLING = "use one: `write: append` with `watermark:` replaces `materialize: incremental`"
-EVOLVE_NEEDS_APPEND = "`evolve_schema` works with `write: append` only"
+EVOLVE_NEEDS_REPLACE_OR_APPEND = (
+    "`evolve_schema` works with `write: replace` (the default) and `write: append` only"
+)
+"""A SQL table asset evolves its schema when it replaces or appends to its table (#405): a merge
+and a history write keep the table's columns."""
+VIEW_TAKES_NO_EVOLVE = (
+    "`materialize: view` cannot take `evolve_schema`; a view always has the columns its SELECT "
+    "returns"
+)
 EVOLVE_NEEDS_REPLACE = (
     'evolve_schema=True works with write="replace" (the default) only; remove evolve_schema, '
     "or replace the table instead of appending, merging or keeping its history"
@@ -466,7 +474,7 @@ def write_rule_issues(
         if write is not None:
             issues.append(VIEW_TAKES_NO_WRITE)
         if evolve_schema is not None:
-            issues.append(EVOLVE_NEEDS_APPEND)
+            issues.append(VIEW_TAKES_NO_EVOLVE)
         return [*issues, *history_only]
     if materialize == "incremental":
         if write is not None or watermark is not None:
@@ -485,8 +493,8 @@ def write_rule_issues(
         issues.append(HISTORY_TAKES_NO_WATERMARK)
     if mode == "history" and valid_from is not None and valid_from in columns:
         issues.append(valid_from_key_message(valid_from))
-    if evolve_schema is not None and mode != "append":
-        issues.append(EVOLVE_NEEDS_APPEND)
+    if evolve_schema is not None and mode not in ("replace", "append"):
+        issues.append(EVOLVE_NEEDS_REPLACE_OR_APPEND)
     return [*issues, *history_only]
 
 

@@ -121,13 +121,13 @@ with a recipe for SQL Server (#56), or from a whole star schema, `--template med
 M8d, data modelling (#249), shipped with 0.22.0 (see the
 [notes for 0.22.0](upgrades.md#notes-for-0220)), and M7, the web interface and sign-in, with 0.23.1
 (0.23.0 was tagged but never published; see the
-[notes for 0.23.0](upgrades.md#notes-for-0230)). The next elements are M8, M8b, M8c, M9, M10 and
-the release candidates that lead to v1.0.0.
+[notes for 0.23.0](upgrades.md#notes-for-0230)). The next elements are M8, M8b, M8c, M9, M11, M10
+and the release candidates that lead to v1.0.0.
 
 ## To v1.0.0
 
 The order up to v1.0.0 is: M6 ingestion (built), M8d data modelling (built), M7 web interface
-and sign-in (built), M8, M8b, M8c, M9, M10, and then the release candidates. There is no public beta: the 0.x
+and sign-in (built), M8, M8b, M8c, M9, M11, M10, and then the release candidates. There is no public beta: the 0.x
 releases are on PyPI for anyone to try, but Lakana has no active users yet, so a beta would add
 nothing. Development stays on 0.x until v1.0.0.
 Dates follow the plan. The reasons: the first audience, teams without a senior data engineer, needs
@@ -205,12 +205,20 @@ ingestion helpers and named connections shipped before the web interface.
     each tool on the tested list connects and sees only what its identity may.
 10. **M9, performance and multi-host workers.** Measured query performance, and workers that
     run on more than one host. Done when adding a host increases throughput as documented.
-11. **M10, hardening and v1.0.0.** Security review, upgrade paths, documentation pass, and the API
+11. **M11, ease of use.** A critical review of the web interface, the CLI and the SDK, then a
+    private, closed test round: test users the maintainer picks work through realistic tasks on a
+    hosted instance and answer a structured questionnaire, and give free feedback. The findings,
+    ranked by how many people they hit and how badly, are worked through in all three, and part of
+    the group tries the tasks again. Comes before M10, so its security review and documentation
+    pass cover the final product (#884). Done when every finding is fixed or ruled out with a reason
+    and the repeated tasks are easier.
+12. **M10, hardening and v1.0.0.** Security review, upgrade paths, documentation pass, and the API
     settled for the freeze at v1.0.0. Done when the release criteria are met and the first release candidate is tagged.
-12. **Release candidates, then v1.0.0.** The last step before v1.0.0: 1.0.0-rcN, published as
+13. **Release candidates, then v1.0.0.** The last step before v1.0.0: 1.0.0-rcN, published as
     pre-releases on PyPI and tested on real work by two or three friendly teams. It checks ease
     of use and the documentation before the API, the CLI and the project-file formats are frozen at v1.0.0.
-    It is testing only, with no scope decisions; findings are fixed in the next release candidate.
+    It is testing only, with no scope decisions (those are made in M11); findings are fixed in the
+    next release candidate.
     Done when a release candidate has no open findings and v1.0.0 is tagged.
 
 ## After v1.0.0

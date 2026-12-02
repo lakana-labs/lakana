@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `POST /api/v1/environments/{env}/namespaces/{path}/artifacts/{name}/uploads`
 
 Begin an artifact upload
@@ -19,13 +21,12 @@ Parameters:
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Artifact name. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `ArtifactUploadOut` |
+| `201` | The upload's id, the missing hashes and when it expires. | `ArtifactUploadOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
@@ -33,15 +34,15 @@ Answers:
 | `408` | No part of the request body arrived within the read timeout. | `ErrorOut` |
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `ArtifactUploadOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `upload_id` | text | yes |  |
-| `missing` | list of text | yes |  |
-| `expires_at` | text (date-time) | yes |  |
+| `upload_id` | text | yes | The upload's id, for the blob and commit requests. |
+| `missing` | list of text | yes | The SHA-256 of each file the store does not have yet; send exactly these. |
+| `expires_at` | text (date-time) | yes | When the upload stops being usable. |
 
 ## `PUT /api/v1/environments/{env}/namespaces/{path}/artifacts/{name}/uploads/{upload_id}/blobs/{sha256}`
 
@@ -59,13 +60,12 @@ Parameters:
 | `upload_id` | path | yes | text (uuid) | The upload's id, as returned when it was begun. |
 | `sha256` | path | yes | text | The file's SHA-256, 64 lower-case hexadecimal digits. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `ArtifactBlobOut` |
+| `200` | Whether this request stored the file or the artifact already had it. | `ArtifactBlobOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
@@ -73,14 +73,14 @@ Answers:
 | `400` | The client closed the connection before the request body arrived in full. | `ErrorOut` |
 | `408` | No part of the request body arrived within the read timeout. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `ArtifactBlobOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `sha256` | text | yes |  |
-| `stored` | true or false | yes |  |
+| `sha256` | text | yes | The file's SHA-256. |
+| `stored` | true or false | yes | `True` if this request stored it; `False` if the artifact already had it. |
 
 ## `POST /api/v1/environments/{env}/namespaces/{path}/artifacts/{name}/uploads/{upload_id}/commit`
 
@@ -97,45 +97,44 @@ Parameters:
 | `name` | path | yes | text | Artifact name. |
 | `upload_id` | path | yes | text (uuid) | The upload's id, as returned when it was begun. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `ArtifactCommitIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `sources` | list of `ArtifactSourceIn` | no |  |
+| `sources` | list of `ArtifactSourceIn` | no | What the version was made from; each name once, at most `MAX_SOURCE_VERSIONS`. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `201` | Successful Response | `ArtifactVersionOut` |
+| `201` | The version, and the numbers of the versions it pruned. | `ArtifactVersionOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `ArtifactVersionOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `version` | whole number | yes |  |
-| `manifest_sha256` | text | yes |  |
-| `size_bytes` | whole number | yes |  |
-| `file_count` | whole number | yes |  |
-| `is_directory` | true or false | yes |  |
-| `task_run_id` | text or null | yes |  |
-| `run_id` | text or null | yes |  |
-| `project_version_id` | text or null | yes |  |
-| `commit_sha` | text or null | yes |  |
-| `created_by` | text or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `deleted_at` | text (date-time) or null | yes |  |
-| `deleted_by` | text or null | yes |  |
-| `files` | list of `ArtifactFileOut` | yes |  |
-| `deleted_versions` | list of whole number | no |  |
-| `actions` | list of text | no |  |
+| `version` | whole number | yes | The number; versions can have gaps, since a number is never reused. |
+| `manifest_sha256` | text | yes | The digest of the canonical manifest: the identity of the content. |
+| `size_bytes` | whole number | yes | The summed size of its files. |
+| `file_count` | whole number | yes | The number of its files. |
+| `is_directory` | true or false | yes | Whether it is a directory (otherwise one file). |
+| `task_run_id` | text or null | yes | The task run that committed it, if one did. |
+| `run_id` | text or null | yes | That task run's run. |
+| `project_version_id` | text or null | yes | The project version the run executed. |
+| `commit_sha` | text or null | yes | The commit of that project version. |
+| `created_by` | text or null | yes | The name of the principal that committed it. |
+| `created_at` | text (date-time) | yes | When it was committed. |
+| `deleted_at` | text (date-time) or null | yes | When it was deleted; `None` while it is live. |
+| `deleted_by` | text or null | yes | The name of the principal that deleted it. |
+| `files` | list of `ArtifactFileOut` | yes | Its files; empty in a listing and for a deleted version. |
+| `deleted_versions` | list of whole number | no | The numbers of the versions this commit pruned (`keep_versions`). |
+| `actions` | list of text | no | ``["delete"]`` on a live version when the caller's rights allow deleting it; empty for a deleted one and in the answer of a commit or a delete. |
 
 ## `DELETE /api/v1/environments/{env}/namespaces/{path}/artifacts/{name}/uploads/{upload_id}`
 
@@ -151,18 +150,17 @@ Parameters:
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Artifact name. |
 | `upload_id` | path | yes | text (uuid) | The upload's id, as returned when it was begun. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `DELETE /api/v1/environments/{env}/namespaces/{path}/artifacts/{name}/versions/{version}`
 
@@ -181,44 +179,43 @@ Parameters:
 | `name` | path | yes | text | Artifact name. |
 | `version` | path | yes | text | The version number: a positive number, not ``current``. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `ArtifactVersionDeletedOut` |
+| `200` | The version, now with `deleted_at` and `deleted_by` and no files, and the freed and kept counts. | `ArtifactVersionDeletedOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `ArtifactVersionDeletedOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `version` | whole number | yes |  |
-| `manifest_sha256` | text | yes |  |
-| `size_bytes` | whole number | yes |  |
-| `file_count` | whole number | yes |  |
-| `is_directory` | true or false | yes |  |
-| `task_run_id` | text or null | yes |  |
-| `run_id` | text or null | yes |  |
-| `project_version_id` | text or null | yes |  |
-| `commit_sha` | text or null | yes |  |
-| `created_by` | text or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `deleted_at` | text (date-time) or null | yes |  |
-| `deleted_by` | text or null | yes |  |
-| `files` | list of `ArtifactFileOut` | yes |  |
-| `deleted_versions` | list of whole number | no |  |
-| `actions` | list of text | no |  |
-| `freed_files` | whole number | yes |  |
-| `freed_bytes` | whole number | yes |  |
-| `kept_files` | whole number | yes |  |
-| `kept_bytes` | whole number | yes |  |
-| `kept` | list of `ArtifactKeptOut` | yes |  |
+| `version` | whole number | yes | The number; versions can have gaps, since a number is never reused. |
+| `manifest_sha256` | text | yes | The digest of the canonical manifest: the identity of the content. |
+| `size_bytes` | whole number | yes | The summed size of its files. |
+| `file_count` | whole number | yes | The number of its files. |
+| `is_directory` | true or false | yes | Whether it is a directory (otherwise one file). |
+| `task_run_id` | text or null | yes | The task run that committed it, if one did. |
+| `run_id` | text or null | yes | That task run's run. |
+| `project_version_id` | text or null | yes | The project version the run executed. |
+| `commit_sha` | text or null | yes | The commit of that project version. |
+| `created_by` | text or null | yes | The name of the principal that committed it. |
+| `created_at` | text (date-time) | yes | When it was committed. |
+| `deleted_at` | text (date-time) or null | yes | When it was deleted; `None` while it is live. |
+| `deleted_by` | text or null | yes | The name of the principal that deleted it. |
+| `files` | list of `ArtifactFileOut` | yes | Its files; empty in a listing and for a deleted version. |
+| `deleted_versions` | list of whole number | no | The numbers of the versions this commit pruned (`keep_versions`). |
+| `actions` | list of text | no | ``["delete"]`` on a live version when the caller's rights allow deleting it; empty for a deleted one and in the answer of a commit or a delete. |
+| `freed_files` | whole number | yes | Stored files this request removed from storage. |
+| `freed_bytes` | whole number | yes | Their summed size. |
+| `kept_files` | whole number | yes | Stored files that stayed in storage. |
+| `kept_bytes` | whole number | yes | Their summed size. |
+| `kept` | list of `ArtifactKeptOut` | yes | The files that stayed, by reason; empty when none did. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/artifacts/{name}/versions/{version}`
 
@@ -234,38 +231,37 @@ Parameters:
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Artifact name. |
 | `version` | path | yes | text | A positive number, or ``current``. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `ArtifactVersionOut` |
+| `200` | The version; a task token gets no run identifiers. | `ArtifactVersionOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `ArtifactVersionOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `version` | whole number | yes |  |
-| `manifest_sha256` | text | yes |  |
-| `size_bytes` | whole number | yes |  |
-| `file_count` | whole number | yes |  |
-| `is_directory` | true or false | yes |  |
-| `task_run_id` | text or null | yes |  |
-| `run_id` | text or null | yes |  |
-| `project_version_id` | text or null | yes |  |
-| `commit_sha` | text or null | yes |  |
-| `created_by` | text or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `deleted_at` | text (date-time) or null | yes |  |
-| `deleted_by` | text or null | yes |  |
-| `files` | list of `ArtifactFileOut` | yes |  |
-| `deleted_versions` | list of whole number | no |  |
-| `actions` | list of text | no |  |
+| `version` | whole number | yes | The number; versions can have gaps, since a number is never reused. |
+| `manifest_sha256` | text | yes | The digest of the canonical manifest: the identity of the content. |
+| `size_bytes` | whole number | yes | The summed size of its files. |
+| `file_count` | whole number | yes | The number of its files. |
+| `is_directory` | true or false | yes | Whether it is a directory (otherwise one file). |
+| `task_run_id` | text or null | yes | The task run that committed it, if one did. |
+| `run_id` | text or null | yes | That task run's run. |
+| `project_version_id` | text or null | yes | The project version the run executed. |
+| `commit_sha` | text or null | yes | The commit of that project version. |
+| `created_by` | text or null | yes | The name of the principal that committed it. |
+| `created_at` | text (date-time) | yes | When it was committed. |
+| `deleted_at` | text (date-time) or null | yes | When it was deleted; `None` while it is live. |
+| `deleted_by` | text or null | yes | The name of the principal that deleted it. |
+| `files` | list of `ArtifactFileOut` | yes | Its files; empty in a listing and for a deleted version. |
+| `deleted_versions` | list of whole number | no | The numbers of the versions this commit pruned (`keep_versions`). |
+| `actions` | list of text | no | ``["delete"]`` on a live version when the caller's rights allow deleting it; empty for a deleted one and in the answer of a commit or a delete. |
 
 ## `DELETE /api/v1/environments/{env}/namespaces/{path}/artifacts/{name}`
 
@@ -283,18 +279,17 @@ Parameters:
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Artifact name. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/artifacts/{name}`
 
@@ -309,33 +304,32 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Artifact name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `ArtifactOut` |
+| `200` | The artifact. | `ArtifactOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `ArtifactOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes |  |
-| `namespace` | text | yes |  |
-| `uuid` | text | yes |  |
-| `kind` | `ARTIFACT` | yes |  |
-| `current_version` | whole number or null | yes |  |
-| `versions` | whole number | yes |  |
-| `size_bytes` | whole number | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `defined_by` | `DefinedByOut` or null | no |  |
-| `keep_versions` | whole number or null | no |  |
-| `actions` | list of text | no |  |
+| `name` | text | yes | The artifact's name. |
+| `namespace` | text | yes | Dot-joined namespace path. |
+| `uuid` | text | yes | The artifact's id. |
+| `kind` | `ARTIFACT` | yes | Always ``ARTIFACT``. |
+| `current_version` | whole number or null | yes | The highest live version; `None` while it has none. |
+| `versions` | whole number | yes | How many versions it has had, deleted ones included. |
+| `size_bytes` | whole number | yes | The summed size of its live versions. |
+| `created_at` | text (date-time) | yes | When it was created. |
+| `defined_by` | `DefinedByOut` or null | no | The deployed project file that declares it; `None` when none does. |
+| `keep_versions` | whole number or null | no | How many live versions the declaration keeps; `None` keeps all. |
+| `actions` | list of text | no | ``["drop"]`` when the caller's rights allow dropping it. A drop of an artifact with `defined_by` is still refused: only git may remove it. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/artifacts/{name}/versions`
 
@@ -350,17 +344,16 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Artifact name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `ArtifactVersionOut` |
+| `200` | The versions. | list of `ArtifactVersionOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/artifacts/{name}/versions/{version}/blobs/{sha256}`
 
@@ -377,18 +370,17 @@ Parameters:
 | `name` | path | yes | text | Artifact name. |
 | `version` | path | yes | text | A positive number (not ``current``). |
 | `sha256` | path | yes | text | The file's SHA-256, 64 lower-case hexadecimal digits. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `application/octet-stream` |
+| `200` | The file's bytes as `application/octet-stream`. | `application/octet-stream` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/environments/{env}/artifacts/uploads`
 
@@ -404,24 +396,23 @@ Parameters:
 | `name` | query | no | text or null | Only this artifact, as ``namespace.name``. |
 | `limit` | query | no | whole number | Most uploads in the page (1 to 500). |
 | `cursor` | query | no | text or null | A previous page's `next_cursor`, to fetch the page after it. The same `name` must be sent with every page. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `ArtifactUploadPage` |
+| `200` | Up to `limit` uploads, and the cursor of the next page. | `ArtifactUploadPage` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `ArtifactUploadPage`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `items` | list of `ArtifactUploadItemOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
+| `items` | list of `ArtifactUploadItemOut` | yes | The uploads on this page. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` to fetch the next page; `None` on the last page. |
 
 ## `GET /api/v1/environments/{env}/artifacts`
 
@@ -437,14 +428,13 @@ Parameters:
 | `namespace` | query | no | text or null | Only this dot-joined namespace path. |
 | `limit` | query | no | whole number | Most artifacts returned (1 to 200). |
 | `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page; send the same `namespace`. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `ArtifactOut` |
+| `200` | This page, ordered by namespace and name. | list of `ArtifactOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |

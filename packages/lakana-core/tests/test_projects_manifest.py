@@ -1814,3 +1814,18 @@ def test_a_training_set_entry_reads_into_tuples() -> None:
         FeatureJoin("gold.customer_features", ("b", "a"), "day", ("y", "x")),
         FeatureJoin("g.z", ("customer_id",), "day", None),
     )
+
+
+def test_a_table_asset_that_evolves_its_schema_records_it_for_its_replace() -> None:
+    """The worker reads `evolve_schema` from the entry of a replace as of an append (#405)."""
+    from lakana_core.projects.run_policy import RunCaps
+
+    asset = make_asset("silver.clean", ("bronze.raw",), metadata=AssetMetadata(evolve_schema=True))
+    config = ResolvedProjectConfig(repo="analytics")
+    manifest = build_manifest([asset], build_graph([asset]), config, caps=RunCaps())
+    entry = manifest["assets"][0]
+    assert (entry["write_mode"], entry["first_write_mode"], entry["evolve_schema"]) == (
+        "replace",
+        "create",
+        True,
+    )

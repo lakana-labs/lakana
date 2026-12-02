@@ -5,6 +5,8 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 These routes of the platform API come from its [OpenAPI document](../openapi.json); [The REST API as a contract](../rest-api.md) says what Lakana promises about them.
 
+Every route on this page takes the `authorization` header, which the parameter tables leave out: The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.
+
 ## `POST /api/v1/environments/{env}/deploys`
 
 Queue a deploy, dry run or rollback
@@ -16,34 +18,33 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `DeployCreate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `repository` | text | yes |  |
-| `kind` | one of `deploy`, `dry_run`, `rollback` | no |  |
-| `ref` | text or null | no |  |
-| `to_sha` | text or null | no |  |
-| `to_previous` | true or false | no |  |
+| `repository` | text | yes | Registered repository name. |
+| `kind` | one of `deploy`, `dry_run`, `rollback` | no | ``deploy`` (default), ``dry_run`` or ``rollback``. |
+| `ref` | text or null | no | Deploy/dry run: ref or full SHA; default the repository's default ref, else ``HEAD``. |
+| `to_sha` | text or null | no | Rollback: a full SHA already deployed to this environment. |
+| `to_previous` | true or false | no | Rollback: the project version current before the present one. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `202` | Successful Response | `DeployAccepted` |
+| `202` | The queued run's id and status. | `DeployAccepted` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `DeployAccepted`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `status` | text | yes |  |
+| `id` | text (uuid) | yes | The deploy run's id. |
+| `status` | text | yes | ``queued``. |
 
 ## `GET /api/v1/environments/{env}/deploys`
 
@@ -61,17 +62,16 @@ Parameters:
 | `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page. |
 | `sort` | query | no | text or null | What the list is sorted by: `created` (the default), `status`, `kind`, `repository` or `who` (whoever asked; a deploy whose submitter was deleted last); deploys of one value come newest first. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created` (the newest first), `asc` for `status`. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `DeployOut` |
+| `200` | Newest first. | list of `DeployOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/environments/{env}/deploys/{deploy_id}`
 
@@ -85,46 +85,45 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `deploy_id` | path | yes | text (uuid) | The deploy's id, as returned when it was queued. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `DeployOut` |
+| `200` | The run. | `DeployOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `DeployOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `environment` | text | yes |  |
-| `repository` | text | yes |  |
-| `kind` | text | yes |  |
-| `status` | text | yes |  |
-| `requested_ref` | text or null | yes |  |
-| `resolved_sha` | text or null | yes |  |
-| `commit_subject` | text or null | no |  |
-| `rollback_to_project_version_id` | text (uuid) or null | yes |  |
-| `error_message` | text or null | yes |  |
-| `diff` | mapping of text to list of text or null | yes |  |
-| `project_version_id` | text (uuid) or null | yes |  |
-| `principal_id` | text (uuid) or null | yes |  |
-| `submitted_by` | text or null | no |  |
-| `created_at` | text (date-time) | yes |  |
-| `started_at` | text (date-time) or null | yes |  |
-| `finished_at` | text (date-time) or null | yes |  |
-| `hidden_adopted` | whole number | no |  |
-| `checks` | mapping of text to list of mapping of text to text or null | no |  |
-| `warnings` | list of text | no |  |
+| `id` | text (uuid) | yes | The run's id. |
+| `environment` | text | yes | Environment name. |
+| `repository` | text | yes | Repository name. |
+| `kind` | text | yes | ``deploy``, ``dry_run`` or ``rollback``. |
+| `status` | text | yes | ``queued``, ``running``, ``succeeded`` or ``failed``. |
+| `requested_ref` | text or null | yes | Ref or SHA asked for. |
+| `resolved_sha` | text or null | yes | The commit fetched. |
+| `commit_subject` | text or null | no | The first line of that commit's message, cut to 200 characters; for a rollback, the one its target version was deployed with. Null before the commit is fetched, for a blank first line, and for a deploy from before Lakana stored it. |
+| `rollback_to_project_version_id` | text (uuid) or null | yes | A rollback's target. |
+| `error_message` | text or null | yes | Why it failed. |
+| `diff` | mapping of text to list of text or null | yes | Table names per change category. |
+| `project_version_id` | text (uuid) or null | yes | The project version it made current. |
+| `principal_id` | text (uuid) or null | yes | Who submitted it. |
+| `submitted_by` | text or null | no | The name of the principal that submitted it, in the history and the single read; null once that principal is deleted. |
+| `created_at` | text (date-time) | yes | Queued at. |
+| `started_at` | text (date-time) or null | yes | Claimed at. |
+| `finished_at` | text (date-time) or null | yes | Finished at. |
+| `hidden_adopted` | whole number | no | Adopted tables left out of `diff` because the caller may not read them. |
+| `checks` | mapping of text to list of mapping of text to text or null | no | The checks the project has, table to ``[{"check", "on_failure"}]``; `None` for a run without checks. |
+| `warnings` | list of text | no | What the deploy leaves for its owner to act on, as sentences (a removed asset whose table is kept after a failed check; a removed table or column that other repositories declare something on, shown only to a reader who may see it). |
 | `waiting_for` | mapping of text to any or null | no | Why this is waiting, or null when it is not: a stable `code`, one sentence in `message`, and the numbers the sentence uses. |
-| `jobs` | list of text or null | no |  |
-| `job_starts` | list of `DeployJobStartOut` | no |  |
-| `actions` | list of text | no |  |
+| `jobs` | list of text or null | no | The sorted names of the jobs the deploy's project version defines. Set on the single read only; null in the history, and for a run that made no project version (queued, failed, a dry run). |
+| `job_starts` | list of `DeployJobStartOut` | no | The jobs with `on_deploy: true` that a successful deploy started, by name, each with what came of its start; empty for a run that starts no job (a dry run, a rollback, a failed deploy, a deploy of the commit already current). |
+| `actions` | list of text | no | The words of what the caller's rights allow on it: ``rollback`` and ``undeploy`` (to undeploy its repository from the environment). Rights only, as for a table's `actions`: offer a control only when the word is listed and the deploy's state allows it (Roll back for a succeeded deploy, Undeploy for the one that made the repository's current version); the server decides every request again. |
 
 ## `GET /api/v1/environments/{env}/deployments`
 
@@ -137,17 +136,16 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | list of `DeploymentOut` |
+| `200` | Sorted by repository. | list of `DeploymentOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `PUT /api/v1/environments/{env}/deployments/{repo}/run-as`
 
@@ -163,33 +161,32 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `repo` | path | yes | text | Repository name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Request body (application/json, required): `RunAsIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `principal` | text | yes |  |
+| `principal` | text | yes | Name of an active service account. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `DeploymentOut` |
+| `200` | The deployment with its binding. | `DeploymentOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `DeploymentOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `repository` | text | yes |  |
-| `project_version_id` | text (uuid) | yes |  |
-| `commit_sha` | text | yes |  |
-| `updated_at` | text (date-time) | yes |  |
-| `run_as` | text or null | no |  |
+| `repository` | text | yes | Repository name. |
+| `project_version_id` | text (uuid) | yes | Current project version. |
+| `commit_sha` | text | yes | Its commit. |
+| `updated_at` | text (date-time) | yes | When the pointer moved. |
+| `run_as` | text or null | no | The bound run principal, if any. |
 
 ## `DELETE /api/v1/environments/{env}/deployments/{repo}/run-as`
 
@@ -203,27 +200,26 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `repo` | path | yes | text | Repository name. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `DeploymentOut` |
+| `200` | The deployment without a binding. | `DeploymentOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `DeploymentOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `repository` | text | yes |  |
-| `project_version_id` | text (uuid) | yes |  |
-| `commit_sha` | text | yes |  |
-| `updated_at` | text (date-time) | yes |  |
-| `run_as` | text or null | no |  |
+| `repository` | text | yes | Repository name. |
+| `project_version_id` | text (uuid) | yes | Current project version. |
+| `commit_sha` | text | yes | Its commit. |
+| `updated_at` | text (date-time) | yes | When the pointer moved. |
+| `run_as` | text or null | no | The bound run principal, if any. |
 
 ## `DELETE /api/v1/environments/{env}/deployments/{repo}`
 
@@ -238,18 +234,17 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `repo` | path | yes | text | Repository name. |
 | `expected_project_version_id` | query | no | text (uuid) or null | The project version the caller saw as current; omitted, whatever is current goes. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `204` | Successful Response | none |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 ## `GET /api/v1/environments/{env}/project-versions/{project_version_id}`
 
@@ -265,32 +260,31 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `project_version_id` | path | yes | text (uuid) | The project version's id. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `ProjectVersionOut` |
+| `200` | The project version. | `ProjectVersionOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `ProjectVersionOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | text (uuid) | yes |  |
-| `environment` | text | yes |  |
-| `repository` | text | yes |  |
-| `commit_sha` | text | yes |  |
-| `code_uri` | text | yes |  |
-| `code_sha256` | text | yes |  |
-| `deployed_by` | text (uuid) or null | yes |  |
-| `created_at` | text (date-time) | yes |  |
-| `manifest` | mapping of text to any | yes |  |
+| `id` | text (uuid) | yes | The project version's id. |
+| `environment` | text | yes | Environment name. |
+| `repository` | text | yes | Repository name. |
+| `commit_sha` | text | yes | The commit. |
+| `code_uri` | text | yes | Code tarball location. |
+| `code_sha256` | text | yes | Its digest. |
+| `deployed_by` | text (uuid) or null | yes | Who first deployed it. |
+| `created_at` | text (date-time) | yes | When. |
+| `manifest` | mapping of text to any | yes | Assets, DAG edges, external inputs, resolved config; SQL withheld where the caller cannot read every referenced table. |
 
 ## `GET /api/v1/environments/{env}/orphans`
 
@@ -307,25 +301,24 @@ Parameters:
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
 | `sort` | query | no | text or null | What the list is sorted by: `repository` (the default, then the table), `name` (the table's name) or `kind`. |
 | `order` | query | no | text or null | `asc` or `desc`; `asc` by default. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `OrphansOut` |
+| `200` | Readable orphans and a hidden count. | `OrphansOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `OrphansOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `orphans` | list of `OrphanOut` | yes |  |
-| `hidden` | whole number | yes |  |
-| `next_cursor` | text or null | no |  |
+| `orphans` | list of `OrphanOut` | yes | Readable orphans. |
+| `hidden` | whole number | yes | Orphans the caller may not read. |
+| `next_cursor` | text or null | no | Pass back as ``cursor`` for the next page; `None` on the last. |
 
 ## `GET /api/v1/deploys`
 
@@ -343,21 +336,20 @@ Parameters:
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
 | `sort` | query | no | text or null | What the list is sorted by, with the fields of the list of one environment. |
 | `order` | query | no | text or null | `asc` or `desc`, each field's way by default, as on the list of one environment. |
-| `authorization` | header | no | text or null | The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Successful Response | `DeployPageOut` |
+| `200` | The deploys and the cursor of the next page (`null` on the last). | `DeployPageOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | Validation Error | `HTTPValidationError` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `DeployPageOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `items` | list of `DeployOut` | yes |  |
-| `next_cursor` | text or null | yes |  |
+| `items` | list of `DeployOut` | yes | The deploys of the page; each names its `environment`, and `jobs` is `null`. |
+| `next_cursor` | text or null | yes | Pass back as `cursor` with the same `repository` for the next page; `null` on the last. |
