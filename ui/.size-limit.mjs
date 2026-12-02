@@ -464,11 +464,15 @@ const NAMED_LIMITS = [
   // holds.
   // Measured 9.41 kB (2026-11-17) + 10 %: Defined in's file dialog moved out to SourceButton- (below),
   // which the table page and a failed task's Show source share; the limit falls with the chunk.
-  { name: "a table's page", prefix: "TablePage-", limit: "10.35 kB" },
+  // #832: raised to the measured 10.47 kB (2026-12-02) + 10 %, with the Columns tab's Used by
+  // links and the lazy import of the dialog the address opens (`?usedBy=`).
+  { name: "a table's page", prefix: "TablePage-", limit: "11.52 kB" },
   // Measured 5.59 kB (2026-11-17) + 10 %: Show source, the file's dialog with its numbered lines and
   // the visible marks, which the table page's Defined in and a failed task's controls share; it
   // loads with whichever of the two is opened first.
-  { name: "Show source", prefix: "SourceButton-", limit: "6.15 kB" },
+  // #832: raised to the measured 6.24 kB (2026-12-02) + 10 %: the chunk's code is unchanged; the
+  // table page's new dialogs share its dialog parts, which moved the minifier's names.
+  { name: "Show source", prefix: "SourceButton-", limit: "6.86 kB" },
   // Measured 21.97 kB (2026-11-13) + 10 %: the Preview tab, almost all of it React Aria's Table
   // (the grid with one tab stop and the arrow keys inside), with the run's polling and cancelling,
   // the cells as text and the Value panel. It loads only when the Preview tab is opened.
@@ -487,13 +491,18 @@ const NAMED_LIMITS = [
   // Raised to the measured 5 kB (2026-11-14) + 10 %: boxes that grow to their text, measured in
   // the drawing's font with a canvas, lines cut with an ellipsis, and the full screen that fills
   // the window.
-  { name: "the Lineage tab", prefix: "LineageTab-", limit: "5.5 kB" },
+  // #832: raised to the measured 5.95 kB (2026-12-02) + 10 %, with when each input last fed the
+  // table (the run lineage, read beside the graph) and If this table changes, what depends on it
+  // with why, page by page.
+  { name: "the Lineage tab", prefix: "LineageTab-", limit: "6.55 kB" },
   // Measured 2.4 kB (2026-11-13, with the read again without names when the audit fails) + 10 %:
   // the Health tab, its checks, signals, last maintenance
   // and readers (the names for an administrator, the count for everyone else) and the focus on
   // #readers. It loads only when the Health tab is opened.
   // #856: measured 2.65 kB (2026-11-28) + 10 %, its lists sorting by every column.
-  { name: "the Health tab", prefix: "HealthTab-", limit: "2.91 kB" },
+  // #832: raised to the measured 4.13 kB (2026-12-02) + 10 %, with each check's result history in
+  // a dialog the address opens (`?check=`) and the Signal history panel, both page by page.
+  { name: "the Health tab", prefix: "HealthTab-", limit: "4.54 kB" },
   // Measured 2.24 kB (2026-11-13) + 10 %: the Access tab, what the person may do and why, and for
   // an administrator the grants level by level, the row filters and the column masks. It loads
   // only when the Access tab is opened.
@@ -504,7 +513,9 @@ const NAMED_LIMITS = [
   // Measured 1.01 kB (2026-11-16, `npm run size`) + 10 %: the References tab, its two flat panels of references,
   // the hidden counts and the focus after Try again. It loads only when the tab is opened.
   // #856: measured 1.12 kB (2026-11-28) + 10 %, its lists sorting by every column.
-  { name: "the References tab", prefix: "ReferencesTab-", limit: "1.23 kB" },
+  // #832: raised to the measured 2.54 kB (2026-12-02) + 10 %, with How does this join to…: the
+  // table field with its suggestions and every shortest path, the first open.
+  { name: "the References tab", prefix: "ReferencesTab-", limit: "2.79 kB" },
   // Measured 3.04 kB (2026-11-16) + 10 %: an artifact's Versions tab, its versions 100 at a time
   // with current, who stored each and when, the deleted ones, Files one version at a time, the
   // whole version's command, Download with the size and SHA-256 check, the save under the file's

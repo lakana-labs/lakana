@@ -4,7 +4,7 @@
  *
  * @packageDocumentation
  */
-import type { Locator, Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import type { GraphNodeOut, GraphOut } from "../src/api";
 import { runAxe } from "./axe";
@@ -667,6 +667,282 @@ const IMPACT = {
   next_cursor: null,
 } satisfies GraphOut;
 
+/** The start of a column's impact, which the Columns tab's Used by dialog reads. */
+const USED_BY_START = {
+  id: `column:${LINEAGE_ROOT.id.slice("table:".length)}/store_id`,
+  kind: "column",
+  name: "gold.sales.fact_sales.store_id",
+  distance: 0,
+} satisfies GraphNodeOut;
+
+/**
+ * What uses the column `store_id`: the reference it declares to `gold.dim_store`, and a check on
+ * the table that may read it.
+ */
+const USED_BY = {
+  nodes: [
+    USED_BY_START,
+    {
+      id: "reference:gold.sales.fact_sales/ref_store_id",
+      kind: "reference",
+      name: "gold.sales.fact_sales.store_id → gold.dim_store.store_id",
+      distance: 1,
+      reason: "references gold.sales.fact_sales.store_id",
+      reason_code: "references",
+      reason_names: "gold.sales.fact_sales.store_id",
+      table: "gold.sales.fact_sales",
+      column: "store_id",
+    },
+    {
+      id: "check:gold.sales.fact_sales/store_open",
+      kind: "check",
+      name: "gold.sales.fact_sales/store_open",
+      distance: 1,
+      reason: "checks gold.sales.fact_sales",
+      reason_code: "checks",
+      reason_names: "gold.sales.fact_sales",
+      may_use: true,
+      table: "gold.sales.fact_sales",
+    },
+  ],
+  edges: [],
+  next_cursor: null,
+} satisfies GraphOut;
+
+/**
+ * What an impact question answers: a column's uses for a column, the table's dependants else.
+ *
+ * @param node - The node asked about.
+ * @returns The answer.
+ */
+function impactAnswer(node: string | null): unknown {
+  return node?.startsWith("column:") === true ? USED_BY : IMPACT;
+}
+
+/** The path of the table's run lineage, which the Lineage tab reads for "last written". */
+const RUN_LINEAGE_PATH = `${TABLE_PATH}/lineage`;
+
+/**
+ * When each input last fed the table, one step up: the staging table in a job run, the
+ * connection outside one. The staging table's id is the one its lineage node carries.
+ */
+const RUN_LINEAGE = {
+  root_id: LINEAGE_ROOT.id.slice("table:".length),
+  nodes: [
+    {
+      id: LINEAGE_ROOT.id.slice("table:".length),
+      name: "gold.sales.fact_sales",
+      kind: "TABLE",
+      dropped: false,
+    },
+    { id: "aaaa", name: "staging.stg_sales", kind: "TABLE", dropped: false },
+    {
+      id: "0c7e5a3b-9d1f-4b2a-8c6e-4f2a0d8b6c1e",
+      name: "pg-sales",
+      kind: "CONNECTION",
+      dropped: false,
+      connection_kind: "postgresql",
+    },
+  ],
+  edges: [
+    {
+      source_id: "aaaa",
+      target_id: LINEAGE_ROOT.id.slice("table:".length),
+      query_run_id: "7e9a1c3b-5d7f-4b2d-9e1a-3c5e7a9b1d3f",
+      run_id: "4b6d8f0a-2c4e-4a6b-8d0f-1a3c5e7b9d2f",
+      created_at: "2026-11-10T06:00:00Z",
+    },
+    {
+      source_id: "0c7e5a3b-9d1f-4b2a-8c6e-4f2a0d8b6c1e",
+      target_id: LINEAGE_ROOT.id.slice("table:".length),
+      query_run_id: null,
+      run_id: null,
+      created_at: "2026-11-10T05:40:00Z",
+    },
+  ],
+  hidden_nodes: 0,
+  truncated: false,
+};
+
+/** The path of the graph's join paths, which the References tab's dialog reads. */
+const JOIN_PATH_PATH = "/api/v1/environments/prod/graph/join-path";
+
+/**
+ * One step of a join path from the fact table.
+ *
+ * @param to - The table it joins to, its model and its grain.
+ * @param to.id - The table's uuid.
+ * @param to.name - The table's name.
+ * @param to.kind - The table's model kind.
+ * @param to.grain - The table's grain.
+ * @param columns - The columns on each side.
+ * @param direction - The step's direction; `one_to_many` fans out.
+ * @param reference - The uuid of the reference it follows.
+ * @returns The step.
+ */
+function joinStep(
+  to: { readonly id: string; readonly name: string; readonly kind: string; readonly grain: string },
+  columns: readonly [string, string],
+  direction: "many_to_one" | "one_to_many",
+  reference: string,
+): Record<string, unknown> {
+  return {
+    reference: `reference:${reference}`,
+    from_table: LINEAGE_ROOT.id,
+    from_name: "gold.sales.fact_sales",
+    to_table: `table:${to.id}`,
+    to_name: to.name,
+    from_columns: [columns[0]],
+    to_columns: [columns[1]],
+    direction,
+    fans_out: direction === "one_to_many",
+    from_model_kind: "fact",
+    from_grain: "one row per sale",
+    to_model_kind: to.kind,
+    to_grain: to.grain,
+  };
+}
+
+/**
+ * How the fact table joins to another: to `gold.dim_store` along the reference it declares, to
+ * `gold.sales.fact_returns` along the one the returns declare, which fans out; no path to any
+ * other table.
+ *
+ * @param to - The table asked about.
+ * @returns The answer.
+ */
+function joinPathAnswer(to: string | null): unknown {
+  const path = (step: Record<string, unknown>): unknown => ({
+    paths: [{ steps: [step] }],
+    reason: null,
+    more_paths: false,
+  });
+  if (to === "gold.dim_store") {
+    return path(
+      joinStep(
+        {
+          id: "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d01",
+          name: "gold.dim_store",
+          kind: "dimension",
+          grain: "one row per store",
+        },
+        ["store_id", "store_id"],
+        "many_to_one",
+        "3c2b1a09-8f7e-4d6c-9b5a-4e3d2c1b0a01",
+      ),
+    );
+  }
+  if (to === "gold.sales.fact_returns") {
+    return path(
+      joinStep(
+        {
+          id: "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e02",
+          name: "gold.sales.fact_returns",
+          kind: "fact",
+          grain: "one row per return",
+        },
+        ["sale_id", "sale_id"],
+        "one_to_many",
+        "4d3c2b1a-9f8e-4e7d-8c6b-5f4e3d2c1b02",
+      ),
+    );
+  }
+  return { paths: [], reason: `No reference leads to ${to ?? ""}.`, more_paths: false };
+}
+
+/** The path of the environment's check results, which a check's history reads. */
+const CHECKS_PATH = "/api/v1/environments/prod/checks";
+
+/** The first part of the id of each day's run in a check's history. */
+const RUN_STARTS: Readonly<Record<number, string>> = {
+  10: "8a2d4f61",
+  9: "5b1f0c52",
+  8: "3c9e7a10",
+};
+
+/**
+ * A check's history, newest first: a failure the day of the table's health, a pass and a run
+ * that could not read the table before it.
+ *
+ * @param check - The check asked about.
+ * @returns The answer.
+ */
+function checksAnswer(check: string | null): unknown {
+  const result = (
+    day: number,
+    outcome: string,
+    failing: number | null,
+    error: string | null = null,
+  ): Record<string, unknown> => ({
+    // Each run its own id, so each row names another run.
+    run_id: `${RUN_STARTS[day] ?? "5b1f0c52"}-0e0d-4b0a-9b53-6a53b8d2f1${String(day).padStart(2, "0")}`,
+    name: check ?? "",
+    outcome,
+    failing_rows: failing,
+    error,
+    finished_at: `2026-11-${String(day).padStart(2, "0")}T06:05:00Z`,
+    generated: false,
+  });
+  return {
+    items: [
+      result(10, "failed", 12),
+      result(9, "passed", 0),
+      result(8, "errored", null, "The table could not be read."),
+    ],
+    next_cursor: null,
+    hidden: 0,
+  };
+}
+
+/** The path of the table's signal history, which the Health tab reads. */
+const SIGNALS_PATH = `${TABLE_PATH}/health/signals`;
+
+/**
+ * The table's signal history, newest first: the volume that fired, a freshness inside its band,
+ * and a column's empty values before the signal had history to judge them.
+ */
+const SIGNAL_HISTORY = {
+  items: [
+    {
+      ...HEALTH.signals[0],
+      id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b2003",
+      observed: { added: 120, total: 1204000 },
+      band: { low: 900, high: 1100 },
+      alert: "Rows written fell to 120, below the usual 900 to 1,100.",
+      values_hidden: false,
+    },
+    {
+      id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b2002",
+      signal: "freshness",
+      column: null,
+      state: "ok",
+      effect: "warn",
+      snapshot_id: 4820,
+      observed_at: "2026-11-09T06:06:00Z",
+      observed: {
+        seconds: 3240,
+        last_commit_at: "2026-11-09T05:12:00+00:00",
+        source: null,
+        job: null,
+      },
+      band: { high: 86400 },
+      alert: null,
+      values_hidden: false,
+    },
+    {
+      ...HEALTH.signals[2],
+      id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b2001",
+      column: "customer_email",
+      observed: { nulls: 2, values: 1000, rate: 0.002 },
+      state: "no_history",
+      snapshot_id: 4819,
+      observed_at: "2026-11-08T06:06:00Z",
+      band: null,
+    },
+  ],
+  next_cursor: null,
+};
+
 /**
  * What a lineage question answers.
  *
@@ -885,6 +1161,10 @@ export const STUBBED = [
   REFERENCES_PATH,
   LINEAGE_PATH,
   IMPACT_PATH,
+  RUN_LINEAGE_PATH,
+  JOIN_PATH_PATH,
+  CHECKS_PATH,
+  SIGNALS_PATH,
   PERMISSIONS_PATH,
   "/api/v1/grants",
   "/api/v1/row-filters",
@@ -1002,7 +1282,32 @@ export async function signInAsAdmin(page: Page): Promise<void> {
   );
   await page.route(
     (url) => url.pathname === IMPACT_PATH,
-    (route) => route.fulfill({ json: IMPACT }),
+    (route) =>
+      route.fulfill({
+        json: impactAnswer(new URL(route.request().url()).searchParams.get("node")),
+      }),
+  );
+  await page.route(
+    (url) => url.pathname === RUN_LINEAGE_PATH,
+    (route) => route.fulfill({ json: RUN_LINEAGE }),
+  );
+  await page.route(
+    (url) => url.pathname === JOIN_PATH_PATH,
+    (route) =>
+      route.fulfill({
+        json: joinPathAnswer(new URL(route.request().url()).searchParams.get("to")),
+      }),
+  );
+  await page.route(
+    (url) => url.pathname === CHECKS_PATH,
+    (route) =>
+      route.fulfill({
+        json: checksAnswer(new URL(route.request().url()).searchParams.get("check")),
+      }),
+  );
+  await page.route(
+    (url) => url.pathname === SIGNALS_PATH,
+    (route) => route.fulfill({ json: SIGNAL_HISTORY }),
   );
   await page.route(
     (url) => url.pathname === PERMISSIONS_PATH,
@@ -1166,6 +1471,26 @@ export function consoleErrors(page: Page): string[] {
     }
   });
   return errors;
+}
+
+/**
+ * On the References tab, opens How does this join to… and asks for the path to a table: once its
+ * suggestions have arrived, Escape closes them, and Show the path sends the name typed.
+ *
+ * @param page - The page, on the References tab.
+ * @param to - The dotted table to ask for.
+ * @returns The dialog, once the answer shows.
+ */
+export async function askJoinPath(page: Page, to: string): Promise<Locator> {
+  await page.getByRole("button", { name: "How does this join to…" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Table" }).fill(to);
+  await expect(page.getByRole("option").first()).toBeAttached();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Show the path" }).click();
+  await expect(dialog.locator(".join-answer").getByRole("list").first()).toBeVisible();
+  return dialog;
 }
 
 /**

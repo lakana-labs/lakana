@@ -25,7 +25,7 @@ import { stubManagement } from "../manage";
 import { stubPlaces } from "../places";
 import { SALES_SQL, stubQueries, WEEKLY } from "../queries";
 import { stubRepositories } from "../repositories";
-import { ADMIN_SESSION, signInAsAdmin } from "../session";
+import { ADMIN_SESSION, askJoinPath, signInAsAdmin } from "../session";
 
 /** One screenshot: a screen, or a state of one. */
 export interface Shot {
@@ -507,6 +507,29 @@ export const SHOTS: readonly Shot[] = [
     stub: signInAsAdmin,
     path: `${TABLE}/health`,
     ready: text("unique_sale_id"),
+  },
+  {
+    name: "table-used-by",
+    stub: signInAsAdmin,
+    path: `${TABLE}/columns?usedBy=store_id`,
+    ready: (page) => page.getByRole("dialog").getByText("gold.sales.fact_sales/store_open"),
+  },
+  {
+    name: "table-join-path",
+    stub: signInAsAdmin,
+    path: `${TABLE}/references`,
+    ready: text("gold.dim_store"),
+    act: async (page) => {
+      const join = await askJoinPath(page, "gold.sales.fact_returns");
+      // The step to the returns fans out: its warning is the answer's last line.
+      await expect(join.locator(".join-fans-out")).toBeVisible();
+    },
+  },
+  {
+    name: "table-check-history",
+    stub: signInAsAdmin,
+    path: `${TABLE}/health?check=unique_sale_id`,
+    ready: (page) => page.getByRole("dialog").getByText("The table could not be read."),
   },
   { name: "table-access", stub: signInAsAdmin, path: `${TABLE}/access`, ready: text("kim.schulz") },
   {

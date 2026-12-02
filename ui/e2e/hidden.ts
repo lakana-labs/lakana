@@ -55,7 +55,7 @@ export const READ_AS: Readonly<Record<string, string>> = {
   // but where they look like codes (`READ_TABLE`), which the page shows as they are.
   '["action"]': "PermissionOut",
   '["grant_id","principal","role"]': "ViaOut",
-  '["hidden"]': "GetStartedOut",
+  '["hidden"]': "CheckResultPageOut",
   '["length","sha256"]': "ArtifactFileOut",
   '["mode","run_id","watermark"]': "-",
   '["row_count","sql_text","tables_touched"]': "-",
@@ -194,7 +194,7 @@ export const READ_AS: Readonly<Record<string, string>> = {
   '["get_started_hidden","tour_seen","update_note_seen"]': "InterfaceStateOut",
   '["grant_id","group","kind","role","scope"]': "ViaOut",
   '["has_value","name","secret","source","value"]': "ConfigurationSettingOut",
-  '["hidden","next_cursor","orphans"]': "-",
+  '["hidden","next_cursor","orphans"]': "CheckResultPageOut",
   '["hidden_incoming","hidden_outgoing","incoming","outgoing","table"]': "TableReferencesOut",
   '["high","low","max","min"]': "HealthBandOut",
   '["high","low","median"]': "HealthBandOut",
@@ -267,6 +267,29 @@ export const READ_AS: Readonly<Record<string, string>> = {
     "SecretOut",
   '["created_at","exceeds_policy","expires_at","key_id","last_used_at","name","owner","revoked_at"]':
     "TokenOut",
+  // The table page's views of #832: impact and Used by (a node with its reason), the run
+  // lineage, a join path, a check's history and the signal history.
+  '["column","distance","id","kind","name","reason","reason_code","reason_names","table"]':
+    "GraphNodeOut",
+  '["distance","id","kind","may_use","name","reason","reason_code","reason_names","table"]':
+    "GraphNodeOut",
+  '["distance","id","kind","name","reason","reason_code","reason_names","repository"]':
+    "GraphNodeOut",
+  '["distance","id","kind","name","reason","reason_code","reason_names","table"]': "GraphNodeOut",
+  '["distance","id","kind","name","reason","reason_code","reason_names"]': "GraphNodeOut",
+  '["edges","hidden_nodes","nodes","root_id","truncated"]': "RunLineageOut",
+  '["connection_kind","dropped","id","kind","name"]': "RunLineageNodeOut",
+  '["dropped","id","kind","name"]': "RunLineageNodeOut",
+  '["created_at","query_run_id","run_id","source_id","target_id"]': "RunLineageEdgeOut",
+  '["more_paths","paths","reason"]': "JoinPathsOut",
+  '["steps"]': "JoinPathsOut.paths",
+  '["direction","fans_out","from_columns","from_grain","from_model_kind","from_name","from_table","reference","to_columns","to_grain","to_model_kind","to_name","to_table"]':
+    "JoinStepOut",
+  '["hidden","items","next_cursor"]': "CheckResultPageOut",
+  // A history's result fits a table's newest result as well; both read only `outcome` as a code.
+  '["error","failing_rows","finished_at","generated","name","outcome","run_id"]': "CheckHealthOut",
+  '["added","total"]': "HealthObservedOut",
+  '["high","low"]': "HealthBandOut",
 };
 
 /**

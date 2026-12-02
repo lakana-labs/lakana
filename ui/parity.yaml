@@ -113,8 +113,10 @@
 "graph lineage": { class: read, part: 3, done: true }
 "graph neighbours":
   {
-    class: git,
-    reason: "after M7: the screen for `graph neighbours` comes with #832; until then the CLI and REST API do it",
+    class: read,
+    part: 3,
+    done: true,
+    note: "its content is on the table's tabs: Columns, Defined in, References, Health, Access and Lineage",
   }
 "group add-member": { class: ui, part: 7, done: true }
 "group create": { class: ui, part: 7, done: true }
@@ -468,8 +470,10 @@
 "GET /api/v1/environments/{env}/graph/lineage": { class: read, part: 3, done: true }
 "GET /api/v1/environments/{env}/graph/neighbours":
   {
-    class: git,
-    reason: "after M7: the screen for `graph neighbours` comes with #832; until then the CLI and REST API do it",
+    class: read,
+    part: 3,
+    done: true,
+    note: "its content is on the table's tabs: Columns, Defined in, References, Health, Access and Lineage",
   }
 "GET /api/v1/environments/{env}/jobs": { class: read, part: 5, done: true }
 "GET /api/v1/environments/{env}/jobs/{job}": { class: read, part: 5, done: true }
