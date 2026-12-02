@@ -85,7 +85,9 @@ environments:
 ```
 
 An excused match is recorded with the deploy, with why it was excused, but it neither warns, nor
-is refused, nor is hidden. The full form of the setting is in
+is refused, nor is hidden. An excuse belongs to the version whose file says it: the same value in
+another commit without the comment, or in another repository or environment, is warned about and
+shown as `••••` there. The full form of the setting is in
 [`lakana.yaml`](../reference/lakana-yaml.md#secrets_scan).
 
 ## Versions deployed before this check
@@ -93,8 +95,11 @@ is refused, nor is hidden. The full form of the setting is in
 The first start of a worker after the upgrade to the release with this check scans every project
 version stored before, once, in the background ([Upgrade notes](../explanation/upgrades.md)): the
 versions environments run first, then the newest. A version whose scan takes more than two minutes
-is recorded as incomplete, and the sweep moves on; what it did not reach stays withheld until you
-deploy a new commit.
+is recorded as incomplete (`too_slow`), and the sweep moves on. What it found in the files it
+reached is kept and listed, but a credential in a file it did not reach is not listed under **Needs
+your attention**, and those files read `scan_incomplete` in Defined in and the project version. To
+scan such a version in full, deploy **the same commit** again; a new commit makes a new version
+and leaves the incomplete one as it is (it matters when you roll back to it).
 Nothing is refused or changed in storage. Until a version is scanned, Lakana does not show its
 files' texts ("Lakana has not yet checked this file for credentials"); after, it hides each
 matched value the same way, and lists each line under **Needs your attention** on Home, with the

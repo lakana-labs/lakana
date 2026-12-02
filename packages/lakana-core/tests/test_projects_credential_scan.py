@@ -256,12 +256,64 @@ def test_a_file_dense_with_findings_is_scanned_in_bounded_time(
 
 @pytest.mark.slow
 def test_a_file_of_1_mib_dense_with_findings_is_scanned_in_bounded_time() -> None:
-    """The review's file: some 40,000 findings in 1 MiB, about 3 s (a minute when quadratic)."""
+    """The review's file: some 40,000 findings in 1 MiB, about 4 s (about a minute when quadratic).
+
+    The bound leaves a slow runner four times the time this takes on a developer's machine, and
+    stays well below what the quadratic code took (58.5 s, round 2 of the review).
+    """
     draw = random.Random(1)
     text = "".join(f"key={_random(draw, 14)}\n" for _ in range(80_000))[: 1024 * 1024]
     started = time.perf_counter()
     assert len(scan_text("assets/a.sql", text)) > 30_000
-    assert time.perf_counter() - started < 60.0
+    assert time.perf_counter() - started < 20.0
+
+
+def _best_time(text: str) -> float:
+    """Time the scan of a text, the best of two runs.
+
+    Parameters
+    ----------
+    text
+        The text.
+
+    Returns
+    -------
+    float
+        Seconds.
+    """
+    times = []
+    for _ in range(2):
+        started = time.perf_counter()
+        scan_text("assets/a.sql", text)
+        times.append(time.perf_counter() - started)
+    return min(times)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda draw, size: "".join(f"key={_random(draw, 14)}\n" for _ in range(size // 8)),
+        lambda draw, size: " ".join(f"key={_random(draw, 14)}" for _ in range(size // 10)),
+    ],
+    ids=["many lines", "one long line"],
+)
+def test_the_scan_time_grows_linearly_with_the_findings(
+    make: Callable[[random.Random, int], str],
+) -> None:
+    """Four times the findings take about four times as long, not sixteen.
+
+    Per line (each finding's line found by bisection) and on one long line (its allowlists and
+    excuse checked once). Measured on the code before the fix, 32 KiB to 128 KiB took 7.0 and
+    9.7 times as long; now 4.0 both.
+
+    Parameters
+    ----------
+    make
+        Makes a text of findings of about the given size.
+    """
+    small = make(random.Random(1), 32 * 1024)[: 32 * 1024]
+    large = make(random.Random(1), 128 * 1024)[: 128 * 1024]
+    assert _best_time(large) / _best_time(small) < 5.5
 
 
 def test_one_long_line_dense_with_findings_is_scanned_in_bounded_time() -> None:
@@ -495,8 +547,15 @@ def test_scan_archive_reads_the_project_files_only(tmp_path: Path) -> None:
     assert record.flagged == ()
     with pytest.raises(tarfile.TarError):
         scan_archive(b"not an archive")
-    with pytest.raises(ScanStopped):
+    with pytest.raises(ScanStopped) as stopped:
         scan_archive(archive, should_stop=lambda: True)
+    assert stopped.value.partial == ArchiveScan()
+    asked = iter(range(100))
+    with pytest.raises(ScanStopped) as stopped:
+        scan_archive(archive, should_stop=lambda: next(asked) >= 1)
+    first = stopped.value.partial
+    assert len(first.spans) + len(first.too_large) + len(first.not_text) == 1
+    assert {f.path for f in first.findings} <= {f.path for f in scan.findings}
 
 
 def test_project_files_and_comment_syntax() -> None:

@@ -827,7 +827,8 @@ def _sql_state(asset: dict[str, Any]) -> str:
     str
         ``hidden (N references)`` for tables the caller may not read, ``hidden (restricted)``
         for the content rule, ``not recorded`` when Lakana kept no record of the file, ``not
-        checked yet`` for a version the credential scan has not reached,
+        checked yet`` for a version the credential scan has not reached, ``not checked in
+        time`` for one whose scan ran out of time before it,
         ``shown, N values hidden`` when values that look like a credential are shown as
         ``••••``, else ``shown``.
     """
@@ -838,6 +839,8 @@ def _sql_state(asset: dict[str, Any]) -> str:
         return "not recorded"
     if reason == "not_scanned":
         return "not checked yet"
+    if reason == "scan_incomplete":
+        return "not checked in time"
     if reason is not None:
         return "hidden (restricted)"
     hidden = asset.get("hidden_credentials")

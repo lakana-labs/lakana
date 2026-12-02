@@ -361,9 +361,10 @@ def test_the_sweep_stops_at_its_deadline_between_files_and_at_shutdown(
 def test_a_version_too_slow_to_scan_is_recorded_so_and_holds_no_other_up(
     session: Session, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Past its own time a version is recorded `unread` and `too_slow`; the next one goes on.
+    """Past its own time a version is recorded `too_slow`; the next one goes on.
 
-    The clock moves one second at each look; a version has four.
+    The clock moves one second at each look; a version has four. A version without an archive
+    is `unread`; one whose archive the time ran out in was read, as far as it went.
     """
     monkeypatch.setattr(credential_sweep, "VERSION_MAX_SECONDS", 4)
     fast = world.version(None)
@@ -371,14 +372,37 @@ def test_a_version_too_slow_to_scan_is_recorded_so_and_holds_no_other_up(
     many = world.version(_tarball({f"assets/a{n}.sql": "select 1\n" for n in range(10)}))
     ticks = itertools.count()
     report = _sweep(session, max_seconds=1000.0, monotonic=lambda: float(next(ticks)))
-    assert report == CredentialSweepReport(scanned=3, unread=3)
-    for version_id in (slow, many):
+    assert report == CredentialSweepReport(scanned=3, unread=2)
+    expected = {fast: (True, False), slow: (True, True), many: (False, True)}
+    for version_id, flags in expected.items():
         record = world.record(version_id)
         assert record is not None
-        assert (record.unread, record.too_slow) == (True, True)
-    quick = world.record(fast)
-    assert quick is not None
-    assert (quick.unread, quick.too_slow) == (True, False)
+        assert (record.unread, record.too_slow) == flags
+
+
+def test_a_version_too_slow_keeps_what_it_found_in_the_files_it_reached(
+    session: Session,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The findings of the files scanned before the time ran out are recorded and listed.
+
+    The files it did not reach stay withheld, and the log says to deploy the same commit again.
+    """
+    monkeypatch.setattr(credential_sweep, "VERSION_MAX_SECONDS", 4)
+    first = f"select '{_AWS}'\n"
+    files = {"assets/a0.sql": first, **{f"assets/a{n}.sql": "select 1\n" for n in range(1, 10)}}
+    version_id = world.version(_tarball(files))
+    ticks = itertools.count()
+    _sweep(session, max_seconds=1000.0, monotonic=lambda: float(next(ticks)))
+    record = world.record(version_id)
+    assert record is not None
+    assert (record.unread, record.too_slow) == (False, True)
+    assert [(f.path, f.rule) for f in record.flagged] == [("assets/a0.sql", "aws-access-token")]
+    [stored] = session.scalars(select(StoredCredential)).all()
+    assert (stored.job_version_id, stored.path) == (version_id, "assets/a0.sql")
+    assert "Deploy the same commit again to scan this version in full" in caplog.text
 
 
 def test_the_versions_environments_run_come_first(session: Session, world: World) -> None:

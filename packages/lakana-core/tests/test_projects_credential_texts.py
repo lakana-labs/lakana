@@ -10,11 +10,20 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lakana_core.models import CredentialText
-from lakana_core.projects.credential_scan import HIDDEN, MAX_FILE_BYTES, Span, text_key
+from lakana_core.projects.credential_rules import RULE_SET
+from lakana_core.projects.credential_scan import (
+    HIDDEN,
+    MAX_FILE_BYTES,
+    ScanRecord,
+    Span,
+    excused_span,
+    text_key,
+)
 from lakana_core.projects.credential_texts import (
     TOO_LARGE_RULE,
     ShownText,
     TextHider,
+    excused_texts,
     hide_once,
     manifest_strings,
     spans_of,
@@ -80,15 +89,102 @@ def test_version_spans_keep_every_text_and_stop_between_texts() -> None:
     known = {text_key("plain"): [(0, 1, "r", False)]}
     assert version_spans(texts, known=known)[0][text_key("plain")] == [(0, 1, "r", False)]
     assert version_spans(texts, lambda: True) == ({}, False)
+    assert version_spans(texts, lambda: True, known=known) == (
+        {text_key("plain"): [(0, 1, "r", False)]},
+        False,
+    )
 
 
-def test_a_comment_in_the_file_excuses_the_same_value_in_its_strings() -> None:
-    """A value `lakana.yaml` excuses with a comment is excused in its config strings too."""
-    texts = version_texts({"config": {"properties": {"source": f"k={_AWS}"}}}, [])
-    found, _ = version_spans(texts, excused={"lakana.yaml": frozenset({_AWS})})
-    assert found[text_key(f"k={_AWS}")] == [(2, 22, "aws-access-token", True)]
-    other, _ = version_spans(texts, excused={"assets/a.sql": frozenset({_AWS})})
-    assert other[text_key(f"k={_AWS}")] == [(2, 22, "aws-access-token", False)]
+def test_a_comment_in_the_file_names_the_same_value_in_its_strings_for_the_version() -> None:
+    """A value `lakana.yaml` excuses is named by digest and offsets; the stored spans stay as is."""
+    texts = version_texts({"config": {"properties": {"source": f"k={_AWS}"}}}, [("a.sql", _AWS)])
+    found, _ = version_spans(texts)
+    key = text_key(f"k={_AWS}")
+    assert found[key] == [(2, 22, "aws-access-token", False)]
+    assert excused_texts(texts, found, {"lakana.yaml": frozenset({_AWS})}) == (
+        excused_span(key, 2, 22),
+    )
+    assert excused_texts(texts, found, {"assets/a.sql": frozenset({_AWS})}) == ()
+    assert excused_span(key, 2, 22) == f"{key}:2:22"
+
+
+_URL = "postgresql://etl:" + "Xk9mQ2vL7pR4wZ8t" + "@db.internal/x"
+"""A connection string's password, as Lakana's `url-credentials` rule finds it."""
+
+
+def _version(excused: bool) -> tuple[dict[str, list[Span]], ScanRecord]:
+    """Scan one version that shows `_URL` in its config, an asset's metadata and regenerated SQL.
+
+    Parameters
+    ----------
+    excused
+        Whether its files' comments excuse the value.
+
+    Returns
+    -------
+    tuple of (dict, ScanRecord)
+        The spans to store, and the version's record.
+    """
+    manifest = {
+        "config": {"properties": {"source": _URL}},
+        "assets": [
+            {
+                "path": "assets/a.sql",
+                "normalized_sql": f"SELECT '{_URL}'",
+                "metadata": {"description": f"Reads {_URL}"},
+            }
+        ],
+    }
+    texts = version_texts(manifest, [])
+    found, _ = version_spans(texts)
+    marks = {"lakana.yaml": frozenset({_URL[17:33]}), "assets/a.sql": frozenset({_URL[17:33]})}
+    named = excused_texts(texts, found, marks if excused else {})
+    return found, ScanRecord(rules=RULE_SET, excused_texts=named)
+
+
+def _shown(hider: TextHider) -> list[str | None]:
+    """Show the three strings of `_version`.
+
+    Parameters
+    ----------
+    hider
+        The version's hider.
+
+    Returns
+    -------
+    list
+        Config, metadata, regenerated SQL.
+    """
+    return [
+        hider.text(_URL, "lakana.yaml"),
+        hider.text(f"Reads {_URL}", "assets/a.sql"),
+        hider.text(f"SELECT '{_URL}'", "assets/a.sql"),
+    ]
+
+
+def test_an_excuse_in_one_version_does_not_show_the_value_in_another(session: Session) -> None:
+    """The rows are shared; each version's own record says what it excuses, in either order.
+
+    A version that excuses the value, then one (another commit without the comment, or another
+    repository) that does not: the second hides it. And the other way round.
+    """
+    hidden = _URL.replace(_URL[17:33], HIDDEN)
+    for order in ((True, False), (False, True)):
+        session.query(CredentialText).delete()
+        versions = []
+        for excused in order:
+            found, record = _version(excused)
+            store_spans(session, found)
+            versions.append((excused, record))
+        session.commit()
+        keys = [text_key(_URL), text_key(f"Reads {_URL}"), text_key(f"SELECT '{_URL}'")]
+        spans = stored_spans(session, keys)
+        for excused, record in versions:
+            shown = _shown(TextHider.of(spans, record))
+            if excused:
+                assert shown == [_URL, f"Reads {_URL}", f"SELECT '{_URL}'"]
+            else:
+                assert shown == [hidden, f"Reads {hidden}", f"SELECT '{hidden}'"]
 
 
 def test_stored_spans_are_kept_once_and_read_back(session: Session) -> None:
@@ -118,6 +214,12 @@ def test_the_hider_applies_spans_and_withholds_what_was_not_scanned() -> None:
     whole = TextHider({text_key(text, "assets/a.sql"): spans[text_key(text)]})
     assert whole.text(text, "assets/a.sql", whole_file=True) == f"k={HIDDEN}"
     assert whole.text(text, "assets/a.sql") is None
+    excused = TextHider(spans, excused=frozenset({excused_span(text_key(text), 2, 22)}))
+    assert excused.text(text, "lakana.yaml") == text
+    assert whole.text(text, "assets/a.sql", whole_file=True) == f"k={HIDDEN}"
+    slow = ScanRecord(rules=RULE_SET, allow=("x/",), too_slow=True)
+    assert TextHider.of(spans, slow) == TextHider(spans, ("x/",), frozenset(), True)
+    assert TextHider.of(spans, None) == TextHider(spans)
 
 
 def test_hide_once_scans_a_text_the_first_time_and_then_reads_it(session: Session) -> None:

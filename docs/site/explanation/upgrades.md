@@ -160,8 +160,10 @@ The first start of the workers after the upgrade scans every project version dep
 once, in the background (the worker with the scheduler role, in its hourly sweep, five minutes at
 a time until all are done; the versions environments run first, then the newest; two sweeps
 that overlap split the versions). A version whose scan takes more than two minutes is recorded as
-incomplete and the sweep moves on; the texts it did not reach stay withheld until a new commit is
-deployed. Nothing is blocked. **Until a version is scanned, Lakana does not show its files' texts:** Defined in and
+incomplete and the sweep moves on: what it found is kept and listed, but a credential in a file it
+did not reach is not listed, and those files read `scan_incomplete`. Deploying the same commit
+again scans that version in full; a new commit makes a new version and leaves it as it is.
+Nothing is blocked. **Until a version is scanned, Lakana does not show its files' texts:** Defined in and
 the project version say `not_scanned` ("Lakana has not yet checked this file for credentials"),
 and the version's other texts are left out. Each line the scan finds is hidden from then on,
 logged with the code `credential_stored`, and listed under **Needs your attention** on Home, for

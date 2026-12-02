@@ -947,8 +947,10 @@ class TableDefinitionFileOut(TableDefinitionOut):
     reason
         Why `content` is `null`: `restricted` (the reader does not pass the content rule),
         `not_recorded` (the deployed version has no record of the file), `too_large` (over
-        1 MiB) or `not_scanned` (a version deployed before credentials were scanned, which the
-        worker has not scanned yet); `null` with content and for a table no deployment defines.
+        1 MiB), `not_scanned` (a version deployed before credentials were scanned, which the
+        worker has not scanned yet) or `scan_incomplete` (the worker's scan of that version ran
+        out of time before this file; deploying the same commit again scans it in full); `null`
+        with content and for a table no deployment defines.
     message
         The sentence for `reason`, naming no table, or `null`.
     hidden_credentials
@@ -967,7 +969,9 @@ class TableDefinitionFileOut(TableDefinitionOut):
     # The SDK's `_models.py` mirrors these fields for `TableDefinitionFile`.
     content: str | None
     bytes: int | None
-    reason: Literal["restricted", "not_recorded", "too_large", "not_scanned"] | None
+    reason: (
+        Literal["restricted", "not_recorded", "too_large", "not_scanned", "scan_incomplete"] | None
+    )
     message: str | None
     hidden_credentials: int = 0
     hidden_message: str | None = None

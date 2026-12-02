@@ -53,6 +53,8 @@ from lakana_core.models import (
     TextTranslation,
     WriteMode,
 )
+from lakana_core.projects.credential_rules import RULE_SET
+from lakana_core.projects.credential_scan import HIDDEN, ScanRecord, excused_span, text_key
 from lakana_core.projects.credential_texts import store_spans, version_spans, version_texts
 from lakana_core.projects.dag import build_graph
 from lakana_core.projects.frontmatter import AssetMetadata
@@ -358,6 +360,31 @@ def _deploy(session: Session, principal: PrincipalRef, manifest: dict) -> None:
         )
     )
     session.commit()
+
+
+def test_an_excused_description_is_shown_only_for_the_version_that_excuses_it(
+    session: Session, catalog_with_orders: CatalogService, principal: PrincipalRef
+) -> None:
+    """The catalog text follows the version that becomes current, in either order (#561).
+
+    One version's comment excuses a connection string in the description; the next version
+    holds the same text without the excuse (the comment removed, or another repository), and
+    the catalog shows it as ``••••``. Then the other way round.
+    """
+    password = "Xk9mQ2vL7pR4wZ8t"
+    text = f"Reads postgresql://etl:{password}@db.internal/x"
+    manifest = _manifest(description=text)
+    spans, _ = version_spans(version_texts(manifest, []))
+    store_spans(session, spans)
+    (span,) = spans[text_key(text)]
+    excusing = ScanRecord(rules=RULE_SET, excused_texts=(excused_span(text_key(text), *span[:2]),))
+    plain = ScanRecord(rules=RULE_SET)
+    hidden = text.replace(password, HIDDEN)
+    for first, second, shown in ((excusing, plain, hidden), (plain, excusing, text)):
+        sync_project_descriptions(session, _env_id(session), manifest, first)
+        sync_project_descriptions(session, _env_id(session), manifest, second)
+        session.commit()
+        assert _described(catalog_with_orders, principal).description == shown
 
 
 def test_a_deploy_whose_texts_were_not_scanned_publishes_none_of_them(

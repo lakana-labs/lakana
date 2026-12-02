@@ -52,6 +52,7 @@ from lakana_core.projects.credential_rules import RULE_SET
 from lakana_core.projects.credential_scan import ArchiveScan, ScanRecord, ScanStopped, scan_archive
 from lakana_core.projects.credential_texts import (
     ShownText,
+    excused_texts,
     store_spans,
     version_spans,
     version_texts,
@@ -355,16 +356,18 @@ def sweep_credentials(
         too_slow = False
         try:
             scanned_archive = _archive_scan(archive, version_stop)
-        except ScanStopped:
+        except ScanStopped as stopped:
             if stop():
                 session.rollback()
                 return CredentialSweepReport(scanned, flagged, unread, failed, stopped=True)
-            scanned_archive, too_slow = None, True
+            # Keep what the files it reached gave: their findings still reach Needs your
+            # attention, and their texts are shown.
+            scanned_archive, too_slow = stopped.partial, True
+        texts = _shown_texts(session, version_id, manifest)
         spans, complete = version_spans(
-            _shown_texts(session, version_id, manifest),
+            texts,
             version_stop,
             known=None if scanned_archive is None else scanned_archive.spans,
-            excused=None if scanned_archive is None else scanned_archive.excused,
         )
         if not complete:
             if stop():
@@ -377,7 +380,9 @@ def sweep_credentials(
             )
         else:
             record = dataclasses.replace(
-                scanned_archive.record((), source="upgrade", at=now), too_slow=too_slow
+                scanned_archive.record((), source="upgrade", at=now),
+                too_slow=too_slow,
+                excused_texts=excused_texts(texts, spans, scanned_archive.excused),
             )
         written = session.execute(
             update(JobVersion)
@@ -406,15 +411,17 @@ def sweep_credentials(
         )
         if current is not None:
             session.flush()
-            sync_project_descriptions(session, environment_id, manifest, record.allow)
+            sync_project_descriptions(session, environment_id, manifest, record)
         session.commit()
         scanned += 1
         unread += record.unread
         if too_slow:
             logger.warning(
                 "The credential scan of project version %s (commit %s of %s in %s) did not "
-                "finish in %d s, so its findings are incomplete and the texts it did not reach "
-                "stay withheld; deploy a new commit to scan it again.",
+                "finish in %d s: a credential in the files it did not reach is not listed under "
+                "Needs your attention, and the texts it did not reach stay withheld. Deploy "
+                "the same commit again to scan this version in full; a new commit makes a new "
+                "version and leaves this one as it is.",
                 version_id,
                 sha[:12],
                 shown(repository),

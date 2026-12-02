@@ -139,7 +139,12 @@ from lakana_core.projects.credential_texts import (
     stored_spans,
 )
 from lakana_core.projects.dag import ProjectGraph
-from lakana_core.projects.definition import REASON_MESSAGES, ContentGate, DefinitionReason
+from lakana_core.projects.definition import (
+    REASON_MESSAGES,
+    ContentGate,
+    DefinitionReason,
+    withheld_reason,
+)
 from lakana_core.projects.deploy_jobs import (
     OUTCOME_PENDING,
     DeployJobStart,
@@ -560,7 +565,8 @@ def _gate_content(
         The version's stored spans (`TextHider`). In SQL that is shown, each value that looks like
         a credential is shown as ``••••``; `normalized_sql`, regenerated from `sql` without its
         comments, is withheld when `sql` hides one. SQL without a stored row has not been scanned
-        and is withheld (`not_scanned`).
+        and is withheld (`not_scanned`, or `scan_incomplete` when the version's scan ran out of
+        time).
     texts
         The entry's other keys whose strings are shown whatever the gate says (`metadata` of an
         asset, `description` of a check); a string that has not been scanned becomes `None`.
@@ -582,7 +588,7 @@ def _gate_content(
         elif isinstance(normalized, str):
             shown["normalized_sql"] = hider.text(normalized, path)
         if None in shown.values():
-            reason = DefinitionReason.NOT_SCANNED
+            reason = withheld_reason(hider)
             hider.hidden = at
         else:
             entry.update(shown)
@@ -3354,12 +3360,12 @@ class DeployService:
         }
         shown_files: set[tuple[str, str]] = set()
         record = ScanRecord.from_json(version.credential_scan_json)
-        hider = TextHider(
+        hider = TextHider.of(
             stored_spans(
                 self._session,
                 [text_key(text) for text, _ in manifest_strings(version.manifest_json)],
             ),
-            allow=() if record is None else record.allow,
+            record,
         )
         manifest = dict(version.manifest_json)
         if "config" in manifest:
@@ -4998,7 +5004,7 @@ class DeployService:
             self._session,
             environment_id,
             manifest,
-            () if credentials is None else credentials.allow,
+            credentials,
         )
         clear_removed_models(
             self._session,
@@ -5197,12 +5203,11 @@ class DeployService:
                 target.manifest_json,
             ),
         ]
-        target_scan = ScanRecord.from_json(target.credential_scan_json)
         sync_project_descriptions(
             self._session,
             environment_id,
             target.manifest_json,
-            () if target_scan is None else target_scan.allow,
+            ScanRecord.from_json(target.credential_scan_json),
         )
         clear_removed_models(
             self._session,

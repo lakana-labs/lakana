@@ -54,7 +54,7 @@ from lakana_core.models import (
 from lakana_core.projects.asset_model import deploy_hints, normalized_write
 from lakana_core.projects.checks import check_issues, checks_listing, parse_checks
 from lakana_core.projects.credential_scan import ScanStopped, block_issues, scan_archive
-from lakana_core.projects.credential_texts import version_spans, version_texts
+from lakana_core.projects.credential_texts import excused_texts, version_spans, version_texts
 from lakana_core.projects.dag import build_graph, validate_project
 from lakana_core.projects.deploys import DeclaredConnections, DeployService, connection_issues
 from lakana_core.projects.diff import diff_manifests
@@ -1027,17 +1027,19 @@ def _deploy(
         ).scalar_one_or_none()
         # The values of every text Lakana will show of the version, so a read only applies them:
         # of the version this deploy reuses, its own manifest, which an older release wrote.
+        shown_texts = version_texts(
+            existing.manifest_json if existing is not None else manifest,
+            [(record.path, record.text) for record in files],
+        )
         shown_spans, complete = version_spans(
-            version_texts(
-                existing.manifest_json if existing is not None else manifest,
-                [(record.path, record.text) for record in files],
-            ),
-            lambda: clock() > deadline,
-            known=scanned.spans,
-            excused=scanned.excused,
+            shown_texts, lambda: clock() > deadline, known=scanned.spans
         )
         if not complete:
             raise GitError(_TIME_LIMIT_MESSAGE)
+        credentials = dataclasses.replace(
+            credentials,
+            excused_texts=excused_texts(shown_texts, shown_spans, scanned.excused),
+        )
         uploaded: _Upload | None = None
         code_bytes: int | None = None
         if existing is not None:

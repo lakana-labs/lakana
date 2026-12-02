@@ -174,7 +174,13 @@ class ScanRecord:
         Files not scanned because they are not UTF-8 text.
     too_slow
         The upgrade's scan of the version did not finish in its time (``credential_sweep``):
-        its findings are incomplete, and the texts it did not reach stay withheld.
+        `found` holds what it reached, and the texts it did not reach stay withheld until the
+        same commit is deployed again.
+    excused_texts
+        The values of the manifest's strings that this version's ``lakana: not-a-secret``
+        comments excuse, each as ``<text_key>:<start>:<end>`` (`excused_span`): digests and
+        offsets, never a value. A string's stored row is the same for every version that holds
+        it, so an excuse is the version's own and applies only where its texts are shown.
     """
 
     rules: str
@@ -186,6 +192,7 @@ class ScanRecord:
     too_large: tuple[str, ...] = ()
     not_text: tuple[str, ...] = ()
     too_slow: bool = False
+    excused_texts: tuple[str, ...] = ()
 
     @property
     def flagged(self) -> tuple[StoredFinding, ...]:
@@ -219,6 +226,7 @@ class ScanRecord:
             "too_large": list(self.too_large),
             "not_text": list(self.not_text),
             "too_slow": self.too_slow,
+            "excused_texts": list(self.excused_texts),
         }
 
     @classmethod
@@ -261,6 +269,7 @@ class ScanRecord:
             too_large=_strings(value.get("too_large")),
             not_text=_strings(value.get("not_text")),
             too_slow=value.get("too_slow") is True,
+            excused_texts=_strings(value.get("excused_texts")),
         )
 
 
@@ -911,7 +920,38 @@ def _decoded(raw: bytes) -> str | None:
 
 
 class ScanStopped(Exception):
-    """A scan stopped between two files because its caller's time was up."""
+    """A scan stopped between two files because its caller's time was up.
+
+    Parameters
+    ----------
+    partial
+        What the scan found in the files it reached, so a caller that keeps going (the sweep)
+        records those findings; a deploy refuses instead.
+    """
+
+    def __init__(self, partial: ArchiveScan) -> None:
+        super().__init__("the scan stopped before the end of the archive")
+        self.partial = partial
+
+
+def excused_span(key: str, start: int, end: int) -> str:
+    """Name one excused value of a text by its digest and offsets (`ScanRecord.excused_texts`).
+
+    Parameters
+    ----------
+    key
+        The text's `text_key`.
+    start
+        The value's first character.
+    end
+        The character after its last.
+
+    Returns
+    -------
+    str
+        ``<key>:<start>:<end>``.
+    """
+    return f"{key}:{start}:{end}"
 
 
 def scan_archive(
@@ -945,7 +985,7 @@ def scan_archive(
     tarfile.TarError
         If the archive cannot be read.
     ScanStopped
-        When `should_stop` said so; nothing is returned.
+        When `should_stop` said so; its `partial` holds what the files reached gave.
     """
     findings: list[Finding] = []
     too_large: list[str] = []
@@ -959,7 +999,7 @@ def scan_archive(
             if not member.isreg() or not is_project_file(path):
                 continue
             if should_stop is not None and should_stop():
-                raise ScanStopped
+                raise ScanStopped(_archive_result(findings, too_large, not_text, spans, excused))
             if member.size > MAX_FILE_BYTES:
                 too_large.append(path)
                 continue
@@ -977,9 +1017,42 @@ def scan_archive(
             findings.extend(
                 dataclasses.replace(f, excused="allow") if allowed else f for f in found
             )
-    findings.sort(key=lambda f: (f.path, f.line, f.start, f.rule))
+    return _archive_result(findings, too_large, not_text, spans, excused)
+
+
+def _archive_result(
+    findings: list[Finding],
+    too_large: list[str],
+    not_text: list[str],
+    spans: dict[str, list[Span]],
+    excused: dict[str, frozenset[str]],
+) -> ArchiveScan:
+    """Give what `scan_archive` found, in its order.
+
+    Parameters
+    ----------
+    findings
+        Every finding.
+    too_large
+        Files over `MAX_FILE_BYTES`.
+    not_text
+        Files that are not UTF-8.
+    spans
+        Each scanned file's spans.
+    excused
+        Each file's excused values.
+
+    Returns
+    -------
+    ArchiveScan
+        Findings by path, line, offset and rule; the file lists sorted.
+    """
     return ArchiveScan(
-        tuple(findings), tuple(sorted(too_large)), tuple(sorted(not_text)), spans, excused
+        tuple(sorted(findings, key=lambda f: (f.path, f.line, f.start, f.rule))),
+        tuple(sorted(too_large)),
+        tuple(sorted(not_text)),
+        dict(spans),
+        dict(excused),
     )
 
 

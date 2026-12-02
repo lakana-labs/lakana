@@ -364,7 +364,7 @@ def _entries(manifest: object) -> dict[str, Mapping[str, Any]]:
 
 
 def _masked_entries(
-    session: Session, manifest: object, allow: tuple[str, ...]
+    session: Session, manifest: object, scan: ScanRecord | None
 ) -> dict[str, Mapping[str, Any]]:
     """Index a manifest's assets with each stored credential span of their texts hidden.
 
@@ -381,8 +381,9 @@ def _masked_entries(
         Database session.
     manifest
         The manifest.
-    allow
-        The version's patterns of ``secrets_scan: allow:``.
+    scan
+        The version's scan record: its patterns of ``secrets_scan: allow:`` and the values its
+        comments excuse; `None` when it has none.
 
     Returns
     -------
@@ -390,7 +391,7 @@ def _masked_entries(
         As `_entries`, each `metadata` a hidden copy.
     """
     entries = _entries(manifest)
-    hider = TextHider(
+    hider = TextHider.of(
         stored_spans(
             session,
             [
@@ -399,7 +400,7 @@ def _masked_entries(
                 for text, _ in manifest_strings({"assets": [{"metadata": entry.get("metadata")}]})
             ],
         ),
-        allow=allow,
+        scan,
     )
     masked: dict[str, Mapping[str, Any]] = {}
     for dotted, entry in entries.items():
@@ -412,7 +413,7 @@ def _masked_entries(
 
 
 def sync_project_descriptions(
-    session: Session, environment_id: uuid.UUID, manifest: object, allow: tuple[str, ...] = ()
+    session: Session, environment_id: uuid.UUID, manifest: object, scan: ScanRecord | None = None
 ) -> None:
     """Write a project's descriptions, models and health effects onto an environment's tables.
 
@@ -428,12 +429,13 @@ def sync_project_descriptions(
         The environment.
     manifest
         The manifest of the project version that becomes current.
-    allow
-        Its patterns of ``secrets_scan: allow:``; a text's stored credential spans are hidden
-        unless one names the asset's file (`_masked_entries`).
+    scan
+        Its scan record; a text's stored credential spans are hidden unless a pattern of
+        ``secrets_scan: allow:`` names the asset's file or the version's comment excuses the
+        value (`_masked_entries`).
     """
     main_language = manifest_main_language(manifest)
-    for dotted, entry in _masked_entries(session, manifest, allow).items():
+    for dotted, entry in _masked_entries(session, manifest, scan).items():
         row = find_project_table(session, environment_id, dotted)
         if row is not None:
             _apply_entry(session, row, entry, main_language)
@@ -471,9 +473,7 @@ def sync_created_table(
     for manifest, scan in manifests:
         if dotted not in _entries(manifest):
             continue
-        record = ScanRecord.from_json(scan)
-        allow = () if record is None else record.allow
-        entry = _masked_entries(session, manifest, allow)[dotted]
+        entry = _masked_entries(session, manifest, ScanRecord.from_json(scan))[dotted]
         _apply_entry(session, row, entry, manifest_main_language(manifest))
         return
 

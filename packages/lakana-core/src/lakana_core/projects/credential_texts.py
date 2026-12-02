@@ -28,8 +28,10 @@ from sqlalchemy.orm import Session
 from lakana_core.models import CredentialText
 from lakana_core.projects.credential_scan import (
     MAX_FILE_BYTES,
+    ScanRecord,
     Span,
     apply_spans,
+    excused_span,
     read_spans,
     scan_spans,
     text_key,
@@ -190,9 +192,12 @@ def version_spans(
     should_stop: Callable[[], bool] | None = None,
     *,
     known: Mapping[str, list[Span]] | None = None,
-    excused: Mapping[str, frozenset[str]] | None = None,
 ) -> tuple[dict[str, list[Span]], bool]:
     """Scan the texts of a version, every one, empty results included.
+
+    A string's spans are stored as its own text gives them, whichever file it comes from: the
+    row is shared by every version that holds the string, so the excuse of a file's comment is
+    recorded with the version instead (`excused_texts`).
 
     Parameters
     ----------
@@ -201,31 +206,59 @@ def version_spans(
     should_stop
         Asked before each text that is scanned here; `None` never stops.
     known
-        Spans the archive's scan already found, by key: those texts are not scanned again.
-    excused
-        Per file, the values its ``lakana: not-a-secret`` comments excuse: a string from that
-        file that holds one has it excused too.
+        Spans the archive's scan already found, by key: those texts are not scanned again, and
+        are given even after `should_stop` said to stop.
 
     Returns
     -------
     tuple of (dict, bool)
         `text_key` → spans for each text scanned (empty for a clean one), and whether every text
-        was; when `should_stop` said so, the texts scanned until then.
+        was; when `should_stop` said so, the texts scanned until then and every known one.
     """
     found: dict[str, list[Span]] = {}
+    stopped = False
     for key, shown in texts.items():
         if known is not None and key in known:
             found[key] = known[key]
             continue
-        if should_stop is not None and should_stop():
-            return found, False
-        spans = spans_of(shown.text, shown.path)
-        values = frozenset().union(*((excused or {}).get(origin, ()) for origin in shown.origins))
-        found[key] = [
-            (start, end, rule, inline or shown.text[start:end] in values)
-            for start, end, rule, inline in spans
-        ]
-    return found, True
+        stopped = stopped or (should_stop is not None and should_stop())
+        if not stopped:
+            found[key] = spans_of(shown.text, shown.path)
+    return found, not stopped
+
+
+def excused_texts(
+    texts: Mapping[str, ShownText],
+    spans: Mapping[str, list[Span]],
+    excused: Mapping[str, frozenset[str]],
+) -> tuple[str, ...]:
+    """Name the values of a version's strings that its files' comments excuse.
+
+    Parameters
+    ----------
+    texts
+        `version_texts`.
+    spans
+        `version_spans`.
+    excused
+        Per file, the values its ``lakana: not-a-secret`` comments excuse (`ArchiveScan`).
+
+    Returns
+    -------
+    tuple of str
+        Each as `excused_span`, sorted; for `ScanRecord.excused_texts`.
+    """
+    named: set[str] = set()
+    for key, shown in texts.items():
+        if shown.path:
+            continue
+        values = frozenset().union(*(excused.get(origin, ()) for origin in shown.origins))
+        named.update(
+            excused_span(key, start, end)
+            for start, end, _, inline in spans.get(key, ())
+            if not inline and shown.text[start:end] in values
+        )
+    return tuple(sorted(named))
 
 
 def store_spans(session: Session, spans: Mapping[str, list[Span]]) -> None:
@@ -287,11 +320,38 @@ class TextHider:
         or not), so it is withheld, never shown as it is.
     allow
         The version's patterns of ``secrets_scan: allow:``.
+    excused
+        The values of strings the version's comments excuse (`ScanRecord.excused_texts`).
+    incomplete
+        The version's scan ran out of time (`ScanRecord.too_slow`), so a text without a row is
+        withheld for that reason rather than because the scan has not reached it yet.
     """
 
     spans: Mapping[str, list[Span]]
     allow: tuple[str, ...] = ()
+    excused: frozenset[str] = frozenset()
+    incomplete: bool = False
     hidden: int = field(default=0, init=False)
+
+    @classmethod
+    def of(cls, spans: Mapping[str, list[Span]], record: ScanRecord | None) -> TextHider:
+        """Show a version's texts as its scan record says.
+
+        Parameters
+        ----------
+        spans
+            `stored_spans`.
+        record
+            The version's `ScanRecord`; `None` when it has none.
+
+        Returns
+        -------
+        TextHider
+            With the record's `allow`, excused values and `too_slow`.
+        """
+        if record is None:
+            return cls(spans)
+        return cls(spans, record.allow, frozenset(record.excused_texts), record.too_slow)
 
     def text(self, text: str, path: str | None, *, whole_file: bool = False) -> str | None:
         """Show one text.
@@ -316,6 +376,11 @@ class TextHider:
         spans = self.spans.get(key)
         if spans is None:
             return None
+        if self.excused and not whole_file:
+            spans = [
+                (start, end, rule, inline or excused_span(key, start, end) in self.excused)
+                for start, end, rule, inline in spans
+            ]
         shown, count = apply_spans(text, spans, path=path, allow=self.allow)
         self.hidden += count
         return shown

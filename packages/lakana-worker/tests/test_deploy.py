@@ -72,7 +72,7 @@ from lakana_core.models import (
     WriteMode,
 )
 from lakana_core.models.table import Table, TableType
-from lakana_core.projects.credential_scan import text_key
+from lakana_core.projects.credential_scan import HIDDEN, text_key
 from lakana_core.projects.credential_texts import stored_spans
 from lakana_core.projects.deploys import CONFLICT_MESSAGE, DeployService
 from lakana_core.projects.glossary import DiscoveredGlossaryFile, parse_glossary
@@ -842,13 +842,45 @@ def _late_after(monkeypatch: pytest.MonkeyPatch, name: str) -> Callable[[], floa
     return lambda: time.monotonic() + (1e6 if late[0] else 0)
 
 
+def _calls(monkeypatch: pytest.MonkeyPatch, name: str) -> list[object]:
+    """Count the calls of `name` in the deploy module.
+
+    Parameters
+    ----------
+    monkeypatch
+        Replaces `lakana_worker.deploy.<name>` with a wrapper.
+    name
+        The function.
+
+    Returns
+    -------
+    list
+        One entry per call, filled as the deploy runs.
+    """
+    calls: list[object] = []
+    real = getattr(deploy_module, name)
+
+    def wrapped(*args: object, **kwargs: object) -> object:
+        calls.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(deploy_module, name, wrapped)
+    return calls
+
+
 @pytest.mark.parametrize(
-    ("name", "why"),
+    ("name", "next_step"),
     [
-        ("scan_archive", "between the files the credential scan reads"),
-        ("layer_issues", "once validation is done"),
-        ("version_spans", "while the texts the version shows are scanned"),
-        ("code_path", "after the upload, before anything is recorded"),
+        # The scan's own `should_stop`: without it, the check after validation would stop the
+        # deploy only once the assets were parsed.
+        ("scan_archive", "parse_assets"),
+        # The check after validation: without it, the span pass would stop it.
+        ("layer_issues", "version_texts"),
+        # The span pass's own `should_stop`: without it, the check after the upload would stop
+        # it only once the archive was uploaded.
+        ("version_spans", "code_path"),
+        # The check after the upload: without it, the deploy would be recorded.
+        ("code_path", None),
     ],
 )
 def test_the_deadline_is_checked_at_each_step(
@@ -857,17 +889,37 @@ def test_the_deadline_is_checked_at_each_step(
     world: World,
     monkeypatch: pytest.MonkeyPatch,
     name: str,
-    why: str,
+    next_step: str | None,
 ) -> None:
-    """The deadline is checked again at each step past validation; nothing is recorded."""
+    """Past the deadline during a step, the deploy stops right there: the next step never runs.
+
+    Each case proves its own check, since every later one raises the same error.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The deployer.
+    world
+        The fixture's values.
+    monkeypatch
+        For the clock and the step that must not be reached.
+    name
+        The step after whose start the deadline has passed.
+    next_step
+        A function the deploy would call next if this step's check were missing.
+    """
     clock = _late_after(monkeypatch, name)
+    reached = [] if next_step is None else _calls(monkeypatch, next_step)
     view = DeployService(session, AllowAllAuthorization()).submit(
         principal, "dev", repository="analytics", kind=DeployKind.DEPLOY
     )
     run_deploy(session, view.id, AllowAllAuthorization(), _KEY, world.settings, clock)
     run = session.get(DeployRun, view.id)
     assert run is not None
-    assert run.error_message == "the deploy exceeded its time limit", why
+    assert run.error_message == "the deploy exceeded its time limit"
+    assert reached == []
     assert session.query(JobVersion).count() == 0
     assert session.query(EnvironmentDeployment).count() == 0
 
@@ -4652,6 +4704,53 @@ def test_excused_lines_and_files_deploy_without_a_warning_and_are_recorded(
         ("assets/examples/sample.sql", 1, "aws-access-token", "allow"),
         ("assets/silver/keyed.sql", 1, "aws-access-token", "inline"),
     ]
+
+
+@pytest.mark.parametrize("first_excused", [True, False], ids=["excused first", "excused second"])
+def test_an_excuse_holds_only_for_the_commit_whose_file_says_it(
+    session: Session, principal: PrincipalRef, world: World, first_excused: bool
+) -> None:
+    """The same `lakana.yaml` value with and without the comment, in either order (#561).
+
+    The version whose file excuses the value shows it and does not warn; the other warns and
+    shows it as ``••••``, although both store the same string under the same digest.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The deployer.
+    world
+        The fixture's values.
+    first_excused
+        Whether the first commit is the one that excuses the value.
+    """
+    password = "Xk9mQ2vL7pR4wZ8t"
+    url = f"postgresql://etl:{password}@db.internal/x"
+    versions = []
+    for excused in (first_excused, not first_excused):
+        comment = "  # lakana: not-a-secret" if excused else ""
+        commit(
+            world.repo_path,
+            {
+                "lakana.yaml": (
+                    "repo: analytics\ndefaults:\n  owner: data-eng\n"
+                    f"properties:\n  source: {url}{comment}\n"
+                )
+            },
+        )
+        run = _submit_and_run(session, principal, world)
+        assert run.status is DeployStatus.SUCCEEDED, run.error_message
+        warned = any("lakana.yaml line 5" in warning for warning in run.warnings_json or [])
+        assert warned is not excused
+        versions.append((excused, run.job_version_id))
+    service = DeployService(session, AllowAllAuthorization())
+    for excused, version_id in versions:
+        assert version_id is not None
+        view = service.job_version(principal, "dev", version_id, window_minutes=60)
+        shown = view.manifest["config"]["properties"]["source"]
+        assert shown == (url if excused else url.replace(password, HIDDEN))
 
 
 @pytest.mark.parametrize(

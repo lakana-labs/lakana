@@ -69,6 +69,7 @@ class DefinitionReason(enum.StrEnum):
     NOT_RECORDED = "not_recorded"
     TOO_LARGE = "too_large"
     NOT_SCANNED = "not_scanned"
+    SCAN_INCOMPLETE = "scan_incomplete"
 
 
 RESTRICTED_MESSAGE: str = (
@@ -97,13 +98,38 @@ NOT_SCANNED_MESSAGE: str = (
 )
 """The answer for a file of a version the credential scan has not reached yet."""
 
+SCAN_INCOMPLETE_MESSAGE: str = (
+    "Lakana's check of this version for credentials ran out of time before it reached this file, "
+    "so it is not shown, and a credential in it may be missing from Needs your attention. Deploy "
+    "the same commit again to check the version in full (a new commit makes a new version and "
+    "leaves this one as it is), or open the file in your git host."
+)
+"""The answer for a file of a version whose scan by the sweep did not finish (`too_slow`)."""
+
 REASON_MESSAGES: dict[DefinitionReason, str] = {
     DefinitionReason.RESTRICTED: RESTRICTED_MESSAGE,
     DefinitionReason.NOT_RECORDED: NOT_RECORDED_MESSAGE,
     DefinitionReason.TOO_LARGE: TOO_LARGE_MESSAGE,
     DefinitionReason.NOT_SCANNED: NOT_SCANNED_MESSAGE,
+    DefinitionReason.SCAN_INCOMPLETE: SCAN_INCOMPLETE_MESSAGE,
 }
 """The fixed sentence of each reason; a project version's entries use the same ones."""
+
+
+def withheld_reason(hider: TextHider) -> DefinitionReason:
+    """Say why a text without a stored scan is withheld.
+
+    Parameters
+    ----------
+    hider
+        The version's `TextHider`.
+
+    Returns
+    -------
+    DefinitionReason
+        `SCAN_INCOMPLETE` when the version's scan ran out of time, else `NOT_SCANNED`.
+    """
+    return DefinitionReason.SCAN_INCOMPLETE if hider.incomplete else DefinitionReason.NOT_SCANNED
 
 
 @dataclass(frozen=True)
@@ -961,7 +987,8 @@ def table_definition_file(
     reason; a version without a current row for the file (none, or one whose `gate_version`
     is not this release's) is `not_recorded`; a reader or file that fails the content rule
     is `restricted`; a file above `SOURCE_FILE_MAX_BYTES` is `too_large`. Otherwise the text is
-    read by its digest; a version the credential scan has not reached is `not_scanned`; otherwise
+    read by its digest; a version the credential scan has not reached is `not_scanned`, one whose
+    scan ran out of time before this file is `scan_incomplete`; otherwise
     the read is recorded as `SOURCE_VIEWED`, and the text is returned with each stored credential
     span shown as ``••••`` (`credential_texts.TextHider`; nothing is scanned here).
 
@@ -1011,13 +1038,10 @@ def table_definition_file(
     if content is None:
         return _refused(definition, DefinitionReason.NOT_RECORDED)
     record = ScanRecord.from_json(row.credential_scan_json)
-    hider = TextHider(
-        stored_spans(session, [text_key(content, row.path)]),
-        allow=() if record is None else record.allow,
-    )
+    hider = TextHider.of(stored_spans(session, [text_key(content, row.path)]), record)
     shown_text = hider.text(content, row.path, whole_file=True)
     if shown_text is None:
-        return _refused(definition, DefinitionReason.NOT_SCANNED)
+        return _refused(definition, withheld_reason(hider))
     hidden = hider.hidden
     record_source_view(
         session_factory,

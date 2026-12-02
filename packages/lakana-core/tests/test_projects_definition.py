@@ -55,6 +55,7 @@ from lakana_core.projects.definition import (
     NOT_RECORDED_MESSAGE,
     NOT_SCANNED_MESSAGE,
     RESTRICTED_MESSAGE,
+    SCAN_INCOMPLETE_MESSAGE,
     TOO_LARGE_MESSAGE,
     DefiningFile,
     DefinitionReason,
@@ -1574,6 +1575,39 @@ def test_a_file_whose_version_was_not_scanned_yet_is_withheld(session: Session) 
         None,
         DefinitionReason.NOT_SCANNED,
         NOT_SCANNED_MESSAGE,
+    )
+    assert _source_viewed(session) == []
+
+
+def test_a_file_a_too_slow_scan_did_not_reach_says_to_deploy_the_same_commit(
+    session: Session,
+) -> None:
+    """The sweep's scan of the version ran out of time before the file: `scan_incomplete`.
+
+    Defined in and the project version say so and what to do, instead of "not checked yet".
+    """
+    _tables(session, "gold.f", "silver.a")
+    version = deploy_files(session, "dev", "analytics", [_rec("gold.f", "silver.a")], scanned=False)
+    version.credential_scan_json = ScanRecord(
+        rules=RULE_SET, source="upgrade", too_slow=True
+    ).to_json()
+    version.manifest_json = {
+        **version.manifest_json,
+        "assets": [{**version.manifest_json["assets"][0], "sql": "SELECT 1"}],
+    }
+    session.commit()
+    analyst = _analyst(session)
+    got = _file(session, analyst)
+    assert (got.content, got.reason, got.message) == (
+        None,
+        DefinitionReason.SCAN_INCOMPLETE,
+        SCAN_INCOMPLETE_MESSAGE,
+    )
+    assert "Deploy the same commit again" in SCAN_INCOMPLETE_MESSAGE
+    [asset] = _version(session, analyst).manifest["assets"]
+    assert (asset["content_reason"], asset["content_message"]) == (
+        "scan_incomplete",
+        SCAN_INCOMPLETE_MESSAGE,
     )
     assert _source_viewed(session) == []
 
