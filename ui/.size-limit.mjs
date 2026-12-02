@@ -502,11 +502,12 @@ const NAMED_LIMITS = [
   // and readers (the names for an administrator, the count for everyone else) and the focus on
   // #readers. It loads only when the Health tab is opened.
   // #856: measured 2.65 kB (2026-11-28) + 10 %, its lists sorting by every column.
-  // #832: raised to the measured 3.97 kB (2026-12-02) + 10 %, with the Signal history panel, page
-  // by page, and the lazy import of each check's result history, a dialog the address opens
-  // (`?check=`) whose code loads with its own chunk (CheckHistoryDialog-, 1.75 kB, within the
-  // shared on-demand limit); the import's list of chunks to preload is about 0.3 kB of this.
-  { name: "the Health tab", prefix: "HealthTab-", limit: "4.37 kB" },
+  // #832: raised to the measured 4.07 kB (2026-12-02) + 10 %, with the Signal history panel and
+  // the paging it shares with each check's result history (useLaterPages.ts), and the lazy import
+  // of that history, a dialog the address opens (`?check=`) whose code loads with its own chunk
+  // (CheckHistoryDialog-, 1.56 kB, within the shared on-demand limit); the import's list of
+  // chunks to preload is about 0.3 kB of this.
+  { name: "the Health tab", prefix: "HealthTab-", limit: "4.48 kB" },
   // Measured 2.24 kB (2026-11-13) + 10 %: the Access tab, what the person may do and why, and for
   // an administrator the grants level by level, the row filters and the column masks. It loads
   // only when the Access tab is opened.

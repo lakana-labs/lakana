@@ -5,13 +5,13 @@
  *
  * @packageDocumentation
  */
-import { type JSX, useCallback, useEffect, useRef, useState } from "react";
+import { type JSX, useCallback } from "react";
 import { Button, Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
 import { ApiError, type TableRef } from "../../api";
-import { type CheckResultOut, type CheckResultPageOut, listCheckResults } from "../../api/history";
+import { type CheckResultOut, listCheckResults } from "../../api/history";
 import { jobRunPath } from "../../jobs/paths";
 import { DialogClose } from "../../shell/DialogClose";
 import { ListHead } from "../../shell/ListHead";
@@ -23,6 +23,7 @@ import { useResource } from "../../shell/useResource";
 import { When } from "../cells";
 import { ReadFailed } from "../ReadFailed";
 import { OUTCOME_GLYPHS, wordOr } from "./healthWords";
+import { useLaterPages } from "./useLaterPages";
 import "./tableStrings";
 
 /** Properties of {@link CheckHistoryDialog}. */
@@ -123,63 +124,14 @@ export default function CheckHistoryDialog({
     [environment, table, name],
   );
   const first = useResource(load);
-  // The pages after the first, which Show more appends; while one is on its way, Show more is
-  // pending and takes no press.
-  const [later, setLater] = useState<readonly CheckResultPageOut[]>([]);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [laterError, setLaterError] = useState<unknown>(null);
-  // How many rows there were when Show more was pressed; null when no page is awaited.
-  const focusFrom = useRef<number | null>(null);
-  const holder = useRef<HTMLDivElement>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
-  const pages = first.data === undefined ? [] : [first.data, ...later];
+  const readPage = useCallback(
+    (cursor: string | null) => listCheckResults(environment, table, name, cursor),
+    [environment, table, name],
+  );
+  const { pages, cursor, loadingMore, laterError, holder, heading, more, retry, retryMore } =
+    useLaterPages(first, readPage, "tbody a");
   const results = pages.flatMap((page) => page.items);
   const hidden = pages.reduce((sum, page) => sum + page.hidden, 0);
-  const cursor = pages.at(-1)?.next_cursor ?? null;
-  // No dependency list on purpose: it runs after every render, and `focusFrom` says when to act.
-  useEffect(() => {
-    const from = focusFrom.current;
-    if (from === null || loadingMore) {
-      return;
-    }
-    focusFrom.current = null;
-    // A failed page took Show more away: the title takes the focus, above what says why.
-    if (laterError !== null) {
-      (heading.current as HTMLHeadingElement).focus();
-      return;
-    }
-    // The page is in: its first row's link takes the focus; with none, and Show more gone, the title.
-    const link = (holder.current as HTMLElement).querySelectorAll<HTMLElement>("tbody a")[from];
-    if (link !== undefined) {
-      link.focus();
-    } else if (cursor === null) {
-      (heading.current as HTMLHeadingElement).focus();
-    }
-  });
-  const more = (): void => {
-    focusFrom.current = results.length;
-    setLoadingMore(true);
-    setLaterError(null);
-    listCheckResults(environment, table, name, cursor).then(
-      (page) => {
-        setLoadingMore(false);
-        setLater((previous) => [...previous, page]);
-      },
-      (error: unknown) => {
-        setLoadingMore(false);
-        setLaterError(error);
-      },
-    );
-  };
-  // Try again gives way to the reading line or to Show more: the title keeps the focus meanwhile.
-  const retry = (): void => {
-    (heading.current as HTMLHeadingElement).focus();
-    first.reload();
-  };
-  const retryMore = (): void => {
-    (heading.current as HTMLHeadingElement).focus();
-    more();
-  };
   const refused = [first.failure, laterError].some(
     (error) => error instanceof ApiError && error.status === 403,
   );

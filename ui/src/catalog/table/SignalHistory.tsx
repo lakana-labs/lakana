@@ -5,11 +5,11 @@
  *
  * @packageDocumentation
  */
-import { type JSX, useCallback, useEffect, useRef, useState } from "react";
+import { type JSX, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiError } from "../../api";
-import { type HealthSignalPageOut, listSignalHistory } from "../../api/history";
+import { listSignalHistory } from "../../api/history";
 import type { HealthSignalOut } from "../../api/table";
 import { ListHead } from "../../shell/ListHead";
 import { PendingButton } from "../../shell/PendingButton";
@@ -19,6 +19,7 @@ import { When } from "../cells";
 import { ReadFailed } from "../ReadFailed";
 import { SignalState, SignalValueCells, SignalWhatCells } from "./signalCells";
 import { useTableData } from "./TableContext";
+import { useLaterPages } from "./useLaterPages";
 import "./tableStrings";
 
 /** Where the strings of the history are. */
@@ -68,62 +69,13 @@ export function SignalHistory(): JSX.Element {
     [environment, namespace, name],
   );
   const first = useResource(load);
-  // The pages after the first, which Show more appends; while one is on its way, Show more is
-  // pending and takes no press.
-  const [later, setLater] = useState<readonly HealthSignalPageOut[]>([]);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [laterError, setLaterError] = useState<unknown>(null);
-  // How many rows there were when Show more was pressed; null when no page is awaited.
-  const focusFrom = useRef<number | null>(null);
-  const holder = useRef<HTMLDivElement>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
-  const pages = first.data === undefined ? [] : [first.data, ...later];
+  const readPage = useCallback(
+    (cursor: string | null) => listSignalHistory({ environment, namespace, name }, cursor),
+    [environment, namespace, name],
+  );
+  const { pages, cursor, loadingMore, laterError, holder, heading, more, retry, retryMore } =
+    useLaterPages(first, readPage, "tbody tr");
   const shown = pages.flatMap((page) => page.items);
-  const cursor = pages.at(-1)?.next_cursor ?? null;
-  // No dependency list on purpose: it runs after every render, and `focusFrom` says when to act.
-  useEffect(() => {
-    const from = focusFrom.current;
-    if (from === null || loadingMore) {
-      return;
-    }
-    focusFrom.current = null;
-    // A failed page took Show more away: the heading takes the focus, above what says why.
-    if (laterError !== null) {
-      (heading.current as HTMLHeadingElement).focus();
-      return;
-    }
-    // The page is in: its first row takes the focus; with none, and Show more gone, the heading.
-    const row = (holder.current as HTMLElement).querySelectorAll<HTMLElement>("tbody tr")[from];
-    if (row !== undefined) {
-      row.focus();
-    } else if (cursor === null) {
-      (heading.current as HTMLHeadingElement).focus();
-    }
-  });
-  const more = (): void => {
-    focusFrom.current = shown.length;
-    setLoadingMore(true);
-    setLaterError(null);
-    listSignalHistory({ environment, namespace, name }, cursor).then(
-      (page) => {
-        setLoadingMore(false);
-        setLater((previous) => [...previous, page]);
-      },
-      (error: unknown) => {
-        setLoadingMore(false);
-        setLaterError(error);
-      },
-    );
-  };
-  // Try again gives way to the reading line or to Show more: the heading keeps the focus meanwhile.
-  const retry = (): void => {
-    (heading.current as HTMLHeadingElement).focus();
-    first.reload();
-  };
-  const retryMore = (): void => {
-    (heading.current as HTMLHeadingElement).focus();
-    more();
-  };
   const refused = [first.failure, laterError].some(
     (error) => error instanceof ApiError && error.status === 403,
   );
