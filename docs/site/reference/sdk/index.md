@@ -81,4 +81,4 @@ Every name the `lakana` package exports and every resource of its client, with t
 
 ## Data classes
 
-[Data classes](data-classes.md): the 198 classes the methods return or take besides plain values, with their fields.
+[Data classes](data-classes.md): the 199 classes the methods return or take besides plain values, with their fields.

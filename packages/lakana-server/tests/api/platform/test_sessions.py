@@ -211,9 +211,15 @@ def test_every_signed_in_person_reads_the_sign_in_settings(client: TestClient) -
             "absolute_lifetime_minutes_max": 43200,
             "token_provider_window_days_min": 1,
             "token_provider_window_days_max": 365,
+            "token_max_days_min": 1,
+            "token_max_days_max": 365,
         },
         "token_provider_window_days": 30,
         "provider": None,
+        "default_token_days": 90,
+        "person_token_max_days": 90,
+        "service_account_token_max_days": 90,
+        "allow_no_expiry": False,
     }
 
 

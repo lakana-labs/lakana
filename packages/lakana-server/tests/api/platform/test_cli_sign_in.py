@@ -372,6 +372,9 @@ def test_device_flow_end_to_end(client: TestClient, program: TestClient) -> None
     assert approved.status_code == 204, approved.text
     assert polled.json()["state"] == "approved"
     assert polled.json()["token"]["name"] == "lakana login on build-box"
+    # The token says when it ends: the token policy's 90 days (#517).
+    ends = datetime.fromisoformat(polled.json()["token"]["expires_at"])
+    assert abs(ends - (datetime.now(UTC) + timedelta(days=90))) < timedelta(minutes=1)
     _rewind_poll(client)
     after = program.post(POLL, json={"device_code": started["device_code"]})
     assert after.json() == {"state": "expired", "token": None}

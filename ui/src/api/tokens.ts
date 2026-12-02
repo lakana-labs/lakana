@@ -27,7 +27,25 @@ export interface TokenOut {
   readonly expires_at: string | null;
   /** When it was revoked; null while it was not. */
   readonly revoked_at: string | null;
+  /**
+   * Whether the working token lives longer than the instance's token policy would let a new one;
+   * absent from a server older than #517.
+   */
+  readonly exceeds_policy?: boolean;
 }
+
+/** One of one's own tokens that stops working within seven days, as whoami names it. */
+export interface ExpiringTokenOut {
+  /** The token's key id. */
+  readonly key_id: string;
+  /** Its name. */
+  readonly name: string;
+  /** When it stops working. */
+  readonly expires_at: string;
+}
+
+/** How long a new token works: the instance's default, a number of days, or never. */
+export type TokenExpiry = "default" | "never" | number;
 
 /** A personal token just made: the only answer that holds the token itself. */
 export interface TokenIssueOut {
@@ -37,6 +55,8 @@ export interface TokenIssueOut {
   readonly name: string;
   /** The token, shown once and never kept. */
   readonly token: string;
+  /** When it stops working; null for never, absent from a server older than #517. */
+  readonly expires_at?: string | null;
 }
 
 /** A live task token, as `GET /api/v1/task-tokens` lists it; never its secret. */
@@ -118,11 +138,23 @@ export function listOwnTokens(name: string): Promise<readonly TokenOut[]> {
  *
  * @param name - The person's own principal name.
  * @param label - The token's name.
+ * @param expiry - How long it works; the instance's default when left out.
  * @returns The token, the only time it is shown.
- * @throws {ApiError} for a refusal, such as 409 for a name already taken.
+ * @throws {ApiError} for a refusal, such as 409 for a name already taken, or 422 for an expiry
+ *   past the instance's maximum.
  */
-export function createOwnToken(name: string, label: string): Promise<TokenIssueOut> {
-  return guarded<TokenIssueOut>("POST", tokensApiPath(name), { name: label });
+export function createOwnToken(
+  name: string,
+  label: string,
+  expiry: TokenExpiry = "default",
+): Promise<TokenIssueOut> {
+  const body =
+    expiry === "default"
+      ? { name: label }
+      : expiry === "never"
+        ? { name: label, no_expiry: true }
+        : { name: label, expires_in_days: expiry };
+  return guarded<TokenIssueOut>("POST", tokensApiPath(name), body);
 }
 
 /**

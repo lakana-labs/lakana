@@ -17,5 +17,16 @@
     "label": "Token window in days",
     "help": "The personal API tokens of a linked person work for this long after their last sign-in through the identity provider. Between {{min}} and {{max}} days.",
     "outOfBounds": "The token window is between {{min}} and {{max}} days. Enter a whole number in that range."
+  },
+  "tokens": {
+    "title": "API tokens",
+    "intro": "New tokens expire after {{count}} days unless the person issuing one chooses a shorter time, or a longer one up to the maximum below. Tokens already issued keep their expiry; the token lists mark those that exceed these rules.",
+    "person": "Longest for people, in days",
+    "service": "Longest for service accounts, in days",
+    "help": "How long a new token may work at most. Between {{min}} and {{max}} days.",
+    "never": "Allow tokens that never expire",
+    "neverHelp": "Then whoever issues a token may ask for one without expiry. Each one is recorded in the audit log. Off by default.",
+    "outOfBounds": "The longest lifetime of a new token is between {{min}} and {{max}} days. Enter a whole number in that range.",
+    "saved": "Saved. Tokens issued from now on follow these rules."
   }
 }

@@ -4,6 +4,7 @@
  *
  * @packageDocumentation
  */
+import type { TFunction } from "i18next";
 import { type JSX, useCallback, useId, useState } from "react";
 import {
   Button,
@@ -17,13 +18,17 @@ import {
 } from "react-aria-components";
 import { useTranslation } from "react-i18next";
 
+import { getSignInSettings, type SignInSettingsOut } from "../api";
 import {
   createOwnToken,
   listOwnTokens,
   revokeToken,
+  type TokenExpiry,
   type TokenIssueOut,
   type TokenOut,
 } from "../api/tokens";
+import { Choice } from "../access/Choice";
+import { ExceedsNote, ExpiresCell } from "../access/TokenExpiry";
 import { ShownOnce } from "../access/ShownOnce";
 import "../access/tokens.css";
 import "../access/tokenStrings";
@@ -79,6 +84,53 @@ function inListOrder(tokens: readonly TokenOut[], now: number): readonly TokenOu
   ];
 }
 
+/** The lifetimes offered besides the default and the maximum, in days. */
+const OFFERED_DAYS = [7, 30, 90, 180, 365];
+
+/** The default lifetime of a new token where the server does not name one. */
+const DEFAULT_DAYS = 90;
+
+/**
+ * The expiries a new token may be given on this instance: lifetimes up to the maximum for
+ * people, the default among them, and Never where the instance allows it. Without the settings
+ * (still read, or refused) only the default is offered, which sends no expiry at all.
+ *
+ * @param t - The translation function.
+ * @param settings - The sign-in settings, or undefined.
+ * @returns The options, the shortest first.
+ */
+function expiryOptions(
+  t: TFunction,
+  settings: SignInSettingsOut | undefined,
+): readonly { readonly id: string; readonly text: string }[] {
+  const fallback = settings?.default_token_days ?? DEFAULT_DAYS;
+  const longest = settings?.person_token_max_days ?? fallback;
+  const days =
+    settings === undefined
+      ? [fallback]
+      : [...new Set([...OFFERED_DAYS, fallback, longest])]
+          .filter((count) => count <= longest)
+          .sort((a, b) => a - b);
+  const options = days.map((count) =>
+    count === fallback
+      ? { id: "default", text: t("tokens.own.defaultDays", { count }) }
+      : { id: String(count), text: t("tokens.own.days", { count }) },
+  );
+  return settings?.allow_no_expiry === true
+    ? [...options, { id: "never", text: t("tokens.own.never") }]
+    : options;
+}
+
+/**
+ * The expiry a chosen option sends.
+ *
+ * @param id - The option's id.
+ * @returns The expiry.
+ */
+function expiryOf(id: string): TokenExpiry {
+  return id === "default" || id === "never" ? id : Number(id);
+}
+
 /** Properties of {@link CreateTokenDialog}. */
 interface CreateTokenDialogProps {
   /** The person's own principal name. */
@@ -101,7 +153,10 @@ interface CreateTokenDialogProps {
 function CreateTokenDialog({ owner, onClose }: CreateTokenDialogProps): JSX.Element {
   const { t } = useTranslation();
   const attempt = useAttempt();
+  const when = useWhen();
   const [label, setLabel] = useState("");
+  const [expiry, setExpiry] = useState("default");
+  const settings = useResource(getSignInSettings);
   const [issued, setIssued] = useState<TokenIssueOut | null>(null);
   const [sent, setSent] = useState(false);
   const close = (): void => {
@@ -117,7 +172,7 @@ function CreateTokenDialog({ owner, onClose }: CreateTokenDialogProps): JSX.Elem
             event.preventDefault();
             setSent(true);
             attempt.run(async () => {
-              setIssued(await createOwnToken(owner, label.trim()));
+              setIssued(await createOwnToken(owner, label.trim(), expiryOf(expiry)));
             });
           }}
         >
@@ -128,6 +183,15 @@ function CreateTokenDialog({ owner, onClose }: CreateTokenDialogProps): JSX.Elem
             <Text slot="description">{t("tokens.own.nameHelp")}</Text>
             <FieldError />
           </TextField>
+          <div className="field">
+            <Choice
+              label={t("tokens.own.expires")}
+              value={expiry}
+              options={expiryOptions(t, settings.data)}
+              onChange={setExpiry}
+            />
+          </div>
+          {expiry === "never" && <p>{t("tokens.own.neverHelp")}</p>}
           <div className="step-actions">
             <PendingButton type="submit" className="button button-primary" pending={attempt.busy}>
               {t("tokens.own.submit")}
@@ -145,6 +209,13 @@ function CreateTokenDialog({ owner, onClose }: CreateTokenDialogProps): JSX.Elem
           copyLabel={t("tokens.shown.copy")}
           onDone={close}
         >
+          <p>
+            {issued.expires_at === null
+              ? t("tokens.shown.forever")
+              : issued.expires_at !== undefined
+                ? t("tokens.shown.until", { when: when(issued.expires_at) })
+                : null}
+          </p>
           <p>{t("tokens.shown.login")}</p>
           <CopyLine
             text={t("tokens.shown.command", { origin: window.location.origin })}
@@ -259,9 +330,7 @@ export function OwnTokensPanel({ name, account = null }: OwnTokensPanelProps): J
                       <td>
                         {token.last_used_at === null ? t("tokens.never") : when(token.last_used_at)}
                       </td>
-                      <td>
-                        {token.expires_at === null ? t("tokens.never") : when(token.expires_at)}
-                      </td>
+                      <ExpiresCell token={token} />
                       <td>
                         {!tokenEnded(token, now) && (
                           <Button
@@ -283,6 +352,7 @@ export function OwnTokensPanel({ name, account = null }: OwnTokensPanelProps): J
           )
         }
       </Loaded>
+      {tokens.data !== undefined && <ExceedsNote tokens={tokens.data.tokens} />}
       {creating && (
         <CreateTokenDialog
           owner={name}

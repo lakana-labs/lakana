@@ -59,9 +59,9 @@ export const READ_AS: Readonly<Record<string, string>> = {
   '["length","sha256"]': "ArtifactFileOut",
   '["mode","run_id","watermark"]': "-",
   '["row_count","sql_text","tables_touched"]': "-",
-  '["absolute_lifetime_minutes","bounds","idle_timeout_minutes","provider","token_provider_window_days"]':
+  '["absolute_lifetime_minutes","allow_no_expiry","bounds","default_token_days","idle_timeout_minutes","person_token_max_days","provider","service_account_token_max_days","token_provider_window_days"]':
     "SignInSettingsOut",
-  '["absolute_lifetime_minutes_max","absolute_lifetime_minutes_min","idle_timeout_minutes_max","idle_timeout_minutes_min","token_provider_window_days_max","token_provider_window_days_min"]':
+  '["absolute_lifetime_minutes_max","absolute_lifetime_minutes_min","idle_timeout_minutes_max","idle_timeout_minutes_min","token_max_days_max","token_max_days_min","token_provider_window_days_max","token_provider_window_days_min"]':
     "SignInBoundsOut",
   '["display_name","issuer","linked_people","unlinked_admins"]': "SignInProviderOut",
   '["held_admin","is_active","name","picture","provider_link","type"]': "PrincipalOut",
@@ -265,7 +265,8 @@ export const READ_AS: Readonly<Record<string, string>> = {
     "TaskTokenOut",
   '["created_at","created_by","environment","format_version","id","key_id","name","rotated_at","use","use_target","use_target_url"]':
     "SecretOut",
-  '["created_at","expires_at","key_id","last_used_at","name","owner","revoked_at"]': "TokenOut",
+  '["created_at","exceeds_policy","expires_at","key_id","last_used_at","name","owner","revoked_at"]':
+    "TokenOut",
 };
 
 /**

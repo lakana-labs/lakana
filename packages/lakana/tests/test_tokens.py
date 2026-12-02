@@ -1,5 +1,6 @@
 """Tests for the shared token-masking helper."""
 
+import json
 from datetime import UTC, datetime
 from typing import Any
 
@@ -214,3 +215,57 @@ def test_task_tokens_iter_follows_every_page() -> None:
 
     assert [t.key_id for t in tokens.iter(environment="dev", page_size=1)] == ["t1", "t2"]
     assert dict(seen[1].url.params) == {"environment": "dev", "limit": "1", "cursor": "p2"}
+
+
+def _issuing(seen: list[httpx.Request], expires_at: str | None) -> Tokens:
+    """Build a `Tokens` resource whose server issues a token with this expiry.
+
+    Parameters
+    ----------
+    seen
+        Where to record the requests.
+    expires_at
+        The expiry the answer names.
+
+    Returns
+    -------
+    Tokens
+        The resource.
+    """
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            201,
+            json={
+                "key_id": "k9",
+                "name": "ci",
+                "token": "lakana_pat_k9_s",
+                "expires_at": expires_at,
+            },
+        )
+
+    config = ResolvedConfig(url="http://api.example", token="lakana_pat_abc_supersecret")
+    client = httpx.Client(transport=httpx.MockTransport(handler), base_url=config.url)
+    return Tokens(HttpTransport(config, http_client=client))
+
+
+def test_issue_sends_the_expiry_and_reads_it_back() -> None:
+    """`expires_in_days` and `no_expiry` go in the body only when given (#517)."""
+    seen: list[httpx.Request] = []
+    issued = _issuing(seen, "2027-02-27T09:00:00Z").issue("bob", "ci", expires_in_days=30)
+    assert issued.expires_at == datetime(2027, 2, 27, 9, tzinfo=UTC)
+    never = _issuing(seen, None).issue("bob", "ci", no_expiry=True)
+    assert never.expires_at is None
+    _issuing(seen, None).issue("bob", "ci")
+    assert [json.loads(r.content) for r in seen] == [
+        {"name": "ci", "expires_in_days": 30},
+        {"name": "ci", "no_expiry": True},
+        {"name": "ci"},
+    ]
+
+
+def test_a_token_past_the_policy_says_so() -> None:
+    """`exceeds_policy` is read; a server without it gives `False`."""
+    assert _token_from_json({**_ROW, "exceeds_policy": True}).exceeds_policy is True
+    assert _token_from_json(_ROW).exceeds_policy is False

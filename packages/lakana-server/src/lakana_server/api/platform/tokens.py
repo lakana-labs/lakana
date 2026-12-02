@@ -50,6 +50,7 @@ def _token_out(listed: ListedPat) -> TokenOut:
         last_used_at=row.last_used_at,
         expires_at=row.expires_at,
         revoked_at=row.revoked_at,
+        exceeds_policy=listed.exceeds_policy,
     )
 
 
@@ -73,12 +74,19 @@ def issue_token(
     personal token, so a stolen token cannot mint replacements (403). Answers 404 when there is
     no such principal.
 
+    The token expires: after `expires_in_days`, or after 90 days when it is left out (or the
+    instance's shorter maximum). The maximum is 90 days for people and for service accounts
+    unless an administrator changed it (1 to 365, `PATCH /api/v1/settings/sign-in`); a longer
+    expiry answers 422 naming the limit. A token that never expires (`no_expiry`) is refused
+    with 422 unless an administrator allows it on the instance; each one is recorded in the
+    audit log. The operator's bootstrap token is not issued here and never expires.
+
     Parameters
     ----------
     name
         The principal the PAT authenticates as.
     body
-        The PAT's label.
+        The PAT's label and expiry.
     principal
         The authenticated caller.
     service
@@ -94,8 +102,16 @@ def issue_token(
     lakana_core.errors.NotFoundError
         Mapped to 404 by `install_exception_handlers`.
     """
-    issued = service.issue(principal, name, name=body.name)
-    return TokenIssueOut(key_id=issued.key_id, name=issued.name, token=issued.token)
+    issued = service.issue(
+        principal,
+        name,
+        name=body.name,
+        expires_in_days=body.expires_in_days,
+        no_expiry=body.no_expiry,
+    )
+    return TokenIssueOut(
+        key_id=issued.key_id, name=issued.name, token=issued.token, expires_at=issued.expires_at
+    )
 
 
 @router.get("", response_model=list[TokenOut], responses=errors(403, 404))
@@ -107,10 +123,11 @@ def list_tokens(
     """List the tokens of a principal.
 
     Lists the principal's personal access tokens, revoked and expired ones too, each with its
-    owner and its creation, last-use, expiry and revocation times. The token values are never
-    included. Anyone may list their own with a personal token or a web session; anyone else's
-    needs the `ADMIN` role on the instance, and is refused alike whether or not the principal
-    exists. Answers 404 when there is no such principal.
+    owner and its creation, last-use, expiry and revocation times, and `exceeds_policy` for a
+    working token that lives longer than the instance's token policy would let a new one. The
+    token values are never included. Anyone may list their own with a personal token or a web
+    session; anyone else's needs the `ADMIN` role on the instance, and is refused alike whether
+    or not the principal exists. Answers 404 when there is no such principal.
 
     Parameters
     ----------
@@ -148,9 +165,11 @@ def list_all_tokens(
     """List every owner's live tokens.
 
     Lists the personal access tokens that are neither revoked nor expired, newest first (or in
-    the order `sort` and `order` ask for), each with its owner. The token values are never
-    included. Needs the `ADMIN` role on the instance; a task or CI token is refused. The cursor
-    of the next page is in the `X-Next-Cursor` response header and is absent on the last page.
+    the order `sort` and `order` ask for), each with its owner, its expiry and
+    `exceeds_policy` for a token that lives longer than the instance's token policy would let a
+    new one. The token values are never included. Needs the `ADMIN` role on the instance; a task
+    or CI token is refused. The cursor of the next page is in the `X-Next-Cursor` response header
+    and is absent on the last page.
     Answers 404 when `owner` names no principal. Answers 422 for an unknown `sort` or `order`,
     or a cursor this list did not issue in this order; send the same sort with every page.
 

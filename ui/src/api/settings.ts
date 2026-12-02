@@ -20,6 +20,10 @@ interface SignInBoundsOut {
   readonly token_provider_window_days_min?: number;
   /** The longest token window, in days; absent from a server older than #32. */
   readonly token_provider_window_days_max?: number;
+  /** The shortest maximum lifetime of new tokens, in days. */
+  readonly token_max_days_min: number;
+  /** The longest maximum lifetime of new tokens, in days. */
+  readonly token_max_days_max: number;
 }
 
 /** The identity provider people sign in through, with its counts (administrators only). */
@@ -49,16 +53,30 @@ export interface SignInSettingsOut {
   readonly token_provider_window_days?: number;
   /** The identity provider and its counts while it is on; null (or absent) otherwise. */
   readonly provider?: SignInProviderOut | null;
+  /** How long a new token works when no expiry is asked for, in days. */
+  readonly default_token_days: number;
+  /** The longest a person's new token may work, in days. */
+  readonly person_token_max_days: number;
+  /** The longest a service account's new token may work, in days. */
+  readonly service_account_token_max_days: number;
+  /** Whether a new token may never expire. */
+  readonly allow_no_expiry: boolean;
 }
 
-/** New session lengths, in minutes. */
+/** New session lengths, in minutes, or a new token policy; what is left out is kept. */
 export interface SignInSettingsIn {
   /** The new idle timeout. */
-  readonly idle_timeout_minutes: number;
+  readonly idle_timeout_minutes?: number;
   /** The new absolute lifetime. */
-  readonly absolute_lifetime_minutes: number;
+  readonly absolute_lifetime_minutes?: number;
   /** The new token window of people linked to the identity provider, in days (1 to 365). */
   readonly token_provider_window_days?: number;
+  /** The longest a person's new token may work, in days (1 to 365). */
+  readonly person_token_max_days?: number;
+  /** The longest a service account's new token may work, in days (1 to 365). */
+  readonly service_account_token_max_days?: number;
+  /** Whether a new token may never expire. */
+  readonly allow_no_expiry?: boolean;
 }
 
 /**

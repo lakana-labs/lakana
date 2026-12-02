@@ -316,6 +316,7 @@ def test_whoami_shows_what_a_ci_token_may_do(tmp_path: Path) -> None:
     assert json.loads(invoke(state, "--output", "json", "whoami").stdout) == {
         **body,
         "token_window_ends_at": None,
+        "expiring_tokens": [],
     }
 
 

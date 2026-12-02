@@ -29,6 +29,7 @@ def test_whoami_describes_a_pat_caller(client: TestClient) -> None:
         "managed_environments": [],
         "picture": None,
         "token_window_ends_at": None,
+        "expiring_tokens": [],
     }
 
 
@@ -67,6 +68,7 @@ def test_whoami_describes_a_task_token_callers_scope(client: TestClient) -> None
         "managed_environments": [],
         "picture": None,
         "token_window_ends_at": None,
+        "expiring_tokens": [],
     }
 
 

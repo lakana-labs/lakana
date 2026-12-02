@@ -452,7 +452,7 @@ export const TOKENS_STUBBED = [
 ];
 
 /**
- * A personal token as the lists answer it.
+ * A personal token as the lists answer it: one from before the token policy, without expiry.
  *
  * @param token - Its key id, name and owner.
  * @param token.key_id - Its key id.
@@ -467,6 +467,8 @@ function personal(token: { key_id: string; name: string; owner: string }): Recor
     last_used_at: null,
     expires_at: null,
     revoked_at: null,
+    // Issued before the token policy (#517): no expiry, so past the policy.
+    exceeds_policy: true,
   };
 }
 
@@ -1044,7 +1046,13 @@ export async function stubSignInAndConfiguration(page: Page): Promise<void> {
       idle_timeout_minutes_max: 1440,
       absolute_lifetime_minutes_min: 60,
       absolute_lifetime_minutes_max: 43200,
+      token_max_days_min: 1,
+      token_max_days_max: 365,
     },
+    default_token_days: 90,
+    person_token_max_days: 90,
+    service_account_token_max_days: 90,
+    allow_no_expiry: false,
   };
   const invites: unknown[] = [OPEN_INVITE];
   const links: unknown[] = [OPEN_LINK];

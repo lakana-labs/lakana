@@ -26,6 +26,7 @@ _WHOAMI = {
     "ci_token": None,
     "language": None,
     "token_window_ends_at": None,
+    "expiring_tokens": [],
 }
 _ENVS: list[dict[str, object]] = [
     {
@@ -995,3 +996,21 @@ def test_the_default_browser_opener_is_the_webbrowser_module(
 
     assert CliState().browser_opener("http://p/sign-in/cli") is True
     assert opened == ["http://p/sign-in/cli"]
+
+
+def test_whoami_gives_notice_of_a_token_that_ends_within_seven_days(tmp_path: Path) -> None:
+    """Each own token that ends soon gets a notice with its date and the next step (#517)."""
+    api = FakeApi()
+    soon = {"key_id": "k7", "name": "laptop", "expires_at": "2026-12-03T09:00:00Z"}
+    api.on("GET", "/api/v1/whoami", json={**_WHOAMI, "expiring_tokens": [soon]})
+    result = invoke(make_state(tmp_path, api), "whoami")
+    assert result.exit_code == 0, result.stderr
+    notice = " ".join(result.stderr.split())
+    assert "Your token 'laptop' (k7) expires on 2026-12-03 09:00 UTC" in notice
+    assert "lakana token issue" in notice
+    assert "expiring_tokens" not in result.stdout
+    as_json = invoke(make_state(tmp_path, api), "--output", "json", "whoami")
+    assert json.loads(as_json.stdout)["expiring_tokens"] == [
+        {**soon, "expires_at": "2026-12-03T09:00:00+00:00"}
+    ]
+    assert as_json.stderr == ""

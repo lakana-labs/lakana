@@ -47,6 +47,16 @@ from lakana_core.errors import (
 )
 from lakana_core.grants.admin import acts_as_instance_admin
 from lakana_core.identity.provider_issuer import has_token_window
+from lakana_core.identity.token_policy import (
+    NO_EXPIRY_KEY,
+    PERSON_MAX_KEY,
+    SERVICE_ACCOUNT_MAX_KEY,
+    WIDEN_FROM_BROWSER,
+    TokenPolicy,
+    check_token_policy,
+    read_token_policy,
+    widens,
+)
 from lakana_core.identity.tokens import hash_secret, verify_secret
 from lakana_core.models import (
     AuditEventType,
@@ -408,6 +418,26 @@ def check_token_window(days: int) -> None:
         )
 
 
+def _policy_detail(policy: TokenPolicy) -> dict[str, int | bool]:
+    """Write the token policy for the audit event of a settings change.
+
+    Parameters
+    ----------
+    policy
+        The policy.
+
+    Returns
+    -------
+    dict
+        Both maximums in days and whether tokens without expiry are allowed.
+    """
+    return {
+        "person_token_max_days": policy.person_max_days,
+        "service_account_token_max_days": policy.service_account_max_days,
+        "allow_no_expiry": policy.allow_no_expiry,
+    }
+
+
 def _seconds(value: timedelta) -> int:
     """Count the whole seconds of a duration.
 
@@ -622,10 +652,16 @@ class SessionService:
         idle: timedelta | None,
         absolute: timedelta | None,
         token_window_days: int | None = None,
+        person_token_max_days: int | None = None,
+        service_account_token_max_days: int | None = None,
+        allow_no_expiry: bool | None = None,
     ) -> SessionLimits:
-        """Change the session limits and the token window; sessions already started keep theirs.
+        """Change the session limits, the token window and the token policy.
 
-        A new token window applies to the next request with a token (`token_window_ends_at`).
+        Sessions already started keep their limits. A new token window applies to the next
+        request with a token (`token_window_ends_at`); a new token policy to the next token
+        issued, while tokens already issued keep their expiry
+        (`lakana_core.identity.token_policy`).
 
         Parameters
         ----------
@@ -638,6 +674,13 @@ class SessionService:
             The new absolute lifetime; `None` keeps the current one.
         token_window_days
             The new token window of linked people, in days; `None` keeps the current one.
+        person_token_max_days
+            The longest a person's new token may live, in days (1 to 365); `None` keeps it.
+        service_account_token_max_days
+            The longest a service account's new token may live, in days (1 to 365); `None`
+            keeps it.
+        allow_no_expiry
+            Whether a new token may be issued that never expires; `None` keeps it.
 
         Returns
         -------
@@ -647,12 +690,15 @@ class SessionService:
         Raises
         ------
         PermissionDenied
-            If `p` is not an instance administrator.
+            If `p` is not an instance administrator; or the change widens the token policy (a
+            longer maximum, or allowing tokens without expiry) and `p` acts with a token, not a
+            browser session (`WIDEN_FROM_BROWSER`, audited as `AUTHORIZATION_DENIED` with
+            ``reason: not_from_a_browser``).
         StepUpRequired
             If `p`'s session needs a fresh passkey touch.
         ValidationError
-            If a limit lies outside `SESSION_BOUNDS` or the window outside
-            `TOKEN_WINDOW_BOUNDS` (the message names the bound).
+            If a limit lies outside `SESSION_BOUNDS`, the window outside `TOKEN_WINDOW_BOUNDS`
+            or a token maximum outside `TOKEN_MAX_DAYS_BOUNDS` (the message names the bound).
         """
         self._require_admin(p)
         require_step_up(p, now=self._clock())
@@ -665,13 +711,45 @@ class SessionService:
         window_before = self.get_token_window()
         window_after = token_window_days if token_window_days is not None else window_before
         check_token_window(window_after)
+        policy_before = read_token_policy(self._session)
+        policy_after = TokenPolicy(
+            person_max_days=(
+                person_token_max_days
+                if person_token_max_days is not None
+                else policy_before.person_max_days
+            ),
+            service_account_max_days=(
+                service_account_token_max_days
+                if service_account_token_max_days is not None
+                else policy_before.service_account_max_days
+            ),
+            allow_no_expiry=(
+                allow_no_expiry if allow_no_expiry is not None else policy_before.allow_no_expiry
+            ),
+        )
+        check_token_policy(policy_after)
+        if p.session is None and widens(policy_before, policy_after):
+            AuditService(self._session).record(
+                p.id,
+                AuditEventType.AUTHORIZATION_DENIED,
+                securable=Securable.instance_scope(),
+                detail={"operation": "widen_token_policy", "reason": "not_from_a_browser"},
+                commit=True,
+            )
+            raise PermissionDenied(WIDEN_FROM_BROWSER)
         now = self._clock()
-        values: list[tuple[str, int]] = [
+        values: list[tuple[str, int | bool]] = [
             (IDLE_KEY, _seconds(after.idle)),
             (ABSOLUTE_KEY, _seconds(after.absolute)),
         ]
         if token_window_days is not None:
             values.append((TOKEN_WINDOW_KEY, window_after))
+        if person_token_max_days is not None:
+            values.append((PERSON_MAX_KEY, policy_after.person_max_days))
+        if service_account_token_max_days is not None:
+            values.append((SERVICE_ACCOUNT_MAX_KEY, policy_after.service_account_max_days))
+        if allow_no_expiry is not None:
+            values.append((NO_EXPIRY_KEY, policy_after.allow_no_expiry))
         for key, value in values:
             row = self._session.get(InstanceSetting, key)
             if row is None:
@@ -689,11 +767,13 @@ class SessionService:
                     "idle_seconds": _seconds(before.idle),
                     "absolute_seconds": _seconds(before.absolute),
                     "token_provider_window_days": window_before,
+                    **_policy_detail(policy_before),
                 },
                 "after": {
                     "idle_seconds": _seconds(after.idle),
                     "absolute_seconds": _seconds(after.absolute),
                     "token_provider_window_days": window_after,
+                    **_policy_detail(policy_after),
                 },
             },
         )

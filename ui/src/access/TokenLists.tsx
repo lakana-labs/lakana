@@ -31,6 +31,7 @@ import { EnvironmentLabel } from "../shell/EnvironmentLabel";
 import { useWhen } from "../shell/useWhen";
 import { markedText, VisibleText } from "../shell/VisibleText";
 import { personPath } from "./personPath";
+import { ExceedsNote, ExpiresCell } from "./TokenExpiry";
 import "./tokens.css";
 import "./tokenStrings";
 
@@ -280,7 +281,7 @@ export function PersonalTokens({
             </td>
             <td>{when(token.created_at)}</td>
             <td>{token.last_used_at === null ? t("tokens.never") : when(token.last_used_at)}</td>
-            <td>{token.expires_at === null ? t("tokens.never") : when(token.expires_at)}</td>
+            <ExpiresCell token={token} />
             <RevokeCell
               label={t("tokens.revokeOf", {
                 name: markedText(token.name),
@@ -293,6 +294,7 @@ export function PersonalTokens({
           </tr>
         ))}
       </ViewList>
+      <ExceedsNote tokens={rows} />
       {revoking !== null && (
         <RevokeDialog
           onConfirm={() => revokeToken(revoking.owner, revoking.key_id)}

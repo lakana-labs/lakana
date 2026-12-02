@@ -652,6 +652,12 @@ lakana grant create --principal ci-dev  --role VIEWER --kind ENVIRONMENT --env d
 lakana grant create --principal ci-prod --role VIEWER --kind ENVIRONMENT --env prod
 ```
 
+Each token expires after 90 days, the default; issue the next one before then and replace the CI
+secret (`lakana token list ci-prod` shows the date). An administrator may allow longer ones, up to
+365 days, in the web interface (Settings → Sign-in, **API tokens**), and then
+`lakana token issue ci-prod github-prod --expires-in 365d`. CI OIDC needs no stored token at all
+([GitHub Actions](deploy-from-github-actions.md), [GitLab CI](deploy-from-gitlab-ci.md)).
+
 The deploying principal must be able to read every external input, hence the VIEWER grants.
 `DEPLOY` is per environment, not per repository: a principal holding it on `prod` can deploy any
 registered repository there.

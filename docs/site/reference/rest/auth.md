@@ -72,6 +72,7 @@ Answer fields: `TokenIssueOut`
 | `key_id` | text | yes | The public lookup key. |
 | `name` | text | yes | The label given at issuance. |
 | `token` | text | yes | The full token value. Shown here exactly once — never retrievable again. |
+| `expires_at` | text (date-time) or null | no | When the token stops working; `null` for a token that never expires. |
 
 ## `POST /api/v1/auth/cli/device`
 

@@ -46,7 +46,7 @@ capture_start
 lakana token issue alice alice-laptop
 # docs:end token
 capture_end
-grep -Eq '^Issued token [A-Za-z0-9]+ \(alice-laptop\) for alice$' "$captured"
+grep -Eq '^Issued token [A-Za-z0-9]+ \(alice-laptop\) for alice; it expires on [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} UTC$' "$captured"
 TOKEN=$(sed -n 's/^Token: //p' "$captured")
 case "$TOKEN" in lakana_pat_*) ;; *) echo "no token in the output" >&2; exit 1 ;; esac
 grep -Fq 'Give this token to alice over a trusted channel; they run `lakana login`.' "$captured"

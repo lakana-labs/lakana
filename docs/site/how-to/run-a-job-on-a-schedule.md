@@ -261,7 +261,9 @@ lakana token issue ci-jobs github-jobs
 lakana grant create --principal ci-jobs --action RUN --kind ENVIRONMENT --env dev
 ```
 
-`lakana token issue` shows the token once: store it as a CI secret. In the pipeline, with
+`lakana token issue` shows the token once: store it as a CI secret. It expires after 90 days by
+default (`--expires-in` chooses up to the instance's maximum), so issue the next one before then.
+In the pipeline, with
 `LAKANA_URL` and `LAKANA_TOKEN` set from the CI secrets:
 
 <!-- source: docs/examples/run-a-job/run.sh#ci-run -->

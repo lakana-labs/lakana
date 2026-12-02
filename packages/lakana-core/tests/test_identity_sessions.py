@@ -360,11 +360,17 @@ def test_changed_limits_apply_to_new_sessions_only(
             "idle_seconds": 43200,
             "absolute_seconds": 604800,
             "token_provider_window_days": 30,
+            "person_token_max_days": 90,
+            "service_account_token_max_days": 90,
+            "allow_no_expiry": False,
         },
         "after": {
             "idle_seconds": 3600,
             "absolute_seconds": 172800,
             "token_provider_window_days": 30,
+            "person_token_max_days": 90,
+            "service_account_token_max_days": 90,
+            "allow_no_expiry": False,
         },
     }
 
@@ -463,7 +469,7 @@ def test_session_from_a_token_ends_when_the_token_is_revoked(
     """A session created through a PAT ends once that PAT is revoked or expired."""
     admin = _principal(session, "root")
     issued = PatService(session, AllowAllAuthorization()).issue(
-        _ref(admin), "alice", name="laptop", expires_at=START + timedelta(hours=1)
+        _ref(admin), "alice", name="laptop", expires_at=START + timedelta(hours=1), now=START
     )
     pat = session.execute(
         select(PersonalAccessToken).where(PersonalAccessToken.key_id == issued.key_id)

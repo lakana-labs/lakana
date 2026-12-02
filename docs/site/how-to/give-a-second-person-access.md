@@ -17,8 +17,9 @@ the way in: a secret string that stands for one person.
     also works from the command line; an invited person already exists, so skip "Create the person"
     for them. Such a person can also make their own token: on their account page (**Passkeys and
     sessions** in the menu under their name), **API tokens** → **Create a token** asks for a passkey
-    touch and shows the token once, with the `lakana login` command to paste it into. The token
-    carries exactly their rights. Someone who signs in through the organisation's identity provider
+    touch and shows the token once, with the `lakana login` command to paste it into. **Expires**
+    chooses how long it works (90 days by default, up to the instance's maximum), and a notice
+    shows seven days before it ends. The token carries exactly their rights. Someone who signs in through the organisation's identity provider
     confirms there instead, then presses the action again
     ([single sign-on](bring-your-team-onto-single-sign-on.md#what-linking-changes-for-a-person)).
 
@@ -122,7 +123,7 @@ says so, one says whom to give the token to and what they type. Here the secret 
 ```text
 Store this token now: it can't be shown again.
 Give this token to alice over a trusted channel; they run `lakana login`.
-Issued token a445f5d891704fbb (alice-laptop) for alice
+Issued token a445f5d891704fbb (alice-laptop) for alice; it expires on 2027-02-27 18:43 UTC
 Token: lakana_pat_a445f5d891704fbb_<secret>
 ```
 
@@ -209,8 +210,10 @@ when the terminal is too narrow a line under the table says which columns were l
 `--output json` always has every field. `--env dev` lists who has access to one
 environment, with their roles; `--kind INSTANCE` lists the grants on the whole instance, such as
 the administrators' `ADMIN` role, which apply everywhere; without a filter `lakana grant list` shows every grant, newest
-first, and a long list ends with the command that shows the next page. The column `last_used_at`
-of `token list` shows whether a token is in use. To see what one person may do and through which
+first, and a long list ends with the command that shows the next page. In `token list`,
+`exceeds_policy` says whether a token lives longer than the instance now allows a new one, and the
+columns `last_used_at` (whether a token is in use) and `expires_at` show on a wider terminal or
+with `--output json`. To see what one person may do and through which
 grant, read [Why may (or may not) someone do this?](why-may-someone-do-this.md). Every filter and
 option is in [Grants, permissions, principals and groups](../reference/access.md).
 
@@ -236,12 +239,12 @@ Revoke it with: lakana grant revoke c913f5e7-8bf0-4b21-9630-46de66a0082d
 └──────────────────────────────────────┴────────────┴─────────┴─────────────┘
 Not shown: kind. Use --output json to see it.
 Revoke it with: lakana grant revoke c913f5e7-8bf0-4b21-9630-46de66a0082d
-┏━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━┓
-┃ key_id           ┃ name         ┃ last_used_at                     ┃ owner ┃
-┡━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━┩
-│ 92b095e82455bd3d │ alice-laptop │ 2026-11-17T18:14:00.529234+00:00 │ alice │
-└──────────────────┴──────────────┴──────────────────────────────────┴───────┘
-Not shown: revoked_at, expires_at, created_at. Use --output json to see them.
+┏━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━━━┓
+┃ key_id           ┃ name         ┃ owner ┃ exceeds_policy ┃
+┡━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━━━┩
+│ ddf35227ac47d492 │ alice-laptop │ alice │ False          │
+└──────────────────┴──────────────┴───────┴────────────────┘
+Not shown: revoked_at, created_at, last_used_at, expires_at. Use --output json to see them.
 ```
 
 ## Take access away
