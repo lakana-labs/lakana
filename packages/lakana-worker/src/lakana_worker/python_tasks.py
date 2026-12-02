@@ -116,6 +116,7 @@ from lakana_core.projects.manifest import (
 from lakana_core.projects.package_indexes import registered_indexes
 from lakana_core.projects.package_sources import KnownSources, RegisteredIndex
 from lakana_core.projects.point_in_time import point_in_time_sql
+from lakana_core.projects.sql_names import quote_identifier
 from lakana_core.projects.training_sets import ResolvedTrainingSet
 from lakana_core.runs.checks import RUN_CANCELLED_MESSAGE
 from lakana_core.runs.failures import FailureCode
@@ -425,9 +426,10 @@ def _shown(value: object) -> str:
 _SPINE_TIME_TYPE = (
     "Training set `{parameter}`: the time column `{column}` of the spine `{table}` is {type}, not "
     "a date or a timestamp. Cast it in the spine asset, for example "
-    "`CAST({column} AS TIMESTAMP)`, and deploy again."
+    "`CAST({quoted} AS TIMESTAMP)`, and deploy again."
 )
-"""The refusal of a spine whose time column is not a date or a timestamp."""
+"""The refusal of a spine whose time column is not a date or a timestamp; `{quoted}` is the column
+quoted as SQL, so the suggestion runs as written for any name."""
 
 _SPINE_TIME_MISSING = (
     "Training set `{parameter}`: the spine `{table}` has no time column `{column}`. Add the "
@@ -513,7 +515,11 @@ def _check_spine_time(
         raise TaskFailure(
             FailureKind.PERMANENT,
             _SPINE_TIME_TYPE.format(
-                parameter=training_set.parameter, table=spine, column=time, type=column.type
+                parameter=training_set.parameter,
+                table=spine,
+                column=time,
+                quoted=quote_identifier(time),
+                type=column.type,
             ),
             FailureCode.QUERY_INVALID,
         )

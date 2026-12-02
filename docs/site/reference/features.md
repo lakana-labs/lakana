@@ -288,7 +288,7 @@ the code `query_invalid`:
   spine asset, or name the spine's time column with `time=` in the training set, and deploy
   again.``
 - ``Training set `train`: the time column `as_of` of the spine `gold.s` is string, not a date or
-  a timestamp. Cast it in the spine asset, for example `CAST(as_of AS TIMESTAMP)`, and deploy
+  a timestamp. Cast it in the spine asset, for example `CAST("as_of" AS TIMESTAMP)`, and deploy
   again.``
 
 The task then reads the training set through the query API, as the run principal. A failed read
