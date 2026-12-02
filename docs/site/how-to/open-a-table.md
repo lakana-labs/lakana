@@ -178,13 +178,19 @@ keeps the width of the other tabs.
 - **As a list.** Under the drawing, the same tables, assets, jobs and connections are listed in
   words, with each table a link. A large drawing scrolls in its own region: press <kbd>Tab</kbd>
   to focus it and use the arrow keys.
+- **Last written.** In the list, each table the table's own asset reads and each connection it
+  uses says when it last fed this table, such as "staging.stg_sales (last written 2 hours
+  ago)". It is the latest write from that input, not a history of every write. Where the write
+  was made by a job run, "last written" links to that run; a write outside a job (a query you
+  ran yourself, a write from an SDK, a view) has no run, and its time is plain text, as it is for everyone who may read
+  the table but not the environment's runs. An input with no recorded write shows no time.
 
 Lineage looks the same to everyone who may read the table, except that what you may not see is
 simply absent: a table you may not read, and the assets, jobs and connections of an environment
 you may not read, are not drawn, and nothing counts them. If you see only the table itself, the
 tab says "Nothing upstream or downstream." A very large lineage shows its first 500 nodes each way
 and says "Showing the first 500 nodes each way." If lineage cannot be read, the tab says why and
-offers **Try again**.
+offers **Try again**. If only the times cannot be read, the lineage shows without them.
 
 ## References
 

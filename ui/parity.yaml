@@ -297,8 +297,10 @@
 "table health": { class: read, part: 3, done: true }
 "table lineage":
   {
-    class: git,
-    reason: "after M7: the run lineage of `table lineage` on the table page comes with #832; until then the CLI and REST API do it",
+    class: read,
+    part: 3,
+    done: true,
+    note: "the latest write of each input, in the Lineage tab's list",
   }
 "table list": { class: ui, part: 3, done: true }
 "table maintain": { class: ui, part: 3, done: true }
@@ -520,8 +522,10 @@
   }
 "GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/lineage":
   {
-    class: git,
-    reason: "after M7: the run lineage of `table lineage` on the table page comes with #832; until then the CLI and REST API do it",
+    class: read,
+    part: 3,
+    done: true,
+    note: "the latest write of each input, in the Lineage tab's list",
   }
 "GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/references":
   { class: ui, part: 3, done: true }

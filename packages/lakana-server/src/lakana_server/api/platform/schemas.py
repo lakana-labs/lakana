@@ -2225,6 +2225,9 @@ class LineageEdgeOut(BaseModel):
         The run that wrote it, if any.
     created_at
         When it was written.
+    run_id
+        The job run whose task wrote it; null for a write outside a job, one without a query
+        run (an Arrow write, a view), or a caller without `READ_ENVIRONMENT`.
     """
 
     source_id: str
@@ -2233,6 +2236,7 @@ class LineageEdgeOut(BaseModel):
     target_snapshot_id: int | None
     query_run_id: str | None
     created_at: datetime
+    run_id: str | None = None
 
 
 class MaintenanceIn(BaseModel):

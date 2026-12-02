@@ -18,6 +18,7 @@ import {
   TABLE_PATH,
   UP,
   UP2,
+  WRITING_RUN,
 } from "../../test/table";
 
 /** How often the tab laid out its drawing. */
@@ -432,4 +433,44 @@ describe("LineageTab", () => {
     const drawing = await region();
     expect(drawing.parentElement).toHaveFocus();
   });
+
+  it("says when each input last fed the table, from the table's run lineage", async () => {
+    const { server } = renderShell(TAB);
+
+    await region();
+
+    const list = screen.getByRole("list", { name: "Lineage as a list" });
+    expect(await within(list).findByRole("link", { name: /^last written/ })).toHaveAttribute(
+      "href",
+      `/jobs/prod/runs/${WRITING_RUN}`,
+    );
+    expect(server.sent.map((request) => request.path)).toContain(
+      `${TABLE_PATH}/lineage?direction=upstream&depth=1`,
+    );
+  });
+
+  it.each([
+    [500, "The server could not answer."],
+    [403, "You may not read this table's lineage."],
+  ])(
+    "still draws and lists the lineage when the run lineage cannot be read (%i)",
+    async (status, detail) => {
+      const { server } = renderShell(TAB, {
+        routes: { [`GET ${TABLE_PATH}/lineage`]: { status, body: { detail } } },
+      });
+
+      await region();
+      await waitFor(() => {
+        expect(server.sent.map((request) => request.path)).toContain(
+          `${TABLE_PATH}/lineage?direction=upstream&depth=1`,
+        );
+      });
+
+      const list = screen.getByRole("list", { name: "Lineage as a list" });
+      expect(within(list).getByText(/built by job/)).toBeVisible();
+      expect(list).not.toHaveTextContent("last written");
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.queryByText(detail)).toBeNull();
+    },
+  );
 });

@@ -20,6 +20,7 @@ import type {
   TableHealthOut,
   TableOut,
 } from "../api";
+import type { RunLineageOut } from "../api/history";
 import type { FakeRoute } from "./server";
 
 /**
@@ -352,6 +353,53 @@ export const UP: GraphOut = lineage(
   ],
 );
 
+/** The job run whose task last wrote the fact table from the staging table. */
+export const WRITING_RUN = "4b6d8f0a-2c4e-4a6b-8d0f-1a3c5e7b9d2f";
+
+/** When the staging table last fed the fact table. */
+export const STG_WRITTEN_AT = "2026-11-30T06:00:00Z";
+
+/** When the connection last fed the fact table. */
+export const PG_WRITTEN_AT = "2026-11-30T05:00:00Z";
+
+/**
+ * The fact table's run lineage one step up (`GET …/lineage`): the staging table fed it in a job
+ * run, the connection outside one. The staging table's id is the dotted name the graph fixture
+ * gives its node (`table:staging.stg_sales`); the server sends the table's uuid in both.
+ */
+export const RUN_LINEAGE: RunLineageOut = {
+  root_id: TABLE.uuid,
+  nodes: [
+    { id: TABLE.uuid, name: "gold.sales.fact_sales", kind: "TABLE", dropped: false },
+    { id: "staging.stg_sales", name: "staging.stg_sales", kind: "TABLE", dropped: false },
+    {
+      id: "0c7e5a3b-9d1f-4b2a-8c6e-4f2a0d8b6c1e",
+      name: "pg-sales",
+      kind: "CONNECTION",
+      dropped: false,
+      connection_kind: "postgresql",
+    },
+  ],
+  edges: [
+    {
+      source_id: "staging.stg_sales",
+      target_id: TABLE.uuid,
+      query_run_id: "7e9a1c3b-5d7f-4b2d-9e1a-3c5e7a9b1d3f",
+      run_id: WRITING_RUN,
+      created_at: STG_WRITTEN_AT,
+    },
+    {
+      source_id: "0c7e5a3b-9d1f-4b2a-8c6e-4f2a0d8b6c1e",
+      target_id: TABLE.uuid,
+      query_run_id: null,
+      run_id: null,
+      created_at: PG_WRITTEN_AT,
+    },
+  ],
+  hidden_nodes: 0,
+  truncated: false,
+};
+
 /** The asset that builds the staging table, two steps up. */
 const STG_ASSET = assetNode("staging.stg_sales", 2);
 
@@ -601,9 +649,10 @@ export const VIEW_RESULT: ResultPageOut = result({
 
 /**
  * The routes the table page reads and writes for a person: the table, what they may do, the
- * record that they opened it, its health (with the readers only when asked for them), lineage,
- * where it is defined, its preview, which has finished at the first poll, and the grants (on the
- * table only), row filters and column masks of the Access tab. The person may do everything.
+ * record that they opened it, its health (with the readers only when asked for them), lineage
+ * (the graph's and the table's run lineage), where it is defined, its preview, which has
+ * finished at the first poll, and the grants (on the table only), row filters and column masks
+ * of the Access tab. The person may do everything.
  *
  * @param person - The person's principal name.
  * @returns The routes.
@@ -634,6 +683,7 @@ export function tableRoutes(person = "admin"): Record<string, FakeRoute> {
       status: 200,
       body: request.path.includes("direction=up") ? UP : DOWN,
     }),
+    [`GET ${TABLE_PATH}/lineage`]: { status: 200, body: RUN_LINEAGE },
     [`POST ${TABLE_PATH}/preview`]: { status: 202, body: { query_id: QUERY_ID } },
     [`GET ${QUERIES_PATH}/${QUERY_ID}`]: { status: 200, body: queryStatus("SUCCEEDED") },
     [`GET ${QUERIES_PATH}/${QUERY_ID}/result`]: { status: 200, body: RESULT },

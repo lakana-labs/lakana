@@ -62,6 +62,8 @@ def test_upstream_lineage_lists_nodes_and_edges(client: TestClient) -> None:
     [edge] = body["edges"]
     assert (names[edge["source_id"]], names[edge["target_id"]]) == ("gold.src", "gold.t")
     assert edge["target_snapshot_id"] is not None
+    # An Arrow write outside a job: no query run, so no job run either.
+    assert edge["run_id"] is None
 
 
 def test_lineage_past_the_node_cap_reports_truncated(
