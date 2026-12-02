@@ -1,10 +1,10 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import type { JoinPathsOut } from "../../api/graph";
 import { references } from "../../test/manage";
 import { renderShell, type RenderedShell } from "../../test/render";
-import type { FakeRoute } from "../../test/server";
+import type { FakeAnswer, FakeRoute } from "../../test/server";
 import { JOIN_PATH_PATH, joinPaths, joinStep, TABLE, TABLE_PATH } from "../../test/table";
 
 /** The References tab of the fact table. */
@@ -12,6 +12,7 @@ const TAB = "/catalog/prod/gold.sales/fact_sales/references";
 
 /** A step from the dimension of stores on to the dimension of regions. */
 const TO_REGION = joinStep({
+  reference: "reference:7d8e9f0a-1b2c-4d3e-9f4a-5b6c7d8e9f01",
   from_table: "table:0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d01",
   from_name: "gold.dim_store",
   to_table: "table:5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a01",
@@ -62,7 +63,7 @@ async function ask(
 }
 
 /**
- * The paths the server answers with, each a copy of `steps`.
+ * The paths the server answers with, each through the dimension of stores to that of regions.
  *
  * @param count - How many paths.
  * @param overrides - The other fields that differ.
@@ -70,7 +71,13 @@ async function ask(
  */
 function manyPaths(count: number, overrides: Partial<JoinPathsOut> = {}): JoinPathsOut {
   return joinPaths({
-    paths: Array.from({ length: count }, () => ({ steps: [joinStep(), TO_REGION] })),
+    // Each path follows references of its own, as two paths of one answer always do.
+    paths: Array.from({ length: count }, (_, index) => ({
+      steps: [
+        joinStep({ reference: `${joinStep().reference}-${String(index)}` }),
+        { ...TO_REGION, reference: `${TO_REGION.reference}-${String(index)}` },
+      ],
+    })),
     ...overrides,
   });
 }
@@ -128,6 +135,8 @@ describe("JoinPathDialog", () => {
 
   it("marks a step where rows fan out, in words", async () => {
     const back = joinStep({
+      reference: "reference:2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c01",
+      from_table: TO_REGION.from_table,
       from_name: "gold.dim_store",
       to_name: "gold.sales.fact_returns",
       direction: "one_to_many",
@@ -208,6 +217,68 @@ describe("JoinPathDialog", () => {
       "true",
     );
     expect(within(shell.dialog).queryByRole("list")).toBeNull();
+  });
+
+  it("shows a walk past its time as an error under the field, and Show the path asks again", async () => {
+    let calls = 0;
+    const shell = await openDialog(() => {
+      calls += 1;
+      return calls === 1
+        ? { status: 503, body: { detail: "The walk ran past its time." } }
+        : { status: 200, body: joinPaths() };
+    });
+    await ask(shell, "gold.dim_store");
+
+    const alert = await within(shell.dialog).findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "The path could not be read: The walk ran past its time. Press Show the path to try again.",
+    );
+    expect(alert.querySelector(".status-glyph-failed")).not.toBeNull();
+    const field = within(shell.dialog).getByRole("combobox", { name: "Table" });
+    expect(field).not.toHaveAttribute("aria-invalid");
+    expect(within(shell.dialog).queryByRole("list")).toBeNull();
+
+    await shell.user.click(within(shell.dialog).getByRole("button", { name: "Show the path" }));
+
+    expect(await within(shell.dialog).findByRole("list", { name: "Path 1" })).toBeVisible();
+    expect(within(shell.dialog).queryByRole("alert")).toBeNull();
+    expect(joinRequests(shell)).toHaveLength(2);
+  });
+
+  it("shows a server it cannot reach as an error under the field, not a refusal of the name", async () => {
+    const shell = await openDialog(() => {
+      throw new TypeError("Failed to fetch");
+    });
+    await ask(shell, "gold.dim_store");
+
+    expect(await within(shell.dialog).findByRole("alert")).toHaveTextContent(
+      "The path could not be read: Lakana could not be reached.",
+    );
+    expect(within(shell.dialog).getByRole("combobox", { name: "Table" })).not.toHaveAttribute(
+      "aria-invalid",
+    );
+    expect(within(shell.dialog).queryByRole("list")).toBeNull();
+  });
+
+  it("sends nothing more while the path is being read", async () => {
+    let answer: (value: FakeAnswer) => void = () => undefined;
+    const shell = await openDialog(
+      () =>
+        new Promise<FakeAnswer>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    await ask(shell, "gold.dim_store");
+    await waitFor(() => {
+      expect(joinRequests(shell)).toHaveLength(1);
+    });
+
+    // A second submit of the form itself, past the pending button.
+    fireEvent.submit(shell.dialog.querySelector("form") as HTMLFormElement);
+    answer({ status: 200, body: joinPaths() });
+
+    expect(await within(shell.dialog).findByRole("list", { name: "Path 1" })).toBeVisible();
+    expect(joinRequests(shell)).toHaveLength(1);
   });
 
   it("suggests the tables of the environment and says when none has the name", async () => {

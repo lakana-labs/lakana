@@ -4,7 +4,7 @@
  *
  * @packageDocumentation
  */
-import { type JSX, useMemo, useState } from "react";
+import { type JSX, useMemo, useRef, useState } from "react";
 import {
   Button,
   Dialog,
@@ -16,6 +16,7 @@ import {
 } from "react-aria-components";
 import { useTranslation } from "react-i18next";
 
+import { ApiError } from "../../api";
 import { getJoinPaths, type JoinPathsOut, type JoinStepOut } from "../../api/graph";
 import { dottedTableSearch } from "../../access/suggest";
 import { DialogClose } from "../../shell/DialogClose";
@@ -159,11 +160,15 @@ function Answer({ environment, to, answer }: AnswerProps): JSX.Element {
   );
 }
 
-/** What the dialog shows under its field. */
+/** What the dialog shows: a refusal beside the field, a failure or the answer under it. */
 type Shown =
   | { readonly state: "idle" }
   | { readonly state: "refused"; readonly message: string }
+  | { readonly state: "failed"; readonly message: string }
   | { readonly state: "answered"; readonly to: string; readonly answer: JoinPathsOut };
+
+/** The answers that refuse the name typed: no table the person may see (404), or no table (422). */
+const REFUSALS = new Set([404, 422]);
 
 /** Properties of {@link JoinPathBody}. */
 interface JoinPathBodyProps {
@@ -174,7 +179,9 @@ interface JoinPathBodyProps {
 /**
  * The dialog's content: the table field with its suggestions, Show the path and the answer.
  * This table's own name is refused beside the field without a request; the server's refusal
- * (404 for a name that is no table the person may see, 422) shows there too.
+ * (404 for a name that is no table the person may see, 422) shows there too. Any other failure
+ * (the walk ran past its time, the server could not be reached) is an error under the field, and
+ * Show the path asks again.
  *
  * @param props - The close handler.
  * @param props.close - Closes the dialog.
@@ -188,21 +195,32 @@ function JoinPathBody({ close }: JoinPathBodyProps): JSX.Element {
   const [typed, setTyped] = useState("");
   const [pending, setPending] = useState(false);
   const [shown, setShown] = useState<Shown>({ state: "idle" });
+  // Set at once, before the button turns pending, so a second submit sends nothing.
+  const asking = useRef(false);
   const show = (): void => {
+    if (asking.current) return;
     const to = typed.trim();
     if (to === `${ref.namespace}.${ref.name}`) {
       setShown({ state: "refused", message: t("table.joinPath.same") });
       return;
     }
+    asking.current = true;
     setPending(true);
     getJoinPaths(environment, `table:${table.uuid}`, to).then(
       (answer) => {
+        asking.current = false;
         setPending(false);
         setShown({ state: "answered", to, answer });
       },
       (error: unknown) => {
+        asking.current = false;
         setPending(false);
-        setShown({ state: "refused", message: problemText(t, error) });
+        const message = problemText(t, error);
+        setShown(
+          error instanceof ApiError && REFUSALS.has(error.status)
+            ? { state: "refused", message }
+            : { state: "failed", message },
+        );
       },
     );
   };
@@ -215,7 +233,7 @@ function JoinPathBody({ close }: JoinPathBodyProps): JSX.Element {
         <Form
           className="join-form"
           onSubmit={(event) => {
-            // Show the path is pending while the request runs, so a second press sends nothing.
+            // Show the path is pending while the request runs, and show() sends nothing then.
             event.preventDefault();
             show();
           }}
@@ -239,6 +257,11 @@ function JoinPathBody({ close }: JoinPathBodyProps): JSX.Element {
             </PendingButton>
           </div>
         </Form>
+        {shown.state === "failed" && (
+          <p className="step-error join-failed" role="alert">
+            <StatusGlyph kind="failed" /> {t("table.joinPath.failed", { reason: shown.message })}
+          </p>
+        )}
         {/* Always there, so a screen reader hears each answer as it arrives. */}
         <div className="join-answer" aria-live="polite">
           {shown.state === "answered" && (

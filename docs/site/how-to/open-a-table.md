@@ -265,7 +265,9 @@ When several paths of that length exist, the first is shown and the others are f
 such as "2 other paths of the same length"; at most 10 are shown, and a line says when there are
 more. A path through a table you may not read is never shown. When there is none, the dialog says
 "No declared path joins this table to … that you may see." Naming this table itself, or a name
-that is no table you may read, is refused beside the field.
+that is no table you may read, is refused beside the field. If the path cannot be read (the
+server took too long or could not be reached), the dialog says why under the field; **Show the
+path** asks again.
 
 ## Health
 

@@ -200,6 +200,7 @@
     "show": "Show the path",
     "close": "Close",
     "same": "That is this table. Name another one.",
+    "failed": "The path could not be read: {{reason}} Press Show the path to try again.",
     "shortest_one": "The shortest path: {{count}} step",
     "shortest_other": "The shortest path: {{count}} steps",
     "path": "Path {{number}}",
