@@ -254,23 +254,6 @@ def test_a_file_dense_with_findings_is_scanned_in_bounded_time(
     assert time.perf_counter() - started < 5.0
 
 
-@pytest.mark.slow
-def test_a_file_of_1_mib_dense_with_findings_is_scanned_in_bounded_time() -> None:
-    """The review's file: some 40,000 findings in 1 MiB, about 4 s (about a minute when quadratic).
-
-    Compared with a quarter of it, under the same conditions (a coverage run is several times
-    slower, alike for both): linear is about 4 times as long, the quadratic code about 14 times.
-    """
-    draw = random.Random(1)
-    text = "".join(f"key={_random(draw, 14)}\n" for _ in range(80_000))[: 1024 * 1024]
-    started = time.perf_counter()
-    assert len(scan_text("assets/a.sql", text)) > 30_000
-    whole = time.perf_counter() - started
-    started = time.perf_counter()
-    scan_text("assets/a.sql", text[: 256 * 1024])
-    assert whole / (time.perf_counter() - started) < 7.0
-
-
 def _best_time(text: str) -> float:
     """Time the scan of a text, the best of two runs.
 
@@ -292,31 +275,25 @@ def _best_time(text: str) -> float:
     return min(times)
 
 
-@pytest.mark.parametrize(
-    "make",
-    [
-        lambda draw, size: "".join(f"key={_random(draw, 14)}\n" for _ in range(size // 8)),
-        lambda draw, size: " ".join(f"key={_random(draw, 14)}" for _ in range(size // 10)),
-    ],
-    ids=["many lines", "one long line"],
-)
-def test_the_scan_time_grows_linearly_with_the_findings(
-    make: Callable[[random.Random, int], str],
-) -> None:
+@pytest.mark.slow
+def test_the_scan_time_grows_linearly_with_the_findings() -> None:
     """Four times the findings take about four times as long, not sixteen.
 
-    Per line (each finding's line found by bisection) and on one long line (its allowlists and
-    excuse checked once). Measured on the code before the fix, 32 KiB to 128 KiB took 7.0 and
-    9.7 times as long; now 4.0 both.
-
-    Parameters
-    ----------
-    make
-        Makes a text of findings of about the given size.
+    The review's file: some 40,000 findings in 1 MiB of lines, against its first quarter (each
+    finding's line found by bisection); and one long line of 256 KiB against 64 KiB (its
+    allowlists and excuse checked once). A ratio holds under coverage and on a slow runner
+    alike. Measured on the code before the fix: 14 and 12.7 times as long (58.5 s for the 1 MiB
+    file); now about 4.
     """
-    small = make(random.Random(1), 32 * 1024)[: 32 * 1024]
-    large = make(random.Random(1), 128 * 1024)[: 128 * 1024]
-    assert _best_time(large) / _best_time(small) < 5.5
+    draw = random.Random(1)
+    lines = "".join(f"key={_random(draw, 14)}\n" for _ in range(80_000))[: 1024 * 1024]
+    started = time.perf_counter()
+    assert len(scan_text("assets/a.sql", lines)) > 30_000
+    whole = time.perf_counter() - started
+    assert whole / _best_time(lines[: 256 * 1024]) < 7.0
+    draw = random.Random(2)
+    line = " ".join(f"key={_random(draw, 14)}" for _ in range(26_000))[: 256 * 1024]
+    assert _best_time(line) / _best_time(line[: 64 * 1024]) < 7.0
 
 
 def test_one_long_line_dense_with_findings_is_scanned_in_bounded_time() -> None:

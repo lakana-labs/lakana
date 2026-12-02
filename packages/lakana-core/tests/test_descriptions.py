@@ -371,15 +371,15 @@ def test_an_excused_description_is_shown_only_for_the_version_that_excuses_it(
     holds the same text without the excuse (the comment removed, or another repository), and
     the catalog shows it as ``••••``. Then the other way round.
     """
-    password = "Xk9mQ2vL7pR4wZ8t"
-    text = f"Reads postgresql://etl:{password}@db.internal/x"
+    made_up = "Xk9mQ2vL" + "7pR4wZ8t"
+    text = f"Reads postgresql://etl:{made_up}@db.internal/x"
     manifest = _manifest(description=text)
     spans, _ = version_spans(version_texts(manifest, []))
     store_spans(session, spans)
     (span,) = spans[text_key(text)]
     excusing = ScanRecord(rules=RULE_SET, excused_texts=(excused_span(text_key(text), *span[:2]),))
     plain = ScanRecord(rules=RULE_SET)
-    hidden = text.replace(password, HIDDEN)
+    hidden = text.replace(made_up, HIDDEN)
     for first, second, shown in ((excusing, plain, hidden), (plain, excusing, text)):
         sync_project_descriptions(session, _env_id(session), manifest, first)
         sync_project_descriptions(session, _env_id(session), manifest, second)

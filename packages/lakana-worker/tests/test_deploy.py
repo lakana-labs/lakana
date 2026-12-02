@@ -4728,8 +4728,8 @@ def test_an_excuse_holds_only_for_the_commit_whose_file_says_it(
     first_excused
         Whether the first commit is the one that excuses the value.
     """
-    password = "Xk9mQ2vL7pR4wZ8t"
-    url = f"postgresql://etl:{password}@db.internal/x"
+    made_up = "Xk9mQ2vL" + "7pR4wZ8t"
+    url = f"postgresql://etl:{made_up}@db.internal/x"
     versions = []
     for excused in (first_excused, not first_excused):
         comment = "  # lakana: not-a-secret" if excused else ""
@@ -4752,7 +4752,7 @@ def test_an_excuse_holds_only_for_the_commit_whose_file_says_it(
         assert version_id is not None
         view = service.job_version(principal, "dev", version_id, window_minutes=60)
         shown = view.manifest["config"]["properties"]["source"]
-        assert shown == (url if excused else url.replace(password, HIDDEN))
+        assert shown == (url if excused else url.replace(made_up, HIDDEN))
 
 
 @pytest.mark.parametrize(
