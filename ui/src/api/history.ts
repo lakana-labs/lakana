@@ -1,12 +1,12 @@
 /**
- * What happened to a table over time: when each of its inputs last fed it, and every result of
- * each of its checks.
+ * What happened to a table over time: when each of its inputs last fed it, every result of each
+ * of its checks, and what its health signals recorded.
  *
  * @packageDocumentation
  */
 import { api } from "./client";
 import { environmentPath, withQuery } from "./manage";
-import { tableApiPath, type TableRef } from "./table";
+import { type HealthSignalOut, tableApiPath, type TableRef } from "./table";
 
 /** One table, view, artifact or connection of a table's run lineage. */
 interface RunLineageNodeOut {
@@ -122,5 +122,40 @@ export function listCheckResults(
   return api.request<CheckResultPageOut>(
     "GET",
     withQuery(environmentPath(environment, "/checks"), query),
+  );
+}
+
+/** A page of a table's signal history (`GET …/tables/{name}/health/signals`), newest first. */
+export interface HealthSignalPageOut {
+  /** The observations of the page; their values left out where a mask or a filter hides them. */
+  readonly items: readonly HealthSignalOut[];
+  /** The cursor of the next page; null on the last. */
+  readonly next_cursor: string | null;
+}
+
+/** The most observations a page of a table's signal history holds. */
+const SIGNAL_PAGE = 50;
+
+/**
+ * Reads one page of what a table's health signals recorded over the server's default window
+ * (the last 30 days, or the kept period when that is shorter), newest first.
+ *
+ * @param ref - The table.
+ * @param cursor - The previous page's `next_cursor`; null or absent for the first page.
+ * @returns The page.
+ * @throws {ApiError} for a refusal; 403 without the right to read the table, 404 when there is
+ *   no such table.
+ */
+export function listSignalHistory(
+  ref: TableRef,
+  cursor?: string | null,
+): Promise<HealthSignalPageOut> {
+  const query = new URLSearchParams({ limit: String(SIGNAL_PAGE) });
+  if (cursor !== undefined && cursor !== null) {
+    query.set("cursor", cursor);
+  }
+  return api.request<HealthSignalPageOut>(
+    "GET",
+    withQuery(tableApiPath(ref, "/health/signals"), query),
   );
 }

@@ -21,7 +21,12 @@ import type {
   TableOut,
 } from "../api";
 import type { JoinPathsOut, JoinStepOut } from "../api/graph";
-import type { CheckResultOut, CheckResultPageOut, RunLineageOut } from "../api/history";
+import type {
+  CheckResultOut,
+  CheckResultPageOut,
+  HealthSignalPageOut,
+  RunLineageOut,
+} from "../api/history";
 import type { FakeRoute } from "./server";
 
 /**
@@ -301,6 +306,61 @@ export const CHECK_HISTORY: CheckResultPageOut = {
   ],
   next_cursor: null,
   hidden: 0,
+};
+
+/** The path of the fact table's signal history on the server. */
+export const SIGNALS_PATH = `${TABLE_PATH}/health/signals`;
+
+/**
+ * One observation of the fact table's signal history, as the server lists it (with no
+ * `last_fired_at`, which only the current state carries), with some fields changed.
+ *
+ * @param overrides - The fields that differ.
+ * @returns The observation.
+ */
+export function historySignal(overrides: Partial<SignalResult> = {}): SignalResult {
+  const observation: { -readonly [K in keyof SignalResult]?: SignalResult[K] } =
+    signalResult(overrides);
+  delete observation.last_fired_at;
+  return observation as SignalResult;
+}
+
+/**
+ * The fact table's signal history: three observations, newest first, on one page: a volume that
+ * fired and blocked publication, a freshness within its band, and a column's empty values not
+ * judged yet.
+ */
+export const SIGNAL_HISTORY: HealthSignalPageOut = {
+  items: [
+    historySignal({
+      id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b2003",
+      state: "fired",
+      effect: "block",
+      snapshot_id: 4823,
+      observed_at: "2026-11-13T06:06:00Z",
+      observed: { added: 120, total: 48_120 },
+      band: { low: 900, high: 1100 },
+      alert: "Rows written fell to 120, below the usual 900 to 1,100.",
+    }),
+    historySignal({
+      id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b2002",
+      signal: "freshness",
+      snapshot_id: 4822,
+      observed_at: "2026-11-12T06:06:00Z",
+      observed: { seconds: 3240 },
+      band: { high: 86_400 },
+    }),
+    historySignal({
+      id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b2001",
+      signal: "null_rate",
+      column: "customer_email",
+      state: "no_history",
+      snapshot_id: 4821,
+      observed_at: "2026-11-10T06:06:00Z",
+      observed: { nulls: 2, values: 1000 },
+    }),
+  ],
+  next_cursor: null,
 };
 
 /** An edge of a lineage answer. */
@@ -820,9 +880,9 @@ export const VIEW_RESULT: ResultPageOut = result({
 /**
  * The routes the table page reads and writes for a person: the table, what they may do, the
  * record that they opened it, its health (with the readers only when asked for them), lineage
- * (the graph's and the table's run lineage), each check's history, what depends on it, where it is defined, its preview, which has
- * finished at the first poll, and the grants (on the table only), row filters and column masks
- * of the Access tab. The person may do everything.
+ * (the graph's and the table's run lineage), each check's history, its signal history, what
+ * depends on it, where it is defined, its preview, which has finished at the first poll, and the
+ * grants (on the table only), row filters and column masks of the Access tab. The person may do everything.
  *
  * @param person - The person's principal name.
  * @returns The routes.
@@ -855,6 +915,7 @@ export function tableRoutes(person = "admin"): Record<string, FakeRoute> {
     }),
     [`GET ${TABLE_PATH}/lineage`]: { status: 200, body: RUN_LINEAGE },
     [`GET ${CHECKS_PATH}`]: { status: 200, body: CHECK_HISTORY },
+    [`GET ${SIGNALS_PATH}`]: { status: 200, body: SIGNAL_HISTORY },
     [`GET ${IMPACT_PATH}`]: { status: 200, body: IMPACT },
     [`POST ${TABLE_PATH}/preview`]: { status: 202, body: { query_id: QUERY_ID } },
     [`GET ${QUERIES_PATH}/${QUERY_ID}`]: { status: 200, body: queryStatus("SUCCEEDED") },

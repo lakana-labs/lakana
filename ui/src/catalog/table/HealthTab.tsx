@@ -1,6 +1,7 @@
 /**
  * The Health tab: every check with its latest result, each opening the check's history; every
- * signal with what it observed; the last maintenance; and who read the table in the last 7 days.
+ * signal with what it observed, and under it what the signals recorded lately; the last
+ * maintenance; and who read the table in the last 7 days.
  * Its code loads only when the tab is opened.
  *
  * @remarks
@@ -24,6 +25,7 @@ import { bandWords, effectWord, firedLines, judged, observedWords } from "./heal
 import { OUTCOME_GLYPHS, SIGNAL_NAMES, SIGNAL_STATES, wordOr, wordText } from "./healthWords";
 import { useAddressDialog, useDialogLink } from "./addressDialog";
 import { CheckHistoryDialog } from "./CheckHistoryDialog";
+import { SignalHistory } from "./SignalHistory";
 import { TabBody } from "./TabBody";
 import { type ListSortSpec, sortRows } from "../../shell/listSort";
 import { SortHeader } from "../../shell/SortHeader";
@@ -534,6 +536,7 @@ export default function HealthTab(): JSX.Element {
           <Checks health={health} />
           <CheckFromAddress health={health} />
           <Signals health={health} />
+          <SignalHistory />
           <Maintenance health={health} />
           <Readers health={health} refused={readersRefused} />
         </>

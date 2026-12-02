@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import { fakeServer } from "../test/server";
-import { CHECK_HISTORY, CHECKS_PATH, HISTORY_CHECK, RUN_LINEAGE, TABLE_PATH } from "../test/table";
-import { getRunLineage, listCheckResults } from "./history";
+import {
+  CHECK_HISTORY,
+  CHECKS_PATH,
+  HISTORY_CHECK,
+  RUN_LINEAGE,
+  SIGNAL_HISTORY,
+  TABLE_PATH,
+} from "../test/table";
+import { getRunLineage, listCheckResults, listSignalHistory } from "./history";
 
 const REF = { environment: "prod", namespace: "gold.sales", name: "fact_sales" };
 
@@ -31,6 +38,22 @@ describe("history", () => {
       `${CHECKS_PATH}?table=gold.sales.fact_sales&check=gold.sales.fact_sales%2Funique_sale_id&limit=50`,
       `${CHECKS_PATH}?table=gold.sales.fact_sales&check=gold.sales.fact_sales%2Funique_sale_id&limit=50&cursor=next%2Bpage%2F1`,
       `${CHECKS_PATH}?table=gold.sales.fact_sales&check=gold.sales.fact_sales%2Funique_sale_id&limit=50`,
+    ]);
+  });
+
+  it("reads a table's signal history a page at a time", async () => {
+    const server = fakeServer({
+      [`GET ${TABLE_PATH}/health/signals`]: { status: 200, body: SIGNAL_HISTORY },
+    });
+
+    expect(await listSignalHistory(REF)).toEqual(SIGNAL_HISTORY);
+    await listSignalHistory(REF, "next+page/1");
+    await listSignalHistory(REF, null);
+
+    expect(server.sent.map((request) => request.path)).toEqual([
+      `${TABLE_PATH}/health/signals?limit=50`,
+      `${TABLE_PATH}/health/signals?limit=50&cursor=next%2Bpage%2F1`,
+      `${TABLE_PATH}/health/signals?limit=50`,
     ]);
   });
 });

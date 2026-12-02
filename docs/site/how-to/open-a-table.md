@@ -299,6 +299,16 @@ Health shows everything the Overview's health block sums up. Its address ends in
   the window is too narrow for the list, it scrolls sideways in its own area. Under the list, each signal that fired has its sentence,
   as on Overview. If a column mask or a row filter applies to you, the observed value and the
   band say "Hidden for you".
+- **Signal history.** Under the signals, what they recorded in the last 30 days (or over the
+  period the platform keeps them, `LAKANA_HEALTH__RETENTION_DAYS`, when that is shorter), newest
+  first: when each observation was recorded, the signal and what it watches, the value it observed and
+  its usual value in the same words as above, and its outcome, such as Fired or "Within its
+  band". The history reads 50 observations at a time; **Show more** reads the next 50. If a
+  column mask or a row filter applies to you, the value and the usual value say "Hidden for
+  you". With nothing recorded, it says "No signal was recorded in the last 30 days." If the
+  history cannot be read, only this part says why and offers **Try again**; the rest of the tab
+  stays as it is. If the server refuses it, it says "You cannot see this table's signal history.
+  Ask an administrator for read access to the table."
 - **Last maintenance.** When the last maintenance that changed the table finished, whether it
   completed or stopped at a safe point, how many snapshots it expired, how many files it deleted
   and their size, and how many tags of failed checks it removed.

@@ -571,7 +571,7 @@ interface HealthBandOut extends Readonly<Record<string, unknown>> {
 }
 
 /** One health signal of a table, as the caller may see it. */
-interface HealthSignalOut {
+export interface HealthSignalOut {
   /** The observation's id. */
   readonly id: string;
   /** `freshness`, `volume`, `null_rate`, `range` or `schema`. */

@@ -336,6 +336,21 @@
         "unreadable": "The snapshot could not be read"
       }
     },
+    "signalHistory": {
+      "heading": "Signal history",
+      "region": "Recent signals",
+      "reading": "Reading the signal history…",
+      "recorded": "Recorded",
+      "signal": "Signal",
+      "column": "Column",
+      "value": "Value",
+      "usual": "Usual value",
+      "outcome": "Outcome",
+      "none_one": "No signal was recorded in the last day.",
+      "none_other": "No signal was recorded in the last {{count}} days.",
+      "refused": "You cannot see this table's signal history. Ask an administrator for read access to the table.",
+      "showMore": "Show more"
+    },
     "maintenance": {
       "heading": "Last maintenance",
       "none": "No maintenance has changed this table yet.",

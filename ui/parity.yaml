@@ -518,10 +518,7 @@
 "GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/health":
   { class: read, part: 3, done: true }
 "GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/health/signals":
-  {
-    class: git,
-    reason: "after M7: the signal history on the table's Health tab comes with #832; until then the CLI and REST API do it",
-  }
+  { class: read, part: 3, done: true, note: "Signal history, on the Health tab" }
 "GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/lineage":
   {
     class: read,
