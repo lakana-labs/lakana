@@ -439,3 +439,28 @@
   outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
 }
+
+/* Send a test under where a job notifies, its outcome beside it; under it on a narrow screen. */
+.jobs-send-test {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--control-gap);
+  margin-top: var(--space-2);
+}
+
+.jobs-send-test-line {
+  flex: 1 1 240px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Empty, the line stays in the accessibility tree (a live region), but takes no room. */
+.jobs-send-test-line:empty {
+  flex: 0 0 0;
+}
+
+.jobs-send-test .read-failed {
+  flex: 1 1 100%;
+}

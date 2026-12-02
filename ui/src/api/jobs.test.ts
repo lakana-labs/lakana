@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   ACTIVE_RUN_STATUSES,
   cancelRun,
+  getDelivery,
   getDeploy,
   getJob,
   getRun,
@@ -13,6 +14,7 @@ import {
   listFailedRuns,
   listJobRuns,
   listJobs,
+  notifyTest,
   pauseJob,
   resumeJob,
   resumeRun,
@@ -24,6 +26,7 @@ import {
 import type { TaskAttemptOut, TriggerOut, WaitingOut } from "./jobs";
 
 import {
+  aDelivery,
   aDeploy,
   aDeployment,
   aFailedRun,
@@ -32,6 +35,7 @@ import {
   aJobRun,
   aTask,
   aTaskLog,
+  DELIVERY_ID,
   DEPLOY_ID,
   JOB_RUN_ID,
 } from "../test/jobs";
@@ -126,6 +130,36 @@ describe("the job calls", () => {
       ["POST", { repository: "analytics" }],
       ["POST", { repository: "analytics" }],
     ]);
+  });
+
+  it("queues a test of the job's webhook, naming its repository", async () => {
+    const server = fakeServer({
+      "POST /api/v1/environments/prod/jobs/daily_sales/notify-test": {
+        status: 202,
+        body: { delivery_id: DELIVERY_ID },
+      },
+    });
+
+    expect(await notifyTest("prod", "analytics", "daily_sales")).toBe(DELIVERY_ID);
+    expect(server.sent.map((request) => [request.method, request.path, request.body])).toEqual([
+      [
+        "POST",
+        "/api/v1/environments/prod/jobs/daily_sales/notify-test",
+        { repository: "analytics" },
+      ],
+    ]);
+  });
+
+  it("reads one delivery in the background", async () => {
+    const server = fakeServer({
+      [`GET /api/v1/environments/prod/notifications/${DELIVERY_ID}`]: {
+        status: 200,
+        body: aDelivery(),
+      },
+    });
+
+    expect(await getDelivery("prod", DELIVERY_ID)).toEqual(aDelivery());
+    expect(server.sent.map((request) => request.headers["x-lakana-background"])).toEqual(["1"]);
   });
 
   it("reads a waiting start as the waiting note", async () => {

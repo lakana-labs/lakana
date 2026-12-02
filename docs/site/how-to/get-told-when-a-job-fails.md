@@ -99,6 +99,17 @@ command prints:
 delivered
 ```
 
+In the web interface, someone who may deploy in the environment finds **Send a test** beside
+**Notifies** on the job's page. It sends the same test message and waits about 30 seconds, then
+shows the outcome under the button:
+
+- **Delivered**, with the time the receiver answered.
+- **Failed**, with the reason as above and what to do next, and a link to
+  [What a delivery can show](#what-a-delivery-can-show).
+- **Queued** ("Still queued: no worker has taken it yet") or **Retrying** ("Still trying: attempt 2
+  of 5 ..."), with **Look again**, which waits another 30 seconds for the same message without
+  sending a new one.
+
 ## See where a job reports
 
 `lakana job show daily_bronze --env dev` has a line `notify`: the format, the events the job

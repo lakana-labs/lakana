@@ -7,11 +7,13 @@
  */
 import type { EnvironmentOut } from "../api/environments";
 import type {
+  DeliveryOut,
   DeploymentOut,
   DeployOut,
   FailedRunOut,
   FailureOut,
   JobOut,
+  NotificationOut,
   RunOut,
   TaskAttemptOut,
   TaskLogOut,
@@ -285,6 +287,53 @@ export function aDeployment(over: Partial<DeploymentOut> = {}): DeploymentOut {
     commit_sha: "9c1e5b3a2d4f6e8a0b1c2d3e4f5a6b7c8d9e0f12",
     updated_at: "2026-11-17T08:00:00Z",
     run_as: null,
+    ...over,
+  };
+}
+
+/** The id of the delivery `aDelivery` answers for. */
+export const DELIVERY_ID = "4d1c2b3a-5e6f-4a7b-9c8d-0e1f2a3b4c5d";
+
+/**
+ * A notification of a run: a `failed` message, delivered at the first attempt.
+ *
+ * @param over - The fields that differ.
+ * @returns The notification.
+ */
+export function aNotification(over: Partial<NotificationOut> = {}): NotificationOut {
+  return {
+    id: "6a7b8c9d-0e1f-4a2b-8c3d-4e5f60718293",
+    event: "failed",
+    state: "delivered",
+    attempts: 1,
+    max_attempts: 5,
+    last_result: "the server answered 200",
+    delivered_at: "2026-11-17T01:02:13Z",
+    created_at: "2026-11-17T01:02:11Z",
+    ...over,
+  };
+}
+
+/**
+ * The test of the webhook of the job `daily_sales` in `analytics`, delivered at the first
+ * attempt.
+ *
+ * @param over - The fields that differ.
+ * @returns The delivery.
+ */
+export function aDelivery(over: Partial<DeliveryOut> = {}): DeliveryOut {
+  return {
+    id: DELIVERY_ID,
+    event: "test",
+    state: "delivered",
+    attempts: 1,
+    max_attempts: 5,
+    last_result: "the server answered 204",
+    delivered_at: "2026-11-18T09:14:27Z",
+    created_at: "2026-11-18T09:14:25Z",
+    job: "daily_sales",
+    repository: "analytics",
+    next_attempt_at: null,
     ...over,
   };
 }

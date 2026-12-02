@@ -160,10 +160,7 @@
     reason: "after M7: the screen for `job notification` comes with #832; until then the CLI and REST API do it",
   }
 "job notify-test":
-  {
-    class: git,
-    reason: "after M7: the screen for `job notify-test` comes with #832; until then the CLI and REST API do it",
-  }
+  { class: ui, part: 5, done: true, note: "Send a test, in the job's Notifies fact" }
 "job pause": { class: ui, part: 5, done: true }
 "job resume": { class: ui, part: 5, done: true }
 "job run": { class: ui, part: 5, done: true }
@@ -536,8 +533,10 @@
   { class: ui, part: 3, done: true }
 "GET /api/v1/environments/{env}/notifications/{delivery_id}":
   {
-    class: git,
-    reason: "after M7: the screen for `job notification` comes with #832; until then the CLI and REST API do it",
+    class: read,
+    part: 5,
+    done: true,
+    note: "Send a test waits for its delivery; a run's deliveries are on its page",
   }
 "GET /api/v1/environments/{env}/orphans": { class: ui, part: 3, done: true }
 "GET /api/v1/environments/{env}/project-versions/{project_version_id}":
@@ -743,10 +742,7 @@
     done: true,
   }
 "POST /api/v1/environments/{env}/jobs/{job}/notify-test":
-  {
-    class: git,
-    reason: "after M7: the screen for `job notify-test` comes with #832; until then the CLI and REST API do it",
-  }
+  { class: ui, part: 5, done: true, note: "Send a test, in the job's Notifies fact" }
 "POST /api/v1/environments/{env}/jobs/{job}/pause": { class: ui, part: 5, done: true }
 "POST /api/v1/environments/{env}/jobs/{job}/resume": { class: ui, part: 5, done: true }
 "POST /api/v1/environments/{env}/jobs/{job}/runs": { class: ui, part: 5, done: true }

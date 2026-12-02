@@ -16,6 +16,7 @@ import "./jobStrings";
 import { isWaiting, WaitingLabel } from "./JobWaiting";
 import { deploysPath, jobRunPath } from "./paths";
 import { describeSchedule } from "./schedule";
+import { SendTest } from "./SendTest";
 
 /** Properties of {@link Fact}. */
 export interface FactProps {
@@ -150,7 +151,7 @@ export interface JobFactsProps {
 /**
  * Renders the facts in a flat panel: why a start waits (with the run it waits for), then the
  * repository with `lakana.yaml` at the deployed commit and the link to its deploys, the schedule, the selection, whether it
- * runs after each deploy, and where it notifies.
+ * runs after each deploy, and where it notifies, with Send a test.
  *
  * @param props - The environment and the job.
  * @param props.environment - The job's environment.
@@ -226,6 +227,7 @@ export function JobFacts({ environment, job }: JobFactsProps): JSX.Element {
         </Fact>
         <Fact term={t("jobs.facts.notifies")}>
           {job.notify === null ? t("jobs.facts.noNotify") : <Notifies notify={job.notify} />}
+          <SendTest environment={environment} job={job} />
         </Fact>
       </dl>
     </section>

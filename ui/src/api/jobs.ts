@@ -1,8 +1,9 @@
 /**
  * The calls of the Jobs screen: an environment's jobs, the runs of every environment and the
  * failed ones, a job and its runs, a run with its tasks, a task's log, starting, pausing and
- * resuming a job, cancelling and resuming a run, and the rows a failed check found. The same
- * routes `lakana jobs`, `lakana runs` and `lakana check` use.
+ * resuming a job, testing its webhook and reading the delivery, cancelling and resuming a run, and
+ * the rows a failed check found. The same routes `lakana jobs`, `lakana job`, `lakana runs` and
+ * `lakana check` use.
  *
  * @packageDocumentation
  */
@@ -133,8 +134,41 @@ export interface JobOut {
   readonly source_url: string | null;
   /** Where the job reports; null for a job without a usable `notify:`. */
   readonly notify: NotifyOut | null;
-  /** What the reader's rights allow; the page also looks at the state. */
-  readonly actions: readonly ("run" | "pause" | "resume")[];
+  /**
+   * What the reader's rights allow; the page also looks at the state. `notify_test` is offered to
+   * whoever may deploy (never a CI token), also for a job without a `notify:` setting.
+   */
+  readonly actions: readonly ("run" | "pause" | "resume" | "notify_test")[];
+}
+
+/** One notification of a run, or the test of a job's webhook: where its delivery is. */
+export interface NotificationOut {
+  /** The delivery id, which the receiver sees as `delivery_id`. */
+  readonly id: string;
+  /** `failed`, `recovered`, `columns_changed`, `health` or `test`. */
+  readonly event: string;
+  /** Where the delivery is. */
+  readonly state: "pending" | "delivered" | "failed";
+  /** The attempts made so far. */
+  readonly attempts: number;
+  /** The attempts before the delivery counts as failed. */
+  readonly max_attempts: number;
+  /** The server's fixed sentence on the last attempt; never the address. */
+  readonly last_result: string | null;
+  /** When it was delivered. */
+  readonly delivered_at: string | null;
+  /** When the delivery was queued. */
+  readonly created_at: string;
+}
+
+/** One delivery on its own, such as the test of a job's webhook. */
+export interface DeliveryOut extends NotificationOut {
+  /** The job. */
+  readonly job: string;
+  /** The job's repository. */
+  readonly repository: string;
+  /** When the next attempt is due; null once the delivery is over. */
+  readonly next_attempt_at: string | null;
 }
 
 /** The result of one data quality check, as a task lists it. */
@@ -598,6 +632,46 @@ export function pauseJob(environment: string, repository: string, job: string): 
  */
 export function resumeJob(environment: string, repository: string, job: string): Promise<JobOut> {
   return api.request<JobOut>("POST", jobApiPath(environment, job, "/resume"), { repository });
+}
+
+/**
+ * Queues a test message to a job's webhook, as `lakana job notify-test` does.
+ *
+ * @param environment - The environment.
+ * @param repository - The repository the job is in.
+ * @param job - The job's name.
+ * @returns The id of the delivery, to read with {@link getDelivery}.
+ * @throws {ApiError} for a refusal; 404 for a job that is not deployed, 409 for a job without a
+ *   usable `notify:`.
+ */
+export async function notifyTest(
+  environment: string,
+  repository: string,
+  job: string,
+): Promise<string> {
+  const queued = await api.request<{ readonly delivery_id: string }>(
+    "POST",
+    jobApiPath(environment, job, "/notify-test"),
+    { repository },
+  );
+  return queued.delivery_id;
+}
+
+/**
+ * Reads one delivery; a poll, so it never counts as the person's activity.
+ *
+ * @param environment - The environment.
+ * @param id - The delivery's id.
+ * @returns The delivery.
+ * @throws {ApiError} for a refusal; 404 for a delivery that is not in the environment.
+ */
+export function getDelivery(environment: string, id: string): Promise<DeliveryOut> {
+  return api.request<DeliveryOut>(
+    "GET",
+    environmentPath(environment, `/notifications/${encodeURIComponent(id)}`),
+    undefined,
+    { background: true },
+  );
 }
 
 /**
