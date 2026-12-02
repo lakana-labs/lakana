@@ -24,7 +24,7 @@ function target(node: GraphNodeOut, built = NONE): string | null {
 describe("impactGroups", () => {
   it("drops the start, its table at distance 0 and its own columns, and splits what may use it", () => {
     const column = impactNode(
-      graphNode("column", "gold.sales.fact_sales.store_id", 0),
+      graphNode("column", "gold.sales.fact_sales.store_id", 1),
       "key_column",
       "gold.sales.fact_sales",
     );

@@ -113,4 +113,108 @@ describe("useImpact", () => {
 
     expect(server.sent.filter((request) => request.path.includes("cursor="))).toHaveLength(2);
   });
+
+  it("shows nothing of the old start while the new one reads, and asks the new one for no next page", async () => {
+    const other = held();
+    const server = fakeServer({
+      [`GET ${IMPACT_PATH}`]: (request) =>
+        request.path.includes("other")
+          ? other.route()
+          : { status: 200, body: { ...IMPACT, next_cursor: "c2" } },
+    });
+    const { result, rerender } = renderHook(({ start }) => useImpact("prod", start), {
+      initialProps: { start: "table:fact" },
+    });
+    await waitFor(() => {
+      expect(result.current.more).toBe(true);
+    });
+
+    rerender({ start: "table:other" });
+    expect(result.current.nodes).toBeUndefined();
+    expect(result.current.more).toBe(false);
+    act(() => {
+      result.current.loadMore();
+    });
+    expect(server.sent.filter((request) => request.path.includes("cursor="))).toEqual([]);
+
+    await act(async () => {
+      other.release({ status: 200, body: { ...IMPACT, nodes: OTHER, next_cursor: "c3" } });
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(result.current.nodes).toHaveLength(OTHER.length);
+    });
+    expect(result.current.more).toBe(true);
+  });
+
+  it("says why the new start's first page failed, with no rows of the old one", async () => {
+    fakeServer({
+      [`GET ${IMPACT_PATH}`]: (request) =>
+        request.path.includes("other")
+          ? { status: 503, body: { detail: "The walk ran past its time." } }
+          : { status: 200, body: { ...IMPACT, next_cursor: "c2" } },
+    });
+    const { result, rerender } = renderHook(({ start }) => useImpact("prod", start), {
+      initialProps: { start: "table:fact" },
+    });
+    await waitFor(() => {
+      expect(result.current.nodes).toHaveLength(IMPACT.nodes.length);
+    });
+
+    rerender({ start: "table:other" });
+    await waitFor(() => {
+      expect(result.current.error).not.toBeNull();
+    });
+
+    expect(result.current.nodes).toBeUndefined();
+    expect(result.current.more).toBe(false);
+  });
+
+  it("drops the old start's failure while the new one reads", async () => {
+    const other = held();
+    fakeServer({
+      [`GET ${IMPACT_PATH}`]: (request) =>
+        request.path.includes("other")
+          ? other.route()
+          : { status: 503, body: { detail: "The walk ran past its time." } },
+    });
+    const { result, rerender } = renderHook(({ start }) => useImpact("prod", start), {
+      initialProps: { start: "table:fact" },
+    });
+    await waitFor(() => {
+      expect(result.current.error).not.toBeNull();
+    });
+
+    rerender({ start: "table:other" });
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.nodes).toBeUndefined();
+    await act(async () => {
+      other.release({ status: 200, body: { ...IMPACT, nodes: OTHER } });
+      await Promise.resolve();
+    });
+  });
+
+  it("asks once for the next page while it is on its way", async () => {
+    const { server, c2 } = serving();
+    const { result } = renderHook(() => useImpact("prod", "table:fact"));
+    await waitFor(() => {
+      expect(result.current.more).toBe(true);
+    });
+
+    act(() => {
+      result.current.loadMore();
+      result.current.loadMore();
+    });
+    act(() => {
+      result.current.loadMore();
+    });
+    await act(async () => {
+      c2.release({ status: 200, body: LAST });
+      await Promise.resolve();
+    });
+
+    expect(server.sent.filter((request) => request.path.includes("cursor="))).toHaveLength(1);
+    expect(result.current.nodes).toHaveLength(IMPACT.nodes.length + 1);
+  });
 });

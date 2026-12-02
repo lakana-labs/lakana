@@ -10,7 +10,6 @@
   "why": "Why",
   "label": "What depends on it",
   "mayUseLabel": "What may use it",
-  "region": "What depends on it, as a table",
   "mayUseHeading": "May use this column",
   "mayUseLine": "These do not name the column, but may read it: hand-written checks, row filters and everything downstream. Lakana does not read their SQL, so check them yourself.",
   "noneTable": "Nothing declared depends on this table.",

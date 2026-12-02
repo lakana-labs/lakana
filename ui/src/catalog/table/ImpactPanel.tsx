@@ -42,7 +42,7 @@ export function ImpactPanel(): JSX.Element {
       <h2 className="block-heading" id={heading}>
         {title}
       </h2>
-      <ImpactList read={read} subject="table" />
+      <ImpactList read={read} environment={ref.environment} subject="table" />
     </section>
   );
 }

@@ -1,15 +1,13 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { JSX } from "react";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { GraphNodeOut } from "../../api";
 import { graphNode, impactNode } from "../../test/table";
 import { ImpactList } from "./ImpactList";
 import type { ImpactRead } from "./useImpact";
-
-vi.mock("./TableContext", () => ({
-  useTableData: () => ({ ref: { environment: "prod", namespace: "gold", name: "dim_store" } }),
-}));
 
 /** A column of `gold.dim_store` as the start of a column's impact. */
 const START = graphNode("column", "gold.dim_store.store_id", 0);
@@ -41,12 +39,23 @@ function read(
  * Renders the list of a column.
  *
  * @param shown - The read.
+ * @returns What the render hands back, to render it again.
  */
-function show(shown: ImpactRead): void {
-  render(
+function show(shown: ImpactRead): ReturnType<typeof render> {
+  return render(listOf(shown));
+}
+
+/**
+ * The list of a column in the environment `prod`, inside a router.
+ *
+ * @param shown - The read.
+ * @returns The element.
+ */
+function listOf(shown: ImpactRead): JSX.Element {
+  return (
     <MemoryRouter>
-      <ImpactList read={shown} subject="column" />
-    </MemoryRouter>,
+      <ImpactList read={shown} environment="prod" subject="column" />
+    </MemoryRouter>
   );
 }
 
@@ -118,5 +127,30 @@ describe("ImpactList", () => {
     show(read(undefined));
 
     expect(screen.getByRole("status")).toHaveTextContent("Reading what depends on it…");
+  });
+
+  it("moves no focus to rows that come after a Show more whose page brought none", async () => {
+    const user = userEvent.setup();
+    const daily = impactNode(
+      graphNode("table", "gold.sales.daily_sales", 1),
+      "downstream_of",
+      "gold.dim_store",
+    );
+    const weekly = impactNode(
+      graphNode("table", "gold.sales.weekly_sales", 2),
+      "downstream_of",
+      "gold.sales.daily_sales",
+    );
+    const { rerender } = show(read([START, daily], { more: true }));
+
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    rerender(listOf(read([START, daily], { more: true, loadingMore: true })));
+    rerender(listOf(read([START, daily], { error: "The walk ran past its time." })));
+    const retry = screen.getByRole("button", { name: "Try again" });
+    retry.focus();
+    rerender(listOf(read([START, daily, weekly])));
+
+    expect(screen.getByRole("link", { name: "gold.sales.weekly_sales" })).not.toHaveFocus();
+    expect(document.body).toHaveFocus();
   });
 });
