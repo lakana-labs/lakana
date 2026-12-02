@@ -17,7 +17,7 @@ export type AttentionKind =
   | "credential_stored";
 
 /** The line a `credential_stored` row is about. */
-export interface StoredCredentialOut {
+interface StoredCredentialOut {
   /** The repository. */
   readonly repository: string;
   /** The file's path in the repository. */

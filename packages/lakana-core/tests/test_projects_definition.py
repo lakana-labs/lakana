@@ -1616,3 +1616,12 @@ def test_defining_scan_finds_the_first_repository_that_declares_the_exact_table(
     legacy = TableRef("dev", NamespacePath.from_parts(["gold.x"], allow_dots=True), "f")
     assert defining_scan(session, env_id, legacy) is None
     assert defining_scan(session, env_id, TableRef.from_dotted("dev", "gold.none")) is None
+
+
+def test_a_shown_entry_without_sql_text_hides_nothing(session: Session) -> None:
+    """An entry recorded with `normalized_sql` only counts no hidden value."""
+    _world(session)
+    [asset] = _version(session, _analyst(session)).manifest["assets"]
+    assert "sql" not in asset
+    assert (asset["content_reason"], asset["hidden_credentials"]) == (None, 0)
+    assert asset["credential_message"] is None
