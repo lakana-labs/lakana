@@ -68,6 +68,9 @@ Path 1:
 A step that "fans out" goes from one row to many: joining a dimension to a fact multiplies the
 dimension's rows, which matters when you sum one of its numbers.
 
+In the web interface, **How does this join to…** on a table's References tab asks the same
+question (see [How does this join to…](open-a-table.md#how-does-this-join-to)).
+
 ## What a deploy tells you
 
 When a deploy removes a column or stops building a table that another repository declares

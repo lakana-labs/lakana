@@ -7,46 +7,17 @@
  */
 import { type JSX, type ReactNode, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
 
 import { getReferences } from "../../api/manage";
 import type { ModelReferenceOut } from "../../api";
 import { VisibleText } from "../../shell/VisibleText";
-import { splitDotted, tablePath } from "../paths";
+import { JoinPathDialog } from "./JoinPathDialog";
 import { TabBody } from "./TabBody";
+import { TableName } from "./TableName";
 import { type ListSortSpec, sortRows } from "../../shell/listSort";
 import { SortHeader } from "../../shell/SortHeader";
 import { useListSort } from "../../shell/useListSort";
 import { useTableData } from "./TableContext";
-
-/** Properties of {@link TableName}. */
-interface TableNameProps {
-  /** The environment the link stays in. */
-  readonly environment: string;
-  /** The table's dotted name. */
-  readonly dotted: string;
-  /** Whether the table exists; a table that does not has no page to link to. */
-  readonly exists: boolean;
-}
-
-/**
- * A table's dotted name, linked to its page when it exists and has a name that can be split.
- *
- * @param props - The table.
- * @param props.environment - The environment the link stays in.
- * @param props.dotted - The table's dotted name.
- * @param props.exists - Whether the table exists.
- * @returns The link, or the name as text.
- */
-function TableName({ environment, dotted, exists }: TableNameProps): JSX.Element {
-  const parts = splitDotted(dotted);
-  const name = <VisibleText text={dotted} breakable name />;
-  return exists && parts !== null ? (
-    <Link to={tablePath(environment, parts.namespace, parts.name)}>{name}</Link>
-  ) : (
-    name
-  );
-}
 
 /** Properties of {@link Panel}. */
 interface PanelProps {
@@ -165,7 +136,8 @@ function Panel({ heading, rows, hidden, hiddenText, direction }: PanelProps): JS
 }
 
 /**
- * The References tab. A failed read says why with Try again; the focus then goes to the tab,
+ * The References tab: How does this join to… above the two directions' panels, also when the
+ * header declares none. A failed read says why with Try again; the focus then goes to the tab,
  * because the button is gone.
  *
  * @returns The tab's content.
@@ -180,31 +152,42 @@ export default function ReferencesTab(): JSX.Element {
   );
   return (
     <TabBody className="references-tab" load={load} reading={t("table.referencesTab.reading")}>
-      {(read) =>
-        read.outgoing.length === 0 &&
-        read.incoming.length === 0 &&
-        read.hidden_outgoing === 0 &&
-        read.hidden_incoming === 0 ? (
-          <p className="second">{t("table.referencesTab.empty")}</p>
-        ) : (
-          <>
-            <Panel
-              heading={t("table.referencesTab.outgoing")}
-              rows={read.outgoing}
-              hidden={read.hidden_outgoing}
-              hiddenText={t("table.referencesTab.hiddenOutgoing", { count: read.hidden_outgoing })}
-              direction="outgoing"
-            />
-            <Panel
-              heading={t("table.referencesTab.incoming")}
-              rows={read.incoming}
-              hidden={read.hidden_incoming}
-              hiddenText={t("table.referencesTab.hiddenIncoming", { count: read.hidden_incoming })}
-              direction="incoming"
-            />
-          </>
-        )
-      }
+      {(read) => (
+        <>
+          <div className="toolbar">
+            <div className="toolbar-end">
+              <JoinPathDialog />
+            </div>
+          </div>
+          {read.outgoing.length === 0 &&
+          read.incoming.length === 0 &&
+          read.hidden_outgoing === 0 &&
+          read.hidden_incoming === 0 ? (
+            <p className="second">{t("table.referencesTab.empty")}</p>
+          ) : (
+            <>
+              <Panel
+                heading={t("table.referencesTab.outgoing")}
+                rows={read.outgoing}
+                hidden={read.hidden_outgoing}
+                hiddenText={t("table.referencesTab.hiddenOutgoing", {
+                  count: read.hidden_outgoing,
+                })}
+                direction="outgoing"
+              />
+              <Panel
+                heading={t("table.referencesTab.incoming")}
+                rows={read.incoming}
+                hidden={read.hidden_incoming}
+                hiddenText={t("table.referencesTab.hiddenIncoming", {
+                  count: read.hidden_incoming,
+                })}
+                direction="incoming"
+              />
+            </>
+          )}
+        </>
+      )}
     </TabBody>
   );
 }

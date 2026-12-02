@@ -107,10 +107,7 @@
     note: "If this table changes, on the Lineage tab; a column's Used by on the Columns tab",
   }
 "graph join-path":
-  {
-    class: git,
-    reason: "after M7: the screen for `graph join-path` comes with #832; until then the CLI and REST API do it",
-  }
+  { class: read, part: 3, done: true, note: "How does this join to…, on the References tab" }
 "graph lineage": { class: read, part: 3, done: true }
 "graph neighbours":
   {
@@ -463,10 +460,7 @@
     note: "If this table changes, on the Lineage tab; a column's Used by on the Columns tab",
   }
 "GET /api/v1/environments/{env}/graph/join-path":
-  {
-    class: git,
-    reason: "after M7: the screen for `graph join-path` comes with #832; until then the CLI and REST API do it",
-  }
+  { class: read, part: 3, done: true, note: "How does this join to…, on the References tab" }
 "GET /api/v1/environments/{env}/graph/lineage": { class: read, part: 3, done: true }
 "GET /api/v1/environments/{env}/graph/neighbours":
   {

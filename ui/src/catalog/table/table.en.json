@@ -192,6 +192,24 @@
     "hiddenIncoming_one": "{{count}} more from a table you may not read",
     "hiddenIncoming_other": "{{count}} more from tables you may not read"
   },
+  "joinPath": {
+    "open": "How does this join to…",
+    "title": "How {{table}} joins to another table",
+    "field": "Table",
+    "help": "Its dotted name, such as gold.dim_store.",
+    "show": "Show the path",
+    "close": "Close",
+    "same": "That is this table. Name another one.",
+    "shortest_one": "The shortest path: {{count}} step",
+    "shortest_other": "The shortest path: {{count}} steps",
+    "path": "Path {{number}}",
+    "fansOut": "rows fan out: one row of {{from}} meets many of {{to}}",
+    "others_one": "{{count}} other path of the same length",
+    "others_other": "{{count}} other paths of the same length",
+    "more_one": "More paths of the same length exist; the first {{count}} is shown.",
+    "more_other": "More paths of the same length exist; the first {{count}} are shown.",
+    "none": "No declared path joins this table to {{to}} that you may see."
+  },
   "healthTab": {
     "reading": "Reading the health…",
     "notJudged": "Not judged yet: the table has no checks or signals.",

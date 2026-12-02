@@ -20,6 +20,7 @@ import type {
   TableHealthOut,
   TableOut,
 } from "../api";
+import type { JoinPathsOut, JoinStepOut } from "../api/graph";
 import type { RunLineageOut } from "../api/history";
 import type { FakeRoute } from "./server";
 
@@ -620,6 +621,46 @@ export const MASKS: readonly ColumnMaskOut[] = [
     column: "customer_email",
   },
 ];
+
+/** The path of the graph's join-path route. */
+export const JOIN_PATH_PATH = "/api/v1/environments/prod/graph/join-path";
+
+/**
+ * One step of a join path: from the fact table to `gold.dim_store` on `store_id`, along the
+ * reference the fact table declares, unless the fields say otherwise.
+ *
+ * @param overrides - The fields that differ.
+ * @returns The step.
+ */
+export function joinStep(overrides: Partial<JoinStepOut> = {}): JoinStepOut {
+  return {
+    reference: "reference:3c2b1a09-8f7e-4d6c-9b5a-4e3d2c1b0a01",
+    from_table: `table:${TABLE.uuid}`,
+    from_name: "gold.sales.fact_sales",
+    to_table: "table:0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d01",
+    to_name: "gold.dim_store",
+    from_columns: ["store_id"],
+    to_columns: ["store_id"],
+    direction: "many_to_one",
+    fans_out: false,
+    from_model_kind: "fact",
+    from_grain: "one row per sale",
+    to_model_kind: "dimension",
+    to_grain: "one row per store",
+    ...overrides,
+  };
+}
+
+/**
+ * What the join-path route answers, with some fields changed: one path of one step from the fact
+ * table to `gold.dim_store`.
+ *
+ * @param overrides - The fields that differ.
+ * @returns The answer.
+ */
+export function joinPaths(overrides: Partial<JoinPathsOut> = {}): JoinPathsOut {
+  return { paths: [{ steps: [joinStep()] }], reason: null, more_paths: false, ...overrides };
+}
 
 /** The path of the table's lineage on the server. */
 export const LINEAGE_PATH = "/api/v1/environments/prod/graph/lineage";

@@ -250,6 +250,23 @@ example, "2 more from tables you may not read" or "1 more points at a table you 
 When the header declares no references and no table points at this one, the tab says so. If the
 references cannot be read, it says why and offers **Try again**.
 
+### How does this join to…
+
+**How does this join to…**, at the top right of the tab (also when the table has no references),
+asks how this table joins to another one, as `lakana graph join-path` does. Name the other table
+by its dotted name, such as `gold.dim_store`; the field suggests the tables you may read. **Show
+the path** shows the shortest path over declared references, step by step: each step names its two
+tables, each a link to its page, and the columns to join on, such as
+`gold.sales.fact_sales · store_id = gold.dim_store · store_id`. Where a step goes against a
+reference, one row may meet many: the step is marked with a warning sign and the words "rows fan
+out: one row of … meets many of …", so a sum over the joined rows may count a row more than once.
+
+When several paths of that length exist, the first is shown and the others are folded below it,
+such as "2 other paths of the same length"; at most 10 are shown, and a line says when there are
+more. A path through a table you may not read is never shown. When there is none, the dialog says
+"No declared path joins this table to … that you may see." Naming this table itself, or a name
+that is no table you may read, is refused beside the field.
+
 ## Health
 
 Health shows everything the Overview's health block sums up. Its address ends in `/health`.
