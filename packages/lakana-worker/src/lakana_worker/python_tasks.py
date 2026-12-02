@@ -65,7 +65,13 @@ from lakana_core.catalog.writes import SnapshotPin, target_changed_message
 from lakana_core.connections.endpoints import MOUNT_KINDS, PROXY_KINDS, endpoints
 from lakana_core.connections.fetch import connection_secret
 from lakana_core.connections.kinds import ConnectionKind
-from lakana_core.errors import ConflictError, LakanaError, NotFoundError, ValidationError
+from lakana_core.errors import (
+    ConflictError,
+    LakanaError,
+    NotFoundError,
+    PermissionDenied,
+    ValidationError,
+)
 from lakana_core.identifiers import TableRef
 from lakana_core.identity.task_tokens import TaskTokenService
 from lakana_core.kept_mark import KeptSeen
@@ -103,11 +109,15 @@ from lakana_core.projects.manifest import (
     entry_history,
     entry_input_kinds,
     entry_output,
+    entry_training_sets,
     manifest_lock_sha256,
     manifest_python,
 )
 from lakana_core.projects.package_indexes import registered_indexes
 from lakana_core.projects.package_sources import KnownSources, RegisteredIndex
+from lakana_core.projects.point_in_time import point_in_time_sql
+from lakana_core.projects.sql_names import quote_identifier
+from lakana_core.projects.training_sets import ResolvedTrainingSet
 from lakana_core.runs.checks import RUN_CANCELLED_MESSAGE
 from lakana_core.runs.failures import FailureCode
 from lakana_core.runs.tasks import (
@@ -156,6 +166,7 @@ from lakana_worker.runners import (
     RunOutcome,
     StopReason,
     StopSignal,
+    TrainingSetRead,
     unpack_code,
 )
 from lakana_worker.task_integrity import check_manifest_version
@@ -412,6 +423,108 @@ def _shown(value: object) -> str:
     return ascii(value)[:60]
 
 
+_SPINE_TIME_TYPE = (
+    "Training set `{parameter}`: the time column `{column}` of the spine `{table}` is {type}, not "
+    "a date or a timestamp. Cast it in the spine asset, for example "
+    "`CAST({quoted} AS TIMESTAMP)`, and deploy again."
+)
+"""The refusal of a spine whose time column is not a date or a timestamp; `{quoted}` is the column
+quoted as SQL, so the suggestion runs as written for any name."""
+
+_SPINE_TIME_MISSING = (
+    "Training set `{parameter}`: the spine `{table}` has no time column `{column}`. Add the "
+    "column to the spine asset, or name the spine's time column with `time=` in the training "
+    "set, and deploy again."
+)
+"""The refusal of a spine without the time column the training set names."""
+
+
+def _is_time_type(name: str) -> bool:
+    """Say whether a column type, as the catalog spells it, is a date or a timestamp.
+
+    Parameters
+    ----------
+    name
+        The type: ``date``, ``timestamp``, ``timestamptz`` (`type_name`), or a view's Arrow
+        spelling of a type no table stores (``timestamp[ns]``, ``date64[ms]``).
+
+    Returns
+    -------
+    bool
+        Whether ``epoch_us`` reads it as an instant.
+    """
+    return name == "date" or name.startswith(("timestamp", "date32", "date64"))
+
+
+def _check_spine_time(
+    catalog: CatalogService,
+    principal: PrincipalRef,
+    environment: str,
+    training_set: ResolvedTrainingSet,
+    may_read: Callable[[str], bool],
+) -> None:
+    """Refuse a spine whose time column is missing or is not a date or a timestamp.
+
+    A fact's `time:` has no generated check, so a Python or ``SELECT *`` spine could otherwise
+    reach DuckDB as an unclear ``epoch_us(VARCHAR)`` binder error. A spine the run principal may
+    not read, or that does not exist yet, is left to the read query, which refuses it as it
+    refuses any input: nothing about it reaches the attempt from here.
+
+    Parameters
+    ----------
+    catalog
+        The catalog, as the run principal.
+    principal
+        The run principal.
+    environment
+        Environment name.
+    training_set
+        The training set.
+    may_read
+        Whether the run principal may read a name.
+
+    Raises
+    ------
+    TaskFailure
+        Permanent when the column is missing or of another type; transient when storage cannot
+        be read.
+    """
+    spine, time = training_set.spine, training_set.time
+    if not may_read(spine):
+        return
+    try:
+        described = catalog.describe_table(
+            principal, TableRef.from_dotted(environment, spine), with_actions=False
+        )
+    except (NotFoundError, PermissionDenied, ValidationError):
+        return
+    except OSError as exc:
+        raise TaskFailure(
+            FailureKind.TRANSIENT,
+            f"the spine {spine} could not be read (storage error)",
+            FailureCode.INTERNAL,
+        ) from exc
+    column = next((c for c in described.columns if c.name.casefold() == time.casefold()), None)
+    if column is None:
+        raise TaskFailure(
+            FailureKind.PERMANENT,
+            _SPINE_TIME_MISSING.format(parameter=training_set.parameter, table=spine, column=time),
+            FailureCode.QUERY_INVALID,
+        )
+    if not _is_time_type(column.type):
+        raise TaskFailure(
+            FailureKind.PERMANENT,
+            _SPINE_TIME_TYPE.format(
+                parameter=training_set.parameter,
+                table=spine,
+                column=time,
+                quoted=quote_identifier(time),
+                type=column.type,
+            ),
+            FailureCode.QUERY_INVALID,
+        )
+
+
 def token_ttl(timeout: float, kill_grace: float) -> int:
     """Return the lifetime a task's bound token needs.
 
@@ -666,6 +779,8 @@ class _Prepared:
         ``true`` and the asset replaces a table.
     history
         How a history asset writes (``write: history``); `None` for every other asset.
+    training_sets
+        Parameter → the point-in-time read of each training set (`_training_set_reads`).
     """
 
     environment: str
@@ -690,6 +805,7 @@ class _Prepared:
     plan: ConnectionPlan = field(default_factory=lambda: ConnectionPlan())
     evolve_schema: bool = False
     history: HistorySpec | None = None
+    training_sets: dict[str, TrainingSetRead] = field(default_factory=dict)
 
     @property
     def connections(self) -> dict[str, dict[str, object]]:
@@ -1522,6 +1638,7 @@ class PythonRuntime:
                     if record is None or record.horizon is None
                     else record.horizon.isoformat(),
                     files_read_connections=None if record is None else tuple(record.connections),
+                    training_sets=prepared.training_sets,
                 ),
                 sink,
                 stop,
@@ -1918,6 +2035,13 @@ class PythonRuntime:
             raise TaskFailure(
                 FailureKind.PERMANENT, self._bad_inputs(claimed.asset), FailureCode.CODE_CHANGED
             )
+        training_sets = entry_training_sets(entry)
+        if training_sets is None:
+            # The token's scope is read from the same value (`mint_for_task`), so a tampered one
+            # makes the asset unrunnable, never readable in part.
+            raise TaskFailure(
+                FailureKind.PERMANENT, self._bad_inputs(claimed.asset), FailureCode.CODE_CHANGED
+            )
         output = self._output_of(entry, claimed.asset)
         write, key, watermark_column = (
             checked_write(entry, claimed.asset) if output == "table" else ("replace", (), None)
@@ -1992,6 +2116,7 @@ class PythonRuntime:
             session, may_read, principal, env.name, run.id, inputs, entry
         )
         catalog = CatalogService(session, StorageResolver(session, engine.key_provider), authz)
+        reads = self._training_set_reads(catalog, principal, env.name, training_sets, may_read)
         ensure_namespaces(session, catalog, principal, env.name, ref.namespace.parts)
         try:
             tarball = _read_code(session, engine.key_provider, env, version)
@@ -2044,6 +2169,7 @@ class PythonRuntime:
             and write == "replace"
             and entry.get("evolve_schema") is True,
             history=entry_history(entry) if write == "history" else None,
+            training_sets=reads,
         )
         return prepared, tarball
 
@@ -2343,6 +2469,55 @@ class PythonRuntime:
                 f"{claimed.asset}`) or give the asset another name and redeploy.",
                 FailureCode.BUILD_FAILED,
             )
+
+    @staticmethod
+    def _training_set_reads(
+        catalog: CatalogService,
+        principal: PrincipalRef,
+        environment: str,
+        training_sets: Mapping[str, ResolvedTrainingSet],
+        may_read: Callable[[str], bool],
+    ) -> dict[str, TrainingSetRead]:
+        """Build each training set's point-in-time read, after checking its spine's time.
+
+        Parameters
+        ----------
+        catalog
+            The catalog, as the run principal.
+        principal
+            The run principal, with the task's run context.
+        environment
+            Environment name.
+        training_sets
+            Parameter → the training set the manifest recorded.
+        may_read
+            Whether the run principal may read a name; one answer per name for the attempt.
+
+        Returns
+        -------
+        dict
+            Parameter → its read and the tables it reads.
+
+        Raises
+        ------
+        TaskFailure
+            Permanent when the spine's time column is missing or not a date or a timestamp
+            (`_check_spine_time`), or `point_in_time_sql` refuses the training set, with its
+            text.
+        """
+        reads: dict[str, TrainingSetRead] = {}
+        for parameter, training_set in training_sets.items():
+            _check_spine_time(catalog, principal, environment, training_set, may_read)
+            try:
+                sql = point_in_time_sql(
+                    training_set.spine, training_set.time, training_set.features
+                )
+            except ValidationError as exc:
+                raise TaskFailure(
+                    FailureKind.PERMANENT, str(exc), FailureCode.QUERY_INVALID
+                ) from exc
+            reads[parameter] = TrainingSetRead(sql, training_set.tables())
+        return reads
 
     @staticmethod
     def _bad_inputs(asset: str) -> str:

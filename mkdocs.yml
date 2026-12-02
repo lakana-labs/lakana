@@ -123,6 +123,7 @@ nav:
           - how-to/clean-up-files-left-by-older-releases.md
       - Models and artifacts:
           - how-to/models-with-scikit-learn.md
+          - how-to/build-a-training-set.md
           - how-to/inspect-and-download-artifact-versions.md
           - how-to/limit-artifact-versions.md
           - how-to/delete-an-artifact-version.md

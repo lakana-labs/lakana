@@ -36,6 +36,14 @@ MAX_CONNECTIONS = 16
 DEFAULT_DECIMALS = "float"
 """What an asset without the option, and a manifest entry without the key, means."""
 
+MAX_FEATURE_NAMES = 100
+"""The most names one training set's `features` lists. `lakana.assets.MAX_FEATURE_NAMES` is the
+same (a parity test pins both)."""
+
+MAX_FEATURE_TABLES = 16
+"""The most distinct feature tables one training set joins (each is a join).
+`lakana.assets.MAX_FEATURE_TABLES` is the same (a parity test pins both)."""
+
 
 def require_model_kind(value: str) -> None:
     """Refuse a model kind a reader asks for that no header can declare.
@@ -542,6 +550,27 @@ def deploy_hints(assets: Sequence[ParsedAsset]) -> tuple[str, ...]:
 
 
 @dataclass(frozen=True)
+class TrainingSetDecl:
+    """A training set a Python asset declares as an input, as the decorator wrote it.
+
+    Parameters
+    ----------
+    spine
+        The dotted name of the table or view with one row per example.
+    features
+        Feature tables (``ns.table``) and feature columns (``ns.table.column``), in the order
+        given; which is which is decided when the deploy resolves them.
+    time
+        The spine's column that holds each row's time; `None` for the time the spine's asset
+        declares.
+    """
+
+    spine: str
+    features: tuple[str, ...]
+    time: str | None = None
+
+
+@dataclass(frozen=True)
 class ParsedAsset:
     """One asset, parsed and ready for DAG validation.
 
@@ -572,7 +601,8 @@ class ParsedAsset:
     kind
         ``sql`` or ``python``.
     inputs
-        A Python asset's ``(parameter, table)`` pairs in parameter order.
+        A Python asset's plain ``(parameter, table)`` pairs in parameter order; a training set
+        is in `training_sets` instead.
     output
         ``table`` or, for a Python asset declared with ``output="artifact"``, ``artifact``.
     keep_versions
@@ -581,6 +611,10 @@ class ParsedAsset:
         ``float`` or ``exact``: how a SQL decimal reaches a Python asset's function.
     connections
         The connections of the environment a Python asset declares, in the order given.
+    training_sets
+        A Python asset's ``(parameter, training set)`` pairs in parameter order. Its spine is
+        in `references`; its feature names are not, since ``ns.t.c`` may be a table or a column
+        until the deploy resolves it.
     """
 
     table: str
@@ -599,3 +633,4 @@ class ParsedAsset:
     keep_versions: int | None = None
     decimals: str = DEFAULT_DECIMALS
     connections: tuple[str, ...] = ()
+    training_sets: tuple[tuple[str, TrainingSetDecl], ...] = ()

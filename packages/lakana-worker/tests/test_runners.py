@@ -41,6 +41,7 @@ from lakana_worker.runners import (
     StopReason,
     StopSignal,
     TaskRegistry,
+    TrainingSetRead,
     child_environment,
     token_secrets,
     unpack_code,
@@ -869,6 +870,61 @@ def test_only_a_history_asset_gets_a_history_object(harness: Harness) -> None:
     description = _description(harness, write="merge", key=("id",))
     assert description["version"] == 3
     assert "history" not in description
+
+
+_TRAIN = {"train": TrainingSetRead("SELECT 1", ("gold.f", "gold.s"))}
+
+
+def test_a_task_with_a_training_set_gets_description_version_5(harness: Harness) -> None:
+    """Version 4's keys, the write keys always, and each read with its tables."""
+    description = _description(harness, training_sets=_TRAIN)
+    assert description["version"] == 5
+    assert description["training_sets"] == {
+        "train": {"sql": "SELECT 1", "tables": ["gold.f", "gold.s"]}
+    }
+    assert description["write"] == "replace" and "history" not in description
+    assert {k: description[k] for k in ("key", "watermark", "connections", "table_exists")} == {
+        "key": [],
+        "watermark": None,
+        "connections": {},
+        "table_exists": False,
+    }
+    assert description["inputs"] == {"obs": "silver.weather"}
+
+
+def test_a_history_asset_with_a_training_set_gets_its_history_in_version_5(
+    harness: Harness,
+) -> None:
+    description = _description(
+        harness,
+        write="history",
+        key=("id",),
+        history=HistorySpec(("id",), "changed_at", True),
+        training_sets=_TRAIN,
+    )
+    assert description["version"] == 5
+    assert description["history"] == {"valid_from": "changed_at", "close_missing": True}
+    assert description["key"] == ["id"]
+    assert description["training_sets"] == {
+        "train": {"sql": "SELECT 1", "tables": ["gold.f", "gold.s"]}
+    }
+
+
+@pytest.mark.parametrize(
+    ("fields", "version"),
+    [
+        ({}, 2),
+        ({"write": "merge", "key": ("id",)}, 3),
+        ({"write": "history", "key": ("id",), "history": HistorySpec(("id",), None, False)}, 4),
+    ],
+    ids=["replace", "merge", "history"],
+)
+def test_a_task_without_a_training_set_keeps_its_version(
+    harness: Harness, fields: dict[str, object], version: int
+) -> None:
+    description = _description(harness, **fields)
+    assert description["version"] == version
+    assert "training_sets" not in description
 
 
 def test_the_sdk_parses_a_version_4_description(harness: Harness) -> None:

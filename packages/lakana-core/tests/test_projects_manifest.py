@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from test_projects_dag import make_asset
 
-from lakana_core.projects.asset_model import ResolvedReference, deploy_hints
+from lakana_core.projects.asset_model import ResolvedReference, TrainingSetDecl, deploy_hints
 from lakana_core.projects.checks import GeneratedFrom, ParsedCheck, read_manifest_checks
 from lakana_core.projects.dag import build_graph
 from lakana_core.projects.frontmatter import AssetMetadata
@@ -45,6 +45,7 @@ from lakana_core.projects.manifest import (
     entry_keep_versions,
     entry_model,
     entry_output,
+    entry_training_sets,
     entry_translations,
     entry_write,
     job_notify,
@@ -61,7 +62,9 @@ from lakana_core.projects.manifest import (
 )
 from lakana_core.projects.model_checks import generated_checks
 from lakana_core.projects.parse import ParsedAsset
+from lakana_core.projects.point_in_time import FeatureJoin
 from lakana_core.projects.project_config import ResolvedProjectConfig, parse_project_config
+from lakana_core.projects.training_sets import ResolvedTrainingSet
 
 
 def test_manifest_records_assets_edges_inputs_and_config() -> None:
@@ -1611,6 +1614,206 @@ def test_entry_model_reads_time_and_ignores_a_non_string() -> None:
     without = entry_model({"model": {"kind": "feature"}})
     assert without is not None
     assert (without.kind, without.time) == ("feature", None)
+
+
+_TRAIN = ResolvedTrainingSet(
+    "train",
+    "gold.churn_spine",
+    "as_of",
+    (
+        FeatureJoin("gold.customer_features", ("customer_id",), "day", None),
+        FeatureJoin("gold.customer_segments", ("customer_id",), None, ("segment",)),
+    ),
+)
+
+_TRAIN_ENTRY: dict[str, Any] = {
+    "train": {
+        "spine": "gold.churn_spine",
+        "time": "as_of",
+        "features": [
+            {
+                "table": "gold.customer_features",
+                "key": ["customer_id"],
+                "time": "day",
+                "columns": None,
+            },
+            {
+                "table": "gold.customer_segments",
+                "key": ["customer_id"],
+                "time": None,
+                "columns": ["segment"],
+            },
+        ],
+    }
+}
+
+
+def _training_asset() -> ParsedAsset:
+    """Build the Python asset `gold.m`, whose only input is the training set `train`.
+
+    Returns
+    -------
+    ParsedAsset
+        The asset, the training set's tables in `references` as the deploy puts them.
+    """
+    return ParsedAsset(
+        table="gold.m",
+        path="assets/gold/m.py",
+        block_line=4,
+        body_line=5,
+        metadata=AssetMetadata(materialize="table"),
+        sql="",
+        normalized_sql="python:sha256:" + "c" * 64,
+        references=_TRAIN.tables(),
+        columns=None,
+        lineage={},
+        kind="python",
+        training_sets=(
+            (
+                "train",
+                TrainingSetDecl(
+                    "gold.churn_spine",
+                    ("gold.customer_features", "gold.customer_segments.segment"),
+                ),
+            ),
+        ),
+    )
+
+
+def test_a_training_set_is_recorded_and_read_back() -> None:
+    asset = _training_asset()
+    manifest = build_manifest(
+        [asset], build_graph([asset]), ResolvedProjectConfig(), training_sets={"gold.m": (_TRAIN,)}
+    )
+    entry = manifest["assets"][0]
+    assert manifest["version"] == FEATURES_VERSION
+    assert entry["training_sets"] == _TRAIN_ENTRY
+    assert entry_training_sets(entry) == {"train": _TRAIN}
+    assert entry["inputs"] == {} and "train" not in entry["input_kinds"]
+    assert entry["references"] == [
+        "gold.churn_spine",
+        "gold.customer_features",
+        "gold.customer_segments",
+    ]
+
+
+def test_an_entry_without_training_sets_has_no_key_and_keeps_its_version() -> None:
+    """A Python asset without one, and a SQL asset, keep their entries byte for byte."""
+    assets = [_python_asset(), make_asset("silver.clean")]
+    manifest = build_manifest(
+        assets, build_graph(assets), ResolvedProjectConfig(), training_sets={}
+    )
+    assert manifest["version"] == 3
+    assert all("training_sets" not in entry for entry in manifest["assets"])
+    assert entry_training_sets(manifest["assets"][0]) == {}
+    assert entry_training_sets(manifest["assets"][1]) == {}
+    assert entry_training_sets("not an entry") == {}
+
+
+def test_a_training_set_is_recorded_only_on_a_python_entry() -> None:
+    """A resolved set handed in for a SQL table is not written: only Python assets read one."""
+    asset = make_asset("gold.m")
+    manifest = build_manifest(
+        [asset], build_graph([asset]), ResolvedProjectConfig(), training_sets={"gold.m": (_TRAIN,)}
+    )
+    assert "training_sets" not in manifest["assets"][0]
+
+
+def _feature_entry(**changes: object) -> dict[str, Any]:
+    """Build a stored feature entry with some of its fields changed.
+
+    Parameters
+    ----------
+    **changes
+        Fields to replace.
+
+    Returns
+    -------
+    dict
+        The first feature of `_TRAIN_ENTRY`, changed.
+    """
+    return {**_TRAIN_ENTRY["train"]["features"][0], **changes}
+
+
+def _set_entry(**changes: object) -> dict[str, Any]:
+    """Build a stored training set `train` with some of its fields changed.
+
+    Parameters
+    ----------
+    **changes
+        Fields to replace.
+
+    Returns
+    -------
+    dict
+        ``{"train": ...}``.
+    """
+    return {"train": {**_TRAIN_ENTRY["train"], **changes}}
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        [],
+        "gold.churn_spine",
+        None,
+        {"train": "gold.s"},
+        {1: _TRAIN_ENTRY["train"]},
+        _set_entry(features=[]),
+        _set_entry(features="gold.customer_features"),
+        _set_entry(features=["gold.customer_features"]),
+        _set_entry(spine=1),
+        _set_entry(spine=["gold.churn_spine"]),
+        _set_entry(time=None),
+        _set_entry(time=3),
+        {"train": {"spine": "gold.churn_spine", "features": _TRAIN_ENTRY["train"]["features"]}},
+        {"train": {**_TRAIN_ENTRY["train"], "extra": "gold.other"}},
+        _set_entry(features=[_feature_entry(table=None)]),
+        _set_entry(features=[_feature_entry(key="customer_id")]),
+        _set_entry(features=[_feature_entry(key=[1])]),
+        _set_entry(features=[_feature_entry(time=1)]),
+        _set_entry(features=[_feature_entry(columns="segment")]),
+        _set_entry(features=[_feature_entry(columns=["segment", None])]),
+        _set_entry(features=[{"table": "gold.customer_features", "key": ["customer_id"]}]),
+        _set_entry(features=[{**_feature_entry(), "also": "gold.other"}]),
+    ],
+)
+def test_a_malformed_training_set_entry_reads_as_none(raw: object) -> None:
+    """Anything but exactly the recorded shape is unreadable, never partly read."""
+    assert entry_training_sets({"kind": "python", "training_sets": raw}) is None
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        _set_entry(spine=""),
+        _set_entry(time=""),
+        _set_entry(features=[_feature_entry(table="")]),
+        _set_entry(features=[_feature_entry(key=[])]),
+        _set_entry(features=[_feature_entry(key=["customer_id", ""])]),
+        _set_entry(features=[_feature_entry(time="")]),
+        _set_entry(features=[_feature_entry(columns=["segment", ""])]),
+    ],
+    ids=["spine", "time", "table", "no-key", "key-item", "feature-time", "column"],
+)
+def test_an_empty_name_in_a_training_set_entry_reads_as_none(raw: object) -> None:
+    """No deploy writes an empty name, and an empty key would join every row to every row."""
+    assert entry_training_sets({"kind": "python", "training_sets": raw}) is None
+    assert entry_training_sets({"kind": "python", "training_sets": _TRAIN_ENTRY}) == {
+        "train": _TRAIN
+    }
+
+
+def test_a_training_set_entry_reads_into_tuples() -> None:
+    """Lists come back as the resolver's tuples, in their order."""
+    stored = _set_entry(
+        features=[_feature_entry(key=["b", "a"], columns=["y", "x"]), _feature_entry(table="g.z")]
+    )
+    (read,) = (entry_training_sets({"training_sets": stored}) or {}).values()
+    assert read.features == (
+        FeatureJoin("gold.customer_features", ("b", "a"), "day", ("y", "x")),
+        FeatureJoin("g.z", ("customer_id",), "day", None),
+    )
 
 
 def test_a_table_asset_that_evolves_its_schema_records_it_for_its_replace() -> None:

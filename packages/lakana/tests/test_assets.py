@@ -11,7 +11,7 @@ import pytest
 
 import lakana
 import lakana.assets
-from lakana.assets import ASSET_ATTRIBUTE, AssetSpec, asset
+from lakana.assets import ASSET_ATTRIBUTE, AssetSpec, TrainingSet, asset
 
 
 def test_decorator_returns_the_function_with_metadata() -> None:
@@ -980,3 +980,105 @@ def test_the_history_text_says_dimension_or_feature() -> None:
     with pytest.raises(ValueError) as caught:
         asset(kind="fact", grain="g", key="id", write="history")
     assert str(caught.value) == lakana.assets.HISTORY_NEEDS_DIMENSION
+
+
+_SPINE_TEXT = 'spine= must name a table or view, such as "gold.churn_spine"'
+_FEATURES_TEXT = (
+    'features= must be a list of feature tables or "table.column" names, such as '
+    '["gold.customer_features"]'
+)
+
+
+def test_a_training_set_keeps_what_it_was_given() -> None:
+    ts = lakana.training_set(
+        spine="gold.churn_spine", features=["gold.customer_features", "gold.orders.revenue_90d"]
+    )
+    assert ts == TrainingSet(
+        "gold.churn_spine", ("gold.customer_features", "gold.orders.revenue_90d"), None
+    )
+    assert isinstance(ts.features, tuple)
+
+
+def test_a_training_set_takes_a_tuple_and_its_time() -> None:
+    ts = lakana.training_set(spine="gold.s", features=("gold.f",), time="as_of")
+    assert (ts.spine, ts.features, ts.time) == ("gold.s", ("gold.f",), "as_of")
+
+
+def test_a_training_set_is_an_input_of_an_asset() -> None:
+    ts = lakana.training_set(spine="gold.s", features=["gold.f"], time="as_of")
+
+    @lakana.asset(inputs={"train": ts, "other": "gold.o"}, output="artifact")
+    def model(train: object, other: object) -> None:
+        return None
+
+    assert getattr(model, ASSET_ATTRIBUTE).inputs == {"train": ts, "other": "gold.o"}
+
+
+def test_training_set_is_exported() -> None:
+    assert "training_set" in lakana.__all__
+    assert lakana.training_set is lakana.assets.training_set
+
+
+def test_the_training_set_limits() -> None:
+    assert lakana.assets.MAX_FEATURE_NAMES == 100
+    assert lakana.assets.MAX_FEATURE_TABLES == 16
+
+
+def test_a_training_set_may_list_the_most_names() -> None:
+    names = [f"gold.f{i}" for i in range(lakana.assets.MAX_FEATURE_NAMES)]
+    assert len(lakana.training_set(spine="gold.s", features=names).features) == 100
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"spine": "churn_spine", "features": ["gold.f"]}, _SPINE_TEXT),
+        ({"spine": "gold.", "features": ["gold.f"]}, _SPINE_TEXT),
+        ({"spine": "gold. ", "features": ["gold.f"]}, _SPINE_TEXT),
+        ({"spine": "gold/x.s", "features": ["gold.f"]}, _SPINE_TEXT),
+        ({"spine": "gold.s​", "features": ["gold.f"]}, _SPINE_TEXT),
+        ({"spine": 3, "features": ["gold.f"]}, _SPINE_TEXT),
+        ({"spine": "gold.s", "features": "gold.f"}, _FEATURES_TEXT),
+        ({"spine": "gold.s", "features": []}, _FEATURES_TEXT),
+        ({"spine": "gold.s", "features": None}, _FEATURES_TEXT),
+        ({"spine": "gold.s", "features": {"gold.f"}}, _FEATURES_TEXT),
+        ({"spine": "gold.s", "features": ["f"]}, _FEATURES_TEXT),
+        ({"spine": "gold.s", "features": ["gold.f", 3]}, _FEATURES_TEXT),
+        ({"spine": "gold.s", "features": ["gold..f"]}, _FEATURES_TEXT),
+        ({"spine": "gold.s", "features": ["gold.f\x00"]}, _FEATURES_TEXT),
+        (
+            {"spine": "gold.s", "features": ["gold.f", "gold.f"]},
+            "features= lists `gold.f` twice; list it once",
+        ),
+        (
+            {"spine": "gold.s", "features": [f"gold.f{i}" for i in range(101)]},
+            (
+                "features= lists 101 names; at most 100 can be joined in one training set: name "
+                "whole feature tables instead of their columns, or combine features in fewer "
+                "feature assets"
+            ),
+        ),
+        (
+            {"spine": "gold.s", "features": ["gold.f"], "time": 3},
+            'time= must be a string: name the spine\'s time column, as in time="as_of"',
+        ),
+        (
+            {"spine": "gold.s", "features": ["gold.f"], "time": ""},
+            "time= must not be empty; name the spine's column that holds each row's time, or "
+            "leave time= out to use the time the spine's asset declares",
+        ),
+        (
+            {"spine": "gold.s", "features": ["gold.f"], "time": "as​of"},
+            f"time= {lakana.assets._IDENTIFIER_MESSAGE}",
+        ),
+    ],
+)
+def test_a_training_set_refuses_what_deploy_refuses(kwargs: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValueError, match=re.escape(message)) as caught:
+        lakana.training_set(**kwargs)
+    assert str(caught.value) == message
+
+
+def test_training_set_takes_keywords_only() -> None:
+    with pytest.raises(TypeError, match="positional"):
+        cast("Any", lakana.training_set)("gold.s", ["gold.f"])

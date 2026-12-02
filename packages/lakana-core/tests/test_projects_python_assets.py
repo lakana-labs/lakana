@@ -11,7 +11,11 @@ from typing import Any
 import pytest
 
 import lakana_core.projects.python_assets as python_assets_module
-from lakana_core.projects.asset_model import ParsedAsset
+from lakana_core.projects.asset_model import (
+    MAX_FEATURE_NAMES,
+    ParsedAsset,
+    TrainingSetDecl,
+)
 from lakana_core.projects.discovery import DiscoveredAsset
 from lakana_core.projects.frontmatter import parse_front_matter
 from lakana_core.projects.issues import ProjectIssue, ProjectValidationError
@@ -344,6 +348,26 @@ _HEAD = "from lakana import asset\n"
         ),
         (_HEAD + "@asset(tags='x')\ndef f():\n    pass\n", 2, "'tags' must be a list of strings"),
         (_HEAD + "@asset(owner=3)\ndef f():\n    pass\n", 2, "'owner' must be a string"),
+        (
+            _HEAD + "@asset(owner={'a': 'b'})\ndef f():\n    pass\n",
+            2,
+            "'owner' must be a string",
+        ),
+        (
+            _HEAD + "@asset(owner={'a': 1})\ndef f():\n    pass\n",
+            2,
+            "'owner' must be a literal",
+        ),
+        (
+            _HEAD + "@asset(owner={**base})\ndef f():\n    pass\n",
+            2,
+            "'owner' must be a literal",
+        ),
+        (
+            _HEAD + "@asset(owner={'a': 'b', 'a': 'c'})\ndef f():\n    pass\n",
+            2,
+            "argument 'owner' repeats a key",
+        ),
         (_HEAD + "@asset(retries='two')\ndef f():\n    pass\n", 2, "retries"),
         (_HEAD + "@asset(retries=-1)\ndef f():\n    pass\n", 2, "retries"),
         (_HEAD + "@asset(timeout='soon')\ndef f():\n    pass\n", 2, "timeout"),
@@ -1394,4 +1418,217 @@ def test_a_python_feature_asset_follows_the_feature_rules() -> None:
     assert [issue.message for issue in issues] == [
         "`time:` column `day` is also in `key:`; for a feature table `key:` names the entity "
         "alone (such as `customer_id`) and `time:` the moment. Remove `day` from `key:`."
+    ]
+
+
+_TS_FORM = (
+    "Training set `train`: write it as `lakana.training_set(spine=..., features=[...])` with "
+    "`import lakana`, or as `training_set(...)` with `from lakana import training_set`; aliases, "
+    "variables and positional arguments are not resolved"
+)
+_TS_PREFIX = "Training set `train`: "
+_TS_SPINE = 'spine= must name a table or view, such as "gold.churn_spine"'
+_TS_FEATURES = (
+    'features= must be a list of feature tables or "table.column" names, such as '
+    '["gold.customer_features"]'
+)
+
+
+def _with_training_set(call: str, imports: str = "import lakana\n") -> str:
+    """Write an artifact asset whose input `train` is the given training-set expression.
+
+    Parameters
+    ----------
+    call
+        The expression of input `train`, as the file writes it.
+    imports
+        The lines above the decorator; the decorator is the line after them.
+
+    Returns
+    -------
+    str
+        The file's content.
+    """
+    return (
+        f"{imports}@lakana.asset(inputs={{'train': {call}}}, output='artifact')\n"
+        "def m(train):\n    pass\n"
+    )
+
+
+def test_a_training_set_input_is_read() -> None:
+    parsed = _parsed("""
+import lakana
+@lakana.asset(
+    inputs={
+        "train": lakana.training_set(
+            spine="gold.s", features=["gold.f", "gold.g.x"], time="as_of"
+        ),
+        "other": "gold.o",
+    },
+    output="artifact",
+)
+def m(train, other): ...
+""")
+    assert parsed.training_sets == (
+        ("train", TrainingSetDecl("gold.s", ("gold.f", "gold.g.x"), "as_of")),
+    )
+    assert parsed.inputs == (("other", "gold.o"),)
+    assert parsed.references == ("gold.o", "gold.s")
+
+
+def test_the_imported_name_works_too() -> None:
+    parsed = _parsed("""
+from lakana import asset, training_set
+@asset(
+    inputs={"train": training_set(spine="gold.s", features=("gold.f",), time=None)},
+    output="artifact",
+)
+def m(train): ...
+""")
+    assert parsed.training_sets == (("train", TrainingSetDecl("gold.s", ("gold.f",), None)),)
+    assert parsed.inputs == ()
+    assert parsed.references == ("gold.s",)
+
+
+def test_training_sets_keep_the_parameter_order_and_share_references() -> None:
+    parsed = _parsed("""
+import lakana
+@lakana.asset(
+    inputs={
+        "b": lakana.training_set(spine="gold.s", features=["gold.f"]),
+        "a": "gold.s",
+        "c": lakana.training_set(spine="gold.t", features=["gold.f"]),
+    },
+    output="artifact",
+)
+def m(c, a, b): ...
+""")
+    assert [name for name, _ in parsed.training_sets] == ["c", "b"]
+    assert parsed.inputs == (("a", "gold.s"),)
+    assert parsed.references == ("gold.s", "gold.t")
+
+
+@pytest.mark.parametrize(
+    ("imports", "call"),
+    [
+        (
+            "import lakana\nfrom lakana import training_set as ts\n",
+            'ts(spine="gold.s", features=["gold.f"])',
+        ),
+        ("import lakana\n", 'lakana.training_set("gold.s", ["gold.f"])'),
+        ("import lakana\n", 'lakana.training_set(spine="gold.s", features=FEATURES)'),
+        ("import lakana\n", 'lakana.training_set(spine="gold.s", features=[f for f in X])'),
+        (
+            "import lakana\nimport other\n",
+            'other.training_set(spine="gold.s", features=["gold.f"])',
+        ),
+        ("import lakana\n", 'training_set(spine="gold.s", features=["gold.f"])'),
+        (
+            "import lakana\nfrom lakana import training_set\ntraining_set = len\n",
+            'training_set(spine="gold.s", features=["gold.f"])',
+        ),
+        ("import lakana\n", 'lakana.training_set(spine="gold.s")'),
+        ("import lakana\n", 'lakana.training_set(spine="gold.s", features=["gold.f"], x=1)'),
+        ("import lakana\n", "lakana.training_set(**KW)"),
+    ],
+)
+def test_a_training_set_the_deploy_cannot_read_is_refused_in_words(imports: str, call: str) -> None:
+    issues = _issues(_with_training_set(call, imports))
+    assert [(i.line, i.message) for i in issues] == [(imports.count("\n") + 1, _TS_FORM)]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ('spine="churn_spine", features=["gold.f"]', _TS_SPINE),
+        ('spine="gold.", features=["gold.f"]', _TS_SPINE),
+        ('spine="gold. ", features=["gold.f"]', _TS_SPINE),
+        ('spine="gold/x.s", features=["gold.f"]', _TS_SPINE),
+        ('spine="gold.s\\u200b", features=["gold.f"]', _TS_SPINE),
+        ('spine=3, features=["gold.f"]', _TS_SPINE),
+        ('spine="gold.s", features="gold.f"', _TS_FEATURES),
+        ('spine="gold.s", features=[]', _TS_FEATURES),
+        ('spine="gold.s", features=None', _TS_FEATURES),
+        ('spine="gold.s", features={"gold.f"}', _TS_FEATURES),
+        ('spine="gold.s", features=["f"]', _TS_FEATURES),
+        ('spine="gold.s", features=["gold.f", 3]', _TS_FEATURES),
+        ('spine="gold.s", features=["gold..f"]', _TS_FEATURES),
+        ('spine="gold.s", features=["gold.f\\x00"]', _TS_FEATURES),
+        (
+            'spine="gold.s", features=["gold.f", "gold.f"]',
+            "features= lists `gold.f` twice; list it once",
+        ),
+        (
+            'spine="gold.s", features=[' + ", ".join(f'"gold.f{i}"' for i in range(101)) + "]",
+            (
+                "features= lists 101 names; at most 100 can be joined in one training set: name "
+                "whole feature tables instead of their columns, or combine features in fewer "
+                "feature assets"
+            ),
+        ),
+        (
+            'spine="gold.s", features=["gold.f"], time=3',
+            'time= must be a string: name the spine\'s time column, as in time="as_of"',
+        ),
+        (
+            'spine="gold.s", features=["gold.f"], time=""',
+            "time= must not be empty; name the spine's column that holds each row's time, or "
+            "leave time= out to use the time the spine's asset declares",
+        ),
+        ('spine="gold.s", features=["gold.f"], time="as\\u200bof"', f"time= {_IDENT}"),
+    ],
+)
+def test_a_training_set_refuses_what_the_sdk_refuses(arguments: str, message: str) -> None:
+    issues = _issues(_with_training_set(f"lakana.training_set({arguments})"))
+    assert [(i.line, i.message) for i in issues] == [(2, _TS_PREFIX + message)]
+
+
+def test_a_training_set_may_list_the_most_names() -> None:
+    names = ", ".join(f'"gold.f{i}"' for i in range(MAX_FEATURE_NAMES))
+    parsed = _parsed(_with_training_set(f'lakana.training_set(spine="gold.s", features=[{names}])'))
+    [(_, declared)] = parsed.training_sets
+    assert len(declared.features) == MAX_FEATURE_NAMES == 100
+
+
+def test_a_training_set_follows_the_ctx_and_parameter_rules() -> None:
+    call = 'lakana.training_set(spine="gold.s", features=["gold.f"])'
+    issues = _issues(
+        f"import lakana\n@lakana.asset(inputs={{'ctx': {call}, 'train': {call}}}, "
+        "output='artifact')\ndef m(ctx):\n    pass\n"
+    )
+    assert [(i.line, i.message) for i in issues] == [
+        (2, "`ctx` is the asset's context; give the input another parameter name"),
+        (2, "inputs names 'train', which is not a parameter"),
+    ]
+
+
+def test_a_training_set_beside_a_bad_input_reports_both() -> None:
+    issues = _issues(
+        "import lakana\n@lakana.asset(inputs={'train': lakana.training_set(spine='s', "
+        "features=['gold.f']), 'other': 'weather'}, output='artifact')\n"
+        "def m(train, other):\n    pass\n"
+    )
+    assert [i.message for i in issues] == [
+        _TS_PREFIX + _TS_SPINE,
+        "input 'other': Expected a dotted 'namespace.table' name, got 'weather'.",
+    ]
+
+
+@pytest.mark.parametrize(
+    "call", ['str("gold.t")', 'lakana.table("gold.t")', 'dict(spine="gold.s", features=["gold.f"])']
+)
+def test_another_call_as_an_input_is_not_a_literal(call: str) -> None:
+    issues = _issues(_with_training_set(call))
+    assert [(i.line, i.message) for i in issues] == [
+        (2, "argument 'inputs' must be a literal"),
+        (3, "parameter 'train' has no entry in inputs"),
+    ]
+
+
+def test_an_alias_given_up_reads_as_another_call() -> None:
+    imports = "import lakana\nfrom lakana import training_set as ts\nts = str\n"
+    issues = _issues(_with_training_set('ts("gold.t")', imports))
+    assert [i.message for i in issues] == [
+        "argument 'inputs' must be a literal",
+        "parameter 'train' has no entry in inputs",
     ]

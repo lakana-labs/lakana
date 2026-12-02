@@ -76,10 +76,12 @@ from lakana_core.projects.glossary import DiscoveredGlossaryFile, parse_glossary
 from lakana_core.projects.issues import ProjectIssue, ProjectValidationError, error_for_reader
 from lakana_core.projects.layers import MEDALLION_LAYERS, MEDALLION_LAYERS_FLOW
 from lakana_core.projects.limits import DeployLimits
-from lakana_core.projects.manifest import manifest_assets
+from lakana_core.projects.manifest import FEATURES_VERSION, entry_training_sets, manifest_assets
 from lakana_core.projects.package_indexes import PackageIndexService
+from lakana_core.projects.point_in_time import FeatureJoin
 from lakana_core.projects.repositories import RepositoryService
 from lakana_core.projects.run_policy import RunCaps
+from lakana_core.projects.training_sets import ResolvedTrainingSet
 from lakana_core.projects.translations import DiscoveredTranslation, Translations
 from lakana_core.runs.store import DEPLOY_LOST_MESSAGE
 from lakana_core.secrets.keys import EnvKeyProvider
@@ -4534,3 +4536,257 @@ def test_a_control_character_fails_the_deploy_with_file_and_line(
         in run.error_message
     )
     assert session.scalar(select(func.count()).select_from(ProjectFile)) == 0
+
+
+_SPINE_SQL = (
+    "/* lakana\nkind: fact\ngrain: One row per customer and day.\nkey: none\ntime: as_of\n*/\n"
+    "SELECT id AS customer_id, CURRENT_DATE AS as_of, false AS churned FROM silver.clean\n"
+)
+
+
+def _feature_sql(source: str = "silver.clean", header: str = "time: day\n") -> str:
+    """Write a feature table's asset keyed on `customer_id`.
+
+    Parameters
+    ----------
+    source
+        The table it reads.
+    header
+        The header lines after `key:` (its time, or `write: history`).
+
+    Returns
+    -------
+    str
+        The asset's SQL, with the columns `customer_id`, `day` and `revenue`.
+    """
+    return (
+        "/* lakana\nkind: feature\ngrain: One row per customer and day.\nkey: customer_id\n"
+        f"{header}*/\n"
+        f"SELECT id AS customer_id, CURRENT_DATE AS day, 1 AS revenue FROM {source}\n"
+    )
+
+
+def _model_py(features: str, spine: str = "gold.spine") -> str:
+    """Write the Python asset `gold.m`, whose training set `train` names `features`.
+
+    Parameters
+    ----------
+    features
+        The `features=` list, as Python source.
+    spine
+        The spine.
+
+    Returns
+    -------
+    str
+        The module; its decorator is on line 4.
+    """
+    return (
+        "import lakana\nfrom lakana import asset\n\n"
+        f"@asset(inputs={{'train': lakana.training_set(spine='{spine}', features={features})}})\n"
+        "def m(train):\n"
+        '    """Train on every customer."""\n'
+        "    return train\n"
+    )
+
+
+def _deploy_training_set(
+    session: Session,
+    principal: PrincipalRef,
+    world: World,
+    files: dict[str, str],
+    kind: DeployKind = DeployKind.DEPLOY,
+) -> DeployRun:
+    """Commit a Python project with `files` and deploy it.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The submitter.
+    world
+        The fixture's values.
+    files
+        The assets and any other files.
+    kind
+        What to run.
+
+    Returns
+    -------
+    DeployRun
+        The finished run.
+    """
+    commit(world.repo_path, {"pyproject.toml": _PYPROJECT, "uv.lock": _lock_text(), **files})
+    return _submit_and_run(session, principal, world, kind, settings=_python_settings(world))
+
+
+def test_a_deploy_orders_a_feature_table_before_its_training_set(
+    session: Session, principal: PrincipalRef, world: World
+) -> None:
+    """The spine and the feature table are edges into `gold.m`; the entry records the set."""
+    run = _deploy_training_set(
+        session,
+        principal,
+        world,
+        {
+            "assets/gold/spine.sql": _SPINE_SQL,
+            "assets/gold/f.sql": _feature_sql(),
+            "assets/gold/m.py": _model_py("['gold.f.revenue']"),
+        },
+    )
+    assert (run.status, run.error_message) == (DeployStatus.SUCCEEDED, None)
+    version = session.get(JobVersion, run.job_version_id)
+    assert version is not None
+    manifest = version.manifest_json
+    assert ["gold.f", "gold.m"] in manifest["edges"]
+    assert ["gold.spine", "gold.m"] in manifest["edges"]
+    entry = manifest_assets(manifest)["gold.m"]
+    assert entry["references"] == ["gold.f", "gold.spine"]
+    assert entry["inputs"] == {}
+    assert manifest["version"] == FEATURES_VERSION
+    assert entry_training_sets(entry) == {
+        "train": ResolvedTrainingSet(
+            "train",
+            "gold.spine",
+            "as_of",
+            (FeatureJoin("gold.f", ("customer_id",), "day", ("revenue",)),),
+        )
+    }
+
+
+def test_a_deploy_with_a_wrong_training_set_fails_with_its_issue(
+    session: Session, principal: PrincipalRef, world: World
+) -> None:
+    """A table that is not a feature table: the resolver's one line, at the decorator."""
+    run = _deploy_training_set(
+        session,
+        principal,
+        world,
+        {"assets/gold/spine.sql": _SPINE_SQL, "assets/gold/m.py": _model_py("['silver.clean']")},
+    )
+    assert run.status is DeployStatus.FAILED
+    assert run.error_message == (
+        "assets/gold/m.py:4: Training set `train`: `silver.clean` is not a feature table; "
+        "declare `kind: feature` with its key and time in its asset, or build a feature table "
+        "from it."
+    )
+
+
+def test_a_missing_spine_and_feature_fail_the_deploy_once_each(
+    session: Session, principal: PrincipalRef, world: World
+) -> None:
+    """The resolver's texts, and no generic "not found" beside them."""
+    run = _deploy_training_set(
+        session,
+        principal,
+        world,
+        {"assets/gold/m.py": _model_py("['gold.ghost_f']", spine="gold.ghost")},
+    )
+    assert run.status is DeployStatus.FAILED
+    assert run.error_message == (
+        "assets/gold/m.py:4: Training set `train`: spine `gold.ghost` does not exist in "
+        "environment `dev`, or you may not read it; build it first, or ask for READ_TABLE on "
+        "it.\n"
+        "assets/gold/m.py:4: Training set `train`: feature `gold.ghost_f` names no table in "
+        "environment `dev` that you may read; build it first, or ask for READ_TABLE on it."
+    )
+
+
+def test_a_feature_table_in_bronze_breaks_the_layer_rules(
+    session: Session, principal: PrincipalRef, world: World
+) -> None:
+    """A training set's feature table is a read like any other, judged by `layers:`."""
+    run = _deploy_training_set(
+        session,
+        principal,
+        world,
+        {
+            "lakana.yaml": _LAYERED_CONFIG,
+            "assets/silver/clean.sql": _STAGING_CLEAN,
+            "assets/gold/spine.sql": _SPINE_SQL,
+            "assets/bronze/f.sql": _feature_sql("bronze.events"),
+            "assets/gold/m.py": _model_py("['bronze.f.revenue']"),
+        },
+    )
+    assert run.status is DeployStatus.FAILED
+    assert run.error_message is not None
+    lines = run.error_message.splitlines()
+    assert (
+        "assets/gold/m.py:4: `gold.m` reads `bronze.f.revenue` (input `train`), which is in "
+        "bronze, but layers.gold.reads allows only silver and gold. Read the data from silver or "
+        "gold instead, or add bronze to layers.gold.reads in lakana.yaml"
+    ) in lines
+    assert not any("Training set" in line for line in lines)
+
+
+def test_a_training_set_that_closes_a_cycle_fails_the_deploy(
+    session: Session, principal: PrincipalRef, world: World
+) -> None:
+    """`gold.f` reads `gold.m`, whose training set names `gold.f`: `find_cycle`'s text."""
+    run = _deploy_training_set(
+        session,
+        principal,
+        world,
+        {
+            "assets/gold/spine.sql": _SPINE_SQL,
+            "assets/gold/f.sql": _feature_sql("gold.m"),
+            "assets/gold/m.py": _model_py("['gold.f.revenue']"),
+        },
+    )
+    assert run.status is DeployStatus.FAILED
+    assert run.error_message is not None
+    assert "assets/gold/f.sql:7: cycle: gold.f -> gold.m -> gold.f" in run.error_message.split("\n")
+
+
+def test_a_history_feature_under_warn_fails_the_deploy(
+    session: Session, principal: PrincipalRef, world: World
+) -> None:
+    """`key_checks` is read from the project's own feature asset."""
+    run = _deploy_training_set(
+        session,
+        principal,
+        world,
+        {
+            "assets/gold/spine.sql": _SPINE_SQL,
+            "assets/gold/seg.sql": _feature_sql(header="write: history\nchecks:\n  key: warn\n"),
+            "assets/gold/m.py": _model_py("['gold.seg.revenue']"),
+        },
+    )
+    assert run.status is DeployStatus.FAILED
+    assert run.error_message == (
+        "assets/gold/m.py:4: Training set `train`: the history feature `gold.seg` sets "
+        "`checks: key: warn`, so overlapping versions could add rows to the training set of "
+        "`gold.m`. Set `checks: key: block` for `gold.seg`, or remove the setting, and deploy "
+        "again."
+    )
+
+
+@pytest.mark.parametrize("where", ["project", "environment"])
+def test_a_history_feature_that_inherits_warn_fails_the_deploy(
+    session: Session, principal: PrincipalRef, world: World, where: str
+) -> None:
+    """No `checks: key` of its own: its key checks run in `checks.on_failure`, here `warn`."""
+    config = (
+        "repo: analytics\nchecks:\n  on_failure: warn\n"
+        if where == "project"
+        else "repo: analytics\nenvironments:\n  dev:\n    checks:\n      on_failure: warn\n"
+    )
+    run = _deploy_training_set(
+        session,
+        principal,
+        world,
+        {
+            "lakana.yaml": config,
+            "assets/gold/spine.sql": _SPINE_SQL,
+            "assets/gold/seg.sql": _feature_sql(header="write: history\n"),
+            "assets/gold/m.py": _model_py("['gold.seg.revenue']"),
+        },
+    )
+    assert run.status is DeployStatus.FAILED
+    assert run.error_message == (
+        "assets/gold/m.py:4: Training set `train`: the key checks of the history feature "
+        "`gold.seg` run in `warn`, its project's `checks.on_failure`, so overlapping versions "
+        "could add rows to the training set of `gold.m`. Set `checks: key: block` for "
+        "`gold.seg` and deploy again."
+    )

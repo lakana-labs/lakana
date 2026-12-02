@@ -11,7 +11,7 @@ file or directory inside `lakana.output_dir()` that it returned, through
 `client.artifacts.upload`. It never touches the database or the object store,
 and it never prints the token.
 
-The description is version 2, 3 or 4. Version 2 is version 1's keys plus ``output``
+The description is version 2, 3, 4 or 5. Version 2 is version 1's keys plus ``output``
 (``"table"`` or ``"artifact"``), ``input_kinds`` (every input to ``"table"`` or
 ``"artifact"``), ``input_versions`` (exactly the artifact inputs, each to the
 version the worker resolved) and ``work_dir`` (the attempt's private directory:
@@ -25,8 +25,15 @@ form) and ``connections`` (each declared connection's name to an object with at 
 ``kind``); the worker sends it only to an asset that uses one of them, and a version 2
 document replaces. Version 4 is version 3 with ``write`` ``"history"``, a ``key`` (the
 natural key) and ``history`` (``{"valid_from": str | null, "close_missing": bool}``); the
-worker sends it only to a history asset.
-A version 3 or 4 document may carry ``files_read_path``: the absolute path of a JSON file
+worker sends it only to a history asset. Version 5 is version 4's keys (``history`` only for a
+history asset, the write keys always) plus ``training_sets``: each training set's parameter (never
+also one of ``inputs``) to ``{"sql": str, "tables": [str, ...]}``, the point-in-time read the
+worker built from the frozen manifest and every table it reads (the spine and each feature table);
+the worker sends it only to an asset with a training set. The harness runs that SQL through the
+query API with the task's token, so the run principal's grants, row filters and masks apply as
+for any input, hands the result to the function as one DataFrame, and names every table of it as
+a source in lineage.
+A version 3, 4 or 5 document may carry ``files_read_path``: the absolute path of a JSON file
 ``{"files": [...]}`` the worker wrote, the files the asset's table recorded as read within
 30 days of its watermark (`lakana.ingest.files.read` reads late files against it). An append
 or a merge sends what its `files.read` calls read with the upload, as the schema metadata
@@ -146,9 +153,9 @@ if TYPE_CHECKING:
 
     _DataType = pl.DataType | pl.datatypes.DataTypeClass
 
-DESCRIPTION_VERSIONS = (2, 3, 4)
-"""The task description versions this harness reads; the worker sends 3 or 4 only when needed (4
-for a history asset)."""
+DESCRIPTION_VERSIONS = (2, 3, 4, 5)
+"""The task description versions this harness reads; the worker sends 3, 4 or 5 only when needed
+(4 for a history asset, 5 for an asset with a training set)."""
 COMPOSITE_KEY_MAX_ROWS = 5_000
 """Most rows a merge on a key of several columns takes; the server refuses more, and this
 harness says so first, in words a Python asset can act on."""
@@ -189,6 +196,52 @@ _MEMORY_HINT = (
     "memory limit that the message above names."
 )
 """What to do when an input read ran out of memory."""
+_TRAINING_SET_SIZE_HINT = (
+    " A training set is read whole into memory: if it is too large, use a smaller spine "
+    "(fewer rows or a narrower time range) or fewer features or columns."
+)
+"""What to do when a training set's read is over the query result limit; it has no upstream
+SQL asset to narrow."""
+_TRAINING_SET_MEMORY_HINT = (
+    " The worker ran out of memory reading it: use a smaller spine (fewer rows or a "
+    "narrower time range) or fewer features or columns, or ask the operator to raise the "
+    "memory limit that the message above names."
+)
+"""What to do when a training set's read ran out of memory."""
+_TRAINING_SET_REFUSED_HINT = (
+    " The run's principal needs READ_TABLE on each of these tables, and each must be named "
+    "in the training set: ask an administrator of the environment to grant READ_TABLE on the "
+    "table it may not read (lakana grant create), or remove that table from the training set."
+)
+"""What to do when a training set's read was refused: the refusal does not say which table."""
+_TRAINING_SET_HINT = (
+    " Check that the spine's time column and each feature table's time are a date or a "
+    "timestamp, and that the spine has every feature table's key columns."
+)
+"""What to check when a training set's read failed in the query engine (not on a refusal, a
+missing table, a timeout or a cause with its own hint)."""
+_NO_TRAINING_SET_HINT = frozenset(
+    {"not_found", "permission_denied", "result_too_large", "out_of_memory", "timeout", "cancelled"}
+)
+"""Causes of a failed training-set read that the time and key hint does not explain."""
+_INPUT_SIZE_HINTS = {"result_too_large": _INPUT_HINT, "out_of_memory": _MEMORY_HINT}
+"""The hint for an input read that was too large or ran out of memory, by its cause."""
+_TRAINING_SET_SIZE_HINTS = {
+    "result_too_large": _TRAINING_SET_SIZE_HINT,
+    "out_of_memory": _TRAINING_SET_MEMORY_HINT,
+}
+"""The hint for a training-set read that was too large or ran out of memory, by its cause."""
+TRAINING_SET_DUPLICATE = (
+    "Training set `{parameter}`: column `{column}` appears more than once (from the spine and a "
+    "feature table, or from two feature tables); take the columns you need by name "
+    "(`table.column`), or rename one in its asset"
+)
+"""Why a training set whose read gives one column name twice (ignoring case) is refused."""
+_TRAINING_SETS_SHAPE = (
+    "task description: training_sets must map each training set's parameter to its read "
+    "(sql and the tables it reads)"
+)
+"""Why a version 5 document's ``training_sets`` is refused; never contains a value."""
 _TASK_MEMORY_HINT = (
     " The task ran out of memory: use less data (narrow the inputs with an upstream SQL asset, "
     "or work in smaller pieces), or run it on a machine or in a container with more memory."
@@ -208,6 +261,10 @@ missing cause (an older server)."""
 
 class AssetLoadError(Exception):
     """The asset file cannot be turned into one asset function. Not retryable."""
+
+
+class TrainingSetRefused(InputError):
+    """A training set's read gave a result the function cannot get. Not retryable."""
 
 
 class UploadRefused(Exception):
@@ -259,7 +316,7 @@ def _retryable(phase: str, cause: BaseException) -> bool:
         return cause.retryable
     if isinstance(origin, MemoryError) or (phase == "function" and isinstance(cause, TypeError)):
         return False
-    permanent = (InvalidResult, AssetLoadError, UploadRefused, WorkspaceError)
+    permanent = (InvalidResult, AssetLoadError, UploadRefused, WorkspaceError, TrainingSetRefused)
     if isinstance(cause, permanent) or phase == "validate":
         return False
     if (
@@ -337,6 +394,22 @@ class _Phase:
 
 
 @dataclass(frozen=True)
+class TrainingSetRead:
+    """One training set's point-in-time read, as the worker built it.
+
+    Parameters
+    ----------
+    sql
+        The read query, run through the query API with the task's token.
+    tables
+        Every table it reads (the spine and each feature table), as the worker sent them.
+    """
+
+    sql: str
+    tables: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class TaskDescription:
     """What the worker tells the harness on stdin.
 
@@ -409,6 +482,8 @@ class TaskDescription:
     recorded_connections
         The connections with any file in the record's window, from the worker; `None` when it
         sent none.
+    training_sets
+        Each training set's parameter to its read; only a version 5 document has any.
     """
 
     server_url: str
@@ -438,6 +513,7 @@ class TaskDescription:
     recorded: frozenset[ReadFile] | None = None
     record_horizon: dt.datetime | None = None
     recorded_connections: frozenset[str] | None = None
+    training_sets: dict[str, TrainingSetRead] = field(default_factory=dict)
 
 
 def _text(document: dict[str, object], key: str) -> str:
@@ -818,6 +894,60 @@ def _write_fields(document: dict[str, object]) -> _Writes:
     )
 
 
+def _training_sets(
+    document: dict[str, object], inputs: dict[str, str]
+) -> dict[str, TrainingSetRead]:
+    """Check the ``training_sets`` of a version 5 document.
+
+    Parameters
+    ----------
+    document
+        The decoded description.
+    inputs
+        Its plain inputs.
+
+    Returns
+    -------
+    dict
+        Each training set's parameter to its read.
+
+    Raises
+    ------
+    ValueError
+        If the document is version 5 and ``training_sets`` is not a non-empty object mapping
+        identifiers to ``{"sql": str, "tables": [str, ...]}`` (every string non-empty, at least
+        one table), or a parameter is also an input; or another version carries the key. The
+        message never contains a value.
+    """
+    if document["version"] != 5:
+        if "training_sets" in document:
+            raise ValueError("task description: training_sets is for a version 5 document only")
+        return {}
+    raw = document.get("training_sets")
+    if not isinstance(raw, dict) or not raw:
+        raise ValueError(_TRAINING_SETS_SHAPE)
+    reads: dict[str, TrainingSetRead] = {}
+    for parameter, read in raw.items():
+        sql = read.get("sql") if isinstance(read, dict) else None
+        tables = read.get("tables") if isinstance(read, dict) else None
+        if (
+            not isinstance(parameter, str)
+            or not parameter.isidentifier()
+            or not isinstance(sql, str)
+            or not sql
+            or not isinstance(tables, list)
+            or not tables
+            or not all(isinstance(table, str) and table for table in tables)
+        ):
+            raise ValueError(_TRAINING_SETS_SHAPE)
+        if parameter in inputs:
+            raise ValueError(
+                "task description: a training set's parameter must not also be an input"
+            )
+        reads[parameter] = TrainingSetRead(sql, tuple(tables))
+    return reads
+
+
 def parse_description(text: str) -> TaskDescription:
     """Parse and check the task description.
 
@@ -835,7 +965,7 @@ def parse_description(text: str) -> TaskDescription:
     ------
     ValueError
         If the document is not JSON (an integer of thousands of digits and a
-        document nested too deeply are not), not version 2, 3 or 4, or a field has the
+        document nested too deeply are not), not version 2, 3, 4 or 5, or a field has the
         wrong type, value or relation to another. The message names the field
         and never contains a value.
     """
@@ -848,7 +978,7 @@ def parse_description(text: str) -> TaskDescription:
         or type(document.get("version")) is not int
         or document["version"] not in DESCRIPTION_VERSIONS
     ):
-        raise ValueError("task description: expected a version 2, 3 or 4 document")
+        raise ValueError("task description: expected a version 2, 3, 4 or 5 document")
     inputs = document.get("inputs")
     if not isinstance(inputs, dict) or not all(
         isinstance(key, str) and isinstance(value, str) for key, value in inputs.items()
@@ -877,7 +1007,10 @@ def parse_description(text: str) -> TaskDescription:
     decimals = document.get("decimals")
     if decimals is not None and decimals not in DECIMALS_MODES:
         raise ValueError("task description: decimals must be 'float' or 'exact'")
-    writes = _write_fields(document) if document["version"] in (3, 4) else _Writes()
+    # Version 5 carries the write keys too: a merge or a history asset with a training set must
+    # never run as a replace.
+    writes = _write_fields(document) if document["version"] in (3, 4, 5) else _Writes()
+    training_sets = _training_sets(document, inputs)
     evolve_schema = document.get("evolve_schema", False)
     if not isinstance(evolve_schema, bool):
         raise ValueError("task description: evolve_schema must be true or false")
@@ -909,6 +1042,7 @@ def parse_description(text: str) -> TaskDescription:
         recorded=writes.recorded,
         record_horizon=writes.record_horizon,
         recorded_connections=writes.recorded_connections,
+        training_sets=training_sets,
     )
 
 
@@ -1092,6 +1226,82 @@ def _as_floats(dtype: _DataType) -> _DataType:
     return dtype
 
 
+def _read_query(
+    client: Client,
+    description: TaskDescription,
+    parameter: str,
+    what: str,
+    sql: str,
+    decimals: str,
+    *,
+    training_set: bool = False,
+) -> pl.DataFrame:
+    """Run one read through the query API, with the task's token, and convert the result.
+
+    Parameters
+    ----------
+    client
+        The SDK client holding the task's token.
+    description
+        The task description.
+    parameter
+        The function parameter the read is for.
+    what
+        What the read reads, for the message: a table's name, or a training set's tables.
+    sql
+        The read query.
+    decimals
+        ``float``: decimal columns are cast to ``Float64``; ``exact``: left as they are.
+    training_set
+        Whether the read is a training set's: a failure in the query engine then says what to
+        check, and a column name the result holds twice (ignoring case) is refused in words.
+
+    Returns
+    -------
+    pl.DataFrame
+        The result, as the run principal may see it.
+
+    Raises
+    ------
+    InputError
+        If the query is refused, fails or times out.
+    TrainingSetRefused
+        If a training set's result holds a column name twice.
+    """
+    import polars as pl  # lazy: the SDK works without the assets extra
+
+    try:
+        run = client.queries.submit(sql, description.environment)
+        run.wait(timeout=description.request_timeout_seconds)
+        arrow = run.result()
+    except (LakanaError, TimeoutError) as exc:
+        reason = str(exc) or type(exc).__name__
+        cause = exc.cause if isinstance(exc, QueryFailed) else None
+        hints = _TRAINING_SET_SIZE_HINTS if training_set else _INPUT_SIZE_HINTS
+        hint = hints.get(cause or "", "")
+        if training_set and isinstance(exc, QueryFailed) and cause not in _NO_TRAINING_SET_HINT:
+            hint = _TRAINING_SET_HINT
+        if training_set and (cause == "permission_denied" or isinstance(exc, PermissionDenied)):
+            hint = _TRAINING_SET_REFUSED_HINT
+        raise InputError(f"reading input {parameter!r} ({what}) failed: {reason}{hint}") from exc
+    if training_set:
+        seen: set[str] = set()
+        for name in arrow.column_names:
+            if name.casefold() in seen:
+                raise TrainingSetRefused(
+                    TRAINING_SET_DUPLICATE.format(parameter=parameter, column=name)
+                )
+            seen.add(name.casefold())
+    frame = pl.from_arrow(arrow)
+    assert isinstance(frame, pl.DataFrame)  # nosec B101 -- a Table always converts to a DataFrame
+    if decimals == "exact":
+        return frame
+    floats: dict[str, Any] = {
+        name: new for name, dtype in frame.schema.items() if (new := _as_floats(dtype)) is not dtype
+    }
+    return frame.cast(cast(Any, floats)) if floats else frame
+
+
 def _read_input(
     client: Client, description: TaskDescription, parameter: str, table: str, decimals: str
 ) -> pl.DataFrame:
@@ -1120,26 +1330,44 @@ def _read_input(
     InputError
         If the query is refused, fails or times out.
     """
-    import polars as pl  # lazy: the SDK works without the assets extra
+    sql = f"SELECT * FROM {_quoted(table)}"  # nosec B608 -- every component is quoted
+    return _read_query(client, description, parameter, table, sql, decimals)
 
-    try:
-        sql = f"SELECT * FROM {_quoted(table)}"  # nosec B608 -- every component is quoted
-        run = client.queries.submit(sql, description.environment)
-        run.wait(timeout=description.request_timeout_seconds)
-        arrow = run.result()
-    except (LakanaError, TimeoutError) as exc:
-        reason = str(exc) or type(exc).__name__
-        cause = exc.cause if isinstance(exc, QueryFailed) else None
-        hint = {"result_too_large": _INPUT_HINT, "out_of_memory": _MEMORY_HINT}.get(cause or "", "")
-        raise InputError(f"reading input {parameter!r} ({table}) failed: {reason}{hint}") from exc
-    frame = pl.from_arrow(arrow)
-    assert isinstance(frame, pl.DataFrame)  # nosec B101 -- a Table always converts to a DataFrame
-    if decimals == "exact":
-        return frame
-    floats: dict[str, Any] = {
-        name: new for name, dtype in frame.schema.items() if (new := _as_floats(dtype)) is not dtype
-    }
-    return frame.cast(cast(Any, floats)) if floats else frame
+
+def _read_training_set(
+    client: Client, description: TaskDescription, parameter: str, decimals: str
+) -> pl.DataFrame:
+    """Read one training set: run the point-in-time read the worker built, as the task's token.
+
+    The query API applies the run principal's grants, row filters and masks to every table the
+    read names, and the token reads only the tables the deployed manifest names for it.
+
+    Parameters
+    ----------
+    client
+        The SDK client holding the task's token.
+    description
+        The task description.
+    parameter
+        The training set's parameter.
+    decimals
+        ``float``: decimal columns are cast to ``Float64``; ``exact``: left as they are.
+
+    Returns
+    -------
+    pl.DataFrame
+        One row per spine row, with the features as of its time.
+
+    Raises
+    ------
+    InputError
+        If the query is refused, fails or times out.
+    TrainingSetRefused
+        If the result holds a column name twice.
+    """
+    read = description.training_sets[parameter]
+    what = "training set of " + ", ".join(read.tables)
+    return _read_query(client, description, parameter, what, read.sql, decimals, training_set=True)
 
 
 def _sources(description: TaskDescription) -> dict[str, int | None]:
@@ -1154,13 +1382,18 @@ def _sources(description: TaskDescription) -> dict[str, int | None]:
     -------
     dict
         Each input's dotted name to the artifact version the worker resolved
-        for it, `None` for a table (the harness does not know its snapshot).
+        for it, `None` for a table (the harness does not know its snapshot), and every table
+        a training set reads (its spine and each feature table), `None` too.
         The version is the description's, never one the function supplies.
     """
-    return {
+    sources: dict[str, int | None] = {
         name: description.input_versions.get(parameter)
         for parameter, name in description.inputs.items()
     }
+    for read in description.training_sets.values():
+        for table in read.tables:
+            sources.setdefault(table, None)
+    return sources
 
 
 def _to_arrow(result: object, *, columns_optional: bool = False) -> pa.Table:
@@ -1594,6 +1827,9 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
                     )
                 else:
                     values[parameter] = _read_input(client, description, parameter, name, decimals)
+        for parameter in description.training_sets:
+            with _Phase("inputs"):
+                values[parameter] = _read_training_set(client, description, parameter, decimals)
         with _Phase("function"):
             if _takes_context(function, description):
                 values["ctx"] = AssetContext(description.watermark)

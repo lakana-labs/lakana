@@ -2595,6 +2595,18 @@ One page of every owner's live tokens, newest first.
 | `items` | `list[Token]` | The tokens on this page. |
 | `next_cursor` | `str | None` | Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page. |
 
+## `TrainingSet`
+
+Import: `lakana.assets.TrainingSet`
+
+A training set, as `training_set` returns it: an input of an asset.
+
+| Field | Type | Description |
+|---|---|---|
+| `spine` | `str` | The dotted name of the table or view with one row per example. |
+| `features` | `tuple[str, ...]` | Feature tables (``ns.table``) and feature columns (``ns.table.column``), in the order given. |
+| `time` | `str | None` | The spine's column that holds each row's time; `None` for the time the spine's asset declares. |
+
 ## `TranslationCoverage`
 
 How many of a table's main-language texts one language has.
