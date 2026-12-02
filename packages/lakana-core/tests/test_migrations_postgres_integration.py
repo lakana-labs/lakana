@@ -4438,3 +4438,27 @@ def test_0091_on_postgres() -> None:
             kept = conn.execute(sqlalchemy.text("SELECT id FROM deploy_runs")).scalars().all()
             assert kept == [deploy_id]
         engine.dispose()
+
+
+def test_0092_on_postgres() -> None:
+    """0092 creates `history_waiting_fills`, a `bytea` per table and field id; back drops it."""
+    revision_0091 = "4b8d2f6a1c93"
+    revision_0092 = "9e2c5a7d1b40"
+    column = sqlalchemy.text(
+        "SELECT data_type FROM information_schema.columns"
+        " WHERE table_name = 'history_waiting_fills' AND column_name = 'surrogate_keys'"
+    )
+    with PostgresContainer("postgres:16", driver="pg8000") as pg:
+        url = pg.get_connection_url()
+        migrate.upgrade(url, revision_0091)
+        engine = sqlalchemy.create_engine(url)
+        with engine.connect() as conn:
+            assert conn.execute(column).all() == []
+        migrate.upgrade(url, revision_0092)
+        assert _alembic_version(engine) == revision_0092
+        with engine.connect() as conn:
+            assert conn.execute(column).scalar_one() == "bytea"
+        migrate.downgrade(url, revision_0091)
+        with engine.connect() as conn:
+            assert conn.execute(column).all() == []
+        engine.dispose()

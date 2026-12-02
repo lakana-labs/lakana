@@ -2748,10 +2748,10 @@ def _history_result(
         raise LakanaError("A history write returned no table.")
     return WriteResult(
         table_id=kept.table_id,
-        rows=kept.versions_opened + kept.versions_closed,
+        rows=kept.versions_opened + kept.versions_closed + kept.versions_filled,
         files=0,
         snapshot_id=kept.snapshot_id,
-        schema_diff=SchemaDiff(),
+        schema_diff=kept.schema_diff,
     )
 
 

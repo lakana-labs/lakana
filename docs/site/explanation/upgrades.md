@@ -170,6 +170,21 @@ through the Iceberg REST catalog records `TABLE_RENAMED` too. The dotted names s
 audit log, the lineage and the API store, so nothing already recorded changes. See
 [A name with a dot inside one part](../how-to/organise-tables-in-namespaces.md#a-name-with-a-dot-inside-one-part).
 
+### A history table can take a new column
+
+Migration `0092` adds the table `history_waiting_fills`; nothing in it has to be filled. A history
+asset whose `SELECT` returns a column its table lacks no longer fails with ``a history table keeps
+its columns``: the run adds the column and fills it in place in the versions that are current,
+without opening a version for it, and counts them as `versions_filled` in its `TABLE_WRITE` event
+and in the REST answer and the SDK's `HistoryResult` (which also name `columns_added`). A version
+whose key the `SELECT` lacks is filled when it comes back with a value; a NULL the `SELECT`
+returns, then or later, is a value, and a later value there opens a version. Removing a column or
+changing its type is still refused, now with ``a run may add a column, never remove one``. A worker
+of an earlier release refuses such a run as before, so upgrade the workers with the server. A
+downgrade below `0092` drops the record of the versions that wait: a table that already has the
+added column keeps working, but each first value for a waiting key then opens a version instead
+of filling it. See [Adding a column](../reference/history.md#adding-a-column).
+
 ### A row filter or column mask can compare a `timestamptz` column with a moment
 
 No migration. A row filter or column mask may now compare a `timestamptz` column with a moment

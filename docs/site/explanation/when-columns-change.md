@@ -9,6 +9,11 @@ A table's columns change when a write lets the table take the schema of its resu
 - a query or an upload with `--evolve-schema`, or `client.tables.replace(..., evolve_schema=True)`
   in Python.
 
+A history asset (`write: history`) adds a column its `SELECT` starts to return without any option,
+and fills it in place in the versions that are current, so no versions are opened for it; it
+cannot remove or retype one
+([Adding a column](../reference/history.md#adding-a-column)).
+
 Without that option a write whose result has other columns than the table fails and changes
 nothing. The message names the next step the writer can take: a SQL asset is told to add
 `evolve_schema: true` to its front matter, a Python asset that replaces its table to add
