@@ -143,7 +143,9 @@ lakana table rename gold.people.orders --to sales_orders --env dev
 ```
 
 A table keeps its grants, row filters, column masks and history; queries, views and project files
-that name the old name must be changed to the new one. The new name follows the rules of a new
+that name the old name must be changed to the new one. A table dropped from a renamed namespace,
+or from one below it, moves too: within its undo period it is listed with `--dropped` and restored
+under the new path. The new name follows the rules of a new
 name (see [Create a namespace](#create-a-namespace)), and a name that is taken is refused. A table
 that a deployed project builds is renamed in its project, in git, and deployed: the command
 refuses it and names the file. There is no rename in the web interface.
@@ -159,7 +161,8 @@ that renames it:
 - the server's log at start, in one warning that lists them all;
 - **Needs your attention** on Home, for an administrator: a row **Rename needed** per name, with
   its command;
-- the refusal of a query or a preview of such a table, to anyone who may read it.
+- the refusal of a query or a preview of such a table, to anyone who may read it, which says that
+  an administrator of the environment can run the command.
 
 The command names each part as its own argument with `--parts`, so a part with a dot is named
 exactly, and proposes the old part with `_` for each dot, such as

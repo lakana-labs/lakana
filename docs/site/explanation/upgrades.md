@@ -158,7 +158,8 @@ none. Now:
   prod` or `lakana table rename --parts gold q1.v2 --to q1_v2 --env prod`. `--parts` names each
   part as its own argument. A namespace rename needs `MANAGE_ENVIRONMENT`; a table rename
   `DROP_TABLE` and `CREATE_TABLE`. The tables keep their grants, row filters, column masks and
-  history, and grants on a renamed namespace move to its new path. Then change the queries, views
+  history, grants on a renamed namespace move to its new path, and a table dropped below it is
+  restored there within its undo period. Then change the queries, views
   and project files that named the old name.
 
 The two commands rename any namespace or table, not only these: `lakana ns rename gold.team --to

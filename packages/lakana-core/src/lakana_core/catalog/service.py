@@ -404,6 +404,7 @@ from lakana_core.models import (
     RowFilter,
     Table,
     TableHealthSignal,
+    TableLocation,
     TableLocationState,
     TableType,
     TaskRun,
@@ -3137,8 +3138,10 @@ class CatalogService:
         grant, row filter and column mask of a table keeps its binding to the table's id, and
         only its display-only namespace column is rewritten. A namespace grant is bound by the
         path itself, so every live one on the namespace or below it is rewritten to the new
-        path, and keeps applying there. One `NAMESPACE_RENAMED` audit event records both
-        dotted paths and how many namespace grants moved, in the transaction of the change.
+        path, and keeps applying there. A table dropped below it moves too: its tombstone's
+        namespace is rewritten, so it is listed and restored under the new path. One
+        `NAMESPACE_RENAMED` audit event records both dotted paths and how many namespace grants
+        moved, in the transaction of the change.
 
         Authorized with `MANAGE_ENVIRONMENT`: the rename moves every table below the
         namespace and the namespace grants of other people with it. It is how a namespace
@@ -3257,6 +3260,21 @@ class CatalogService:
         for grant in namespace_grants:
             # `at_or_below` matched it, so its namespace is set.
             grant.namespace = renamed(str(grant.namespace))
+        # A table dropped below the namespace is found by the parts its tombstone stores, so
+        # they move too: it is listed and restored under the new path until its undo period ends.
+        moved_parts = len(path.parts)
+        for record in self._session.scalars(
+            select(TableLocation).where(
+                TableLocation.environment_id == environment_id,
+                TableLocation.state == TableLocationState.DROPPED,
+            )
+        ):
+            snapshot = record.dropped_table
+            if snapshot and snapshot["namespace"][:moved_parts] == list(path.parts):
+                record.dropped_table = {
+                    **snapshot,
+                    "namespace": [*destination.parts, *snapshot["namespace"][moved_parts:]],
+                }
         AuditService(self._session).record(
             p.id,
             AuditEventType.NAMESPACE_RENAMED,

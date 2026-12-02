@@ -712,7 +712,7 @@ def _resolve_sources(
     sources: dict[str, TableSource] = {}
     # The tables whose name holds a dot inside one part: a dotted name splits on every dot, so
     # such a table cannot be named, and a reader who may read it is told the rename command.
-    legacy = legacy_tables_by_dotted(session, environment_name)
+    legacy = legacy_tables_by_dotted(session, environment_name, dotted_refs)
     for dotted in dotted_refs:
         legacy_reference_refusal(authz, principal, dotted, legacy)
         declared_columns_only = False

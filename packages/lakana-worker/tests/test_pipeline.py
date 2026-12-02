@@ -325,8 +325,9 @@ def test_a_query_of_a_table_in_a_dotted_namespace_names_the_rename_and_the_renam
     assert run.error_cause == "invalid_query"
     assert run.error_message == (
         "le.gacy.sales is in the namespace le.gacy, whose name holds a dot, so no query can "
-        "name it. Rename the namespace; its tables keep their grants, row filters, column masks "
-        "and history: `lakana ns rename --parts le.gacy --to le_gacy --env dev`"
+        "name it. Renaming the namespace keeps its tables' grants, row filters, column masks "
+        "and history; an administrator of the environment can run: "
+        "`lakana ns rename --parts le.gacy --to le_gacy --env dev`"
     )
 
     CatalogService(session, StorageResolver(session), AllowAllAuthorization()).rename_namespace(
@@ -337,6 +338,25 @@ def test_a_query_of_a_table_in_a_dotted_namespace_names_the_rename_and_the_renam
     session.refresh(renamed)
     assert renamed.status == QueryRunStatus.SUCCEEDED, renamed.error_message
     assert renamed.result_rows == 3
+
+
+@pytest.mark.parametrize("legacy", [True, False], ids=["legacy-exists", "no-legacy"])
+def test_a_reader_who_may_not_read_a_dotted_table_gets_the_same_answer_either_way(
+    session: Session, principal: PrincipalRef, tmp_path: Path, legacy: bool
+) -> None:
+    """Without the read right, `gold.a.b` fails alike whether or not `gold."a.b"` exists."""
+    _sales(session, principal, tmp_path)
+    if legacy:
+        session.execute(update(Table).where(Table.name == "sales").values(name="a.b"))
+        session.commit()
+    run = QueryService(session, AllowAllAuthorization()).submit_query(
+        principal, "dev", "SELECT * FROM gold.a.b"
+    )
+    run_one(session, run.id, ActionAllowList(Action.SUBMIT_QUERY))
+    session.refresh(run)
+    assert run.status == QueryRunStatus.FAILED
+    assert run.error_cause == "permission_denied"
+    assert run.error_message == "Resolving the tables this query reads failed (PermissionDenied)."
 
 
 def test_a_pivot_with_its_values_listed_returns_rows(

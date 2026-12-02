@@ -267,8 +267,9 @@ def test_a_table_in_a_namespace_with_a_dot_is_refused_with_the_rename_command(
 
     assert refusal == (
         "legacy.ns.t is in the namespace legacy.ns, whose name holds a dot, so no query can "
-        "name it. Rename the namespace; its tables keep their grants, row filters, column "
-        "masks and history: `lakana ns rename --parts legacy.ns --to legacy_ns --env dev`"
+        "name it. Renaming the namespace keeps its tables' grants, row filters, column masks "
+        "and history; an administrator of the environment can run: "
+        "`lakana ns rename --parts legacy.ns --to legacy_ns --env dev`"
     )
 
 
@@ -279,9 +280,9 @@ def test_a_table_whose_own_name_has_a_dot_is_told_the_command_that_renames_it(
     refusal = _refusal_of_a_dotted_name(session, principal, "gold", "a.b")
 
     assert refusal == (
-        "gold.a.b has a dot in its name, so no query can name it. Rename it; it keeps its "
-        "grants, row filters, column masks and history: "
-        "`lakana table rename --parts gold a.b --to a_b --env dev`"
+        "gold.a.b has a dot in its name, so no query can name it. Renaming it keeps its "
+        "grants, row filters, column masks and history; an administrator of the environment "
+        "can run: `lakana table rename --parts gold a.b --to a_b --env dev`"
     )
 
 

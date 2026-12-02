@@ -154,21 +154,21 @@ def legacy_name_message(dotted: str, legacy: LegacyName) -> str:
     Returns
     -------
     str
-        The cause and the command, which keeps the table's grants, row filters, column masks
-        and history.
+        The cause, what a rename keeps, who can run it (an administrator of the environment
+        holds every right either rename needs) and the command.
     """
     if legacy.kind == "namespace":
         cause = (
             f"{shown(dotted)} is in the namespace {shown(legacy.dotted())}, whose name holds a "
-            "dot, so no query can name it. Rename the namespace; its tables keep their "
+            "dot, so no query can name it. Renaming the namespace keeps its tables' "
             f"{KEEPS}"
         )
     else:
         cause = (
-            f"{shown(dotted)} has a dot in its name, so no query can name it. Rename it; it "
-            f"keeps its {KEEPS}"
+            f"{shown(dotted)} has a dot in its name, so no query can name it. Renaming it keeps "
+            f"its {KEEPS}"
         )
-    return f"{cause}: `{legacy.command()}`"
+    return f"{cause}; an administrator of the environment can run: `{legacy.command()}`"
 
 
 def find_legacy_names(session: Session) -> list[LegacyName]:
@@ -237,11 +237,16 @@ def _dotted_tables(session: Session, environment: str | None) -> Iterable[tuple[
     return [(env, path, name) for env, path, name in session.execute(statement).all()]
 
 
-def legacy_tables_by_dotted(session: Session, environment: str) -> Mapping[str, Sequence[TableRef]]:
+def legacy_tables_by_dotted(
+    session: Session, environment: str, dotted_refs: Sequence[str]
+) -> Mapping[str, Sequence[TableRef]]:
     """Map the dotted name of each table of an environment that no query can name to the table.
 
-    Read once per query by the worker, before it resolves the tables the query names; empty
-    on a catalog without such names.
+    Read once per query by the worker, before it resolves the tables the query names. The
+    dotted name of such a table has at least two dots (a namespace part and the table, one of
+    them with a dot inside), so a query whose names have at most one dot each, the usual
+    ``namespace.table``, reads nothing. Nothing is cached: an undrop or an environment's
+    restore can bring such a name back.
 
     Parameters
     ----------
@@ -249,13 +254,18 @@ def legacy_tables_by_dotted(session: Session, environment: str) -> Mapping[str, 
         Database session; read only.
     environment
         The environment the query runs against.
+    dotted_refs
+        The dotted names the query references.
 
     Returns
     -------
     Mapping of str to sequence of TableRef
-        Each dotted name to the tables that have it (``"a.b".c`` and ``a."b.c"`` share one).
+        Each dotted name to the tables that have it (``"a.b".c`` and ``a."b.c"`` share one);
+        empty, without a statement, when no name has two dots.
     """
     found: dict[str, list[TableRef]] = {}
+    if all(dotted.count(".") < 2 for dotted in dotted_refs):
+        return found
     for env, path, name in _dotted_tables(session, environment):
         ref = TableRef(env, NamespacePath.parse(path), name)
         found.setdefault(ref.dotted(), []).append(ref)

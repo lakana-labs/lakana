@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from unittest import mock
 
 import pytest
 from core_test_helpers import ActionAllowList, ensure_table
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from test_table_location_sweep import _schema
+from test_table_writes import _catalog as _catalog_at
+from test_table_writes import _ref
 
 from lakana_core.auth import (
     Action,
@@ -179,13 +184,14 @@ def test_the_message_names_the_cause_and_the_command() -> None:
 
     assert legacy_name_message("le.gacy.t", namespace) == (
         "le.gacy.t is in the namespace le.gacy, whose name holds a dot, so no query can name "
-        "it. Rename the namespace; its tables keep their grants, row filters, column masks and "
-        "history: `lakana ns rename --parts le.gacy --to le_gacy --env dev`"
+        "it. Renaming the namespace keeps its tables' grants, row filters, column masks and "
+        "history; an administrator of the environment can run: "
+        "`lakana ns rename --parts le.gacy --to le_gacy --env dev`"
     )
     assert legacy_name_message("gold.a.b", table) == (
-        "gold.a.b has a dot in its name, so no query can name it. Rename it; it keeps its "
-        "grants, row filters, column masks and history: "
-        "`lakana table rename --parts gold a.b --to a_b --env dev`"
+        "gold.a.b has a dot in its name, so no query can name it. Renaming it keeps its "
+        "grants, row filters, column masks and history; an administrator of the environment "
+        "can run: `lakana table rename --parts gold a.b --to a_b --env dev`"
     )
 
 
@@ -246,7 +252,7 @@ def test_a_query_of_the_dotted_name_is_refused_with_the_command(
     """``"le.gacy".t`` and ``le.gacy.t`` both reach the table's dotted name."""
     ensure_table(session, "dev", "le.gacy", "t")
     ensure_table(session, "other", "le.gacy", "elsewhere")
-    legacy = legacy_tables_by_dotted(session, "dev")
+    legacy = legacy_tables_by_dotted(session, "dev", ["le.gacy.t", "gold.orders"])
 
     assert list(legacy) == ["le.gacy.t"]
     with pytest.raises(UnsupportedTableError) as caught:
@@ -262,7 +268,7 @@ def test_a_reader_who_may_not_read_the_table_learns_nothing_of_it(
 ) -> None:
     """Without the read grant the name goes on as it is split, so the ordinary answer follows."""
     ensure_table(session, "dev", "gold", "a.b")
-    legacy = legacy_tables_by_dotted(session, "dev")
+    legacy = legacy_tables_by_dotted(session, "dev", ["gold.a.b"])
     other = TableRef("dev", NamespacePath(("gold",)), "c")
     mine = TableRef("dev", NamespacePath(("gold",)), "a.b")
 
@@ -501,3 +507,62 @@ def test_a_table_rename_is_audited_and_may_rename_a_view_when_asked(
         select(AuditEvent).where(AuditEvent.event_type == AuditEventType.TABLE_RENAMED)
     ).scalars()
     assert event.detail == {"table": "gold.v.1", "renamed_to": "gold.v_1"}
+
+
+def test_a_query_whose_names_have_at_most_one_dot_reads_nothing(
+    session: Session, principal: PrincipalRef
+) -> None:
+    """Every such table's dotted name has two dots, so ``ns.table`` names need no statement."""
+    ensure_table(session, "dev", "le.gacy", "t")
+    statements: list[str] = []
+    event.listen(session.get_bind(), "before_cursor_execute", _record(statements))
+
+    assert legacy_tables_by_dotted(session, "dev", ["gold.orders", "x"]) == {}
+    assert statements == []
+    assert list(legacy_tables_by_dotted(session, "dev", ["gold.orders", "le.gacy.t"])) == [
+        "le.gacy.t"
+    ]
+    assert len(statements) == 1
+
+
+def _record(statements: list[str]) -> Callable[..., None]:
+    """Build a listener that records every statement sent.
+
+    Parameters
+    ----------
+    statements
+        Gets each statement.
+
+    Returns
+    -------
+    callable
+        The listener.
+    """
+
+    def listen(_conn: object, _cursor: object, statement: str, *_args: object) -> None:
+        statements.append(statement)
+
+    return listen
+
+
+def test_a_table_dropped_below_a_renamed_namespace_is_listed_and_restored_there(
+    session: Session, principal: PrincipalRef, tmp_path: Path
+) -> None:
+    """The tombstone's namespace moves with the rename, so the undo period still holds."""
+    catalog = _catalog_at(session, principal, tmp_path)
+    catalog.create_namespace(principal, "dev", NamespacePath(("gold", "team")))
+    catalog.create_namespace(principal, "dev", NamespacePath(("gold", "other")))
+    for ref in (_ref("gold.team.orders"), _ref("gold.other.kept")):
+        catalog.create_table(principal, ref, schema=_schema())
+        catalog.drop_table(principal, ref)
+
+    catalog.rename_namespace(principal, "dev", NamespacePath(("gold", "team")), "people")
+
+    people = NamespacePath(("gold", "people"))
+    assert [d.name for d in catalog.list_dropped_tables(principal, "dev", people)] == ["orders"]
+    assert [
+        d.name
+        for d in catalog.list_dropped_tables(principal, "dev", NamespacePath(("gold", "other")))
+    ] == ["kept"]
+    restored = catalog.undrop_table(principal, _ref("gold.people.orders"))
+    assert restored.ref == _ref("gold.people.orders")
