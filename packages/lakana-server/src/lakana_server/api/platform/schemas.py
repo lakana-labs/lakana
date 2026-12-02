@@ -21,6 +21,7 @@ from pydantic import (
 from pydantic_core import PydanticCustomError
 
 from lakana_core.auth import Action, SecurableKind
+from lakana_core.catalog.graph_model import ImpactReasonCode
 from lakana_core.catalog.maintenance import (
     DEFAULT_KEEP_DAYS,
     DEFAULT_KEEP_LAST,
@@ -2224,6 +2225,9 @@ class LineageEdgeOut(BaseModel):
         The run that wrote it, if any.
     created_at
         When it was written.
+    run_id
+        The job run whose task wrote it; null for a write outside a job, one without a query
+        run (an Arrow write, a view), or a caller without `READ_ENVIRONMENT`.
     """
 
     source_id: str
@@ -2232,6 +2236,7 @@ class LineageEdgeOut(BaseModel):
     target_snapshot_id: int | None
     query_run_id: str | None
     created_at: datetime
+    run_id: str | None = None
 
 
 class MaintenanceIn(BaseModel):
@@ -4376,12 +4381,24 @@ class GraphNodeOut(BaseModel):
     column_type
         A column's type.
     reason
-        Always `null` for lineage and neighbours.
+        Why impact lists it, in English. Always `null` for lineage and neighbours.
     may_use
         Always `false` for lineage and neighbours.
     connection_kind
         A connection's kind, such as `postgresql`; `null` for any other node, and for a
         connection the manifest names that the environment does not have.
+    reason_code
+        Why impact lists it, as a code to word in your own language, such as `references` or
+        `downstream_of`; `null` wherever `reason` is, so always for lineage and neighbours.
+    reason_names
+        The one name the reason names: a dotted table, `<table>.<column>`, or for `runs` an
+        asset's name. `null` wherever `reason` is.
+    table
+        The dotted table a check, measure, row filter or column mask belongs to, or the table
+        that declares a reference; `null` for any other node. Set in every answer.
+    column
+        The column of a column mask or a measure, or the column that declares a reference;
+        `null` for any other node. Set in every answer.
     """
 
     id: str
@@ -4399,6 +4416,10 @@ class GraphNodeOut(BaseModel):
     reason: str | None = None
     may_use: bool = False
     connection_kind: str | None = None
+    reason_code: ImpactReasonCode | None = None
+    reason_names: str | None = None
+    table: str | None = None
+    column: str | None = None
 
 
 class GraphEdgeOut(BaseModel):

@@ -197,3 +197,26 @@ def test_the_real_inventory_fails_when_a_done_flag_is_removed(live: set[str]) ->
     [message] = problems(entries, live)
     assert repr(key) in message
     assert "has no `done: true`" in message
+
+
+_TABLE_PAGE_832 = (
+    "table lineage",
+    "graph impact",
+    "graph join-path",
+    "graph neighbours",
+    "check list",
+    "GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/lineage",
+    "GET /api/v1/environments/{env}/graph/impact",
+    "GET /api/v1/environments/{env}/graph/join-path",
+    "GET /api/v1/environments/{env}/graph/neighbours",
+    "GET /api/v1/environments/{env}/checks",
+    "GET /api/v1/environments/{env}/runs/{run_id}/checks",
+    "GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/health/signals",
+)
+
+
+def test_the_table_page_of_832_leaves_no_entry_waiting() -> None:
+    entries = load_entries(PARITY_FILE)
+    for key in _TABLE_PAGE_832:
+        assert entries[key]["class"] in {"ui", "read"}, key
+        assert entries[key]["done"] is True, key

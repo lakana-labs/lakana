@@ -3358,12 +3358,24 @@ class GraphNode:
     column_type
         A column's type.
     reason
-        Always `None` for lineage and neighbours.
+        Why impact lists it, in English; always `None` for lineage and neighbours.
     may_use
         Always `False` for lineage and neighbours.
     connection_kind
         A connection's kind, such as ``postgresql``; `None` for any other node, for a
         connection the environment does not have, and from an older server.
+    reason_code
+        Why impact lists it, as a code to word in your own language, such as ``references`` or
+        ``downstream_of``; `None` wherever `reason` is, and from an older server.
+    reason_names
+        The one name the reason names: a dotted table, ``<table>.<column>``, or for ``runs``
+        an asset's name; `None` wherever `reason` is, and from an older server.
+    table
+        The dotted table a check, measure, row filter or column mask belongs to, or the table
+        that declares a reference; `None` for any other node and from an older server.
+    column
+        The column of a column mask or a measure, or the column that declares a reference;
+        `None` for any other node and from an older server.
     """
 
     id: str
@@ -3381,6 +3393,10 @@ class GraphNode:
     reason: str | None = None
     may_use: bool = False
     connection_kind: str | None = None
+    reason_code: str | None = None
+    reason_names: str | None = None
+    table: str | None = None
+    column: str | None = None
 
 
 # jscpd:ignore-end

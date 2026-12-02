@@ -957,6 +957,165 @@ export async function recordDeployHistory(
 }
 
 /**
+ * Opens the server's SQLite file (`ui/.e2e-server/lakana.db`) for the record helpers below.
+ *
+ * @returns The database; close it when done.
+ */
+function serverDatabase(): DatabaseSync {
+  return new DatabaseSync(resolve(import.meta.dirname, "..", ".e2e-server", "lakana.db"));
+}
+
+/**
+ * The id of a table, as the server stores it.
+ *
+ * @param database - The server's database.
+ * @param environment - The environment.
+ * @param dotted - The table's dotted name, such as `gold.sales.fact_sales`.
+ * @returns The id: 32 hex digits.
+ */
+function tableId(database: DatabaseSync, environment: string, dotted: string): string {
+  const dot = dotted.lastIndexOf(".");
+  const row = database
+    .prepare(
+      `SELECT tables.id AS id FROM tables
+         JOIN namespaces ON namespaces.id = tables.namespace_id
+         JOIN environments ON environments.id = namespaces.environment_id
+       WHERE environments.name = ? AND namespaces.path = ? AND tables.name = ?`,
+    )
+    // The server joins a namespace's levels with the unit separator.
+    .get(environment, dotted.slice(0, dot).replaceAll(".", "\u001f"), dotted.slice(dot + 1)) as {
+    id: string;
+  };
+  return row.id;
+}
+
+/**
+ * Records a reference a table declares to another, as a deploy of its asset header
+ * (`references: {column: table}`) would. Only a deploy writes one, and this suite has no git
+ * host, so the row is written straight into the server's SQLite file, the columns those of
+ * `DeclaredReference` (`models/declared_reference.py`); the References tab, the graph and its
+ * join paths read it back as they would a deployed one.
+ *
+ * @param environment - The environment.
+ * @param table - The dotted table that declares it.
+ * @param column - Its column that references the target.
+ * @param target - The dotted table it points at.
+ * @param targetColumn - The target's column it must match.
+ */
+export function recordReference(
+  environment: string,
+  table: string,
+  column: string,
+  target: string,
+  targetColumn: string,
+): void {
+  const database = serverDatabase();
+  try {
+    const environmentId = (
+      database.prepare("SELECT id FROM environments WHERE name = ?").get(environment) as {
+        id: string;
+      }
+    ).id;
+    database
+      .prepare(
+        `INSERT INTO table_references (id, environment_id, source_table_id, source_column,
+           target_name, target_column, at_column)
+         VALUES (?, ?, ?, ?, ?, ?, NULL)`,
+      )
+      .run(
+        randomUUID().replaceAll("-", ""),
+        environmentId,
+        tableId(database, environment, table),
+        column,
+        target,
+        targetColumn,
+      );
+  } finally {
+    database.close();
+  }
+}
+
+/**
+ * Records the results of one check of a table, one run each, oldest first, an hour apart, as a
+ * worker would leave them: a run of a recorded project version ({@link recordOrphanedVersion}),
+ * its task that wrote the table, and the check's result. A run needs a deployed project and a
+ * worker, which this suite has neither of; the rows are written straight into the server's SQLite
+ * file, the columns those of `Run`, `TaskRun` (`models/run.py`) and `CheckResult`
+ * (`models/check_result.py`), whose enums are stored by their names.
+ *
+ * @param request - The request context.
+ * @param environment - The environment.
+ * @param repository - The repository's name for the project version; unique in the run.
+ * @param table - The dotted table checked.
+ * @param check - The check's short name, such as `amount_positive`.
+ * @param outcomes - Each run's outcome, oldest first, such as `PASSED` or `FAILED`.
+ * @returns Resolves once the results are recorded.
+ */
+export async function recordCheckResults(
+  request: APIRequestContext,
+  environment: string,
+  repository: string,
+  table: string,
+  check: string,
+  outcomes: readonly ("PASSED" | "FAILED")[],
+): Promise<void> {
+  await recordOrphanedVersion(request, environment, repository, [table]);
+  const database = serverDatabase();
+  try {
+    const id = (sql: string, name: string): string =>
+      (database.prepare(sql).get(name) as { id: string }).id;
+    const environmentId = id("SELECT id FROM environments WHERE name = ?", environment);
+    const repositoryId = id("SELECT id FROM repositories WHERE name = ?", repository);
+    const versionId = id("SELECT id FROM job_versions WHERE repository_id = ?", repositoryId);
+    const checked = tableId(database, environment, table);
+    const now = Date.now();
+    outcomes.forEach((outcome, index) => {
+      const at = sqliteTime(new Date(now - (outcomes.length - index) * 3_600_000));
+      const run = randomUUID().replaceAll("-", "");
+      const task = randomUUID().replaceAll("-", "");
+      database
+        .prepare(
+          `INSERT INTO runs (id, environment_id, repository_id, job_version_id, kind,
+             selection_json, status, cancel_requested, created_at, started_at, finished_at)
+           VALUES (?, ?, ?, ?, 'FULL', '{}', 'SUCCEEDED', 0, ?, ?, ?)`,
+        )
+        .run(run, environmentId, repositoryId, versionId, at, at, at);
+      database
+        .prepare(
+          `INSERT INTO task_runs (id, run_id, asset, status, attempt, max_attempts,
+             timeout_seconds, retry_delay_seconds, upstream_json, conflict_retried, has_checks,
+             started_at, finished_at)
+           VALUES (?, ?, ?, 'SUCCEEDED', 1, 1, 3600, 60, '[]', 0, 1, ?, ?)`,
+        )
+        .run(task, run, table, at, at);
+      database
+        .prepare(
+          `INSERT INTO check_results (id, run_id, task_run_id, environment_id, check_name,
+             check_path, table_name, table_id, on_failure, outcome, failing_rows, started_at,
+             finished_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'warn', ?, ?, ?, ?)`,
+        )
+        .run(
+          randomUUID().replaceAll("-", ""),
+          run,
+          task,
+          environmentId,
+          `${table}/${check}`,
+          `checks/${check}.sql`,
+          table,
+          checked,
+          outcome,
+          outcome === "FAILED" ? 3 : 0,
+          at,
+          at,
+        );
+    });
+  } finally {
+    database.close();
+  }
+}
+
+/**
  * Creates a connection through the API as the bootstrap administrator, which needs no passkey
  * touch.
  *

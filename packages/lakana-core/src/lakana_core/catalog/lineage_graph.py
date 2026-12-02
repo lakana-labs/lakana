@@ -16,6 +16,10 @@ A connection a task's asset declared is a source node of kind ``CONNECTION``
 connections of the environment (`READ_ENVIRONMENT`, and never through a task token, which may
 not list connections either); otherwise it is counted in `hidden_nodes` like any other. A
 connection has no sources, so the walk never continues past one.
+
+Each edge also names the job run whose task wrote it (`LineageLink.run_id`), found through the
+task run that holds the edge's query run. A job run is the environment's to show, so only a
+caller who may read the environment (`READ_ENVIRONMENT`) gets it.
 """
 
 from __future__ import annotations
@@ -34,7 +38,7 @@ from lakana_core.catalog.identity import resolve_environment_id, resolve_table_i
 from lakana_core.connections.service import acts_for_a_task
 from lakana_core.errors import NotFoundError, ValidationError
 from lakana_core.identifiers import NamespacePath, TableRef
-from lakana_core.models import Connection, LineageEdge, Namespace, Table
+from lakana_core.models import Connection, LineageEdge, Namespace, Table, TaskRun
 
 DEFAULT_LINEAGE_DEPTH = 3
 """Hops walked when the caller names none."""
@@ -103,6 +107,10 @@ class LineageLink:
         The run that wrote it, if any.
     created_at
         When it was written.
+    run_id
+        The job run whose task wrote it: the run of the task run that holds `query_run_id`.
+        `None` for a write outside a job, one without a query run (an Arrow write, a view),
+        or a caller who may not read the environment.
     """
 
     source_id: uuid.UUID
@@ -111,6 +119,7 @@ class LineageLink:
     target_snapshot_id: int | None
     query_run_id: uuid.UUID | None
     created_at: datetime
+    run_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -256,12 +265,13 @@ class LineageService:
             if truncated:
                 break
             frontier = next_frontier
+        runs = self._job_runs(p, ref.environment, links)
         return LineageGraph(
             root_id=root_id,
             direction=direction,
             depth=depth,
             nodes=list(nodes.values()),
-            edges=[_link(edge) for edge in links],
+            edges=[_link(edge, runs) for edge in links],
             hidden_nodes=len(hidden),
             truncated=truncated,
         )
@@ -321,6 +331,37 @@ class LineageService:
         for edge in rows:
             chosen[edge.source_table_id, edge.target_table_id] = edge
         return list(chosen.values())
+
+    def _job_runs(
+        self, p: PrincipalRef, environment: str, edges: list[LineageEdge]
+    ) -> dict[uuid.UUID, uuid.UUID]:
+        """Find the job run of each edge's query run, in one statement for the whole walk.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        environment
+            The environment walked.
+        edges
+            The edges the walk keeps.
+
+        Returns
+        -------
+        dict
+            The job run's id by query run id, for the query runs a task run holds. Empty when
+            no edge has a query run, or when `p` may not read the environment (its job runs
+            are not `p`'s to see).
+        """
+        query_runs = {edge.query_run_id for edge in edges if edge.query_run_id is not None}
+        if not query_runs or not self._authz.permits(
+            p, Action.READ_ENVIRONMENT, Securable.environment_scope(environment)
+        ):
+            return {}
+        rows = self._session.execute(
+            select(TaskRun.query_run_id, TaskRun.run_id).where(TaskRun.query_run_id.in_(query_runs))
+        )
+        return {query_run_id: run_id for query_run_id, run_id in rows if query_run_id is not None}
 
     def _may_see_connections(self, p: PrincipalRef, environment: str) -> bool:
         """Say whether `p` may see the connections of an environment, as `ConnectionService.list`.
@@ -453,13 +494,15 @@ class LineageService:
         return None if newest is None else newest[2]
 
 
-def _link(edge: LineageEdge) -> LineageLink:
+def _link(edge: LineageEdge, runs: dict[uuid.UUID, uuid.UUID]) -> LineageLink:
     """Convert a stored edge.
 
     Parameters
     ----------
     edge
         The row.
+    runs
+        The job run's id by query run id (`LineageService._job_runs`).
 
     Returns
     -------
@@ -473,4 +516,5 @@ def _link(edge: LineageEdge) -> LineageLink:
         target_snapshot_id=edge.target_snapshot_id,
         query_run_id=edge.query_run_id,
         created_at=edge.created_at,
+        run_id=None if edge.query_run_id is None else runs.get(edge.query_run_id),
     )

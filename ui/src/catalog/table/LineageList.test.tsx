@@ -3,18 +3,42 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { describe, expect, it } from "vitest";
 
 import type { GraphNodeOut, GraphOut } from "../../api";
-import { assetNode, DOWN, graphEdge, graphNode, lineage, ROOT, UP } from "../../test/table";
+import { jobRunPath } from "../../jobs/paths";
+import {
+  assetNode,
+  DOWN,
+  graphEdge,
+  graphNode,
+  lineage,
+  PG_WRITTEN_AT,
+  ROOT,
+  STG_WRITTEN_AT,
+  UP,
+  WRITING_RUN,
+} from "../../test/table";
+import type { LastWrite } from "./lastWrites";
 import { layout, mergeGraphs } from "./layout";
 import { LineageList } from "./LineageList";
+
+/** When the staging table and the connection last fed the fact table, as `lastWrites` gives it. */
+const WRITES: ReadonlyMap<string, LastWrite> = new Map([
+  ["table:staging.stg_sales", { at: STG_WRITTEN_AT, runId: WRITING_RUN }],
+  ["connection:pg-sales", { at: PG_WRITTEN_AT, runId: null }],
+]);
 
 /**
  * Lists two lineage answers inside a router.
  *
  * @param up - What feeds the table.
  * @param down - What the table feeds.
+ * @param writes - When each input last fed the table; null when that could not be read.
  * @returns The list.
  */
-function list(up: GraphOut, down: GraphOut = lineage([])): HTMLElement {
+function list(
+  up: GraphOut,
+  down: GraphOut = lineage([]),
+  writes: ReadonlyMap<string, LastWrite> | null = null,
+): HTMLElement {
   const router = createMemoryRouter(
     [
       {
@@ -24,6 +48,7 @@ function list(up: GraphOut, down: GraphOut = lineage([])): HTMLElement {
             layout={layout(up, down)}
             edges={mergeGraphs(up, down).edges}
             environment="prod"
+            lastWrites={writes}
           />
         ),
       },
@@ -152,5 +177,74 @@ describe("LineageList", () => {
     expect(root.textContent).toContain("staging.<b>x</b>U+202E");
     // A name that cannot be split into namespace and name is text, not a link.
     expect(within(root).queryByRole("link", { name: "nodot" })).toBeNull();
+  });
+
+  it("says when each input last fed the table, linking the job run", () => {
+    const root = list(UP, DOWN, WRITES);
+
+    const builder = within(root)
+      .getByText(/built by job/)
+      .closest("li") as HTMLElement;
+    const read = within(builder).getByRole("link", { name: /^last written/ });
+    expect(read).toHaveAttribute("href", jobRunPath("prod", WRITING_RUN));
+    expect(read.querySelector("time")).toHaveAttribute("datetime", STG_WRITTEN_AT);
+    // The table it reads comes first, its time right after it.
+    expect(read.previousElementSibling?.textContent).toBe("staging.stg_sales");
+  });
+
+  it("writes the time as plain text when no job run is known", () => {
+    const root = list(UP, DOWN, WRITES);
+
+    const used = within(root)
+      .getByText(/uses connection/)
+      .closest("li") as HTMLElement;
+    expect(used).toHaveTextContent(/uses connection pg-sales \(PostgreSQL\) \(last written/);
+    expect(used.querySelector("time")).toHaveAttribute("datetime", PG_WRITTEN_AT);
+    expect(within(used).queryByRole("link")).toBeNull();
+  });
+
+  it("shows no time for an input with no recorded write", () => {
+    const root = list(
+      UP,
+      DOWN,
+      new Map([["connection:pg-sales", WRITES.get("connection:pg-sales") as LastWrite]]),
+    );
+
+    const builder = within(root)
+      .getByText(/built by job/)
+      .closest("li") as HTMLElement;
+    expect(builder.querySelectorAll("time")).toHaveLength(1);
+    expect(items(root)).toContain(
+      "built by job daily_sales (asset gold.sales.fact_sales), which reads staging.stg_sales",
+    );
+  });
+
+  it("shows no time at all when the writes could not be read", () => {
+    const root = list(UP, DOWN, null);
+
+    expect(root.querySelector("time")).toBeNull();
+    expect(root).not.toHaveTextContent("last written");
+  });
+
+  it("shows no time on what feeds a table further up", () => {
+    const stgAsset = assetNode("staging.stg_sales", 2);
+    const raw = graphNode("table", "bronze.sales_raw", 2);
+    const up: GraphOut = {
+      ...UP,
+      nodes: [...UP.nodes, stgAsset, raw],
+      edges: [
+        ...UP.edges,
+        graphEdge("builds", stgAsset, UP.nodes[2] as GraphNodeOut),
+        graphEdge("reads", stgAsset, raw),
+      ],
+    };
+
+    const root = list(
+      up,
+      DOWN,
+      new Map([["table:bronze.sales_raw", { at: STG_WRITTEN_AT, runId: null }]]),
+    );
+
+    expect(root.querySelector("time")).toBeNull();
   });
 });

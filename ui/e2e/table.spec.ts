@@ -1,9 +1,19 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
-import { consoleErrors, signInAsAdmin, STUBBED, SUB_PIXEL, tabTo, violations } from "./session";
+import {
+  askJoinPath,
+  consoleErrors,
+  signInAsAdmin,
+  STUBBED,
+  SUB_PIXEL,
+  tabTo,
+  violations,
+} from "./session";
 
 const KEY = "lakana.preferences";
 const TABLE = "/catalog/prod/gold.sales/fact_sales";
+/** The stubbed table's failed check, named as the server names it: `<namespace>.<table>/<check>`. */
+const CHECK = "gold.sales.fact_sales/unique_sale_id";
 const RUN = "/api/v1/environments/prod/queries/5b0e7c1a-3d2f-4e6a-9b8c-7d6e5f4a3b2c";
 
 /**
@@ -211,12 +221,39 @@ for (const theme of ["light", "dark"] as const) {
       }
     });
 
+    test("axe finds nothing in the Used by, join-path and check history dialogs, at 1280 and 320 px", async ({
+      page,
+    }) => {
+      for (const width of ["1280", "320"]) {
+        await page.setViewportSize({ width: Number(width), height: width === "320" ? 640 : 900 });
+        await openTable(page, "/columns?usedBy=store_id");
+        const usedBy = page.getByRole("dialog", { name: "What uses store_id" });
+        await expect(usedBy.getByText("gold.sales.fact_sales/store_open")).toBeVisible();
+        expect(await violations(page), `the Used by dialog at ${width} px`).toEqual([]);
+        await page.keyboard.press("Escape");
+
+        await openTable(page, "/references");
+        const join = await askJoinPath(page, "gold.sales.fact_returns");
+        await expect(join.locator(".join-fans-out")).toBeVisible();
+        expect(await violations(page), `the join-path dialog at ${width} px`).toEqual([]);
+        await page.keyboard.press("Escape");
+
+        await openTable(page, `/health?check=${encodeURIComponent(CHECK)}`);
+        const history = page.getByRole("dialog", { name: `History of ${CHECK}` });
+        await expect(history.getByText("The table could not be read.")).toBeVisible();
+        expect(await violations(page), `the check history at ${width} px`).toEqual([]);
+        expect(await sidewaysOverflow(page), `the Health tab at ${width} px`).toBeLessThanOrEqual(
+          0,
+        );
+      }
+    });
+
     test("the sections of Overview, Lineage, References, Health and Access are flat panels; Columns has none", async ({
       page,
     }) => {
       await page.setViewportSize({ width: 1920, height: 1080 });
       await openTable(page);
-      await expect(page.getByText("Check unique_sale_id failed")).toBeVisible();
+      await expect(page.getByText(`Check ${CHECK} failed`)).toBeVisible();
       const looks = [...(await panelLooks(page))];
       for (const entry of NEW_TABS) {
         await openNewTab(page, entry);
@@ -224,17 +261,16 @@ for (const theme of ["light", "dark"] as const) {
         expect(found.length, entry[0]).toBeGreaterThan(0);
         looks.push(...found);
         if (entry[0] === "/health") {
-          // The Checks panel ends with a command and its empty copy hint: no more room below
-          // the command than the panel's padding and the command line's own margin.
+          // The Checks panel ends with its list: no more room below it than the panel's padding.
           const below = await page.evaluate(() => {
             const panel = document.querySelector(".health-section");
-            const line = panel?.querySelector(".copy-line");
+            const last = panel?.lastElementChild;
             const pad = panel === null ? 0 : parseFloat(getComputedStyle(panel).paddingBottom);
             return {
               gap:
                 (panel?.getBoundingClientRect().bottom ?? 0) -
-                (line?.getBoundingClientRect().bottom ?? 0),
-              allowed: pad + 1 + 12,
+                (last?.getBoundingClientRect().bottom ?? 0),
+              allowed: pad + 1,
             };
           });
           expect(below.gap, JSON.stringify(below)).toBeLessThanOrEqual(below.allowed);
@@ -270,7 +306,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(
         page.getByRole("button", { name: /models\/gold\/fact_sales\.sql/ }),
       ).toBeVisible();
-      await expect(page.getByText("Check unique_sale_id failed")).toBeVisible();
+      await expect(page.getByText(`Check ${CHECK} failed`)).toBeVisible();
       const room = await page.evaluate(() => {
         const scrolling = [document.documentElement, ...document.querySelectorAll("main, body")];
         return scrolling.map((node) => node.scrollHeight - node.clientHeight);
@@ -900,7 +936,14 @@ test.describe("the table page", () => {
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/fact_sales\/health$/);
     await expect(page.getByRole("heading", { level: 2, name: "Checks" })).toBeVisible();
-    await tabTo(page, page.getByRole("button", { name: "Copy command" }));
+    // A check's row opens its history; Escape closes it, and the focus is back on the row's link.
+    const check = page.getByRole("link", { name: CHECK, exact: true });
+    await tabTo(page, check);
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog", { name: `History of ${CHECK}` })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(check).toBeFocused();
 
     await tabTo(page, tabs.getByRole("link", { name: "Access", exact: true }));
     await page.keyboard.press("Enter");

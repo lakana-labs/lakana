@@ -488,7 +488,7 @@ def test_the_check_routes_mark_a_check_generated_from_the_header(client: TestCli
 
 
 def test_the_checks_route_pages_and_filters(client: TestClient) -> None:
-    """Newest first, a cursor continues, a table filters, a bad cursor is a 422."""
+    """Newest first, a cursor continues, a table and a check filter, a bad cursor is a 422."""
     _deploy(client)
     run = client.post(_RUNS, headers=AUTH_HEADER, json={"repository": "analytics"}).json()
     _store_checks(client, run["id"], "a", "b", "c")
@@ -503,6 +503,14 @@ def test_the_checks_route_pages_and_filters(client: TestClient) -> None:
     assert none == {"items": [], "next_cursor": None, "hidden": 0}
     some = client.get(url, headers=AUTH_HEADER, params={"table": "silver.clean"}).json()
     assert len(some["items"]) == 3
+    one = client.get(
+        url, headers=AUTH_HEADER, params={"table": "silver.clean", "check": "silver.clean/b"}
+    ).json()
+    assert [c["name"] for c in one["items"]] == ["silver.clean/b"]
+    unknown = client.get(
+        url, headers=AUTH_HEADER, params={"table": "silver.clean", "check": "silver.clean/gone"}
+    ).json()
+    assert unknown["items"] == []
     assert client.get(url, headers=AUTH_HEADER, params={"cursor": "!!"}).status_code == 422
     assert client.get(url, headers=AUTH_HEADER, params={"limit": 0}).status_code == 422
     assert client.get(url, headers=AUTH_HEADER, params={"limit": 201}).status_code == 422

@@ -22,6 +22,8 @@
   "builtByNoJob": "built by asset <asset/> (run by no job)",
   "reads": ", which reads <tables/>",
   "uses": "uses connection <name/> (<kind/>)",
+  "writtenAside": " (<write/>)",
+  "lastWritten": "last written <when/>",
   "kinds": {
     "postgresql": "PostgreSQL",
     "mariadb": "MariaDB",

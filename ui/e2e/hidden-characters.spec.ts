@@ -51,7 +51,7 @@ import {
 } from "./jobs";
 import { MANAGE_STUBBED, stubGitOwned, stubManagement } from "./manage";
 import { PLACES_STUBBED, stubPlaces } from "./places";
-import { ADMIN_SESSION, signInAsAdmin, STUBBED } from "./session";
+import { ADMIN_SESSION, askJoinPath, signInAsAdmin, STUBBED } from "./session";
 
 // Every stubbed answer carries a right-to-left override in each text field (e2e/hidden.ts); each
 // step names stubbed values its screen must show with the mark U+202E, and no screen may show the
@@ -111,7 +111,7 @@ const LITERAL_CODES: Record<string, string> = {
   GrantCreateIn: "kind",
   GrantOut: "kind role",
   GraphEdgeOut: "kind",
-  GraphNodeOut: "kind",
+  GraphNodeOut: "kind reason_code",
   HealthBandOut: "basis weekday",
   HealthObservedOut: "kind reason source",
   HealthSummaryOut: "state",
@@ -119,6 +119,7 @@ const LITERAL_CODES: Record<string, string> = {
   InstanceStatusOut: "state",
   JobOut: "actions last_run_status waiting_trigger",
   JobRunFilter: "status",
+  JoinStepOut: "direction",
   LastMaintenanceOut: "status",
   LinkDescriptionOut: "kind state",
   ListSortChoice: "order",
@@ -505,7 +506,7 @@ walk(
     await visit(page, `${TABLE}/columns`, ["store_id"]);
     await visit(page, `${TABLE}/lineage`, ["gold.sales.daily_sales"]);
     await visit(page, `${TABLE}/references`, ["gold.dim_store"]);
-    await visit(page, `${TABLE}/health`, ["unique_sale_id"]);
+    await visit(page, `${TABLE}/health`, ["gold.sales.fact_sales/unique_sale_id"]);
     await visit(page, `${TABLE}/access`, ["kim.schulz"]);
     await visit(page, `${TABLE}/preview`, ["customer_email"]);
     await page.getByRole("gridcell").nth(2).click();
@@ -528,6 +529,25 @@ walk(
     await visit(page, `${TABLE}/columns`, ["store_id"]);
     await page.getByRole("button", { name: /^Edit store_id/ }).click();
     await expectMarked(page, "the editor of a column's texts", ["store_id"]);
+
+    // The views of #832: what depends on the table, what uses a column, how the table joins to
+    // another, a check's history and the signal history.
+    await visit(page, `${TABLE}/lineage`, ["analytics/daily_sales_rollup", "staging.stg_sales"]);
+    await visit(page, `${TABLE}/columns`, ["store_id"]);
+    await page.getByRole("link", { name: /^Used by store_id/ }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expectMarked(page, "the Used by dialog", ["gold.sales.fact_sales/store_open"]);
+    await page.keyboard.press("Escape");
+    await visit(page, `${TABLE}/references`, ["gold.dim_store"]);
+    await askJoinPath(page, "gold.dim_store");
+    await expectMarked(page, "the join-path dialog", ["gold.dim_store"]);
+    await page.keyboard.press("Escape");
+    await visit(page, `${TABLE}/health`, ["gold.sales.fact_sales/unique_sale_id"]);
+    await page.getByRole("link", { name: /^gold\.sales\.fact_sales\/unique_sale_id/ }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expectMarked(page, "the check history dialog", ["The table could not be read."]);
+    await page.keyboard.press("Escape");
+    await expectMarked(page, "the signal history", ["customer_email"]);
     expectOnlyStubbed(paths, STUBBED);
   },
 );

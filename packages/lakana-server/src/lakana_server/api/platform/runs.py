@@ -494,6 +494,11 @@ def show_check_rows(
 def list_checks(
     env: str,
     table: str | None = Query(default=None, max_length=1024),
+    check: str | None = Query(
+        default=None,
+        max_length=1024,
+        description="Only this check's results, named `<namespace>.<table>/<check>`.",
+    ),
     limit: int = Query(default=50, ge=1, le=200),
     cursor: str | None = Query(default=None, max_length=512),
     principal: PrincipalRef = Depends(get_principal),
@@ -511,10 +516,14 @@ def list_checks(
         Environment name.
     table
         Only this table's results (dotted name).
+    check
+        Only this check's results, named ``<namespace>.<table>/<check>`` as each result's
+        `name` is.
     limit
         Most results returned (1 to 200).
     cursor
-        The `next_cursor` of the previous page; send the same `table` with every page.
+        The `next_cursor` of the previous page; send the same `table` and `check` with every
+        page.
     principal
         The authenticated caller.
     service
@@ -526,7 +535,7 @@ def list_checks(
         The page and the cursor of the next one.
     """
     items, next_cursor, hidden = service.list_checks(
-        principal, env, table=table, limit=limit, cursor=cursor
+        principal, env, table=table, check=check, limit=limit, cursor=cursor
     )
     return CheckResultPage(
         items=[_check_out(v) for v in items], next_cursor=next_cursor, hidden=hidden

@@ -52,8 +52,10 @@
 "bundle init": { class: git, reason: "local deployment tooling (compose.yaml, .env)" }
 "check list":
   {
-    class: git,
-    reason: "after M7: the screen for `check list` comes with #832; until then the CLI and REST API do it",
+    class: read,
+    part: 3,
+    done: true,
+    note: "each check's history on a table's Health tab; failures across the environment reach Home's Needs your attention and the Jobs runs",
   }
 "check rows": { class: ui, part: 5, done: true }
 "ci-trust create": { class: ui, part: 7, done: true }
@@ -101,19 +103,20 @@
 "grant revoke": { class: ui, part: 7, done: true }
 "graph impact":
   {
-    class: git,
-    reason: "after M7: the screen for `graph impact` comes with #832; until then the CLI and REST API do it",
+    class: read,
+    part: 3,
+    done: true,
+    note: "If this table changes, on the Lineage tab; a column's Used by on the Columns tab",
   }
 "graph join-path":
-  {
-    class: git,
-    reason: "after M7: the screen for `graph join-path` comes with #832; until then the CLI and REST API do it",
-  }
+  { class: read, part: 3, done: true, note: "How does this join to…, on the References tab" }
 "graph lineage": { class: read, part: 3, done: true }
 "graph neighbours":
   {
-    class: git,
-    reason: "after M7: the screen for `graph neighbours` comes with #832; until then the CLI and REST API do it",
+    class: read,
+    part: 3,
+    done: true,
+    note: "its content is on the table's tabs: Columns, Defined in, References, Health, Access and Lineage",
   }
 "group add-member": { class: ui, part: 7, done: true }
 "group create": { class: ui, part: 7, done: true }
@@ -297,8 +300,10 @@
 "table health": { class: read, part: 3, done: true }
 "table lineage":
   {
-    class: git,
-    reason: "after M7: the run lineage of `table lineage` on the table page comes with #832; until then the CLI and REST API do it",
+    class: read,
+    part: 3,
+    done: true,
+    note: "the latest write of each input, in the Lineage tab's list",
   }
 "table list": { class: ui, part: 3, done: true }
 "table maintain": { class: ui, part: 3, done: true }
@@ -444,8 +449,10 @@
 "GET /api/v1/environments/{env}/artifacts/uploads": { class: ui, part: 3, done: true }
 "GET /api/v1/environments/{env}/checks":
   {
-    class: git,
-    reason: "after M7: the screen for `check list` comes with #832; until then the CLI and REST API do it",
+    class: read,
+    part: 3,
+    done: true,
+    note: "each check's history on a table's Health tab; failures across the environment reach Home's Needs your attention and the Jobs runs",
   }
 "GET /api/v1/environments/{env}/deployments": { class: read, part: 5, done: true }
 "GET /api/v1/environments/{env}/deploys": { class: read, part: 5, done: true }
@@ -453,19 +460,20 @@
 "GET /api/v1/environments/{env}/expiring-tables": { class: ui, part: 3, done: true }
 "GET /api/v1/environments/{env}/graph/impact":
   {
-    class: git,
-    reason: "after M7: the screen for `graph impact` comes with #832; until then the CLI and REST API do it",
+    class: read,
+    part: 3,
+    done: true,
+    note: "If this table changes, on the Lineage tab; a column's Used by on the Columns tab",
   }
 "GET /api/v1/environments/{env}/graph/join-path":
-  {
-    class: git,
-    reason: "after M7: the screen for `graph join-path` comes with #832; until then the CLI and REST API do it",
-  }
+  { class: read, part: 3, done: true, note: "How does this join to…, on the References tab" }
 "GET /api/v1/environments/{env}/graph/lineage": { class: read, part: 3, done: true }
 "GET /api/v1/environments/{env}/graph/neighbours":
   {
-    class: git,
-    reason: "after M7: the screen for `graph neighbours` comes with #832; until then the CLI and REST API do it",
+    class: read,
+    part: 3,
+    done: true,
+    note: "its content is on the table's tabs: Columns, Defined in, References, Health, Access and Lineage",
   }
 "GET /api/v1/environments/{env}/jobs": { class: read, part: 5, done: true }
 "GET /api/v1/environments/{env}/jobs/{job}": { class: read, part: 5, done: true }
@@ -514,14 +522,13 @@
 "GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/health":
   { class: read, part: 3, done: true }
 "GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/health/signals":
-  {
-    class: git,
-    reason: "after M7: the signal history on the table's Health tab comes with #832; until then the CLI and REST API do it",
-  }
+  { class: read, part: 3, done: true, note: "Signal history, on the Health tab" }
 "GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/lineage":
   {
-    class: git,
-    reason: "after M7: the run lineage of `table lineage` on the table page comes with #832; until then the CLI and REST API do it",
+    class: read,
+    part: 3,
+    done: true,
+    note: "the latest write of each input, in the Lineage tab's list",
   }
 "GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/references":
   { class: ui, part: 3, done: true }
@@ -553,10 +560,7 @@
   { class: ui, part: 5, done: true, note: "the job page lists its job's runs with this filter" }
 "GET /api/v1/environments/{env}/runs/{run_id}": { class: ui, part: 5, done: true }
 "GET /api/v1/environments/{env}/runs/{run_id}/checks":
-  {
-    class: git,
-    reason: "after M7: the screen for `check list` comes with #832; until then the CLI and REST API do it",
-  }
+  { class: read, part: 5, done: true, note: "a run's checks are on its page" }
 "GET /api/v1/environments/{env}/runs/{run_id}/tasks/{asset}/log": { class: ui, part: 5, done: true }
 "GET /api/v1/environments/{env}/search":
   {

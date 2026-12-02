@@ -4,11 +4,14 @@ import {
   administrator,
   createEnvironment,
   createNamespace,
+  createRowFilter,
   createTable,
   freshPage,
   grantTableRead,
   invitedPerson,
   queryStatus,
+  recordCheckResults,
+  recordReference,
   signInLocally,
   skipTheTour,
   skipTheWelcome,
@@ -379,5 +382,114 @@ test("lineage of a table no project defines says nothing is there", async ({
   await expect(page.getByText("Nothing upstream or downstream.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Full screen" })).toHaveCount(0);
   await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.context().close();
+});
+
+/**
+ * {@link lake} with what the table page's views of #832 show: `gold.dim_store`, which the fact
+ * table references on `store_id`, and a row filter on the fact table.
+ *
+ * @param request - The request context.
+ * @returns The environment's name and the table page's address.
+ */
+async function lakeWithDependants(
+  request: Request,
+): Promise<{ environment: string; address: string }> {
+  const lakeAnswer = await lake(request);
+  const { environment } = lakeAnswer;
+  // A new environment has the namespace `gold` already.
+  await createTable(request, environment, "gold", "dim_store", ["store_id", "city"]);
+  recordReference(environment, "gold.sales.fact_sales", "store_id", "gold.dim_store", "store_id");
+  await createRowFilter(request, {
+    principal: "admin",
+    group: null,
+    environment,
+    namespace: "gold.sales",
+    table: "fact_sales",
+    expression: "store_id = '1'",
+  });
+  return lakeAnswer;
+}
+
+test("the Lineage tab lists what depends on the table, and a row opens its place", async ({
+  browser,
+  request,
+}) => {
+  const { address } = await lakeWithDependants(request);
+  const page = await administrator(browser, request);
+
+  await page.goto(`${address}/lineage`);
+  const panel = page.getByRole("region", { name: /^If this table changes/ });
+  await expect(panel.getByRole("heading", { level: 2 })).toHaveText(
+    "If this table changes: 2 things depend on it",
+  );
+  // The row filter and the reference, each with its row under the heading row.
+  await expect(
+    panel.getByRole("row", { name: /^Row filter on gold\.sales\.fact_sales/ }),
+  ).toBeVisible();
+  await expect(
+    panel.getByRole("row", { name: /→ gold\.dim_store\.store_id Reference/ }),
+  ).toBeVisible();
+  const link = panel.getByRole("link").first();
+  const to = await link.getAttribute("href");
+  expect(to).toMatch(new RegExp(`^${address}/(access|references)$`));
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`${to ?? ""}$`));
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.context().close();
+});
+
+test("the References tab shows how the table joins to the table it references", async ({
+  browser,
+  request,
+}) => {
+  const { environment, address } = await lakeWithDependants(request);
+  const page = await administrator(browser, request);
+
+  await page.goto(`${address}/references`);
+  await page.getByRole("button", { name: "How does this join to…" }).click();
+  const dialog = page.getByRole("dialog", { name: "How fact_sales joins to another table" });
+  await dialog.getByRole("combobox", { name: "Table" }).fill("gold.dim_store");
+  await expect(page.getByRole("option").first()).toBeAttached();
+  await page.keyboard.press("Escape");
+  await dialog.getByRole("button", { name: "Show the path" }).click();
+  await expect(dialog.getByText("The shortest path: 1 step")).toBeVisible();
+  const path = dialog.getByRole("list", { name: "Path 1" });
+  await expect(path).toContainText("store_id");
+  await expect(path.getByRole("link", { name: "gold.dim_store" })).toHaveAttribute(
+    "href",
+    `/catalog/${environment}/gold/dim_store`,
+  );
+  expect(await violations(page)).toEqual([]);
+  await page.context().close();
+});
+
+test("a check's history opens from the Health tab and lists every result, newest first", async ({
+  browser,
+  request,
+}) => {
+  const { environment, address } = await lake(request);
+  await recordCheckResults(
+    request,
+    environment,
+    uniqueName("checks"),
+    "gold.sales.fact_sales",
+    "amount_positive",
+    ["PASSED", "FAILED"],
+  );
+  const page = await administrator(browser, request);
+
+  await page.goto(`${address}/health`);
+  await page.getByRole("link", { name: /amount_positive/ }).click();
+  await expect(page).toHaveURL(/\/health\?check=/);
+  const dialog = page.getByRole("dialog", { name: /^History of .*amount_positive$/ });
+  const rows = dialog.getByRole("row");
+  // The heading row and the two results, the failure first.
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(1)).toContainText("Failed");
+  await expect(rows.nth(2)).toContainText("Passed");
+  expect(await violations(page)).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
   await page.context().close();
 });

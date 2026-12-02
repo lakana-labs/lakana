@@ -37,7 +37,7 @@ describe("firedLines", () => {
         kind: "check",
         severity: "failing",
         sentence:
-          "Check unique_sale_id failed: 12 rows broke it. The table was set back to its last good snapshot.",
+          "Check gold.sales.fact_sales/unique_sale_id failed: 12 rows broke it. The table was set back to its last good snapshot.",
       },
     ]);
   });
@@ -49,12 +49,14 @@ describe("firedLines", () => {
           checkResult({ outcome: "failed", failing_rows: 1, rollback_outcome: "unpublished" }),
         ],
       }),
-    ).toEqual(["Check unique_sale_id failed: 1 row broke it. The table was not published."]);
+    ).toEqual([
+      "Check gold.sales.fact_sales/unique_sale_id failed: 1 row broke it. The table was not published.",
+    ]);
   });
 
   it("says a failed check without a row count", () => {
     expect(sentences({ checks: [checkResult({ outcome: "failed", failing_rows: null })] })).toEqual(
-      ["Check unique_sale_id failed."],
+      ["Check gold.sales.fact_sales/unique_sale_id failed."],
     );
   });
 
@@ -65,7 +67,7 @@ describe("firedLines", () => {
           checkResult({ outcome: "failed", failing_rows: 2, rollback_outcome: "nothing_written" }),
         ],
       }),
-    ).toEqual(["Check unique_sale_id failed: 2 rows broke it."]);
+    ).toEqual(["Check gold.sales.fact_sales/unique_sale_id failed: 2 rows broke it."]);
   });
 
   it("says an errored check could not run, with its error", () => {
@@ -73,18 +75,20 @@ describe("firedLines", () => {
       sentences({
         checks: [checkResult({ outcome: "errored", error: "Column amount does not exist." })],
       }),
-    ).toEqual(["Check unique_sale_id could not run: Column amount does not exist."]);
+    ).toEqual([
+      "Check gold.sales.fact_sales/unique_sale_id could not run: Column amount does not exist.",
+    ]);
     expect(sentences({ checks: [checkResult({ outcome: "errored", error: null })] })).toEqual([
-      "Check unique_sale_id could not run.",
+      "Check gold.sales.fact_sales/unique_sale_id could not run.",
     ]);
   });
 
   it("says a warned check, with and without a row count", () => {
     expect(sentences({ checks: [checkResult({ outcome: "warned", failing_rows: 3 })] })).toEqual([
-      "Check unique_sale_id warned: 3 rows broke it.",
+      "Check gold.sales.fact_sales/unique_sale_id warned: 3 rows broke it.",
     ]);
     expect(sentences({ checks: [checkResult({ outcome: "warned", failing_rows: null })] })).toEqual(
-      ["Check unique_sale_id warned."],
+      ["Check gold.sales.fact_sales/unique_sale_id warned."],
     );
   });
 

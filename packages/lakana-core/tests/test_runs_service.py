@@ -2310,6 +2310,38 @@ def test_list_checks_pages_newest_first_and_filters_by_table(
         service.list_checks(principal, "dev", cursor="!!not-a-cursor")
 
 
+def test_list_checks_keeps_one_checks_results_by_name(
+    session: Session, version: JobVersion, principal: PrincipalRef
+) -> None:
+    start = datetime(2026, 10, 11, 12, 0, tzinfo=UTC)
+    runs = [python_task_run(session, principal.id, asset="gold.daily").run_id for _ in range(3)]
+    for n, run_id in enumerate(runs):
+        at = start + timedelta(hours=n)
+        _result(session, run_id, "gold.daily", "row_count", finished_at=at)
+        _result(session, run_id, "gold.daily", "no_nulls", finished_at=at + timedelta(minutes=1))
+    service = _service(session)
+
+    only, cursor, _ = service.list_checks(
+        principal, "dev", table="gold.daily", check="gold.daily/row_count"
+    )
+    assert [(v.name, v.run_id) for v in only] == [
+        ("gold.daily/row_count", runs[2]),
+        ("gold.daily/row_count", runs[1]),
+        ("gold.daily/row_count", runs[0]),
+    ]
+    assert cursor is None
+
+    first, cursor, _ = service.list_checks(principal, "dev", check="gold.daily/row_count", limit=2)
+    second, last, _ = service.list_checks(
+        principal, "dev", check="gold.daily/row_count", limit=2, cursor=cursor
+    )
+    assert [v.run_id for v in first + second] == [runs[2], runs[1], runs[0]]
+    assert {v.check for v in first + second} == {"row_count"}
+    assert last is None
+    nothing, _, _ = service.list_checks(principal, "dev", check="gold.daily/gone")
+    assert nothing == []
+
+
 def test_list_checks_breaks_a_tie_on_the_time_by_id(
     session: Session, version: JobVersion, principal: PrincipalRef
 ) -> None:

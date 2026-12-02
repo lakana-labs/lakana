@@ -143,6 +143,20 @@ describe("ReferencesTab", () => {
     expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
   });
 
+  it("offers How does this join to… also when the table has no references", async () => {
+    renderShell(TAB, {
+      routes: {
+        [ROUTE]: { status: 200, body: references({ outgoing: [], incoming: [] }) },
+      },
+    });
+
+    const button = await screen.findByRole("button", { name: "How does this join to…" });
+    expect(button.closest(".toolbar-end")).not.toBeNull();
+    expect(
+      screen.getByText("The table's header declares no references and none point here."),
+    ).toBeVisible();
+  });
+
   it("shows ReadFailed with Try again on a failed read", async () => {
     let calls = 0;
     const { user } = renderShell(TAB, {

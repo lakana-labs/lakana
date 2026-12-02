@@ -11,13 +11,16 @@ import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
 
 import { getLineage, type GraphOut } from "../../api";
+import { getRunLineage } from "../../api/history";
 import { DialogClose } from "../../shell/DialogClose";
 import { PendingButton } from "../../shell/PendingButton";
 import { useFocusAfter } from "../../shell/useFocusAfter";
 import { useResource } from "../../shell/useResource";
 import { markedName } from "../../shell/VisibleText";
 import { ReadFailed } from "../ReadFailed";
+import { ImpactPanel } from "./ImpactPanel";
 import { boxWidth, useTextMeasure } from "./boxText";
+import { type LastWrite, lastWrites } from "./lastWrites";
 import { depthQuery, layout, mergeGraphs, MOST_STEPS, readDepths } from "./layout";
 import { LineageGraph } from "./LineageGraph";
 import { LineageList } from "./LineageList";
@@ -70,6 +73,8 @@ interface DrawnProps {
   readonly down: Answer;
   /** The depths the address names. */
   readonly depths: { readonly up: number; readonly down: number };
+  /** When each input last fed the table; null until read, or when it could not be read. */
+  readonly writes: ReadonlyMap<string, LastWrite> | null;
 }
 
 /**
@@ -81,9 +86,10 @@ interface DrawnProps {
  * @param props.up - What feeds the table.
  * @param props.down - What the table feeds.
  * @param props.depths - The depths the address names.
+ * @param props.writes - When each input last fed the table, or null.
  * @returns The tab's content.
  */
-function Drawn({ up, down, depths }: DrawnProps): JSX.Element {
+function Drawn({ up, down, depths, writes }: DrawnProps): JSX.Element {
   const { t } = useTranslation();
   const { ref, table } = useTableData();
   const [, setParams] = useSearchParams();
@@ -192,7 +198,12 @@ function Drawn({ up, down, depths }: DrawnProps): JSX.Element {
       </div>
       <section className="lineage-list-section flat-panel">
         <h2 className="block-heading">{t("table.lineage.listHeading")}</h2>
-        <LineageList layout={drawn} edges={edges} environment={ref.environment} />
+        <LineageList
+          layout={drawn}
+          edges={edges}
+          environment={ref.environment}
+          lastWrites={writes}
+        />
       </section>
     </>
   );
@@ -220,6 +231,11 @@ async function readWay(
  * The Lineage tab. It reads each way to the depth the address names (`?up=2&down=1`, one step
  * by default, at most ten), and reads again when a step button or Back changes it. A failed
  * read says why with Try again; the focus then goes to the tab, because the button is gone.
+ * Beside it, it reads the table's run lineage for when each input last fed the table; when that
+ * fails or is refused, the lineage shows without those times and without an error; Try again
+ * reads it again with the lineage. Below it,
+ * "If this table changes" reads and shows what depends on the table, whatever the lineage
+ * answered: a table with nothing drawn may still have checks, row filters or terms.
  *
  * @returns The tab's content.
  */
@@ -238,8 +254,18 @@ export default function LineageTab(): JSX.Element {
     () => readWay(environment, node, "down", depths.down),
     [environment, node, depths.down],
   );
+  const { namespace, name } = ref;
+  const loadWrites = useCallback(
+    () => getRunLineage({ environment, namespace, name }),
+    [environment, namespace, name],
+  );
   const up = useResource(loadUp);
   const down = useResource(loadDown);
+  const runLineage = useResource(loadWrites);
+  const writes = useMemo(
+    () => (runLineage.data === undefined ? null : lastWrites(runLineage.data)),
+    [runLineage.data],
+  );
   const answers = useMemo(() => ({ up: up.data, down: down.data }), [up.data, down.data]);
   const { target, arm } = useFocusAfter<HTMLDivElement>(answers);
   const failed = up.error ?? down.error;
@@ -252,17 +278,20 @@ export default function LineageTab(): JSX.Element {
           arm();
           up.reload();
           down.reload();
+          // The run lineage too: a failure that broke the lineage may have broken it as well.
+          runLineage.reload();
         }}
       />
     );
   } else if (up.data === undefined || down.data === undefined) {
     shown = <p role="status">{t("table.lineage.reading")}</p>;
   } else {
-    shown = <Drawn up={up.data} down={down.data} depths={depths} />;
+    shown = <Drawn up={up.data} down={down.data} depths={depths} writes={writes} />;
   }
   return (
     <div className="lineage" ref={target} tabIndex={-1}>
       {shown}
+      <ImpactPanel />
     </div>
   );
 }

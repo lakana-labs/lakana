@@ -247,13 +247,15 @@ def graph_impact(
     terms on its columns, its checks, row filters and terms, the asset that builds it,
     everything downstream of it, and the jobs that run any asset listed. Each node but the start
     carries `reason`, such as `references gold.dim_store.store_id` or `downstream of
-    silver.orders`. For a column or a key, what only may use it carries `may_use: true`: the
-    table's hand-written checks, its row filters and everything downstream, because SQL is not
-    parsed. You see what lineage and neighbours would show you, and nothing beyond a node you may
-    not see. Answers 404 as lineage does, 422 for a start that is not a table or column, for
-    `key=true` with a column or on a table that declares no key, and for a limit or cursor out of
-    bounds or a question too large to walk, and 503 with `Retry-After` when the walk ran past its
-    time.
+    silver.orders`, and the same reason as `reason_code` (`references`, `downstream_of`) and
+    `reason_names`, the one name it names (`gold.dim_store.store_id`, `silver.orders`), for a
+    client that words it in its own language. For a column or a key, what only may use it
+    carries `may_use: true`: the table's hand-written checks, its row filters and everything
+    downstream, because SQL is not parsed. You see what lineage and neighbours would show you,
+    and nothing beyond a node you may not see. Answers 404 as lineage does, 422 for a start that
+    is not a table or column, for `key=true` with a column or on a table that declares no key,
+    and for a limit or cursor out of bounds or a question too large to walk, and 503 with
+    `Retry-After` when the walk ran past its time.
 
     Parameters
     ----------

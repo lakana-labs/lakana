@@ -11,7 +11,8 @@ from sqlalchemy import event
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.catalog.glossary import write_glossary
-from lakana_core.catalog.graph_model import GraphPage, NodeKind, asset_node
+from lakana_core.catalog.graph_impact import ImpactReason
+from lakana_core.catalog.graph_model import GraphPage, ImpactReasonCode, NodeKind, asset_node
 from lakana_core.errors import ValidationError
 from lakana_core.models import DeclaredReference, Repository, RepositoryKind
 
@@ -328,3 +329,110 @@ def test_column_readers_cost_one_preload_query_however_many_readers(
     }
     # One for the start column's own table, one for both readers' built tables together.
     assert len(statements) == 2, "\n---\n".join(statements)
+
+
+_R = ImpactReasonCode
+
+
+@pytest.mark.parametrize(
+    ("reason", "text"),
+    [
+        (ImpactReason(_R.KEY_COLUMN, "gold.dim_store"), "a key column of gold.dim_store"),
+        (ImpactReason(_R.COLUMN_OF, "gold.dim_store"), "a column of gold.dim_store"),
+        (ImpactReason(_R.REFERENCES, "gold.dim_store.id"), "references gold.dim_store.id"),
+        (ImpactReason(_R.DECLARED_ON, "gold.fact_sales.id"), "declared on gold.fact_sales.id"),
+        (ImpactReason(_R.CHECKS_KEY, "gold.dim_store"), "checks the key of gold.dim_store"),
+        (ImpactReason(_R.MEASURE_ON, "gold.f.amount"), "a measure on gold.f.amount"),
+        (ImpactReason(_R.MASKS, "gold.dim_store.name"), "masks gold.dim_store.name"),
+        (ImpactReason(_R.LINKS, "gold.dim_store"), "links gold.dim_store"),
+        (ImpactReason(_R.CHECKS_REFERENCE, "gold.f.id"), "checks the reference gold.f.id"),
+        (ImpactReason(_R.BUILDS, "gold.dim_store"), "builds gold.dim_store"),
+        (ImpactReason(_R.FILTERS, "gold.fact_sales"), "filters gold.fact_sales"),
+        (
+            ImpactReason(_R.FILTERS, "gold.fact_sales", "store_id"),
+            "filters gold.fact_sales; may use store_id",
+        ),
+        (ImpactReason(_R.CHECKS, "gold.fact_sales"), "checks gold.fact_sales"),
+        (
+            ImpactReason(_R.CHECKS, "gold.fact_sales", "its key"),
+            "checks gold.fact_sales; may use its key",
+        ),
+        (ImpactReason(_R.READS, "silver.sales.id"), "reads silver.sales.id"),
+        (ImpactReason(_R.BUILT_FROM, "silver.sales.id"), "built from silver.sales.id"),
+        (ImpactReason(_R.DOWNSTREAM_OF, "silver.sales"), "downstream of silver.sales"),
+        (ImpactReason(_R.RUNS, "gold.fact_sales"), "runs gold.fact_sales"),
+    ],
+)
+def test_an_impact_reason_words_itself_as_before(reason: ImpactReason, text: str) -> None:
+    assert reason.text() == text
+
+
+def test_there_are_sixteen_impact_reason_codes() -> None:
+    assert len(ImpactReasonCode) == 16
+
+
+def test_every_impact_node_carries_its_reason_code_and_the_name_it_names(
+    star: StarWorld, principal: PrincipalRef
+) -> None:
+    page = _service(star).impact(principal, "dev", "gold.fact_sales")
+    coded = {(n.name, n.reason_code, n.reason_names) for n in page.nodes if n.distance > 0}
+    assert {
+        ("gold.fact_sales.net_amount", "measure_on", "gold.fact_sales.net_amount"),
+        ("row filter on gold.fact_sales", "filters", "gold.fact_sales"),
+        ("sales/nightly", "runs", "gold.fact_sales"),
+        ("gold.fact_sales", "builds", "gold.fact_sales"),
+    } <= coded
+    assert all(n.reason_code is not None for n in page.nodes if n.reason is not None)
+    assert all(n.reason_names is not None for n in page.nodes if n.reason is not None)
+    root = next(n for n in page.nodes if n.distance == 0)
+    assert (root.reason_code, root.reason_names) == (None, None)
+
+
+def test_a_column_start_keeps_the_code_and_marks_what_may_use_it(
+    star: StarWorld, principal: PrincipalRef
+) -> None:
+    page = _service(star).impact(principal, "dev", "column:gold.fact_sales/store_id")
+    row_filter = next(n for n in page.nodes if n.kind is NodeKind.ROW_FILTER)
+    assert (row_filter.reason_code, row_filter.reason_names) == ("filters", "gold.fact_sales")
+    assert row_filter.may_use
+    assert row_filter.reason == "filters gold.fact_sales; may use store_id"
+
+
+def test_impact_nodes_name_the_table_and_column_they_belong_to(
+    star: StarWorld, principal: PrincipalRef
+) -> None:
+    nodes = [
+        *_service(star).impact(principal, "dev", "gold.dim_store").nodes,
+        *_service(star).impact(principal, "dev", "gold.fact_sales").nodes,
+    ]
+    owned = {(n.kind, n.name): (n.table, n.column) for n in nodes}
+    assert owned[_C, "gold.fact_sales/positive_amount"] == ("gold.fact_sales", None)
+    assert owned[NodeKind.COLUMN_MASK, "column mask on gold.dim_store.store_name"] == (
+        "gold.dim_store",
+        "store_name",
+    )
+    reference = (NodeKind.REFERENCE, "gold.fact_sales.store_id → gold.dim_store.store_id")
+    assert owned[reference] == ("gold.fact_sales", "store_id")
+    assert owned[NodeKind.MEASURE, "gold.fact_sales.net_amount"] == (
+        "gold.fact_sales",
+        "net_amount",
+    )
+    assert owned[NodeKind.ROW_FILTER, "row filter on gold.fact_sales"] == (
+        "gold.fact_sales",
+        None,
+    )
+    assert owned[_T, "gold.fact_sales"] == (None, None)
+
+
+def test_lineage_and_neighbours_carry_no_reason_code(
+    star: StarWorld, principal: PrincipalRef
+) -> None:
+    service = _service(star)
+    nodes = [
+        *service.lineage(principal, "dev", "gold.fact_sales").nodes,
+        *service.neighbours(principal, "dev", "gold.fact_sales").nodes,
+    ]
+    assert nodes
+    assert all(n.reason_code is None and n.reason_names is None for n in nodes)
+    checks = [n for n in nodes if n.kind is _C]
+    assert checks and all(n.table == "gold.fact_sales" for n in checks)

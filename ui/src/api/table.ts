@@ -571,7 +571,7 @@ interface HealthBandOut extends Readonly<Record<string, unknown>> {
 }
 
 /** One health signal of a table, as the caller may see it. */
-interface HealthSignalOut {
+export interface HealthSignalOut {
   /** The observation's id. */
   readonly id: string;
   /** `freshness`, `volume`, `null_rate`, `range` or `schema`. */
@@ -693,7 +693,41 @@ export interface GraphNodeOut {
   readonly connection_kind?: string | null;
   /** The repository that declares an asset or a job, or builds a table. */
   readonly repository?: string | null;
+  /** Why impact lists it, in English; null for lineage and neighbours. Shown only for a code the interface does not know. */
+  readonly reason?: string | null;
+  /** Why impact lists it, as a code to word in the reader's language; null wherever `reason` is. */
+  readonly reason_code?: ImpactReasonCode | null;
+  /** The one name the reason names: a dotted table, `<table>.<column>`, or an asset's name. */
+  readonly reason_names?: string | null;
+  /** Whether impact lists it because it may use a column, not because it names it. */
+  readonly may_use?: boolean;
+  /** The dotted table a check, measure, reference, row filter or column mask belongs to. */
+  readonly table?: string | null;
+  /** The column of a column mask or a measure, or the column that declares a reference. */
+  readonly column?: string | null;
 }
+
+/**
+ * Why impact lists a node (`ImpactReasonCode` on the server). The server may add codes: compare,
+ * and keep a fallback.
+ */
+export type ImpactReasonCode =
+  | "key_column"
+  | "column_of"
+  | "references"
+  | "declared_on"
+  | "checks_key"
+  | "measure_on"
+  | "masks"
+  | "links"
+  | "checks_reference"
+  | "builds"
+  | "filters"
+  | "checks"
+  | "reads"
+  | "built_from"
+  | "downstream_of"
+  | "runs";
 
 /** An edge of the metadata graph, from `source` to `target`. */
 interface GraphEdgeOut {

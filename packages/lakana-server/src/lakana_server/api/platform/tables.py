@@ -1718,8 +1718,10 @@ def get_table_lineage(
     Walks the recorded lineage of the table: the tables it was derived from and the tables
     derived from it. A table or artifact written by a Python asset that declares connections
     also lists each connection as a source (`kind` ``CONNECTION``), shown only to a caller who
-    may read the environment's connections. Needs `READ_TABLE` on the table itself. Answers
-    404 when the table does not exist.
+    may read the environment's connections. Each edge keeps only the latest write per input,
+    and names the job run whose task wrote it (`run_id`) to a caller who may read the
+    environment. Needs `READ_TABLE` on the table itself. Answers 404 when the table does not
+    exist.
 
     Parameters
     ----------
@@ -1774,6 +1776,7 @@ def get_table_lineage(
                 target_snapshot_id=e.target_snapshot_id,
                 query_run_id=None if e.query_run_id is None else str(e.query_run_id),
                 created_at=e.created_at,
+                run_id=None if e.run_id is None else str(e.run_id),
             )
             for e in graph.edges
         ],
