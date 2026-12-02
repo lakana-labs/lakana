@@ -10,7 +10,7 @@ from typing import cast
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from core_test_helpers import _prepared_catalog, python_task_run
+from core_test_helpers import _prepared_catalog, python_task_run, scanned_descriptions
 from home_test_helpers import person, table_read
 from pyiceberg.schema import Schema
 from pyiceberg.types import LongType, NestedField
@@ -25,7 +25,6 @@ from lakana_core.auth import (
     Securable,
     SecurableKind,
 )
-from lakana_core.catalog.descriptions import sync_project_descriptions
 from lakana_core.catalog.json_schema import ColumnSpec
 from lakana_core.catalog.model_metadata import write_model_entry
 from lakana_core.catalog.service import CatalogService
@@ -811,7 +810,7 @@ def _texts(star: Star) -> None:
             "translations": {"fr": {"label": "Ventes", "grain": "Une ligne par magasin et jour."}},
         },
     }
-    sync_project_descriptions(
+    scanned_descriptions(
         star.session, env, {"version": 11, "main_language": "en", "assets": [entry]}
     )
     star.session.commit()
@@ -880,7 +879,7 @@ def test_measures_and_columns_show_in_the_readers_language_with_their_coverage(s
             }
         },
     }
-    sync_project_descriptions(star.session, env, {"version": 11, "assets": [entry]})
+    scanned_descriptions(star.session, env, {"version": 11, "assets": [entry]})
     star.session.commit()
     described = catalog.describe_table(star.admin, star.fact_ref, languages=["fr-CH"])
     assert described.model is not None

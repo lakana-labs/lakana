@@ -816,44 +816,59 @@ def test_a_failing_cleanup_does_not_fail_a_deploy_that_recorded(
     assert "Could not remove a superseded code tarball" in caplog.text
 
 
-def test_job_time_limit_after_the_upload(
-    session: Session, principal: PrincipalRef, world: World
+def _late_after(monkeypatch: pytest.MonkeyPatch, name: str) -> Callable[[], float]:
+    """Make a clock that passes the deadline once `name` in the deploy module has run.
+
+    Parameters
+    ----------
+    monkeypatch
+        Replaces `lakana_worker.deploy.<name>` with a wrapper.
+    name
+        The function after which the deadline has passed.
+
+    Returns
+    -------
+    Callable[[], float]
+        The clock to give `run_deploy`.
+    """
+    late = [False]
+    real = getattr(deploy_module, name)
+
+    def wrapped(*args: object, **kwargs: object) -> object:
+        late[0] = True
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(deploy_module, name, wrapped)
+    return lambda: time.monotonic() + (1e6 if late[0] else 0)
+
+
+@pytest.mark.parametrize(
+    ("name", "why"),
+    [
+        ("layer_issues", "once validation is done"),
+        ("version_spans", "while the texts the version shows are scanned"),
+        ("code_path", "after the upload, before anything is recorded"),
+    ],
+)
+def test_the_deadline_is_checked_at_each_step(
+    session: Session,
+    principal: PrincipalRef,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    why: str,
 ) -> None:
-    """The deadline is checked once more after the upload, before anything is recorded."""
-    calls = iter(range(1_000_000))
-
-    def clock() -> float:
-        # 1st: the deadline; 2nd: after validation; 3rd: after the upload.
-        return time.monotonic() + (1e6 if next(calls) >= 2 else 0)
-
+    """The deadline is checked again at each step past validation; nothing is recorded."""
+    clock = _late_after(monkeypatch, name)
     view = DeployService(session, AllowAllAuthorization()).submit(
         principal, "dev", repository="analytics", kind=DeployKind.DEPLOY
     )
     run_deploy(session, view.id, AllowAllAuthorization(), _KEY, world.settings, clock)
     run = session.get(DeployRun, view.id)
     assert run is not None
-    assert run.error_message == "the deploy exceeded its time limit"
+    assert run.error_message == "the deploy exceeded its time limit", why
     assert session.query(JobVersion).count() == 0
     assert session.query(EnvironmentDeployment).count() == 0
-
-
-def test_job_time_limit_after_validation(
-    session: Session, principal: PrincipalRef, world: World
-) -> None:
-    """The deadline is checked again once validation is done."""
-    calls = iter(range(1_000_000))
-
-    def clock() -> float:
-        return time.monotonic() if next(calls) == 0 else time.monotonic() + 1e6
-
-    view = DeployService(session, AllowAllAuthorization()).submit(
-        principal, "dev", repository="analytics", kind=DeployKind.DEPLOY
-    )
-    run_deploy(session, view.id, AllowAllAuthorization(), _KEY, world.settings, clock)
-    run = session.get(DeployRun, view.id)
-    assert run is not None
-    assert run.error_message == "the deploy exceeded its time limit"
-    assert session.query(JobVersion).count() == 0
 
 
 def test_local_repository_outside_the_current_roots_is_refused(

@@ -7,14 +7,13 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from core_test_helpers import _prepared_catalog
+from core_test_helpers import _prepared_catalog, scanned_descriptions
 from pyiceberg.schema import Schema
 from pyiceberg.types import LongType, NestedField
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef
-from lakana_core.catalog.descriptions import sync_project_descriptions
 from lakana_core.catalog.translations import edit_translation, translation_rows
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.models import ColumnDescription, Environment, Table, TextTranslation
@@ -155,7 +154,7 @@ def test_a_deploy_writes_labels_the_main_language_and_translations(
         "fr": {"label": "Ventes", "columns": {"id": {"label": "Identifiant"}}},
         "de": {"description": "Eine Zeile je Verkauf."},
     }
-    sync_project_descriptions(session, _env(session), _manifest(translations))
+    scanned_descriptions(session, _env(session), _manifest(translations))
     session.commit()
     assert (sales.label_project, sales.text_language, sales.text_languages) == (
         "Sales",
@@ -186,14 +185,14 @@ def test_a_removed_translation_loses_its_project_text_and_keeps_an_edit(
     sales
         The table.
     """
-    sync_project_descriptions(
+    scanned_descriptions(
         session, _env(session), _manifest({"fr": {"label": "Ventes", "description": "D"}})
     )
     session.commit()
     edited = session.scalars(select(TextTranslation).where(TextTranslation.field == "label")).one()
     edited.text_edited = "Ventes (édité)"
     session.commit()
-    sync_project_descriptions(session, _env(session), _manifest(None))
+    scanned_descriptions(session, _env(session), _manifest(None))
     session.commit()
     (left,) = translation_rows(session, sales)
     assert (left.field, left.text_project, left.text_edited) == ("label", None, "Ventes (édité)")
@@ -212,10 +211,10 @@ def test_a_table_without_translations_is_never_read_for_them(
     sales
         The table.
     """
-    sync_project_descriptions(session, _env(session), _manifest(None))
+    scanned_descriptions(session, _env(session), _manifest(None))
     session.commit()
     seen = _statements(
-        session, lambda: sync_project_descriptions(session, _env(session), _manifest(None))
+        session, lambda: scanned_descriptions(session, _env(session), _manifest(None))
     )
     assert not [s for s in seen if "text_translations" in s]
     assert translation_rows(session, sales) == []
@@ -237,7 +236,7 @@ def test_a_manifest_without_main_language_leaves_the_instance_language(
     """
     manifest = _manifest(None)
     del manifest["main_language"]
-    sync_project_descriptions(session, _env(session), manifest)
+    scanned_descriptions(session, _env(session), manifest)
     session.commit()
     assert sales.text_language is None
 
@@ -287,7 +286,7 @@ def test_resetting_an_edit_keeps_the_project_text(
     principal
         Who edits.
     """
-    sync_project_descriptions(session, _env(session), _manifest({"fr": {"label": "Ventes"}}))
+    scanned_descriptions(session, _env(session), _manifest({"fr": {"label": "Ventes"}}))
     session.commit()
     key = {"subject": "table", "name": "", "language": "fr", "field": "label"}
     assert edit_translation(session, sales, **key, text="Les ventes", by=principal.id) == (0, 10)
@@ -312,14 +311,14 @@ def test_a_column_label_alone_keeps_a_row_and_an_edited_label_outlives_the_heade
     """
     manifest = _manifest(None)
     del manifest["assets"][0]["metadata"]["columns"]
-    sync_project_descriptions(session, _env(session), manifest)
+    scanned_descriptions(session, _env(session), manifest)
     session.commit()
     column = session.scalars(select(ColumnDescription)).one()
     assert (column.label_project, column.description_project) == ("Id", None)
     column.label_edited = "Identifier"
     session.commit()
     del manifest["assets"][0]["metadata"]["column_labels"]
-    sync_project_descriptions(session, _env(session), manifest)
+    scanned_descriptions(session, _env(session), manifest)
     session.commit()
     column = session.scalars(select(ColumnDescription)).one()
     assert (column.label_project, column.label_edited) == (None, "Identifier")
@@ -335,10 +334,10 @@ def test_a_changed_translation_updates_its_row_in_place(session: Session, sales:
     sales
         The table.
     """
-    sync_project_descriptions(session, _env(session), _manifest({"fr": {"label": "Ventes"}}))
+    scanned_descriptions(session, _env(session), _manifest({"fr": {"label": "Ventes"}}))
     session.commit()
     (before,) = translation_rows(session, sales)
-    sync_project_descriptions(session, _env(session), _manifest({"fr": {"label": "Les ventes"}}))
+    scanned_descriptions(session, _env(session), _manifest({"fr": {"label": "Les ventes"}}))
     session.commit()
     (after,) = translation_rows(session, sales)
     assert (after.id, after.text_project) == (before.id, "Les ventes")

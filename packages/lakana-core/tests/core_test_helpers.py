@@ -39,6 +39,7 @@ from lakana_core.auth import (
     Securable,
 )
 from lakana_core.bootstrap import ensure_bootstrap_principal
+from lakana_core.catalog.descriptions import sync_project_descriptions
 from lakana_core.catalog.identity import resolve_environment_id, resolve_table_id
 from lakana_core.catalog.json_schema import ColumnSpec
 from lakana_core.catalog.service import CatalogService, TableDescription
@@ -1443,3 +1444,22 @@ def half_jitter() -> float:
         0.5.
     """
     return 0.5
+
+
+def scanned_descriptions(session: Session, environment_id: uuid.UUID, manifest: dict) -> None:
+    """Publish a deploy's descriptions, its manifest's texts scanned first as a deploy scans them.
+
+    A text without a stored scan is withheld from the catalog, so a test that publishes a
+    manifest's descriptions stores their scan as `record_deploy` does.
+
+    Parameters
+    ----------
+    session
+        Database session; not committed.
+    environment_id
+        The environment.
+    manifest
+        The deployed manifest.
+    """
+    store_spans(session, version_spans(version_texts(manifest, []))[0])
+    sync_project_descriptions(session, environment_id, manifest)

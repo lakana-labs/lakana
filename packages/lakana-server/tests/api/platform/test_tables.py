@@ -21,7 +21,6 @@ from pyiceberg.schema import Schema
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session
 
-from lakana_core.catalog.descriptions import sync_project_descriptions
 from lakana_core.catalog.glossary import write_glossary
 from lakana_core.catalog.model_metadata import write_model_entry
 from lakana_core.catalog.service import LoadedTable
@@ -39,7 +38,12 @@ from lakana_server.api.platform.tables import _to_out
 from lakana_server.settings import Settings
 from tests.api.platform.test_tables_health import _table
 from tests.conftest import AUTH_HEADER
-from tests.server_test_helpers import create_environment, create_table, deploy_file
+from tests.server_test_helpers import (
+    create_environment,
+    create_table,
+    deploy_file,
+    scanned_descriptions,
+)
 
 
 def _create_env_and_namespace(
@@ -940,7 +944,7 @@ def test_a_withheld_reference_target_leaves_none_of_its_texts_in_the_model(
             ("dim_store", "Stores", "Magasins"),
             ("fact_sales", "Sales", "Ventes"),
         ):
-            sync_project_descriptions(
+            scanned_descriptions(
                 session,
                 env,
                 {

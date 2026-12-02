@@ -18,6 +18,7 @@ from testcontainers.core.container import DockerContainer
 from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 
 from lakana_core.auth import AllowAllAuthorization
+from lakana_core.catalog.descriptions import sync_project_descriptions
 from lakana_core.identity.sessions import SessionService, utc_now
 from lakana_core.models import (
     BrowserSession,
@@ -617,3 +618,22 @@ def deploy_file(
     session.flush()
     write_source_map(session, version, [record])
     session.commit()
+
+
+def scanned_descriptions(session: Session, environment_id: uuid.UUID, manifest: dict) -> None:
+    """Publish a deploy's descriptions, its manifest's texts scanned first as a deploy scans them.
+
+    A text without a stored scan is withheld from the catalog (#561), so a test that publishes a
+    manifest's descriptions stores their scan as `record_deploy` does.
+
+    Parameters
+    ----------
+    session
+        Database session; not committed.
+    environment_id
+        The environment.
+    manifest
+        The deployed manifest.
+    """
+    store_spans(session, version_spans(version_texts(manifest, []))[0])
+    sync_project_descriptions(session, environment_id, manifest)
