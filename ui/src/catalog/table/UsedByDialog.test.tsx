@@ -103,4 +103,35 @@ describe("UsedByDialog", () => {
       expect(within(dialog).getByText("Nothing declared depends on this column.")).toBeVisible();
     });
   });
+
+  it("puts the focus on its title when Show more brings no row and no more", async () => {
+    const { user } = renderShell(PAGE, {
+      routes: {
+        ...ROUTES,
+        [`GET ${IMPACT_PATH}`]: (request) => ({
+          status: 200,
+          body: request.path.includes("cursor=")
+            ? { nodes: [], edges: [], next_cursor: null }
+            : {
+                nodes: [
+                  START,
+                  impactNode(graphNode("term", "store", 1), "links", "gold.sales.fact_sales"),
+                ],
+                edges: [],
+                next_cursor: "c2",
+              },
+        }),
+      },
+    });
+    const dialog = await screen.findByRole("dialog", { name: "What uses store_id" });
+
+    await user.click(await within(dialog).findByRole("button", { name: "Show more" }));
+
+    await waitFor(() => {
+      expect(within(dialog).queryByRole("button", { name: "Show more" })).toBeNull();
+    });
+    await waitFor(() => {
+      expect(within(dialog).getByRole("heading", { name: "What uses store_id" })).toHaveFocus();
+    });
+  });
 });

@@ -3,6 +3,7 @@
   "heading_zero": "If this table changes",
   "heading_one": "If this table changes: {{count}} thing depends on it",
   "heading_other": "If this table changes: {{count}} things depend on it",
+  "headingFirst_zero": "If this table changes",
   "headingFirst_one": "If this table changes: the first {{count}} thing that depends on it",
   "headingFirst_other": "If this table changes: the first {{count}} things that depend on it",
   "reading": "Reading what depends on it…",

@@ -5,7 +5,7 @@
  *
  * @packageDocumentation
  */
-import { type JSX, useEffect, useMemo, useRef } from "react";
+import { type JSX, type RefObject, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -128,6 +128,11 @@ export interface ImpactListProps {
   readonly subject: "table" | "column";
   /** The environment the rows' pages are in. */
   readonly environment: string;
+  /**
+   * The heading above the list, which takes the focus (so it needs `tabIndex={-1}`) when Show
+   * more takes itself away with no new row to focus, and while Try again reads.
+   */
+  readonly heading: RefObject<HTMLElement | null>;
 }
 
 /**
@@ -135,15 +140,18 @@ export interface ImpactListProps {
  * column" with one line that says why; Show more while the server has another page, which moves
  * the focus to the first new row once it arrives. Until the first page arrives it says it reads;
  * a failed read says why with Try again, which reads the first page again, or the next one when
- * rows are shown. A Show more whose page brings no row, or fails, moves no focus later.
+ * rows are shown. When Show more's page fails, or brings no row and no more, the heading takes
+ * the focus; when it brings no row but more remain, Show more keeps it. Try again puts the focus
+ * on the heading while it reads; rows that come later take none unless it read the next page.
  *
- * @param props - The read, the subject and the environment.
+ * @param props - The read, the subject, the environment and the heading.
  * @param props.read - What {@link useImpact} read.
  * @param props.subject - A table or a column.
  * @param props.environment - The environment the rows' pages are in.
+ * @param props.heading - The heading above the list.
  * @returns The list.
  */
-export function ImpactList({ read, subject, environment }: ImpactListProps): JSX.Element {
+export function ImpactList({ read, subject, environment, heading }: ImpactListProps): JSX.Element {
   const { t } = useTranslation();
   const { nodes, edges, more, loadingMore, error, loadMore, reload } = read;
   const groups = useMemo(() => impactGroups(nodes ?? []), [nodes]);
@@ -152,34 +160,49 @@ export function ImpactList({ read, subject, environment }: ImpactListProps): JSX
   // The rows shown when Show more was pressed: the first row not among them takes the focus.
   const before = useRef<ReadonlySet<string> | null>(null);
   const shown = [...groups.sure, ...groups.mayUse];
+  // No dependency list on purpose: it runs after every render, and `before` says when to act.
   useEffect(() => {
     const seen = before.current;
-    const fresh = seen === null ? undefined : shown.find((node) => !seen.has(node.id));
-    if (fresh === undefined) {
-      // The page arrived with nothing new, or failed: rows that come later take no focus.
-      if (!loadingMore) {
-        before.current = null;
-      }
+    if (seen === null || loadingMore) {
+      return;
+    }
+    const fresh = shown.find((node) => !seen.has(node.id));
+    if (fresh !== undefined) {
+      before.current = null;
+      // The rows are rendered whenever a new one is found, so its row is there.
+      const row = (holder.current as HTMLElement).querySelector(
+        `tr[data-impact="${CSS.escape(fresh.id)}"]`,
+      ) as HTMLElement;
+      // Its link where it opens something; else the row itself, which takes the focus by script.
+      (row.querySelector<HTMLElement>("a") ?? row).focus();
       return;
     }
     before.current = null;
-    // The rows are rendered whenever a new one is found, so its row is there.
-    const row = (holder.current as HTMLElement).querySelector(
-      `tr[data-impact="${CSS.escape(fresh.id)}"]`,
-    ) as HTMLElement;
-    // Its link where it opens something; else the row itself, which takes the focus by script.
-    (row.querySelector<HTMLElement>("a") ?? row).focus();
+    // The page failed, or brought nothing new and no more: Show more is gone, so the heading
+    // takes the focus. With more to come Show more stays, and keeps it.
+    if (error !== null || !more) {
+      (heading.current as HTMLElement).focus();
+    }
   });
   // Reads the next page; the first row it brings takes the focus, since the button may go.
   const next = (): void => {
     before.current = new Set(shown.map((node) => node.id));
     loadMore();
   };
+  // Try again gives way to the reading line or to Show more: the heading keeps the focus meanwhile.
+  const retry = (): void => {
+    (heading.current as HTMLElement).focus();
+    reload();
+  };
+  const retryMore = (): void => {
+    (heading.current as HTMLElement).focus();
+    next();
+  };
   if (nodes === undefined) {
     return error === null ? (
       <p role="status">{t("table.impact.reading")}</p>
     ) : (
-      <ReadFailed message={error} onRetry={reload} />
+      <ReadFailed message={error} onRetry={retry} />
     );
   }
   return (
@@ -208,7 +231,7 @@ export function ImpactList({ read, subject, environment }: ImpactListProps): JSX
         <p>{t(subject === "table" ? "table.impact.noneTable" : "table.impact.noneColumn")}</p>
       )}
       {error !== null ? (
-        <ReadFailed message={error} onRetry={next} />
+        <ReadFailed message={error} onRetry={retryMore} />
       ) : (
         more && (
           <div className="button-row impact-more">

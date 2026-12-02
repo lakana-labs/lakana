@@ -4,7 +4,7 @@
  *
  * @packageDocumentation
  */
-import type { JSX } from "react";
+import { type JSX, useRef } from "react";
 import { Button, Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { useTranslation } from "react-i18next";
 
@@ -25,7 +25,8 @@ export interface UsedByDialogProps {
 
 /**
  * The dialog: its title names the column, and under it what surely depends on the column, then
- * what only may use it under "May use this column" with why. It reads when it opens.
+ * what only may use it under "May use this column" with why. It reads when it opens. The title
+ * takes the focus when Show more or Try again leaves the list nothing to focus.
  *
  * @param props - The column and the close handler.
  * @param props.column - The column's name.
@@ -36,15 +37,21 @@ export default function UsedByDialog({ column, onClose }: UsedByDialogProps): JS
   const { t } = useTranslation();
   const { ref, table } = useTableData();
   const read = useImpact(ref.environment, `column:${table.uuid}/${column}`);
+  const heading = useRef<HTMLHeadingElement>(null);
   return (
     <ModalOverlay className="palette-overlay" isOpen isDismissable onOpenChange={onClose}>
       <Modal className="float dialog used-by-dialog">
         <Dialog className="palette-dialog dialog-framed">
           <div className="dialog-body">
-            <Heading slot="title" level={2}>
+            <Heading slot="title" level={2} tabIndex={-1} ref={heading}>
               {t("table.columns.usedByTitle", { column: markedName(column) })}
             </Heading>
-            <ImpactList read={read} environment={ref.environment} subject="column" />
+            <ImpactList
+              read={read}
+              environment={ref.environment}
+              subject="column"
+              heading={heading}
+            />
             <div className="step-actions">
               <Button className="button" onPress={onClose}>
                 {t("table.columns.usedByClose")}

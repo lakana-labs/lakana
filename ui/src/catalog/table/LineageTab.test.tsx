@@ -13,6 +13,7 @@ import {
   LINEAGE_PATH,
   lineage,
   ROOT,
+  RUN_LINEAGE,
   table,
   TABLE,
   TABLE_PATH,
@@ -23,6 +24,21 @@ import {
 
 /** How often the tab laid out its drawing. */
 const counted = vi.hoisted(() => ({ layouts: 0 }));
+
+/** Every read of the table's run lineage the tab started, to await their settling. */
+const runReads = vi.hoisted(() => ({ sent: [] as Promise<unknown>[] }));
+
+vi.mock("../../api/history", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../api/history")>();
+  return {
+    ...actual,
+    getRunLineage: (...args: Parameters<typeof actual.getRunLineage>) => {
+      const read = actual.getRunLineage(...args);
+      runReads.sent.push(read);
+      return read;
+    },
+  };
+});
 
 vi.mock("./layout", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./layout")>();
@@ -446,6 +462,38 @@ describe("LineageTab", () => {
     expect(drawing.parentElement).toHaveFocus();
   });
 
+  it("reads the run lineage again with Try again", async () => {
+    let failing = true;
+    const { server, user } = renderShell(TAB, {
+      routes: {
+        [ROUTE]: (request) =>
+          failing
+            ? { status: 503, body: { detail: "The graph is rebuilding." } }
+            : answering({})(request),
+        [`GET ${TABLE_PATH}/lineage`]: () =>
+          failing
+            ? { status: 503, body: { detail: "The graph is rebuilding." } }
+            : { status: 200, body: RUN_LINEAGE },
+      },
+    });
+    const runPath = `${TABLE_PATH}/lineage?direction=upstream&depth=1`;
+    expect(await screen.findByRole("alert")).toHaveTextContent("The graph is rebuilding.");
+    const before = server.sent.filter((request) => request.path === runPath).length;
+    failing = false;
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    await region();
+    const list = screen.getByRole("list", { name: "Lineage as a list" });
+    expect(await within(list).findByRole("link", { name: /^last written/ })).toHaveAttribute(
+      "href",
+      `/jobs/prod/runs/${WRITING_RUN}`,
+    );
+    expect(server.sent.filter((request) => request.path === runPath).length).toBeGreaterThan(
+      before,
+    );
+  });
+
   it("says when each input last fed the table, from the table's run lineage", async () => {
     const { server } = renderShell(TAB);
 
@@ -467,15 +515,18 @@ describe("LineageTab", () => {
   ])(
     "still draws and lists the lineage when the run lineage cannot be read (%i)",
     async (status, detail) => {
-      const { server } = renderShell(TAB, {
-        routes: { [`GET ${TABLE_PATH}/lineage`]: { status, body: { detail } } },
-      });
-
+      runReads.sent.length = 0;
+      const runLineage = held();
+      renderShell(TAB, { routes: { [`GET ${TABLE_PATH}/lineage`]: runLineage.route } });
       await region();
-      await waitFor(() => {
-        expect(server.sent.map((request) => request.path)).toContain(
-          `${TABLE_PATH}/lineage?direction=upstream&depth=1`,
-        );
+      expect(runReads.sent.length).toBeGreaterThan(0);
+
+      // The refusal comes only now, and the test waits until every read of it has failed and
+      // the tab has handled the failure, before it looks for what the failure must not show.
+      await act(async () => {
+        runLineage.release({ status, body: { detail } });
+        const settled = await Promise.allSettled(runReads.sent);
+        expect(settled.every((read) => read.status === "rejected")).toBe(true);
       });
 
       const list = screen.getByRole("list", { name: "Lineage as a list" });

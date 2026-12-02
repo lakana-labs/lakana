@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { JSX } from "react";
+import { type JSX, useRef } from "react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 
@@ -54,8 +54,27 @@ function show(shown: ImpactRead): ReturnType<typeof render> {
 function listOf(shown: ImpactRead): JSX.Element {
   return (
     <MemoryRouter>
-      <ImpactList read={shown} environment="prod" subject="column" />
+      <Headed shown={shown} />
     </MemoryRouter>
+  );
+}
+
+/**
+ * The list under a heading that takes the focus, as the panel and the dialog give it.
+ *
+ * @param props - The read.
+ * @param props.shown - The read.
+ * @returns The heading and the list.
+ */
+function Headed({ shown }: { readonly shown: ImpactRead }): JSX.Element {
+  const heading = useRef<HTMLHeadingElement>(null);
+  return (
+    <>
+      <h2 tabIndex={-1} ref={heading}>
+        Used by
+      </h2>
+      <ImpactList read={shown} environment="prod" subject="column" heading={heading} />
+    </>
   );
 }
 
@@ -129,7 +148,7 @@ describe("ImpactList", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Reading what depends on it…");
   });
 
-  it("moves no focus to rows that come after a Show more whose page brought none", async () => {
+  it("puts the focus on the heading when the next page fails, and moves none to rows read later", async () => {
     const user = userEvent.setup();
     const daily = impactNode(
       graphNode("table", "gold.sales.daily_sales", 1),
@@ -145,12 +164,95 @@ describe("ImpactList", () => {
 
     await user.click(screen.getByRole("button", { name: "Show more" }));
     rerender(listOf(read([START, daily], { more: true, loadingMore: true })));
-    rerender(listOf(read([START, daily], { error: "The walk ran past its time." })));
-    const retry = screen.getByRole("button", { name: "Try again" });
-    retry.focus();
-    rerender(listOf(read([START, daily, weekly])));
+    rerender(listOf(read([START, daily], { more: true, error: "The walk ran past its time." })));
 
+    const heading = screen.getByRole("heading", { name: "Used by" });
+    expect(heading).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    rerender(listOf(read([START, daily, weekly])));
     expect(screen.getByRole("link", { name: "gold.sales.weekly_sales" })).not.toHaveFocus();
-    expect(document.body).toHaveFocus();
+    expect(heading).toHaveFocus();
+  });
+
+  it("puts the focus on the heading when Show more brings no row and no more", async () => {
+    const user = userEvent.setup();
+    const daily = impactNode(
+      graphNode("table", "gold.sales.daily_sales", 1),
+      "downstream_of",
+      "gold.dim_store",
+    );
+    const { rerender } = show(read([START, daily], { more: true }));
+
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    rerender(listOf(read([START, daily], { more: true, loadingMore: true })));
+    rerender(listOf(read([START, daily])));
+
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Used by" })).toHaveFocus();
+    expect(document.body).not.toHaveFocus();
+  });
+
+  it("keeps the focus on Show more when a page brings no row but more remain", async () => {
+    const user = userEvent.setup();
+    const daily = impactNode(
+      graphNode("table", "gold.sales.daily_sales", 1),
+      "downstream_of",
+      "gold.dim_store",
+    );
+    const { rerender } = show(read([START, daily], { more: true }));
+
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    rerender(listOf(read([START, daily], { more: true, loadingMore: true })));
+    rerender(listOf(read([START, daily], { more: true })));
+
+    expect(screen.getByRole("button", { name: "Show more" })).toHaveFocus();
+  });
+
+  it("puts the focus on the heading while Try again reads the next page, then on its first row", async () => {
+    const user = userEvent.setup();
+    const daily = impactNode(
+      graphNode("table", "gold.sales.daily_sales", 1),
+      "downstream_of",
+      "gold.dim_store",
+    );
+    const weekly = impactNode(
+      graphNode("table", "gold.sales.weekly_sales", 2),
+      "downstream_of",
+      "gold.sales.daily_sales",
+    );
+    let asked = 0;
+    const loadMore = (): void => {
+      asked += 1;
+    };
+    const { rerender } = show(
+      read([START, daily], { more: true, error: "The walk ran past its time.", loadMore }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(asked).toBe(1);
+    expect(screen.getByRole("heading", { name: "Used by" })).toHaveFocus();
+    rerender(listOf(read([START, daily], { more: true, loadingMore: true, loadMore })));
+    expect(screen.getByRole("heading", { name: "Used by" })).toHaveFocus();
+    rerender(listOf(read([START, daily, weekly], { loadMore })));
+    expect(screen.getByRole("link", { name: "gold.sales.weekly_sales" })).toHaveFocus();
+  });
+
+  it("puts the focus on the heading while Try again reads the first page again", async () => {
+    const user = userEvent.setup();
+    let reloaded = 0;
+    show(
+      read(undefined, {
+        error: "The walk ran past its time.",
+        reload: () => {
+          reloaded += 1;
+        },
+      }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(reloaded).toBe(1);
+    expect(screen.getByRole("heading", { name: "Used by" })).toHaveFocus();
   });
 });

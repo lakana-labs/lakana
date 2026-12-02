@@ -78,12 +78,12 @@ describe("CheckHistoryDialog", () => {
     const region = await within(dialog).findByRole("region", { name: "Results of the check" });
     expect(rows(region)).toEqual([
       ["1 day ago", "Passed", "0", "Run 5b1f0c52", "›"],
-      ["2 days ago", "Failed", "12", "Run 5b1f0c52", "›"],
+      ["2 days ago", "Failed", "12", "Run 6c2a1d63", "›"],
       [
         "3 days ago",
         "Could not runThe table could not be read.",
         "Not counted",
-        "Run 5b1f0c52",
+        "Run 7d3b2e74",
         "›",
       ],
     ]);
@@ -155,10 +155,76 @@ describe("CheckHistoryDialog", () => {
     await user.click(within(dialog).getByRole("button", { name: "Show more" }));
 
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("The catalog store broke.");
+    const title = within(dialog).getByRole("heading", { name: TITLE });
+    await waitFor(() => {
+      expect(title).toHaveFocus();
+    });
     expect(rows(dialog)).toHaveLength(3);
+    expect(within(dialog).queryByRole("button", { name: "Show more" })).toBeNull();
     await user.click(within(dialog).getByRole("button", { name: "Try again" }));
-    expect(await within(dialog).findByRole("link", { name: "Run ffffffff" })).toBeVisible();
+    const fourth = await within(dialog).findByRole("link", { name: "Run ffffffff" });
+    await waitFor(() => {
+      expect(fourth).toHaveFocus();
+    });
     expect(within(dialog).queryByRole("alert")).toBeNull();
+  });
+
+  it("puts the focus on the title when Show more brings no result and no more", async () => {
+    const { dialog, user } = await dialogWith((request) => ({
+      status: 200,
+      body: request.path.includes("cursor=")
+        ? page({ items: [], next_cursor: null })
+        : page({ next_cursor: "page-2" }),
+    }));
+    await within(dialog).findByRole("region", { name: "Results of the check" });
+
+    await user.click(within(dialog).getByRole("button", { name: "Show more" }));
+
+    await waitFor(() => {
+      expect(within(dialog).queryByRole("button", { name: "Show more" })).toBeNull();
+    });
+    await waitFor(() => {
+      expect(within(dialog).getByRole("heading", { name: TITLE })).toHaveFocus();
+    });
+    expect(rows(dialog)).toHaveLength(3);
+    expect(within(dialog).queryByText("This check has no results yet.")).toBeNull();
+  });
+
+  it("keeps the focus on Show more when a page brings no result but more remain", async () => {
+    const { dialog, server, user } = await dialogWith((request) => ({
+      status: 200,
+      body: request.path.includes("cursor=page-2")
+        ? page({ items: [], next_cursor: "page-3" })
+        : page({ next_cursor: "page-2" }),
+    }));
+    await within(dialog).findByRole("region", { name: "Results of the check" });
+
+    await user.click(within(dialog).getByRole("button", { name: "Show more" }));
+
+    await waitFor(() => {
+      expect(server.sent.filter((request) => request.path.startsWith(CHECKS_PATH))).toHaveLength(2);
+    });
+    const button = await within(dialog).findByRole("button", { name: "Show more" });
+    await waitFor(() => {
+      expect(button).not.toHaveAttribute("aria-disabled");
+    });
+    expect(button).toHaveFocus();
+  });
+
+  it("puts the focus on the title when a later page is refused", async () => {
+    const { dialog, user } = await dialogWith((request) =>
+      request.path.includes("cursor=")
+        ? { status: 403, body: { detail: "Permission denied: READ_ENVIRONMENT on prod." } }
+        : { status: 200, body: page({ next_cursor: "page-2" }) },
+    );
+    await within(dialog).findByRole("region", { name: "Results of the check" });
+
+    await user.click(within(dialog).getByRole("button", { name: "Show more" }));
+
+    expect(await within(dialog).findByText(/You cannot see this check's history/)).toBeVisible();
+    await waitFor(() => {
+      expect(within(dialog).getByRole("heading", { name: TITLE })).toHaveFocus();
+    });
   });
 
   it("counts the results left out for the reader", async () => {
@@ -199,6 +265,8 @@ describe("CheckHistoryDialog", () => {
 
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("The server is busy.");
     await user.click(within(dialog).getByRole("button", { name: "Try again" }));
+    // Try again gives way to the results: the title keeps the focus, not the page's body.
+    expect(within(dialog).getByRole("heading", { name: TITLE })).toHaveFocus();
 
     expect(
       await within(dialog).findByRole("region", { name: "Results of the check" }),

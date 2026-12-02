@@ -178,6 +178,12 @@ type CheckResult = TableHealthOut["checks"][number];
 type SignalResult = TableHealthOut["signals"][number];
 
 /**
+ * The name of the fact table's `unique_sale_id` check as the server sends it,
+ * `<namespace>.<table>/<check>`; the history tests read it.
+ */
+export const HISTORY_CHECK = "gold.sales.fact_sales/unique_sale_id";
+
+/**
  * A check that passed, with some fields changed.
  *
  * @param overrides - The fields that differ.
@@ -185,7 +191,7 @@ type SignalResult = TableHealthOut["signals"][number];
  */
 export function checkResult(overrides: Partial<CheckResult> = {}): CheckResult {
   return {
-    name: "unique_sale_id",
+    name: HISTORY_CHECK,
     check: "unique",
     run_id: "5b1f0c52-0e0d-4b0a-9b53-6a53b8d2f001",
     outcome: "passed",
@@ -263,9 +269,6 @@ export function health(overrides: Partial<TableHealthOut> = {}): TableHealthOut 
 /** The path of the environment's check results on the server. */
 export const CHECKS_PATH = "/api/v1/environments/prod/checks";
 
-/** The name of the fact table's check that the history tests read. */
-export const HISTORY_CHECK = "gold.sales.fact_sales/unique_sale_id";
-
 /**
  * One result of the fact table's `unique_sale_id` check, as the history lists it, with some
  * fields changed.
@@ -291,13 +294,13 @@ export const CHECK_HISTORY: CheckResultPageOut = {
   items: [
     historyResult(),
     historyResult({
-      run_id: "5b1f0c52-0e0d-4b0a-9b53-6a53b8d2f000",
+      run_id: "6c2a1d63-1f1e-4c1b-8c64-7b64c9e3f002",
       outcome: "failed",
       failing_rows: 12,
       finished_at: "2026-11-11T06:05:00Z",
     }),
     historyResult({
-      run_id: "5b1f0c52-0e0d-4b0a-9b53-6a53b8d2efff",
+      run_id: "7d3b2e74-2a2f-4d2c-9d75-8c75dae4f003",
       outcome: "errored",
       failing_rows: null,
       error: "The table could not be read.",

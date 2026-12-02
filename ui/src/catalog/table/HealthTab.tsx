@@ -10,7 +10,7 @@
  * and sees the count the table already carries.
  * @packageDocumentation
  */
-import { type JSX, type ReactNode, useCallback, useEffect, useRef } from "react";
+import { type JSX, lazy, type ReactNode, Suspense, useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "react-router";
 
@@ -24,7 +24,6 @@ import { formatBytes } from "../format";
 import { effectWord, firedLines, judged } from "./health";
 import { OUTCOME_GLYPHS, SIGNAL_NAMES, SIGNAL_STATES, wordOr, wordText } from "./healthWords";
 import { useAddressDialog, useDialogLink } from "./addressDialog";
-import { CheckHistoryDialog } from "./CheckHistoryDialog";
 import { SignalState, SignalValueCells, SignalWhatCells } from "./signalCells";
 import { SignalHistory } from "./SignalHistory";
 import { TabBody } from "./TabBody";
@@ -63,12 +62,15 @@ interface HealthProps {
   readonly health: TableHealthOut;
 }
 
+/** A check's history, loaded when the address first opens one. */
+const CheckHistoryDialog = lazy(() => import("./CheckHistoryDialog"));
+
 /** The address's key that names the check whose history is open. */
 const CHECK = "check";
 
 /**
  * A check's name as the link that opens its history (`?check=<name>`), the other keys of the
- * address kept.
+ * address kept. A long name breaks between its parts in a narrow cell.
  *
  * @param props - The check.
  * @param props.name - The check's name.
@@ -78,7 +80,7 @@ function CheckLink({ name }: { readonly name: string }): JSX.Element {
   const link = useDialogLink(CHECK, name);
   return (
     <Link className="row-name" {...link}>
-      <VisibleText text={name} name />
+      <VisibleText text={name} breakable name />
     </Link>
   );
 }
@@ -93,13 +95,18 @@ function CheckLink({ name }: { readonly name: string }): JSX.Element {
  * @returns The dialog, or nothing.
  */
 function CheckFromAddress({ health }: HealthProps): JSX.Element | null {
+  const { ref } = useTableData();
   const { asked, close } = useAddressDialog(CHECK);
   const name = health.checks.some((check) => check.name === asked) ? asked : null;
   if (name === null) {
     return null;
   }
   // A new check is a new dialog: nothing read for the last one stays.
-  return <CheckHistoryDialog key={name} name={name} onClose={close} />;
+  return (
+    <Suspense fallback={null}>
+      <CheckHistoryDialog key={name} table={ref} name={name} onClose={close} />
+    </Suspense>
+  );
 }
 
 /**

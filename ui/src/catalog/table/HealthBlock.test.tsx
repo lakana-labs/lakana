@@ -42,7 +42,9 @@ describe("HealthBlock", () => {
     const health_ = await block();
     expect(await within(health_).findByText("Rows dropped")).toBeVisible();
     expect(
-      await within(health_).findByText("Check unique_sale_id failed: 4 rows broke it."),
+      await within(health_).findByText(
+        "Check gold.sales.fact_sales/unique_sale_id failed: 4 rows broke it.",
+      ),
     ).toBeVisible();
   });
 
@@ -62,7 +64,7 @@ describe("HealthBlock", () => {
 
     expect(
       await within(await block()).findByText(
-        "Check unique_sale_id failed: 12 rows broke it. The table was set back to its last good snapshot.",
+        "Check gold.sales.fact_sales/unique_sale_id failed: 12 rows broke it. The table was set back to its last good snapshot.",
       ),
     ).toBeVisible();
   });
@@ -74,8 +76,16 @@ describe("HealthBlock", () => {
           status: 200,
           body: health({
             checks: [
-              checkResult({ name: "unique_sale_id", outcome: "failed", failing_rows: null }),
-              checkResult({ name: "store_exists", outcome: "warned", failing_rows: null }),
+              checkResult({
+                name: "gold.sales.fact_sales/unique_sale_id",
+                outcome: "failed",
+                failing_rows: null,
+              }),
+              checkResult({
+                name: "gold.sales.fact_sales/store_exists",
+                outcome: "warned",
+                failing_rows: null,
+              }),
             ],
           }),
         },
@@ -84,8 +94,8 @@ describe("HealthBlock", () => {
 
     const lines = await within(await block()).findAllByRole("listitem");
     expect(lines.map((line) => line.textContent)).toEqual([
-      "Check unique_sale_id failed.",
-      "Check store_exists warned.",
+      "Check gold.sales.fact_sales/unique_sale_id failed.",
+      "Check gold.sales.fact_sales/store_exists warned.",
     ]);
   });
 
@@ -103,7 +113,7 @@ describe("HealthBlock", () => {
 
     expect(
       await within(await block()).findByText(
-        "Check unique_sale_id could not run: Column amount does not exist.",
+        "Check gold.sales.fact_sales/unique_sale_id could not run: Column amount does not exist.",
       ),
     ).toBeVisible();
   });

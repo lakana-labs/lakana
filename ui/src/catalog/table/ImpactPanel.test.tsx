@@ -214,6 +214,14 @@ describe("ImpactPanel", () => {
     );
     expect(within(shown).getByText("revenue")).toBeVisible();
     expect(within(shown).queryByRole("button", { name: "Show more" })).toBeNull();
+    // Show more is gone, so the panel's heading holds the focus, not the page's body.
+    await waitFor(() => {
+      expect(
+        within(shown).getByRole("heading", {
+          name: "If this table changes: the first 6 things that depend on it",
+        }),
+      ).toHaveFocus();
+    });
     failing = false;
     await user.click(within(shown).getByRole("button", { name: "Try again" }));
 
@@ -223,6 +231,20 @@ describe("ImpactPanel", () => {
     await waitFor(() => {
       expect(row(shown, "margin")).toHaveFocus();
     });
+  });
+
+  it("counts nothing in its heading while the first page shows no row but more follows", async () => {
+    renderShell(TAB, {
+      routes: { [ROUTE]: { status: 200, body: { nodes: [ROOT], edges: [], next_cursor: "c2" } } },
+    });
+
+    const shown = await panel("If this table changes");
+    expect(await within(shown).findByRole("button", { name: "Show more" })).toBeVisible();
+    expect(within(shown).getByRole("heading", { level: 2 })).toHaveTextContent(
+      /^If this table changes$/,
+    );
+    expect(shown).not.toHaveTextContent(/the first 0/);
+    expect(within(shown).queryByText("Nothing declared depends on this table.")).toBeNull();
   });
 
   it("says so when nothing declared depends on the table", async () => {

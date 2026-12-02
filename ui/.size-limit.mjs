@@ -470,8 +470,10 @@ const NAMED_LIMITS = [
   // Measured 5.59 kB (2026-11-17) + 10 %: Show source, the file's dialog with its numbered lines and
   // the visible marks, which the table page's Defined in and a failed task's controls share; it
   // loads with whichever of the two is opened first.
-  // #832: raised to the measured 6.24 kB (2026-12-02) + 10 %: the chunk's code is unchanged; the
-  // table page's new dialogs share its dialog parts, which moved the minifier's names.
+  // #832: raised to the measured 6.24 kB (2026-12-02) + 10 %. The bundler keeps the table page's
+  // strings (tableStrings.ts) in this chunk, and they grew by those of the check history, the
+  // Signal history, Used by and How does this join to… (1.41 kB gzipped code, the same as on main;
+  // strings 4.33 kB on main, 4.87 kB now).
   { name: "Show source", prefix: "SourceButton-", limit: "6.86 kB" },
   // Measured 21.97 kB (2026-11-13) + 10 %: the Preview tab, almost all of it React Aria's Table
   // (the grid with one tab stop and the arrow keys inside), with the run's polling and cancelling,
@@ -500,9 +502,11 @@ const NAMED_LIMITS = [
   // and readers (the names for an administrator, the count for everyone else) and the focus on
   // #readers. It loads only when the Health tab is opened.
   // #856: measured 2.65 kB (2026-11-28) + 10 %, its lists sorting by every column.
-  // #832: raised to the measured 4.13 kB (2026-12-02) + 10 %, with each check's result history in
-  // a dialog the address opens (`?check=`) and the Signal history panel, both page by page.
-  { name: "the Health tab", prefix: "HealthTab-", limit: "4.54 kB" },
+  // #832: raised to the measured 3.97 kB (2026-12-02) + 10 %, with the Signal history panel, page
+  // by page, and the lazy import of each check's result history, a dialog the address opens
+  // (`?check=`) whose code loads with its own chunk (CheckHistoryDialog-, 1.75 kB, within the
+  // shared on-demand limit); the import's list of chunks to preload is about 0.3 kB of this.
+  { name: "the Health tab", prefix: "HealthTab-", limit: "4.37 kB" },
   // Measured 2.24 kB (2026-11-13) + 10 %: the Access tab, what the person may do and why, and for
   // an administrator the grants level by level, the row filters and the column masks. It loads
   // only when the Access tab is opened.
@@ -513,9 +517,11 @@ const NAMED_LIMITS = [
   // Measured 1.01 kB (2026-11-16, `npm run size`) + 10 %: the References tab, its two flat panels of references,
   // the hidden counts and the focus after Try again. It loads only when the tab is opened.
   // #856: measured 1.12 kB (2026-11-28) + 10 %, its lists sorting by every column.
-  // #832: raised to the measured 2.54 kB (2026-12-02) + 10 %, with How does this join to…: the
-  // table field with its suggestions and every shortest path, the first open.
-  { name: "the References tab", prefix: "ReferencesTab-", limit: "2.79 kB" },
+  // #832: raised to the measured 1.99 kB (2026-12-02) + 10 %, with How does this join to…: its
+  // button, the dialog and its title, and the lazy import of what is under the title (the table
+  // field with its suggestions and every shortest path, the first open), which loads with its own
+  // chunk (JoinPathBody-, 1.5 kB, within the shared on-demand limit).
+  { name: "the References tab", prefix: "ReferencesTab-", limit: "2.2 kB" },
   // Measured 3.04 kB (2026-11-16) + 10 %: an artifact's Versions tab, its versions 100 at a time
   // with current, who stored each and when, the deleted ones, Files one version at a time, the
   // whole version's command, Download with the size and SHA-256 check, the save under the file's

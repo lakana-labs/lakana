@@ -1,6 +1,7 @@
 /**
  * A check's history: every result of one check of the table, newest first, a page at a time, in
- * a dialog the Health tab opens from the address.
+ * a dialog the Health tab opens from the address. It loads with its own chunk, so the history
+ * stays out of the Health tab's.
  *
  * @packageDocumentation
  */
@@ -9,7 +10,7 @@ import { Button, Dialog, Heading, Modal, ModalOverlay } from "react-aria-compone
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
-import { ApiError } from "../../api";
+import { ApiError, type TableRef } from "../../api";
 import { type CheckResultOut, type CheckResultPageOut, listCheckResults } from "../../api/history";
 import { jobRunPath } from "../../jobs/paths";
 import { DialogClose } from "../../shell/DialogClose";
@@ -22,11 +23,15 @@ import { useResource } from "../../shell/useResource";
 import { When } from "../cells";
 import { ReadFailed } from "../ReadFailed";
 import { OUTCOME_GLYPHS, wordOr } from "./healthWords";
-import { useTableData } from "./TableContext";
 import "./tableStrings";
 
 /** Properties of {@link CheckHistoryDialog}. */
 export interface CheckHistoryDialogProps {
+  /**
+   * The table whose Health tab opened it. A prop, not the page's context, so that the dialog's
+   * chunk does not import the table page's.
+   */
+  readonly table: TableRef;
   /** The check's name, `<namespace>.<table>/<check>`. */
   readonly name: string;
   /** Closes the dialog: Close, ×, Escape and a press outside it all call it. */
@@ -93,19 +98,24 @@ function ResultRow({ result, environment }: ResultRowProps): JSX.Element {
 /**
  * The dialog: its title names the check; under it the check's results, newest first, each row
  * opening its run, and Show more while the server has another page, which moves the focus to the
- * first new row. It says while the first page reads, when the check has no result, and how many
+ * first new row, or to the title when the page brought none and no more, or failed. It says while the first page reads, when the check has no result, and how many
  * results were left out because they check a table the reader may not read. A reader who may not
  * read the environment (403) is told why and whom to ask, with no Try again; any other failure
- * says why with Try again, which reads the page that failed once more.
+ * says why with Try again, which reads the page that failed once more, the focus on the title
+ * meanwhile.
  *
- * @param props - The check and the close handler.
+ * @param props - The table, the check and the close handler.
+ * @param props.table - The table whose Health tab opened it.
  * @param props.name - The check's name.
  * @param props.onClose - Closes the dialog.
  * @returns The dialog.
  */
-export function CheckHistoryDialog({ name, onClose }: CheckHistoryDialogProps): JSX.Element {
+export default function CheckHistoryDialog({
+  table: ref,
+  name,
+  onClose,
+}: CheckHistoryDialogProps): JSX.Element {
   const { t } = useTranslation();
-  const { ref } = useTableData();
   const { environment } = ref;
   const table = `${ref.namespace}.${ref.name}`;
   const load = useCallback(
@@ -118,21 +128,33 @@ export function CheckHistoryDialog({ name, onClose }: CheckHistoryDialogProps): 
   const [later, setLater] = useState<readonly CheckResultPageOut[]>([]);
   const [loadingMore, setLoadingMore] = useState(false);
   const [laterError, setLaterError] = useState<unknown>(null);
-  // How many rows there were when Show more was pressed: the first row after them takes the focus.
+  // How many rows there were when Show more was pressed; null when no page is awaited.
   const focusFrom = useRef<number | null>(null);
   const holder = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const pages = first.data === undefined ? [] : [first.data, ...later];
   const results = pages.flatMap((page) => page.items);
   const hidden = pages.reduce((sum, page) => sum + page.hidden, 0);
   const cursor = pages.at(-1)?.next_cursor ?? null;
+  // No dependency list on purpose: it runs after every render, and `focusFrom` says when to act.
   useEffect(() => {
     const from = focusFrom.current;
-    if (from === null || results.length <= from) {
+    if (from === null || loadingMore) {
       return;
     }
     focusFrom.current = null;
-    // The rows are rendered once there are more than before, so the first new one is there.
-    ((holder.current as HTMLElement).querySelectorAll("tbody a")[from] as HTMLElement).focus();
+    // A failed page took Show more away: the title takes the focus, above what says why.
+    if (laterError !== null) {
+      (heading.current as HTMLHeadingElement).focus();
+      return;
+    }
+    // The page is in: its first row's link takes the focus; with none, and Show more gone, the title.
+    const link = (holder.current as HTMLElement).querySelectorAll<HTMLElement>("tbody a")[from];
+    if (link !== undefined) {
+      link.focus();
+    } else if (cursor === null) {
+      (heading.current as HTMLHeadingElement).focus();
+    }
   });
   const more = (): void => {
     focusFrom.current = results.length;
@@ -144,11 +166,19 @@ export function CheckHistoryDialog({ name, onClose }: CheckHistoryDialogProps): 
         setLater((previous) => [...previous, page]);
       },
       (error: unknown) => {
-        focusFrom.current = null;
         setLoadingMore(false);
         setLaterError(error);
       },
     );
+  };
+  // Try again gives way to the reading line or to Show more: the title keeps the focus meanwhile.
+  const retry = (): void => {
+    (heading.current as HTMLHeadingElement).focus();
+    first.reload();
+  };
+  const retryMore = (): void => {
+    (heading.current as HTMLHeadingElement).focus();
+    more();
   };
   const refused = [first.failure, laterError].some(
     (error) => error instanceof ApiError && error.status === 403,
@@ -164,7 +194,7 @@ export function CheckHistoryDialog({ name, onClose }: CheckHistoryDialogProps): 
       first.busy || first.error === null ? (
         <p role="status">{t("table.healthTab.checkHistory.reading")}</p>
       ) : (
-        <ReadFailed message={first.error} onRetry={first.reload} />
+        <ReadFailed message={first.error} onRetry={retry} />
       );
   } else {
     body = (
@@ -214,7 +244,7 @@ export function CheckHistoryDialog({ name, onClose }: CheckHistoryDialogProps): 
             </div>
           )
         ) : (
-          <ReadFailed message={problemText(t, laterError)} onRetry={more} />
+          <ReadFailed message={problemText(t, laterError)} onRetry={retryMore} />
         )}
       </div>
     );
@@ -224,7 +254,7 @@ export function CheckHistoryDialog({ name, onClose }: CheckHistoryDialogProps): 
       <Modal className="float dialog check-history-dialog">
         <Dialog className="palette-dialog dialog-framed">
           <div className="dialog-body">
-            <Heading slot="title" level={2}>
+            <Heading slot="title" level={2} tabIndex={-1} ref={heading}>
               {t("table.healthTab.checkHistory.title", { check: markedName(name) })}
             </Heading>
             {body}

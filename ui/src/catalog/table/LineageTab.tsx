@@ -232,7 +232,8 @@ async function readWay(
  * by default, at most ten), and reads again when a step button or Back changes it. A failed
  * read says why with Try again; the focus then goes to the tab, because the button is gone.
  * Beside it, it reads the table's run lineage for when each input last fed the table; when that
- * fails or is refused, the lineage shows without those times and without an error. Below it,
+ * fails or is refused, the lineage shows without those times and without an error; Try again
+ * reads it again with the lineage. Below it,
  * "If this table changes" reads and shows what depends on the table, whatever the lineage
  * answered: a table with nothing drawn may still have checks, row filters or terms.
  *
@@ -277,6 +278,8 @@ export default function LineageTab(): JSX.Element {
           arm();
           up.reload();
           down.reload();
+          // The run lineage too: a failure that broke the lineage may have broken it as well.
+          runLineage.reload();
         }}
       />
     );

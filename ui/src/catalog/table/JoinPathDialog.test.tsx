@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import type { JoinPathsOut } from "../../api/graph";
 import { references } from "../../test/manage";
@@ -40,9 +40,12 @@ async function openDialog(
     },
   });
   await shell.user.click(await screen.findByRole("button", { name: "How does this join to…" }));
+  // The title comes with the dialog, so it is named at once; what is under the title loads on
+  // demand, so the field may come a moment later.
   const dialog = await screen.findByRole("dialog", {
     name: "How fact_sales joins to another table",
   });
+  await within(dialog).findByRole("combobox", { name: "Table" });
   return { ...shell, dialog };
 }
 
@@ -95,6 +98,13 @@ function joinRequests(shell: RenderedShell): string[] {
 }
 
 describe("JoinPathDialog", () => {
+  // The dialog's content loads on demand, and its first load transforms the name picker and its
+  // suggestions: longer than a `findBy` waits under coverage. Loaded here, each test still opens
+  // it through the dialog's `lazy`.
+  beforeAll(async () => {
+    await import("./JoinPathBody");
+  });
+
   it("shows the first shortest path open with its steps and join columns", async () => {
     const shell = await openDialog({ status: 200, body: manyPaths(1) });
     await ask(shell, "gold.dim_region");

@@ -308,7 +308,9 @@ describe("SignalHistory", () => {
     const history = await section("Signal history");
     expect(await within(history).findByRole("alert")).toHaveTextContent("The health store broke.");
     expect(screen.getAllByRole("alert")).toHaveLength(1);
-    expect(within(await section("Checks")).getByText("unique_sale_id")).toBeVisible();
+    expect(
+      within(await section("Checks")).getByText("gold.sales.fact_sales/unique_sale_id"),
+    ).toBeVisible();
     expect(within(await section("Signals")).getByText("Within its band")).toBeVisible();
     expect(within(history).queryByRole("region")).toBeNull();
 
