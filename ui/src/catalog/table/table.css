@@ -547,16 +547,6 @@
   margin-bottom: 0;
 }
 
-/* A list of facts without a detail page: its rows open nothing, so no hover and no chevron
-   (Still Water: something without a detail page is not a row that opens). */
-.list-static tr:hover {
-  background: none;
-}
-
-.list-static td {
-  overflow-wrap: anywhere;
-}
-
 /* The checks and signals scroll in their own region on a narrow screen rather than break a word
    into pieces: no word breaks inside, an identifier only after "_", "." or "/" (VisibleText's
    breakable), and the headers and the short columns (a signal's kind, its effect and when it last

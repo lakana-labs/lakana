@@ -87,9 +87,15 @@ function HistoryRow({ environment, runId, asset, entry }: HistoryRowProps): JSX.
   const bytes = (value: number | null): JSX.Element | string =>
     value === null ? unmeasured : formatBytes(value, i18n.language);
   const figures = {
+    // Only a running attempt has not finished; one that ended without a known time (lost,
+    // released) was not measured.
     duration:
       entry.duration_seconds === null ? (
-        <Unknown words={t("jobs.duration.notFinished")} />
+        <Unknown
+          words={t(
+            entry.status === "running" ? "jobs.duration.notFinished" : "jobs.attempts.notMeasured",
+          )}
+        />
       ) : (
         formatDuration(entry.duration_seconds, t)
       ),
@@ -145,9 +151,10 @@ export interface TaskHistoryProps {
 }
 
 /**
- * The task's attempts across its job's runs, newest first, as the server lists them, with Show
- * more while the server has another page. Once a page arrives, its first row takes the focus, or
- * the panel's heading when it brought none and no more, or failed. It says while the first page
+ * The task's attempts across its job's runs, newest first, as the server lists them (each row
+ * opens that run's task page), with Show more while the server has another page. Once a page
+ * arrives, its first row takes the focus, or the panel's heading when it brought none and no
+ * more, or failed. It says while the first page
  * reads, and that the task has not run before only when the server has no attempt at all. A
  * reader who may not read the environment's runs (403) is told why and whom to ask, with no Try
  * again; an unknown job or task (404, 409, 422) shows the server's sentence; any other failure
@@ -231,7 +238,7 @@ export default function TaskHistory({
           // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
           tabIndex={0}
         >
-          <table className="list list-static">
+          <table className="list">
             <thead>
               <tr>
                 <th scope="col">{t(`${WORDS}.columns.run`)}</th>

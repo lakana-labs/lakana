@@ -2,8 +2,8 @@
  * The calls of the Jobs screen: an environment's jobs, the runs of every environment and the
  * failed ones, a job and its runs, a run with its tasks, a task's log and its history across
  * runs, starting, pausing and resuming a job, testing its webhook and reading the delivery,
- * cancelling and resuming a run, and the rows a failed check found. The same routes `lakana jobs`, `lakana job`, `lakana runs` and
- * `lakana check` use.
+ * cancelling and resuming a run, and the rows a failed check found. The same routes
+ * `lakana jobs`, `lakana job`, `lakana runs`, `lakana task history` and `lakana check` use.
  *
  * @packageDocumentation
  */

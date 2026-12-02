@@ -197,3 +197,13 @@ it("leaves no literal 32 px minimum height (a control's) in any stylesheet", () 
     expect(css, path).not.toMatch(/min-height:\s*32px/);
   }
 });
+
+it("keeps a list of facts without hover on every page, after the hover of a list that opens", () => {
+  const table = readFileSync(resolve(import.meta.dirname, "../catalog/table/table.css"), "utf8");
+  expect(table).not.toMatch(/\.list-static/);
+  const hover = screen.indexOf(".list tbody tr:hover");
+  const still = screen.search(/\.list-static tbody tr:hover\s*{[^}]*background:\s*none;/);
+  expect(hover).toBeGreaterThan(-1);
+  expect(still).toBeGreaterThan(hover);
+  expect(screen).toMatch(/\.list-static td\s*{[^}]*overflow-wrap:\s*anywhere;/);
+});

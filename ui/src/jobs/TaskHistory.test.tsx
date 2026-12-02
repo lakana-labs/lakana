@@ -145,7 +145,8 @@ describe("TaskHistory", () => {
     const { server } = open(page([THIS_FAILED, THIS_TIMED_OUT, EARLIER]));
 
     const list = await table();
-    expect(list).toHaveClass("list", "list-static");
+    expect(list).toHaveClass("list");
+    expect(list).not.toHaveClass("list-static");
     expect(
       within(list)
         .getAllByRole("columnheader")
@@ -202,6 +203,10 @@ describe("TaskHistory", () => {
         run_id: `${String(index)}a2b3c4d-5e6f-4071-8293-a4b5c6d7e8f${String(index)}`,
         status,
         started_at: `2026-11-1${String(index)}T01:00:0${String(index)}Z`,
+        // A running attempt has not finished; a lost one ended with no time the server knows.
+        ...(status === "running" || status === "lost"
+          ? { finished_at: null, duration_seconds: null }
+          : {}),
       }),
     );
     const unmeasured = aHistoryEntry({
@@ -224,10 +229,12 @@ describe("TaskHistory", () => {
       expect(label).toHaveClass("pill", tint);
       expect(label?.querySelector("svg")).not.toBeNull();
     });
+    expect(cells(all[6] as HTMLElement)[3]).toBe("–Not finished yet");
+    expect(cells(all[3] as HTMLElement)[3]).toBe("–Not measured");
     const last = all.at(-1) as HTMLElement;
     expect(last.querySelector(".status-label")).toBeNull();
     expect(cells(last).slice(3)).toEqual([
-      "–Not finished yet",
+      "–Not measured",
       "–Not measured",
       "–Not measured",
       "–Not measured",
