@@ -3,6 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { preloadJobsScreen } from "../test/jobs";
 import { renderShell } from "../test/render";
+import { ADMIN_SESSION } from "../test/server";
 
 const AT = "2026-11-10T08:00:00Z";
 
@@ -165,6 +166,49 @@ describe("Attention", () => {
     );
 
     expect(await within(await region()).findByText("Nothing needs your attention.")).toBeVisible();
+  });
+
+  it("asks a person linked to the identity provider to confirm there first, and sends nothing", async () => {
+    const credential = {
+      id: "c1",
+      actions: ["rotate"],
+      repository: "analytics",
+      path: "assets/gold/f.sql",
+      line: 3,
+      rule: "aws-access-token",
+      commit: "c".repeat(40),
+      versions: 1,
+    };
+    const assign = vi.fn();
+    vi.stubGlobal("location", { assign, pathname: "/", search: "" });
+    const rotated = "POST /api/v1/environments/prod/stored-credentials/c1/rotated";
+    const { user, server } = renderShell("/", {
+      routes: {
+        ...answering([
+          { ...once("credential_stored", "prod", "assets/gold/f.sql", "v1"), credential },
+        ]),
+        "GET /api/v1/sign-in/session": {
+          status: 200,
+          body: { ...ADMIN_SESSION, step_up_until: null, provider_linked: true },
+        },
+        "POST /api/v1/sign-in/oidc/step-up/start": {
+          status: 200,
+          body: { authorization_url: "https://id.example.org/authorize" },
+        },
+        [rotated]: { status: 200, body: { marked: 1 } },
+      },
+    });
+
+    const list = await region();
+    await user.click(await within(list).findByRole("button", { name: /assets\/gold\/f\.sql/ }));
+
+    await waitFor(() => {
+      expect(assign).toHaveBeenCalledWith("https://id.example.org/authorize");
+    });
+    expect(server.sent.map((request) => `${request.method} ${request.path}`)).not.toContain(
+      rotated,
+    );
+    vi.unstubAllGlobals();
   });
 
   it("says why the server refused to mark it, and offers no button without the right", async () => {

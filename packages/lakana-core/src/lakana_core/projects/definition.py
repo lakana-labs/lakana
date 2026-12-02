@@ -1011,10 +1011,8 @@ def table_definition_file(
     if content is None:
         return _refused(definition, DefinitionReason.NOT_RECORDED)
     record = ScanRecord.from_json(row.credential_scan_json)
-    key = text_key(content, row.path)
     hider = TextHider(
-        stored_spans(session, [key]),
-        scanned=record is not None,
+        stored_spans(session, [text_key(content, row.path)]),
         allow=() if record is None else record.allow,
     )
     shown_text = hider.text(content, row.path, whole_file=True)

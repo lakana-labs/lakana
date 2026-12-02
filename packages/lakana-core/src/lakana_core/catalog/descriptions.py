@@ -371,6 +371,9 @@ def _masked_entries(
     The texts a deploy writes onto the catalog (descriptions, labels, column texts, their
     translations) come from the asset's `metadata`; each string there is shown with the spans the
     deploy or the sweep stored for it (`credential_texts`), so the catalog never holds the value.
+    A string without a stored row has not been scanned (a rollback to a version the sweep has not
+    reached) and is written as nothing; the sweep writes it again once it has scanned the
+    version.
 
     Parameters
     ----------
@@ -393,10 +396,9 @@ def _masked_entries(
             [
                 text_key(text)
                 for entry in entries.values()
-                for text in manifest_strings({"assets": [{"metadata": entry.get("metadata")}]})
+                for text, _ in manifest_strings({"assets": [{"metadata": entry.get("metadata")}]})
             ],
         ),
-        scanned=True,
         allow=allow,
     )
     masked: dict[str, Mapping[str, Any]] = {}

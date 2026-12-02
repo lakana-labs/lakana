@@ -559,8 +559,8 @@ def _gate_content(
     hider
         The version's stored spans (`TextHider`). In SQL that is shown, each value that looks like
         a credential is shown as ``••••``; `normalized_sql`, regenerated from `sql` without its
-        comments, is withheld when `sql` hides one. A version that has not been scanned has its
-        SQL withheld (`not_scanned`).
+        comments, is withheld when `sql` hides one. SQL without a stored row has not been scanned
+        and is withheld (`not_scanned`).
     texts
         The entry's other keys whose strings are shown whatever the gate says (`metadata` of an
         asset, `description` of a check); a string that has not been scanned becomes `None`.
@@ -570,20 +570,24 @@ def _gate_content(
     for key in texts:
         if key in entry:
             entry[key] = hider.value(entry[key], path)
-    if reason is None and not hider.scanned:
-        reason = DefinitionReason.NOT_SCANNED
     if reason is None:
-        shown_files.add((entry["table"], entry["path"]))
+        at = hider.hidden
+        shown: dict[str, str | None] = {}
         sql = entry.get("sql")
         if isinstance(sql, str):
-            at = hider.hidden
-            entry["sql"] = hider.text(sql, path)
-            if hider.hidden > at:
-                entry.pop("normalized_sql", None)
+            shown["sql"] = hider.text(sql, path)
         normalized = entry.get("normalized_sql")
-        if isinstance(normalized, str):
-            entry["normalized_sql"] = hider.text(normalized, path)
-    else:
+        if hider.hidden > at:
+            entry.pop("normalized_sql", None)
+        elif isinstance(normalized, str):
+            shown["normalized_sql"] = hider.text(normalized, path)
+        if None in shown.values():
+            reason = DefinitionReason.NOT_SCANNED
+            hider.hidden = at
+        else:
+            entry.update(shown)
+            shown_files.add((entry["table"], entry["path"]))
+    if reason is not None:
         for key in _CONTENT_KEYS:
             entry.pop(key, None)
     hidden = hider.hidden - before
@@ -3352,9 +3356,9 @@ class DeployService:
         record = ScanRecord.from_json(version.credential_scan_json)
         hider = TextHider(
             stored_spans(
-                self._session, [text_key(text) for text in manifest_strings(version.manifest_json)]
+                self._session,
+                [text_key(text) for text, _ in manifest_strings(version.manifest_json)],
             ),
-            scanned=record is not None,
             allow=() if record is None else record.allow,
         )
         manifest = dict(version.manifest_json)

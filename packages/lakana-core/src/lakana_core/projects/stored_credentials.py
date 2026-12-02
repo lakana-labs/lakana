@@ -15,13 +15,12 @@ list` show. Neither ever holds a value: a row knows the file, line, rule and com
 from __future__ import annotations
 
 import uuid
-from collections import Counter
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
@@ -30,6 +29,7 @@ from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securab
 from lakana_core.db import db_now
 from lakana_core.errors import NotFoundError
 from lakana_core.identifiers import shown
+from lakana_core.identity.sessions import require_step_up
 from lakana_core.models import (
     LIVE_ENVIRONMENT,
     AuditEventType,
@@ -40,7 +40,7 @@ from lakana_core.models import (
 )
 
 GROUP_LIMIT = 200
-"""The most rows read for one answer, newest first."""
+"""The most groups one answer holds, newest first."""
 
 
 @dataclass(frozen=True)
@@ -88,6 +88,10 @@ def unrotated_groups(
 ) -> list[StoredCredentialGroup]:
     """Read the groups no one has marked rotated, newest first.
 
+    Grouped in the database (a window over environment, repository, file, line and rule), so a
+    line held by many versions is one group with its count, however many there are, and never
+    crowds out another.
+
     Parameters
     ----------
     session
@@ -98,21 +102,39 @@ def unrotated_groups(
     Returns
     -------
     list of StoredCredentialGroup
-        One per environment, repository, file, line and rule, from at most `GROUP_LIMIT` rows.
+        One per environment, repository, file, line and rule; at most `GROUP_LIMIT`.
     """
     if not environment_ids:
         return []
-    rows = session.execute(
+    group = (
+        StoredCredential.environment_id,
+        JobVersion.repository_id,
+        StoredCredential.path,
+        StoredCredential.line,
+        StoredCredential.rule,
+    )
+    ranked = (
         select(
-            StoredCredential.id,
-            StoredCredential.job_version_id,
-            StoredCredential.path,
-            StoredCredential.line,
-            StoredCredential.rule,
-            StoredCredential.found_at,
-            Environment.name,
-            Repository.name,
-            JobVersion.commit_sha,
+            StoredCredential.id.label("id"),
+            StoredCredential.job_version_id.label("version_id"),
+            StoredCredential.path.label("path"),
+            StoredCredential.line.label("line"),
+            StoredCredential.rule.label("rule"),
+            StoredCredential.found_at.label("found_at"),
+            Environment.name.label("environment"),
+            Repository.name.label("repository"),
+            JobVersion.commit_sha.label("commit"),
+            func.row_number()
+            .over(
+                partition_by=group,
+                order_by=(
+                    StoredCredential.found_at.desc(),
+                    JobVersion.created_at.desc(),
+                    StoredCredential.id,
+                ),
+            )
+            .label("rank"),
+            func.count().over(partition_by=group).label("versions"),
         )
         .join(JobVersion, JobVersion.id == StoredCredential.job_version_id)
         .join(Environment, Environment.id == StoredCredential.environment_id)
@@ -122,28 +144,29 @@ def unrotated_groups(
             StoredCredential.rotated_at.is_(None),
             LIVE_ENVIRONMENT,
         )
-        .order_by(
-            StoredCredential.found_at.desc(),
-            JobVersion.created_at.desc(),
-            StoredCredential.id,
-        )
+        .subquery()
+    )
+    rows = session.execute(
+        select(ranked)
+        .where(ranked.c.rank == 1)
+        .order_by(ranked.c.found_at.desc(), ranked.c.id)
         .limit(GROUP_LIMIT)
     ).all()
-    versions: Counter[tuple[str, str, str, int, str]] = Counter()
-    newest: dict[tuple[str, str, str, int, str], tuple[uuid.UUID, uuid.UUID, datetime, str]] = {}
-    for row_id, version_id, path, line, rule, found_at, env, repository, sha in rows:
-        key = (env, repository, path, line, rule)
-        versions[key] += 1
-        newest.setdefault(key, (row_id, version_id, found_at, sha))
-    groups = []
-    for key, (row_id, version_id, found_at, sha) in newest.items():
-        env, repository, path, line, rule = key
-        groups.append(
-            StoredCredentialGroup(
-                row_id, env, repository, path, line, rule, sha, version_id, versions[key], found_at
-            )
+    return [
+        StoredCredentialGroup(
+            row.id,
+            row.environment,
+            row.repository,
+            row.path,
+            row.line,
+            row.rule,
+            row.commit,
+            row.version_id,
+            row.versions,
+            row.found_at,
         )
-    return groups
+        for row in rows
+    ]
 
 
 class StoredCredentialService:
@@ -236,12 +259,16 @@ class StoredCredentialService:
         ------
         PermissionDenied
             Without `MANAGE_ENVIRONMENT`.
+        StepUpRequired
+            In a browser session whose last passkey touch is older than 15 minutes (the
+            maintainer's decision: a stolen session must not silence a security reminder).
         NotFoundError
             If the environment or the row does not exist there.
         """
         self._authz.authorize(
             p, Action.MANAGE_ENVIRONMENT, Securable.environment_scope(environment)
         )
+        require_step_up(p)
         env = self._environment(environment)
         found = self._session.execute(
             select(StoredCredential, Repository.id, Repository.name)

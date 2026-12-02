@@ -13,6 +13,7 @@ from lakana_core.models import CredentialText
 from lakana_core.projects.credential_scan import HIDDEN, MAX_FILE_BYTES, Span, text_key
 from lakana_core.projects.credential_texts import (
     TOO_LARGE_RULE,
+    ShownText,
     TextHider,
     hide_once,
     manifest_strings,
@@ -37,11 +38,27 @@ def test_the_strings_a_project_version_shows() -> None:
         "checks": [{"sql": "c", "description": "d", "name": "not shown"}],
         "edges": [["a", "b"]],
     }
-    assert list(manifest_strings(manifest)) == ["analytics", "x", "y", "s", "n", "t", "c", "d"]
+    manifest["checks"][0]["path"] = "checks/c.sql"
+    assert list(manifest_strings(manifest)) == [
+        ("analytics", "lakana.yaml"),
+        ("x", "lakana.yaml"),
+        ("y", "lakana.yaml"),
+        ("s", ""),
+        ("n", ""),
+        ("t", ""),
+        ("c", "checks/c.sql"),
+        ("d", "checks/c.sql"),
+    ]
     assert list(manifest_strings(None)) == []
     assert list(manifest_strings({"assets": "x"})) == []
-    texts = version_texts({"config": {"repo": "x"}}, [("assets/a.sql", "x")])
-    assert texts == {text_key("x", "assets/a.sql"): ("x", "assets/a.sql"), text_key("x"): ("x", "")}
+    texts = version_texts(
+        {"config": {"repo": "x"}, "checks": [{"path": "checks/c.sql", "sql": "x"}]},
+        [("assets/a.sql", "x")],
+    )
+    assert texts == {
+        text_key("x", "assets/a.sql"): ShownText("x", "assets/a.sql", ("assets/a.sql",)),
+        text_key("x"): ShownText("x", "", ("lakana.yaml", "checks/c.sql")),
+    }
 
 
 def test_a_text_too_large_to_scan_is_covered_whole() -> None:
@@ -51,13 +68,27 @@ def test_a_text_too_large_to_scan_is_covered_whole() -> None:
     assert spans_of(f"k = '{_AWS}'") == [(5, 25, "aws-access-token", False)]
 
 
-def test_version_spans_keep_texts_with_a_span_and_stop_between_texts() -> None:
-    """Clean texts are left out; a stop before a text gives nothing."""
+def test_version_spans_keep_every_text_and_stop_between_texts() -> None:
+    """Clean texts get an empty row; known ones are not scanned; a stop leaves the rest out."""
     texts = version_texts({"config": {"a": f"k={_AWS}", "b": "plain"}}, [])
-    found = version_spans(texts)
-    assert found is not None
-    assert list(found) == [text_key(f"k={_AWS}")]
-    assert version_spans(texts, lambda: True) is None
+    found, complete = version_spans(texts)
+    assert complete
+    assert found == {
+        text_key(f"k={_AWS}"): [(2, 22, "aws-access-token", False)],
+        text_key("plain"): [],
+    }
+    known = {text_key("plain"): [(0, 1, "r", False)]}
+    assert version_spans(texts, known=known)[0][text_key("plain")] == [(0, 1, "r", False)]
+    assert version_spans(texts, lambda: True) == ({}, False)
+
+
+def test_a_comment_in_the_file_excuses_the_same_value_in_its_strings() -> None:
+    """A value `lakana.yaml` excuses with a comment is excused in its config strings too."""
+    texts = version_texts({"config": {"properties": {"source": f"k={_AWS}"}}}, [])
+    found, _ = version_spans(texts, excused={"lakana.yaml": frozenset({_AWS})})
+    assert found[text_key(f"k={_AWS}")] == [(2, 22, "aws-access-token", True)]
+    other, _ = version_spans(texts, excused={"assets/a.sql": frozenset({_AWS})})
+    assert other[text_key(f"k={_AWS}")] == [(2, 22, "aws-access-token", False)]
 
 
 def test_stored_spans_are_kept_once_and_read_back(session: Session) -> None:
@@ -73,18 +104,18 @@ def test_stored_spans_are_kept_once_and_read_back(session: Session) -> None:
 
 
 def test_the_hider_applies_spans_and_withholds_what_was_not_scanned() -> None:
-    """A scanned version shows a text without spans; an unscanned one withholds it."""
+    """A text with a row (empty or not) is shown with its spans hidden; one without is withheld."""
     text = f"k={_AWS}"
     spans = {text_key(text): [(2, 22, "aws-access-token", False)]}
-    hider = TextHider(spans, scanned=True)
+    hider = TextHider({**spans, text_key("plain"): []})
     assert hider.value({"a": [text, "plain", 3]}, "lakana.yaml") == {
         "a": [f"k={HIDDEN}", "plain", 3]
     }
     assert hider.hidden == 1
-    assert TextHider(spans, scanned=False).value(["plain", text], None) == [None, f"k={HIDDEN}"]
-    allowed = TextHider(spans, scanned=True, allow=("assets/",))
+    assert TextHider(spans).value(["plain", text], None) == [None, f"k={HIDDEN}"]
+    allowed = TextHider(spans, allow=("assets/",))
     assert allowed.text(text, "assets/a.sql") == text
-    whole = TextHider({text_key(text, "assets/a.sql"): spans[text_key(text)]}, scanned=False)
+    whole = TextHider({text_key(text, "assets/a.sql"): spans[text_key(text)]})
     assert whole.text(text, "assets/a.sql", whole_file=True) == f"k={HIDDEN}"
     assert whole.text(text, "assets/a.sql") is None
 

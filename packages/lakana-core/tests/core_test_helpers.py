@@ -1397,10 +1397,10 @@ def deploy_files(
     session.add(version)
     session.flush()
     if scanned:
-        found = version_spans(
+        found, _ = version_spans(
             version_texts(version.manifest_json, [(r.path, r.text) for r in files])
         )
-        store_spans(session, found or {})
+        store_spans(session, found)
     pointer = session.get(EnvironmentDeployment, (env_id, repo.id))
     if pointer is None:
         session.add(

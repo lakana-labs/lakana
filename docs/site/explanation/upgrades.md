@@ -158,14 +158,17 @@ for Python 3.10 to 3.14).
 
 The first start of the workers after the upgrade scans every project version deployed before,
 once, in the background (the worker with the scheduler role, in its hourly sweep, five minutes at
-a time until all are done; two sweeps that overlap split the versions). Nothing is
-blocked. **Until a version is scanned, Lakana does not show its files' texts:** Defined in and
+a time until all are done; the versions environments run first, then the newest; two sweeps
+that overlap split the versions). A version whose scan takes more than two minutes is recorded as
+incomplete and the sweep moves on; the texts it did not reach stay withheld until a new commit is
+deployed. Nothing is blocked. **Until a version is scanned, Lakana does not show its files' texts:** Defined in and
 the project version say `not_scanned` ("Lakana has not yet checked this file for credentials"),
 and the version's other texts are left out. Each line the scan finds is hidden from then on,
 logged with the code `credential_stored`, and listed under **Needs your attention** on Home, for
 everyone who may read its environment, with the file, the line and the commit, until someone who
-may manage the environment marks it rotated (**I rotated it** on the row, `lakana
-stored-credential rotated ID`, or the REST API; the audit log records it as `CREDENTIAL_ROTATED`).
+may manage the environment marks it rotated (**I rotated it** on the row, which asks for a passkey
+touch first, `lakana stored-credential rotated ID`, or the REST API; the audit log records it as
+`CREDENTIAL_ROTATED`).
 **Rotate each of those credentials:** it has been stored since that deploy. A version whose code archive
 is gone from storage or damaged is recorded as unread: its findings are not known, but the texts
 Lakana shows of it are checked all the same, from the database.

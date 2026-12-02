@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import gzip
 import io
+import random
+import string
 import tarfile
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -26,6 +29,7 @@ from lakana_core.projects.credential_scan import (
     ScanRecord,
     ScanStopped,
     StoredFinding,
+    _drop_generic,
     _secret_span,
     allowed_path,
     apply_spans,
@@ -80,6 +84,12 @@ def test_a_password_in_a_url_is_found_by_lakanas_own_rule() -> None:
         "{{password}}",
         "<password>",
         "%DB_PASSWORD%",
+        "{password}",
+        "{pg_password}",
+        "%(password)s",
+        "#{db_password}",
+        "$(PG_PASSWORD)",
+        ":password",
         "**********",
         "xxxxxxxxxx",
         "password12",
@@ -102,14 +112,17 @@ def test_a_placeholder_in_a_url_is_no_credential(placeholder: str) -> None:
     ("password", "found"),
     [
         ("pw12345", False),
-        ("abcdefgh", False),
-        ("abcdefgh1", True),
+        ("aaaaaaab", False),
+        ("aabbccdd", False),
+        ("abcdefgh", True),
+        ("Pa55w0rd!", True),
+        ("orders2024", True),
         ("aaaaaaaaaaaaaaaaaaaa", False),
         ("Tr0ub4dor3", True),
     ],
 )
 def test_a_urls_password_needs_8_characters_and_some_randomness(password: str, found: bool) -> None:
-    """Shorter than 8, or not above 3 bits a character (8 different ones give 3.0): no match.
+    """At least 8 characters and 2.5 bits a character: `aabbccdd` has 2.0, `abcdefgh` 3.0.
 
     Parameters
     ----------
@@ -120,6 +133,12 @@ def test_a_urls_password_needs_8_characters_and_some_randomness(password: str, f
     """
     text = f"x = 'postgresql://etl:{password}@db/sales'\n"
     assert bool(scan_text("assets/a.py", text)) is found
+
+
+def test_a_url_with_no_user_name_is_found() -> None:
+    """Redis and others take only a password: ``redis://:password@host``."""
+    found = scan_text("assets/a.py", "x = 'redis://:" + "Xk9mQ2vL7pR4@cache:6379'\n")
+    assert [f.rule for f in found] == ["url-credentials"]
 
 
 def test_a_comment_in_the_files_syntax_excuses_its_line_only() -> None:
@@ -190,6 +209,90 @@ def test_a_hostile_allow_pattern_cannot_stall_a_match() -> None:
     assert not glob_matches("assets/" + "*a" * 240 + "b", "assets/" + "a" * 2000 + ".sql")
     assert not glob_matches("/".join(["**"] * 200) + "/x", "/".join(["a"] * 2000))
     assert time.perf_counter() - started < 2.0
+
+
+def _random(
+    draw: random.Random, size: int, letters: str = string.ascii_letters + "0123456789"
+) -> str:
+    """Draw a made-up value.
+
+    Parameters
+    ----------
+    draw
+        The seeded generator.
+    size
+        Its length.
+    letters
+        What it is made of.
+
+    Returns
+    -------
+    str
+        The value.
+    """
+    return "".join(draw.choices(letters, k=size))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        lambda draw: f"key={_random(draw, 14)}\n",
+        lambda draw: f"token: {_random(draw, 20)}\n",
+        lambda draw: f'password = "{_random(draw, 20)}"\n',
+        lambda draw: "aws = 'AKIA" + _random(draw, 16, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") + "'\n",
+    ],
+)
+def test_a_file_dense_with_findings_is_scanned_in_bounded_time(
+    line: Callable[[random.Random], str],
+) -> None:
+    """Thousands of findings in 64 KiB: linear (the 1 MiB case is below, marked slow)."""
+    draw = random.Random(1)
+    text = "".join(line(draw) for _ in range(4_000))[: 64 * 1024]
+    started = time.perf_counter()
+    found = scan_text("assets/a.sql", text)
+    assert len(found) > 1_000
+    assert time.perf_counter() - started < 5.0
+
+
+@pytest.mark.slow
+def test_a_file_of_1_mib_dense_with_findings_is_scanned_in_bounded_time() -> None:
+    """The review's file: some 40,000 findings in 1 MiB, about 3 s (a minute when quadratic)."""
+    draw = random.Random(1)
+    text = "".join(f"key={_random(draw, 14)}\n" for _ in range(80_000))[: 1024 * 1024]
+    started = time.perf_counter()
+    assert len(scan_text("assets/a.sql", text)) > 30_000
+    assert time.perf_counter() - started < 60.0
+
+
+def test_one_long_line_dense_with_findings_is_scanned_in_bounded_time() -> None:
+    """A line's allowlists and excuse are checked once, however many findings it holds."""
+    draw = random.Random(2)
+    text = " ".join(f"key={_random(draw, 14)}" for _ in range(4_000))[: 64 * 1024]
+    started = time.perf_counter()
+    assert len(scan_text("assets/a.sql", text)) > 1_000
+    assert time.perf_counter() - started < 5.0
+
+
+def test_dropping_generic_findings_takes_n_log_n() -> None:
+    """100,000 findings on one line, half generic: the step that took a minute is instant."""
+    found = [
+        Finding("a", 1, "generic-api-key" if number % 2 else "aws-access-token", start, start + 5)
+        for number, start in enumerate(range(0, 1_000_000, 10))
+    ]
+    started = time.perf_counter()
+    kept = _drop_generic(found)
+    assert len(kept) == 100_000
+    assert time.perf_counter() - started < 2.0
+    covered = [Finding("a", 1, "aws-access-token", 0, 10), Finding("a", 1, "generic-api-key", 2, 8)]
+    assert _drop_generic(covered) == covered[:1]
+
+
+def test_a_generic_finding_a_specific_one_covers_is_dropped_only_on_its_line() -> None:
+    """The aws rule covers the generic finding on its line; a lone generic one stays."""
+    aws = "AKIA" + "Z3MXQ7LPV2KDT4NB"
+    text = f"aws_key = '{aws}'\napi_key = '{aws}'\n"
+    found = scan_text("assets/a.py", text)
+    assert [(f.line, f.rule) for f in found] == [(1, "aws-access-token"), (2, "aws-access-token")]
 
 
 def test_a_scan_of_a_hostile_file_of_1_mib_is_bounded() -> None:

@@ -18,7 +18,7 @@ repository cannot make a scan backtrack. Every pattern of the file compiles unde
 
 Lakana adds one rule of its own to gitleaks' rules, `url-credentials`: a URL with a password in
 it, such as a database connection string (``postgresql://user:password@host/db``), which no
-gitleaks rule finds; the password needs at least 8 characters and an entropy above
+gitleaks rule finds; the password needs at least 8 characters and an entropy of at least
 `URL_PASSWORD_ENTROPY`, and placeholders are passed over.
 """
 
@@ -47,33 +47,39 @@ RULE_SET: str = f"gitleaks {GITLEAKS_VERSION}"
 URL_CREDENTIALS: str = "url-credentials"
 """The id of Lakana's own rule: a password inside a URL."""
 
-URL_PASSWORD_ENTROPY: float = 3.0
-"""The Shannon entropy (bits per character, gitleaks' measure) a URL's password must be above:
-eight different characters give exactly 3.0, so a password needs more variety than that."""
+URL_PASSWORD_ENTROPY: float = 2.5
+"""The Shannon entropy (bits per character, gitleaks' measure) a URL's password must reach, or
+pass: ``Pa55w0rd!`` has 2.95, ``orders2024`` 2.92, eight different characters 3.0."""
+
+URL_PLACEHOLDER: str = (
+    r"(?i)^(?:"
+    r"\$\{[^}]*\}|\$[a-z_][a-z0-9_]*|\$\([^)]*\)|"  # ${VAR}, $VAR, $(VAR)
+    r"\{\{.*\}\}|\{[a-z_][\w.\[\]'\"-]*\}|"  # {{ var }}, {name} (Python format, f-string)
+    r"#\{[^}]*\}|%\([\w.]+\)[sdr]|%[\w.]+%|:[a-z_]\w*|<[^>]*>|"  # #{x}, %(x)s, %X%, :x, <x>
+    r"\*+|x+|\.+|pass(?:word)?\d*|changeme\d*|secret\d*|example)$"
+)
+"""What stands in a URL's password's place and is no credential: a variable of a shell, a
+template, a Python format string or f-string, Ruby, a SQL bind (``${VAR}``, ``$VAR``,
+``$(VAR)``, ``{{ var }}``, ``{name}``, ``#{name}``, ``%(name)s``, ``%NAME%``, ``:name``,
+``<name>``), a run of ``*``, ``x`` or ``.``, and the words password, changeme, secret and
+example."""
 
 _URL_RULE: dict[str, Any] = {
     "id": URL_CREDENTIALS,
     "description": "A URL with a password in it, such as a database connection string.",
     "regex": (
-        r"(?i)\b[a-z][a-z0-9+.-]{1,30}://[^\s:/@'\"\x60]{1,200}:([^\s/@'\"\x60]{8,200})@"
+        r"(?i)\b[a-z][a-z0-9+.-]{1,30}://[^\s:/@'\"\x60]{0,200}:([^\s/@'\"\x60]{8,200})@"
         r"[a-z0-9_.\[\]-]{1,253}"
     ),
     "keywords": ["://"],
     "entropy": URL_PASSWORD_ENTROPY,
-    "allowlists": [
-        {
-            "regexes": [
-                r"(?i)^(?:\$\{[^}]*\}|\$[a-z_][a-z0-9_]*|\{\{.*\}\}|<[^>]*>|%[\w.]+%|\*+|x+|\.+|"
-                r"pass(?:word)?\d*|changeme\d*|secret\d*|example)$"
-            ]
-        }
-    ],
+    "entropy_inclusive": True,
+    "allowlists": [{"regexes": [URL_PLACEHOLDER]}],
 }
 """Lakana's one addition to gitleaks' rules: a password inside a URL, which no gitleaks rule
-finds. The password must be at least 8 characters long and of an entropy above
-`URL_PASSWORD_ENTROPY`; a placeholder in its place is no credential: ``${PASSWORD}``,
-``$PASSWORD``, ``{{ password }}``, ``<password>``, ``%PASSWORD%``, a run of ``*``, ``x`` or
-``.``, and the words password, changeme, secret and example."""
+finds, the user name empty or not (``redis://:password@cache``). The password must be at least
+8 characters long and of an entropy of at least `URL_PASSWORD_ENTROPY`; a `URL_PLACEHOLDER` in
+its place is no credential."""
 
 Target = Literal["secret", "match", "line"]
 """What an allowlist's regexes are matched against."""
@@ -121,7 +127,9 @@ class Allowlist:
         """
         return not self.all_of and any(pattern.search(path) for pattern in self.paths)
 
-    def allows(self, *, secret: str, match: str, line: str, path: str) -> bool:
+    def allows(
+        self, *, secret: str, match: str, line: str, path: str, line_hit: bool | None = None
+    ) -> bool:
         """Say whether this allowlist lets a finding through.
 
         Parameters
@@ -134,6 +142,9 @@ class Allowlist:
             The lines the match is on.
         path
             The file's path.
+        line_hit
+            For an allowlist whose target is the line, whether one of its regexes matches it,
+            when the caller worked it out once for the line; `None` searches.
 
         Returns
         -------
@@ -141,8 +152,11 @@ class Allowlist:
             With ``AND``, every check the allowlist has holds; otherwise a regex or a stopword
             holds (the paths were judged before the scan).
         """
-        target = {"secret": secret, "match": match, "line": line}[self.target]
-        by_regex = any(pattern.search(target) for pattern in self.regexes)
+        if self.target == "line" and line_hit is not None:
+            by_regex = line_hit
+        else:
+            target = {"secret": secret, "match": match, "line": line}[self.target]
+            by_regex = any(pattern.search(target) for pattern in self.regexes)
         lowered = secret.lower()
         by_word = any(word in lowered for word in self.stopwords)
         if not self.all_of:
@@ -171,6 +185,8 @@ class Rule:
         The rule runs only on a text that holds one of them (lower case); empty runs it always.
     entropy
         A secret's Shannon entropy must be above it; 0 checks none.
+    entropy_inclusive
+        The entropy may also equal it (Lakana's own rule; gitleaks' are strict).
     secret_group
         The capture group that holds the secret; 0 for the first that matched.
     path
@@ -186,6 +202,7 @@ class Rule:
     secret_group: int
     path: re2._Regexp | None
     allowlists: tuple[Allowlist, ...]
+    entropy_inclusive: bool = False
 
     @property
     def groups(self) -> int:
@@ -286,6 +303,7 @@ def _rule(raw: Mapping[str, Any]) -> Rule:
         secret_group=int(raw.get("secretGroup", 0)),
         path=None if path is None else _compiled(path),
         allowlists=tuple(_allowlist(table) for table in raw.get("allowlists", ())),
+        entropy_inclusive=bool(raw.get("entropy_inclusive", False)),
     )
 
 

@@ -603,7 +603,7 @@ def deploy_file(
     session.flush()
     store_spans(
         session,
-        version_spans(version_texts(version.manifest_json, [(record.path, record.text)])) or {},
+        version_spans(version_texts(version.manifest_json, [(record.path, record.text)]))[0],
     )
     pointer = session.get(EnvironmentDeployment, (env_id, repo.id))
     if pointer is None:

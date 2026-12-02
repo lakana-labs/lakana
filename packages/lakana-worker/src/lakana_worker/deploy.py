@@ -53,7 +53,7 @@ from lakana_core.models import (
 )
 from lakana_core.projects.asset_model import deploy_hints, normalized_write
 from lakana_core.projects.checks import check_issues, checks_listing, parse_checks
-from lakana_core.projects.credential_scan import block_issues, scan_archive
+from lakana_core.projects.credential_scan import ScanStopped, block_issues, scan_archive
 from lakana_core.projects.credential_texts import version_spans, version_texts
 from lakana_core.projects.dag import build_graph, validate_project
 from lakana_core.projects.deploys import DeclaredConnections, DeployService, connection_issues
@@ -884,7 +884,12 @@ def _deploy(
         project = parse_project_config(checkout.config_text or "", limits=limits)
         config = project.resolved_for(environment_name)
         allow = config.secrets_scan.allow
-        scanned = scan_archive(fetched.archive, allow=allow)
+        try:
+            scanned = scan_archive(
+                fetched.archive, allow=allow, should_stop=lambda: clock() > deadline
+            )
+        except ScanStopped:
+            raise GitError(_TIME_LIMIT_MESSAGE) from None
         credentials = scanned.record(allow, source="deploy", at=datetime.now(UTC))
         assets = parse_assets(checkout.assets, defaults=config.defaults, limits=limits)
         checks = parse_checks(
@@ -990,10 +995,6 @@ def _deploy(
         )
         # Built here, from the model references: the upload below rebinds `resolved`.
         files = source_map_records(checkout.assets, assets, resolved)
-        # The values of every text Lakana will show of the version, so a read only applies them.
-        shown_spans = version_spans(
-            version_texts(manifest, [(record.path, record.text) for record in files])
-        )
         diff = dataclasses.replace(
             diff_manifests(
                 current.manifest_json if current is not None else None,
@@ -1024,6 +1025,19 @@ def _deploy(
                 JobVersion.commit_sha == fetched.sha,
             )
         ).scalar_one_or_none()
+        # The values of every text Lakana will show of the version, so a read only applies them:
+        # of the version this deploy reuses, its own manifest, which an older release wrote.
+        shown_spans, complete = version_spans(
+            version_texts(
+                existing.manifest_json if existing is not None else manifest,
+                [(record.path, record.text) for record in files],
+            ),
+            lambda: clock() > deadline,
+            known=scanned.spans,
+            excused=scanned.excused,
+        )
+        if not complete:
+            raise GitError(_TIME_LIMIT_MESSAGE)
         uploaded: _Upload | None = None
         code_bytes: int | None = None
         if existing is not None:

@@ -27,6 +27,7 @@ from lakana_core.models import (
 )
 from lakana_core.projects.credential_rules import RULE_SET
 from lakana_core.projects.credential_scan import ScanRecord
+from lakana_core.projects.credential_texts import store_spans, version_spans, version_texts
 from lakana_core.projects.definition import NOT_RECORDED_MESSAGE
 from lakana_core.projects.source_map import ProjectFileRecord, write_source_map
 from tests.conftest import AUTH_HEADER
@@ -193,6 +194,8 @@ def _insert_job_version(
             credential_scan_json=ScanRecord(rules=RULE_SET).to_json(),
         )
         session.add(version)
+        session.flush()
+        store_spans(session, version_spans(version_texts(version.manifest_json, []))[0])
         session.commit()
         return version.id
 

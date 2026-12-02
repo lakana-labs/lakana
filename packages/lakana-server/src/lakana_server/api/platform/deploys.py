@@ -631,8 +631,9 @@ def mark_stored_credential_rotated(
     Marks every stored version's row of the same repository, file, line and rule, with who
     and when, and records `CREDENTIAL_ROTATED` in the audit log. A later scan that finds the
     line in another stored version lists it again. Rotate the credential where it was issued
-    first: this changes nothing in storage. Needs `MANAGE_ENVIRONMENT`. Answers 404 when the
-    environment or the row does not exist there.
+    first: this changes nothing in storage. Needs `MANAGE_ENVIRONMENT`; a browser session whose
+    last passkey touch is older than 15 minutes is asked for one first (403 `StepUpRequired`); a
+    token never is. Answers 404 when the environment or the row does not exist there.
 
     Parameters
     ----------

@@ -18,6 +18,8 @@ has a deadline of its own, checked before every version.
 
 from __future__ import annotations
 
+import dataclasses
+import functools
 import logging
 import tarfile
 import time
@@ -47,14 +49,23 @@ from lakana_core.models import (
     StoredCredential,
 )
 from lakana_core.projects.credential_rules import RULE_SET
-from lakana_core.projects.credential_scan import ScanRecord, ScanStopped, scan_archive
-from lakana_core.projects.credential_texts import store_spans, version_spans, version_texts
+from lakana_core.projects.credential_scan import ArchiveScan, ScanRecord, ScanStopped, scan_archive
+from lakana_core.projects.credential_texts import (
+    ShownText,
+    store_spans,
+    version_spans,
+    version_texts,
+)
 from lakana_core.storage.resolver import StorageResolver
 
 logger = logging.getLogger(__name__)
 
 CREDENTIAL_SWEEP_MAX_SECONDS = 300.0
 """Default length of one run; the next sweep goes on where it stopped."""
+
+VERSION_MAX_SECONDS = 120
+"""How long one version's scan may take. A version that needs more is recorded ``unread`` and
+``too_slow`` with what was scanned, and the sweep goes on: no version can hold the others up."""
 
 
 @dataclass(frozen=True)
@@ -137,8 +148,8 @@ def _read_archive(
         return None
 
 
-def _findings(archive: bytes | None, stop: Callable[[], bool], now: datetime) -> ScanRecord:
-    """Scan an archive's project files, or record that it could not be read.
+def _archive_scan(archive: bytes | None, stop: Callable[[], bool]) -> ArchiveScan | None:
+    """Scan an archive's project files.
 
     Parameters
     ----------
@@ -146,30 +157,27 @@ def _findings(archive: bytes | None, stop: Callable[[], bool], now: datetime) ->
         The archive, or `None` when it is gone.
     stop
         Asked before each file.
-    now
-        When the scan runs.
 
     Returns
     -------
-    ScanRecord
-        What it found; ``unread`` for no archive, and for one that is not a tar archive or a
-        truncated or corrupt gzip.
+    ArchiveScan or None
+        What it found; `None` for no archive, and for one that is not a tar archive or a
+        truncated or corrupt gzip (the version is recorded ``unread``).
 
     Raises
     ------
     ScanStopped
         When `stop` said so.
     """
-    unread = ScanRecord(rules=RULE_SET, source="upgrade", at=now, unread=True)
     if archive is None:
-        return unread
+        return None
     try:
-        return scan_archive(archive, should_stop=stop).record((), source="upgrade", at=now)
+        return scan_archive(archive, should_stop=stop)
     except (tarfile.TarError, EOFError, zlib.error, OSError):
-        return unread
+        return None
 
 
-def _shown_texts(session: Session, version_id: uuid.UUID, manifest: object) -> dict[str, Any]:
+def _shown_texts(session: Session, version_id: uuid.UUID, manifest: object) -> dict[str, ShownText]:
     """Give the texts Lakana shows of a version, read from the database.
 
     Parameters
@@ -194,8 +202,31 @@ def _shown_texts(session: Session, version_id: uuid.UUID, manifest: object) -> d
     return version_texts(manifest, [(path, text) for path, text in files])
 
 
+def _version_stop(stop: Callable[[], bool], clock: Callable[[], float], final: float) -> bool:
+    """Say whether one version's scan must end now.
+
+    Parameters
+    ----------
+    stop
+        Whether the run must end.
+    clock
+        The run's clock.
+    final
+        When the version's time is up.
+
+    Returns
+    -------
+    bool
+        When the run must end, or the version had its time.
+    """
+    return stop() or clock() >= final
+
+
 def _claim(session: Session, skipped: set[uuid.UUID]) -> Row[*tuple[Any, ...]] | None:
-    """Lock the oldest unscanned version of a live environment that no other sweep holds.
+    """Lock the next unscanned version of a live environment that no other sweep holds.
+
+    The versions environments run come first, so their texts are shown again soonest; then the
+    newest.
 
     Parameters
     ----------
@@ -223,8 +254,16 @@ def _claim(session: Session, skipped: set[uuid.UUID]) -> Row[*tuple[Any, ...]] |
         )
         .join(Environment, Environment.id == JobVersion.environment_id)
         .join(Repository, Repository.id == JobVersion.repository_id)
+        .outerjoin(
+            EnvironmentDeployment,
+            EnvironmentDeployment.current_job_version_id == JobVersion.id,
+        )
         .where(JobVersion.credential_scan_json.is_(None), LIVE_ENVIRONMENT)
-        .order_by(JobVersion.created_at, JobVersion.id)
+        .order_by(
+            EnvironmentDeployment.environment_id.is_(None),
+            JobVersion.created_at.desc(),
+            JobVersion.id,
+        )
         .limit(1)
         .with_for_update(of=JobVersion, skip_locked=True)
     )
@@ -311,15 +350,35 @@ def sweep_credentials(
                 exc_info=True,
             )
             continue
+        version_stop = functools.partial(_version_stop, stop, clock, clock() + VERSION_MAX_SECONDS)
+
+        too_slow = False
         try:
-            record = _findings(archive, stop, now)
+            scanned_archive = _archive_scan(archive, version_stop)
         except ScanStopped:
-            session.rollback()
-            return CredentialSweepReport(scanned, flagged, unread, failed, stopped=True)
-        spans = version_spans(_shown_texts(session, version_id, manifest), stop)
-        if spans is None:
-            session.rollback()
-            return CredentialSweepReport(scanned, flagged, unread, failed, stopped=True)
+            if stop():
+                session.rollback()
+                return CredentialSweepReport(scanned, flagged, unread, failed, stopped=True)
+            scanned_archive, too_slow = None, True
+        spans, complete = version_spans(
+            _shown_texts(session, version_id, manifest),
+            version_stop,
+            known=None if scanned_archive is None else scanned_archive.spans,
+            excused=None if scanned_archive is None else scanned_archive.excused,
+        )
+        if not complete:
+            if stop():
+                session.rollback()
+                return CredentialSweepReport(scanned, flagged, unread, failed, stopped=True)
+            too_slow = True
+        if scanned_archive is None:
+            record = ScanRecord(
+                rules=RULE_SET, source="upgrade", at=now, unread=True, too_slow=too_slow
+            )
+        else:
+            record = dataclasses.replace(
+                scanned_archive.record((), source="upgrade", at=now), too_slow=too_slow
+            )
         written = session.execute(
             update(JobVersion)
             .where(JobVersion.id == version_id, JobVersion.credential_scan_json.is_(None))
@@ -345,12 +404,23 @@ def sweep_credentials(
                 EnvironmentDeployment.current_job_version_id == version_id
             )
         )
-        if current is not None and spans:
+        if current is not None:
             session.flush()
-            sync_project_descriptions(session, environment_id, manifest)
+            sync_project_descriptions(session, environment_id, manifest, record.allow)
         session.commit()
         scanned += 1
         unread += record.unread
+        if too_slow:
+            logger.warning(
+                "The credential scan of project version %s (commit %s of %s in %s) did not "
+                "finish in %d s, so its findings are incomplete and the texts it did not reach "
+                "stay withheld; deploy a new commit to scan it again.",
+                version_id,
+                sha[:12],
+                shown(repository),
+                shown(environment),
+                VERSION_MAX_SECONDS,
+            )
         for finding in record.flagged:
             flagged += 1
             logger.warning(

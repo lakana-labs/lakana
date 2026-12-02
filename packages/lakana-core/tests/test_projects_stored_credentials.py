@@ -128,3 +128,49 @@ def test_an_unknown_environment_or_row_is_not_found(session: Session) -> None:
     with pytest.raises(NotFoundError):
         service.groups(admin, "gone")
     assert unrotated_groups(session, []) == []
+
+
+def test_a_line_held_by_many_versions_is_one_group_and_crowds_out_no_other(
+    session: Session,
+) -> None:
+    """250 versions of one line count 250 and leave room for another line found earlier."""
+    admin = person(session, "ada")
+    grant(session, admin, role=Role.ADMIN)
+    repo, older = deployed_job(session, "prod", "analytics", "nightly")
+    other = StoredCredential(
+        job_version_id=older.id,
+        environment_id=older.environment_id,
+        path="assets/gold/other.sql",
+        line=1,
+        rule="aws-access-token",
+        found_at=datetime(2026, 11, 1, tzinfo=UTC),
+    )
+    session.add(other)
+    for number in range(250):
+        version = JobVersion(
+            id=uuid.uuid4(),
+            repository_id=repo.id,
+            environment_id=older.environment_id,
+            commit_sha=f"{number:040x}",
+            manifest_json={},
+            code_uri="u",
+            code_sha256="0" * 64,
+        )
+        session.add(version)
+        session.flush()
+        session.add(
+            StoredCredential(
+                job_version_id=version.id,
+                environment_id=version.environment_id,
+                path="assets/gold/f.sql",
+                line=3,
+                rule="aws-access-token",
+                found_at=_FOUND,
+            )
+        )
+    session.commit()
+    groups = _service(session).groups(admin, "prod")
+    assert [(group.path, group.versions) for group in groups] == [
+        ("assets/gold/f.sql", 250),
+        ("assets/gold/other.sql", 1),
+    ]

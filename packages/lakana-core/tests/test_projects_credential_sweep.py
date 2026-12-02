@@ -36,7 +36,7 @@ from lakana_core.models import (
 )
 from lakana_core.projects import credential_sweep
 from lakana_core.projects.credential_rules import RULE_SET
-from lakana_core.projects.credential_scan import ScanRecord, StoredFinding, text_key
+from lakana_core.projects.credential_scan import ArchiveScan, ScanRecord, StoredFinding, text_key
 from lakana_core.projects.credential_sweep import CredentialSweepReport, sweep_credentials
 from lakana_core.projects.credential_texts import stored_spans
 from lakana_core.projects.source_map import text_digest
@@ -309,8 +309,8 @@ def test_a_storage_that_does_not_answer_leaves_the_version_for_the_next_sweep(
     ):
         report = _sweep(session)
     assert report == CredentialSweepReport(scanned=1, failed=1)
-    assert world.record(first) is None
-    assert world.record(second) is not None
+    assert world.record(second) is None
+    assert world.record(first) is not None
     assert "could not be read for the credential scan" in caplog.text
     assert _sweep(session) == CredentialSweepReport(scanned=1)
 
@@ -337,39 +337,75 @@ def test_the_sweep_stops_at_its_deadline_between_files_and_at_shutdown(
 ) -> None:
     """A stop before a version, inside its archive or inside its texts leaves it whole.
 
-    The questions, in order: before the first version (0), before each of its two files (1, 2),
-    before the second version (3), its two files (4, 5) and its one text (6).
+    The newest version goes first. The questions, in order: before the newest version (0), before
+    each of its two files (1, 2) and its one text (3), before the older version (4), its two files
+    (5, 6).
     """
     two = _tarball({"assets/a.sql": "select 1\n", "assets/b.sql": "select 2\n"})
-    first = world.version(two)
-    second = world.version(two, manifest={"config": {"a": "x"}})
+    older = world.version(two)
+    newer = world.version(two, manifest={"config": {"a": "x"}})
     assert _sweep(session, should_stop=lambda: True) == CredentialSweepReport(stopped=True)
     assert _sweep(session, should_stop=_stopping_at(1)) == CredentialSweepReport(stopped=True)
-    assert world.record(first) is None
-    assert _sweep(session, should_stop=_stopping_at(6)) == CredentialSweepReport(
+    assert _sweep(session, should_stop=_stopping_at(3)) == CredentialSweepReport(stopped=True)
+    assert world.record(newer) is None
+    assert _sweep(session, should_stop=_stopping_at(5)) == CredentialSweepReport(
         scanned=1, stopped=True
     )
-    assert world.record(second) is None
-    ticks = iter([0.0, 0.0, 10.0])
-    report = _sweep(session, max_seconds=5.0, monotonic=lambda: next(ticks))
+    assert world.record(older) is None
+    ticks = itertools.count()
+    report = _sweep(session, max_seconds=3.0, monotonic=lambda: float(next(ticks)))
     assert report == CredentialSweepReport(stopped=True)
     assert _sweep(session) == CredentialSweepReport(scanned=1)
+
+
+def test_a_version_too_slow_to_scan_is_recorded_so_and_holds_no_other_up(
+    session: Session, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Past its own time a version is recorded `unread` and `too_slow`; the next one goes on.
+
+    The clock moves one second at each look; a version has four.
+    """
+    monkeypatch.setattr(credential_sweep, "VERSION_MAX_SECONDS", 4)
+    fast = world.version(None)
+    slow = world.version(None, manifest={"config": {str(n): f"text {n}" for n in range(10)}})
+    many = world.version(_tarball({f"assets/a{n}.sql": "select 1\n" for n in range(10)}))
+    ticks = itertools.count()
+    report = _sweep(session, max_seconds=1000.0, monotonic=lambda: float(next(ticks)))
+    assert report == CredentialSweepReport(scanned=3, unread=3)
+    for version_id in (slow, many):
+        record = world.record(version_id)
+        assert record is not None
+        assert (record.unread, record.too_slow) == (True, True)
+    quick = world.record(fast)
+    assert quick is not None
+    assert (quick.unread, quick.too_slow) == (True, False)
+
+
+def test_the_versions_environments_run_come_first(session: Session, world: World) -> None:
+    """A current version is scanned before a newer one no environment runs."""
+    current = world.version(_tarball({"assets/a.sql": "select 1\n"}), current=True)
+    newer = world.version(_tarball({"assets/b.sql": "select 1\n"}))
+    assert _sweep(session, should_stop=_stopping_at(3)) == CredentialSweepReport(
+        scanned=1, stopped=True
+    )
+    assert world.record(current) is not None
+    assert world.record(newer) is None
 
 
 def test_a_record_a_deploy_wrote_meanwhile_is_kept(session: Session, world: World) -> None:
     """The sweep writes only where no record is: a redeploy's own record wins."""
     version_id = world.version(_tarball({"assets/a.sql": f"select '{_AWS}'\n"}))
-    real = credential_sweep._findings
+    real = credential_sweep._archive_scan
     own = ScanRecord(rules=RULE_SET, at=_NOW)
 
-    def racing(*args: object) -> ScanRecord:
+    def racing(*args: object) -> ArchiveScan | None:
         version = session.get(JobVersion, version_id)
         assert version is not None
         version.credential_scan_json = own.to_json()
         session.commit()
         return real(*args)  # ty: ignore[invalid-argument-type]
 
-    with mock.patch.object(credential_sweep, "_findings", racing):
+    with mock.patch.object(credential_sweep, "_archive_scan", racing):
         assert _sweep(session) == CredentialSweepReport()
     assert world.record(version_id) == own
     assert session.scalars(select(StoredCredential)).all() == []

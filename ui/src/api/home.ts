@@ -4,6 +4,7 @@
  * @packageDocumentation
  */
 import { api } from "./client";
+import { guarded } from "./stepUpFirst";
 
 /** What a row of Needs your attention is about. */
 export type AttentionKind =
@@ -180,7 +181,8 @@ export interface StoredCredentialRotatedOut {
 
 /**
  * Says that a stored credential was rotated, so Needs your attention no longer lists it. The
- * server records it in the audit log.
+ * server records it in the audit log and asks for a fresh passkey touch first (step-up), which
+ * {@link guarded} asks for before the request.
  *
  * @param environment - The environment.
  * @param id - The row's `credential.id`.
@@ -192,7 +194,7 @@ export function markCredentialRotated(
   environment: string,
   id: string,
 ): Promise<StoredCredentialRotatedOut> {
-  return api.request<StoredCredentialRotatedOut>(
+  return guarded<StoredCredentialRotatedOut>(
     "POST",
     `/api/v1/environments/${encodeURIComponent(environment)}/stored-credentials/${encodeURIComponent(id)}/rotated`,
   );

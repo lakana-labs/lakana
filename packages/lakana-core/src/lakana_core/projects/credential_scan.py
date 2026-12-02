@@ -19,11 +19,14 @@ backtrack). An excused match is recorded but not hidden and warns of nothing.
 
 from __future__ import annotations
 
+import bisect
+import dataclasses
 import hashlib
 import io
+import itertools
 import tarfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Literal
@@ -59,6 +62,11 @@ MAX_ALLOW_PATTERN_CHARS: int = 500
 
 Excuse = Literal["inline", "allow"]
 """Why a finding is excused: a comment on its line, or a pattern of ``secrets_scan: allow:``."""
+
+Span = tuple[int, int, str, bool]
+"""A value found in a text: where it starts and ends (characters), the rule, and whether a comment
+on its line excuses it."""
+
 
 Source = Literal["deploy", "upgrade"]
 """What recorded a scan: a deploy or dry run, or the scan of the versions deployed before."""
@@ -164,6 +172,9 @@ class ScanRecord:
         Files not scanned because they are larger than `MAX_FILE_BYTES`.
     not_text
         Files not scanned because they are not UTF-8 text.
+    too_slow
+        The upgrade's scan of the version did not finish in its time (``credential_sweep``):
+        its findings are incomplete, and the texts it did not reach stay withheld.
     """
 
     rules: str
@@ -174,6 +185,7 @@ class ScanRecord:
     unread: bool = False
     too_large: tuple[str, ...] = ()
     not_text: tuple[str, ...] = ()
+    too_slow: bool = False
 
     @property
     def flagged(self) -> tuple[StoredFinding, ...]:
@@ -206,6 +218,7 @@ class ScanRecord:
             "unread": self.unread,
             "too_large": list(self.too_large),
             "not_text": list(self.not_text),
+            "too_slow": self.too_slow,
         }
 
     @classmethod
@@ -247,6 +260,7 @@ class ScanRecord:
             unread=value.get("unread") is True,
             too_large=_strings(value.get("too_large")),
             not_text=_strings(value.get("not_text")),
+            too_slow=value.get("too_slow") is True,
         )
 
 
@@ -262,11 +276,19 @@ class ArchiveScan:
         Files not scanned because they are larger than `MAX_FILE_BYTES`.
     not_text
         Files not scanned because they are not UTF-8 text.
+    spans
+        The spans of each file scanned, by `text_key` with its path, for storing: a file Lakana
+        shows need not be scanned a second time.
+    excused
+        Each file's values a ``lakana: not-a-secret`` comment excuses, kept in memory only, so a
+        string a project version shows from that file is excused too.
     """
 
     findings: tuple[Finding, ...] = ()
     too_large: tuple[str, ...] = ()
     not_text: tuple[str, ...] = ()
+    spans: Mapping[str, list[Span]] = field(default_factory=dict)
+    excused: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
     @property
     def flagged(self) -> tuple[Finding, ...]:
@@ -458,26 +480,60 @@ def allowed_path(path: str | None, patterns: Iterable[str]) -> bool:
     return path is not None and any(glob_matches(pattern, path) for pattern in patterns)
 
 
-def _lines_of(text: str, start: int, end: int) -> str:
-    """Give the whole lines a span of a text is on.
+class _Lines:
+    """Find lines in a text by position, each newline found once, each line read once.
 
     Parameters
     ----------
     text
         The text.
-    start
-        Where the span starts.
-    end
-        Where it ends.
-
-    Returns
-    -------
-    str
-        From the start of the first line to the end of the last, without its line feed.
     """
-    first = text.rfind("\n", 0, start) + 1
-    last = text.find("\n", end)
-    return text[first : len(text) if last < 0 else last]
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+        self._ends: list[int] = []
+        at = text.find("\n")
+        while at >= 0:
+            self._ends.append(at)
+            at = text.find("\n", at + 1)
+        self._read: dict[tuple[int, int], str] = {}
+
+    def index(self, position: int) -> int:
+        """Give the index of the line a position is on, from 0.
+
+        Parameters
+        ----------
+        position
+            A position in the text.
+
+        Returns
+        -------
+        int
+            The line's index.
+        """
+        return bisect.bisect_left(self._ends, position)
+
+    def text(self, first: int, last: int) -> str:
+        """Give the text of lines `first` to `last`, without the last line feed.
+
+        Parameters
+        ----------
+        first
+            The first line's index.
+        last
+            The last line's index.
+
+        Returns
+        -------
+        str
+            The lines, read once and kept.
+        """
+        key = (first, last)
+        if key not in self._read:
+            start = self._ends[first - 1] + 1 if first else 0
+            end = self._ends[last] if last < len(self._ends) else len(self._text)
+            self._read[key] = self._text[start:end]
+        return self._read[key]
 
 
 def _secret_span(rule: Rule, match: re2._Match) -> tuple[int, int]:
@@ -505,7 +561,7 @@ def _secret_span(rule: Rule, match: re2._Match) -> tuple[int, int]:
     return match.span()
 
 
-def _rule_findings(path: str, text: str, rule: Rule) -> list[Finding]:
+def _rule_findings(path: str, text: str, rule: Rule, lines: _Lines) -> list[Finding]:
     """Run one rule over a text, as gitleaks' `detectRule` does.
 
     Parameters
@@ -516,6 +572,9 @@ def _rule_findings(path: str, text: str, rule: Rule) -> list[Finding]:
         The text.
     rule
         The rule; the caller has checked its path, keywords and path allowlists.
+    lines
+        The text's lines. An allowlist's regexes run on a line once per line, however many
+        findings it holds, so a long line dense with matches costs no more than its length.
 
     Returns
     -------
@@ -523,7 +582,8 @@ def _rule_findings(path: str, text: str, rule: Rule) -> list[Finding]:
         Its findings, not yet excused.
     """
     assert rule.regex is not None  # nosec B101 -- checked by the caller
-    allowlist = rule_set().allowlist
+    allowlists = (rule_set().allowlist, *rule.allowlists)
+    on_line: dict[tuple[int, int, int], bool] = {}
     found = []
     for match in rule.regex.finditer(text):
         raw = match.group(0)
@@ -531,45 +591,67 @@ def _rule_findings(path: str, text: str, rule: Rule) -> list[Finding]:
         end = match.end() - (len(raw) - len(raw.rstrip("\n")))
         secret_start, secret_end = _secret_span(rule, match)
         secret = text[secret_start:secret_end]
-        if rule.entropy and entropy(secret) <= rule.entropy:
-            continue
-        context = {"secret": secret, "match": text[start:end], "line": _lines_of(text, start, end)}
-        if allowlist.allows(**context, path=path) or any(
-            extra.allows(**context, path=path) for extra in rule.allowlists
+        value = entropy(secret)
+        if rule.entropy and (
+            value < rule.entropy if rule.entropy_inclusive else value <= rule.entropy
         ):
             continue
-        line = text.count("\n", 0, start) + 1
-        found.append(Finding(path, line, rule.id, secret_start, secret_end))
+        first, last = lines.index(start), lines.index(end)
+        line = lines.text(first, last)
+        allowed = False
+        for number, allowlist in enumerate(allowlists):
+            key = (number, first, last)
+            if allowlist.target == "line" and key not in on_line:
+                on_line[key] = any(pattern.search(line) for pattern in allowlist.regexes)
+            if allowlist.allows(
+                secret=secret,
+                match=text[start:end],
+                line=line,
+                path=path,
+                line_hit=on_line.get(key),
+            ):
+                allowed = True
+                break
+        if not allowed:
+            found.append(Finding(path, first + 1, rule.id, secret_start, secret_end))
     return found
 
 
-def _drop_generic(findings: list[Finding], text: str) -> list[Finding]:
+def _drop_generic(findings: list[Finding]) -> list[Finding]:
     """Drop a generic rule's finding that a specific rule found too, as gitleaks' `filter` does.
+
+    gitleaks drops it when a specific finding on the same line holds its secret; here the
+    specific finding must cover it in place, which is the case gitleaks meant and keeps the step
+    at n log n: per line, the specific findings sorted by start with the furthest end so far,
+    and a binary search for each generic one.
 
     Parameters
     ----------
     findings
         Every finding of a text.
-    text
-        The text.
 
     Returns
     -------
     list of Finding
-        Without a finding of a rule named ``generic…`` whose secret another, specific rule's
-        finding on the same line contains.
+        Without a finding of a rule named ``generic…`` that a specific rule's finding on the
+        same line covers.
     """
+    spans: dict[int, list[tuple[int, int]]] = {}
+    for finding in findings:
+        if "generic" not in finding.rule.lower():
+            spans.setdefault(finding.line, []).append((finding.start, finding.end))
+    reach: dict[int, tuple[list[int], list[int]]] = {}
+    for line, found in spans.items():
+        found.sort()
+        ends = list(itertools.accumulate((end for _, end in found), max))
+        reach[line] = ([start for start, _ in found], ends)
     kept = []
     for finding in findings:
-        secret = text[finding.start : finding.end]
-        if "generic" in finding.rule.lower() and any(
-            other.line == finding.line
-            and other.rule != finding.rule
-            and "generic" not in other.rule.lower()
-            and secret in text[other.start : other.end]
-            for other in findings
-        ):
-            continue
+        if "generic" in finding.rule.lower() and finding.line in reach:
+            starts, ends = reach[finding.line]
+            at = bisect.bisect_right(starts, finding.start)
+            if at and ends[at - 1] >= finding.end:
+                continue
         kept.append(finding)
     return kept
 
@@ -602,6 +684,7 @@ def scan_text(
     if every.allowlist.allows_path(path):
         return []
     lowered = text.lower()
+    lines = _Lines(text)
     findings: list[Finding] = []
     for rule in every.rules:
         if (
@@ -611,13 +694,17 @@ def scan_text(
             or any(extra.allows_path(path) for extra in rule.allowlists)
         ):
             continue
-        findings.extend(_rule_findings(path, text, rule))
+        findings.extend(_rule_findings(path, text, rule, lines))
     by_pattern = allowed_path(path, allow)
+    excused_lines: dict[int, bool] = {}
     excused = []
-    for finding in sorted(_drop_generic(findings, text), key=lambda f: (f.start, f.rule)):
+    for finding in sorted(_drop_generic(findings), key=lambda f: (f.start, f.rule)):
+        if finding.line not in excused_lines:
+            index = finding.line - 1
+            excused_lines[finding.line] = excused_line(path, lines.text(index, index))
         if by_pattern:
             reason: Excuse | None = "allow"
-        elif excused_line(path, _lines_of(text, finding.start, finding.start).split("\n")[0]):
+        elif excused_lines[finding.line]:
             reason = "inline"
         else:
             reason = None
@@ -683,11 +770,6 @@ def hidden_message(count: int) -> str | None:
         "credential and keep it in a secret (`lakana secret create`); if one is no credential, "
         "a comment on its line can say so (`lakana: not-a-secret`)."
     )
-
-
-Span = tuple[int, int, str, bool]
-"""A value found in a text: where it starts and ends (characters), the rule, and whether a comment
-on its line excuses it."""
 
 
 def text_key(text: str, path: str = "") -> str:
@@ -856,7 +938,7 @@ def scan_archive(
     Returns
     -------
     ArchiveScan
-        The findings by path and line, and the files not scanned.
+        The findings by path and line, the files not scanned, and each scanned file's spans.
 
     Raises
     ------
@@ -868,6 +950,8 @@ def scan_archive(
     findings: list[Finding] = []
     too_large: list[str] = []
     not_text: list[str] = []
+    spans: dict[str, list[Span]] = {}
+    excused: dict[str, frozenset[str]] = {}
     source = io.BytesIO(archive) if isinstance(archive, bytes) else archive.open("rb")
     with source, tarfile.open(fileobj=source, mode="r:*") as tar:
         for member in tar:
@@ -884,9 +968,19 @@ def scan_archive(
             if text is None:
                 not_text.append(path)
                 continue
-            findings.extend(scan_text(path, text, allow=allow))
+            found = scan_text(path, text)
+            spans[text_key(text, path)] = [
+                (f.start, f.end, f.rule, f.excused == "inline") for f in found
+            ]
+            excused[path] = frozenset(text[f.start : f.end] for f in found if f.excused)
+            allowed = allowed_path(path, allow)
+            findings.extend(
+                dataclasses.replace(f, excused="allow") if allowed else f for f in found
+            )
     findings.sort(key=lambda f: (f.path, f.line, f.start, f.rule))
-    return ArchiveScan(tuple(findings), tuple(sorted(too_large)), tuple(sorted(not_text)))
+    return ArchiveScan(
+        tuple(findings), tuple(sorted(too_large)), tuple(sorted(not_text)), spans, excused
+    )
 
 
 def finding_warning(finding: Finding | StoredFinding) -> str:
@@ -904,9 +998,10 @@ def finding_warning(finding: Finding | StoredFinding) -> str:
     """
     return (
         f"{finding.path} line {finding.line} looks like it holds a credential (rule "
-        f"{finding.rule}); Lakana shows the value as {HIDDEN}. Keep it in a secret "
-        f"(`lakana secret create`) instead, and rotate it. If it is no credential, end the line "
-        f"with `{excuse_comment(finding.path)}`."
+        f"{finding.rule}). Where Lakana shows the file, its SQL, its lakana.yaml values or its "
+        f"asset texts, the value reads {HIDDEN}; a glossary term or measure text shows it. Keep "
+        f"it in a secret (`lakana secret create`) instead, and rotate it. If it is no "
+        f"credential, end the line with `{excuse_comment(finding.path)}`."
     )
 
 

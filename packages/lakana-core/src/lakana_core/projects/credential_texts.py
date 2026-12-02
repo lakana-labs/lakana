@@ -2,10 +2,10 @@
 
 A deploy, and the worker's sweep for a version deployed before, scan every text Lakana shows of
 a version (`version_texts`: each recorded file's text for "Defined in", and the strings of the
-manifest a project version shows) and store the values found by each text's digest
-(`store_spans`, table `credential_texts`). A read looks the digests up (`stored_spans`) and
-applies the spans (`TextHider`); it never runs a pattern. A text of a version that has no scan
-record yet is withheld, never shown as it is.
+manifest a project version shows) and store a row for each text by its digest, empty spans
+included (`store_spans`, table `credential_texts`). A read looks the digests up (`stored_spans`)
+and applies the spans (`TextHider`); it never runs a pattern. A text without a row has not been
+scanned, so it is withheld, never shown as it is.
 
 The one exception is a view's SQL, which the catalog stores apart from any version: the first read
 of a SQL that has no row scans it (RE2, at most `MAX_FILE_BYTES`) and stores the row, empty or not
@@ -94,7 +94,7 @@ CHECK_TEXTS: tuple[str, ...] = ("sql", "description")
 """The keys of a check entry whose strings a project version shows."""
 
 
-def manifest_strings(manifest: object) -> Iterator[str]:
+def manifest_strings(manifest: object) -> Iterator[tuple[str, str]]:
     """Give every string a project version shows that comes from the project's files.
 
     Parameters
@@ -104,22 +104,44 @@ def manifest_strings(manifest: object) -> Iterator[str]:
 
     Yields
     ------
-    str
-        The strings of `config` (`lakana.yaml`), of each asset's `ASSET_TEXTS` and each check's
-        `CHECK_TEXTS`.
+    tuple of (str, str)
+        Each string of `config` (from ``lakana.yaml``), of each asset's `ASSET_TEXTS` and each
+        check's `CHECK_TEXTS`, with the path of the file it comes from (``""`` when the entry
+        names none).
     """
     if not isinstance(manifest, Mapping):
         return
-    yield from _strings(manifest.get("config"))
-    for entry in _entries(manifest, "assets"):
-        for key in ASSET_TEXTS:
-            yield from _strings(entry.get(key))
-    for entry in _entries(manifest, "checks"):
-        for key in CHECK_TEXTS:
-            yield from _strings(entry.get(key))
+    for text in _strings(manifest.get("config")):
+        yield text, "lakana.yaml"
+    for kind, keys in (("assets", ASSET_TEXTS), ("checks", CHECK_TEXTS)):
+        for entry in _entries(manifest, kind):
+            path = entry.get("path")
+            origin = path if isinstance(path, str) else ""
+            for key in keys:
+                for text in _strings(entry.get(key)):
+                    yield text, origin
 
 
-def version_texts(manifest: object, files: Iterable[tuple[str, str]]) -> dict[str, tuple[str, str]]:
+@dataclass(frozen=True)
+class ShownText:
+    """A text Lakana shows of a version.
+
+    Parameters
+    ----------
+    text
+        The text.
+    path
+        The file's path for a whole file (path-bound rules run on it); ``""`` for a string.
+    origins
+        The files the text comes from, whose excusing comments excuse its values too.
+    """
+
+    text: str
+    path: str
+    origins: tuple[str, ...]
+
+
+def version_texts(manifest: object, files: Iterable[tuple[str, str]]) -> dict[str, ShownText]:
     """Give every text Lakana shows of a version, by its key.
 
     Parameters
@@ -132,11 +154,14 @@ def version_texts(manifest: object, files: Iterable[tuple[str, str]]) -> dict[st
     Returns
     -------
     dict
-        `text_key` → ``(text, path)``; ``path`` is ``""`` for a string of the manifest.
+        `text_key` → `ShownText`.
     """
-    texts = {text_key(text, path): (text, path) for path, text in files}
-    for text in manifest_strings(manifest):
-        texts.setdefault(text_key(text), (text, ""))
+    texts = {text_key(text, path): ShownText(text, path, (path,)) for path, text in files}
+    for text, origin in manifest_strings(manifest):
+        key = text_key(text)
+        seen = texts.get(key)
+        origins = (*seen.origins, origin) if seen is not None else (origin,)
+        texts[key] = ShownText(text, "", tuple(dict.fromkeys(origins)))
     return texts
 
 
@@ -161,30 +186,46 @@ def spans_of(text: str, path: str = "") -> list[Span]:
 
 
 def version_spans(
-    texts: Mapping[str, tuple[str, str]], should_stop: Callable[[], bool] | None = None
-) -> dict[str, list[Span]] | None:
-    """Scan the texts of a version, keeping those with a span.
+    texts: Mapping[str, ShownText],
+    should_stop: Callable[[], bool] | None = None,
+    *,
+    known: Mapping[str, list[Span]] | None = None,
+    excused: Mapping[str, frozenset[str]] | None = None,
+) -> tuple[dict[str, list[Span]], bool]:
+    """Scan the texts of a version, every one, empty results included.
 
     Parameters
     ----------
     texts
         `version_texts`.
     should_stop
-        Asked before each text; `None` never stops.
+        Asked before each text that is scanned here; `None` never stops.
+    known
+        Spans the archive's scan already found, by key: those texts are not scanned again.
+    excused
+        Per file, the values its ``lakana: not-a-secret`` comments excuse: a string from that
+        file that holds one has it excused too.
 
     Returns
     -------
-    dict or None
-        `text_key` → spans, for the texts with at least one; `None` when `should_stop` said so.
+    tuple of (dict, bool)
+        `text_key` → spans for each text scanned (empty for a clean one), and whether every text
+        was; when `should_stop` said so, the texts scanned until then.
     """
     found: dict[str, list[Span]] = {}
-    for key, (text, path) in texts.items():
+    for key, shown in texts.items():
+        if known is not None and key in known:
+            found[key] = known[key]
+            continue
         if should_stop is not None and should_stop():
-            return None
-        spans = spans_of(text, path)
-        if spans:
-            found[key] = spans
-    return found
+            return found, False
+        spans = spans_of(shown.text, shown.path)
+        values = frozenset().union(*((excused or {}).get(origin, ()) for origin in shown.origins))
+        found[key] = [
+            (start, end, rule, inline or shown.text[start:end] in values)
+            for start, end, rule, inline in spans
+        ]
+    return found, True
 
 
 def store_spans(session: Session, spans: Mapping[str, list[Span]]) -> None:
@@ -241,16 +282,14 @@ class TextHider:
     Parameters
     ----------
     spans
-        The stored spans of every text that will be shown (`stored_spans`).
-    scanned
-        Whether the version has a scan record: then a text without stored spans has none, and
-        is shown as it is; otherwise it is withheld.
+        The stored spans of every text that will be shown (`stored_spans`). A text without a
+        stored row has not been scanned (a deploy and the sweep store one for every text, empty
+        or not), so it is withheld, never shown as it is.
     allow
         The version's patterns of ``secrets_scan: allow:``.
     """
 
     spans: Mapping[str, list[Span]]
-    scanned: bool
     allow: tuple[str, ...] = ()
     hidden: int = field(default=0, init=False)
 
@@ -270,13 +309,13 @@ class TextHider:
         Returns
         -------
         str or None
-            The text with its spans hidden (counted in `hidden`); `None` when it has not been
-            scanned.
+            The text with its spans hidden (counted in `hidden`); `None` when it has no stored
+            row, which means it has not been scanned.
         """
         key = text_key(text, path or "") if whole_file else text_key(text)
         spans = self.spans.get(key)
         if spans is None:
-            return text if self.scanned else None
+            return None
         shown, count = apply_spans(text, spans, path=path, allow=self.allow)
         self.hidden += count
         return shown

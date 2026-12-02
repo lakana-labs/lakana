@@ -1097,6 +1097,7 @@ def _with_sql(session: Session, *checks: str) -> JobVersion:
             for i, sql in enumerate(checks)
         ],
     }
+    store_spans(session, version_spans(version_texts(version.manifest_json, []))[0])
     session.commit()
     return version
 
@@ -1598,7 +1599,7 @@ def _store_manifest_spans(session: Session, version: JobVersion) -> None:
     version
         The version, its manifest set.
     """
-    store_spans(session, version_spans(version_texts(version.manifest_json, [])) or {})
+    store_spans(session, version_spans(version_texts(version.manifest_json, []))[0])
     session.commit()
 
 

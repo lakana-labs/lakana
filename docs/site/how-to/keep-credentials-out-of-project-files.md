@@ -13,11 +13,13 @@ every file under `assets/`, `checks/`, `translations/` and `glossary/`. Each mat
 the line and the rule that matched, such as `aws-access-token` or `generic-api-key`. Lakana uses
 gitleaks' own default rules (release 8.30.1) and adds one rule of its own, `url-credentials`, for a
 URL with a password in it, such as a database connection string
-`postgresql://user:password@host/db`, which none of gitleaks' rules finds. The password must be at
-least 8 characters long and look random: its Shannon entropy, gitleaks' measure, must be above 3
-bits per character (eight different characters give exactly 3). A placeholder in its place is no
-match: `${PASSWORD}`, `$PASSWORD`, `{{ password }}`, `<password>`, a run of `*`, `x` or `.`, and the
-words password, changeme, secret and example. A file larger than 1 MiB is too large to scan, and one that is not UTF-8 text is not
+`postgresql://user:password@host/db` or `redis://:password@cache`, which none of gitleaks' rules
+finds. The password must be at least 8 characters long and of some variety: a Shannon entropy,
+gitleaks' measure, of at least 2.5 bits per character (`Pa55w0rd!` and `orders2024` are found,
+`aaaaaaab` is not). A placeholder in its place is no match: `${PASSWORD}`, `$PASSWORD`,
+`$(PASSWORD)`, `{{ password }}`, `{password}` (a Python format string or f-string),
+`%(password)s`, `#{password}`, `%PASSWORD%`, `:password`, `<password>`, a run of `*`, `x` or `.`,
+and the words password, changeme, secret and example. A file larger than 1 MiB is too large to scan, and one that is not UTF-8 text is not
 checked; the deploy says so. The patterns run on RE2, whose time grows only with the length of a
 file, so no file can make a deploy's check slow.
 
@@ -34,14 +36,20 @@ environments:
     secrets_scan: block
 ```
 
-Either way, Lakana does not show the value. Wherever it shows a stored file or a text that comes
-from one (a table's **Defined in** in the web interface, `lakana table definition --show`, a
-project version's SQL, its `lakana.yaml` values and asset metadata, a table's description and
-column texts, a view's SQL), the matched value reads `••••` and a note says why; the rest of the
-line stays as it is, and another place where the same word appears is not touched. The deploy
-stores where each value is, so showing a text runs no pattern (a view's SQL, which the catalog
-keeps apart, is checked once, the first time it is shown). The stored file itself stays
-exactly as it was deployed.
+Either way, the matched value reads `••••`, with a note that says why, wherever Lakana shows:
+
+- a table's **Defined in** in the web interface and `lakana table definition --show`;
+- a project version's SQL, its `lakana.yaml` values and its assets' header texts;
+- a table's description, label and column texts, in every language;
+- a view's SQL (checked once, the first time it is shown).
+
+The rest of the line stays as it is, and another place where the same word appears is not
+touched. The deploy stores where each value is, so showing a text runs no pattern, and a text
+Lakana has not checked is not shown at all. **Not covered:** a glossary term's texts, a model's
+measure descriptions and a table's properties show the value as written; so do the repository
+itself and the code archive in storage, which Lakana keeps exactly as deployed. The full list is
+in the [security notes](https://github.com/lakana-labs/lakana/blob/main/docs/agent/security.md#credentials-in-project-files-561)
+of the repository. Rotate a credential that was ever committed.
 
 ## Move the credential into a secret
 
@@ -83,7 +91,10 @@ is refused, nor is hidden. The full form of the setting is in
 ## Versions deployed before this check
 
 The first start of a worker after the upgrade to the release with this check scans every project
-version stored before, once, in the background ([Upgrade notes](../explanation/upgrades.md)).
+version stored before, once, in the background ([Upgrade notes](../explanation/upgrades.md)): the
+versions environments run first, then the newest. A version whose scan takes more than two minutes
+is recorded as incomplete, and the sweep moves on; what it did not reach stays withheld until you
+deploy a new commit.
 Nothing is refused or changed in storage. Until a version is scanned, Lakana does not show its
 files' texts ("Lakana has not yet checked this file for credentials"); after, it hides each
 matched value the same way, and lists each line under **Needs your attention** on Home, with the
@@ -96,7 +107,8 @@ Rotate each of these credentials: it has been stored since that deploy.
 A row stays until someone who may manage the environment says the credential was rotated. Rotate
 it where it was issued first, then:
 
-- in the web interface, press **I rotated it** on its row of **Needs your attention**;
+- in the web interface, press **I rotated it** on its row of **Needs your attention** (the browser
+  asks for a passkey touch first, or sends you to your identity provider to confirm);
 - or with the command line: `lakana stored-credential list --env prod` lists them with their
   ids, and `lakana stored-credential rotated ID --env prod` marks one.
 

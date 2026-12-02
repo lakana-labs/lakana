@@ -46,6 +46,7 @@ from lakana_core.grants.service import GrantService
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.log_events import LogEvent
 from lakana_core.models import (
+    CredentialText,
     DeployKind,
     DeployRun,
     DeployStatus,
@@ -4635,3 +4636,61 @@ def test_excused_lines_and_files_deploy_without_a_warning_and_are_recorded(
         ("assets/examples/sample.sql", 1, "aws-access-token", "allow"),
         ("assets/silver/keyed.sql", 1, "aws-access-token", "inline"),
     ]
+
+
+@pytest.mark.parametrize(
+    "placeholder",
+    ["{password}", "%(password)s", "#{password}", "$(PG_PASSWORD)", ":password", "${PG_PASSWORD}"],
+)
+def test_a_placeholder_in_a_urls_password_deploys_where_the_environment_blocks(
+    session: Session, principal: PrincipalRef, world: World, placeholder: str
+) -> None:
+    """A format string, f-string, Ruby, shell or bind placeholder is no credential.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The deployer.
+    world
+        The fixture's values.
+    placeholder
+        What stands in the password's place.
+    """
+    commit(
+        world.repo_path,
+        {
+            "lakana.yaml": (
+                "repo: analytics\ndefaults:\n  owner: data-eng\n"
+                "environments:\n  dev:\n    secrets_scan: block\n"
+            ),
+            "assets/silver/url.sql": (
+                f"SELECT id, 'postgresql://etl:{placeholder}@db.internal/x' AS u "
+                "FROM bronze.events\n"
+            ),
+        },
+    )
+    run = _submit_and_run(session, principal, world)
+    assert run.status is DeployStatus.SUCCEEDED, run.error_message
+
+
+def test_a_redeploy_that_reuses_a_version_not_scanned_yet_stores_its_own_texts(
+    session: Session, principal: PrincipalRef, world: World
+) -> None:
+    """The reused version keeps the manifest an older release wrote: its strings get rows."""
+    first = _submit_and_run(session, principal, world)
+    version = session.get(JobVersion, first.job_version_id)
+    assert version is not None
+    older = {**version.manifest_json, "config": {"properties": {"team": "written-by-0.23"}}}
+    version.manifest_json = older
+    version.credential_scan_json = None
+    session.execute(delete(CredentialText))
+    session.commit()
+    second = _submit_and_run(session, principal, world)
+    assert second.job_version_id == version.id
+    assert stored_spans(session, [text_key("written-by-0.23")]) == {text_key("written-by-0.23"): []}
+    view = DeployService(session, AllowAllAuthorization()).job_version(
+        principal, "dev", version.id, window_minutes=60
+    )
+    assert view.manifest["config"]["properties"] == {"team": "written-by-0.23"}

@@ -88,10 +88,9 @@ def test_an_or_allowlist_takes_a_regex_or_a_stopword_and_judges_paths_before_a_s
     )
     assert allowlist.allows_path("fixtures/a.sql")
     assert not allowlist.allows_path("assets/a.sql")
-    context = {"match": "m", "line": "l", "path": "p"}
-    assert allowlist.allows(secret="KEYEXAMPLE", **context)
-    assert allowlist.allows(secret="aDummyValue", **context)
-    assert not allowlist.allows(secret="real", **context)
+    assert allowlist.allows(secret="KEYEXAMPLE", match="m", line="l", path="p")
+    assert allowlist.allows(secret="aDummyValue", match="m", line="l", path="p")
+    assert not allowlist.allows(secret="real", match="m", line="l", path="p")
 
 
 def test_an_and_allowlist_needs_every_check_it_has() -> None:
@@ -104,12 +103,23 @@ def test_an_and_allowlist_needs_every_check_it_has() -> None:
         all_of=True,
     )
     assert not allowlist.allows_path("a.bb")
-    good = {"secret": "x1", "match": "m", "line": "LICENSE = x1", "path": "a.bb"}
-    assert allowlist.allows(**good)
-    assert not allowlist.allows(**{**good, "path": "a.sql"})
-    assert not allowlist.allows(**{**good, "line": "SRC = x1"})
-    assert not allowlist.allows(**{**good, "secret": "y1"})
+
+    def allows(
+        rule: Allowlist,
+        secret: str = "x1",
+        line: str = "LICENSE = x1",
+        path: str = "a.bb",
+        line_hit: bool | None = None,
+    ) -> bool:
+        return rule.allows(secret=secret, match="m", line=line, path=path, line_hit=line_hit)
+
+    assert allows(allowlist)
+    assert not allows(allowlist, path="a.sql")
+    assert not allows(allowlist, line="SRC = x1")
+    assert not allows(allowlist, secret="y1")
+    assert not allows(allowlist, line_hit=False)
+    assert allows(allowlist, line="SRC = x1", line_hit=True)
     by_match = Allowlist(regexes=(re2.compile(r"^m$"),), target="match", all_of=True)
-    assert by_match.allows(**good)
+    assert allows(by_match)
     by_path = Allowlist(paths=(re2.compile(r"\.bb$"),), all_of=True)
-    assert by_path.allows(**good)
+    assert allows(by_path)
