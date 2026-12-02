@@ -63,6 +63,10 @@ class TargetInfo:
     key_checks
         The failure mode its `checks: key` sets (``block``, ``keep`` or ``warn``), or `None`
         when it sets none or it is not known.
+    key_checks_default
+        The mode its key checks run in when it sets none: its project's `checks.on_failure`
+        (for this environment), or `None` when not known. The effective mode is `key_checks`,
+        else this one (`family_mode` of `lakana_core.projects.model_checks`).
     """
 
     kind: str | None
@@ -73,6 +77,7 @@ class TargetInfo:
     history: bool = False
     time: str | None = None
     key_checks: str | None = None
+    key_checks_default: str | None = None
 
 
 class AmbiguousReference(Exception):
@@ -238,7 +243,10 @@ def _split(
 
 
 def ambiguity_text(
-    raw: str, exc: AmbiguousReference, lookup: Callable[[str], TargetInfo | None]
+    raw: str,
+    exc: AmbiguousReference,
+    lookup: Callable[[str], TargetInfo | None],
+    what: str = "reference",
 ) -> str | None:
     """Settle a name that reads as a table and as a column of a shorter table, or say why not.
 
@@ -250,6 +258,8 @@ def ambiguity_text(
         The two readings.
     lookup
         Finds a table's info.
+    what
+        What the name is, for the advice: ``reference``, or ``feature`` in a training set.
 
     Returns
     -------
@@ -268,7 +278,7 @@ def ambiguity_text(
     )
     return (
         f"`{raw}` is a table, and so is `{exc.prefix}`, {reading}; rename one of them so that "
-        "the reference names one thing."
+        f"the {what} names one thing."
     )
 
 

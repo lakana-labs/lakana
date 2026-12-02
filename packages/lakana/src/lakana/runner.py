@@ -208,6 +208,12 @@ _TRAINING_SET_MEMORY_HINT = (
     "memory limit that the message above names."
 )
 """What to do when a training set's read ran out of memory."""
+_TRAINING_SET_REFUSED_HINT = (
+    " The run's principal needs READ_TABLE on each of these tables, and each must be named "
+    "in the training set: ask an administrator of the environment to grant READ_TABLE on the "
+    "table it may not read (lakana grant create), or remove that table from the training set."
+)
+"""What to do when a training set's read was refused: the refusal does not say which table."""
 _TRAINING_SET_HINT = (
     " Check that the spine's time column and each feature table's time are a date or a "
     "timestamp, and that the spine has every feature table's key columns."
@@ -226,9 +232,9 @@ _TRAINING_SET_SIZE_HINTS = {
 }
 """The hint for a training-set read that was too large or ran out of memory, by its cause."""
 TRAINING_SET_DUPLICATE = (
-    "training set {parameter!r}: column {column!r} appears more than once (from the spine and a "
+    "Training set `{parameter}`: column `{column}` appears more than once (from the spine and a "
     "feature table, or from two feature tables); take the columns you need by name "
-    '("table.column"), or rename one in its asset'
+    "(`table.column`), or rename one in its asset"
 )
 """Why a training set whose read gives one column name twice (ignoring case) is refused."""
 _TRAINING_SETS_SHAPE = (
@@ -1275,6 +1281,8 @@ def _read_query(
         hint = hints.get(cause or "", "")
         if training_set and isinstance(exc, QueryFailed) and cause not in _NO_TRAINING_SET_HINT:
             hint = _TRAINING_SET_HINT
+        if training_set and (cause == "permission_denied" or isinstance(exc, PermissionDenied)):
+            hint = _TRAINING_SET_REFUSED_HINT
         raise InputError(f"reading input {parameter!r} ({what}) failed: {reason}{hint}") from exc
     if training_set:
         seen: set[str] = set()

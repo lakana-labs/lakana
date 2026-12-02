@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypeVar
@@ -289,7 +289,9 @@ def _dotted(name: object) -> bool:
     return len(parts) >= 2 and all(_component_ok(part) for part in parts)
 
 
-def training_set(*, spine: str, features: Sequence[str], time: str | None = None) -> TrainingSet:
+def training_set(
+    *, spine: str, features: list[str] | tuple[str, ...], time: str | None = None
+) -> TrainingSet:
     """Declare a training set: an input of an asset joined point in time.
 
     Each row of the spine is joined to the feature tables' values as they were at that row's
@@ -297,9 +299,9 @@ def training_set(*, spine: str, features: Sequence[str], time: str | None = None
     has a column of the same name for each of its key columns.
 
     Write it as the value of an input of `asset`, with literals only, since deploy reads it
-    without running the file: ``@lakana.asset(inputs={"train": lakana.training_set(
-    spine="gold.churn_spine", features=["gold.customer_features", "gold.orders.revenue_90d"])},
-    output="artifact")``. The function's parameter ``train`` then receives the joined rows.
+    without running the file. With
+    ``inputs={"train": lakana.training_set(spine="gold.spine", features=["gold.revenue"])}``
+    the function's parameter ``train`` receives the joined rows as one ``polars.DataFrame``.
 
     Parameters
     ----------
@@ -307,9 +309,10 @@ def training_set(*, spine: str, features: Sequence[str], time: str | None = None
         The table or view with one row per example, such as ``gold.churn_spine``: its entity key
         columns, its time and the label.
     features
-        Feature tables (``kind="feature"``), such as ``gold.customer_features``, which give every
-        column but their key and time, and single feature columns as ``ns.table.column``. At
-        most 100 names, from at most 16 tables.
+        A list or tuple of feature tables (``kind="feature"``), such as
+        ``gold.customer_features``, which give every column but their key and time, and of
+        single feature columns as ``ns.table.column``. At most 100 names, from at most 16
+        tables.
     time
         The spine's column that holds each row's time; leave it out to use the ``time`` the
         spine's asset declares.
@@ -339,15 +342,18 @@ def training_set(*, spine: str, features: Sequence[str], time: str | None = None
     if len(features) > MAX_FEATURE_NAMES:
         raise ValueError(
             f"features= lists {len(features)} names; at most {MAX_FEATURE_NAMES} can be joined "
-            "in one training set"
+            "in one training set: name whole feature tables instead of their columns, or combine "
+            "features in fewer feature assets"
         )
     seen: set[str] = set()
     for name in features:
         if name in seen:
-            raise ValueError(f"features= lists {name!r} twice; list it once")
+            raise ValueError(f"features= lists `{name}` twice; list it once")
         seen.add(name)
     if time is not None and not isinstance(time, str):
-        raise ValueError("time= must be a string")
+        raise ValueError(
+            'time= must be a string: name the spine\'s time column, as in time="as_of"'
+        )
     if time == "":
         raise ValueError(_TRAINING_TIME_EMPTY)
     if time is not None and _unsafe(time):

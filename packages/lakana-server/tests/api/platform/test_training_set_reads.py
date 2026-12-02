@@ -436,7 +436,7 @@ def test_the_token_cannot_read_a_table_the_training_set_does_not_name(task: _Tas
     assert (record["status"], record["phase"], record["retryable"]) == ("failed", "inputs", False)
     assert record["message"] == (
         "reading input 'train' (training set of gold.segments, gold.spine) failed: Resolving the "
-        "tables this query reads failed (PermissionDenied)."
+        "tables this query reads failed (PermissionDenied)." + runner._TRAINING_SET_REFUSED_HINT
     )
 
 

@@ -9067,18 +9067,21 @@ def test_a_task_without_a_training_set_gets_none(py: PyWorld) -> None:
     [
         (
             StringType(),
-            "The spine bronze.spine's time column `at` is string, not a date or a timestamp. "
-            "Cast it in the spine asset, for example `CAST(at AS TIMESTAMP)`, and deploy again.",
+            "Training set `train`: the time column `at` of the spine `bronze.spine` is string, not "
+            "a date or a timestamp. Cast it in the spine asset, for example "
+            "`CAST(at AS TIMESTAMP)`, and deploy again.",
         ),
         (
             DoubleType(),
-            "The spine bronze.spine's time column `at` is double, not a date or a timestamp. "
-            "Cast it in the spine asset, for example `CAST(at AS TIMESTAMP)`, and deploy again.",
+            "Training set `train`: the time column `at` of the spine `bronze.spine` is double, not "
+            "a date or a timestamp. Cast it in the spine asset, for example "
+            "`CAST(at AS TIMESTAMP)`, and deploy again.",
         ),
         (
             None,
-            "The spine bronze.spine has no time column `at`. Add the column to the spine asset, or "
-            "name the spine's time column with `time=` in the training set, and deploy again.",
+            "Training set `train`: the spine `bronze.spine` has no time column `at`. Add the "
+            "column to the spine asset, or name the spine's time column with `time=` in the "
+            "training set, and deploy again.",
         ),
     ],
     ids=["text", "float", "missing"],

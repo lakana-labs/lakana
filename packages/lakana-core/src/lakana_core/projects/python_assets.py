@@ -143,11 +143,11 @@ _PARENTHESES = "write @asset(...) with parentheses"
 _NOT_LITERAL = object()
 _DUPLICATE_KEYS = object()
 _TRAINING_SET_FORM = (
-    "input {param!r}: a training set is written `lakana.training_set(spine=..., features=[...])` "
-    "with `import lakana`, or `training_set(...)` with `from lakana import training_set`; aliases, "
+    "Training set `{param}`: write it as `lakana.training_set(spine=..., features=[...])` with "
+    "`import lakana`, or as `training_set(...)` with `from lakana import training_set`; aliases, "
     "variables and positional arguments are not resolved"
 )
-_TRAINING_SET_PREFIX = "training set {param!r}: "
+_TRAINING_SET_PREFIX = "Training set `{param}`: "
 """Put before each text `lakana.training_set` raises, so the deploy says which input it is."""
 # `lakana.training_set`'s texts, word for word (a parity test runs both sides).
 _SPINE_TEXT = 'spine= must name a table or view, such as "gold.churn_spine"'
@@ -1125,16 +1125,17 @@ def _checked_training_set(raw: _RawTrainingSet) -> TrainingSetDecl | str:
     if len(features) > MAX_FEATURE_NAMES:
         return (
             f"features= lists {len(features)} names; at most {MAX_FEATURE_NAMES} can be joined "
-            "in one training set"
+            "in one training set: name whole feature tables instead of their columns, or combine "
+            "features in fewer feature assets"
         )
     names = tuple(str(name) for name in features)  # `_dotted` accepted only strings
     seen: set[str] = set()
     for name in names:
         if name in seen:
-            return f"features= lists {name!r} twice; list it once"
+            return f"features= lists `{name}` twice; list it once"
         seen.add(name)
     if time is not None and not isinstance(time, str):
-        return "time= must be a string"
+        return 'time= must be a string: name the spine\'s time column, as in time="as_of"'
     if time == "":
         return _TRAINING_TIME_EMPTY
     if time is not None and unsafe_identifier(time):

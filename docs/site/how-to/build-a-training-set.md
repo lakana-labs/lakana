@@ -11,22 +11,33 @@ training set. The example on this page is in `docs/examples/training-set`, and i
 
 ## Declare a feature table
 
-A feature table says which entity each value is about (`key:`) and from when it holds (`time:`).
-Here, each customer's revenue per day, read from the orders in silver:
+A feature table says which entity each value is about (`key:`) and from when it is known
+(`time:`). Here, each customer's revenue per day, read from the orders in silver. A row's time is
+the moment its value was known, not the day it counts: a day's revenue is complete only when the
+day is over, so it is stamped with the midnight after it:
 
 <!-- source: docs/examples/training-set/project/assets/gold/customer_revenue.sql -->
 ```sql
 /* lakana
-description: Each customer's revenue, on the day it was counted.
+description: Each customer's revenue per day, known once the day is over.
 kind: feature
 grain: One row per customer and day.
 key: customer_id
-time: day
+time: known_at
+columns:
+  known_at: When the day's revenue was known, the midnight after the day it counts.
 */
-SELECT customer_id, ordered_at AS day, SUM(amount) AS revenue
+SELECT
+  customer_id,
+  CAST(ordered_at + INTERVAL 1 DAY AS TIMESTAMP) AS known_at,
+  SUM(amount) AS revenue
 FROM silver.orders
 GROUP BY customer_id, ordered_at
 ```
+
+Stamped with its own day instead (a date is midnight at the start of the day), the revenue would
+be seen from the first moment of that day, before the day's later orders were placed: the model
+would learn from the future.
 
 [Feature tables](../reference/features.md) has the rules, and a feature table that keeps the
 history of its values.
@@ -121,23 +132,29 @@ lakana sql "SELECT * FROM gold.churn_training_frame ORDER BY ALL" --env dev
 3 rows
 ```
 
-The orders of `C-1` are on 1 January (10.00), 10 January (20.00) and 11 February (30.00). At 10
-January the frame holds 20.00: a value at exactly the spine's time is seen. At 10 February it
-still holds 20.00, the latest value known then; the order of 11 February comes after it. `C-2`
-has no order and keeps its row, with no revenue. The frame's lineage names the spine and the
-feature table as its sources.
+The orders of `C-1` are on 1 January (10.00), 9 January (20.00) and 10 February (30.00); each
+day's revenue is known at the midnight after it. At 10 January (midnight, the start of the day)
+the frame holds 20.00, known at exactly that moment: a value known at the spine's time is seen.
+At 10 February it still holds 20.00: the revenue of that day is known only at its end. `C-2` has
+no order and keeps its row, with no revenue. The frame's lineage names the spine and the feature
+table as its sources.
 
 ## When it does not work
 
 - **The deploy refuses the training set.** Each refusal names the training set and what to
-  change; [What the deploy refuses](../reference/features.md#what-the-deploy-refuses) lists them.
+  change;
+  [What the deploy refuses in a training set](../reference/features.md#what-the-deploy-refuses-in-a-training-set)
+  lists them.
 - **The run fails with `Resolving the tables this query reads failed (PermissionDenied).`** The
   run's principal may not read one of the tables, and the text does not say which. Check that
   each table is named in the training set, and that the run's principal has `READ_TABLE` on the
-  spine and on every feature table.
+  spine and on every feature table; an administrator of the environment grants it.
 - **The training set is too large.** It is read whole into the task's memory. Use a smaller
   spine (fewer rows or a narrower time range), or fewer features or columns.
-- **A history feature table with `checks: key: warn`.** Its versions could overlap and add rows
-  to the training set, so the deploy refuses it: set its key checks to `block`.
+- **A history feature table whose key checks run in `warn`.** Its versions could overlap and add
+  rows to the training set, so the deploy refuses it, also when `warn` comes from the project's
+  `checks.on_failure`: set `checks: key: block` for the table.
+- **Masks on a key or a time.** The join runs on the values the run's principal sees; a mask on
+  a key or time column of the spine or a feature table changes which rows match.
 
 [Training sets](../reference/features.md#training-sets) has every rule, limit and message.

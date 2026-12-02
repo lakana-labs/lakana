@@ -86,7 +86,7 @@ from lakana_core.projects.manifest import (
     manifest_tables,
 )
 from lakana_core.projects.model import resolve_references
-from lakana_core.projects.model_checks import reference_sql
+from lakana_core.projects.model_checks import generated_checks, reference_sql
 from lakana_core.projects.parse import ParsedAsset, file_references
 from lakana_core.projects.point_in_time import FeatureJoin
 from lakana_core.projects.project_config import (
@@ -5518,7 +5518,7 @@ def test_a_feature_table_of_another_repository_resolves_with_its_time(
     repo = _repo(session)
     service = DeployService(session, AllowAllAuthorization())
     resolved, issues = service.resolve_training_sets(
-        principal, "dev", repo.id, [_trains("gold.s", "gold.f")]
+        principal, "dev", repo.id, [_trains("gold.s", "gold.f")], default_on_failure="block"
     )
     assert issues == []
     assert resolved == {
@@ -5538,7 +5538,9 @@ def test_a_project_spine_takes_its_time_from_its_declared_time(
     repo = _repo(session)
     service = DeployService(session, AllowAllAuthorization())
     assets = [_spine_fact(), _feature(), _trains("gold.s", "gold.f.revenue")]
-    resolved, issues = service.resolve_training_sets(principal, "dev", repo.id, assets)
+    resolved, issues = service.resolve_training_sets(
+        principal, "dev", repo.id, assets, default_on_failure="block"
+    )
     assert issues == []
     assert resolved["gold.m"] == (
         ResolvedTrainingSet(
@@ -5563,7 +5565,11 @@ def test_a_feature_table_the_deployer_may_not_read_reads_as_missing(
     repo = _repo(session)
     service = DeployService(session, GrantAuthorization(session))
     resolved, issues = service.resolve_training_sets(
-        reader, "dev", repo.id, [_spine_fact(), _trains("gold.s", "gold.f")]
+        reader,
+        "dev",
+        repo.id,
+        [_spine_fact(), _trains("gold.s", "gold.f")],
+        default_on_failure="block",
     )
     assert resolved == {}
     assert [(i.path, i.line, i.message) for i in issues] == [
@@ -5587,7 +5593,11 @@ def test_a_spine_the_deployer_may_not_read_reads_as_missing(
     repo = _repo(session)
     service = DeployService(session, GrantAuthorization(session))
     resolved, issues = service.resolve_training_sets(
-        reader, "dev", repo.id, [_feature(), _trains("gold.s", "gold.f")]
+        reader,
+        "dev",
+        repo.id,
+        [_feature(), _trains("gold.s", "gold.f")],
+        default_on_failure="block",
     )
     assert resolved == {}
     assert [i.message for i in issues] == [
@@ -5606,14 +5616,89 @@ def test_another_repositorys_history_feature_under_warn_is_refused(
     repo = _repo(session)
     service = DeployService(session, AllowAllAuthorization())
     resolved, issues = service.resolve_training_sets(
-        principal, "dev", repo.id, [_spine_fact(), _trains("gold.s", "gold.seg")]
+        principal,
+        "dev",
+        repo.id,
+        [_spine_fact(), _trains("gold.s", "gold.seg")],
+        default_on_failure="block",
     )
     assert resolved == {}
+    # Its default is not known here (the generated checks run in the mode it sets), so removing
+    # the setting is not advised.
     assert [i.message for i in issues] == [
-        "The history feature gold.seg sets `checks: key: warn`, so overlapping versions could "
-        "add rows to the training set of gold.m. Set `checks: key: block` for gold.seg, or "
-        "remove the setting, and deploy again."
+        "Training set `train`: the history feature `gold.seg` sets `checks: key: warn`, so "
+        "overlapping versions could add rows to the training set of `gold.m`. Set "
+        "`checks: key: block` for `gold.seg` and deploy again."
     ]
+
+
+@pytest.mark.parametrize(("default", "refused"), [("warn", True), ("block", False)])
+def test_another_repositorys_history_feature_inherits_its_projects_mode(
+    session: Session, env: None, principal: PrincipalRef, default: str, refused: bool
+) -> None:
+    """Without `checks: key`, its key checks run in its project's default, from its manifest."""
+    other = _repo(session, "other")
+    seg = _feature("gold.seg", write="history", time=None)
+    service = DeployService(session, AllowAllAuthorization())
+    view = service.submit(
+        principal, "dev", repository=other.name, kind=DeployKind.DEPLOY, ref="main"
+    )
+    run = _claimed(session, session.get(DeployRun, view.id))
+    assert run is not None
+    run.resolved_sha = "a" * 40
+    manifest = build_manifest(
+        [seg],
+        build_graph([seg]),
+        ResolvedProjectConfig(),
+        checks=generated_checks([seg], {}, default_on_failure=default),
+    )
+    service.record_deploy(
+        principal,
+        run,
+        manifest=manifest,
+        code_uri=f"file:///dev/_artifacts/code/{other.name}/{'a' * 40}.tar.gz",
+        code_sha256="0" * 64,
+        diff=DeployDiff(added=("gold.seg",)),
+        expected_job_version_id=None,
+        worker_id="w1",
+    )
+    repo = _repo(session)
+    resolved, issues = service.resolve_training_sets(
+        principal,
+        "dev",
+        repo.id,
+        [_spine_fact(), _trains("gold.s", "gold.seg")],
+        default_on_failure="block",
+    )
+    expected = [
+        "Training set `train`: the key checks of the history feature `gold.seg` run in `warn`, "
+        "its project's `checks.on_failure`, so overlapping versions could add rows to the "
+        "training set of `gold.m`. Set `checks: key: block` for `gold.seg` and deploy again."
+    ]
+    assert [i.message for i in issues] == (expected if refused else [])
+    assert (resolved == {}) is refused
+
+
+def test_a_project_tables_key_checks_inherit_the_deploys_default(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """A history feature of the project that sets no `checks: key` runs them in the default."""
+    repo = _repo(session)
+    service = DeployService(session, AllowAllAuthorization())
+    assets = [_spine_fact(), _feature("gold.seg", write="history", time=None)]
+    assets.append(_trains("gold.s", "gold.seg"))
+    _, warned = service.resolve_training_sets(
+        principal, "dev", repo.id, assets, default_on_failure="warn"
+    )
+    assert [i.message for i in warned] == [
+        "Training set `train`: the key checks of the history feature `gold.seg` run in `warn`, "
+        "its project's `checks.on_failure`, so overlapping versions could add rows to the "
+        "training set of `gold.m`. Set `checks: key: block` for `gold.seg` and deploy again."
+    ]
+    resolved, blocked = service.resolve_training_sets(
+        principal, "dev", repo.id, assets, default_on_failure="block"
+    )
+    assert blocked == [] and list(resolved) == ["gold.m"]
 
 
 def test_another_repositorys_history_feature_under_block_joins_on_its_versions(
@@ -5626,7 +5711,11 @@ def test_another_repositorys_history_feature_under_block_joins_on_its_versions(
     repo = _repo(session)
     service = DeployService(session, AllowAllAuthorization())
     resolved, issues = service.resolve_training_sets(
-        principal, "dev", repo.id, [_spine_fact(), _trains("gold.s", "gold.seg.revenue")]
+        principal,
+        "dev",
+        repo.id,
+        [_spine_fact(), _trains("gold.s", "gold.seg.revenue")],
+        default_on_failure="block",
     )
     assert issues == []
     assert resolved["gold.m"][0].features == (
@@ -5643,7 +5732,11 @@ def test_an_artifact_another_repository_is_about_to_build_is_no_spine(
     repo = _repo(session)
     service = DeployService(session, AllowAllAuthorization())
     resolved, issues = service.resolve_training_sets(
-        principal, "dev", repo.id, [_feature(), _trains("models.churn", "gold.f")]
+        principal,
+        "dev",
+        repo.id,
+        [_feature(), _trains("models.churn", "gold.f")],
+        default_on_failure="block",
     )
     assert resolved == {}
     assert [i.message for i in issues] == [
@@ -5683,7 +5776,11 @@ def test_a_feature_table_not_built_yet_resolves_through_a_namespace_grant(
     assert service._may_read_unbuilt(reader, "dev", "gold.f") is True
     assert service._may_read_unbuilt(reader, "dev", "silver.f") is False
     resolved, issues = service.resolve_training_sets(
-        reader, "dev", repo.id, [_spine_fact(), _trains("gold.s", "gold.f")]
+        reader,
+        "dev",
+        repo.id,
+        [_spine_fact(), _trains("gold.s", "gold.f")],
+        default_on_failure="block",
     )
     assert issues == []
     assert resolved == {
@@ -5711,7 +5808,11 @@ def test_another_repositorys_artifact_named_as_a_feature_is_one_issue(
     repo = _repo(session)
     service = DeployService(session, AllowAllAuthorization())
     resolved, issues = service.resolve_training_sets(
-        principal, "dev", repo.id, [_spine_fact(), _trains("gold.s", "models.churn")]
+        principal,
+        "dev",
+        repo.id,
+        [_spine_fact(), _trains("gold.s", "models.churn")],
+        default_on_failure="block",
     )
     assert resolved == {}
     assert [(i.path, i.line, i.message) for i in issues] == [

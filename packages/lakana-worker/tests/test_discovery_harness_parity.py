@@ -1086,12 +1086,12 @@ def test_deploy_refuses_a_training_set_with_the_sdk_s_words(name: str) -> None:
     source = _TRAINING_SET.replace("ARGS", _TRAINING_SET_REFUSALS[name])
     refusal = _call(source)
     assert refusal is not None
-    assert _deploy_messages(source) == [f"training set 'train': {refusal}"]
+    assert _deploy_messages(source) == [f"Training set `train`: {refusal}"]
 
 
 def test_both_name_the_next_step_for_a_feature_listed_twice() -> None:
     source = _TRAINING_SET.replace("ARGS", _TRAINING_SET_REFUSALS["features-twice"])
-    assert _call(source) == "features= lists 'gold.f' twice; list it once"
+    assert _call(source) == "features= lists `gold.f` twice; list it once"
 
 
 def test_the_most_names_are_accepted_by_both() -> None:

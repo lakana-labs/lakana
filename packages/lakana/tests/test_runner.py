@@ -5195,9 +5195,9 @@ def test_a_column_twice_in_the_result_is_refused_in_words(world: _World, second:
 
 def test_the_duplicate_text_is_the_one_the_brief_gives() -> None:
     assert TRAINING_SET_DUPLICATE == (
-        "training set {parameter!r}: column {column!r} appears more than once (from the spine "
+        "Training set `{parameter}`: column `{column}` appears more than once (from the spine "
         "and a feature table, or from two feature tables); take the columns you need by name "
-        '("table.column"), or rename one in its asset'
+        "(`table.column`), or rename one in its asset"
     )
 
 
@@ -5220,13 +5220,34 @@ def test_a_failed_training_set_read_says_what_to_check(world: _World) -> None:
 @pytest.mark.parametrize(
     "error",
     [
-        TimeoutError(),
         PermissionDenied("may read only its declared inputs", status=403),
         QueryFailed("may read only its declared inputs", cause="permission_denied"),
-        QueryFailed("Table 'gold.spine' does not exist.", cause="not_found"),
     ],
 )
-def test_a_training_set_read_that_timed_out_or_was_refused_gets_no_hint(
+def test_a_refused_training_set_read_says_who_needs_which_grant(
+    world: _World, error: Exception
+) -> None:
+    """The refusal does not name the table: the hint says what to check and who grants it."""
+    overrides = _training_world(world, "return train")
+    world.client.queries.results[_TS_SQL] = error
+    record = _failing(world, "return train", **overrides)
+    assert record["message"] == (
+        "reading input 'train' (training set of gold.segments, gold.spine) failed: may read only "
+        "its declared inputs" + runner._TRAINING_SET_REFUSED_HINT
+    )
+    assert record["retryable"] is False
+    assert runner._TRAINING_SET_REFUSED_HINT == (
+        " The run's principal needs READ_TABLE on each of these tables, and each must be named "
+        "in the training set: ask an administrator of the environment to grant READ_TABLE on the "
+        "table it may not read (lakana grant create), or remove that table from the training set."
+    )
+
+
+@pytest.mark.parametrize(
+    "error",
+    [TimeoutError(), QueryFailed("Table 'gold.spine' does not exist.", cause="not_found")],
+)
+def test_a_training_set_read_that_timed_out_or_found_no_table_gets_no_hint(
     world: _World, error: Exception
 ) -> None:
     overrides = _training_world(world, "return train")

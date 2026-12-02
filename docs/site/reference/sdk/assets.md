@@ -69,18 +69,18 @@ Returns: `pathlib.Path`. An empty, private directory of this task attempt.
 
 ## `lakana.training_set`
 
-Signature: `lakana.training_set(*, spine: str, features: Sequence[str], time: str | None = None) -> TrainingSet`
+Signature: `lakana.training_set(*, spine: str, features: list[str] | tuple[str, ...], time: str | None = None) -> TrainingSet`
 
 Declare a training set: an input of an asset joined point in time.
 
 Each row of the spine is joined to the feature tables' values as they were at that row's time, so no row sees a value from after it. A feature table is matched by name: the spine has a column of the same name for each of its key columns.
 
-Write it as the value of an input of `asset`, with literals only, since deploy reads it without running the file: ``@lakana.asset(inputs={"train": lakana.training_set( spine="gold.churn_spine", features=["gold.customer_features", "gold.orders.revenue_90d"])}, output="artifact")``. The function's parameter ``train`` then receives the joined rows.
+Write it as the value of an input of `asset`, with literals only, since deploy reads it without running the file. With ``inputs={"train": lakana.training_set(spine="gold.spine", features=["gold.revenue"])}`` the function's parameter ``train`` receives the joined rows as one ``polars.DataFrame``.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `spine` | `str` | required | The table or view with one row per example, such as ``gold.churn_spine``: its entity key columns, its time and the label. |
-| `features` | `Sequence[str]` | required | Feature tables (``kind="feature"``), such as ``gold.customer_features``, which give every column but their key and time, and single feature columns as ``ns.table.column``. At most 100 names, from at most 16 tables. |
+| `features` | `list[str] | tuple[str, ...]` | required | A list or tuple of feature tables (``kind="feature"``), such as ``gold.customer_features``, which give every column but their key and time, and of single feature columns as ``ns.table.column``. At most 100 names, from at most 16 tables. |
 | `time` | `str | None` | `None` | The spine's column that holds each row's time; leave it out to use the ``time`` the spine's asset declares. |
 
 Returns: `TrainingSet`. What was given, with `features` as a tuple.

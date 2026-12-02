@@ -1048,13 +1048,20 @@ def test_a_training_set_may_list_the_most_names() -> None:
         ({"spine": "gold.s", "features": ["gold.f\x00"]}, _FEATURES_TEXT),
         (
             {"spine": "gold.s", "features": ["gold.f", "gold.f"]},
-            "features= lists 'gold.f' twice; list it once",
+            "features= lists `gold.f` twice; list it once",
         ),
         (
             {"spine": "gold.s", "features": [f"gold.f{i}" for i in range(101)]},
-            "features= lists 101 names; at most 100 can be joined in one training set",
+            (
+                "features= lists 101 names; at most 100 can be joined in one training set: name "
+                "whole feature tables instead of their columns, or combine features in fewer "
+                "feature assets"
+            ),
         ),
-        ({"spine": "gold.s", "features": ["gold.f"], "time": 3}, "time= must be a string"),
+        (
+            {"spine": "gold.s", "features": ["gold.f"], "time": 3},
+            'time= must be a string: name the spine\'s time column, as in time="as_of"',
+        ),
         (
             {"spine": "gold.s", "features": ["gold.f"], "time": ""},
             "time= must not be empty; name the spine's column that holds each row's time, or "

@@ -68,9 +68,10 @@ import json, sys
 assert run["status"] == "succeeded", run
 ' "$out"
 
-# The frame: every spine row, its label, and the revenue known at its time. C-1's order of
-# 01-10 is seen at 01-10 (a row at exactly the spine's time is seen) and still at 02-10; the
-# order of 02-11 is after both. C-2 has no revenue and keeps its row.
+# The frame: every spine row, its label, and the revenue known at its time. A day's revenue is
+# known at the midnight after it. C-1's revenue of 01-09, known at 01-10 00:00, is seen at 01-10
+# (a value known at exactly the spine's time is seen) and still at 02-10; the revenue of 02-10,
+# known at 02-11 00:00, is not seen at 02-10. C-2 has no revenue and keeps its row.
 # docs:start query
 lakana sql "SELECT * FROM gold.churn_training_frame ORDER BY ALL" --env dev
 # docs:end query
@@ -106,4 +107,4 @@ out=$(lakana deploy --env dev --dry-run 2>&1) || status=$?
 echo "the refused dry run exited with status $status"
 test "$status" -ne 0
 # The terminal wraps the message; join its lines before looking for it.
-tr -s '\n ' ' ' <<<"$out" | grep -Fq 'Training set `train` reads `gold.churn_training_frame`, the table this asset writes; an asset'"'"'s own output can be neither its spine nor its feature.'
+tr -s '\n ' ' ' <<<"$out" | grep -Fq 'Training set `train` reads `gold.churn_training_frame`, the table this asset writes; an asset'"'"'s own output can be neither its spine nor its feature: remove `gold.churn_training_frame` from the training set.'

@@ -423,14 +423,16 @@ def _shown(value: object) -> str:
 
 
 _SPINE_TIME_TYPE = (
-    "The spine {table}'s time column `{column}` is {type}, not a date or a timestamp. Cast it in "
-    "the spine asset, for example `CAST({column} AS TIMESTAMP)`, and deploy again."
+    "Training set `{parameter}`: the time column `{column}` of the spine `{table}` is {type}, not "
+    "a date or a timestamp. Cast it in the spine asset, for example "
+    "`CAST({column} AS TIMESTAMP)`, and deploy again."
 )
 """The refusal of a spine whose time column is not a date or a timestamp."""
 
 _SPINE_TIME_MISSING = (
-    "The spine {table} has no time column `{column}`. Add the column to the spine asset, or name "
-    "the spine's time column with `time=` in the training set, and deploy again."
+    "Training set `{parameter}`: the spine `{table}` has no time column `{column}`. Add the "
+    "column to the spine asset, or name the spine's time column with `time=` in the training "
+    "set, and deploy again."
 )
 """The refusal of a spine without the time column the training set names."""
 
@@ -504,13 +506,15 @@ def _check_spine_time(
     if column is None:
         raise TaskFailure(
             FailureKind.PERMANENT,
-            _SPINE_TIME_MISSING.format(table=spine, column=time),
+            _SPINE_TIME_MISSING.format(parameter=training_set.parameter, table=spine, column=time),
             FailureCode.QUERY_INVALID,
         )
     if not _is_time_type(column.type):
         raise TaskFailure(
             FailureKind.PERMANENT,
-            _SPINE_TIME_TYPE.format(table=spine, column=time, type=column.type),
+            _SPINE_TIME_TYPE.format(
+                parameter=training_set.parameter, table=spine, column=time, type=column.type
+            ),
             FailureCode.QUERY_INVALID,
         )
 

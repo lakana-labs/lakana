@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Callable
 
+import pytest
 from test_projects_dag import make_asset
 
 from lakana_core.projects.asset_model import ParsedAsset, TrainingSetDecl
@@ -257,13 +258,13 @@ def test_a_feature_that_reads_two_ways_is_refused() -> None:
     assert issues == _at(
         "Training set `train`: feature `gold.seg.x`: `gold.seg.x` is a table, and so is "
         "`gold.seg`, which would read `x` as its column; rename one of them so that the "
-        "reference names one thing."
+        "feature names one thing."
     )
     assert issues[0].targets == ("gold.seg.x", "gold.seg")
     known = dataclasses.replace(_F, columns=("customer_id", "day", "x"))
     assert _issues(("gold.f.x",), {"gold.s": _SPINE, "gold.f": known, "gold.f.x": _F}) == _at(
         "Training set `train`: feature `gold.f.x`: `gold.f.x` is a table, and so is `gold.f`, "
-        "which has a column `x`; rename one of them so that the reference names one thing."
+        "which has a column `x`; rename one of them so that the feature names one thing."
     )
 
 
@@ -432,7 +433,7 @@ def test_a_training_set_may_not_read_its_own_table() -> None:
     own = TargetInfo("feature", ("customer_id",), False, None, time="day")
     message = (
         "Training set `train` reads `gold.m`, the table this asset writes; an asset's own "
-        "output can be neither its spine nor its feature."
+        "output can be neither its spine nor its feature: remove `gold.m` from the training set."
     )
     tables = {"gold.s": _SPINE, "gold.f": _F, "gold.m": own}
     assert _issues(("gold.f",), tables, spine="gold.m") == _at(message)
@@ -440,19 +441,70 @@ def test_a_training_set_may_not_read_its_own_table() -> None:
     assert _issues(("gold.m",), tables, spine="gold.m") == _at(message)
 
 
-def test_a_history_feature_under_warn_is_refused() -> None:
-    warned = dataclasses.replace(_SEG, key_checks="warn")
+_WARN_SET = (
+    "Training set `train`: the history feature `gold.seg` sets `checks: key: warn`, so "
+    "overlapping versions could add rows to the training set of `gold.m`. Set "
+    "`checks: key: block` for `gold.seg`{remove} and deploy again."
+)
+"""The refusal of a history feature that sets `warn` itself; `{remove}` is the removal advice."""
+_WARN_INHERITED = (
+    "Training set `train`: the key checks of the history feature `gold.seg` run in `warn`, "
+    "its project's `checks.on_failure`, so overlapping versions could add rows to the training "
+    "set of `gold.m`. Set `checks: key: block` for `gold.seg` and deploy again."
+)
+"""The refusal of a history feature whose key checks inherit `warn` from its project."""
+
+
+@pytest.mark.parametrize(
+    ("own", "default", "expected"),
+    [
+        ("warn", "block", _WARN_SET.format(remove=", or remove the setting,")),
+        ("warn", None, _WARN_SET.format(remove="")),
+        ("warn", "warn", _WARN_SET.format(remove="")),
+        (None, "warn", _WARN_INHERITED),
+    ],
+)
+def test_a_history_feature_under_warn_is_refused(
+    own: str | None, default: str | None, expected: str
+) -> None:
+    """The effective mode counts: its own `checks: key`, else its project's default.
+
+    "Remove the setting" is advised only when the table set `warn` itself and its default is
+    known not to be `warn`.
+    """
+    warned = dataclasses.replace(_SEG, key_checks=own, key_checks_default=default)
     issues = _issues(("gold.seg.segment",), {"gold.s": _SPINE, "gold.seg": warned})
-    assert issues == _at(
-        "The history feature gold.seg sets `checks: key: warn`, so overlapping versions could add "
-        "rows to the training set of gold.m. Set `checks: key: block` for gold.seg, or remove the "
-        "setting, and deploy again."
-    )
+    assert issues == _at(expected)
     assert issues[0].targets == ("gold.seg",)
-    blocked = dataclasses.replace(_SEG, key_checks="block")
-    assert _issues(("gold.seg.segment",), {"gold.s": _SPINE, "gold.seg": blocked}) == []
-    event_time = dataclasses.replace(_F, key_checks="warn")
+
+
+@pytest.mark.parametrize(
+    ("own", "default"), [("block", "warn"), ("keep", None), (None, "block"), (None, None)]
+)
+def test_a_history_feature_not_under_warn_resolves(own: str | None, default: str | None) -> None:
+    """Its own mode wins over a `warn` default; an unknown mode counts as not `warn`."""
+    seg = dataclasses.replace(_SEG, key_checks=own, key_checks_default=default)
+    assert _issues(("gold.seg.segment",), {"gold.s": _SPINE, "gold.seg": seg}) == []
+
+
+def test_an_event_time_feature_under_warn_is_not_refused() -> None:
+    """Only a history table's versions can overlap; ASOF takes one row per spine row."""
+    event_time = dataclasses.replace(_F, key_checks=None, key_checks_default="warn")
     assert _issues(("gold.f",), {"gold.s": _SPINE, "gold.f": event_time}) == []
+
+
+@pytest.mark.parametrize("features", [("gold.s",), ("gold.s.churned",), ("gold.f", "gold.s.x")])
+def test_a_spine_that_is_also_a_feature_table_is_refused(features: tuple[str, ...]) -> None:
+    """The spine keeps every column it has, so as a feature it would give each one twice."""
+    spine = TargetInfo(
+        "feature", ("customer_id",), False, ("customer_id", "as_of", "churned", "x"), time="as_of"
+    )
+    issues = _issues(features, {"gold.s": spine, "gold.f": _F})
+    assert issues == _at(
+        "Training set `train`: `gold.s` is both its spine and a feature table; the spine already "
+        "gives every column it has, so remove `gold.s` from `features`."
+    )
+    assert issues[0].targets == ("gold.s",)
 
 
 def test_issues_come_in_path_then_parameter_order() -> None:

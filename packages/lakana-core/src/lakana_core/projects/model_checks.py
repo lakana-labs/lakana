@@ -39,6 +39,29 @@ GENERATED_MARK = " (generated)"
 """What the CLI shows after a generated check's name; no hand-written check's name may end in it."""
 
 
+def family_mode(checks: Mapping[str, str], family: str, default_on_failure: str) -> str:
+    """Return the failure mode a family of generated checks runs in.
+
+    The generated checks and a training set's history-feature refusal both read it here, so the
+    two cannot disagree.
+
+    Parameters
+    ----------
+    checks
+        The header's `checks:` (family → mode).
+    family
+        The family, such as ``key``.
+    default_on_failure
+        The project's `checks.on_failure` for the environment.
+
+    Returns
+    -------
+    str
+        The header's mode for the family, else the default.
+    """
+    return checks.get(family, default_on_failure)
+
+
 def key_unique_sql(table: str, key: Sequence[str]) -> str:
     """Select the rows whose key appears more than once.
 
@@ -194,7 +217,7 @@ def _generated(
         table=asset.table,
         check=check,
         path=f"{asset.path}:{line}",
-        on_failure=asset.metadata.checks.get(family, default_on_failure),
+        on_failure=family_mode(asset.metadata.checks, family, default_on_failure),
         description=description,
         sql=sql,
         references=tuple(sorted(tables)),

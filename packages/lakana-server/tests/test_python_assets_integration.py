@@ -2750,9 +2750,10 @@ def test_a_training_set_sees_no_value_from_after_its_time(
 ) -> None:
     """The real query path runs the point-in-time read: each spine row sees its past only.
 
-    C-1's revenue on 01-10 is seen at 01-10 (a time is inclusive) and still at 02-10, never the
-    02-11 order; C-2 has no revenue and keeps its row. The frame's lineage names the spine and
-    the feature table it was read from.
+    A day's revenue is known at the midnight after it. C-1's revenue of 01-09, known at 01-10
+    00:00, is seen at 01-10 (a time is inclusive) and still at 02-10; the revenue of 02-10, known
+    only at 02-11, is not seen at 02-10. C-2 has no revenue and keeps its row. The frame's lineage
+    names the spine and the feature table it was read from.
     """
     admin, env = stack.admin, training.environment
     stack.succeed(env, admin.runs.start(env, training.repository).id)
@@ -2828,7 +2829,10 @@ def test_a_training_set_reads_as_the_run_principal(stack: _Stack, training: _Pro
     # and the server's refusal, which does not say which table it refused.
     assert task.error_message == (
         "reading input 'train' (training set of gold.churn_spine, gold.customer_revenue) failed: "
-        "Resolving the tables this query reads failed (PermissionDenied)."
+        "Resolving the tables this query reads failed (PermissionDenied). The run's principal "
+        "needs READ_TABLE on each of these tables, and each must be named in the training set: "
+        "ask an administrator of the environment to grant READ_TABLE on the table it may not "
+        "read (lakana grant create), or remove that table from the training set."
     ), task.error_message
     # The worker records every failure the harness reports as `build_failed`; the class names
     # the phase's error, and the refusal is not retried.

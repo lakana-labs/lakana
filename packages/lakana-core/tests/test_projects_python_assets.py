@@ -1402,11 +1402,11 @@ def test_a_python_feature_asset_follows_the_feature_rules() -> None:
 
 
 _TS_FORM = (
-    "input 'train': a training set is written `lakana.training_set(spine=..., features=[...])` "
-    "with `import lakana`, or `training_set(...)` with `from lakana import training_set`; aliases, "
+    "Training set `train`: write it as `lakana.training_set(spine=..., features=[...])` with "
+    "`import lakana`, or as `training_set(...)` with `from lakana import training_set`; aliases, "
     "variables and positional arguments are not resolved"
 )
-_TS_PREFIX = "training set 'train': "
+_TS_PREFIX = "Training set `train`: "
 _TS_SPINE = 'spine= must name a table or view, such as "gold.churn_spine"'
 _TS_FEATURES = (
     'features= must be a list of feature tables or "table.column" names, such as '
@@ -1536,13 +1536,20 @@ def test_a_training_set_the_deploy_cannot_read_is_refused_in_words(imports: str,
         ('spine="gold.s", features=["gold.f\\x00"]', _TS_FEATURES),
         (
             'spine="gold.s", features=["gold.f", "gold.f"]',
-            "features= lists 'gold.f' twice; list it once",
+            "features= lists `gold.f` twice; list it once",
         ),
         (
             'spine="gold.s", features=[' + ", ".join(f'"gold.f{i}"' for i in range(101)) + "]",
-            "features= lists 101 names; at most 100 can be joined in one training set",
+            (
+                "features= lists 101 names; at most 100 can be joined in one training set: name "
+                "whole feature tables instead of their columns, or combine features in fewer "
+                "feature assets"
+            ),
         ),
-        ('spine="gold.s", features=["gold.f"], time=3', "time= must be a string"),
+        (
+            'spine="gold.s", features=["gold.f"], time=3',
+            'time= must be a string: name the spine\'s time column, as in time="as_of"',
+        ),
         (
             'spine="gold.s", features=["gold.f"], time=""',
             "time= must not be empty; name the spine's column that holds each row's time, or "

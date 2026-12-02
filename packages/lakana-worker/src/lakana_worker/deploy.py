@@ -909,7 +909,11 @@ def _deploy(
         # are ordered first, `find_cycle` sees cycles through them and the layer rules judge
         # them with every other read.
         training_sets, training_set_issues = service.resolve_training_sets(
-            principal, environment_name, repository_id, assets
+            principal,
+            environment_name,
+            repository_id,
+            assets,
+            default_on_failure=config.checks.on_failure,
         )
         assets = with_training_set_reads(assets, training_sets)
         graph = build_graph(assets)

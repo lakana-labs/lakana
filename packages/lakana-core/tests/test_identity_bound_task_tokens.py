@@ -868,7 +868,9 @@ def test_a_bound_token_reads_only_its_training_set_tables(
     for dotted in ("gold.churn_spine", "gold.customer_features", "silver.weather"):
         GrantAuthorization._check_task_scope(p, scope, Action.READ_TABLE, _table(dotted))
     with pytest.raises(
-        PermissionDenied, match=r"may read only its declared inputs, not 'gold\.other'"
+        PermissionDenied,
+        match=r"may read only its declared inputs and the tables of its training sets, "
+        r"not 'gold\.other'",
     ):
         GrantAuthorization._check_task_scope(p, scope, Action.READ_TABLE, _table("gold.other"))
     with pytest.raises(PermissionDenied, match="may write only its own asset"):

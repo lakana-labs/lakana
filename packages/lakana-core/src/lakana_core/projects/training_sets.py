@@ -215,7 +215,8 @@ def _own_output_issues(asset: ParsedAsset, parameter: str, declared: TrainingSet
     if any(_own_table(asset, name) for name in (declared.spine, *declared.features)):
         return [
             f"Training set `{parameter}` reads `{asset.table}`, the table this asset writes; an "
-            "asset's own output can be neither its spine nor its feature."
+            "asset's own output can be neither its spine nor its feature: remove "
+            f"`{asset.table}` from the training set."
         ]
     return []
 
@@ -304,7 +305,7 @@ def _split_feature(
     try:
         split = split_reference(raw, is_table)
     except AmbiguousReference as exc:
-        text = ambiguity_text(raw, exc, lookup)
+        text = ambiguity_text(raw, exc, lookup, what="feature")
         if text is not None:
             return _Told(
                 f"Training set `{parameter}`: feature `{raw}`: {text}", (raw, exc.prefix), missing
@@ -317,6 +318,43 @@ def _split_feature(
     if info is None:
         return _Told(missing)
     return table, column, info
+
+
+def _history_warn(asset: ParsedAsset, parameter: str, table: str, info: TargetInfo) -> str:
+    """Refuse a history feature whose key checks run in `warn`, with advice that fits the case.
+
+    Parameters
+    ----------
+    asset
+        The asset.
+    parameter
+        The training set's parameter.
+    table
+        The history feature table.
+    info
+        What the lookup knows of it; its effective key-check mode is `warn`.
+
+    Returns
+    -------
+    str
+        The message. "Remove the setting" is advised only when the table set `warn` itself and
+        the mode it would fall back to is known not to be `warn`.
+    """
+    could = (
+        f"so overlapping versions could add rows to the training set of `{asset.table}`. Set "
+        f"`checks: key: block` for `{table}`"
+    )
+    if info.key_checks == "warn":
+        remove = info.key_checks_default not in (None, "warn")
+        return (
+            f"Training set `{parameter}`: the history feature `{table}` sets "
+            f"`checks: key: warn`, {could}{', or remove the setting,' if remove else ''} and "
+            "deploy again."
+        )
+    return (
+        f"Training set `{parameter}`: the key checks of the history feature `{table}` run in "
+        f"`warn`, its project's `checks.on_failure`, {could} and deploy again."
+    )
 
 
 def _table_problem(asset: ParsedAsset, parameter: str, table: str, info: TargetInfo) -> str | None:
@@ -346,12 +384,8 @@ def _table_problem(asset: ParsedAsset, parameter: str, table: str, info: TargetI
             f"{where}: `{table}` is not a feature table; declare `kind: feature` with its key "
             "and time in its asset, or build a feature table from it."
         )
-    if info.history and info.key_checks == "warn":
-        return (
-            f"The history feature {table} sets `checks: key: warn`, so overlapping versions "
-            f"could add rows to the training set of {asset.table}. Set `checks: key: block` for "
-            f"{table}, or remove the setting, and deploy again."
-        )
+    if info.history and (info.key_checks or info.key_checks_default) == "warn":
+        return _history_warn(asset, parameter, table, info)
     return None
 
 
@@ -527,8 +561,8 @@ def _resolve_one(
     tuple
         The resolved training set (`None` when it has a problem) and its problems: the asset's
         own table, then the spine, then each feature name in order (each table judged once),
-        then the tables listed whole and by column, the tables too many, and what the tables
-        give together.
+        then a spine that is also a feature table, the tables listed whole and by column, the
+        tables too many, and what the tables give together.
     """
     told = [_Told(message) for message in _own_output_issues(asset, parameter, declared)]
     spine: tuple[TargetInfo, str] | None = None
@@ -567,6 +601,19 @@ def _resolve_one(
         else:
             table.columns.append(column)
     usable = [table for table in tables.values() if table.usable]
+    itself = tables.get(declared.spine)
+    if itself is not None and itself.usable:
+        # The spine keeps every column it has: as a feature it would give each one twice.
+        told.append(
+            _Told(
+                f"Training set `{parameter}`: `{declared.spine}` is both its spine and a feature "
+                f"table; the spine already gives every column it has, so remove "
+                f"`{declared.spine}` from `features`.",
+                (declared.spine,),
+                itself.missing,
+            )
+        )
+        usable = [table for table in usable if table is not itself]
     told.extend(
         _Told(
             f"Training set `{parameter}`: `{table.table}` is listed whole and by column; list it "

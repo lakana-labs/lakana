@@ -123,7 +123,12 @@ from lakana_core.pagination import (
     sorted_page,
 )
 from lakana_core.projects.asset_model import KEY_NONE, ResolvedReference, key_columns
-from lakana_core.projects.checks import ParsedCheck, check_sql_references, may_read_every
+from lakana_core.projects.checks import (
+    ParsedCheck,
+    check_sql_references,
+    manifest_checks,
+    may_read_every,
+)
 from lakana_core.projects.dag import ProjectGraph
 from lakana_core.projects.definition import REASON_MESSAGES, ContentGate, DefinitionReason
 from lakana_core.projects.deploy_jobs import (
@@ -1969,6 +1974,35 @@ class DeployService:
             for table, entry in manifest_assets(manifest).items():
                 entries.setdefault(table, entry)
         return entries
+
+    def _elsewhere_key_modes(
+        self, environment_id: uuid.UUID, repository_id: uuid.UUID
+    ) -> dict[str, str]:
+        """Map each table another repository produces to the mode its generated key checks run in.
+
+        Parameters
+        ----------
+        environment_id
+            The environment.
+        repository_id
+            The repository being deployed, which is left out.
+
+        Returns
+        -------
+        dict
+            Table → the `on_failure` of its generated key checks, from its repository's current
+            manifest (the first repository by name wins, as in `_elsewhere_entries`); a table
+            without them is left out.
+        """
+        modes: dict[str, str] = {}
+        for _, manifest in self._current_manifests(environment_id, repository_id):
+            found: dict[str, str] = {}
+            for spec in manifest_checks(manifest):
+                if spec.generated is not None and spec.generated.family == "key":
+                    found.setdefault(spec.table, spec.on_failure)
+            for table, mode in found.items():
+                modes.setdefault(table, mode)
+        return modes
 
     def _catalog_columns(self, environment: str, dotted: str) -> tuple[str, ...] | None:
         """Read a table's stored column names.
@@ -3841,6 +3875,8 @@ class DeployService:
         environment: str,
         repository_id: uuid.UUID,
         assets: Sequence[ParsedAsset],
+        *,
+        default_on_failure: str,
     ) -> tuple[dict[str, tuple[ResolvedTrainingSet, ...]], list[ProjectIssue]]:
         """Resolve each Python asset's training sets against the project and the environment.
 
@@ -3861,6 +3897,10 @@ class DeployService:
             The repository being deployed.
         assets
             The parsed assets.
+        default_on_failure
+            The project's `checks.on_failure` for the environment: the key checks of a project
+            table that sets no `checks: key` run in it. Another repository's table runs its key
+            checks in the mode its manifest records for them.
 
         Returns
         -------
@@ -3872,7 +3912,34 @@ class DeployService:
             return {}, []
         env = self._environment(environment)
         elsewhere = self._elsewhere_entries(env.id, repository_id)
+        key_modes = self._elsewhere_key_modes(env.id, repository_id)
+        ours = {asset.table for asset in assets}
         known = self._reference_lookup(p, environment, repository_id, assets)
+
+        def with_default(name: str, info: TargetInfo | None) -> TargetInfo | None:
+            """Add the mode a table's key checks run in when it sets none.
+
+            Parameters
+            ----------
+            name
+                Dotted name.
+            info
+                What the lookup found.
+
+            Returns
+            -------
+            TargetInfo or None
+                `info` with `key_checks_default` set: a project table's is this deploy's
+                default; another repository's is the mode its manifest records, and only when
+                the table sets none (otherwise that mode is its own, and its default unknown).
+            """
+            if info is None:
+                return None
+            if name in ours:
+                return dataclasses.replace(info, key_checks_default=default_on_failure)
+            if info.key_checks is None:
+                return dataclasses.replace(info, key_checks_default=key_modes.get(name))
+            return info
 
         def lookup(name: str) -> TargetInfo | None:
             """Find a table as a reference target, or one another repository is about to build.
@@ -3889,13 +3956,13 @@ class DeployService:
             """
             info = known(name)
             if info is not None:
-                return info
+                return with_default(name, info)
             entry = elsewhere.get(name)
             if entry is None or not self._may_read_unbuilt(p, environment, name):
                 return None
             if entry_output(entry) == "artifact":
                 return TargetInfo(None, (), False, None, artifact=True)
-            return _entry_info(name, entry, None)
+            return with_default(name, _entry_info(name, entry, None))
 
         return resolve_training_sets(assets, lookup, environment=environment)
 

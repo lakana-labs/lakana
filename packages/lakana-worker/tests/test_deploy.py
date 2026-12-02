@@ -4755,7 +4755,38 @@ def test_a_history_feature_under_warn_fails_the_deploy(
     )
     assert run.status is DeployStatus.FAILED
     assert run.error_message == (
-        "assets/gold/m.py:4: The history feature gold.seg sets `checks: key: warn`, so "
-        "overlapping versions could add rows to the training set of gold.m. Set "
-        "`checks: key: block` for gold.seg, or remove the setting, and deploy again."
+        "assets/gold/m.py:4: Training set `train`: the history feature `gold.seg` sets "
+        "`checks: key: warn`, so overlapping versions could add rows to the training set of "
+        "`gold.m`. Set `checks: key: block` for `gold.seg`, or remove the setting, and deploy "
+        "again."
+    )
+
+
+@pytest.mark.parametrize("where", ["project", "environment"])
+def test_a_history_feature_that_inherits_warn_fails_the_deploy(
+    session: Session, principal: PrincipalRef, world: World, where: str
+) -> None:
+    """No `checks: key` of its own: its key checks run in `checks.on_failure`, here `warn`."""
+    config = (
+        "repo: analytics\nchecks:\n  on_failure: warn\n"
+        if where == "project"
+        else "repo: analytics\nenvironments:\n  dev:\n    checks:\n      on_failure: warn\n"
+    )
+    run = _deploy_training_set(
+        session,
+        principal,
+        world,
+        {
+            "lakana.yaml": config,
+            "assets/gold/spine.sql": _SPINE_SQL,
+            "assets/gold/seg.sql": _feature_sql(header="write: history\n"),
+            "assets/gold/m.py": _model_py("['gold.seg.revenue']"),
+        },
+    )
+    assert run.status is DeployStatus.FAILED
+    assert run.error_message == (
+        "assets/gold/m.py:4: Training set `train`: the key checks of the history feature "
+        "`gold.seg` run in `warn`, its project's `checks.on_failure`, so overlapping versions "
+        "could add rows to the training set of `gold.m`. Set `checks: key: block` for "
+        "`gold.seg` and deploy again."
     )
