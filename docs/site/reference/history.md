@@ -118,6 +118,32 @@ its scale, and a string byte for byte, so `'Ada '` differs from `'Ada'`. A row w
 the same is skipped before its `valid_from` is looked at: a source that only moves its
 timestamps opens nothing.
 
+## Adding a column
+
+A history asset may return a column its table does not have yet; nothing else needs to change,
+and no `evolve_schema` is involved. The run that first returns it adds it to the table and writes
+**no new version** for it:
+
+- Every open version whose key the result has takes the new column's value in place. Its
+  `valid_from`, `valid_to` and surrogate key stay as they were. A closed version keeps NULL: the
+  value was not known then.
+- A key whose other values changed in the same run is a change as always: its old version is
+  closed with NULL in the new column, and its new version has the value.
+- An open version whose key the result lacks keeps NULL and waits. When a later run first sees
+  that key again and gives it a value in the new column, it fills the version in place too. If
+  that run gives the key a NULL instead, the NULL is its value and the version waits no more: a
+  value after that opens a new version.
+- A NULL the result itself gives is that key's value. A later value there is a change and opens a
+  new version, as for any other column.
+
+From then on the column is compared like any other: a version opened after the column was added,
+one the result gave a value or a NULL for, and one already filled open a new version when the
+value changes. A table dropped and undropped keeps the record of the versions that still wait.
+A run that a failed check sets back does not put the keys it gave back on the record: a value for
+such a key then opens a version, rather than being filled into one that began before it. The run that
+adds the column counts the versions it filled (`versions_filled`, also in the run's rows written);
+see [Audit](#audit). Removing a column, or changing its type, stays refused.
+
 ## When a version starts
 
 **A key's first version** (a key the table has never held, in no version open or closed)
@@ -161,7 +187,7 @@ The messages give counts, never values. Nothing is written.
 | A second write of one run | ``This run already wrote this table's history (the current snapshot of gold.dim_customer is its write), and a run opens at most one version per key. Start a new run to record the newer values.`` |
 | A table its first history run did not create | ``gold.dim_customer exists without the columns `write: history` adds; a history table is created by its first history run. Build it again from git: `lakana table rebuild gold.dim_customer --env dev --reason "…"` (it drops the table and queues the run that creates it, with every row as an open version), or build the history into a new asset.`` |
 | Another key than the table was built with | ``gold.dim_customer keeps its history by `customer_id`, and the asset now declares `key: [customer_id, region]`; a history table keeps its key. Declare the old key again, or build the new key into a new asset (its history starts with its first run).`` |
-| Columns added or removed | ``The result does not match gold.dim_customer's columns (added segment (string)); a history table keeps its columns. Make the SELECT (or the Python asset's result) return the columns and types gold.dim_customer has; to add a column, build a new history asset (its history starts with its first run).`` |
+| A column removed | ``The result does not match gold.dim_customer's columns (removed region); a history table keeps its columns: a run may add a column, never remove one. Make the SELECT (or the Python asset's result) return every column gold.dim_customer has, in its type; to drop a column, build a new history asset (its history starts with its first run).`` A column whose type changes is refused with the type it has and the one the result gives. Adding a column is not refused: see [Adding a column](#adding-a-column). |
 | Two open versions of a key | ``2 keys of gold.dim_customer have more than one open version; there must be one per key, so nothing was written. Build it again from git: `lakana table rebuild gold.dim_customer --env dev --reason "…"` (it drops the table and queues the run that creates it; its history starts again with that run).`` Lakana's own runs never leave two open versions; a writer outside Lakana did. [Rebuild the table](../how-to/drop-and-restore-a-table.md#rebuild-a-table-from-git) as the text says, and the run creates it with one open version per key. |
 | Delete files from another Iceberg writer | ``gold.dim_customer has row-level delete files, which an Iceberg writer outside Lakana added; a history write cannot keep its versions right with them, so nothing was read or written. Compact the table with that writer so that no delete files remain, or build it again from git (`lakana table rebuild gold.dim_customer --env dev --reason "…"`, which drops the table and queues the run that creates it; its history starts again with that run).`` |
 | More open versions than the setting allows | ``gold.dim_customer has 1200000 open versions, more than LAKANA_RUN__MAX_HISTORY_OPEN_VERSIONS (1000000) allows. A history write holds every open version in the worker's memory, roughly 2 GiB per million open versions of 8 columns and more for wider rows, so nothing was read or written. Ask an operator to raise LAKANA_RUN__MAX_HISTORY_OPEN_VERSIONS together with the worker's memory limit (LAKANA_WORKER__MEMORY_LIMIT).`` A Python asset writes over the REST API, where the server holds the versions, and the text says "in the server's memory" and ends "together with the memory the server has". The same text starts ``The asset's result for gold.dim_customer has 1200000 rows, and each can open a version: more than …`` for a result with more rows than the setting, and ``gold.dim_customer would have 1000004 open versions after this write, more than …`` (ending "so nothing was written") for a write that would leave more open versions; see [Limits](#limits). |
@@ -213,7 +239,7 @@ no CLI command, because a version loaded by hand starts at the time of the call 
 
 | Method and path | Body | Query parameters | Answer |
 |---|---|---|---|
-| `POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/history` | the rows, as an Arrow IPC stream | `key` (repeat it for a key of several columns, required), `valid_from`, `close_missing` (`true` or `false`, default `false`), `expected_snapshot_id` (`none` creates a missing table), `source`, `source_version` | `snapshot_id`, `versions_opened`, `versions_closed`, `closed_missing`, `created` |
+| `POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/history` | the rows, as an Arrow IPC stream | `key` (repeat it for a key of several columns, required), `valid_from`, `close_missing` (`true` or `false`, default `false`), `expected_snapshot_id` (`none` creates a missing table), `source`, `source_version` | `snapshot_id`, `versions_opened`, `versions_closed`, `closed_missing`, `created`, `versions_filled`, `columns_added` |
 
 Statuses as for a merge: 422 for what the write refuses (the texts above), 404 for a missing table
 or source, 403 without `WRITE_TABLE`, `READ_TABLE` (or `CREATE_TABLE` for a create), 409 when
@@ -313,9 +339,14 @@ masked for to run it, or ask an owner to lift the filter or mask for you.
 
 ## Audit
 
-One `TABLE_WRITE` event per run that changed the table, in the same transaction as the commit:
+One `TABLE_WRITE` event per run that changed the table, in the same transaction as the commit
+(also for a run that only adds a column and fills nothing: its `detail.snapshot_id` is empty, and
+`detail.schema_diff.added` names the column and its type, as for any write that adds one):
 `detail.mode` is `history`, `detail.versions_opened`, `detail.versions_closed` and
-`detail.closed_missing` count what changed, `detail.rows` adds the first two, `detail.key` names
+`detail.closed_missing` count what changed, `detail.versions_filled` the open versions that took
+the first value of an added column in place and `detail.columns_added` names the columns the write
+added ([Adding a column](#adding-a-column)), `detail.rows` adds the versions opened, closed and
+filled, `detail.key` names
 the key, `detail.valid_from` the column or `run`, and `detail.run_started_at` the run's start
 time. The first run, which creates the table, records the event of a create.
 
@@ -377,4 +408,12 @@ time. The first run, which creates the table, records the event of a create.
   after one write of a million versions and 741 MiB after a second, so the second added about
   82 MiB, and the worker stays about 0.34 GiB above where it started.
 - A key of several columns has no cap on its rows, unlike a merge.
-- Adding a column to a history table is not possible yet: build a new history asset.
+- A history table can take a new column ([Adding a column](#adding-a-column)), not lose one.
+- The record of the versions that wait for a first value of an added column takes 16 bytes per
+  waiting version and added column, in the catalog database; each run takes off the keys it gives,
+  and a record left empty, or one of a column a set-back removed, is deleted. Every run reads it
+  whole, and
+  it counts against `LAKANA_RUN__MAX_HISTORY_OPEN_BYTES` together with the open versions: a run
+  whose record alone passes the setting is refused with ``The record of the open versions of
+  gold.dim_customer that wait for a first value of an added column holds … bytes …, more than
+  LAKANA_RUN__MAX_HISTORY_OPEN_BYTES … allows``, and the open versions get what is left.

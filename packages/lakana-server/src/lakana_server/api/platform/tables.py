@@ -3189,6 +3189,8 @@ async def write_table_history(
         versions_closed=result.versions_closed,
         closed_missing=result.closed_missing,
         created=result.created,
+        versions_filled=result.versions_filled,
+        columns_added=list(result.columns_added),
     )
 
 

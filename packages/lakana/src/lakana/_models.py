@@ -1139,6 +1139,11 @@ class HistoryResult:
         How many of `versions_closed` were keys the rows no longer contain.
     created
         Whether the write created the table.
+    versions_filled
+        Open versions that took the first value of a column added since they were opened, in
+        place, without a new version.
+    columns_added
+        The columns the write added to the table.
     """
 
     snapshot_id: int | None
@@ -1146,6 +1151,8 @@ class HistoryResult:
     versions_closed: int
     closed_missing: int
     created: bool
+    versions_filled: int = 0
+    columns_added: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

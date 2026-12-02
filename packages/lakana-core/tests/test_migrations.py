@@ -7128,3 +7128,37 @@ def test_0091_adds_the_commit_subject_to_deploy_runs(migrated_db: MigratedDb) ->
         assert kept == [deploy_id]
     finally:
         engine.dispose()
+
+
+_REVISION_0092 = "9e2c5a7d1b40"
+
+
+def test_0092_adds_the_waiting_fills_of_history_tables(migrated_db: MigratedDb) -> None:
+    """Revision `0092`: `history_waiting_fills`, keyed by table and field id, and back (#426).
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0091)
+    config = Config(str(ALEMBIC_INI))
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        assert "history_waiting_fills" not in inspect(engine).get_table_names()
+        command.upgrade(config, _REVISION_0092)
+        columns = {c["name"]: c for c in inspect(engine).get_columns("history_waiting_fills")}
+        assert set(columns) == {"table_id", "field_id", "surrogate_keys"}
+        assert not any(column["nullable"] for column in columns.values())
+        assert inspect(engine).get_pk_constraint("history_waiting_fills")[
+            "constrained_columns"
+        ] == ["table_id", "field_id"]
+        (foreign,) = inspect(engine).get_foreign_keys("history_waiting_fills")
+        assert (foreign["referred_table"], foreign["options"].get("ondelete")) == (
+            "tables",
+            "CASCADE",
+        )
+        command.downgrade(config, _REVISION_0091)
+        assert "history_waiting_fills" not in inspect(engine).get_table_names()
+    finally:
+        engine.dispose()
