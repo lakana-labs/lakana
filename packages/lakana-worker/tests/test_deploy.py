@@ -845,6 +845,7 @@ def _late_after(monkeypatch: pytest.MonkeyPatch, name: str) -> Callable[[], floa
 @pytest.mark.parametrize(
     ("name", "why"),
     [
+        ("scan_archive", "between the files the credential scan reads"),
         ("layer_issues", "once validation is done"),
         ("version_spans", "while the texts the version shows are scanned"),
         ("code_path", "after the upload, before anything is recorded"),
