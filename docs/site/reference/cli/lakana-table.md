@@ -56,7 +56,7 @@ Without NAMESPACE: one page of the tables you may read in the environment (or in
 |---|---|---|---|
 | `NAMESPACE` | text | none | List this namespace's tables; leave out to list across namespaces. |
 | `--dropped` | flag | off | List the dropped tables that can still be restored, and until when: those of NAMESPACE, or without it those of every namespace. |
-| `--model-kind` | text | none | Only tables whose asset header declares this kind: fact, dimension, wide or staging. |
+| `--model-kind` | text | none | Only tables whose asset header declares this kind: fact, dimension, wide, staging or feature. |
 | `--search` | text | none | Only tables whose name, label, description or grain, or a column's name, label, description or measure, contains this text (1 to 200 characters). |
 | `--name` | text | none | Only tables whose own name contains this text, ignoring the case of A to Z (1 to 255 characters); a namespace, a column or a description never matches it. |
 | `--under` | text | none | Only this namespace and the ones beneath it, dotted (no NAMESPACE). |

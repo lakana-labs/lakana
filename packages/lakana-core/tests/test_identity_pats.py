@@ -161,12 +161,16 @@ def test_verify_rejects_an_expired_pat(session: Session) -> None:
     """A PAT past its expiry fails verification even with the right secret."""
     _add_principal(session, "alice")
     service = PatService(session, AllowAllAuthorization())
-    issued = service.issue(
-        _admin(session), "alice", name="laptop", expires_at=datetime.now(UTC) - timedelta(seconds=1)
-    )
+    issued = service.issue(_admin(session), "alice", name="laptop")
     parsed = parse_token(issued.token, "lakana_pat")
     assert parsed is not None
     _, secret = parsed
+    session.execute(
+        update(PersonalAccessToken)
+        .where(PersonalAccessToken.key_id == issued.key_id)
+        .values(expires_at=datetime.now(UTC) - timedelta(seconds=1))
+    )
+    session.commit()
     with pytest.raises(AuthenticationError):
         service.verify(issued.key_id, secret)
 
@@ -914,6 +918,10 @@ def test_list_all_sorts_by_every_column_a_missing_time_last(session: Session) ->
     )
     session.execute(
         update(PersonalAccessToken).where(PersonalAccessToken.key_id == b).values(last_used_at=None)
+    )
+    # A token that never ends, as one issued before the token policy (#517).
+    session.execute(
+        update(PersonalAccessToken).where(PersonalAccessToken.key_id == a).values(expires_at=None)
     )
     session.commit()
     service = PatService(session, _auditing(session))

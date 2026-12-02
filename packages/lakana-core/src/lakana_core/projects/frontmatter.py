@@ -220,7 +220,8 @@ class AssetMetadata(SafeTextModel):
         ``replace``, ``append``, ``merge`` or ``history``; `None` when the asset does not say (it
         then replaces, or appends for ``materialize: incremental``).
     kind
-        ``fact``, ``dimension``, ``wide`` or ``staging``; `None` when the asset does not say.
+        ``fact``, ``dimension``, ``wide``, ``staging`` or ``feature``; `None` when the asset does
+        not say.
     grain
         One line saying what one row of the table is.
     key
@@ -245,6 +246,9 @@ class AssetMetadata(SafeTextModel):
     valid_from
         For ``write: history``: the column whose value is when a row's values took effect; `None`
         for the run's start time.
+    time
+        For ``kind: feature`` (or ``kind: fact``): the column from which each row's values hold;
+        `None` when the asset does not say.
     close_missing
         For ``write: history``: close the open version of a key the SELECT no longer returns.
     columns
@@ -265,7 +269,7 @@ class AssetMetadata(SafeTextModel):
     incremental_key: str | None = None
     evolve_schema: StrictBool | None = None
     write: Literal["replace", "append", "merge", "history"] | None = None
-    kind: Literal["fact", "dimension", "wide", "staging"] | None = None
+    kind: Literal["fact", "dimension", "wide", "staging", "feature"] | None = None
     grain: str | None = None
     key: tuple[str, ...] | Literal["none"] = ()
     references: dict[str, str | ReferenceSpec] = Field(default_factory=dict)
@@ -274,6 +278,7 @@ class AssetMetadata(SafeTextModel):
     health: dict[str, str] = Field(default_factory=dict)
     watermark: str | None = None
     valid_from: str | None = None
+    time: str | None = None
     close_missing: StrictBool | None = None
     columns: dict[str, ColumnTexts] = Field(default_factory=dict)
     retries: int | None = Field(default=None, ge=0, le=MAX_RETRIES, strict=True)
@@ -697,6 +702,34 @@ class AssetMetadata(SafeTextModel):
             )
         if value is not None and unsafe_identifier(value):
             raise ValueError(f"valid_from {IDENTIFIER_MESSAGE}")
+        return value
+
+    @field_validator("time")
+    @classmethod
+    def _time_is_safe(cls, value: str | None) -> str | None:
+        """Refuse an empty `time` column, or one with an unsafe character.
+
+        Parameters
+        ----------
+        value
+            The field's value.
+
+        Returns
+        -------
+        str or None
+            `value`.
+
+        Raises
+        ------
+        ValueError
+            If it is empty or has an unsafe character.
+        """
+        if value == "":
+            raise ValueError(
+                "time must not be empty; name the column that says from when each row's values hold"
+            )
+        if value is not None and unsafe_identifier(value):
+            raise ValueError(f"time {IDENTIFIER_MESSAGE}")
         return value
 
     @field_validator("label")

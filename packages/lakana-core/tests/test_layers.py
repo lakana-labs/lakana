@@ -27,7 +27,7 @@ _SILVER = (
 )
 _GOLD = (
     "  gold:\n    reads: [silver, gold]\n    write: [replace, append, merge, history, view]\n"
-    "    kinds: [fact, dimension, wide]\n"
+    "    kinds: [fact, dimension, wide, feature]\n"
 )
 MEDALLION_YAML = "layers:\n" + _BRONZE + _SILVER + _GOLD
 """The medallion default as a team writes it: `layers` on line 1, `bronze` on 2, its rules on
@@ -38,7 +38,7 @@ _EMPTY = (
     "remove `layers:` to deploy without layer rules. The medallion default: `layers: {bronze: "
     "{reads: [], write: [append, merge], kinds: none}, silver: {reads: [bronze, silver], write: "
     "[replace, append, merge, view], kinds: [staging]}, gold: {reads: [silver, gold], write: "
-    "[replace, append, merge, history, view], kinds: [fact, dimension, wide]}}`"
+    "[replace, append, merge, history, view], kinds: [fact, dimension, wide, feature]}}`"
 )
 _NOT_A_LAYER = (
     "is not a layer; list bronze, silver or gold. Tables outside them are sources, which only "
@@ -106,12 +106,17 @@ def test_the_three_names_exist_once_in_core() -> None:
     assert loads.LOAD_LAYER == "bronze"
 
 
+def test_the_medallion_default_lets_gold_declare_feature_tables() -> None:
+    assert MEDALLION_LAYERS.gold.kinds == ("fact", "dimension", "wide", "feature")
+    assert "kinds: [fact, dimension, wide, feature]" in MEDALLION_LAYERS_FLOW
+
+
 def test_the_default_on_one_line_is_valid_yaml_of_the_same_rules() -> None:
     assert MEDALLION_LAYERS_FLOW == (
         "layers: {bronze: {reads: [], write: [append, merge], kinds: none}, "
         "silver: {reads: [bronze, silver], write: [replace, append, merge, view], "
         "kinds: [staging]}, gold: {reads: [silver, gold], write: "
-        "[replace, append, merge, history, view], kinds: [fact, dimension, wide]}}"
+        "[replace, append, merge, history, view], kinds: [fact, dimension, wide, feature]}}"
     )
     assert parse_project_config(MEDALLION_LAYERS_FLOW + "\n").layers == MEDALLION_LAYERS
 
@@ -234,27 +239,27 @@ def test_an_unknown_layer_and_an_unknown_rule_are_refused() -> None:
             "layers.bronze.write: lists `merge` twice",
         ),
         (
-            "    kinds: [fact, dimension, wide]\n",
+            "    kinds: [fact, dimension, wide, feature]\n",
             "    kinds: [fact, star]\n",
             13,
-            "layers.gold.kinds: `star` is not a kind; list fact, dimension, wide or staging, or "
-            "write `none`",
+            "layers.gold.kinds: `star` is not a kind; list fact, dimension, wide, staging or "
+            "feature, or write `none`",
         ),
         (
-            "    kinds: [fact, dimension, wide]\n",
+            "    kinds: [fact, dimension, wide, feature]\n",
             "    kinds: [fact, fact]\n",
             13,
             "layers.gold.kinds: lists `fact` twice",
         ),
         (
-            "    kinds: [fact, dimension, wide]\n",
+            "    kinds: [fact, dimension, wide, feature]\n",
             "    kinds: any\n",
             13,
             "layers.gold.kinds: there is no `any`; list the kinds this layer's assets may declare, "
             "or write `none` if they declare none",
         ),
         (
-            "    kinds: [fact, dimension, wide]\n",
+            "    kinds: [fact, dimension, wide, feature]\n",
             "    kinds: []\n",
             13,
             "layers.gold.kinds: an empty list would allow no asset; list the kinds this layer's "
@@ -280,7 +285,7 @@ def test_each_bad_value_gets_its_text(old: str, new: str, line: int, message: st
 
 def test_none_and_empty_lists_are_rules_too() -> None:
     text = (
-        _with("    kinds: [fact, dimension, wide]\n", "    kinds: none\n")
+        _with("    kinds: [fact, dimension, wide, feature]\n", "    kinds: none\n")
         .replace("    write: [append, merge]\n", "    write: []\n")
         .replace("    reads: [bronze, silver]\n", "    reads: []\n")
     )

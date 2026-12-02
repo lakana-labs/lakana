@@ -261,8 +261,9 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `table` | query | no | text or null | Only this table's results (dotted name). |
+| `check` | query | no | text or null | Only this check's results, named `<namespace>.<table>/<check>`. |
 | `limit` | query | no | whole number | Most results returned (1 to 200). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page; send the same `table` with every page. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page; send the same `table` and `check` with every page. |
 
 Answers:
 

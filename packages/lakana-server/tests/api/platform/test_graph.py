@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from lakana_core.auth import AllowAllAuthorization
 from lakana_core.catalog.descriptions import sync_project_descriptions
-from lakana_core.catalog.graph_model import NO_NODE
+from lakana_core.catalog.graph_model import NO_NODE, ImpactReasonCode
 from lakana_core.catalog.graph_service import GraphService
 from lakana_core.connections.kinds import ConnectionKind
 from lakana_core.models import (
@@ -478,6 +478,25 @@ def test_impact_has_the_documented_shape_and_follows_the_readers_grants(client: 
         f"{_GRAPH}/impact", headers=AUTH_HEADER, params={"node": "gold.dim_store", "key": "true"}
     )
     assert key.status_code == 422 and "declares no key" in key.json()["detail"]
+
+
+def test_impact_nodes_carry_a_reason_code_names_and_their_table(client: TestClient) -> None:
+    _star(client)
+    codes = {code.value for code in ImpactReasonCode}
+    body = client.get(
+        f"{_GRAPH}/impact", headers=AUTH_HEADER, params={"node": "gold.fact_sales"}
+    ).json()
+    reasoned = [n for n in body["nodes"] if n["reason"] is not None]
+    assert reasoned
+    assert all(n["reason_code"] in codes for n in reasoned)
+    assert all(isinstance(n["reason_names"], str) for n in reasoned)
+    check = next(n for n in body["nodes"] if n["kind"] == "check")
+    assert check["table"] == "gold.fact_sales"
+    assert {"table", "column"} <= set(check)
+    lineage = client.get(
+        f"{_GRAPH}/lineage", headers=AUTH_HEADER, params={"node": "gold.fact_sales"}
+    ).json()
+    assert all(n["reason_code"] is None for n in lineage["nodes"])
 
 
 def test_join_path_has_the_documented_shape_and_hides_what_the_reader_may_not_see(

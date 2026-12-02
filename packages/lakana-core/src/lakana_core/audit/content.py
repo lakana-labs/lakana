@@ -312,6 +312,8 @@ SHOWN_FIELDS: frozenset[str] = frozenset(
         "missed",
         "more_locations",
         "new_length",
+        # a personal access token issued without expiry, which the token policy allowed (#517)
+        "no_expiry",
         "old_length",
         "older_than_days",
         "on",

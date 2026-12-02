@@ -961,7 +961,7 @@ class Tables:
             Dot-joined namespace path.
         model_kind
             Only the tables whose asset header declares this kind: ``fact``, ``dimension``,
-            ``wide`` or ``staging``. Every table when `None`.
+            ``wide``, ``staging`` or ``feature``. Every table when `None`.
         lang
             The language of the texts, such as ``de`` or ``fr-CH``; without it, your profile's
             language, else the instance's main language.

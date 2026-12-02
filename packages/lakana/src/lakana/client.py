@@ -20,6 +20,7 @@ from lakana._http import HttpTransport
 from lakana._models import (
     CiToken,
     CiTokenScope,
+    ExpiringToken,
     InstanceInfo,
     InstanceStatus,
     QueryStatus,
@@ -417,7 +418,7 @@ class Client:
         q: str,
         *,
         kind: Literal["table", "column", "run", "principal", "term"] | None = None,
-        model_kind: Literal["fact", "dimension", "wide", "staging"] | None = None,
+        model_kind: Literal["fact", "dimension", "wide", "staging", "feature"] | None = None,
         limit: int = 20,
         offset: int = 0,
         lang: str | None = None,
@@ -447,7 +448,7 @@ class Client:
             Only this kind of hit: ``table``, ``column``, ``run``, ``principal`` or ``term``.
         model_kind
             Only tables whose asset header declares this ``kind``: ``fact``, ``dimension``,
-            ``wide`` or ``staging``; other hits are left out.
+            ``wide``, ``staging`` or ``feature``; other hits are left out.
         limit
             Hits per page, 1 to 100.
         offset
@@ -628,5 +629,13 @@ def _whoami_from_json(body: dict[str, Any]) -> Whoami:
             datetime.fromisoformat(body["token_window_ends_at"])
             if body.get("token_window_ends_at")
             else None
+        ),
+        expiring_tokens=tuple(
+            ExpiringToken(
+                key_id=item["key_id"],
+                name=item["name"],
+                expires_at=datetime.fromisoformat(item["expires_at"]),
+            )
+            for item in body.get("expiring_tokens") or ()
         ),
     )

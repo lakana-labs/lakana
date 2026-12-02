@@ -40,7 +40,7 @@ from sqlalchemy.orm import Session
 
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable, permits_each
 from lakana_core.catalog.glossary_read import term_names
-from lakana_core.catalog.graph_impact import WARNING_KINDS, impact_of
+from lakana_core.catalog.graph_impact import WARNING_KINDS, ImpactReason, impact_of
 from lakana_core.catalog.graph_join import JoinPath, JoinPaths, JoinStep, shortest_paths
 from lakana_core.catalog.graph_load import (
     AssetRecord,
@@ -137,7 +137,7 @@ class _Found:
     """
 
     distance: int
-    reason: str | None = None
+    reason: ImpactReason | None = None
     may_use: bool = False
 
 
@@ -589,13 +589,17 @@ def _common(node_id: str, found: _Found) -> dict[str, Any]:
     Returns
     -------
     dict
-        `GraphNode`'s ``id``, ``kind``, ``distance``, ``reason`` and ``may_use``.
+        `GraphNode`'s ``id``, ``kind``, ``distance``, ``reason``, ``reason_code``,
+        ``reason_names`` and ``may_use``.
     """
+    reason = found.reason
     return {
         "id": node_id,
         "kind": node_kind(node_id),
         "distance": found.distance,
-        "reason": found.reason,
+        "reason": None if reason is None else reason.text(),
+        "reason_code": None if reason is None else reason.code,
+        "reason_names": None if reason is None else reason.names,
         "may_use": found.may_use,
     }
 
@@ -1395,10 +1399,13 @@ class GraphService:
                 **base,
             )
         if isinstance(record, ReferenceRecord):
-            source = f"{graph.tables[record.source_table_id].ref.dotted()}.{record.source_column}"
+            table_name = graph.tables[record.source_table_id].ref.dotted()
+            source = f"{table_name}.{record.source_column}"
             return GraphNode(
                 name=f"{source} → {record.target_name}.{record.target_column}",
                 repository=_repository(graph, record.source_table_id) if deployed else None,
+                table=table_name,
+                column=record.source_column,
                 **base,
             )
         if isinstance(record, MeasureRecord):
@@ -1406,6 +1413,8 @@ class GraphService:
             return GraphNode(
                 name=f"{table_name}.{record.column}",
                 repository=_repository(graph, record.table_id) if deployed else None,
+                table=table_name,
+                column=record.column,
                 **base,
             )
         if isinstance(record, CheckRecord):
@@ -1413,6 +1422,7 @@ class GraphService:
             return GraphNode(
                 name=f"{table_name}/{record.check}",
                 repository=record.repository if deployed else None,
+                table=table_name,
                 **base,
             )
         assert isinstance(record, PolicyNode)  # nosec B101 -- the last kind of record
@@ -1422,7 +1432,7 @@ class GraphService:
             if record.column is None
             else f"column mask on {table_name}.{record.column}"
         )
-        return GraphNode(name=name, **base)
+        return GraphNode(name=name, table=table_name, column=record.column, **base)
 
 
 def _repository(graph: EnvironmentGraph, table_id: uuid.UUID) -> str | None:

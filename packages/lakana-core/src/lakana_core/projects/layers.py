@@ -406,7 +406,7 @@ MEDALLION_LAYERS = LayersConfig(
     gold=LayerRules(
         reads=("silver", "gold"),
         write=("replace", "append", "merge", "history", "view"),
-        kinds=("fact", "dimension", "wide"),
+        kinds=("fact", "dimension", "wide", "feature"),
     ),
 )
 """The medallion default: what `--template medallion` (#254) writes and every message shows.

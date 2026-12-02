@@ -192,6 +192,25 @@
   display: block;
 }
 
+/* Used by ›, the last data cell of a column: one line; its `›` is quiet beside the accent. */
+.column-used-by {
+  white-space: nowrap;
+}
+
+.used-by-mark {
+  color: var(--color-text-muted);
+}
+
+/* Used by: the impact list of a column, as wide as the Defined in dialog. */
+.dialog.used-by-dialog {
+  width: min(960px, 100%);
+}
+
+/* A check's history: four short columns, as wide as How does this join to…. */
+.dialog.check-history-dialog {
+  width: min(720px, 100%);
+}
+
 .facts dl {
   margin: 0;
 }
@@ -253,8 +272,60 @@
 .health-tab a,
 .access-tab a,
 .references-tab a,
-.source-dialog a {
+.source-dialog a,
+.used-by-dialog a,
+.join-path-dialog a,
+.check-history-dialog a {
   color: var(--color-accent);
+}
+
+/* How does this join to…: the field and Show the path, then the answer; each step on its own
+   line, where rows fan out a warning glyph and the words under it. */
+.dialog.join-path-dialog {
+  width: min(720px, 100%);
+}
+
+.join-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.join-answer:not(:empty) {
+  margin-top: var(--space-4);
+}
+
+.join-answer .join-heading {
+  margin: 0 0 var(--space-2);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+  font-weight: 500;
+}
+
+.join-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding-left: var(--space-5);
+  overflow-wrap: anywhere;
+}
+
+.join-fans-out {
+  display: block;
+  color: var(--color-text-muted);
+}
+
+.join-fans-out .status-glyph {
+  vertical-align: -1px;
+}
+
+.join-others {
+  margin-top: var(--space-3);
+}
+
+.join-others .join-steps {
+  margin-top: var(--space-2);
 }
 
 /* Defined in: the path is a button that opens the file (`.link-button`, shell/screen.css); the
@@ -508,6 +579,11 @@
   min-width: 760px;
 }
 
+/* The signal history's six columns: fewer than the signals' seven. */
+.list-scroll.signal-history-scroll .list {
+  min-width: 680px;
+}
+
 /* An artifact's versions: five columns, fewer than the Catalog's seven. A version's files sit in
    a row that spans them, in a list of their own that scrolls with the versions, not apart. */
 .list-scroll.versions-scroll .list {
@@ -560,4 +636,21 @@
 
 .maintenance .fact dt {
   flex-basis: 224px;
+}
+
+/* If this table changes: a flat panel under the lineage, with the impact list (also a column's
+   Used by) and Show more under its rows. */
+.impact-panel {
+  margin-top: var(--panel-gap);
+}
+
+.impact-more {
+  margin-top: var(--space-3);
+}
+
+/* A new row with no page to open takes the focus after Show more: its ring stays inside the
+   list's scrolling region. */
+.impact-list tr:focus-visible,
+.signal-history-list tr:focus-visible {
+  outline-offset: -2px;
 }

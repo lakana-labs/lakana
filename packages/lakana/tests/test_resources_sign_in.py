@@ -509,3 +509,28 @@ def test_oidc_info_reads_a_missing_name_as_none() -> None:
     info = SignIn(_transport(_recording([], 200, {"enabled": False}))).oidc_info()
 
     assert info == OidcInfo(enabled=False, display_name=None)
+
+
+def test_sign_in_settings_read_and_change_the_token_policy() -> None:
+    """The policy's fields are read with defaults, and only the ones given are sent (#517)."""
+    seen: list[httpx.Request] = []
+    body = {
+        **_SETTINGS,
+        "person_token_max_days": 30,
+        "service_account_token_max_days": 365,
+        "allow_no_expiry": True,
+        "default_token_days": 30,
+    }
+    resource = SignInSettingsResource(_transport(_recording(seen, 200, body)))
+    read = resource.get()
+    assert (
+        read.default_token_days,
+        read.person_token_max_days,
+        read.service_account_token_max_days,
+        read.allow_no_expiry,
+    ) == (30, 30, 365, True)
+    assert (read.bounds.token_max_days_min, read.bounds.token_max_days_max) == (1, 365)
+    resource.update(person_token_max_days=30, allow_no_expiry=False)
+    assert _sent(seen[1]) == {"person_token_max_days": 30, "allow_no_expiry": False}
+    older = SignInSettingsResource(_transport(_recording(seen, 200, _SETTINGS))).get()
+    assert (older.person_token_max_days, older.allow_no_expiry) == (90, False)

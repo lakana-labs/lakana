@@ -11,7 +11,7 @@ Every route on this page takes the `authorization` header, which the parameter t
 
 Show how long browser sessions last
 
-The idle timeout (default 12 hours, 720 minutes) and the absolute lifetime (default 7 days, 10080 minutes), in minutes, with the bounds an administrator may choose between, and the token window of people linked to the identity provider (default 30 days). Anyone signed in may read them. An administrator also gets `provider`, while OIDC sign-in is on: its name and issuer, how many people are linked and how many administrators can sign in without it.
+The idle timeout (default 12 hours, 720 minutes) and the absolute lifetime (default 7 days, 10080 minutes), in minutes, with the bounds an administrator may choose between, and the token window of people linked to the identity provider (default 30 days), and the token policy: how long a new personal access token works by default (90 days), the longest it may work for a person and for a service account (default 90 days each, at most 365) and whether one may never expire (default no). Anyone signed in may read them. An administrator also gets `provider`, while OIDC sign-in is on: its name and issuer, how many people are linked and how many administrators can sign in without it.
 
 Answers:
 
@@ -30,12 +30,16 @@ Answer fields: `SignInSettingsOut`
 | `bounds` | `SignInBoundsOut` | yes | The limits each may be chosen between. |
 | `token_provider_window_days` | whole number | no | How long a linked person's personal API tokens work after their last sign-in through the identity provider, in days (default 30). |
 | `provider` | `SignInProviderOut` or null | no | The identity provider and its counts, for an administrator while OIDC sign-in is on; `null` otherwise. |
+| `default_token_days` | whole number | no | How long a new personal access token works when its request names no expiry (90 days, or the maximum for its owner's kind when that is shorter). |
+| `person_token_max_days` | whole number | no | The longest a new token of a person may work, in days (default 90). |
+| `service_account_token_max_days` | whole number | no | The longest a new token of a service account may work, in days (default 90). |
+| `allow_no_expiry` | true or false | no | Whether a new token may be issued that never expires, when its request asks for it (default `false`). |
 
 ## `PATCH /api/v1/settings/sign-in`
 
 Change how long browser sessions last
 
-Needs the ADMIN role on the instance and, from the web interface, a passkey touch within the last 15 minutes. Both are in minutes: the idle timeout 15 to 1440 (24 hours), the absolute lifetime 60 (1 hour) to 43200 (30 days) and not shorter than the idle timeout; the token window of people linked to the identity provider 1 to 365 days. A value outside answers 422 naming the bound. Sessions already open keep their lengths; a new token window applies to the next request with a token. Recorded in the audit log.
+Needs the ADMIN role on the instance and, from the web interface, a passkey touch within the last 15 minutes. Both are in minutes: the idle timeout 15 to 1440 (24 hours), the absolute lifetime 60 (1 hour) to 43200 (30 days) and not shorter than the idle timeout; the token window of people linked to the identity provider 1 to 365 days; the longest lifetime of a new token of a person and of a service account 1 to 365 days. A value outside answers 422 naming the bound. Sessions already open keep their lengths; a new token window applies to the next request with a token; a new token policy to tokens issued afterwards (tokens already issued keep their expiry, and the token lists mark those that exceed it). `allow_no_expiry` lets a token be issued that never expires, when its request asks for it. Widening the token policy (a longer maximum, or turning `allow_no_expiry` on) is accepted only from the web interface with a fresh passkey touch: with a token it answers 403 naming Settings → Sign-in, and is recorded in the audit log. Narrowing works with a token too. Recorded in the audit log.
 
 Request body (application/json, required): `SignInSettingsIn`
 
@@ -44,6 +48,9 @@ Request body (application/json, required): `SignInSettingsIn`
 | `idle_timeout_minutes` | whole number or null | no | The new idle timeout, in minutes (15 to 1440). |
 | `absolute_lifetime_minutes` | whole number or null | no | The new absolute lifetime, in minutes (60 to 43200, which is 30 days); not shorter than the idle timeout. |
 | `token_provider_window_days` | whole number or null | no | The new token window of people linked to the identity provider, in days (1 to 365). It applies to the next request with a token. |
+| `person_token_max_days` | whole number or null | no | The longest a new token of a person may work, in days (1 to 365). Tokens already issued keep their expiry; the lists mark those that now exceed it. |
+| `service_account_token_max_days` | whole number or null | no | The longest a new token of a service account may work, in days (1 to 365). |
+| `allow_no_expiry` | true or false or null | no | Whether a new token may be issued that never expires, when its request asks for it explicitly. Each such token is recorded in the audit log. |
 
 Answers:
 
@@ -63,6 +70,10 @@ Answer fields: `SignInSettingsOut`
 | `bounds` | `SignInBoundsOut` | yes | The limits each may be chosen between. |
 | `token_provider_window_days` | whole number | no | How long a linked person's personal API tokens work after their last sign-in through the identity provider, in days (default 30). |
 | `provider` | `SignInProviderOut` or null | no | The identity provider and its counts, for an administrator while OIDC sign-in is on; `null` otherwise. |
+| `default_token_days` | whole number | no | How long a new personal access token works when its request names no expiry (90 days, or the maximum for its owner's kind when that is shorter). |
+| `person_token_max_days` | whole number | no | The longest a new token of a person may work, in days (default 90). |
+| `service_account_token_max_days` | whole number | no | The longest a new token of a service account may work, in days (default 90). |
+| `allow_no_expiry` | true or false | no | Whether a new token may be issued that never expires, when its request asks for it (default `false`). |
 
 ## `GET /api/v1/settings/configuration`
 

@@ -107,7 +107,8 @@ class Catalog:
             other letters on PostgreSQL, as its locale folds them); 1 to 255 characters. A
             namespace, a column or a description never matches it.
         model_kind
-            Only tables whose asset header declares this kind: fact, dimension, wide or staging.
+            Only tables whose asset header declares this kind: fact, dimension, wide, staging or
+            feature.
         sort
             What the list is sorted by: ``name``, ``owner``, ``health``, ``rows``, ``size``,
             ``last_write``, ``last_read`` or ``created``. A table with no value comes last.

@@ -2,12 +2,13 @@
 
 import json
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
 import pytest
 
-from lakana._models import InstanceInfo, TaskTokenScope, Whoami
+from lakana._models import ExpiringToken, InstanceInfo, TaskTokenScope, Whoami
 from lakana.client import Client
 from lakana.errors import ConfigError
 
@@ -382,3 +383,22 @@ def test_search_sends_lang_and_reads_the_language() -> None:
     assert (page.results[0].language, page.results[0].translated) == ("fr", True)
     _client(handler).search("dev", "ventes")
     assert "lang" not in seen[1].url.params
+
+
+def test_whoami_reads_ones_tokens_that_end_soon() -> None:
+    """`expiring_tokens` becomes `ExpiringToken`s; an older server's answer gives none (#517)."""
+    soon = {"key_id": "k7", "name": "laptop", "expires_at": "2026-12-03T09:00:00Z"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"name": "ada", "type": "USER", "task_token": None, "expiring_tokens": [soon]},
+        )
+
+    http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://x")
+    with Client(url="http://x", token="lakana_pat_k_s", http_client=http) as client:
+        assert client.whoami().expiring_tokens == (
+            ExpiringToken(
+                key_id="k7", name="laptop", expires_at=datetime(2026, 12, 3, 9, tzinfo=UTC)
+            ),
+        )

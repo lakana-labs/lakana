@@ -99,7 +99,7 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
-| `model_kind` | query | no | text or null | Only tables whose asset header declares this kind: fact, dimension, wide or staging. |
+| `model_kind` | query | no | text or null | Only tables whose asset header declares this kind: fact, dimension, wide, staging or feature. |
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
 
 Answers:
@@ -459,7 +459,7 @@ Answer fields: `TableOut`
 
 Show a table's lineage
 
-Walks the recorded lineage of the table: the tables it was derived from and the tables derived from it. A table or artifact written by a Python asset that declares connections also lists each connection as a source (`kind` ``CONNECTION``), shown only to a caller who may read the environment's connections. Needs `READ_TABLE` on the table itself. Answers 404 when the table does not exist.
+Walks the recorded lineage of the table: the tables it was derived from and the tables derived from it. A table or artifact written by a Python asset that declares connections also lists each connection as a source (`kind` ``CONNECTION``), shown only to a caller who may read the environment's connections. Each edge keeps only the latest write per input, and names the job run whose task wrote it (`run_id`) to a caller who may read the environment. Needs `READ_TABLE` on the table itself. Answers 404 when the table does not exist.
 
 Parameters:
 

@@ -2761,14 +2761,20 @@ def test_table_list_names_the_option_when_the_kind_is_refused(tmp_path: Path) ->
         "GET",
         _FACT_BASE,
         status=422,
-        json={"detail": "model_kind must be one of fact, dimension, wide, staging; got 'cube'"},
+        json={
+            "detail": (
+                "model_kind must be one of fact, dimension, wide, staging, feature; got 'cube'"
+            )
+        },
     )
     result = invoke(
         make_state(tmp_path, api), "table", "list", "gold", "--model-kind", "cube", "--env", "dev"
     )
     assert result.exit_code == 8
     plain = _plain(result.stderr)
-    assert "--model-kind must be one of fact, dimension, wide, staging; got 'cube'" in plain
+    assert (
+        "--model-kind must be one of fact, dimension, wide, staging, feature; got 'cube'" in plain
+    )
     assert "model_kind" not in plain.replace("--model-kind", "")
 
 
@@ -3117,7 +3123,11 @@ def test_a_refused_kind_across_namespaces_names_the_option(tmp_path: Path) -> No
         "GET",
         "/api/v1/tables",
         status=422,
-        json={"detail": "model_kind must be one of fact, dimension, wide, staging; got 'cube'"},
+        json={
+            "detail": (
+                "model_kind must be one of fact, dimension, wide, staging, feature; got 'cube'"
+            )
+        },
     )
     result = invoke(
         make_state(tmp_path, api), "table", "list", "--model-kind", "cube", "--env", "dev"

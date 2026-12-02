@@ -348,8 +348,8 @@ def list_tables(
         str | None,
         typer.Option(
             "--model-kind",
-            help="Only tables whose asset header declares this kind: fact, dimension, wide or "
-            "staging.",
+            help="Only tables whose asset header declares this kind: fact, dimension, wide, "
+            "staging or feature.",
         ),
     ] = None,
     search: Annotated[

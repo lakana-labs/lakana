@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderShell } from "../../test/render";
 import type { FakeServer } from "../../test/server";
 import {
+  CHECKS_PATH,
   checkResult,
   health,
+  HISTORY_CHECK,
   MAINTENANCE,
   READERS,
   signalResult,
@@ -88,7 +90,7 @@ describe("HealthTab", () => {
     expect(screen.queryByRole("link", { name: "ana.nowak" })).not.toBeInTheDocument();
   });
 
-  it("lists every check with its result, failing rows and history line", async () => {
+  it("lists every check with its result, failing rows and when it finished", async () => {
     renderShell(TAB, {
       routes: {
         [HEALTH_ROUTE]: {
@@ -96,9 +98,21 @@ describe("HealthTab", () => {
           body: health({
             checks: [
               checkResult(),
-              checkResult({ name: "amount_positive", outcome: "failed", failing_rows: 4 }),
-              checkResult({ name: "fresh_daily", outcome: "warned", failing_rows: 1 }),
-              checkResult({ name: "store_exists", outcome: "errored", error: "Timed out." }),
+              checkResult({
+                name: "gold.sales.fact_sales/amount_positive",
+                outcome: "failed",
+                failing_rows: 4,
+              }),
+              checkResult({
+                name: "gold.sales.fact_sales/fresh_daily",
+                outcome: "warned",
+                failing_rows: 1,
+              }),
+              checkResult({
+                name: "gold.sales.fact_sales/store_exists",
+                outcome: "errored",
+                error: "Timed out.",
+              }),
             ],
           }),
         },
@@ -107,10 +121,16 @@ describe("HealthTab", () => {
 
     const checks = await section("Checks");
     expect(rows(checks)).toEqual([
-      ["unique_sale_id", "Passed", "Not counted", "1 day ago"],
-      ["amount_positive", "Failed", "4", "1 day ago"],
-      ["fresh_daily", "Warned", "1", "1 day ago"],
-      ["store_exists", "Could not runTimed out.", "Not counted", "1 day ago"],
+      ["gold.sales.fact_sales/unique_sale_id", "Passed", "Not counted", "1 day ago", "›"],
+      ["gold.sales.fact_sales/amount_positive", "Failed", "4", "1 day ago", "›"],
+      ["gold.sales.fact_sales/fresh_daily", "Warned", "1", "1 day ago", "›"],
+      [
+        "gold.sales.fact_sales/store_exists",
+        "Could not runTimed out.",
+        "Not counted",
+        "1 day ago",
+        "›",
+      ],
     ]);
     const glyphs = [...checks.querySelectorAll("tbody .status-glyph")].map((glyph) =>
       glyph.getAttribute("class"),
@@ -121,10 +141,95 @@ describe("HealthTab", () => {
       "status-glyph status-glyph-warning",
       "status-glyph status-glyph-failed",
     ]);
-    expect(
-      within(checks).getByText("lakana check list --env 'prod' --table 'gold.sales.fact_sales'"),
-    ).toBeVisible();
-    expect(within(checks).getByRole("button", { name: "Copy command" })).toBeVisible();
+  });
+
+  it("lets a long check name break between its parts", async () => {
+    renderShell(TAB, {
+      routes: {
+        [HEALTH_ROUTE]: {
+          status: 200,
+          body: health({ checks: [checkResult({ name: HISTORY_CHECK })] }),
+        },
+      },
+    });
+
+    const link = within(await section("Checks")).getByRole("link", { name: HISTORY_CHECK });
+    // A break is offered after each `.`, `_` and `/` of `gold.sales.fact_sales/unique_sale_id`.
+    expect(link.querySelectorAll("wbr")).toHaveLength(6);
+  });
+
+  it("opens a check's history from its row", async () => {
+    const { router, server, user } = renderShell(`${TAB}?checks=name`, {
+      routes: {
+        [HEALTH_ROUTE]: {
+          status: 200,
+          body: health({ checks: [checkResult({ name: HISTORY_CHECK })] }),
+        },
+      },
+    });
+    const checks = await section("Checks");
+    const link = within(checks).getByRole("link", { name: HISTORY_CHECK });
+    expect(link).toHaveAttribute(
+      "href",
+      `${TAB}?checks=name&check=${encodeURIComponent(HISTORY_CHECK)}`,
+    );
+
+    await user.click(link);
+
+    const dialog = await screen.findByRole("dialog", { name: `History of ${HISTORY_CHECK}` });
+    await within(dialog).findByRole("region", { name: "Results of the check" });
+    expect(new URLSearchParams(router.state.location.search).get("check")).toBe(HISTORY_CHECK);
+    expect(new URLSearchParams(router.state.location.search).get("checks")).toBe("name");
+    expect(server.sent.filter((request) => request.path.startsWith(CHECKS_PATH))).toHaveLength(1);
+
+    await user.click(within(dialog).getByRole("button", { name: "Close dialog" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(router.state.location.search).toBe("?checks=name");
+    await waitFor(() => {
+      expect(link).toHaveFocus();
+    });
+  });
+
+  it("puts the focus on the check's row after closing a history a shared link opened", async () => {
+    const { router, user } = renderShell(`${TAB}?check=${encodeURIComponent(HISTORY_CHECK)}`, {
+      routes: {
+        [HEALTH_ROUTE]: {
+          status: 200,
+          body: health({ checks: [checkResult({ name: HISTORY_CHECK })] }),
+        },
+      },
+    });
+    const dialog = await screen.findByRole("dialog", { name: `History of ${HISTORY_CHECK}` });
+
+    await user.keyboard("{Escape}");
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(dialog).not.toBeInTheDocument();
+    expect(router.state.location.search).toBe("");
+    await waitFor(() => {
+      expect(screen.getByRole("link", { name: HISTORY_CHECK })).toHaveFocus();
+    });
+  });
+
+  it("opens no history for a check the table does not have", async () => {
+    const { server } = renderShell(`${TAB}?check=gold.sales.fact_sales%2Fgone`);
+
+    await section("Checks");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(server.sent.filter((request) => request.path.startsWith(CHECKS_PATH))).toEqual([]);
+  });
+
+  it("no longer sends people to the terminal for the history", async () => {
+    renderShell(TAB);
+
+    const checks = await section("Checks");
+    expect(within(checks).queryByText(/lakana check list/)).toBeNull();
+    expect(screen.queryByText(/lakana check list/)).toBeNull();
+    expect(within(checks).queryByRole("button", { name: "Copy command" })).toBeNull();
   });
 
   it("sorts the checks, the signals and the readers by their columns", async () => {
@@ -135,9 +240,21 @@ describe("HealthTab", () => {
           body: health({
             checks: [
               checkResult(),
-              checkResult({ name: "amount_positive", outcome: "failed", failing_rows: 4 }),
-              checkResult({ name: "fresh_daily", outcome: "warned", failing_rows: 1 }),
-              checkResult({ name: "z_newer", outcome: "deferred", failing_rows: null }),
+              checkResult({
+                name: "gold.sales.fact_sales/amount_positive",
+                outcome: "failed",
+                failing_rows: 4,
+              }),
+              checkResult({
+                name: "gold.sales.fact_sales/fresh_daily",
+                outcome: "warned",
+                failing_rows: 1,
+              }),
+              checkResult({
+                name: "gold.sales.fact_sales/z_newer",
+                outcome: "deferred",
+                failing_rows: null,
+              }),
             ],
             readers: READERS,
             signals: [
@@ -164,10 +281,10 @@ describe("HealthTab", () => {
     const checks = await section("Checks");
     await sortBy(user, checks, "Check");
     expect(rows(checks).map((row) => row[0])).toEqual([
-      "amount_positive",
-      "fresh_daily",
-      "unique_sale_id",
-      "z_newer",
+      "gold.sales.fact_sales/amount_positive",
+      "gold.sales.fact_sales/fresh_daily",
+      "gold.sales.fact_sales/unique_sale_id",
+      "gold.sales.fact_sales/z_newer",
     ]);
     await sortBy(user, checks, "Failing rows");
     expect(sortState(checks, "Failing rows")).toBe("descending");
@@ -178,10 +295,10 @@ describe("HealthTab", () => {
     ).toEqual(["4", "1"]);
     await sortBy(user, checks, "Result");
     expect(rows(checks).map((row) => row[0])).toEqual([
-      "z_newer",
-      "amount_positive",
-      "unique_sale_id",
-      "fresh_daily",
+      "gold.sales.fact_sales/z_newer",
+      "gold.sales.fact_sales/amount_positive",
+      "gold.sales.fact_sales/unique_sale_id",
+      "gold.sales.fact_sales/fresh_daily",
     ]);
     await sortBy(user, checks, "Finished");
 
@@ -299,15 +416,31 @@ describe("HealthTab", () => {
           status: 200,
           body: health({
             signals: [
-              signalResult({ signal: "skew", state: "paused", effect: "notify", observed: null }),
               signalResult({
+                id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b1011",
+                signal: "skew",
+                state: "paused",
+                effect: "notify",
+                observed: null,
+              }),
+              signalResult({
+                id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b1012",
                 signal: "freshness",
                 state: "no_history",
                 effect: "off",
                 observed: { source: "history", seconds: 90000 },
               }),
-              signalResult({ signal: "schema", state: "no_metrics" }),
-              signalResult({ signal: "range", column: "amount", state: "off" }),
+              signalResult({
+                id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b1013",
+                signal: "schema",
+                state: "no_metrics",
+              }),
+              signalResult({
+                id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b1014",
+                signal: "range",
+                column: "amount",
+                state: "off",
+              }),
             ],
           }),
         },
@@ -504,7 +637,12 @@ describe("HealthTab", () => {
       routes: {
         [HEALTH_ROUTE]: (request) =>
           request.path.includes("readers=false")
-            ? { status: 200, body: health({ checks: [checkResult({ name: "amount_positive" })] }) }
+            ? {
+                status: 200,
+                body: health({
+                  checks: [checkResult({ name: "gold.sales.fact_sales/amount_positive" })],
+                }),
+              }
             : {
                 status: 503,
                 body: {
@@ -522,7 +660,9 @@ describe("HealthTab", () => {
       ),
     ).toBeVisible();
     expect(within(readers).getByText("3 people read it in the last 7 days.")).toBeVisible();
-    expect(within(await section("Checks")).getByText("amount_positive")).toBeVisible();
+    expect(
+      within(await section("Checks")).getByText("gold.sales.fact_sales/amount_positive"),
+    ).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(healthPaths(server)).toEqual([
       `${TABLE_PATH}/health?days=7`,

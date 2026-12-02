@@ -165,7 +165,9 @@ def test_issue_records_pat_issued_without_secret(session: Session, principal: Pr
         "issuer": principal.name,
         "subject": "alice",
         "key_id": issued.key_id,
+        "expires_at": issued.expires_at.isoformat() if issued.expires_at else None,
     }
+    assert events[0].detail["expires_at"] is not None
     assert issued.token not in json.dumps(events[0].detail)
 
 
@@ -481,5 +483,10 @@ def test_bootstrap_recovery_still_records_pat_issued(session: Session) -> None:
     assert token == "lakana_pat_testkey_testsecret"
     events = _events_of(session, AuditEventType.PAT_ISSUED)
     assert len(events) == 1
-    assert events[0].detail == {"issuer": "admin", "subject": "admin", "key_id": "testkey"}
+    assert events[0].detail == {
+        "issuer": "admin",
+        "subject": "admin",
+        "key_id": "testkey",
+        "expires_at": None,
+    }
     assert token not in json.dumps(events[0].detail)

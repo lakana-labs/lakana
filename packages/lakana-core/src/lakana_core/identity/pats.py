@@ -26,6 +26,12 @@ from lakana_core.identity.sessions import (
     token_window_ends_at,
 )
 from lakana_core.identity.task_tokens import revoke_task_tokens_of_pat
+from lakana_core.identity.token_policy import (
+    EXPIRY_NOTICE,
+    exceeds_policy,
+    read_token_policy,
+    token_expiry,
+)
 from lakana_core.identity.tokens import generate_token, hash_secret, verify_secret
 from lakana_core.models import AuditEventType, PersonalAccessToken, Principal
 from lakana_core.pagination import (
@@ -42,6 +48,13 @@ OWN_TOKEN_FROM_BROWSER = (
     "name, after touching your passkey; or ask an administrator: lakana token issue NAME LABEL"
 )
 """The refusal of a token that tries to create a token for its own owner."""
+
+EXPIRED_MESSAGE = (
+    "This personal access token expired on {date}. Issue a new one with `lakana token issue` "  # nosec B105 -- a refusal message, not a credential
+    "(an administrator), or create one in the web interface under your name, API tokens; then "
+    "run `lakana login` with it."
+)
+"""The refusal of an expired token: when it ended, and how to get a new one."""
 
 TOKEN_SORTS: dict[str, bool] = {
     "created": True,
@@ -70,12 +83,15 @@ class IssuedPat:
         again after this call returns.
     created_at
         When the PAT was issued.
+    expires_at
+        When it stops working; `None` for a token that never expires.
     """
 
     key_id: str
     name: str
     token: str
     created_at: datetime
+    expires_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -88,10 +104,14 @@ class ListedPat:
         The token's row. It carries only `secret_hash`, never a retrievable secret.
     owner
         The name of the principal the token authenticates as.
+    exceeds_policy
+        Whether the live token lives longer than the token policy in force would allow a new
+        one (`lakana_core.identity.token_policy.exceeds_policy`).
     """
 
     token: PersonalAccessToken
     owner: str
+    exceeds_policy: bool = False
 
 
 class PatService:
@@ -179,6 +199,9 @@ class PatService:
         *,
         name: str,
         expires_at: datetime | None = None,
+        no_expiry: bool = False,
+        expires_in_days: int | None = None,
+        now: datetime | None = None,
         key_id: str | None = None,
         secret: str | None = None,
         bootstrap: bool = False,
@@ -195,7 +218,17 @@ class PatService:
         name
             A human label for this PAT (e.g. "laptop", "CI").
         expires_at
-            When the PAT stops working, or `None` for no expiry.
+            When the PAT stops working; `None` for the default of the token policy
+            (`lakana_core.identity.token_policy`: 90 days, or the instance's shorter maximum).
+            Past the maximum for the principal's type, the request is refused.
+        no_expiry
+            Ask for a token that never expires; refused unless an administrator allows tokens
+            without expiry on the instance. Recorded in the audit event as ``no_expiry``.
+        expires_in_days
+            The expiry as a number of days from `now`, instead of `expires_at` (the REST
+            route's form); any number past the maximum is refused naming the limit.
+        now
+            The time of issue; the current time by default.
         key_id
             A specific key_id to use instead of a freshly generated one.
             Exists only for `lakana_core.bootstrap.bootstrap_if_needed`'s
@@ -235,7 +268,9 @@ class PatService:
         ValidationError
             If `name` holds an invisible or line-breaking character
             (`refuse_hidden_characters`) or starts or ends with a space
-            (`refuse_outer_whitespace`).
+            (`refuse_outer_whitespace`); or the expiry breaks the token policy
+            (`lakana_core.identity.token_policy.token_expiry`, the message names the limit).
+            The bootstrap token is outside the policy and never expires.
         ConflictError
             If `key_id`/`secret` were given explicitly and that exact
             `key_id` already exists, or a randomly generated `key_id`
@@ -270,6 +305,18 @@ class PatService:
         refuse_hidden_characters(name, what="Token name")
         refuse_outer_whitespace(name, what="Token name")
         principal = self._get_principal(principal_name)
+        now = now if now is not None else datetime.now(UTC)
+        if bootstrap:
+            expires_at = None
+        else:
+            expires_at = token_expiry(
+                read_token_policy(self._session),
+                principal.type,
+                now=now,
+                expires_at=expires_at,
+                no_expiry=no_expiry,
+                expires_in_days=expires_in_days,
+            )
         fixed_credential = key_id is not None and secret is not None
         if fixed_credential:
             resolved_key_id = key_id
@@ -280,7 +327,6 @@ class PatService:
             resolved_key_id = token.key_id
             secret_hash = token.secret_hash
             full_token = token.full_token
-        now = datetime.now(UTC)
         retried = False
         while True:
             pat = PersonalAccessToken(
@@ -294,11 +340,15 @@ class PatService:
                 bootstrap=bootstrap,
             )
             self._session.add(pat)
-            AuditService(self._session).record(
-                p.id,
-                AuditEventType.PAT_ISSUED,
-                detail={"issuer": p.name, "subject": principal_name, "key_id": resolved_key_id},
-            )
+            detail: dict[str, object] = {
+                "issuer": p.name,
+                "subject": principal_name,
+                "key_id": resolved_key_id,
+                "expires_at": None if expires_at is None else expires_at.isoformat(),
+            }
+            if no_expiry:
+                detail["no_expiry"] = True
+            AuditService(self._session).record(p.id, AuditEventType.PAT_ISSUED, detail=detail)
             if not commit:
                 break
             try:
@@ -327,7 +377,13 @@ class PatService:
                 full_token = token.full_token
                 continue
             break
-        return IssuedPat(key_id=resolved_key_id, name=name, token=full_token, created_at=now)
+        return IssuedPat(
+            key_id=resolved_key_id,
+            name=name,
+            token=full_token,
+            created_at=now,
+            expires_at=expires_at,
+        )
 
     def _key_id_taken(self, key_id: str) -> bool:
         """Whether a PAT with this key_id exists, i.e. an insert failure was a collision.
@@ -367,7 +423,8 @@ class PatService:
         -------
         list of ListedPat
             Every PAT row for that principal, revoked and expired ones too, each with the
-            principal's name. Rows carry only `secret_hash`, never a retrievable secret.
+            principal's name and whether it lives longer than the token policy allows. Rows carry
+            only `secret_hash`, never a retrievable secret.
 
         Raises
         ------
@@ -384,7 +441,16 @@ class PatService:
         rows = self._session.execute(
             select(PersonalAccessToken).where(PersonalAccessToken.principal_id == principal.id)
         ).scalars()
-        return [ListedPat(token=row, owner=principal.name) for row in rows]
+        policy = read_token_policy(self._session)
+        now = datetime.now(UTC)
+        return [
+            ListedPat(
+                token=row,
+                owner=principal.name,
+                exceeds_policy=exceeds_policy(policy, principal.type, row, now=now),
+            )
+            for row in rows
+        ]
 
     def list_all(
         self,
@@ -421,8 +487,8 @@ class PatService:
         -------
         Page of ListedPat
             The tokens neither revoked nor expired, by creation time, newest first, equal times
-            by id (or in the sort asked for), each with its owner's name, and the cursor of the
-            next page.
+            by id (or in the sort asked for), each with its owner's name and whether it lives
+            longer than the token policy allows, and the cursor of the next page.
 
         Raises
         ------
@@ -476,17 +542,66 @@ class PatService:
             limit=limit,
             cursor=cursor,
         )
-        names = {
-            principal_id: principal_name
-            for principal_id, principal_name in self._session.execute(
-                select(Principal.id, Principal.name).where(
+        owners = {
+            principal_id: (principal_name, kind)
+            for principal_id, principal_name, kind in self._session.execute(
+                select(Principal.id, Principal.name, Principal.type).where(
                     Principal.id.in_({row.principal_id for row in page.items})
                 )
             )
         }
+        policy = read_token_policy(self._session)
+        now = datetime.now(UTC)
         return Page(
-            [ListedPat(token=row, owner=names[row.principal_id]) for row in page.items],
+            [
+                ListedPat(
+                    token=row,
+                    owner=owners[row.principal_id][0],
+                    exceeds_policy=exceeds_policy(
+                        policy, owners[row.principal_id][1], row, now=now
+                    ),
+                )
+                for row in page.items
+            ],
             page.next_cursor,
+        )
+
+    def expiring(
+        self, p: PrincipalRef, *, now: datetime | None = None
+    ) -> builtins.list[PersonalAccessToken]:
+        """List the caller's own live tokens that end within `EXPIRY_NOTICE` (seven days).
+
+        Asks no right: it describes the caller only, as `GET /api/v1/whoami` does.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        now
+            The time to measure from; the current time by default.
+
+        Returns
+        -------
+        list of PersonalAccessToken
+            Neither revoked nor expired, ending within seven days, the soonest first; empty
+            for a task or CI token, which is not the person's own credential.
+        """
+        if p.task_scope is not None or p.ci_scope is not None:
+            return []
+        at = now if now is not None else datetime.now(UTC)
+        token = PersonalAccessToken
+        return list(
+            self._session.execute(
+                select(token)
+                .where(
+                    token.principal_id == p.id,
+                    token.revoked_at.is_(None),
+                    token.expires_at.is_not(None),
+                    token.expires_at > at,
+                    token.expires_at <= at + EXPIRY_NOTICE,
+                )
+                .order_by(token.expires_at, token.key_id)
+            ).scalars()
         )
 
     def revoke(
@@ -546,7 +661,7 @@ class PatService:
         if commit:
             self._session.commit()
 
-    def verify(self, key_id: str, secret: str) -> PrincipalRef:
+    def verify(self, key_id: str, secret: str, *, now: datetime | None = None) -> PrincipalRef:
         """Verify a presented PAT and resolve it to its principal.
 
         Parameters
@@ -555,6 +670,9 @@ class PatService:
             The PAT's public lookup key.
         secret
             The plaintext secret presented by the caller.
+        now
+            The time to verify at; the current time by default. A token is refused from its
+            `expires_at` on, that moment included.
 
         Returns
         -------
@@ -566,7 +684,8 @@ class PatService:
         ------
         AuthenticationError
             If `key_id` is unknown, the secret does not match, the PAT is
-            expired or revoked, or its principal is deactivated; with
+            expired (`EXPIRED_MESSAGE`, with the date and the next step) or revoked, or its
+            principal is deactivated; with
             `TOKEN_WINDOW_MESSAGE` when its principal is linked to the identity provider and has
             not signed in there within the token window (the token stays unrevoked).
         """
@@ -577,12 +696,14 @@ class PatService:
             raise AuthenticationError("Invalid credentials.")
         if pat.revoked_at is not None:
             raise AuthenticationError("This PAT has been revoked.")
-        if pat.expires_at is not None and pat.expires_at <= datetime.now(UTC):
-            raise AuthenticationError("This PAT has expired.")
+        now = now if now is not None else datetime.now(UTC)
+        if pat.expires_at is not None and pat.expires_at <= now:
+            raise AuthenticationError(
+                EXPIRED_MESSAGE.format(date=f"{pat.expires_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC")
+            )
         principal = self._session.get(Principal, pat.principal_id)
         if principal is None or not principal.is_active:
             raise AuthenticationError("This principal is not active.")
-        now = datetime.now(UTC)
         days = token_window_days(self._session)
         ends = token_window_ends_at(self._session, principal, days=days)
         if ends is not None and now >= ends:

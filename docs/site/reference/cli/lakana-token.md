@@ -15,10 +15,13 @@ Usage: `lakana token issue [OPTIONS] {principal} {name}`
 
 Issue a personal access token named NAME for PRINCIPAL; the token is shown once.
 
+The token expires after 90 days unless --expires-in says otherwise. The maximum is 90 days for people and for service accounts unless an administrator raised it (up to 365 days, in the web interface under Settings, Sign-in); a token that never expires needs an administrator to allow it there.
+
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `PRINCIPAL` | text | required |  |
 | `NAME` | text | required |  |
+| `--expires-in` | text | none | How long the token works, in days (such as 30d); 'never' for no expiry, if an administrator allows it. Default: 90 days, or the instance's shorter maximum. |
 
 ## `lakana token list`
 
@@ -26,7 +29,7 @@ Usage: `lakana token list [OPTIONS] [principal]`
 
 List your tokens, or PRINCIPAL's (never their secrets).
 
-Without a name, your own. `--all` lists the live tokens of every owner, newest first, with an owner column; it needs the ADMIN role and prints a "More results" line with the command that shows the next page.
+Each row says when the token expires, and exceeds_policy is True for a working token that lives longer than the instance's token policy would let a new one (no expiry, or more days than the maximum): replace it with a new token and revoke the old one. Without a name, your own. `--all` lists the live tokens of every owner, newest first, with an owner column; it needs the ADMIN role and prints a "More results" line with the command that shows the next page.
 
 | Name | Type | Default | Description |
 |---|---|---|---|

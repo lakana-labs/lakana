@@ -173,9 +173,10 @@ audit event are in [Merging rows into a table](merge.md).
 
 ### `history`
 
-Keeps every version of a dimension's rows: each run opens a version for a new or changed key and
-closes the one it replaces, and Lakana adds `valid_from`, `valid_to`, `is_current` and a
-surrogate key `<table>_key`. It needs `kind: dimension` with `grain:` and `key:`; `valid_from:`
+Keeps every version of a dimension's or a feature table's rows: each run opens a version for a
+new or changed key and closes the one it replaces, and Lakana adds `valid_from`, `valid_to`,
+`is_current` and a surrogate key `<table>_key`. It needs `kind: dimension` or `kind: feature`
+with `grain:` and `key:`; `valid_from:`
 names the column a later version starts at, and `close_missing: true` closes the keys the
 `SELECT` no longer returns. A key's first version starts at the earliest time,
 0001-01-01T00:00:00Z, with or without `valid_from:`, so that every row that references the key
@@ -223,7 +224,7 @@ Each of these fails the deploy with an issue at the block's line:
 | ``` `materialize: view` cannot take `write:` ``` | A view with `write:`. |
 | ``` `evolve_schema` works with `write: replace` (the default) and `write: append` only ``` | `evolve_schema` on a merge or a history asset. |
 | ``` `materialize: view` cannot take `evolve_schema`; a view always has the columns its SELECT returns ``` | `evolve_schema` on a view. |
-| ``` `write: history` keeps the versions of a dimension's rows; declare `kind: dimension`, with `grain:` and `key:` ``` | `history` on another kind. |
+| ``` `write: history` keeps the versions of a dimension's or a feature table's rows; declare `kind: dimension` or `kind: feature`, with `grain:` and `key:` ``` | `history` on another kind. |
 | ``` `write: history` takes no `watermark:`; its SELECT returns the current state of every row, and each run compares it with the open versions ``` | `history` with `watermark:`. |
 | ``` `valid_from:` works with `write: history` only ``` (the same for `close_missing:`) | Either key on another write mode. |
 | ``` `valid_from: customer_id` names a key column; name the column that says when the row's values took effect, or leave `valid_from:` out to use the run's start time ``` | `valid_from:` on a key column. |
@@ -261,15 +262,16 @@ release or later in the same way (manifest version 12, or 13 when the project al
 
 ## Model fields: kind, grain, key and references
 
-Six keys say what the asset's table is, so that the people who read it, and the checks that
+Seven keys say what the asset's table is, so that the people who read it, and the checks that
 guard it, know what one row stands for and which tables it points at. A Python asset takes the
 same names as arguments of `@asset(...)` ([Python assets](python-assets.md)). The keys of an
 asset's block:
 
 ```yaml
-kind: fact                            # fact | dimension | wide | staging
+kind: fact                            # fact | dimension | wide | staging | feature
 grain: One row per store and calendar day.
 key: [date, store_id]                 # one column may be written as a plain string
+time: date                            # fact or feature only; optional on a fact
 references:
   store_id: gold.dim_store            # short form: that table's single key column
   product_sku: gold.dim_product.sku   # long form: a column you name
@@ -283,9 +285,10 @@ checks:
 
 | Key | What it says | Rules |
 |---|---|---|
-| `kind` | `fact`: events or measurements at a grain. `dimension`: the things facts refer to. `wide`: a denormalised table for consumption. `staging`: an intermediate step, not for consumers. | One of the four. Without `kind`, no rule of the table below applies. |
+| `kind` | `fact`: events or measurements at a grain. `dimension`: the things facts refer to. `wide`: a denormalised table for consumption. `staging`: an intermediate step, not for consumers. `feature`: a gold table of values for a model, one row per entity and time (per entity and version when it keeps history). | One of the five. Without `kind`, no rule of the table below applies. |
 | `grain` | One sentence saying what exactly one row stands for. It is for people. | One line, not empty, at most 300 characters. |
-| `key` | The columns that identify one row; usually the grain written as columns. It is also the key `write: merge` matches rows on: there is one key, not a second one for merging. | Distinct, non-empty columns of the `SELECT`, at most 8 (a merge key too), or `none` where the kind allows it (below). Allowed with every write mode. |
+| `key` | The columns that identify one row; usually the grain written as columns. It is also the key `write: merge` matches rows on: there is one key, not a second one for merging. | Distinct, non-empty columns of the `SELECT`, at most 8 (a merge key too), or `none` where the kind allows it (below). Allowed with every write mode. For an event-time feature table the key is the entity (such as `customer_id`), and one row is the entity plus its `time:`. |
+| `time` | The column from which each row's values hold: a feature table's event time, or a fact's time of each row. | A column of the `SELECT`, only with `kind: feature` or `kind: fact`. A feature table needs it, unless it keeps history; never in `key`, and never with `write: history` or `write: merge` for a feature table. |
 | `references` | For each column, the table its values point at. A null in a reference column is allowed; a reference that is required is also in `key`. For a target that keeps history, the mapping `{to: <target>, at: <column>}`, where `at:` names this table's column that says when the row happened. | The column is a column of the `SELECT`; the target is checked as "References" below says. |
 | `measures` | The measures of a fact or wide table: how each is aggregated and what its numbers are. | See [Measures](#measures). |
 | `checks` | How the checks generated from `key`, `references` and `measures` fail: `block`, `warn` or `keep`, with the rules of a check's `on_failure` (`keep` never on a view, an append, a merge or a history table). | Only `key`, `references` and `measures`, and only for a field the asset declares. A deploy turns `key` into the checks `key_unique` and `key_not_null` (and `surrogate_key_unique` for a history table), each reference into `ref_<column>`, and `measures` into the check `measures`; they count toward the 50 checks of a table, a hand-written check of the same table may not use their names, and a referenced table the project builds is built first. See [Generated checks](checks.md#generated-checks). |
@@ -298,6 +301,7 @@ checks:
 | `dimension` | `grain` **and** a `key` | `key: none` is refused: a dimension without a key cannot be referenced. |
 | `wide` | `grain` **and** `key` | `key: none` is allowed, as for a fact. |
 | `staging` | nothing | It may still declare `key` and `references`; if it does, they are checked. |
+| `feature` | `grain`, `key` **and** a time: `time:`, or `write: history` | The `key` names the entity the features describe (such as `customer_id`), never the time; `key: none` is refused. `time:` names the column from which each row's values hold; a table written with `write: history` has its versions' `valid_from` and `valid_to` instead, and takes no `time:`. An event-time feature table is written with `write: append` (with `watermark:`) or `write: replace`, never `write: merge`, which would overwrite its earlier values. |
 
 `key: none` needs `kind: fact` or `kind: wide`, and a merge refuses it: there is nothing to merge
 on.
@@ -324,7 +328,7 @@ to:
   read it; otherwise the deploy names the target and the run principal.
 - **A table no project builds.** It declares no key, so it needs the long form.
 
-A `fact`, `dimension` or `wide` table may not reference a `staging` table: a model points at
+A `fact`, `dimension`, `wide` or `feature` table may not reference a `staging` table: a model points at
 modelled tables.
 
 **A target that keeps history** (`write: history`) has several versions of each key. A reference
@@ -439,16 +443,25 @@ Each of these fails the deploy with an issue at the block's line:
 
 | Issue | Cause |
 |---|---|
-| ``kind: must be one of fact, dimension, wide, staging; got 'cube'`` | Another kind. |
+| ``kind: must be one of fact, dimension, wide, staging, feature; got 'cube'`` | Another kind. |
 | ``grain: must not be empty: say in one sentence what one row is``, ``grain: must be one line``, ``grain: must be at most 300 characters`` | A grain that is empty, of several lines or too long. |
-| ``Asset `gold.fact_orders` is a fact and needs `grain:`: say in one sentence what one row is.`` | A `fact`, `dimension` or `wide` table without `grain`. |
+| ``Asset `gold.fact_orders` is a fact and needs `grain:`: say in one sentence what one row is.`` | A `fact`, `dimension`, `wide` or `feature` table without `grain`. |
 | ``Asset `gold.fact_orders` is a fact and needs `key:`: list the columns that identify one row (usually the grain's columns), or write `key: none` and say in `grain` why no columns are unique.`` | A `fact` or `wide` table without `key`. |
 | ``Asset `gold.dim_customer` is a dimension and needs `key:`; `key: none` is not allowed for a dimension, because nothing could refer to it.`` | A dimension without a key, or with `key: none`. |
-| ``` `key: none` is for a fact or a wide table whose rows no columns identify; declare `kind: fact` or `kind: wide`, or remove `key: none` ``` | `key: none` on another kind, or without `kind`. |
+| ``` `key: none` is for a fact or a wide table whose rows no columns identify; declare `kind: fact` or `kind: wide`, or remove `key: none` ``` | `key: none` on another kind than a feature table, or without `kind`. |
+| ``Asset `gold.customer_features` is a feature table and needs its time: `time: <column>` names the column from which each row's values hold, or `write: history` keeps versions whose `valid_from` and `valid_to` are the time.`` | A feature table with neither `time:` nor `write: history`. |
+| ``Asset `gold.customer_features` is a feature table and needs `key:`, the columns that name the entity each value is about (such as `customer_id`).`` | A feature table without `key`. |
+| ``Asset `gold.customer_features` is a feature table and needs `key:`, the columns that name the entity each value is about (such as `customer_id`); `key: none` is not allowed for a feature table.`` | A feature table with `key: none`. |
+| ``` `time:` is for a feature table or a fact; declare `kind: feature` or `kind: fact`, or remove `time:` ``` | `time:` on another kind, or without `kind`. |
+| ``` `time:` says from when a feature row's values hold; with `write: history` the versions' `valid_from` and `valid_to` say that. Remove `time:`. ``` | A feature table with `time:` and `write: history`. |
+| ``` `time:` column `event_time` is also in `key:`; for a feature table `key:` names the entity alone (such as `customer_id`) and `time:` the moment. Remove `event_time` from `key:`. ``` | A feature table whose `time:` column is in its key. |
+| ``` `write: merge` merges on `key:` alone, which would overwrite a feature table's earlier values; use `write: append` with `watermark: event_time`, or `write: replace` ``` | A feature table with `time:` and `write: merge`. |
+| ``time: time must not be empty; name the column that says from when each row's values hold``, ``time: time must not contain a control, format or surrogate character or a line separator`` | An empty `time:`, or one with a line break, a control character or a bidirectional control. |
 | ``` `write: merge` needs key columns; `key: none` says that no columns identify a row, so there is nothing to merge on ``` | `write: merge` with `key: none`. |
 | ``a key has at most 8 columns, and `key:` lists 9; shorten it to the columns that identify one row`` | A key of more than 8 columns, a merge key's included. List only the columns that identify one row. |
 | ``a key column must not be empty; write the name of a column of the asset`` | `key: ""` or an empty name in the list. |
 | ``Key column `id` is not a column of `gold.fact_orders`'s SELECT; add it to the SELECT, or change `key:`.`` | A key column the `SELECT` does not return. |
+| ``Time column `event_time` is not a column of `gold.customer_features`'s SELECT; add it to the SELECT, or change `time:`.`` | A `time:` column an explicit `SELECT` does not return (a `SELECT *` or a Python asset is checked at the run). |
 | ``Reference column `store_id` is not a column of `gold.fact_orders`'s SELECT; add it to the SELECT, or remove the reference.`` | A reference column the `SELECT` does not return. |
 | ``references: reference `store_id: dim_store`: … Write `ns.table` or `ns.table.column`.`` | A target that is not a table name. |
 | ``references: reference `store_id` names a target that must not contain a control, format or surrogate character or a line separator`` | A target with a line break, a control character or a bidirectional control. |
@@ -458,7 +471,7 @@ Each of these fails the deploy with an issue at the block's line:
 | ``Reference `store_id: gold.dim_store`: `gold.dim_store` has a key of 2 columns; name the column: `store_id: gold.dim_store.<column>`.`` | The short form, for a target with a key of several columns. |
 | ``Reference `store_id: gold.dim_store.nope`: `gold.dim_store` has no column `nope`; name one of its columns, or use the short form to point at its key.`` | The long form names a column the target does not have. |
 | ``Reference target `dim.store` cannot be read by `svc-etl`, the run principal bound to this repository in `prod`, so its runs could not check it; grant it READ_TABLE on `dim.store`, or bind another run principal with `lakana deployments set-run-as`.`` | You may read the target, but the run principal bound to the repository may not. |
-| ``` `gold.fact_orders` (a fact) references `staging.orders_clean`, a staging table; point it at a modelled table. ``` | A `fact`, `dimension` or `wide` table references a `staging` table. |
+| ``` `gold.fact_orders` (a fact) references `staging.orders_clean`, a staging table; point it at a modelled table. ``` | A `fact`, `dimension`, `wide` or `feature` table references a `staging` table. |
 | ``Reference `store_id: a.b.store_id`: `a.b.store_id` is a table, and so is `a.b`, which has a column `store_id`; rename one of them so that the reference names one thing.`` | A target that reads two ways (above). When the deploy does not know the columns of `a.b`, the message says ``which would read `store_id` as its column``. |
 | ``Reference `model_id: models.churn`: `models.churn` is an artifact, not a table, so no column can point at it; point the reference at a table.`` | The target is an artifact, of the project or of the environment. |
 | ``Reference `store_id: gold.dim_store` is too long to store: the column `…` has 1025 bytes, and each of the column, the target table, the target column and the `at:` column may have at most 1024 bytes; shorten that name.`` | A reference column, its target table's dotted name, its target column or its `at:` column is longer than 1024 bytes in UTF-8. Shorten the name the message points at. |
@@ -514,10 +527,10 @@ A project version in which an asset declares a model field (`key:` alone counts,
 with a `write: merge` asset) has manifest version 9, one in which an asset declares `measures:`
 version 10, and one that declares `main_language`, a label or a
 [translation](translations.md) version 11, one that uses `write: history` or a reference with `at:` version 12, one with a
-[`glossary/`](glossary.md) folder version 13, and one in which a table declares [`health:`](table-health.md#effects-warn-block-off) version 14. Each needs workers of the release that introduced it or later: a worker of an earlier
-one refuses its manifest. A deploy's changes list a table whose `kind`, `grain`, `references`,
-`checks`, or the `key` of an asset that does not merge, changed as `model_changed`; the key of a
-merge stays a change of how the table is written.
+[`glossary/`](glossary.md) folder version 13, one in which a table declares [`health:`](table-health.md#effects-warn-block-off) version 14, and one in which an asset declares `kind: feature` or `time:` version 15. Each needs workers of the release that introduced it or later: a worker of an earlier
+one refuses its manifest. A deploy's changes list a table whose `kind`, `grain`, `time`,
+`references`, `checks`, or the `key` of an asset that does not merge, changed as `model_changed`;
+the key of a merge stays a change of how the table is written.
 
 ## Health: what the table's signals do
 

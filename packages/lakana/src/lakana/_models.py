@@ -359,6 +359,9 @@ class Whoami:
     token_window_ends_at
         For a person linked to the organisation's identity provider: until when your personal
         tokens work without another sign-in there; `None` when your tokens have no such window.
+    expiring_tokens
+        Your own personal tokens that stop working within seven days, the soonest first; empty
+        for a task or CI token (or from a server older than this field).
     """
 
     name: str
@@ -367,6 +370,26 @@ class Whoami:
     ci_token: CiTokenScope | None = None
     language: str | None = None
     token_window_ends_at: datetime | None = None
+    expiring_tokens: tuple[ExpiringToken, ...] = ()
+
+
+@dataclass(frozen=True)
+class ExpiringToken:
+    """One of your personal tokens that stops working within seven days.
+
+    Parameters
+    ----------
+    key_id
+        The token's key id.
+    name
+        Its name.
+    expires_at
+        When it stops working.
+    """
+
+    key_id: str
+    name: str
+    expires_at: datetime
 
 
 @dataclass(frozen=True)
@@ -486,8 +509,8 @@ class TableModel:
     Parameters
     ----------
     kind
-        The declared kind (``fact``, ``dimension``, ``wide``, ``staging``), or `None` without
-        one.
+        The declared kind (``fact``, ``dimension``, ``wide``, ``staging``, ``feature``), or `None`
+        without one.
     grain
         The header's one sentence on what a row stands for, or `None` without one.
     key
@@ -1671,11 +1694,15 @@ class IssuedToken:
     token
         The full token value. It is left out of the object's `repr`, so it never appears in a
         stray `repr()` or log line, as the client's own `repr` masks its token.
+    expires_at
+        When the token stops working; `None` for a token that never expires (or from a
+        server that does not say).
     """
 
     key_id: str
     name: str
     token: str = field(repr=False)
+    expires_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -1701,6 +1728,9 @@ class Token:
         say).
     revoked_at
         When the token was revoked, or `None` while it is not (or the server does not say).
+    exceeds_policy
+        Whether the working token lives longer than the instance's token policy would let a
+        new one (no expiry, or more days than the maximum); replace it with one that fits.
     """
 
     key_id: str
@@ -1710,6 +1740,7 @@ class Token:
     created_at: datetime | None = None
     expires_at: datetime | None = None
     revoked_at: datetime | None = None
+    exceeds_policy: bool = False
 
 
 @dataclass(frozen=True)
@@ -1929,6 +1960,10 @@ class SignInBounds:
         The shortest token window, in days.
     token_provider_window_days_max
         The longest token window, in days.
+    token_max_days_min
+        The least either maximum lifetime of new tokens may be set to, in days.
+    token_max_days_max
+        The most either maximum lifetime of new tokens may be set to, in days.
     """
 
     idle_timeout_minutes_min: int
@@ -1937,6 +1972,8 @@ class SignInBounds:
     absolute_lifetime_minutes_max: int
     token_provider_window_days_min: int = 1
     token_provider_window_days_max: int = 365
+    token_max_days_min: int = 1
+    token_max_days_max: int = 365
 
 
 @dataclass(frozen=True)
@@ -2041,6 +2078,14 @@ class SignInSettings:
         identity provider, in days.
     provider
         The identity provider and its counts, for an administrator while OIDC sign-in is on.
+    default_token_days
+        How long a new personal access token works when no expiry is asked for.
+    person_token_max_days
+        The longest a new token of a person may work, in days.
+    service_account_token_max_days
+        The longest a new token of a service account may work, in days.
+    allow_no_expiry
+        Whether a new token may be issued that never expires.
     """
 
     idle_timeout_minutes: int
@@ -2048,6 +2093,10 @@ class SignInSettings:
     bounds: SignInBounds
     token_provider_window_days: int = 30
     provider: SignInProvider | None = None
+    default_token_days: int = 90
+    person_token_max_days: int = 90
+    service_account_token_max_days: int = 90
+    allow_no_expiry: bool = False
 
 
 @dataclass(frozen=True)
@@ -3316,12 +3365,24 @@ class GraphNode:
     column_type
         A column's type.
     reason
-        Always `None` for lineage and neighbours.
+        Why impact lists it, in English; always `None` for lineage and neighbours.
     may_use
         Always `False` for lineage and neighbours.
     connection_kind
         A connection's kind, such as ``postgresql``; `None` for any other node, for a
         connection the environment does not have, and from an older server.
+    reason_code
+        Why impact lists it, as a code to word in your own language, such as ``references`` or
+        ``downstream_of``; `None` wherever `reason` is, and from an older server.
+    reason_names
+        The one name the reason names: a dotted table, ``<table>.<column>``, or for ``runs``
+        an asset's name; `None` wherever `reason` is, and from an older server.
+    table
+        The dotted table a check, measure, row filter or column mask belongs to, or the table
+        that declares a reference; `None` for any other node and from an older server.
+    column
+        The column of a column mask or a measure, or the column that declares a reference;
+        `None` for any other node and from an older server.
     """
 
     id: str
@@ -3339,6 +3400,10 @@ class GraphNode:
     reason: str | None = None
     may_use: bool = False
     connection_kind: str | None = None
+    reason_code: str | None = None
+    reason_names: str | None = None
+    table: str | None = None
+    column: str | None = None
 
 
 # jscpd:ignore-end
@@ -5133,7 +5198,7 @@ class SearchHit:
         For a table, ``TABLE``, ``EXTERNAL``, ``VIEW`` or ``ARTIFACT``.
     model_kind
         For a table whose asset header declares one, its ``kind``: ``fact``, ``dimension``,
-        ``wide`` or ``staging``.
+        ``wide``, ``staging`` or ``feature``.
     column
         For a column, its name.
     column_type

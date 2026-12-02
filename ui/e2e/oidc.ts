@@ -174,8 +174,14 @@ export async function stubProvider(
             absolute_lifetime_minutes_max: 43200,
             token_provider_window_days_min: 1,
             token_provider_window_days_max: 365,
+            token_max_days_min: 1,
+            token_max_days_max: 365,
           },
           token_provider_window_days: 30,
+          default_token_days: 90,
+          person_token_max_days: 90,
+          service_account_token_max_days: 90,
+          allow_no_expiry: false,
           provider:
             name === null
               ? null

@@ -310,7 +310,7 @@ class Table(Base, TimestampMixin):
 
     model_kind: Mapped[str | None] = mapped_column(String(16), nullable=True, default=None)
     """The `kind:` the project's asset header declares (``fact``, ``dimension``, ``wide``,
-    ``staging``), or `None`.
+    ``staging``, ``feature``), or `None`.
 
     The three model columns and the table's `DeclaredReference` and `DeclaredMeasure` rows are
     written only by a deploy, a rollback, or the table's creation by a run

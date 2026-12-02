@@ -179,6 +179,63 @@ Lakana shows of it are checked all the same, from the database.
 appends its own `environments:` section to a `lakana.yaml` that `lakana init` made fails with
 `duplicate key 'environments'`: add the environment's keys to the section that is there.
 
+### New API tokens expire after 90 days (breaking)
+
+No migration. A personal or service-account token issued from this release on expires: after 90
+days unless its request says otherwise (`lakana token issue NAME LABEL --expires-in 30d`,
+`expires_in_days` over REST, **Expires** in the web interface), and at most after the instance's
+maximum, 90 days for people and for service accounts unless an administrator raises it (up to 365
+days, in Settings → Sign-in, **API tokens**). A longer expiry is refused with `422` naming the
+limit. A token that never expires (`--expires-in never`, `no_expiry`) is refused unless an
+administrator allows it for the instance there (off by default); each one is then recorded in the
+audit log as `PAT_ISSUED` with `no_expiry: true`. Widening these rules, a longer maximum or
+allowing tokens without expiry, takes the web interface and a passkey touch: a token, the command
+line's included, is refused with `403`. With a token an administrator may only narrow them
+(`lakana sign-in settings --token-max-days DAYS --service-account-token-max-days DAYS
+--no-tokens-without-expiry`).
+`lakana login`'s token keeps its 90 days, or the shorter maximum.
+
+**Tokens you already have keep working, without expiry, until you revoke them.** The token lists
+(`lakana token list`, `lakana token list --all`, Settings → Access → Tokens and your own API
+tokens) now show `exceeds_policy` (**Exceeds policy** in the web interface) for every token that
+lives longer than a new one may, so you can find them. To give one an expiry, replace it: issue a
+new token, put it where the old one is used (a CI secret, a script's `LAKANA_TOKEN`, a profile with
+`lakana login`), and revoke the old one. `lakana token list --all` shows `exceeds_policy` as
+`True` for the old tokens; `lakana token issue NAME LABEL` makes the new one (90 days, or
+`--expires-in` up to the maximum); `lakana token revoke NAME KEY_ID --yes` ends the old one.
+
+Scripts and CI jobs that store a token for good must now replace it before it expires: seven
+days before, `lakana whoami` and the web interface show a notice, and an expired token answers
+`401` with its date and the next step ("issue a new one with `lakana token issue`"). An instance
+that needs tokens without expiry allows them explicitly, as above. The operator's bootstrap token
+is unchanged and never expires; CI and task tokens were already short-lived.
+
+`SIGN_IN_SETTINGS_CHANGED` events record `person_token_max_days`, `service_account_token_max_days`
+and `allow_no_expiry` in `before` and `after`, and `PAT_ISSUED` events record `expires_at`. The
+answers of `GET` and `PATCH /api/v1/settings/sign-in` gain `default_token_days`, the three
+settings and their bounds, a listed token `exceeds_policy`, a new token `expires_at`, and
+`GET /api/v1/whoami` `expiring_tokens`.
+
+### Feature tables
+
+An asset can declare `kind: feature`: `key:` names the entity, and `time:` the column from which
+each row's values hold (or `write: history` keeps its versions). `time:` may also be declared on a
+fact. See [Feature tables](../reference/features.md).
+
+- **Upgrade the server and every worker before you deploy a project that declares `kind: feature`
+  or `time:`.** Such a project deploys manifest version 15, which a worker of an earlier release
+  refuses. Every other project keeps its manifest version.
+- The medallion default of `layers:` lists `feature` in gold's `kinds`; a project that pasted the
+  earlier default keeps its own rules, and refuses `kind: feature` in gold until you add it.
+- `write: history` is allowed for a feature table as well as a dimension; its refusal now reads
+  "declare `kind: dimension` or `kind: feature`".
+- **Training sets.** A Python asset can declare a training set (`lakana.training_set`). Its
+  project deploys manifest version 15 and its tasks get task description version 5: upgrade the
+  server and every worker first, and lock the project with the `lakana` of this release (an
+  earlier `lakana` refuses the description and says which field). See
+  [Training sets](../reference/features.md#training-sets) and
+  [Build a training set](../how-to/build-a-training-set.md).
+
 ### Rename a name with a dot inside one part; queries of its tables are refused until then
 
 No migration, and nothing to do unless Lakana names such a name. A namespace or table created

@@ -4,7 +4,7 @@
  *
  * @packageDocumentation
  */
-import { type JSX, useState } from "react";
+import { type JSX, lazy, Suspense, useState } from "react";
 import { Button } from "react-aria-components";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -14,6 +14,7 @@ import { markedName, VisibleText } from "../../shell/VisibleText";
 import { Unknown } from "../cells";
 import { splitDotted, tablePath } from "../paths";
 import { editLanguage, languageName } from "./language";
+import { useAddressDialog, useDialogLink } from "./addressDialog";
 import { useTableData } from "./TableContext";
 import { type ListSortSpec, sortRows } from "../../shell/listSort";
 import { SortHeader } from "../../shell/SortHeader";
@@ -47,8 +48,35 @@ export function columnJoins(table: TableOut, column: string): readonly ModelRefe
   return table.model?.references.filter((reference) => reference.column === column) ?? [];
 }
 
+// What uses a column reads and shows the impact list, which most visits to the tab never open.
+const UsedByDialog = lazy(() => import("./UsedByDialog"));
+
 /** The number of cells in a row of the full table that can be edited. */
-const COLUMNS_WITH_ACTIONS = 8;
+const COLUMNS_WITH_ACTIONS = 9;
+
+/** The address's key that names the column whose Used by dialog is open. */
+const USED_BY = "usedBy";
+
+/**
+ * "Used by ›" for a column: a link to the same address with the column's Used by dialog open.
+ * It carries no number: what uses a column is read only when the dialog opens.
+ *
+ * @param props - The column.
+ * @param props.name - The column's name.
+ * @returns The link.
+ */
+function UsedByLink({ name }: { readonly name: string }): JSX.Element {
+  const { t } = useTranslation();
+  const link = useDialogLink(USED_BY, name);
+  return (
+    <Link {...link} aria-label={t("table.columns.usedByFor", { column: markedName(name) })}>
+      {t("table.columns.usedBy")}
+      <span className="used-by-mark" aria-hidden="true">
+        {" ›"}
+      </span>
+    </Link>
+  );
+}
 
 /** The columns of the Columns tab's list that sort. */
 type ColumnField = "name" | "type" | "nulls" | "role" | "joins" | "terms";
@@ -174,6 +202,11 @@ function ColumnRow({ column, full, editing, blocked, onEditing }: ColumnRowProps
             <VisibleText text={column.terms.map((term) => term.name).join(", ")} />
           </td>
         )}
+        {full && (
+          <td className="column-used-by">
+            <UsedByLink name={column.name} />
+          </td>
+        )}
         {editable && (
           <td className="column-actions">
             {!editing && (
@@ -258,6 +291,12 @@ export function ColumnsTable({ columns, full }: ColumnsTableProps): JSX.Element 
           {/* A description is free text, with no order that means something. */}
           <th scope="col">{t("table.columns.description")}</th>
           {full && head("terms", t("table.columns.terms"))}
+          {/* What uses a column is read only when its dialog opens, so it does not sort. */}
+          {full && (
+            <th scope="col">
+              <span className="visually-hidden">{t("table.columns.usedByHead")}</span>
+            </th>
+          )}
           {full && mayEdit && (
             <th scope="col">
               <span className="visually-hidden">{t("table.columns.actions")}</span>
@@ -327,8 +366,30 @@ function ColumnNotes(): JSX.Element | null {
 }
 
 /**
+ * The Used by dialog the address names (`?usedBy=<column>`), for a column the table has. It
+ * closes as {@link useAddressDialog} says: back when a Used by link opened it, else by dropping
+ * the key, the focus then on the column's Used by link.
+ *
+ * @returns The dialog, or nothing.
+ */
+function UsedByFromAddress(): JSX.Element | null {
+  const { table } = useTableData();
+  const { asked, close } = useAddressDialog(USED_BY);
+  const column = table.schema.some((each) => each.name === asked) ? asked : null;
+  if (column === null) {
+    return null;
+  }
+  return (
+    <Suspense fallback={null}>
+      {/* A new column is a new dialog: nothing read for the last one stays. */}
+      <UsedByDialog key={column} column={column} onClose={close} />
+    </Suspense>
+  );
+}
+
+/**
  * The Columns tab: every column in a region that scrolls on its own, so a wide schema never
- * makes the page scroll sideways.
+ * makes the page scroll sideways, and the Used by dialog the address names.
  *
  * @returns The tab's content.
  */
@@ -351,6 +412,7 @@ export function ColumnsTab(): JSX.Element {
       >
         <ColumnsTable columns={table.schema} full />
       </div>
+      <UsedByFromAddress />
     </>
   );
 }

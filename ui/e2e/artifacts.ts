@@ -42,6 +42,12 @@ const UPLOAD_ID = "6f1e2d3c-4b5a-4968-8776-5a4b3c2d1e0f";
 /** The lineage route, which the stubs of `session.ts` answer for `fact_sales` only. */
 const LINEAGE = "/api/v1/environments/prod/graph/lineage";
 
+/** The impact route, which the stubs of `session.ts` answer for `fact_sales` only. */
+const IMPACT = "/api/v1/environments/prod/graph/impact";
+
+/** The artifact's run lineage, which its Lineage tab reads beside the graph's. */
+const RUN_LINEAGE = `${MODEL_ENTRY}/lineage`;
+
 /** The list of the Catalog. */
 const TABLES = "/api/v1/tables";
 
@@ -84,6 +90,7 @@ export const MODEL_BLOB = BLOBS[1] ?? "";
 export const ARTIFACTS_STUBBED = [
   ...STUBBED,
   MODEL_ENTRY,
+  RUN_LINEAGE,
   MODEL_PATH,
   `${MODEL_PATH}/versions`,
   CURRENT_PATH,
@@ -379,6 +386,37 @@ export async function stubArtifacts(page: Page): Promise<void> {
           })
         : route.fallback();
     },
+  );
+  // Nothing depends on the model, and nothing fed it in a run.
+  await page.route(
+    (url) => url.pathname === IMPACT,
+    (route) => {
+      const node = new URL(route.request().url()).searchParams.get("node") ?? "";
+      return node.endsWith(MODEL_UUID)
+        ? route.fulfill({
+            json: {
+              nodes: [
+                { id: node, kind: "table", name: "ml.model", distance: 0, table_type: "artifact" },
+              ],
+              edges: [],
+              next_cursor: null,
+            } satisfies GraphOut,
+          })
+        : route.fallback();
+    },
+  );
+  await page.route(
+    (url) => url.pathname === RUN_LINEAGE,
+    (route) =>
+      route.fulfill({
+        json: {
+          root_id: MODEL_UUID,
+          nodes: [{ id: MODEL_UUID, name: "ml.model", kind: "ARTIFACT", dropped: false }],
+          edges: [],
+          hidden_nodes: 0,
+          truncated: false,
+        },
+      }),
   );
 }
 

@@ -76,6 +76,31 @@ class EdgeKind(enum.StrEnum):
     USES = "uses"
 
 
+class ImpactReasonCode(enum.StrEnum):
+    """Why impact lists a node, as a code a client words in its own language.
+
+    Each code names one thing, given beside it as `reason_names`: a dotted table,
+    `<table>.<column>`, or for `runs` an asset's name.
+    """
+
+    KEY_COLUMN = "key_column"
+    COLUMN_OF = "column_of"
+    REFERENCES = "references"
+    DECLARED_ON = "declared_on"
+    CHECKS_KEY = "checks_key"
+    MEASURE_ON = "measure_on"
+    MASKS = "masks"
+    LINKS = "links"
+    CHECKS_REFERENCE = "checks_reference"
+    BUILDS = "builds"
+    FILTERS = "filters"
+    CHECKS = "checks"
+    READS = "reads"
+    BUILT_FROM = "built_from"
+    DOWNSTREAM_OF = "downstream_of"
+    RUNS = "runs"
+
+
 class LineageWay(enum.StrEnum):
     """Which way `lineage` walks from its start."""
 
@@ -400,12 +425,22 @@ class GraphNode:
     column_type
         A column's type.
     reason
-        Why `impact` lists it.
+        Why `impact` lists it, in English (`ImpactReason.text`).
     may_use
         Whether `impact` lists it because it may use a column, not because it names it.
     connection_kind
         A connection's kind (``postgresql``, ...); `None` for a name the manifest declares
         without a connection of that name in the environment.
+    reason_code
+        Why `impact` lists it, as a code; `None` wherever `reason` is.
+    reason_names
+        The name `reason` names (`ImpactReason.names`); `None` wherever `reason` is.
+    table
+        The dotted table a check, measure, row filter or column mask belongs to, or the table
+        that declares a reference; `None` for any other node.
+    column
+        The column of a column mask or a measure, or the column that declares a reference;
+        `None` for any other node.
     """
 
     id: str
@@ -423,6 +458,10 @@ class GraphNode:
     reason: str | None = None
     may_use: bool = False
     connection_kind: str | None = None
+    reason_code: ImpactReasonCode | None = None
+    reason_names: str | None = None
+    table: str | None = None
+    column: str | None = None
 
 
 @dataclass(frozen=True, order=True)

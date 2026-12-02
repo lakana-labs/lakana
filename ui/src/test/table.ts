@@ -20,6 +20,13 @@ import type {
   TableHealthOut,
   TableOut,
 } from "../api";
+import type { JoinPathsOut, JoinStepOut } from "../api/graph";
+import type {
+  CheckResultOut,
+  CheckResultPageOut,
+  HealthSignalPageOut,
+  RunLineageOut,
+} from "../api/history";
 import type { FakeRoute } from "./server";
 
 /**
@@ -171,6 +178,12 @@ type CheckResult = TableHealthOut["checks"][number];
 type SignalResult = TableHealthOut["signals"][number];
 
 /**
+ * The name of the fact table's `unique_sale_id` check as the server sends it,
+ * `<namespace>.<table>/<check>`; the history tests read it.
+ */
+export const HISTORY_CHECK = "gold.sales.fact_sales/unique_sale_id";
+
+/**
  * A check that passed, with some fields changed.
  *
  * @param overrides - The fields that differ.
@@ -178,7 +191,7 @@ type SignalResult = TableHealthOut["signals"][number];
  */
 export function checkResult(overrides: Partial<CheckResult> = {}): CheckResult {
   return {
-    name: "unique_sale_id",
+    name: HISTORY_CHECK,
     check: "unique",
     run_id: "5b1f0c52-0e0d-4b0a-9b53-6a53b8d2f001",
     outcome: "passed",
@@ -252,6 +265,106 @@ export const MAINTENANCE: NonNullable<TableHealthOut["last_maintenance"]> = {
 export function health(overrides: Partial<TableHealthOut> = {}): TableHealthOut {
   return { ...HEALTH, ...overrides };
 }
+
+/** The path of the environment's check results on the server. */
+export const CHECKS_PATH = "/api/v1/environments/prod/checks";
+
+/**
+ * One result of the fact table's `unique_sale_id` check, as the history lists it, with some
+ * fields changed.
+ *
+ * @param overrides - The fields that differ.
+ * @returns The result.
+ */
+export function historyResult(overrides: Partial<CheckResultOut> = {}): CheckResultOut {
+  return {
+    run_id: "5b1f0c52-0e0d-4b0a-9b53-6a53b8d2f001",
+    name: HISTORY_CHECK,
+    outcome: "passed",
+    failing_rows: 0,
+    error: null,
+    finished_at: "2026-11-12T06:05:00Z",
+    generated: false,
+    ...overrides,
+  };
+}
+
+/** The check's history: three results, newest first, on one page. */
+export const CHECK_HISTORY: CheckResultPageOut = {
+  items: [
+    historyResult(),
+    historyResult({
+      run_id: "6c2a1d63-1f1e-4c1b-8c64-7b64c9e3f002",
+      outcome: "failed",
+      failing_rows: 12,
+      finished_at: "2026-11-11T06:05:00Z",
+    }),
+    historyResult({
+      run_id: "7d3b2e74-2a2f-4d2c-9d75-8c75dae4f003",
+      outcome: "errored",
+      failing_rows: null,
+      error: "The table could not be read.",
+      finished_at: "2026-11-10T06:05:00Z",
+    }),
+  ],
+  next_cursor: null,
+  hidden: 0,
+};
+
+/** The path of the fact table's signal history on the server. */
+export const SIGNALS_PATH = `${TABLE_PATH}/health/signals`;
+
+/**
+ * One observation of the fact table's signal history, as the server lists it (with no
+ * `last_fired_at`, which only the current state carries), with some fields changed.
+ *
+ * @param overrides - The fields that differ.
+ * @returns The observation.
+ */
+export function historySignal(overrides: Partial<SignalResult> = {}): SignalResult {
+  const observation: { -readonly [K in keyof SignalResult]?: SignalResult[K] } =
+    signalResult(overrides);
+  delete observation.last_fired_at;
+  return observation as SignalResult;
+}
+
+/**
+ * The fact table's signal history: three observations, newest first, on one page: a volume that
+ * fired and blocked publication, a freshness within its band, and a column's empty values not
+ * judged yet.
+ */
+export const SIGNAL_HISTORY: HealthSignalPageOut = {
+  items: [
+    historySignal({
+      id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b2003",
+      state: "fired",
+      effect: "block",
+      snapshot_id: 4823,
+      observed_at: "2026-11-13T06:06:00Z",
+      observed: { added: 120, total: 48_120 },
+      band: { low: 900, high: 1100 },
+      alert: "Rows written fell to 120, below the usual 900 to 1,100.",
+    }),
+    historySignal({
+      id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b2002",
+      signal: "freshness",
+      snapshot_id: 4822,
+      observed_at: "2026-11-12T06:06:00Z",
+      observed: { seconds: 3240 },
+      band: { high: 86_400 },
+    }),
+    historySignal({
+      id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b2001",
+      signal: "null_rate",
+      column: "customer_email",
+      state: "no_history",
+      snapshot_id: 4821,
+      observed_at: "2026-11-10T06:06:00Z",
+      observed: { nulls: 2, values: 1000 },
+    }),
+  ],
+  next_cursor: null,
+};
 
 /** An edge of a lineage answer. */
 type GraphEdge = GraphOut["edges"][number];
@@ -352,6 +465,53 @@ export const UP: GraphOut = lineage(
   ],
 );
 
+/** The job run whose task last wrote the fact table from the staging table. */
+export const WRITING_RUN = "4b6d8f0a-2c4e-4a6b-8d0f-1a3c5e7b9d2f";
+
+/** When the staging table last fed the fact table. */
+export const STG_WRITTEN_AT = "2026-11-30T06:00:00Z";
+
+/** When the connection last fed the fact table. */
+export const PG_WRITTEN_AT = "2026-11-30T05:00:00Z";
+
+/**
+ * The fact table's run lineage one step up (`GET …/lineage`): the staging table fed it in a job
+ * run, the connection outside one. The staging table's id is the dotted name the graph fixture
+ * gives its node (`table:staging.stg_sales`); the server sends the table's uuid in both.
+ */
+export const RUN_LINEAGE: RunLineageOut = {
+  root_id: TABLE.uuid,
+  nodes: [
+    { id: TABLE.uuid, name: "gold.sales.fact_sales", kind: "TABLE", dropped: false },
+    { id: "staging.stg_sales", name: "staging.stg_sales", kind: "TABLE", dropped: false },
+    {
+      id: "0c7e5a3b-9d1f-4b2a-8c6e-4f2a0d8b6c1e",
+      name: "pg-sales",
+      kind: "CONNECTION",
+      dropped: false,
+      connection_kind: "postgresql",
+    },
+  ],
+  edges: [
+    {
+      source_id: "staging.stg_sales",
+      target_id: TABLE.uuid,
+      query_run_id: "7e9a1c3b-5d7f-4b2d-9e1a-3c5e7a9b1d3f",
+      run_id: WRITING_RUN,
+      created_at: STG_WRITTEN_AT,
+    },
+    {
+      source_id: "0c7e5a3b-9d1f-4b2a-8c6e-4f2a0d8b6c1e",
+      target_id: TABLE.uuid,
+      query_run_id: null,
+      run_id: null,
+      created_at: PG_WRITTEN_AT,
+    },
+  ],
+  hidden_nodes: 0,
+  truncated: false,
+};
+
 /** The asset that builds the staging table, two steps up. */
 const STG_ASSET = assetNode("staging.stg_sales", 2);
 
@@ -379,6 +539,87 @@ export const DOWN: GraphOut = lineage(
   [DAILY_ASSET, DAILY_SALES],
   [graphEdge("reads", DAILY_ASSET, ROOT), graphEdge("builds", DAILY_ASSET, DAILY_SALES)],
 );
+
+/** The path of the graph's impact route. */
+export const IMPACT_PATH = "/api/v1/environments/prod/graph/impact";
+
+/**
+ * A node of an impact answer: a node of the graph with the reason the server gives for it.
+ *
+ * @param node - The node.
+ * @param code - The reason's code.
+ * @param names - The name the reason names.
+ * @param overrides - The fields that differ, such as `table` or `may_use`.
+ * @returns The node.
+ */
+export function impactNode(
+  node: GraphNodeOut,
+  code: NonNullable<GraphNodeOut["reason_code"]>,
+  names: string,
+  overrides: Partial<GraphNodeOut> = {},
+): GraphNodeOut {
+  return {
+    ...node,
+    reason: `${code.replaceAll("_", " ")} ${names}`,
+    reason_code: code,
+    reason_names: names,
+    may_use: false,
+    ...overrides,
+  };
+}
+
+/** The asset that builds the daily table from the fact table, as impact lists it. */
+const IMPACT_ASSET = impactNode(DAILY_ASSET, "reads", "gold.sales.fact_sales");
+
+/** The table the fact table feeds, as impact lists it. */
+const IMPACT_DAILY = impactNode(DAILY_SALES, "downstream_of", "gold.sales.fact_sales");
+
+/** The job that runs the daily table's asset, as impact lists it. */
+const IMPACT_JOB = impactNode(
+  graphNode("job", "analytics/daily_sales_rollup", 1, { repository: "analytics" }),
+  "runs",
+  "gold.sales.daily_sales",
+);
+
+/**
+ * What changes when the fact table changes (`GET …/graph/impact`): the table itself, one of its
+ * columns, the asset that reads it and the table that asset builds, the job that runs it, a check
+ * and a row filter on the table, and a glossary term that links it.
+ */
+export const IMPACT: GraphOut = {
+  nodes: [
+    ROOT,
+    impactNode(
+      graphNode("column", "gold.sales.fact_sales.sale_id", 1),
+      "column_of",
+      "gold.sales.fact_sales",
+    ),
+    IMPACT_ASSET,
+    IMPACT_DAILY,
+    IMPACT_JOB,
+    impactNode(
+      graphNode("check", "gold.sales.fact_sales/amount_positive", 1),
+      "checks",
+      "gold.sales.fact_sales",
+      { table: "gold.sales.fact_sales" },
+    ),
+    impactNode(
+      graphNode("row_filter", "row filter on gold.sales.fact_sales", 1, {
+        id: "row_filter:9f1c2b3a-4d5e-4f60-8a7b-1c2d3e4f5a6b",
+      }),
+      "filters",
+      "gold.sales.fact_sales",
+      { table: "gold.sales.fact_sales" },
+    ),
+    impactNode(graphNode("term", "revenue", 1), "links", "gold.sales.fact_sales"),
+  ],
+  edges: [
+    graphEdge("reads", IMPACT_ASSET, ROOT),
+    graphEdge("builds", IMPACT_ASSET, IMPACT_DAILY),
+    graphEdge("runs", IMPACT_JOB, IMPACT_ASSET),
+  ],
+  next_cursor: null,
+};
 
 /**
  * A grant on the fact table, with some fields changed.
@@ -492,6 +733,46 @@ export const MASKS: readonly ColumnMaskOut[] = [
   },
 ];
 
+/** The path of the graph's join-path route. */
+export const JOIN_PATH_PATH = "/api/v1/environments/prod/graph/join-path";
+
+/**
+ * One step of a join path: from the fact table to `gold.dim_store` on `store_id`, along the
+ * reference the fact table declares, unless the fields say otherwise.
+ *
+ * @param overrides - The fields that differ.
+ * @returns The step.
+ */
+export function joinStep(overrides: Partial<JoinStepOut> = {}): JoinStepOut {
+  return {
+    reference: "reference:3c2b1a09-8f7e-4d6c-9b5a-4e3d2c1b0a01",
+    from_table: `table:${TABLE.uuid}`,
+    from_name: "gold.sales.fact_sales",
+    to_table: "table:0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d01",
+    to_name: "gold.dim_store",
+    from_columns: ["store_id"],
+    to_columns: ["store_id"],
+    direction: "many_to_one",
+    fans_out: false,
+    from_model_kind: "fact",
+    from_grain: "one row per sale",
+    to_model_kind: "dimension",
+    to_grain: "one row per store",
+    ...overrides,
+  };
+}
+
+/**
+ * What the join-path route answers, with some fields changed: one path of one step from the fact
+ * table to `gold.dim_store`.
+ *
+ * @param overrides - The fields that differ.
+ * @returns The answer.
+ */
+export function joinPaths(overrides: Partial<JoinPathsOut> = {}): JoinPathsOut {
+  return { paths: [{ steps: [joinStep()] }], reason: null, more_paths: false, ...overrides };
+}
+
 /** The path of the table's lineage on the server. */
 export const LINEAGE_PATH = "/api/v1/environments/prod/graph/lineage";
 
@@ -601,9 +882,10 @@ export const VIEW_RESULT: ResultPageOut = result({
 
 /**
  * The routes the table page reads and writes for a person: the table, what they may do, the
- * record that they opened it, its health (with the readers only when asked for them), lineage,
- * where it is defined, its preview, which has finished at the first poll, and the grants (on the
- * table only), row filters and column masks of the Access tab. The person may do everything.
+ * record that they opened it, its health (with the readers only when asked for them), lineage
+ * (the graph's and the table's run lineage), each check's history, its signal history, what
+ * depends on it, where it is defined, its preview, which has finished at the first poll, and the
+ * grants (on the table only), row filters and column masks of the Access tab. The person may do everything.
  *
  * @param person - The person's principal name.
  * @returns The routes.
@@ -634,6 +916,10 @@ export function tableRoutes(person = "admin"): Record<string, FakeRoute> {
       status: 200,
       body: request.path.includes("direction=up") ? UP : DOWN,
     }),
+    [`GET ${TABLE_PATH}/lineage`]: { status: 200, body: RUN_LINEAGE },
+    [`GET ${CHECKS_PATH}`]: { status: 200, body: CHECK_HISTORY },
+    [`GET ${SIGNALS_PATH}`]: { status: 200, body: SIGNAL_HISTORY },
+    [`GET ${IMPACT_PATH}`]: { status: 200, body: IMPACT },
     [`POST ${TABLE_PATH}/preview`]: { status: 202, body: { query_id: QUERY_ID } },
     [`GET ${QUERIES_PATH}/${QUERY_ID}`]: { status: 200, body: queryStatus("SUCCEEDED") },
     [`GET ${QUERIES_PATH}/${QUERY_ID}/result`]: { status: 200, body: RESULT },

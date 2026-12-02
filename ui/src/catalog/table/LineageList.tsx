@@ -8,8 +8,11 @@ import { Trans, useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
 import type { GraphNodeOut, GraphOut } from "../../api";
+import { jobRunPath } from "../../jobs/paths";
 import { VisibleText } from "../../shell/VisibleText";
+import { When } from "../cells";
 import { splitDotted, tablePath } from "../paths";
+import type { LastWrite } from "./lastWrites";
 import { jobLabel, type LineageBox, type LineageLayout } from "./layout";
 import { kindName } from "./lineageStrings";
 
@@ -22,8 +25,13 @@ export interface LineageListProps {
   readonly layout: LineageLayout;
   /** The edges of both answers, merged (`mergeGraphs`). */
   readonly edges: readonly Edge[];
-  /** The environment, for the links of the tables. */
+  /** The environment, for the links of the tables and the job runs. */
   readonly environment: string;
+  /**
+   * When each input last fed the table, by its node id (`lastWrites`); null when that could not
+   * be read, and the list then shows no times.
+   */
+  readonly lastWrites: ReadonlyMap<string, LastWrite> | null;
 }
 
 /** Properties of {@link TableName}. */
@@ -51,6 +59,51 @@ function TableName({ node, environment }: TableNameProps): JSX.Element {
     <Link to={tablePath(environment, place.namespace, place.name)}>
       <VisibleText text={node.name} name />
     </Link>
+  );
+}
+
+/** Properties of {@link Written}. */
+interface WrittenProps {
+  /** The input's latest write into the table, if one is known. */
+  readonly write: LastWrite | undefined;
+  /** The environment of the job run. */
+  readonly environment: string;
+}
+
+/**
+ * When an input last fed the table: "(last written 2 hours ago)", the words a link to the job
+ * run that wrote it where one is known, plain text otherwise; nothing without a recorded write.
+ *
+ * @param props - The write and the environment.
+ * @param props.write - The input's latest write, if known.
+ * @param props.environment - The environment of the job run.
+ * @returns The time, or nothing.
+ */
+function Written({ write, environment }: WrittenProps): JSX.Element | null {
+  const { t } = useTranslation();
+  if (write === undefined) {
+    return null;
+  }
+  const words = (
+    <Trans
+      t={t}
+      i18nKey="table.lineage.lastWritten"
+      components={{ when: <When iso={write.at} never="" /> }}
+    />
+  );
+  return (
+    <Trans
+      t={t}
+      i18nKey="table.lineage.writtenAside"
+      components={{
+        write:
+          write.runId === null ? (
+            <>{words}</>
+          ) : (
+            <Link to={jobRunPath(environment, write.runId)}>{words}</Link>
+          ),
+      }}
+    />
   );
 }
 
@@ -83,20 +136,27 @@ interface BuilderProps {
   readonly uses: readonly GraphNodeOut[];
   /** The environment. */
   readonly environment: string;
+  /**
+   * When each input last fed the table, by node id; null for an asset that does not build the
+   * table itself, or when that could not be read.
+   */
+  readonly writes: ReadonlyMap<string, LastWrite> | null;
 }
 
 /**
  * One asset: "built by job daily_sales (asset gold.sales.fact_sales), which reads
- * staging.stg_sales", with the connections it uses under it.
+ * staging.stg_sales", with the connections it uses under it. For the asset that builds the table
+ * itself, each table it reads and each connection it uses says when it last fed the table.
  *
  * @param props - The asset, what it reads and uses, and the environment.
  * @param props.box - The asset's box.
  * @param props.reads - The tables it reads.
  * @param props.uses - The connections it uses.
  * @param props.environment - The environment.
+ * @param props.writes - When each input last fed the table, or null.
  * @returns The item.
  */
-function Builder({ box, reads, uses, environment }: BuilderProps): JSX.Element {
+function Builder({ box, reads, uses, environment, writes }: BuilderProps): JSX.Element {
   const { t } = useTranslation();
   const asset = <VisibleText text={box.node.name} name />;
   const jobs = joined(
@@ -122,7 +182,12 @@ function Builder({ box, reads, uses, environment }: BuilderProps): JSX.Element {
             tables: joined(
               reads.map((node) => ({
                 key: node.id,
-                shown: <TableName node={node} environment={environment} />,
+                shown: (
+                  <>
+                    <TableName node={node} environment={environment} />
+                    <Written write={writes?.get(node.id)} environment={environment} />
+                  </>
+                ),
               })),
             ),
           }}
@@ -142,6 +207,7 @@ function Builder({ box, reads, uses, environment }: BuilderProps): JSX.Element {
                     kind: "word" in kind ? <>{kind.word}</> : <VisibleText text={kind.raw} />,
                   }}
                 />
+                <Written write={writes?.get(connection.id)} environment={environment} />
               </li>
             );
           })}
@@ -155,16 +221,24 @@ function Builder({ box, reads, uses, environment }: BuilderProps): JSX.Element {
  * Lists every table of the drawing, left to right, each with the asset that builds it, the job
  * that runs that asset, the tables it reads and the connections it uses. An asset that builds no
  * table of the drawing is an item of its own. Tables link to their page; jobs and connections are
- * text. Every name shows with its invisible characters marked. The edges are indexed by their
- * source once, so a list of 500 nodes costs no more than reading its edges.
+ * text. Every name shows with its invisible characters marked. Each input of the table itself
+ * says when it last fed the table, linking the job run that wrote it where one is known. The
+ * edges are indexed by their source once, so a list of 500 nodes costs no more than reading its
+ * edges.
  *
- * @param props - The layout, the edges and the environment.
+ * @param props - The layout, the edges, the environment and the latest writes.
  * @param props.layout - The drawing's layout, whose boxes the list follows.
  * @param props.edges - The edges of both answers, merged.
  * @param props.environment - The environment.
+ * @param props.lastWrites - When each input last fed the table, or null.
  * @returns The list.
  */
-export function LineageList({ layout: drawn, edges, environment }: LineageListProps): JSX.Element {
+export function LineageList({
+  layout: drawn,
+  edges,
+  environment,
+  lastWrites,
+}: LineageListProps): JSX.Element {
   const { t } = useTranslation();
   const { order, bySource } = useMemo(() => {
     const index = new Map(drawn.nodes.map((box, at) => [box.node.id, at]));
@@ -203,13 +277,15 @@ export function LineageList({ layout: drawn, edges, environment }: LineageListPr
       }
     }
   }
-  const builder = (box: LineageBox): JSX.Element => (
+  const builder = (box: LineageBox, builds?: GraphNodeOut): JSX.Element => (
     <Builder
       key={box.node.id}
       box={box}
       reads={from("reads", box.node.id).map((one) => one.node)}
       uses={from("uses", box.node.id).map((one) => one.node)}
       environment={environment}
+      // Only the table's own inputs have a latest write into it.
+      writes={builds?.distance === 0 ? lastWrites : null}
     />
   );
   return (
@@ -221,7 +297,7 @@ export function LineageList({ layout: drawn, edges, environment }: LineageListPr
             <li key={box.node.id}>
               <TableName node={box.node} environment={environment} />
               {box.node.distance === 0 && <> {t("table.lineage.thisTable")}</>}
-              {built.length > 0 && <ul>{built.map(builder)}</ul>}
+              {built.length > 0 && <ul>{built.map((one) => builder(one, box.node))}</ul>}
             </li>
           );
         }

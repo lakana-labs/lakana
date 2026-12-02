@@ -139,7 +139,20 @@ Columns lists every column of the table. Its address ends in `/columns`. A row s
 - **Description**, or a dash with "No description". If you may edit the table's texts, each row
   has **Edit** for the column's label and description, and **Back to the text from Git** once the
   text was edited here; see [In the web interface](describe-a-table.md#in-the-web-interface);
-- **Terms**: the glossary terms that link the column, as plain text.
+- **Terms**: the glossary terms that link the column, as plain text;
+- **Used by ›**, which opens what uses the column in a dialog (see below).
+
+**Used by ›** carries no number: what uses a column is read only when you open it. The dialog, such
+as "What uses store_id", lists what depends on the column, as `lakana graph impact --column` does
+(see [Ask what depends on a column](find-what-a-change-breaks.md#ask-what-depends-on-a-column)):
+the asset that builds the table, the checks of a key the column is part of, the references to the
+column and their checks, and the glossary terms that link it. Each row opens its object as in [If
+this table changes](#if-this-table-changes). Below them, under **May use this column**, are the
+objects that do not name the column but may read it: the table's own checks and row filters, and
+everything built from the table. Lakana does not read their SQL, so check those yourself. With
+nothing in either group it says "Nothing declared depends on this column." The dialog has its own
+address (the tab's address with `?usedBy=store_id`), so you can share the link; **Back** closes it,
+as do **Close** and ×.
 
 A table with many columns, or long names, scrolls inside the list: press <kbd>Tab</kbd> to
 focus the list and use the arrow keys. The page itself never scrolls sideways.
@@ -178,13 +191,47 @@ keeps the width of the other tabs.
 - **As a list.** Under the drawing, the same tables, assets, jobs and connections are listed in
   words, with each table a link. A large drawing scrolls in its own region: press <kbd>Tab</kbd>
   to focus it and use the arrow keys.
+- **Last written.** In the list, each table the table's own asset reads and each connection it
+  uses says when it last fed this table, such as "staging.stg_sales (last written 2 hours
+  ago)". It is the latest write from that input, not a history of every write. Where the write
+  was made by a job run, "last written" links to that run; a write outside a job (a query you
+  ran yourself, a write from an SDK, a view) has no run, and its time is plain text, as it is
+  for everyone who may read the table but not the environment's runs. An input with no recorded
+  write shows no time.
 
 Lineage looks the same to everyone who may read the table, except that what you may not see is
 simply absent: a table you may not read, and the assets, jobs and connections of an environment
 you may not read, are not drawn, and nothing counts them. If you see only the table itself, the
 tab says "Nothing upstream or downstream." A very large lineage shows its first 500 nodes each way
 and says "Showing the first 500 nodes each way." If lineage cannot be read, the tab says why and
-offers **Try again**.
+offers **Try again**. If only the times cannot be read, the lineage shows without them.
+
+### If this table changes
+
+Under the lineage, **If this table changes** lists everything declared that depends on the table,
+as `lakana graph impact` does: the asset that builds it and everything downstream, the jobs that
+run those assets, and the references, checks, measures, row filters, column masks and glossary
+terms on it. Its columns are not listed; they are the table itself. The heading counts what you
+may see, such as "If this table changes: 6 things depend on it". Each row names the object, what
+kind it is and why it is listed, such as "Downstream of gold.sales.fact_sales" or "Runs
+gold.sales.daily_sales".
+
+A row opens its object where it has a page, and otherwise the page that holds it:
+
+- a table opens its page, and a column its table's **Columns** tab;
+- a job opens the job, and a connection the connection;
+- an asset opens the Overview of the table it builds, and is plain text when the list does not
+  name that table;
+- a check opens its table's **Health** tab, a reference the **References** tab, a measure the
+  **Columns** tab, and a row filter or a column mask the **Access** tab.
+
+A glossary term has no page yet, so its name is plain text. The panel shows even when nothing is
+drawn above it: a table with no lineage may still have checks, row filters or terms. With none of
+these, it says "Nothing declared depends on this table." The server answers 500 at a time: the
+heading then says "the first", such as "If this table changes: the first 493 things that depend
+on it", and **Show more** adds the next ones.
+If the list cannot be read, the panel says why and offers **Try again**; the lineage above it is
+not affected.
 
 ## References
 
@@ -204,6 +251,25 @@ example, "2 more from tables you may not read" or "1 more points at a table you 
 When the header declares no references and no table points at this one, the tab says so. If the
 references cannot be read, it says why and offers **Try again**.
 
+### How does this join to…
+
+**How does this join to…**, at the top right of the tab (also when the table has no references),
+asks how this table joins to another one, as `lakana graph join-path` does. Name the other table
+by its dotted name, such as `gold.dim_store`; the field suggests the tables you may read. **Show
+the path** shows the shortest path over declared references, step by step: each step names its two
+tables, each a link to its page, and the columns to join on, such as
+`gold.sales.fact_sales · store_id = gold.dim_store · store_id`. Where a step goes against a
+reference, one row may meet many: the step is marked with a warning sign and the words "rows fan
+out: one row of … meets many of …", so a sum over the joined rows may count a row more than once.
+
+When several paths of that length exist, the first is shown and the others are folded below it,
+such as "2 other paths of the same length"; at most 10 are shown, and a line says when there are
+more. A path through a table you may not read is never shown. When there is none, the dialog says
+"No declared path joins this table to … that you may see." Naming this table itself, or a name
+that is no table you may read, is refused beside the field. If the path cannot be read (the
+server took too long or could not be reached), the dialog says why under the field; **Show the
+path** asks again.
+
 ## Health
 
 Health shows everything the Overview's health block sums up. Its address ends in `/health`.
@@ -212,10 +278,18 @@ Health shows everything the Overview's health block sums up. Its address ends in
   not run" with the reason), the number of rows it found ("Not counted" when the check does not
   count them) and when it finished. A reference check whose target is a table you may not read is
   not shown; the tab counts them: "2 reference checks are not shown: their target is a table you
-  may not read." Every earlier result is a command away: the tab shows
-  `lakana check list --env 'prod' --table 'gold.sales.fact_sales'` with **Copy command**. On a
-  narrow screen the checks, like the signals, scroll sideways in their own area, which you can
-  reach with <kbd>Tab</kbd> and scroll with the arrow keys.
+  may not read." On a narrow screen the checks, like the signals, scroll sideways in their own
+  area, which you can reach with <kbd>Tab</kbd> and scroll with the arrow keys.
+- **A check's history.** Each check's name opens its history in a dialog: every result of the
+  check, newest first, with when it finished, its result, the rows it found and the run that ran
+  it, which opens the run's page. The history reads 50 results at a time; **Show more** reads
+  the next 50. Its address carries the check (`?check=gold.sales.fact_sales/unique_sale_id`), so
+  you can share a link to it; closing it with **Close**, **×** or <kbd>Escape</kbd> returns to the
+  tab. A check that has not run yet says "This check has no results yet." The history is kept with
+  the environment's runs, so it needs read access to the environment as well as to the table:
+  without it, the dialog says "You cannot see this check's history: it is kept with the runs of the
+  environment prod, which you may not read. Ask an administrator for read access to prod." If the
+  history cannot be read for another reason, it says why and offers **Try again**.
 - **Signals.** Every signal that watches the table: what it watches (the whole table, or a
   column), its state, the value it observed, in words such as "54 minutes since the last
   write", "3 rows added, 3 in total", "Nothing loaded" or "0 of 3 values empty", or why there
@@ -226,6 +300,15 @@ Health shows everything the Overview's health block sums up. Its address ends in
   the window is too narrow for the list, it scrolls sideways in its own area. Under the list, each signal that fired has its sentence,
   as on Overview. If a column mask or a row filter applies to you, the observed value and the
   band say "Hidden for you".
+- **Signal history.** Under the signals, what they recorded lately (the last 30 days, or over the
+  period Lakana keeps them when that is shorter), newest first: when each observation was recorded,
+  the signal and what it watches, the value it observed and its usual value in the same words as
+  above, and its outcome, such as Fired or "Within its band". The history reads 50 observations at a
+  time; **Show more** reads the next 50. If a column mask or a row filter applies to you, the value
+  and the usual value say "Hidden for you". With nothing recorded, it says "No signal has been
+  recorded for this table lately." If the history cannot be read, only this part says why and offers
+  **Try again**; the rest of the tab stays as it is. If the server refuses it, it says "You cannot
+  see this table's signal history. Ask an administrator for read access to the table."
 - **Last maintenance.** When the last maintenance that changed the table finished, whether it
   completed or stopped at a safe point, how many snapshots it expired, how many files it deleted
   and their size, and how many tags of failed checks it removed.

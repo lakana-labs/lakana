@@ -11,7 +11,7 @@ The `tokens` (PAT) resource of the platform API, nested under a principal.
 
 ### `client.tokens.issue`
 
-Signature: `client.tokens.issue(principal: str, name: str) -> IssuedToken`
+Signature: `client.tokens.issue(principal: str, name: str, *, expires_in_days: int | None = None, no_expiry: bool = False) -> IssuedToken`
 
 Issue a PAT for a principal.
 
@@ -19,6 +19,8 @@ Issue a PAT for a principal.
 |---|---|---|---|
 | `principal` | `str` | required | The principal the PAT authenticates as. |
 | `name` | `str` | required | A human label for this PAT (e.g. `"laptop"`, `"CI"`); no control or format character, no line separator and no space at either end. |
+| `expires_in_days` | `int | None` | `None` | How many days the token works; `None` for the instance's default (90 days, or a shorter maximum). Past the maximum for people or service accounts (90 days unless an administrator raised it, up to 365) the server refuses it. |
+| `no_expiry` | `bool` | `False` | Ask for a token that never expires: refused unless an administrator allows tokens without expiry on the instance. Not together with `expires_in_days`. |
 
 Returns: `IssuedToken`. The full token value — shown here exactly once.
 
@@ -26,6 +28,7 @@ Returns: `IssuedToken`. The full token value — shown here exactly once.
 |---|---|
 | `lakana.NotFound` | If no principal of this name exists. |
 | `lakana.PermissionDenied` | If the call is refused: anyone may list or revoke their own tokens, and a non-administrator creates their own only in the web interface after the passkey touch (`issue` with a token raises this); administrators manage anyone's. |
+| `lakana.ValidationError` | If the expiry breaks the instance's token policy; the message names the limit. |
 
 ### `client.tokens.list`
 

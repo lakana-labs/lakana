@@ -764,6 +764,16 @@ What `Client.environments.usage` returns: the storage one environment takes.
 | `total_bytes` | `int` | `tables`, `dropped_tables`, `artifacts` and `code_archives` added up. |
 | `complete` | `bool` | Whether every size was known; when `False`, `total_bytes` is a floor. |
 
+## `ExpiringToken`
+
+One of your personal tokens that stops working within seven days.
+
+| Field | Type | Description |
+|---|---|---|
+| `key_id` | `str` | The token's key id. |
+| `name` | `str` | Its name. |
+| `expires_at` | `datetime` | When it stops working. |
+
 ## `ExternalTable`
 
 A registered raw-zone table backed by files already on storage.
@@ -882,9 +892,13 @@ A node of the metadata graph (`client.graph`).
 | `repository` | `str | None` | The repository that declares it (or builds its table); `None` for a node without one or for a reader without ``READ_ENVIRONMENT``. |
 | `label` | `str | None` | A table's label, or a term's name, in your language. |
 | `column_type` | `str | None` | A column's type. |
-| `reason` | `str | None` | Always `None` for lineage and neighbours. |
+| `reason` | `str | None` | Why impact lists it, in English; always `None` for lineage and neighbours. |
 | `may_use` | `bool` | Always `False` for lineage and neighbours. |
 | `connection_kind` | `str | None` | A connection's kind, such as ``postgresql``; `None` for any other node, for a connection the environment does not have, and from an older server. |
+| `reason_code` | `str | None` | Why impact lists it, as a code to word in your own language, such as ``references`` or ``downstream_of``; `None` wherever `reason` is, and from an older server. |
+| `reason_names` | `str | None` | The one name the reason names: a dotted table, ``&lt;table&gt;.&lt;column&gt;``, or for ``runs`` an asset's name; `None` wherever `reason` is, and from an older server. |
+| `table` | `str | None` | The dotted table a check, measure, row filter or column mask belongs to, or the table that declares a reference; `None` for any other node and from an older server. |
+| `column` | `str | None` | The column of a column mask or a measure, or the column that declares a reference; `None` for any other node and from an older server. |
 
 ## `Group`
 
@@ -1073,6 +1087,7 @@ A freshly issued PAT, shown here exactly once.
 | `key_id` | `str` | The public lookup key. |
 | `name` | `str` | The label given at issuance. |
 | `token` | `str` | The full token value. It is left out of the object's `repr`, so it never appears in a stray `repr()` or log line, as the client's own `repr` masks its token. |
+| `expires_at` | `datetime | None` | When the token stops working; `None` for a token that never expires (or from a server that does not say). |
 
 ## `Job`
 
@@ -2102,7 +2117,7 @@ One search hit.
 | `namespace` | `str | None` | For a table or column, its namespace, dotted. |
 | `table` | `str | None` | For a table or column, the table's name. |
 | `table_kind` | `str | None` | For a table, ``TABLE``, ``EXTERNAL``, ``VIEW`` or ``ARTIFACT``. |
-| `model_kind` | `str | None` | For a table whose asset header declares one, its ``kind``: ``fact``, ``dimension``, ``wide`` or ``staging``. |
+| `model_kind` | `str | None` | For a table whose asset header declares one, its ``kind``: ``fact``, ``dimension``, ``wide``, ``staging`` or ``feature``. |
 | `column` | `str | None` | For a column, its name. |
 | `column_type` | `str | None` | For a column, its type. |
 | `run_id` | `str | None` | For a run, its id. |
@@ -2156,6 +2171,8 @@ The limits an administrator may set the session lengths between, in minutes.
 | `absolute_lifetime_minutes_max` | `int` | The longest absolute lifetime. |
 | `token_provider_window_days_min` | `int` | The shortest token window, in days. |
 | `token_provider_window_days_max` | `int` | The longest token window, in days. |
+| `token_max_days_min` | `int` | The least either maximum lifetime of new tokens may be set to, in days. |
+| `token_max_days_max` | `int` | The most either maximum lifetime of new tokens may be set to, in days. |
 
 ## `SignInProvider`
 
@@ -2179,6 +2196,10 @@ How long browser sessions last, in minutes, and the token window of linked peopl
 | `bounds` | `SignInBounds` | The limits each may be set between. |
 | `token_provider_window_days` | `int` | How long a linked person's personal tokens work after their last sign-in through the identity provider, in days. |
 | `provider` | `SignInProvider | None` | The identity provider and its counts, for an administrator while OIDC sign-in is on. |
+| `default_token_days` | `int` | How long a new personal access token works when no expiry is asked for. |
+| `person_token_max_days` | `int` | The longest a new token of a person may work, in days. |
+| `service_account_token_max_days` | `int` | The longest a new token of a service account may work, in days. |
+| `allow_no_expiry` | `bool` | Whether a new token may be issued that never expires. |
 
 ## `StatusDetail`
 
@@ -2376,7 +2397,7 @@ The model a table's asset header declares.
 
 | Field | Type | Description |
 |---|---|---|
-| `kind` | `str | None` | The declared kind (``fact``, ``dimension``, ``wide``, ``staging``), or `None` without one. |
+| `kind` | `str | None` | The declared kind (``fact``, ``dimension``, ``wide``, ``staging``, ``feature``), or `None` without one. |
 | `grain` | `str | None` | The header's one sentence on what a row stands for, or `None` without one. |
 | `key` | `tuple[str, ...]` | Which columns identify a row; empty when there is no key or it is `key: none`. |
 | `key_none` | `bool` | `True` for `key: none`, where no set of columns is unique and nothing checks the grain. |
@@ -2619,6 +2640,7 @@ A previously issued PAT, as listed. Never carries a secret.
 | `created_at` | `datetime | None` | When the token was issued; `None` from a server that does not say. |
 | `expires_at` | `datetime | None` | When the token stops working, or `None` if it never expires (or the server does not say). |
 | `revoked_at` | `datetime | None` | When the token was revoked, or `None` while it is not (or the server does not say). |
+| `exceeds_policy` | `bool` | Whether the working token lives longer than the instance's token policy would let a new one (no expiry, or more days than the maximum); replace it with one that fits. |
 
 ## `TokenPage`
 
@@ -2628,6 +2650,18 @@ One page of every owner's live tokens, newest first.
 |---|---|---|
 | `items` | `list[Token]` | The tokens on this page. |
 | `next_cursor` | `str | None` | Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page. |
+
+## `TrainingSet`
+
+Import: `lakana.assets.TrainingSet`
+
+A training set, as `training_set` returns it: an input of an asset.
+
+| Field | Type | Description |
+|---|---|---|
+| `spine` | `str` | The dotted name of the table or view with one row per example. |
+| `features` | `tuple[str, ...]` | Feature tables (``ns.table``) and feature columns (``ns.table.column``), in the order given. |
+| `time` | `str | None` | The spine's column that holds each row's time; `None` for the time the spine's asset declares. |
 
 ## `TranslationCoverage`
 
@@ -2732,6 +2766,7 @@ Who the configured credential authenticates as.
 | `ci_token` | `CiTokenScope | None` | The scope, when the credential is a CI token; `None` otherwise. |
 | `language` | `str | None` | Your preferred language for catalog texts; `None` when you set none (or the server is older than this field). |
 | `token_window_ends_at` | `datetime | None` | For a person linked to the organisation's identity provider: until when your personal tokens work without another sign-in there; `None` when your tokens have no such window. |
+| `expiring_tokens` | `tuple[ExpiringToken, ...]` | Your own personal tokens that stop working within seven days, the soonest first; empty for a task or CI token (or from a server older than this field). |
 
 ## `WorkerCaches`
 

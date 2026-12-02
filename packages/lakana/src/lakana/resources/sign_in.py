@@ -612,8 +612,14 @@ def _settings(data: dict[str, Any]) -> SignInSettings:
             absolute_lifetime_minutes_max=bounds["absolute_lifetime_minutes_max"],
             token_provider_window_days_min=bounds.get("token_provider_window_days_min", 1),
             token_provider_window_days_max=bounds.get("token_provider_window_days_max", 365),
+            token_max_days_min=bounds.get("token_max_days_min", 1),
+            token_max_days_max=bounds.get("token_max_days_max", 365),
         ),
         token_provider_window_days=data.get("token_provider_window_days", 30),
+        default_token_days=data.get("default_token_days", 90),
+        person_token_max_days=data.get("person_token_max_days", 90),
+        service_account_token_max_days=data.get("service_account_token_max_days", 90),
+        allow_no_expiry=bool(data.get("allow_no_expiry")),
         provider=None
         if provider is None
         else SignInProvider(
@@ -652,11 +658,16 @@ class SignInSettingsResource:
         idle_timeout_minutes: int | None = None,
         absolute_lifetime_minutes: int | None = None,
         token_provider_window_days: int | None = None,
+        *,
+        person_token_max_days: int | None = None,
+        service_account_token_max_days: int | None = None,
+        allow_no_expiry: bool | None = None,
     ) -> SignInSettings:
-        """Change how long new browser sessions last, or the token window of linked people.
+        """Change how long new browser sessions last, the token window or the token policy.
 
         Open sessions keep their lengths; a new token window applies to the next request with a
-        token. Needs the ADMIN role. Recorded in the audit log.
+        token; a new token policy to tokens issued afterwards (issued ones keep their expiry).
+        Needs the ADMIN role. Recorded in the audit log.
 
         Parameters
         ----------
@@ -668,6 +679,16 @@ class SignInSettingsResource:
         token_provider_window_days
             How long a person linked to the identity provider may use their personal tokens
             after their last sign-in there, 1 to 365 days; `None` keeps it.
+        person_token_max_days
+            The longest a new token of a person may work, 1 to 365 days; `None` keeps it.
+        service_account_token_max_days
+            The longest a new token of a service account may work, 1 to 365 days; `None`
+            keeps it.
+        allow_no_expiry
+            Whether a new token may be issued that never expires, when asked for; `None` keeps
+            it. A longer maximum, or `True` here, widens the policy: the server accepts that only
+            from the web interface after a passkey touch, so with a token it raises
+            `lakana.errors.PermissionDenied`.
 
         Returns
         -------
@@ -679,13 +700,19 @@ class SignInSettingsResource:
         lakana.errors.ValidationError
             If a value is outside its bounds; the message names the bound.
         """
-        body: dict[str, int] = {}
+        body: dict[str, int | bool] = {}
         if idle_timeout_minutes is not None:
             body["idle_timeout_minutes"] = idle_timeout_minutes
         if absolute_lifetime_minutes is not None:
             body["absolute_lifetime_minutes"] = absolute_lifetime_minutes
         if token_provider_window_days is not None:
             body["token_provider_window_days"] = token_provider_window_days
+        if person_token_max_days is not None:
+            body["person_token_max_days"] = person_token_max_days
+        if service_account_token_max_days is not None:
+            body["service_account_token_max_days"] = service_account_token_max_days
+        if allow_no_expiry is not None:
+            body["allow_no_expiry"] = allow_no_expiry
         return _settings(
             self._transport.request(ROUTES["sign_in_settings.update"], json=body).json()
         )

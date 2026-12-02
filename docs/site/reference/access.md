@@ -161,6 +161,47 @@ for a token that never expires) and `revoked_at` (empty while it is not revoked)
 value. A principal's own list holds its revoked and expired tokens too, so they can be told apart.
 A deactivated owner's unrevoked tokens still appear in `--all`, but no longer sign in.
 
+### Expiry of personal tokens
+
+Every new personal or service-account token expires. Without a choice it works 90 days, or the
+instance's maximum when an administrator set a shorter one; `lakana token issue NAME LABEL
+--expires-in 30d` (`expires_in_days` over REST, **Expires** in the web interface) chooses another
+number of days, up to the maximum for the owner's kind:
+
+| Instance setting | Default | Range | Where |
+|---|---|---|---|
+| Longest lifetime of a person's new token | 90 days | 1 to 365 days | `person_token_max_days`; shorter also `lakana sign-in settings --token-max-days DAYS` |
+| Longest lifetime of a service account's new token | 90 days | 1 to 365 days | `service_account_token_max_days`; shorter also `--service-account-token-max-days DAYS` |
+| Allow tokens that never expire | off | on or off | `allow_no_expiry`; off also `--no-tokens-without-expiry` |
+
+They are instance settings in the database, changed by an administrator in **Settings → Sign-in**,
+**API tokens**, or with `PATCH /api/v1/settings/sign-in` (a value outside the range is `422` naming
+it), and recorded in the audit log (`SIGN_IN_SETTINGS_CHANGED`). **Widening them needs the web
+interface:** a longer maximum, or allowing tokens that never expire, is accepted only from a
+browser session with a passkey touch in the last 15 minutes. A token, an administrator's included,
+gets `403` "Only the web interface can widen the token policy … change it under Settings → Sign-in,
+API tokens", recorded as `AUTHORIZATION_DENIED` (`operation: widen_token_policy`). So a token
+itself never widens the policy: every widening comes from a browser session with a fresh passkey
+touch, and is in the audit log. (A stolen administrator's token can still invite a new person,
+make them an administrator and let them register a passkey, but that is lasting access of its own,
+and each step is in the audit log too.) Narrowing works with a token too, with
+`lakana sign-in settings`. An
+expiry past the maximum is refused with `422`, for example "Tokens of people may live at most 90
+days on this instance (asked for 120 days)"; so is a token that never expires
+(`--expires-in never`, `no_expiry`) while the instance does not allow one. Where it is allowed, each
+such token is recorded as `PAT_ISSUED` with `no_expiry: true`. A change applies to tokens issued
+afterwards; tokens already issued keep their expiry.
+
+A listed token also says `exceeds_policy`: whether it still works and lives longer than the
+settings would let a new one (no expiry, or more days from its creation than the maximum). Such a
+token keeps working until it ends; the web interface marks it **Exceeds policy**. Replace it with a
+new one and revoke it. The operator's bootstrap token is outside these rules and never expires.
+
+Seven days before a token of yours expires, the web interface shows a notice above every page and
+`lakana whoami` prints one (`expiring_tokens` of `GET /api/v1/whoami`). An expired token answers
+`401` everywhere, the Iceberg REST catalog too, with its date and the next step: "This personal
+access token expired on 2026-11-01 08:30 UTC. Issue a new one with `lakana token issue` ...".
+
 `lakana token list` without a name lists your own tokens. `lakana token list --all` is for an
 administrator: it lists the live tokens (neither revoked nor expired) of every owner, newest
 first, with an owner column, and prints the command for the next page when there is one;

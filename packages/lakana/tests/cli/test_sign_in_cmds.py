@@ -315,3 +315,75 @@ def test_cli_settings_show_the_provider_to_an_administrator(tmp_path: Path) -> N
     out = _one_line(invoke(make_state(tmp_path, api), "sign-in", "settings").stdout)
     assert "Identity provider: Keycloak (https://idp.example.com)" in out
     assert "3 linked people, 1 administrator who signs in with a passkey" in out
+
+
+def test_settings_show_the_token_policy(tmp_path: Path) -> None:
+    """The defaults: 90 days, at most 90 days for each kind, no token without expiry (#517)."""
+    api = FakeApi()
+    api.on("GET", "/api/v1/settings/sign-in", json=_SETTINGS)
+    out = _one_line(invoke(make_state(tmp_path, api), "sign-in", "settings").stdout)
+    assert "New tokens: 90 days by default" in out
+    assert "at most 90 days for people, 90 days for service accounts (1 to 365)" in out
+    assert "tokens without expiry not allowed" in out
+
+
+def test_settings_narrow_the_token_policy(tmp_path: Path) -> None:
+    """The command line shortens the maximums and stops tokens without expiry (#517)."""
+    api = FakeApi()
+    api.on(
+        "PATCH",
+        "/api/v1/settings/sign-in",
+        json={
+            **_SETTINGS,
+            "person_token_max_days": 30,
+            "service_account_token_max_days": 60,
+            "allow_no_expiry": False,
+        },
+    )
+    result = invoke(
+        make_state(tmp_path, api),
+        "sign-in",
+        "settings",
+        "--token-max-days",
+        "30",
+        "--service-account-token-max-days",
+        "60",
+        "--no-tokens-without-expiry",
+    )
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(api.requests[0].content) == {
+        "person_token_max_days": 30,
+        "service_account_token_max_days": 60,
+        "allow_no_expiry": False,
+    }
+    out = _one_line(result.stdout)
+    assert "at most 30 days for people, 60 days for service accounts" in out
+    assert "tokens without expiry not allowed" in out
+    assert "tokens issued from now on" in _one_line(result.stderr)
+
+
+def test_settings_offer_no_switch_that_allows_tokens_without_expiry(tmp_path: Path) -> None:
+    """Allowing them needs the web interface and a passkey touch, so no option asks for it."""
+    result = invoke(
+        make_state(tmp_path, FakeApi()), "sign-in", "settings", "--allow-tokens-without-expiry"
+    )
+    assert result.exit_code == 2
+
+
+def test_settings_pass_the_refusal_of_a_widening_on(tmp_path: Path) -> None:
+    detail = (
+        "Only the web interface can widen the token policy (a longer maximum, or allowing tokens "
+        "that never expire), after a passkey touch: change it under Settings → Sign-in, API "
+        "tokens. With a token you may only shorten a maximum or stop allowing tokens without "
+        "expiry."
+    )
+    api = FakeApi()
+    api.on(
+        "PATCH",
+        "/api/v1/settings/sign-in",
+        status=403,
+        json={"detail": detail, "type": "PermissionDenied"},
+    )
+    result = invoke(make_state(tmp_path, api), "sign-in", "settings", "--token-max-days", "365")
+    assert result.exit_code != 0
+    assert "Settings → Sign-in" in _one_line(result.stderr)

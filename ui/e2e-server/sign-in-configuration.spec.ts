@@ -101,13 +101,14 @@ test("an aged touch is asked for before Save", async ({ browser, browserName, re
   });
 
   await page.goto("/settings/sign-in");
+  const lengths = page.getByRole("region", { name: "Session lengths" });
   const idle = page.getByRole("textbox", { name: "Idle timeout in minutes" });
   await expect(idle).toHaveValue(/^\d+$/);
   const before = await idle.inputValue();
   const changed = before === "45" ? "46" : "45";
   ageThePasskeyTouch(name);
   await idle.fill(changed);
-  await page.getByRole("button", { name: "Save" }).click();
+  await lengths.getByRole("button", { name: "Save" }).click();
 
   await expect(page.getByText("Saved. New sessions use these lengths.")).toBeVisible();
   expect(sent).toEqual([
@@ -120,7 +121,7 @@ test("an aged touch is asked for before Save", async ({ browser, browserName, re
 
   // Back to the lengths the other tests start with; the touch is fresh now, so none is asked.
   await idle.fill(before);
-  await page.getByRole("button", { name: "Save" }).click();
+  await lengths.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Saved. New sessions use these lengths.")).toBeVisible();
   expect(sent.slice(3)).toEqual(["PATCH /api/v1/settings/sign-in"]);
   expect(errors).toEqual([]);

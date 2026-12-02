@@ -30,6 +30,7 @@ class ModelKind(StrEnum):
     dimension = "dimension"
     wide = "wide"
     staging = "staging"
+    feature = "feature"
 
 
 def _name(hit: SearchHit) -> str:

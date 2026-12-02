@@ -20,7 +20,8 @@ administrator).
 The token is issued at the exchange, for the person who approved, through
 `lakana_core.identity.pats.PatService.issue` with that person's browser session as the actor: a
 grant is worth nothing once the session ends, and the passkey touch is measured at the
-approval. It is named `lakana login on <host>` (`token_name_for`) and lives `TOKEN_LIFETIME`;
+approval. It is named `lakana login on <host>` (`token_name_for`) and lives as long as the token
+policy gives a token by default (`TOKEN_LIFETIME`, 90 days, or the instance's shorter maximum);
 running `lakana login` again makes a new one and never revokes an older one. No secret is ever
 written to the audit log.
 """
@@ -55,6 +56,7 @@ from lakana_core.errors import (
 )
 from lakana_core.identity.pats import IssuedPat, PatService
 from lakana_core.identity.sessions import SessionService, require_step_up, utc_now
+from lakana_core.identity.token_policy import DEFAULT_TOKEN_DAYS
 from lakana_core.identity.tokens import hash_secret
 from lakana_core.models import AuditEventType, CliGrant, PersonalAccessToken, PrincipalType
 
@@ -70,8 +72,9 @@ POLL_INTERVAL = timedelta(seconds=5)
 POLL_TOLERANCE = timedelta(seconds=1)
 """How much sooner than `POLL_INTERVAL` a poll may arrive, for the network's jitter."""
 
-TOKEN_LIFETIME = timedelta(days=90)
-"""How long the token of `lakana login` works (maintainer, 2026-11-20)."""
+TOKEN_LIFETIME = timedelta(days=DEFAULT_TOKEN_DAYS)
+"""How long the token of `lakana login` works (maintainer, 2026-11-20): the token policy's
+default, which an instance's shorter maximum shortens (#517)."""
 
 PURGE_AFTER = timedelta(days=1)
 """How long a grant's row is kept past its expiry."""
@@ -654,7 +657,7 @@ class CliGrantService:
         ref = replace(ref, session=replace(ref.session, verified_at=approved_at))
         name = token_name_for(grant.host, lambda taken: self._name_taken(ref.id, taken))
         issued = PatService(self._session, self._authz).issue(
-            ref, ref.name, name=name, expires_at=self._clock() + TOKEN_LIFETIME
+            ref, ref.name, name=name, now=self._clock()
         )
         grant.pat_id = self._session.execute(
             select(PersonalAccessToken.id).where(PersonalAccessToken.key_id == issued.key_id)

@@ -123,7 +123,12 @@ from lakana_core.pagination import (
     sorted_page,
 )
 from lakana_core.projects.asset_model import KEY_NONE, ResolvedReference, key_columns
-from lakana_core.projects.checks import ParsedCheck, check_sql_references, may_read_every
+from lakana_core.projects.checks import (
+    ParsedCheck,
+    check_sql_references,
+    manifest_checks,
+    may_read_every,
+)
 from lakana_core.projects.credential_scan import (
     ScanRecord,
     Span,
@@ -185,6 +190,7 @@ from lakana_core.projects.manifest import (
 from lakana_core.projects.model import TargetInfo, resolve_references
 from lakana_core.projects.parse import ParsedAsset, file_references, sql_file_references
 from lakana_core.projects.source_map import GATE_VERSION, ProjectFileRecord, write_source_map
+from lakana_core.projects.training_sets import ResolvedTrainingSet, resolve_training_sets
 from lakana_core.runs.failed import run_environments
 from lakana_core.runs.kept import kept_tables
 from lakana_core.runs.pools import PIPELINE
@@ -857,6 +863,72 @@ def _visible_checks(
         )
         visible.append(entry)
     return visible
+
+
+def _entry_info(name: str, entry: Mapping[str, Any], columns: tuple[str, ...] | None) -> TargetInfo:
+    """Read what another repository's manifest entry says of its table.
+
+    Parameters
+    ----------
+    name
+        The table's dotted name.
+    entry
+        Its entry in that repository's current manifest; untrusted.
+    columns
+        Its stored columns from the catalog, or `None`; they win over the entry's.
+
+    Returns
+    -------
+    TargetInfo
+        Its kind, key, time and `checks: key` mode from the entry's model (a manifest from
+        before models gives a merge's key alone), and its columns.
+    """
+    stored = entry.get("columns")
+    listed = (
+        tuple(stored)
+        if isinstance(stored, list) and all(isinstance(c, str) for c in stored)
+        else None
+    )
+    model = entry_model(entry)
+    write, merge_key, _ = entry_write(entry)
+    history = write == "history"
+    if history and listed is not None:
+        # Before the first run there are no stored columns, only the SELECT's.
+        spec = entry_history(entry)
+        valid_from = spec.valid_from if spec is not None else None
+        listed = history_table_columns(name, listed, valid_from)
+    if model is None:
+        # A manifest from before models: a merge's key still identifies a row.
+        key = merge_key if write == "merge" else ()
+        return TargetInfo(None, key, False, columns or listed, history=history)
+    return TargetInfo(
+        model.kind,
+        model.key,
+        model.key_none,
+        columns or listed,
+        history=history,
+        time=model.time,
+        key_checks=model.checks.get("key"),
+    )
+
+
+def _plain_reads(asset: ParsedAsset) -> tuple[str, ...]:
+    """Name the tables an asset reads other than through a training set.
+
+    Parameters
+    ----------
+    asset
+        The asset.
+
+    Returns
+    -------
+    tuple of str
+        A SQL asset's `references`; a Python asset's plain inputs, leaving out the tables only
+        its training sets read (`references` holds those too).
+    """
+    if asset.kind != "python":
+        return asset.references
+    return tuple(table for _, table in asset.inputs)
 
 
 def _artifact_parameter_issues(
@@ -1990,6 +2062,35 @@ class DeployService:
                 entries.setdefault(table, entry)
         return entries
 
+    def _elsewhere_key_modes(
+        self, environment_id: uuid.UUID, repository_id: uuid.UUID
+    ) -> dict[str, str]:
+        """Map each table another repository produces to the mode its generated key checks run in.
+
+        Parameters
+        ----------
+        environment_id
+            The environment.
+        repository_id
+            The repository being deployed, which is left out.
+
+        Returns
+        -------
+        dict
+            Table → the `on_failure` of its generated key checks, from its repository's current
+            manifest (the first repository by name wins, as in `_elsewhere_entries`); a table
+            without them is left out.
+        """
+        modes: dict[str, str] = {}
+        for _, manifest in self._current_manifests(environment_id, repository_id):
+            found: dict[str, str] = {}
+            for spec in manifest_checks(manifest):
+                if spec.generated is not None and spec.generated.family == "key":
+                    found.setdefault(spec.table, spec.on_failure)
+            for table, mode in found.items():
+                modes.setdefault(table, mode)
+        return modes
+
     def _catalog_columns(self, environment: str, dotted: str) -> tuple[str, ...] | None:
         """Read a table's stored column names.
 
@@ -2239,15 +2340,29 @@ class DeployService:
             `False` for a missing, unreadable or malformed name — the three
             are indistinguishable to the caller on purpose.
         """
+        return self._table_exists(environment, dotted) and self._may_read(p, environment, dotted)
+
+    def _table_exists(self, environment: str, dotted: str) -> bool:
+        """Report whether a table, view or artifact of this name exists.
+
+        Parameters
+        ----------
+        environment
+            Environment name.
+        dotted
+            Dotted table name.
+
+        Returns
+        -------
+        bool
+            `False` for a missing or malformed name.
+        """
         try:
             ref = TableRef.from_dotted(environment, dotted)
         except ValidationError:
             return False
-        if resolve_table_id(self._session, environment, ref.namespace.joined(), ref.name) is None:
-            return False
-        return self._authz.permits(
-            p, Action.READ_TABLE, Securable.table_scope(environment, ref.namespace, ref.name)
-        )
+        found = resolve_table_id(self._session, environment, ref.namespace.joined(), ref.name)
+        return found is not None
 
     def _readable_type(self, p: PrincipalRef, environment: str, dotted: str) -> TableType | None:
         """Find the type of an existing object `p` may read.
@@ -2324,6 +2439,10 @@ class DeployService:
 
     def _may_read(self, p: PrincipalRef, environment: str, dotted: str) -> bool:
         """Report whether `p` would be allowed to read `dotted`, existing or not.
+
+        The one read-permission check of a deploy: `_readable_table` (a table that exists) and
+        `_may_read_unbuilt` (one that does not yet) add only whether the table exists, so their
+        grant semantics cannot drift apart.
 
         Parameters
         ----------
@@ -3694,7 +3813,9 @@ class DeployService:
         -------
         TargetInfo or None
             The info of a project asset, or of an existing table `p` may read, an artifact
-            marked as one; `None` for anything else.
+            marked as one; `None` for anything else. Its `time` is the table's `time:` and its
+            `key_checks` the mode of its `checks: key`, both `None` when not declared or not
+            known.
         """
         if name in by_table:
             asset = by_table[name]
@@ -3710,6 +3831,8 @@ class DeployService:
                 columns,
                 artifact=asset.output == "artifact",
                 history=history,
+                time=meta.time,
+                key_checks=meta.checks.get("key"),
             )
         # Another repository's table counts only once it exists and `p` may read it, so an
         # unreadable target never reaches the manifest or catalog metadata below.
@@ -3722,25 +3845,54 @@ class DeployService:
         entry = elsewhere.get(name)
         if entry is None:
             return TargetInfo(None, (), False, columns)
-        stored = entry.get("columns")
-        listed = (
-            tuple(stored)
-            if isinstance(stored, list) and all(isinstance(c, str) for c in stored)
-            else None
-        )
-        model = entry_model(entry)
-        write, merge_key, _ = entry_write(entry)
-        history = write == "history"
-        if history and listed is not None:
-            # Before the first run there are no stored columns, only the SELECT's.
-            spec = entry_history(entry)
-            valid_from = spec.valid_from if spec is not None else None
-            listed = history_table_columns(name, listed, valid_from)
-        if model is None:
-            # A manifest from before models: a merge's key still identifies a row.
-            key = merge_key if write == "merge" else ()
-            return TargetInfo(None, key, False, columns or listed, history=history)
-        return TargetInfo(model.kind, model.key, model.key_none, columns or listed, history=history)
+        return _entry_info(name, entry, columns)
+
+    def _reference_lookup(
+        self,
+        p: PrincipalRef,
+        environment: str,
+        repository_id: uuid.UUID,
+        assets: Sequence[ParsedAsset],
+    ) -> Callable[[str], TargetInfo | None]:
+        """Build the lookup that references and training sets resolve their tables with.
+
+        Parameters
+        ----------
+        p
+            The deploying principal.
+        environment
+            Environment name.
+        repository_id
+            The repository being deployed, whose current manifest is left out.
+        assets
+            The parsed assets.
+
+        Returns
+        -------
+        callable
+            Dotted name → `_target_info`: a project asset, or an existing table `p` may read;
+            `None` for anything else.
+        """
+        env = self._environment(environment)
+        elsewhere = self._elsewhere_entries(env.id, repository_id)
+        by_table = {asset.table: asset for asset in assets}
+
+        def lookup(name: str) -> TargetInfo | None:
+            """Find what is known about a target (`_target_info`).
+
+            Parameters
+            ----------
+            name
+                Dotted name.
+
+            Returns
+            -------
+            TargetInfo or None
+                The info, or `None` for a name that is not a table here.
+            """
+            return self._target_info(p, environment, name, by_table, elsewhere)
+
+        return lookup
 
     def resolve_model_references(
         self,
@@ -3781,25 +3933,10 @@ class DeployService:
             Table → its resolved references, and the issues (`resolve_references`).
         """
         env = self._environment(environment)
-        elsewhere = self._elsewhere_entries(env.id, repository_id)
         by_table = {asset.table: asset for asset in assets}
-
         # `resolve_references` reads a name as a table exactly when this returns info, so the
         # reading of a target and what is shown of it pass the same test.
-        def lookup(name: str) -> TargetInfo | None:
-            """Find what is known about a target (`_target_info`).
-
-            Parameters
-            ----------
-            name
-                Dotted name.
-
-            Returns
-            -------
-            TargetInfo or None
-                The info, or `None` for a name that is not a table here.
-            """
-            return self._target_info(p, environment, name, by_table, elsewhere)
+        lookup = self._reference_lookup(p, environment, repository_id, assets)
 
         run_as = self._bound_run_as(env.id, repository_id)
 
@@ -3832,6 +3969,123 @@ class DeployService:
             )
 
         return resolve_references(assets, lookup, environment=environment, refusal=refusal)
+
+    def resolve_training_sets(
+        self,
+        p: PrincipalRef,
+        environment: str,
+        repository_id: uuid.UUID,
+        assets: Sequence[ParsedAsset],
+        *,
+        default_on_failure: str,
+    ) -> tuple[dict[str, tuple[ResolvedTrainingSet, ...]], list[ProjectIssue]]:
+        """Resolve each Python asset's training sets against the project and the environment.
+
+        A table counts as references' targets do (`_reference_lookup`), and so does a table
+        another repository's current project version produces before its first run, which
+        `validate_against_environment` counts for a plain input: its kind, key, time and
+        columns come from that manifest, once `p` may read a table of its name. A table that is
+        missing and one `p` may not read get the same text. The run principal is not checked
+        here: its runs read the tables as they read every input.
+
+        Parameters
+        ----------
+        p
+            The deploying principal.
+        environment
+            Environment name.
+        repository_id
+            The repository being deployed.
+        assets
+            The parsed assets.
+        default_on_failure
+            The project's `checks.on_failure` for the environment: the key checks of a project
+            table that sets no `checks: key` run in it. Another repository's table runs its key
+            checks in the mode its manifest records for them.
+
+        Returns
+        -------
+        tuple
+            Table → its resolved training sets, and the issues (`resolve_training_sets` of
+            `lakana_core.projects.training_sets`).
+        """
+        if not any(asset.training_sets for asset in assets):
+            return {}, []
+        env = self._environment(environment)
+        elsewhere = self._elsewhere_entries(env.id, repository_id)
+        key_modes = self._elsewhere_key_modes(env.id, repository_id)
+        ours = {asset.table for asset in assets}
+        known = self._reference_lookup(p, environment, repository_id, assets)
+
+        def with_default(name: str, info: TargetInfo) -> TargetInfo:
+            """Add the mode a table's key checks run in when it sets none.
+
+            Parameters
+            ----------
+            name
+                Dotted name.
+            info
+                What the lookup found.
+
+            Returns
+            -------
+            TargetInfo
+                `info` with `key_checks_default` set: a project table's is this deploy's
+                default; another repository's is the mode its manifest records, and only when
+                the table sets none (otherwise that mode is its own, and its default unknown).
+            """
+            if name in ours:
+                return dataclasses.replace(info, key_checks_default=default_on_failure)
+            if info.key_checks is None:
+                return dataclasses.replace(info, key_checks_default=key_modes.get(name))
+            return info
+
+        def lookup(name: str) -> TargetInfo | None:
+            """Find a table as a reference target, or one another repository is about to build.
+
+            Parameters
+            ----------
+            name
+                Dotted name.
+
+            Returns
+            -------
+            TargetInfo or None
+                The info; `None` for a name that is no such table, or one `p` may not read.
+            """
+            info = known(name)
+            if info is not None:
+                return with_default(name, info)
+            entry = elsewhere.get(name)
+            if entry is None or not self._may_read_unbuilt(p, environment, name):
+                return None
+            if entry_output(entry) == "artifact":
+                return TargetInfo(None, (), False, None, artifact=True)
+            return with_default(name, _entry_info(name, entry, None))
+
+        return resolve_training_sets(assets, lookup, environment=environment)
+
+    def _may_read_unbuilt(self, p: PrincipalRef, environment: str, dotted: str) -> bool:
+        """Report whether `p` may read a table that does not exist yet, once it does.
+
+        Parameters
+        ----------
+        p
+            The principal.
+        environment
+            Environment name.
+        dotted
+            Dotted table name.
+
+        Returns
+        -------
+        bool
+            `False` for a name that exists (`_readable_table` answers for it), a malformed
+            name, and one whose grants do not let `p` read it.
+        """
+        return not self._table_exists(environment, dotted) and self._may_read(
+            p, environment, dotted
+        )
 
     def _bound_run_as(
         self, environment_id: uuid.UUID, repository_id: uuid.UUID
@@ -3893,10 +4147,11 @@ class DeployService:
         list of ProjectIssue
             A file read (``FROM 'x.csv'``) is never a table and is "not
             found"; so is an external input that neither exists readably nor
-            is produced by another repository's current project version; an asset
-            targeting a table another repository produces is refused. A SQL asset
-            that reads an artifact is refused: an artifact asset of the project,
-            a catalog artifact `p` may read, or an input that another
+            is produced by another repository's current project version (a table only
+            a training set reads is left to `resolve_training_sets`, whose text names the
+            spine or feature); an asset targeting a table another repository produces is
+            refused. A SQL asset that reads an artifact is refused: an artifact asset of
+            the project, a catalog artifact `p` may read, or an input that another
             repository's deploy produces as an artifact, whether
             its row is missing or unreadable. An artifact asset whose name is a
             readable table, view or external table, a table or SQL asset whose
@@ -3914,11 +4169,15 @@ class DeployService:
         for asset in ordered:
             for name in sorted(file_references(asset)):
                 files.setdefault(name, asset)
-            for reference in asset.references:
+            for reference in _plain_reads(asset):
                 first_reader.setdefault(reference, asset)
         for name, reader in files.items():
             issues.append(ProjectIssue(reader.path, reader.body_line, f"table {name!r} not found"))
         for name in graph.external_inputs:
+            # A table only a training set reads is the training-set resolver's to report, in
+            # words that say which spine or feature is missing: one issue, not two.
+            if name not in first_reader:
+                continue
             if name in files or name in elsewhere or self._readable_table(p, environment, name):
                 continue
             reader = first_reader[name]

@@ -59,7 +59,7 @@ from lakana_core.models import (
     TableType,
 )
 from lakana_core.pagination import encode_key_cursor
-from lakana_core.projects.asset_model import ResolvedReference
+from lakana_core.projects.asset_model import ResolvedReference, TrainingSetDecl
 from lakana_core.projects.checks import ParsedCheck, checks_listing
 from lakana_core.projects.credential_rules import RULE_SET
 from lakana_core.projects.credential_scan import ScanRecord
@@ -90,8 +90,9 @@ from lakana_core.projects.manifest import (
     manifest_tables,
 )
 from lakana_core.projects.model import resolve_references
-from lakana_core.projects.model_checks import reference_sql
+from lakana_core.projects.model_checks import generated_checks, reference_sql
 from lakana_core.projects.parse import ParsedAsset, file_references
+from lakana_core.projects.point_in_time import FeatureJoin
 from lakana_core.projects.project_config import (
     JobConfig,
     NotifyConfig,
@@ -99,6 +100,7 @@ from lakana_core.projects.project_config import (
     ResolvedProjectConfig,
     ScheduleConfig,
 )
+from lakana_core.projects.training_sets import ResolvedTrainingSet
 from lakana_core.runs.store import DEPLOY_LOST_MESSAGE
 from lakana_core.secrets.keys import EnvKeyProvider
 from lakana_core.storage.resolver import StorageResolver
@@ -623,6 +625,35 @@ def test_external_inputs_unreadable_equals_missing(session: Session, env: None) 
     )
     assert [(i.path, i.message) for i in issues] == [
         ("assets/silver/b.sql", "table 'bronze.ghost' not found")
+    ]
+
+
+def test_a_missing_spine_is_left_to_the_training_set_resolver(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """A table read only as a training set's spine gets no "not found" here: one issue, its own.
+
+    The resolver (`resolve_training_sets`) says the spine does not exist; a plain input of the
+    same name, in another asset, is still "not found".
+    """
+    repo = _repo(session)
+    trains = dataclasses.replace(
+        _python("gold.m", {}),
+        references=("gold.ghost",),
+        training_sets=(("train", TrainingSetDecl("gold.ghost", ("gold.f",))),),
+    )
+    service = DeployService(session, AllowAllAuthorization())
+    alone = service.validate_against_environment(
+        principal, "dev", repo.id, [trains], build_graph([trains])
+    )
+    assert alone == []
+    reads = _python("gold.n", {"df": "gold.ghost"})
+    both = [trains, reads]
+    issues = service.validate_against_environment(
+        principal, "dev", repo.id, both, build_graph(both)
+    )
+    assert [(i.path, i.message) for i in issues] == [
+        ("assets/gold/n.py", "table 'gold.ghost' not found")
     ]
 
 
@@ -5490,3 +5521,414 @@ def test_a_rollback_to_a_version_not_scanned_yet_writes_no_text_as_it_is(
     table = session.get(Table, table_id)
     assert table is not None
     assert table.description_project is None
+
+
+def _spine_fact(table: str = "gold.s") -> ParsedAsset:
+    """Build a fact that declares its time, to serve as a training set's spine.
+
+    Parameters
+    ----------
+    table
+        Its dotted name.
+
+    Returns
+    -------
+    ParsedAsset
+        The asset, with the columns `customer_id`, `as_of` and `churned`.
+    """
+    return make_asset(
+        table,
+        ("bronze.events",),
+        columns=("customer_id", "as_of", "churned"),
+        metadata=AssetMetadata(
+            materialize="table",
+            kind="fact",
+            grain="One row per customer and day.",
+            key="none",
+            time="as_of",
+        ),
+    )
+
+
+def _feature(table: str = "gold.f", **metadata: object) -> ParsedAsset:
+    """Build a feature table keyed on `customer_id`, with its time `day` unless `metadata` says.
+
+    Parameters
+    ----------
+    table
+        Its dotted name.
+    **metadata
+        Further header fields (`write`, `checks`, `time`).
+
+    Returns
+    -------
+    ParsedAsset
+        The asset, with the columns `customer_id`, `day` and `revenue`.
+    """
+    fields: dict[str, object] = {
+        "materialize": "table",
+        "kind": "feature",
+        "grain": "One row per customer and day.",
+        "key": ("customer_id",),
+        "time": "day",
+        **metadata,
+    }
+    return make_asset(
+        table,
+        ("bronze.events",),
+        columns=("customer_id", "day", "revenue"),
+        metadata=AssetMetadata.model_validate(fields),
+    )
+
+
+def _trains(spine: str, *features: str, time: str | None = None) -> ParsedAsset:
+    """Build the Python asset `gold.m` with the training set `train`.
+
+    Parameters
+    ----------
+    spine
+        The spine.
+    *features
+        The feature names.
+    time
+        Its `time=`.
+
+    Returns
+    -------
+    ParsedAsset
+        The asset, its spine in `references` as the parser puts it.
+    """
+    return dataclasses.replace(
+        _python("gold.m", {}),
+        block_line=4,
+        references=(spine,),
+        training_sets=(("train", TrainingSetDecl(spine, features, time)),),
+    )
+
+
+@pytest.mark.parametrize("built", [False, True])
+def test_a_feature_table_of_another_repository_resolves_with_its_time(
+    session: Session, env: None, principal: PrincipalRef, built: bool
+) -> None:
+    """The spine's and the feature's time come from the other repository's current manifest.
+
+    Before the first run of the other repository (`built=False`) there is no catalog row: the
+    table counts all the same, as `validate_against_environment` counts it for a plain input.
+    """
+    other = _repo(session, "other")
+    _deployed(session, principal, other, "a" * 40, _spine_fact(), _feature())
+    if built:
+        ensure_table(session, "dev", "gold", "s")
+        ensure_table(session, "dev", "gold", "f")
+    repo = _repo(session)
+    service = DeployService(session, AllowAllAuthorization())
+    resolved, issues = service.resolve_training_sets(
+        principal, "dev", repo.id, [_trains("gold.s", "gold.f")], default_on_failure="block"
+    )
+    assert issues == []
+    assert resolved == {
+        "gold.m": (
+            ResolvedTrainingSet(
+                "train", "gold.s", "as_of", (FeatureJoin("gold.f", ("customer_id",), "day", None),)
+            ),
+        )
+    }
+    assert resolved["gold.m"][0].features[0].time == "day"
+
+
+def test_a_project_spine_takes_its_time_from_its_declared_time(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """`_target_info` reads `time:` from the project's own assets too."""
+    repo = _repo(session)
+    service = DeployService(session, AllowAllAuthorization())
+    assets = [_spine_fact(), _feature(), _trains("gold.s", "gold.f.revenue")]
+    resolved, issues = service.resolve_training_sets(
+        principal, "dev", repo.id, assets, default_on_failure="block"
+    )
+    assert issues == []
+    assert resolved["gold.m"] == (
+        ResolvedTrainingSet(
+            "train",
+            "gold.s",
+            "as_of",
+            (FeatureJoin("gold.f", ("customer_id",), "day", ("revenue",)),),
+        ),
+    )
+
+
+@pytest.mark.parametrize("built", [False, True])
+def test_a_feature_table_the_deployer_may_not_read_reads_as_missing(
+    session: Session, env: None, principal: PrincipalRef, built: bool
+) -> None:
+    """Built or not yet built by another repository: unreadable reads as missing, one line."""
+    other = _repo(session, "other")
+    _deployed(session, principal, other, "a" * 40, _feature())
+    if built:
+        ensure_table(session, "dev", "gold", "f")
+    reader = _read_environment_only(session, principal, "bronze.events")
+    repo = _repo(session)
+    service = DeployService(session, GrantAuthorization(session))
+    resolved, issues = service.resolve_training_sets(
+        reader,
+        "dev",
+        repo.id,
+        [_spine_fact(), _trains("gold.s", "gold.f")],
+        default_on_failure="block",
+    )
+    assert resolved == {}
+    assert [(i.path, i.line, i.message) for i in issues] == [
+        (
+            "assets/gold/m.py",
+            4,
+            "Training set `train`: feature `gold.f` names no table in environment `dev` that "
+            "you may read; build it first, or ask for READ_TABLE on it.",
+        )
+    ]
+
+
+def test_a_spine_the_deployer_may_not_read_reads_as_missing(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """Another repository's spine the deployer may not read gets the missing spine's text."""
+    other = _repo(session, "other")
+    _deployed(session, principal, other, "a" * 40, _spine_fact())
+    ensure_table(session, "dev", "gold", "s")
+    reader = _read_environment_only(session, principal, "bronze.events")
+    repo = _repo(session)
+    service = DeployService(session, GrantAuthorization(session))
+    resolved, issues = service.resolve_training_sets(
+        reader,
+        "dev",
+        repo.id,
+        [_feature(), _trains("gold.s", "gold.f")],
+        default_on_failure="block",
+    )
+    assert resolved == {}
+    assert [i.message for i in issues] == [
+        "Training set `train`: spine `gold.s` does not exist in environment `dev`, or you may "
+        "not read it; build it first, or ask for READ_TABLE on it."
+    ]
+
+
+def test_another_repositorys_history_feature_under_warn_is_refused(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """`key_checks` comes from the other repository's manifest, as its kind and key do."""
+    other = _repo(session, "other")
+    warned = _feature("gold.seg", write="history", time=None, checks={"key": "warn"})
+    _deployed(session, principal, other, "a" * 40, warned)
+    repo = _repo(session)
+    service = DeployService(session, AllowAllAuthorization())
+    resolved, issues = service.resolve_training_sets(
+        principal,
+        "dev",
+        repo.id,
+        [_spine_fact(), _trains("gold.s", "gold.seg")],
+        default_on_failure="block",
+    )
+    assert resolved == {}
+    # Its default is not known here (the generated checks run in the mode it sets), so removing
+    # the setting is not advised.
+    assert [i.message for i in issues] == [
+        "Training set `train`: the history feature `gold.seg` sets `checks: key: warn`, so "
+        "overlapping versions could add rows to the training set of `gold.m`. Set "
+        "`checks: key: block` for `gold.seg` and deploy again."
+    ]
+
+
+@pytest.mark.parametrize(("default", "refused"), [("warn", True), ("block", False)])
+def test_another_repositorys_history_feature_inherits_its_projects_mode(
+    session: Session, env: None, principal: PrincipalRef, default: str, refused: bool
+) -> None:
+    """Without `checks: key`, its key checks run in its project's default, from its manifest."""
+    other = _repo(session, "other")
+    seg = _feature("gold.seg", write="history", time=None)
+    service = DeployService(session, AllowAllAuthorization())
+    view = service.submit(
+        principal, "dev", repository=other.name, kind=DeployKind.DEPLOY, ref="main"
+    )
+    run = _claimed(session, session.get(DeployRun, view.id))
+    assert run is not None
+    run.resolved_sha = "a" * 40
+    manifest = build_manifest(
+        [seg],
+        build_graph([seg]),
+        ResolvedProjectConfig(),
+        checks=[
+            *generated_checks([seg], {}, default_on_failure=default),
+            # A check the author wrote is no key check: it says nothing of the mode.
+            _check_of("SELECT 1 FROM gold.seg", table="gold.seg"),
+        ],
+    )
+    service.record_deploy(
+        principal,
+        run,
+        manifest=manifest,
+        code_uri=f"file:///dev/_artifacts/code/{other.name}/{'a' * 40}.tar.gz",
+        code_sha256="0" * 64,
+        diff=DeployDiff(added=("gold.seg",)),
+        expected_job_version_id=None,
+        worker_id="w1",
+    )
+    repo = _repo(session)
+    resolved, issues = service.resolve_training_sets(
+        principal,
+        "dev",
+        repo.id,
+        [_spine_fact(), _trains("gold.s", "gold.seg")],
+        default_on_failure="block",
+    )
+    expected = [
+        "Training set `train`: the key checks of the history feature `gold.seg` run in `warn`, "
+        "its project's `checks.on_failure`, so overlapping versions could add rows to the "
+        "training set of `gold.m`. Set `checks: key: block` for `gold.seg` and deploy again."
+    ]
+    assert [i.message for i in issues] == (expected if refused else [])
+    assert (resolved == {}) is refused
+
+
+def test_a_project_tables_key_checks_inherit_the_deploys_default(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """A history feature of the project that sets no `checks: key` runs them in the default."""
+    repo = _repo(session)
+    service = DeployService(session, AllowAllAuthorization())
+    assets = [_spine_fact(), _feature("gold.seg", write="history", time=None)]
+    assets.append(_trains("gold.s", "gold.seg"))
+    _, warned = service.resolve_training_sets(
+        principal, "dev", repo.id, assets, default_on_failure="warn"
+    )
+    assert [i.message for i in warned] == [
+        "Training set `train`: the key checks of the history feature `gold.seg` run in `warn`, "
+        "its project's `checks.on_failure`, so overlapping versions could add rows to the "
+        "training set of `gold.m`. Set `checks: key: block` for `gold.seg` and deploy again."
+    ]
+    resolved, blocked = service.resolve_training_sets(
+        principal, "dev", repo.id, assets, default_on_failure="block"
+    )
+    assert blocked == [] and list(resolved) == ["gold.m"]
+
+
+def test_another_repositorys_history_feature_under_block_joins_on_its_versions(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """A history feature without `warn` resolves, without a time of its own."""
+    other = _repo(session, "other")
+    blocked = _feature("gold.seg", write="history", time=None, checks={"key": "block"})
+    _deployed(session, principal, other, "a" * 40, blocked)
+    repo = _repo(session)
+    service = DeployService(session, AllowAllAuthorization())
+    resolved, issues = service.resolve_training_sets(
+        principal,
+        "dev",
+        repo.id,
+        [_spine_fact(), _trains("gold.s", "gold.seg.revenue")],
+        default_on_failure="block",
+    )
+    assert issues == []
+    assert resolved["gold.m"][0].features == (
+        FeatureJoin("gold.seg", ("customer_id",), None, ("revenue",)),
+    )
+
+
+def test_an_artifact_another_repository_is_about_to_build_is_no_spine(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """Before its first run, the other repository's manifest says it is an artifact."""
+    other = _repo(session, "other")
+    _deployed(session, principal, other, "a" * 40, _python("models.churn", {}, output="artifact"))
+    repo = _repo(session)
+    service = DeployService(session, AllowAllAuthorization())
+    resolved, issues = service.resolve_training_sets(
+        principal,
+        "dev",
+        repo.id,
+        [_feature(), _trains("models.churn", "gold.f")],
+        default_on_failure="block",
+    )
+    assert resolved == {}
+    assert [i.message for i in issues] == [
+        "Training set `train`: `models.churn` is an artifact, not a table; name a table or a view."
+    ]
+
+
+def test_only_a_well_formed_table_that_does_not_exist_yet_reads_as_unbuilt(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """An existing table is `_readable_table`'s to judge; a malformed name is never a table."""
+    service = DeployService(session, AllowAllAuthorization())
+    assert service._may_read_unbuilt(principal, "dev", "gold.f") is True
+    assert service._may_read_unbuilt(principal, "dev", "bronze.events") is False
+    assert service._may_read_unbuilt(principal, "dev", "gold.") is False
+    assert service._may_read_unbuilt(principal, "dev", "nodot") is False
+
+
+def test_a_feature_table_not_built_yet_resolves_through_a_namespace_grant(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """Under real grants: READ_TABLE on all of `gold` covers a table that does not exist yet."""
+    other = _repo(session, "other")
+    _deployed(session, principal, other, "a" * 40, _feature())
+    ensure_table(session, "dev", "gold", "s")
+    reader = _read_environment_only(session, principal, "bronze.events")
+    GrantService(session, AllowAllAuthorization()).grant(
+        principal,
+        principal="reader",
+        action=Action.READ_TABLE,
+        kind=SecurableKind.NAMESPACE,
+        environment="dev",
+        namespace="gold",
+    )
+    repo = _repo(session)
+    service = DeployService(session, GrantAuthorization(session))
+    assert service._may_read_unbuilt(reader, "dev", "gold.f") is True
+    assert service._may_read_unbuilt(reader, "dev", "silver.f") is False
+    resolved, issues = service.resolve_training_sets(
+        reader,
+        "dev",
+        repo.id,
+        [_spine_fact(), _trains("gold.s", "gold.f")],
+        default_on_failure="block",
+    )
+    assert issues == []
+    assert resolved == {
+        "gold.m": (
+            ResolvedTrainingSet(
+                "train", "gold.s", "as_of", (FeatureJoin("gold.f", ("customer_id",), "day", None),)
+            ),
+        )
+    }
+
+
+@pytest.mark.parametrize("built", [False, True])
+def test_another_repositorys_artifact_named_as_a_feature_is_one_issue(
+    session: Session, env: None, principal: PrincipalRef, built: bool
+) -> None:
+    """An artifact is no feature table: one line that says so, not a second one beside it."""
+    other = _repo(session, "other")
+    _deployed(session, principal, other, "a" * 40, _python("models.churn", {}, output="artifact"))
+    if built:
+        _, table_id = ensure_table(session, "dev", "models", "churn")
+        row = session.get(Table, table_id)
+        assert row is not None
+        row.table_type = TableType.ARTIFACT
+        session.commit()
+    repo = _repo(session)
+    service = DeployService(session, AllowAllAuthorization())
+    resolved, issues = service.resolve_training_sets(
+        principal,
+        "dev",
+        repo.id,
+        [_spine_fact(), _trains("gold.s", "models.churn")],
+        default_on_failure="block",
+    )
+    assert resolved == {}
+    assert [(i.path, i.line, i.message) for i in issues] == [
+        (
+            "assets/gold/m.py",
+            4,
+            "Training set `train`: `models.churn` is an artifact, not a table; name a table or "
+            "a view.",
+        )
+    ]

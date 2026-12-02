@@ -60,6 +60,7 @@ from lakana_core.pagination import (
 from lakana_core.projects.manifest import (
     entry_keep_versions,
     entry_output,
+    entry_training_sets,
     python_entry,
     read_entry_connections,
 )
@@ -168,6 +169,9 @@ _ATTEMPT_ENDED = "task_attempt_ended"
 def _declared_inputs(manifest: object, asset: str) -> tuple[str, ...] | None:
     """Read a Python asset's declared input tables from a stored manifest.
 
+    The tables of its training sets (the spine and each feature table) are inputs too: the task
+    reads them as it reads a declared input, and nothing else the manifest does not name.
+
     Parameters
     ----------
     manifest
@@ -178,13 +182,14 @@ def _declared_inputs(manifest: object, asset: str) -> tuple[str, ...] | None:
     Returns
     -------
     tuple of str or None
-        The distinct input tables, sorted; `None` unless the manifest has an
-        entry of kind ``python`` for `asset`.
+        The distinct input tables and training-set tables, sorted; `None` unless the manifest
+        has an entry of kind ``python`` for `asset`.
 
     Raises
     ------
     ValidationError
-        If that entry's `inputs` is not a mapping of strings.
+        If that entry's `inputs` is not a mapping of strings, or its `training_sets` is there
+        but not readable (`entry_training_sets`).
     """
     entry = python_entry(manifest, asset)
     if entry is None:
@@ -192,7 +197,14 @@ def _declared_inputs(manifest: object, asset: str) -> tuple[str, ...] | None:
     raw = entry.get("inputs")
     if not isinstance(raw, dict) or not all(isinstance(t, str) for t in raw.values()):
         raise ValidationError(f"The manifest's inputs for {asset!r} are not a mapping of names.")
-    return tuple(sorted(set(raw.values())))
+    training_sets = entry_training_sets(entry)
+    if training_sets is None:
+        raise ValidationError(
+            f"The manifest's training sets for {asset!r} are not readable; deploy the repository "
+            "again to replace them."
+        )
+    trained = {table for t in training_sets.values() for table in t.tables()}
+    return tuple(sorted({*raw.values(), *trained}))
 
 
 _MAX_VIEW_DEPTH = 10
@@ -362,12 +374,12 @@ def _resolve_bound(
         exactly this claim counter, its run is in `environment`, and its
         run is `RUNNING` and not `cancel_requested`, and its
         project version's manifest declares the asset as a Python asset with
-        well-formed inputs.
+        well-formed inputs and training sets.
 
     Raises
     ------
     ValidationError
-        If `strict` and the manifest entry's `inputs` is malformed.
+        If `strict` and the manifest entry's `inputs` or `training_sets` is malformed.
     """
     if task_run_id is None or claim is None:
         return None

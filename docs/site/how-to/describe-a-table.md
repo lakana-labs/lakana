@@ -218,8 +218,8 @@ Referenced by:
 └─────────────────┴──────────┴───────────────┘
 ```
 
-To list only the tables of one kind, add `--model-kind` with `fact`, `dimension`, `wide` or
-`staging`; any other value is refused with the four kinds:
+To list only the tables of one kind, add `--model-kind` with `fact`, `dimension`, `wide`, `staging` or
+`feature`; any other value is refused with the five kinds:
 
 <!-- source: docs/examples/see-a-tables-model/run.sh#list -->
 ```bash

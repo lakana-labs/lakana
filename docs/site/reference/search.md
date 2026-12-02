@@ -17,7 +17,7 @@ columns of tables that existed before search are filled in. For the steps, see
 
 The *grain* is the sentence the table's asset header declares (`grain:`); a table that declares none
 has no grain to match. Key columns are found as columns. The declared kind (`fact`, `dimension`,
-`wide`, `staging`) is not matched as text: to find the tables of one kind, filter with
+`wide`, `staging`, `feature`) is not matched as text: to find the tables of one kind, filter with
 `--model-kind` (`model_kind` over REST and in the SDK).
 
 A table or column linked from a glossary term is found by that term's key, name and synonyms, not by its
@@ -113,7 +113,7 @@ may read everything; a longer or more exact text finds them.
 |---|---|
 | `q` | Required. The text, 1 to 200 characters after trimming. |
 | `kind` | Optional: `table`, `column`, `run`, `principal` or `term`. |
-| `model_kind` | Optional: `fact`, `dimension`, `wide` or `staging`. Only tables whose asset header declares this kind; columns, runs, principals and terms are left out. Another value is `422`. |
+| `model_kind` | Optional: `fact`, `dimension`, `wide`, `staging` or `feature`. Only tables whose asset header declares this kind; columns, runs, principals and terms are left out. Another value is `422`. |
 | `lang` | Optional: the language to match translated texts in, any case (`de`, `fr-CH`). Without it, your profile's language, then `Accept-Language`, then the instance's main language. A value that is not a language tag is `422` and names the tag. |
 | `limit` | Results per page, 1 to 100 (20). |
 | `offset` | Results to skip (0). |

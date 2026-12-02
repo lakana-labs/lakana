@@ -15,10 +15,12 @@ from fastapi import APIRouter, Depends
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.grants.service import GrantService
+from lakana_core.identity.pats import PatService
 from lakana_core.identity.pictures import PictureService
 from lakana_core.identity.principals import PrincipalService
 from lakana_server.api.platform.schemas import (
     CiTokenScopeOut,
+    ExpiringTokenOut,
     ProfileIn,
     TaskTokenScopeOut,
     WhoamiOut,
@@ -27,6 +29,7 @@ from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
 from lakana_server.deps import (
     get_grant_service,
+    get_pat_service,
     get_picture_service,
     get_principal,
     get_principal_service,
@@ -46,6 +49,7 @@ def whoami(
     grants: GrantService = Depends(get_grant_service),
     pictures: PictureService = Depends(get_picture_service),
     principals: PrincipalService = Depends(get_principal_service),
+    pats: PatService = Depends(get_pat_service),
 ) -> WhoamiOut:
     """Show who is calling.
 
@@ -65,7 +69,9 @@ def whoami(
     the instance-wide actions of Settings and each environment's own, from these eight.
     `picture` is the etag of your profile picture, or `null` without one.
     `token_window_ends_at` is, for a person linked to the identity provider, until when their
-    personal tokens work without another sign-in there.
+    personal tokens work without another sign-in there. `expiring_tokens` lists your own personal
+    tokens that stop working within seven days, for the notice the web interface and `lakana
+    whoami` show.
 
     Parameters
     ----------
@@ -77,6 +83,8 @@ def whoami(
         The picture service, for the caller's picture etag.
     principals
         The principal service, for the caller's token window.
+    pats
+        The token service, for the caller's tokens that end soon.
 
     Returns
     -------
@@ -84,7 +92,7 @@ def whoami(
         The caller's name, type, preferred language and access, plus its task-token scope or
         its CI token's scope if it authenticated with one of those.
     """
-    return _describe(principal, grants, pictures, principals)
+    return _describe(principal, grants, pictures, principals, pats)
 
 
 def _describe(
@@ -92,6 +100,7 @@ def _describe(
     grants: GrantService,
     pictures: PictureService,
     principals: PrincipalService,
+    pats: PatService,
 ) -> WhoamiOut:
     """Describe the caller.
 
@@ -105,6 +114,8 @@ def _describe(
         The picture service, asked for the caller's picture etag only.
     principals
         The principal service, for the caller's token window.
+    pats
+        The token service, for the caller's tokens that end soon.
 
     Returns
     -------
@@ -141,6 +152,11 @@ def _describe(
         managed_environments=grants.managed_environments(principal),
         picture=pictures.etag_of(principal.id),
         token_window_ends_at=principals.own_token_window_ends_at(principal),
+        expiring_tokens=[
+            ExpiringTokenOut(key_id=row.key_id, name=row.name, expires_at=row.expires_at)
+            for row in pats.expiring(principal)
+            if row.expires_at is not None
+        ],
     )
 
 
@@ -151,6 +167,7 @@ def set_profile(
     principals: PrincipalService = Depends(get_principal_service),
     grants: GrantService = Depends(get_grant_service),
     pictures: PictureService = Depends(get_picture_service),
+    pats: PatService = Depends(get_pat_service),
 ) -> WhoamiOut:
     """Set your preferred language.
 
@@ -170,6 +187,8 @@ def set_profile(
         The grant service for this request, asked about the caller only.
     pictures
         The picture service, for the caller's picture etag.
+    pats
+        The token service, for the caller's tokens that end soon.
 
     Returns
     -------
@@ -177,4 +196,4 @@ def set_profile(
         Who you are, with the language now stored.
     """
     stored = principals.set_own_language(principal, body.language)
-    return _describe(replace(principal, language=stored), grants, pictures, principals)
+    return _describe(replace(principal, language=stored), grants, pictures, principals, pats)

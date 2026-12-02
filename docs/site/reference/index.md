@@ -18,6 +18,7 @@ Reference states exact facts, to look up, and does not teach.
 - [Loading a local file](load.md): `lakana load` into the bronze layer, the formats it reads, the SDK, the REST route, who may load and every refusal.
 - [Merging rows into a table](merge.md): the key, the counts, the first merge, the command, the SDK, the REST route, who may merge, every refusal, the audit event and the limits.
 - [Keeping the history of a dimension](history.md): what `write: history` does on each run, the columns Lakana adds, what a run refuses, and how a fact points at the version valid when its row happened.
+- [Feature tables](features.md): `kind: feature` with its entity key and its time, what the deploy refuses, the generated checks, and what "as of" a moment means.
 
 ## Catalog and tables
 

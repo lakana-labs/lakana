@@ -9,7 +9,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from core_test_helpers import ensure_table
+from core_test_helpers import ensure_table, python_task_run
 from sqlalchemy import event
 from sqlalchemy.orm import Session
 
@@ -24,7 +24,7 @@ from lakana_core.catalog.lineage_graph import (
 from lakana_core.connections.kinds import ConnectionKind
 from lakana_core.errors import NotFoundError, PermissionDenied, ValidationError
 from lakana_core.identifiers import TableRef
-from lakana_core.models import Connection, LineageEdge
+from lakana_core.models import Connection, LineageEdge, QueryOrigin, QueryRun, QueryRunStatus
 
 _T0 = datetime(2026, 9, 1, tzinfo=UTC)
 
@@ -1028,3 +1028,87 @@ def test_a_connection_of_another_environment_is_never_described(
 
     node = next(node for node in graph.nodes if node.id == other)
     assert (node.connection_kind, node.dropped) == (None, True)
+
+
+def _written_by_a_task_run(
+    session: Session, principal: PrincipalRef, ids: dict[str, uuid.UUID], source: str, target: str
+) -> uuid.UUID:
+    """Record that a task run's query wrote `gold.<target>` from `gold.<source>`.
+
+    Parameters
+    ----------
+    session
+        Database session; commits.
+    principal
+        The run principal.
+    ids
+        As `_tables`.
+    source
+        The source table.
+    target
+        The target table.
+
+    Returns
+    -------
+    uuid.UUID
+        The job run's id.
+    """
+    task = python_task_run(session, principal.id, asset=f"gold.{target}", kind="sql")
+    query = QueryRun(
+        origin=QueryOrigin.WRITTEN,
+        id=uuid.uuid4(),
+        environment_id=ids["env"],
+        principal_id=principal.id,
+        sql_text=f"INSERT INTO gold.{target} SELECT * FROM gold.{source}",
+        status=QueryRunStatus.SUCCEEDED,
+    )
+    session.add(query)
+    session.flush()
+    task.query_run_id = query.id
+    session.add(
+        LineageEdge(
+            id=uuid.uuid4(),
+            environment_id=ids["env"],
+            source_table_id=ids[source],
+            source_name=f"gold.{source}",
+            source_snapshot_id=None,
+            target_table_id=ids[target],
+            target_name=f"gold.{target}",
+            target_snapshot_id=3,
+            query_run_id=query.id,
+            created_at=_T0,
+        )
+    )
+    session.commit()
+    return task.run_id
+
+
+def test_lineage_names_the_job_run_that_wrote_each_edge(
+    session: Session, principal: PrincipalRef
+) -> None:
+    """An edge a task run's query wrote names that run; one written outside a job names none."""
+    ids = _tables(session, "a", "b", "c")
+    run_id = _written_by_a_task_run(session, principal, ids, "a", "c")
+    _edge(session, ids["env"], (ids["b"], "gold.b"), (ids["c"], "gold.c"))
+
+    graph = LineageService(session, _ReadsEnvironment(*_EVERYTHING, "gold.c")).lineage(
+        principal, _ref("c")
+    )
+
+    by_source = {edge.source_id: edge.run_id for edge in graph.edges}
+    assert by_source == {ids["a"]: run_id, ids["b"]: None}
+
+
+def test_a_reader_without_read_environment_gets_no_run_id(
+    session: Session, principal: PrincipalRef
+) -> None:
+    """A job run is the environment's to show: a reader of the table alone gets no run id."""
+    ids = _tables(session, "a", "c")
+    _written_by_a_task_run(session, principal, ids, "a", "c")
+
+    graph = LineageService(
+        session, _ReadsEnvironment(*_EVERYTHING, "gold.c", environment=False)
+    ).lineage(principal, _ref("c"))
+
+    assert len(graph.edges) == 1
+    assert all(edge.run_id is None for edge in graph.edges)

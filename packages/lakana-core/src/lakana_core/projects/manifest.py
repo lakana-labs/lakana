@@ -30,18 +30,20 @@ from lakana_core.projects.history_columns import HistorySpec, added_column_descr
 from lakana_core.projects.layers import LayersConfig
 from lakana_core.projects.measures import MeasureEntry, measure_entries, read_measure_entries
 from lakana_core.projects.parse import ParsedAsset
+from lakana_core.projects.point_in_time import FeatureJoin
 from lakana_core.projects.project_config import (
     SUPPORTED_TASK_PYTHONS,
     JobConfig,
     ResolvedProjectConfig,
 )
 from lakana_core.projects.run_policy import RunCaps, resolve_run_policy
+from lakana_core.projects.training_sets import ResolvedTrainingSet
 
 if TYPE_CHECKING:
     from lakana_core.projects.checks import ParsedCheck
     from lakana_core.projects.frontmatter import AssetMetadata
 
-MANIFEST_VERSION = 14
+MANIFEST_VERSION = 15
 """Bumped when the manifest's shape changes. Version 2 adds `kind` per asset and
 `lock_sha256`; a version-1 manifest is read as all-SQL. Version 3 adds `output`,
 `keep_versions` and `input_kinds` per Python asset; versions 1 and 2 are read as all-table.
@@ -84,6 +86,11 @@ and a `checks` list.
 Version 14 is written only when a table asset's resolved `health:` (the asset's over
 `lakana.yaml`'s) is not empty (`HEALTH_VERSION`); such an entry carries `health`, the flat map read
 with `lakana_core.projects.health.entry_effects`.
+Version 15 is written only when an asset declares `kind: feature` or `time:`, or a Python asset
+declares a training set (`FEATURES_VERSION`); such an entry's `model` carries `time` when declared
+(read with `entry_model`), its generated key checks carry `generated.time`, a Python entry with a
+training set carries `training_sets` (read with `entry_training_sets`), and the manifest has a
+`checks` list.
 """
 
 VERSION_WITHOUT_CHECKS = 3
@@ -136,7 +143,14 @@ HEALTH_VERSION = 14
 an earlier release refuses it, because it would neither block nor skip what it says. Only a project
 that declares `health:` needs the workers upgraded first."""
 
-LISTS_CHECKS = (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14)
+FEATURES_VERSION = 15
+"""The version of a manifest in which an asset declares `kind: feature` or `time:`, or a Python
+asset declares a training set; a worker of an earlier release refuses it, because it would run a
+feature table's key checks without its time, or a Python asset without its training sets. Only a
+project that declares a feature table, a `time:` or a training set needs the workers upgraded
+first."""
+
+LISTS_CHECKS = (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
 """The versions whose manifest always carries a `checks` list (version 4 a non-empty one). A
 tuple, not a set: a stored version may be any JSON value, a list too, and must not raise."""
 
@@ -192,12 +206,13 @@ def declares_model(metadata: AssetMetadata) -> bool:
     Returns
     -------
     bool
-        `True` for a `kind`, `grain`, `references`, `checks`, `measures`, or a `key` (columns
-        or ``none``).
+        `True` for a `kind`, `grain`, `time`, `references`, `checks`, `measures`, or a `key`
+        (columns or ``none``).
     """
     return bool(
         metadata.kind
         or metadata.grain
+        or metadata.time
         or metadata.references
         or metadata.checks
         or metadata.measures
@@ -237,6 +252,7 @@ def _entry(
     references: Sequence[ResolvedReference] = (),
     translations: Mapping[str, Any] | None = None,
     health: Mapping[str, str] | None = None,
+    training_sets: Sequence[ResolvedTrainingSet] = (),
 ) -> dict[str, Any]:
     """Serialize one asset.
 
@@ -255,6 +271,9 @@ def _entry(
         any.
     health
         The asset's resolved `health:` (`resolve_effects`); recorded as `health` when not empty.
+    training_sets
+        The asset's resolved training sets, in parameter order; recorded as `training_sets` on a
+        Python entry that has any.
 
     Returns
     -------
@@ -317,6 +336,8 @@ def _entry(
         }
         if asset.output == "artifact":
             entry["materialize"] = entry["write_mode"] = entry["first_write_mode"] = "artifact"
+        if training_sets:
+            entry["training_sets"] = {t.parameter: _training_set_entry(t) for t in training_sets}
     if health:
         entry["health"] = dict(health)
     if declares_model(asset.metadata):
@@ -335,10 +356,40 @@ def _entry(
             ],
             "checks": dict(sorted(asset.metadata.checks.items())),
         }
+        if asset.metadata.time is not None:
+            model["time"] = asset.metadata.time
         if asset.metadata.measures:
             model["measures"] = measure_entries(asset.metadata.measures)
         entry["model"] = model
     return entry
+
+
+def _training_set_entry(training_set: ResolvedTrainingSet) -> dict[str, Any]:
+    """Serialize one resolved training set, without its parameter (the entry's key).
+
+    Parameters
+    ----------
+    training_set
+        The resolved training set.
+
+    Returns
+    -------
+    dict
+        ``spine``, ``time`` and one ``{table, key, time, columns}`` per feature table.
+    """
+    return {
+        "spine": training_set.spine,
+        "time": training_set.time,
+        "features": [
+            {
+                "table": feature.table,
+                "key": list(feature.key),
+                "time": feature.time,
+                "columns": list(feature.columns) if feature.columns is not None else None,
+            }
+            for feature in training_set.features
+        ],
+    }
 
 
 def asset_health(asset: ParsedAsset, config: ResolvedProjectConfig) -> dict[str, str]:
@@ -393,6 +444,7 @@ def _version(
     uses_history: bool = False,
     uses_glossary: bool = False,
     uses_health: bool = False,
+    uses_features: bool = False,
 ) -> int:
     """Pick the lowest manifest version that carries everything the project declares.
 
@@ -418,10 +470,14 @@ def _version(
         Whether the project has a `glossary/` folder.
     uses_health
         Whether a table asset's resolved `health:` is not empty.
+    uses_features
+        Whether an asset declares `kind: feature` or `time:`, or a training set.
 
     Returns
     -------
     int
+        `FEATURES_VERSION` when an asset declares `kind: feature`, `time:` or a training set,
+        else
         `HEALTH_VERSION` when a table's `health:` is not empty, else
         `GLOSSARY_VERSION` when the project has a glossary, else
         `HISTORY_VERSION` when the project uses history, else `TEXTS_VERSION` when the project
@@ -433,6 +489,8 @@ def _version(
         `JOBS_VERSION` with jobs, `CHECKS_VERSION` with checks, `VERSION_WITHOUT_CHECKS`
         otherwise.
     """
+    if uses_features:
+        return FEATURES_VERSION
     if uses_health:
         return HEALTH_VERSION
     if uses_glossary:
@@ -494,6 +552,8 @@ def _check_entry(check: ParsedCheck) -> dict[str, Any]:
             generated["history"] = True
         if check.generated.at is not None:
             generated["at"] = check.generated.at
+        if check.generated.time is not None:
+            generated["time"] = check.generated.time
         entry["generated"] = generated
     return entry
 
@@ -514,6 +574,7 @@ def build_manifest(
     translations: Mapping[str, Mapping[str, Any]] | None = None,
     layers: LayersConfig | None = None,
     glossary: Mapping[str, Mapping[str, Any]] | None = None,
+    training_sets: Mapping[str, Sequence[ResolvedTrainingSet]] | None = None,
 ) -> dict[str, Any]:
     """Build the manifest stored on a project version.
 
@@ -561,6 +622,10 @@ def build_manifest(
         Term id → its manifest form (`glossary_entries`); `None` when the project has no
         `glossary/`. Recorded as `glossary` and makes the manifest `GLOSSARY_VERSION`, even
         when empty.
+    training_sets
+        Table → its resolved training sets (`resolve_training_sets`); `None` when there are
+        none. Recorded as `training_sets` on each Python entry that has any, which makes the
+        manifest `FEATURES_VERSION`.
 
     Returns
     -------
@@ -577,6 +642,9 @@ def build_manifest(
         or any(a.metadata.label is not None or a.metadata.column_labels() for a in assets)
     )
     health = {a.table: asset_health(a, config) for a in assets}
+    # Only a Python asset reads a training set; a set handed in for any other table is dropped.
+    sets = training_sets or {}
+    trained = {a.table: tuple(sets.get(a.table, ())) for a in assets if a.kind == "python"}
     version = _version(
         config,
         has_checks=bool(checks),
@@ -589,6 +657,10 @@ def build_manifest(
         or any(r.at is not None for refs in resolved.values() for r in refs),
         uses_glossary=glossary is not None,
         uses_health=any(health.values()),
+        uses_features=any(
+            asset.metadata.kind == "feature" or asset.metadata.time is not None for asset in assets
+        )
+        or any(trained.values()),
     )
     manifest: dict[str, Any] = {
         "version": version,
@@ -600,6 +672,7 @@ def build_manifest(
                 resolved.get(asset.table, ()),
                 texts.get(asset.table),
                 health[asset.table],
+                trained.get(asset.table, ()),
             )
             for asset in sorted(assets, key=lambda a: a.table)
         ],
@@ -634,6 +707,7 @@ def build_manifest(
         HISTORY_VERSION,
         GLOSSARY_VERSION,
         HEALTH_VERSION,
+        FEATURES_VERSION,
     )
     if checks or config.jobs or version in lists_empty:
         manifest["checks"] = [_check_entry(check) for check in sorted(checks, key=lambda c: c.name)]
@@ -1031,6 +1105,8 @@ class EntryModel:
         Check family → failure mode.
     measures
         The readable measures, sorted by column; empty for an entry without them.
+    time
+        The feature or fact's `time:` column, or `None`.
     """
 
     kind: str | None
@@ -1040,6 +1116,7 @@ class EntryModel:
     references: tuple[ResolvedReference, ...]
     checks: dict[str, str]
     measures: tuple[MeasureEntry, ...] = ()
+    time: str | None = None
 
 
 def entry_model(entry: object) -> EntryModel | None:
@@ -1056,13 +1133,13 @@ def entry_model(entry: object) -> EntryModel | None:
         `None` for an entry without a `model` mapping. Otherwise each value that is not what a
         deploy writes reads as absent: a `kind` outside `MODEL_KINDS`, a `grain` that is not a
         string, a `key_none` other than `true`, a reference that is not a mapping of three
-        strings, a check family or mode Lakana does not know, and a measure
-        `read_measure_entries` cannot read.
+        strings, a check family or mode Lakana does not know, a measure
+        `read_measure_entries` cannot read, and a `time` that is not a non-empty string.
     """
     raw = entry.get("model") if isinstance(entry, Mapping) else None
     if not isinstance(raw, Mapping):
         return None
-    kind, grain = raw.get("kind"), raw.get("grain")
+    kind, grain, time = raw.get("kind"), raw.get("grain"), raw.get("time")
     items = raw.get("references")
     references = tuple(
         ResolvedReference(
@@ -1088,6 +1165,7 @@ def entry_model(entry: object) -> EntryModel | None:
             if family in CHECK_FAMILIES and isinstance(mode, str) and mode in CHECK_MODES
         },
         measures=read_measure_entries(raw.get("measures")),
+        time=time if isinstance(time, str) and time else None,
     )
 
 
@@ -1186,6 +1264,126 @@ def entry_input_kinds(entry: object) -> dict[str, str]:
         parameter: "artifact" if kinds.get(parameter) == "artifact" else "table"
         for parameter in entry_inputs(entry)
     }
+
+
+def _strings(raw: object) -> tuple[str, ...] | None:
+    """Read a stored list of strings.
+
+    Parameters
+    ----------
+    raw
+        The stored value; untrusted.
+
+    Returns
+    -------
+    tuple of str or None
+        Its strings in order; `None` unless it is a list of strings only.
+    """
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        return None
+    return tuple(raw)
+
+
+_TRAINING_SET_KEYS = frozenset({"spine", "time", "features"})
+_FEATURE_KEYS = frozenset({"table", "key", "time", "columns"})
+
+
+def _stored_feature(raw: object) -> FeatureJoin | None:
+    """Read one stored feature table of a training set.
+
+    Parameters
+    ----------
+    raw
+        One element of a stored training set's `features`; untrusted.
+
+    Returns
+    -------
+    FeatureJoin or None
+        The join; `None` unless it is a mapping of exactly `table` (a string), `key` (a
+        non-empty list of strings), `time` (a string or null) and `columns` (a list of strings
+        or null), with no empty string anywhere: an empty key would join every spine row to
+        every feature row.
+    """
+    if not isinstance(raw, dict) or raw.keys() != _FEATURE_KEYS:
+        return None
+    table, time, raw_columns = raw["table"], raw["time"], raw["columns"]
+    key = _strings(raw["key"])
+    columns = None if raw_columns is None else _strings(raw_columns)
+    if (
+        not isinstance(table, str)
+        or key is None
+        or not (time is None or isinstance(time, str))
+        or (raw_columns is not None and columns is None)
+    ):
+        return None
+    if not table or not key or time == "" or "" in key or "" in (columns or ()):
+        return None
+    return FeatureJoin(table, key, time, columns)
+
+
+def _stored_training_set(parameter: object, raw: object) -> ResolvedTrainingSet | None:
+    """Read one stored training set.
+
+    Parameters
+    ----------
+    parameter
+        Its key in `training_sets`; untrusted.
+    raw
+        Its value; untrusted.
+
+    Returns
+    -------
+    ResolvedTrainingSet or None
+        The training set; `None` unless `parameter` is a string and `raw` a mapping of exactly
+        `spine` and `time` (non-empty strings) and `features` (a non-empty list of stored
+        features).
+    """
+    if not isinstance(parameter, str) or not isinstance(raw, dict):
+        return None
+    if raw.keys() != _TRAINING_SET_KEYS:
+        return None
+    spine, time, stored = raw["spine"], raw["time"], raw["features"]
+    if not isinstance(spine, str) or not isinstance(time, str) or not spine or not time:
+        return None
+    if not isinstance(stored, list) or not stored:
+        return None
+    features = tuple(_stored_feature(item) for item in stored)
+    if any(feature is None for feature in features):
+        return None
+    return ResolvedTrainingSet(parameter, spine, time, cast("tuple[FeatureJoin, ...]", features))
+
+
+def entry_training_sets(entry: object) -> dict[str, ResolvedTrainingSet] | None:
+    """Read a Python asset's training sets from a stored manifest entry.
+
+    What the task's token may read is decided from this, so it reads all or nothing: a value
+    that is not exactly the shape `build_manifest` writes is never read in part.
+
+    Parameters
+    ----------
+    entry
+        One element of `manifest_json["assets"]`; untrusted.
+
+    Returns
+    -------
+    dict or None
+        Parameter → its training set; `{}` for an entry without the key (and for anything that
+        is not a mapping); `None` when the key is there but not exactly this shape (every
+        string a non-empty string, every list a list of them, at least one feature and one key
+        column per feature).
+    """
+    if not isinstance(entry, Mapping) or "training_sets" not in entry:
+        return {}
+    raw = entry["training_sets"]
+    if not isinstance(raw, dict):
+        return None
+    read: dict[str, ResolvedTrainingSet] = {}
+    for parameter, stored in raw.items():
+        training_set = _stored_training_set(parameter, stored)
+        if training_set is None:
+            return None
+        read[training_set.parameter] = training_set
+    return read
 
 
 def manifest_lock_sha256(manifest: Mapping[str, object]) -> str | None:

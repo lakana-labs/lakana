@@ -817,7 +817,7 @@ def test_an_unknown_model_kind_is_refused_naming_the_kinds(client: TestClient) -
     refused = client.get(_GOLD_TABLES, headers=AUTH_HEADER, params={"model_kind": "cube"})
     assert refused.status_code == 422
     assert refused.json()["detail"] == (
-        "model_kind must be one of fact, dimension, wide, staging; got 'cube'"
+        "model_kind must be one of fact, dimension, wide, staging, feature; got 'cube'"
     )
 
 

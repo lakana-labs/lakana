@@ -25,6 +25,7 @@ function aToken(over: Partial<TokenOut> = {}): TokenOut {
     last_used_at: null,
     expires_at: null,
     revoked_at: null,
+    exceeds_policy: false,
     ...over,
   };
 }
@@ -534,5 +535,24 @@ describe("TokensPage's sorts", () => {
       ["Expires", "sort=expires&order=asc"],
     ]);
     expect(router.state.location.search).toBe("?tokensSort=expires&taskTokensSort=expires");
+  });
+
+  it("marks a personal token that lives longer than the instance now allows", async () => {
+    renderShell(PATH, {
+      routes: tokenRoutes({
+        "GET /api/v1/tokens": {
+          status: 200,
+          body: [aToken({ exceeds_policy: true }), aToken({ key_id: "k9", name: "export" })],
+        },
+      }),
+    });
+
+    const region = await screen.findByRole("region", { name: "Live personal tokens" });
+    const rows = within(region).getAllByRole("row").slice(1);
+    expect(within(rows[0] as HTMLElement).getByText("Exceeds policy")).toHaveClass("pill-warn");
+    expect(within(rows[1] as HTMLElement).queryByText("Exceeds policy")).toBeNull();
+    expect(
+      screen.getByText(/Exceeds policy: the token lives longer than this instance now allows/),
+    ).toBeVisible();
   });
 });

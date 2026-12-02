@@ -4133,12 +4133,17 @@ a task-token-authenticated principal is checked:
 - **The existing table asset-pattern check**, unchanged, for `TABLE`-kind securables.
 
 A token the worker mints for one Python task attempt is **bound** (M5c2a) and narrower still:
-no `DROP_TABLE`; `READ_TABLE` only on the asset's declared inputs (and the tables behind an
-input that is a view); `CREATE_TABLE` and `WRITE_TABLE` only on the asset's own table or artifact, whether
+no `DROP_TABLE`; `READ_TABLE` only on the asset's declared inputs, the tables of its training sets,
+and the tables behind an input that is a view; `CREATE_TABLE` and `WRITE_TABLE` only on the asset's own table or artifact, whether
 or not the environment is protected (a token belongs to one environment); no table listing. It
 keeps `READ_ENVIRONMENT`, so it can read the deploys and runs of its environment. Its inputs are
 read from the project version manifest on every request, never from the token's `asset_scope` strings. Tables are compared as tuples of parts,
-and a manifest name that does not split into a valid namespace and table matches nothing.
+and a manifest name that does not split into a valid namespace and table matches nothing. A
+training set's tables (its spine and each feature table) are the entry's `training_sets`, which
+the deploy resolved and recorded; they are read all or nothing (`entry_training_sets`): a
+`training_sets` that is not exactly the recorded shape refuses the mint as a tampered manifest
+(the attempt fails with `code_changed`) and makes a running token invalid at once, so it never
+widens the scope.
 
 **A bound token's lifetime, and what the worker believes (M5c2a,
 `lakana_worker.python_tasks`).** The worker mints the token right before the process starts
@@ -6562,6 +6567,67 @@ fuller text of each part where it already lives.
     storage or console call), `e2e/sign-in-configuration.spec.ts` (the same in a browser) and
     `e2e-server/sign-in-configuration.spec.ts` (the real bootstrap secret and master key in neither
     the answer nor the page).
+
+## Token expiry and the token policy (#517, #393)
+
+Core: `lakana_core.identity.token_policy`, applied in `PatService.issue`; settings through
+`SessionService.set_limits` (`PATCH /api/v1/settings/sign-in`).
+
+- **Every PAT `PatService.issue` makes is judged by `token_expiry`, in core.** No expiry asked
+  for: `DEFAULT_TOKEN_DAYS` (90) or the owner's kind's shorter maximum. An expiry past the
+  maximum (`person_max_days` for a `USER`, `service_account_max_days` for a `SERVICE_ACCOUNT`,
+  each 1 to 365, default 90) is `ValidationError` naming the limit; `no_expiry` is refused unless
+  `allow_no_expiry` (off by default), and with it an expiry is refused too. The REST route, the
+  CLI, the web interface and `lakana login` (`cli_grants`, which passes `now=` and no expiry, so it
+  follows the default and a shorter maximum) all reach that one check; never add a path that
+  inserts a `PersonalAccessToken` row without it. Only `bootstrap=True`
+  (`lakana_core.bootstrap`, the operator's token) skips it and stores no expiry.
+- **The audit.** `PAT_ISSUED` records `expires_at` (ISO or `null`) and, for an allowed token
+  without expiry, `no_expiry: true` (a shown field, `lakana_core.audit.content`). A policy change
+  is `SIGN_IN_SETTINGS_CHANGED` with `person_token_max_days`, `service_account_token_max_days` and
+  `allow_no_expiry` in `before` and `after`, in the same transaction, ADMIN role and step-up as the
+  session lengths. A stored value is read strictly (`_whole_number`: JSON `true` is never a number
+  of days), and anything unreadable falls back to the default, which is the strict side.
+- **Widening the policy needs a browser session and a fresh passkey touch** (maintainer decision,
+  2026-11-30). `SessionService.set_limits` refuses a change that `token_policy.widens` (either
+  maximum grows, or `allow_no_expiry` turns on) when `p.session is None`, whoever the
+  administrator: `PermissionDenied(WIDEN_FROM_BROWSER)`, which names Settings → Sign-in, audited
+  unconditionally as `AUTHORIZATION_DENIED` (`operation: widen_token_policy`, `reason:
+  not_from_a_browser`). A session goes through `require_step_up` as for the session lengths. Why:
+  the general rule lets a token skip step-up, but a token itself must never be what widens the
+  policy: every widening comes from a browser session with a passkey touch, and is audited.
+  **Residual:** a stolen administrator's token still skips step-up for an invite
+  (`links.issue_invite`), so it can invite a new person, grant them `ADMIN`, and let them register
+  a first passkey and widen with a fresh touch; on `--local`, a local link minted from the token
+  lets an administrator without a passkey register one. That attacker already holds lasting
+  access through the new passkey, and each step is audited (threat model, "Credential theft").
+  Narrowing (a shorter maximum, turning
+  `allow_no_expiry` off) stays open to a token, so `lakana sign-in settings` offers only those
+  (`--token-max-days`, `--service-account-token-max-days`, `--no-tokens-without-expiry`). Pins:
+  `test_token_policy.py` (`test_a_token_cannot_widen_the_policy`, `test_a_token_may_narrow_the_policy`,
+  `test_a_browser_widens_only_after_a_fresh_touch`), `test_token_expiry.py`
+  (`test_a_token_only_narrows_the_policy`, `test_a_stale_touch_or_a_non_administrator_changes_nothing`).
+- **Expiry is checked in three places, with one boundary.** A PAT is refused from its `expires_at`
+  on (`expires_at <= now`) by `PatService.verify` (REST and the Iceberg REST catalog, through
+  `deps.get_principal`), by `sessions._pat_valid` (a session a local link started from the token,
+  `source_pat_id`, ended as `token_revoked`) and by `task_tokens._minting_pat_works` (a task
+  token minted with it). A change to the condition in one of them goes into the other two in the
+  same change. There is no PostgreSQL-wire endpoint. `token_expiry` also refuses an expiry that
+  is not in the future, and judges a number of days (`expires_in_days`, the REST and CLI form)
+  against the maximum before working out a date, so any number past it gets the message that
+  names the limit. An expired token's 401 (`EXPIRED_MESSAGE`) names the
+  date and the next step; it is raised only after the secret verified, so it tells nothing to
+  someone without the token. Pins: `test_token_policy.py` (core), `test_token_expiry.py` (server:
+  the 401 on `/api/v1/whoami` and `/v1/dev/namespaces`).
+- **Old tokens are not cut off.** A PAT issued before the policy keeps `expires_at` `NULL` and
+  works until revoked (maintainer decision, 2026-11-29); `exceeds_policy` (`ListedPat`, every
+  token list) marks it, and any live token whose lifetime from `created_at` passes today's
+  maximum, so an administrator can find and replace them. Never the bootstrap token, a revoked
+  or an expired one. **Residual:** such a token is as strong as before until it is replaced.
+- **The notice reads only one's own rows.** `PatService.expiring` lists the caller's own live
+  tokens ending within `EXPIRY_NOTICE` (7 days) for `whoami.expiring_tokens`; a task or CI token
+  gets `[]`. It is the same for a session and a token of the person, so `test_session_parity.py`
+  holds.
 
 ## Governed table creation and append (M4a)
 

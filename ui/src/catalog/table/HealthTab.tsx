@@ -1,7 +1,8 @@
 /**
- * The Health tab: every check with its latest result, every signal with what it observed, the
- * last maintenance, and who read the table in the last 7 days. Its code loads only when the tab
- * is opened.
+ * The Health tab: every check with its latest result, each opening the check's history; every
+ * signal with what it observed, and under it what the signals recorded lately; the last
+ * maintenance; and who read the table in the last 7 days.
+ * Its code loads only when the tab is opened.
  *
  * @remarks
  * Only an administrator asks for the readers' names (`readers=true`); the server records that
@@ -9,21 +10,22 @@
  * and sees the count the table already carries.
  * @packageDocumentation
  */
-import { type JSX, type ReactNode, useCallback, useEffect, useRef } from "react";
+import { type JSX, lazy, type ReactNode, Suspense, useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "react-router";
 
 import { ApiError, getTableHealth, type TableHealthOut, type TableRef } from "../../api";
 import { personPath } from "../../access/personPath";
-import { CopyLine } from "../../shell/CopyLine";
-import { shellQuote } from "../../shell/shellQuote";
 import { useMe } from "../../shell/me";
 import { VisibleText } from "../../shell/VisibleText";
 import { StatusGlyph } from "../../status/StatusGlyph";
-import type { StatusKind } from "../../status/status";
 import { When } from "../cells";
 import { formatBytes } from "../format";
-import { bandWords, effectWord, firedLines, judged, observedWords } from "./health";
+import { effectWord, firedLines, judged } from "./health";
+import { OUTCOME_GLYPHS, SIGNAL_NAMES, SIGNAL_STATES, wordOr, wordText } from "./healthWords";
+import { useAddressDialog, useDialogLink } from "./addressDialog";
+import { SignalState, SignalValueCells, SignalWhatCells } from "./signalCells";
+import { SignalHistory } from "./SignalHistory";
 import { TabBody } from "./TabBody";
 import { type ListSortSpec, sortRows } from "../../shell/listSort";
 import { SortHeader } from "../../shell/SortHeader";
@@ -32,34 +34,6 @@ import { useTableData } from "./TableContext";
 
 type Check = TableHealthOut["checks"][number];
 type Signal = TableHealthOut["signals"][number];
-
-/** The glyph of each check outcome the server sends. */
-const OUTCOME_GLYPHS: Readonly<Record<string, StatusKind>> = {
-  passed: "succeeded",
-  failed: "failed",
-  errored: "failed",
-  warned: "warning",
-};
-
-const SIGNAL_NAMES = ["freshness", "volume", "null_rate", "range", "schema"];
-const SIGNAL_STATES = ["ok", "fired", "no_history", "no_metrics", "off"];
-
-/**
- * A word the interface has for a server value, else the server's value with its invisible
- * characters marked.
- *
- * @param known - The values the interface has a word for.
- * @param value - The server's value.
- * @param word - The word for a known value.
- * @returns The word or the value.
- */
-function wordOr(
-  known: readonly string[],
-  value: string,
-  word: (value: string) => string,
-): ReactNode {
-  return known.includes(value) ? word(value) : <VisibleText text={value} />;
-}
 
 /** The columns the health checks sort by, in the browser. */
 const CHECK_SORT: ListSortSpec<"name" | "result" | "failing" | "finished"> = {
@@ -82,31 +56,62 @@ const READER_SORT: ListSortSpec<"person" | "reads" | "lastRead"> = {
   param: "readers",
 };
 
-/**
- * The word a list sorts a server value by: the interface's word, else the value itself.
- *
- * @param known - The values the interface has words for.
- * @param value - The server's value.
- * @param word - The word of a known value.
- * @returns The text.
- */
-function wordText(
-  known: readonly string[],
-  value: string,
-  word: (value: string) => string,
-): string {
-  return known.includes(value) ? word(value) : value;
-}
-
 /** Properties of the tab's sections. */
 interface HealthProps {
   /** The health the server answered. */
   readonly health: TableHealthOut;
 }
 
+/** A check's history, loaded when the address first opens one. */
+const CheckHistoryDialog = lazy(() => import("./CheckHistoryDialog"));
+
+/** The address's key that names the check whose history is open. */
+const CHECK = "check";
+
 /**
- * Every check with its result, failing rows and when it finished, the count of reference checks
- * hidden from the person, and the CLI command for the history.
+ * A check's name as the link that opens its history (`?check=<name>`), the other keys of the
+ * address kept. A long name breaks between its parts in a narrow cell.
+ *
+ * @param props - The check.
+ * @param props.name - The check's name.
+ * @returns The link.
+ */
+function CheckLink({ name }: { readonly name: string }): JSX.Element {
+  const link = useDialogLink(CHECK, name);
+  return (
+    <Link className="row-name" {...link}>
+      <VisibleText text={name} breakable name />
+    </Link>
+  );
+}
+
+/**
+ * The history of the check the address names (`?check=<name>`), for a check the table lists. It
+ * closes as {@link useAddressDialog} says: back when the check's row opened it, else by dropping
+ * the key, the focus then on the check's row.
+ *
+ * @param props - The health.
+ * @param props.health - The health the server answered.
+ * @returns The dialog, or nothing.
+ */
+function CheckFromAddress({ health }: HealthProps): JSX.Element | null {
+  const { ref } = useTableData();
+  const { asked, close } = useAddressDialog(CHECK);
+  const name = health.checks.some((check) => check.name === asked) ? asked : null;
+  if (name === null) {
+    return null;
+  }
+  // A new check is a new dialog: nothing read for the last one stays.
+  return (
+    <Suspense fallback={null}>
+      <CheckHistoryDialog key={name} table={ref} name={name} onClose={close} />
+    </Suspense>
+  );
+}
+
+/**
+ * Every check with its result, failing rows and when it finished, each row opening the check's
+ * history, and the count of reference checks hidden from the person.
  *
  * @param props - The health.
  * @param props.health - The health the server answered.
@@ -114,14 +119,13 @@ interface HealthProps {
  */
 function Checks({ health }: HealthProps): JSX.Element {
   const { t, i18n } = useTranslation();
-  const { ref } = useTableData();
   const sorting = useListSort(CHECK_SORT);
   const row = (check: Check): JSX.Element => {
     const glyph = OUTCOME_GLYPHS[check.outcome];
     return (
       <tr key={check.name}>
         <td>
-          <VisibleText text={check.name} breakable />
+          <CheckLink name={check.name} />
         </td>
         <td>
           <span className="glyph-word">
@@ -144,6 +148,11 @@ function Checks({ health }: HealthProps): JSX.Element {
         <td>
           <When iso={check.finished_at} never="" />
         </td>
+        <td>
+          <span className="chevron" aria-hidden="true">
+            ›
+          </span>
+        </td>
       </tr>
     );
   };
@@ -161,7 +170,7 @@ function Checks({ health }: HealthProps): JSX.Element {
           // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
           tabIndex={0}
         >
-          <table className="list list-static health-list">
+          <table className="list health-list">
             <thead>
               <tr>
                 <SortHeader {...sorting.header("name")}>
@@ -176,6 +185,9 @@ function Checks({ health }: HealthProps): JSX.Element {
                 <SortHeader {...sorting.header("finished")}>
                   {t("table.healthTab.checks.finished")}
                 </SortHeader>
+                <th scope="col">
+                  <span className="visually-hidden">{t("list.open")}</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -197,11 +209,6 @@ function Checks({ health }: HealthProps): JSX.Element {
           {t("table.healthTab.checks.hidden", { count: health.hidden_checks })}
         </p>
       )}
-      <p className="second">{t("table.healthTab.checks.history")}</p>
-      <CopyLine
-        text={`lakana check list --env ${shellQuote(ref.environment)} --table ${shellQuote(`${ref.namespace}.${ref.name}`)}`}
-        copyLabel={t("table.healthTab.checks.copy")}
-      />
     </section>
   );
 }
@@ -215,50 +222,14 @@ function Checks({ health }: HealthProps): JSX.Element {
  * @returns The row.
  */
 function SignalRow({ signal }: { readonly signal: Signal }): JSX.Element {
-  const { t, i18n } = useTranslation();
-  const hidden = t("table.healthTab.signals.hidden");
-  const fired = signal.state === "fired";
+  const { t } = useTranslation();
   return (
     <tr>
-      <td className="one-line">
-        {wordOr(SIGNAL_NAMES, signal.signal, (name) => t(`table.healthTab.signals.names.${name}`))}
-      </td>
+      <SignalWhatCells signal={signal} />
       <td>
-        {signal.column === null ? (
-          t("table.healthTab.signals.wholeTable")
-        ) : (
-          <VisibleText text={signal.column} breakable name />
-        )}
+        <SignalState signal={signal} />
       </td>
-      <td>
-        <span className="glyph-word">
-          {fired && <StatusGlyph kind={signal.effect === "block" ? "failed" : "warning"} />}
-          {signal.state === "ok" && <StatusGlyph kind="succeeded" />}
-          {wordOr(SIGNAL_STATES, signal.state, (state) =>
-            t(`table.healthTab.signals.states.${state}`),
-          )}
-        </span>
-      </td>
-      <td>
-        {signal.values_hidden ? (
-          hidden
-        ) : signal.observed === null ? (
-          t("table.healthTab.signals.nothing")
-        ) : (
-          <VisibleText text={observedWords(signal.signal, signal.observed, t, i18n.language)} />
-        )}
-      </td>
-      <td>
-        {signal.values_hidden ? (
-          hidden
-        ) : signal.band === null ? (
-          t("table.healthTab.signals.noBand")
-        ) : (
-          <VisibleText
-            text={bandWords(signal.signal, signal.band, signal.observed, t, i18n.language)}
-          />
-        )}
-      </td>
+      <SignalValueCells signal={signal} />
       <td className="one-line">
         {effectWord(signal.effect, t) ?? <VisibleText text={signal.effect} />}
       </td>
@@ -535,7 +506,9 @@ export default function HealthTab(): JSX.Element {
         <>
           {!judged(health) && <p>{t("table.healthTab.notJudged")}</p>}
           <Checks health={health} />
+          <CheckFromAddress health={health} />
           <Signals health={health} />
+          <SignalHistory />
           <Maintenance health={health} />
           <Readers health={health} refused={readersRefused} />
         </>
