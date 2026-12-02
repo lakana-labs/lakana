@@ -162,13 +162,9 @@ that renames it:
 - the refusal of a query or a preview of such a table, to anyone who may read it.
 
 The command names each part as its own argument with `--parts`, so a part with a dot is named
-exactly, and proposes the old part with `_` for each dot:
-
-<!-- not tested: a name with a dot inside one part cannot be made by this release -->
-```bash
-lakana ns rename --parts le.gacy --to le_gacy --env dev
-lakana table rename --parts gold q1.v2 --to q1_v2 --env dev
-```
+exactly, and proposes the old part with `_` for each dot, such as
+`lakana ns rename --parts le.gacy --to le_gacy --env dev` for the namespace `le.gacy` and
+`lakana table rename --parts gold q1.v2 --to q1_v2 --env dev` for the table `q1.v2` in `gold`.
 
 Choose another name after `--to` if you like. When a namespace and a namespace or table below it
 both hold a dot, the outer one is listed first; the inner one is listed under its new path once

@@ -255,7 +255,9 @@ def _note_of(world: World, dotted: str) -> tuple[uuid.UUID | None, uuid.UUID | N
 
 # One more than before #282: recording an attempt reads its write run's figures
 # (`_write_run_figures`) until the worker passes the figures it measured itself.
-_STATEMENTS = {False: 74, True: 153}
+# One more for each query since #563: the worker reads the environment's tables whose name holds a
+# dot inside one part (`legacy_tables_by_dotted`) before it resolves the tables a query names.
+_STATEMENTS = {False: 75, True: 155}
 """Statements of a task's own thread, by whether it has checks (measured before the note).
 
 Two of them look for the project's descriptions of the table the task creates. With checks, each
