@@ -1611,8 +1611,8 @@ def test_a_project_version_hides_only_the_matched_spans(session: Session) -> Non
     """
     _tables(session, "gold.f", "silver.a")
     version = deploy_files(session, "dev", "analytics", [_rec("gold.f", "silver.a")])
-    url = "postgres://etl:" + "orders@db/x"
-    sql = f"SELECT a FROM silver.a WHERE b = '{url}' AND c IN (SELECT orders FROM silver.a)"
+    url = "postgres://etl:" + "Tr0ub4dor3@db/x"
+    sql = f"SELECT a FROM silver.a WHERE b = '{url}' AND c IN (SELECT Tr0ub4dor3 FROM silver.a)"
     version.manifest_json = {
         **version.manifest_json,
         "config": {"properties": {"source": url}, "defaults": {"description": "plain"}},
@@ -1643,7 +1643,7 @@ def test_a_project_version_hides_only_the_matched_spans(session: Session) -> Non
     hidden_url = "postgres://etl:" + HIDDEN + "@db/x"
     [asset] = view.manifest["assets"]
     assert asset["sql"] == sql.replace(url, hidden_url)
-    assert "orders FROM" in asset["sql"]
+    assert "Tr0ub4dor3 FROM" in asset["sql"]
     assert "normalized_sql" not in asset
     assert asset["metadata"] == {"description": f"Copied from {hidden_url}"}
     assert (asset["hidden_credentials"], asset["content_reason"]) == (2, None)

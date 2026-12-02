@@ -92,6 +92,8 @@ describe("links", () => {
       since: null,
     };
     const credential = {
+      id: "c1",
+      actions: [],
       repository: "analytics",
       path: "assets/gold/f.sql",
       line: 3,

@@ -11,10 +11,13 @@ it checks, what it does with a match, and what to do about one.
 Every deploy and dry run checks the project files it reads: `lakana.yaml`, `pyproject.toml` and
 every file under `assets/`, `checks/`, `translations/` and `glossary/`. Each match names the file,
 the line and the rule that matched, such as `aws-access-token` or `generic-api-key`. Lakana uses
-gitleaks' own default rules (release 8.30.1) and one rule of its own, `url-credentials`, for a URL
-with a password in it, such as a database connection string `postgresql://user:password@host/db`.
-A placeholder in the password's place (`${PASSWORD}`, `{{ password }}`, `<password>`, `****`) is
-no match. A file larger than 1 MiB is too large to scan, and one that is not UTF-8 text is not
+gitleaks' own default rules (release 8.30.1) and adds one rule of its own, `url-credentials`, for a
+URL with a password in it, such as a database connection string
+`postgresql://user:password@host/db`, which none of gitleaks' rules finds. The password must be at
+least 8 characters long and look random: its Shannon entropy, gitleaks' measure, must be above 3
+bits per character (eight different characters give exactly 3). A placeholder in its place is no
+match: `${PASSWORD}`, `$PASSWORD`, `{{ password }}`, `<password>`, a run of `*`, `x` or `.`, and the
+words password, changeme, secret and example. A file larger than 1 MiB is too large to scan, and one that is not UTF-8 text is not
 checked; the deploy says so. The patterns run on RE2, whose time grows only with the length of a
 file, so no file can make a deploy's check slow.
 
@@ -58,7 +61,9 @@ A test fixture, an example key or a hash can look like a credential. Two ways sa
   `lakana: not-a-secret`: `-- lakana: not-a-secret` in SQL, `# lakana: not-a-secret` in Python,
   YAML and TOML.
 - **Whole files:** list them under `secrets_scan: allow:` in `lakana.yaml`, as paths or patterns
-  from the repository's root. `*` matches within one folder, `?` one character, `**` any depth,
+  from the repository's root. It takes paths only, never a pattern of values: a value pattern
+  written in the repository could excuse any credential that matches it, and it would have to be
+  run on every text, where a path is compared once per file. `*` matches within one folder, `?` one character, `**` any depth,
   and a path that ends with `/` names a folder and everything in it.
 
 ```yaml
@@ -82,6 +87,21 @@ version stored before, once, in the background ([Upgrade notes](../explanation/u
 Nothing is refused or changed in storage. Until a version is scanned, Lakana does not show its
 files' texts ("Lakana has not yet checked this file for credentials"); after, it hides each
 matched value the same way, and lists each line under **Needs your attention** on Home, with the
-file, the line, the rule and the commit, for 30 days, to everyone who may read its environment. The worker's log has a line with
-the code `credential_stored` for each ([Log events](../reference/log-events.md)). Rotate each of
-these credentials: it has been stored since that deploy.
+file, the line, the rule and the commit, to everyone who may read its environment. The worker's
+log has a line with the code `credential_stored` for each ([Log events](../reference/log-events.md)).
+Rotate each of these credentials: it has been stored since that deploy.
+
+## Mark a credential rotated
+
+A row stays until someone who may manage the environment says the credential was rotated. Rotate
+it where it was issued first, then:
+
+- in the web interface, press **I rotated it** on its row of **Needs your attention**;
+- or with the command line: `lakana stored-credential list --env prod` lists them with their
+  ids, and `lakana stored-credential rotated ID --env prod` marks one.
+
+The row goes away for everyone, and the audit log records `CREDENTIAL_ROTATED` with who marked it.
+Marking changes nothing in storage. If the scan later finds the same line in another stored
+version, it is listed again. The REST routes are
+[`GET …/stored-credentials`](../reference/rest/deploys.md) and `POST
+…/stored-credentials/{id}/rotated`.

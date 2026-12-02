@@ -31,6 +31,9 @@ deployments_app = typer.Typer(
     help="Current deployments and the identity each one runs as.", invoke_without_command=True
 )
 project_version_app = typer.Typer(help="Immutable project versions.", no_args_is_help=True)
+stored_credential_app = typer.Typer(
+    help="Lines of stored project versions that look like a credential.", no_args_is_help=True
+)
 
 
 _JOB_CHANGES = {"jobs_added": "added", "jobs_removed": "removed", "jobs_changed": "changed"}
@@ -283,6 +286,8 @@ def _wait(
 def register(app: typer.Typer) -> None:
     """Add `deploy`, `rollback`, `deploys`, `deployments`, `undeploy`, `project-version`, `orphans`.
 
+    And `stored-credential`.
+
     Parameters
     ----------
     app
@@ -295,6 +300,63 @@ def register(app: typer.Typer) -> None:
     app.command("undeploy")(undeploy)
     app.add_typer(project_version_app, name="project-version")
     app.command("orphans")(orphans)
+    app.add_typer(stored_credential_app, name="stored-credential")
+
+
+@stored_credential_app.command("list")
+def list_stored_credentials(ctx: typer.Context, env: _ENV = None) -> None:
+    """List the lines of stored project versions that look like a credential.
+
+    Lakana found them when it scanned the versions deployed before it checked files for
+    credentials, and shows each value as `••••`. Rotate each credential where it was issued,
+    then mark it with `lakana stored-credential rotated ID`.
+
+    Parameters
+    ----------
+    ctx
+        The Typer context.
+    env
+        Environment.
+    """
+    state = state_of(ctx)
+    rows = state.client().stored_credentials.list(resolve_environment(state, env))
+    _output.emit(
+        state,
+        rows,
+        columns=["id", "repository", "path", "line", "rule", "commit", "versions", "found_at"],
+        droppable=["found_at", "versions", "commit"],
+    )
+
+
+@stored_credential_app.command("rotated")
+def mark_stored_credential_rotated(
+    ctx: typer.Context, credential_id: str, env: _ENV = None
+) -> None:
+    """Say that the credential of stored credential ID was rotated, so it is no longer listed.
+
+    Rotate it where it was issued first: this changes nothing in storage. The mark is recorded
+    in the audit log. Needs the right to manage the environment.
+
+    Parameters
+    ----------
+    ctx
+        The Typer context.
+    credential_id
+        The id `lakana stored-credential list` printed.
+    env
+        Environment.
+    """
+    state = state_of(ctx)
+    environment = resolve_environment(state, env)
+    marked = state.client().stored_credentials.mark_rotated(environment, credential_id)
+    if state.output == "json":
+        _output.emit(state, {"marked": marked})
+        return
+    typer.echo(
+        f"Marked rotated in {marked} stored version(s)."
+        if marked
+        else "It was already marked rotated."
+    )
 
 
 def deploy(

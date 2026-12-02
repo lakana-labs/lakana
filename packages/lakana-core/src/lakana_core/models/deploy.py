@@ -103,8 +103,8 @@ class StoredCredential(Base):
     """A line of a version deployed before credentials were scanned that looks like one.
 
     Written by the worker's sweep (`lakana_core.projects.credential_sweep`) for each flagged line
-    it finds, in the transaction that records the version's scan; read by Needs your attention.
-    Deleted with its version or environment.
+    it finds, in the transaction that records the version's scan; read by Needs your attention
+    and `stored_credentials` until it is marked rotated. Deleted with its version or environment.
     """
 
     __tablename__ = "stored_credentials"
@@ -123,6 +123,13 @@ class StoredCredential(Base):
     line: Mapped[int] = mapped_column(Integer)
     rule: Mapped[str] = mapped_column(String(100))
     found_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    rotated_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    """When a person said the credential was rotated (`stored_credentials.mark_rotated`); `None`
+    until then, and the row is listed."""
+    rotated_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("principals.id", ondelete="SET NULL"), nullable=True
+    )
+    """Who said so; `None` before, and once that principal is deleted."""
 
 
 class ProjectFileText(Base):

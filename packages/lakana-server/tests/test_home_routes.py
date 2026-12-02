@@ -205,4 +205,66 @@ def test_a_stored_credential_row_names_its_file_line_rule_and_commit(client: Tes
         "rule": "aws-access-token",
         "commit": "c" * 40,
         "versions": 1,
+        "id": stored["credential"]["id"],
+        "actions": ["rotate"],
     }
+
+
+def test_stored_credentials_are_listed_and_marked_rotated_through_the_api(
+    client: TestClient,
+) -> None:
+    """The list shows the line until it is marked; the mark answers how many rows it marked."""
+    with Session(client.app.state.engine) as session:
+        env_id, repo_id, version_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        session.add(
+            Environment(id=env_id, name="prod", storage_root="file:///dev/null", storage_options={})
+        )
+        session.add(
+            Repository(
+                id=repo_id,
+                name="analytics",
+                kind=RepositoryKind.HTTPS,
+                url="https://git.example.com/analytics.git",
+            )
+        )
+        session.flush()
+        session.add(
+            JobVersion(
+                id=version_id,
+                repository_id=repo_id,
+                environment_id=env_id,
+                commit_sha="c" * 40,
+                manifest_json={},
+                code_uri="file:///c.tar.gz",
+                code_sha256="0" * 64,
+            )
+        )
+        session.flush()
+        row = StoredCredential(
+            job_version_id=version_id,
+            environment_id=env_id,
+            path="assets/gold/f.sql",
+            line=3,
+            rule="aws-access-token",
+            found_at=db_now(session),
+        )
+        session.add(row)
+        session.commit()
+        row_id = str(row.id)
+    base = "/api/v1/environments/prod/stored-credentials"
+    listed = client.get(base, headers=AUTH_HEADER)
+    assert listed.status_code == 200, listed.text
+    [item] = listed.json()
+    assert (item["id"], item["path"], item["commit"], item["versions"]) == (
+        row_id,
+        "assets/gold/f.sql",
+        "c" * 40,
+        1,
+    )
+    attention = client.get(_ATTENTION, headers=AUTH_HEADER).json()["items"]
+    assert attention[0]["credential"]["actions"] == ["rotate"]
+    marked = client.post(f"{base}/{row_id}/rotated", headers=AUTH_HEADER)
+    assert (marked.status_code, marked.json()) == (200, {"marked": 1})
+    assert client.get(base, headers=AUTH_HEADER).json() == []
+    missing = client.post(f"{base}/{uuid.uuid4()}/rotated", headers=AUTH_HEADER)
+    assert missing.status_code == 404

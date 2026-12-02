@@ -981,6 +981,9 @@ second half (`POST .../passkeys`) needs no touch of its own because it answers a
 the options route hands out."""
 
 NO_STEP_UP: dict[tuple[str, str], str] = {
+    ("POST", "/api/v1/environments/{env}/stored-credentials/{credential_id}/rotated"): (
+        "marking a stored credential rotated changes no right, secret or data, only a reminder"
+    ),
     ("POST", "/api/v1/groups"): "a new group is empty and grants nothing",
     ("DELETE", "/api/v1/principals/{name}/tokens/{key_id}"): "revoking a token removes access",
     ("DELETE", "/api/v1/invites/{invite_id}"): "withdrawing an invite removes access",

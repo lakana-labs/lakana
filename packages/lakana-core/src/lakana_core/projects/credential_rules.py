@@ -16,8 +16,10 @@ gitleaks writes its patterns for Go's RE2, and they are run by RE2 itself (`goog
 mean what they mean in gitleaks, and a match takes time linear in the text: a file from a
 repository cannot make a scan backtrack. Every pattern of the file compiles under RE2.
 
-Lakana adds one rule of its own, `url-credentials`: a URL with a password in it, such as a
-database connection string (``postgresql://user:password@host/db``), which no gitleaks rule finds.
+Lakana adds one rule of its own to gitleaks' rules, `url-credentials`: a URL with a password in
+it, such as a database connection string (``postgresql://user:password@host/db``), which no
+gitleaks rule finds; the password needs at least 8 characters and an entropy above
+`URL_PASSWORD_ENTROPY`, and placeholders are passed over.
 """
 
 from __future__ import annotations
@@ -45,25 +47,33 @@ RULE_SET: str = f"gitleaks {GITLEAKS_VERSION}"
 URL_CREDENTIALS: str = "url-credentials"
 """The id of Lakana's own rule: a password inside a URL."""
 
+URL_PASSWORD_ENTROPY: float = 3.0
+"""The Shannon entropy (bits per character, gitleaks' measure) a URL's password must be above:
+eight different characters give exactly 3.0, so a password needs more variety than that."""
+
 _URL_RULE: dict[str, Any] = {
     "id": URL_CREDENTIALS,
     "description": "A URL with a password in it, such as a database connection string.",
     "regex": (
-        r"(?i)\b[a-z][a-z0-9+.-]{1,30}://[^\s:/@'\"\x60]{1,200}:([^\s/@'\"\x60]{3,200})@"
+        r"(?i)\b[a-z][a-z0-9+.-]{1,30}://[^\s:/@'\"\x60]{1,200}:([^\s/@'\"\x60]{8,200})@"
         r"[a-z0-9_.\[\]-]{1,253}"
     ),
     "keywords": ["://"],
+    "entropy": URL_PASSWORD_ENTROPY,
     "allowlists": [
         {
             "regexes": [
-                r"(?i)^(?:\$\{?[\w.]+\}?|\{\{[^}]*\}\}|<[^>]*>|%[\w.]+%|\*+|x+|\.+|"
-                r"pass(?:word)?|pwd|secret|changeme|example)$"
+                r"(?i)^(?:\$\{[^}]*\}|\$[a-z_][a-z0-9_]*|\{\{.*\}\}|<[^>]*>|%[\w.]+%|\*+|x+|\.+|"
+                r"pass(?:word)?\d*|changeme\d*|secret\d*|example)$"
             ]
         }
     ],
 }
-"""Lakana's own rule, in gitleaks' shape. A placeholder in the password's place (``${PASSWORD}``,
-``{{ password }}``, ``<password>``, ``****``, the word itself) is not a credential."""
+"""Lakana's one addition to gitleaks' rules: a password inside a URL, which no gitleaks rule
+finds. The password must be at least 8 characters long and of an entropy above
+`URL_PASSWORD_ENTROPY`; a placeholder in its place is no credential: ``${PASSWORD}``,
+``$PASSWORD``, ``{{ password }}``, ``<password>``, ``%PASSWORD%``, a run of ``*``, ``x`` or
+``.``, and the words password, changeme, secret and example."""
 
 Target = Literal["secret", "match", "line"]
 """What an allowlist's regexes are matched against."""

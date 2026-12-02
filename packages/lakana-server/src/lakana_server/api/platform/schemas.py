@@ -3421,6 +3421,8 @@ class StoredCredentialOut(BaseModel):
 
     Parameters
     ----------
+    id
+        What `POST …/stored-credentials/{id}/rotated` takes.
     repository
         The repository's name.
     path
@@ -3433,14 +3435,66 @@ class StoredCredentialOut(BaseModel):
         The commit of the newest stored version that holds it.
     versions
         How many stored versions hold it.
+    actions
+        `rotate` when you may manage the environment, so may mark it rotated.
     """
 
+    id: str
     repository: str
     path: str
     line: int
     rule: str
     commit: str
     versions: int
+    actions: list[str] = Field(default_factory=list)
+
+
+class StoredCredentialListOut(BaseModel):
+    """One line of a stored project version that looks like a credential, not marked rotated.
+
+    Parameters
+    ----------
+    id
+        What `POST …/stored-credentials/{id}/rotated` takes.
+    repository
+        The repository's name.
+    path
+        The file's path in the repository.
+    line
+        The line, from 1.
+    rule
+        The id of the gitleaks rule that matched, such as `aws-access-token`.
+    commit
+        The commit of the newest stored version that holds it.
+    project_version_id
+        That version's id.
+    versions
+        How many stored versions hold it.
+    found_at
+        When the scan found it.
+    """
+
+    id: uuid.UUID
+    repository: str
+    path: str
+    line: int
+    rule: str
+    commit: str
+    project_version_id: uuid.UUID
+    versions: int
+    found_at: datetime
+
+
+class StoredCredentialRotatedOut(BaseModel):
+    """What marking a stored credential rotated did.
+
+    Parameters
+    ----------
+    marked
+        How many rows (one per stored version) were marked; 0 when someone marked them before.
+    """
+
+    marked: int
 
 
 class AttentionItemOut(BaseModel):

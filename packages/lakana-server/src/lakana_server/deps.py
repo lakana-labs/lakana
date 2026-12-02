@@ -59,6 +59,7 @@ from lakana_core.projects.package_indexes import PackageIndexService
 from lakana_core.projects.probes import RepositoryProbeService
 from lakana_core.projects.repositories import RepositoryService
 from lakana_core.projects.run_policy import RunCaps
+from lakana_core.projects.stored_credentials import StoredCredentialService
 from lakana_core.runs.service import RunService
 from lakana_core.secrets.keys import EnvKeyProvider, KeyProvider
 from lakana_core.secrets.service import SecretService
@@ -1271,6 +1272,27 @@ def get_recent_service(
         The service for the caller's recently opened list.
     """
     return RecentService(session, authz)
+
+
+def get_stored_credential_service(
+    session: Session = Depends(get_session),
+    authz: AuthorizationService = Depends(get_grant_authorization),
+) -> StoredCredentialService:
+    """Build a StoredCredentialService for the current request.
+
+    Parameters
+    ----------
+    session
+        The current request's database session.
+    authz
+        The grant-backed authorization service, which audits a refusal.
+
+    Returns
+    -------
+    StoredCredentialService
+        The service for an environment's stored credentials.
+    """
+    return StoredCredentialService(session, authz)
 
 
 def get_attention_service(

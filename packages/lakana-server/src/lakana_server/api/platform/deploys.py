@@ -15,6 +15,7 @@ from lakana_core.auth import AuthorizationService, PrincipalRef
 from lakana_core.errors import ValidationError
 from lakana_core.models import DeployKind
 from lakana_core.projects.deploys import DeploymentView, DeployRunView, DeployService
+from lakana_core.projects.stored_credentials import StoredCredentialService
 from lakana_core.runs.operator import deploy_actions, operator_rights_each
 from lakana_server.api.platform.listing import (
     CursorParam,
@@ -35,10 +36,17 @@ from lakana_server.api.platform.schemas import (
     OrphansOut,
     ProjectVersionOut,
     RunAsIn,
+    StoredCredentialListOut,
+    StoredCredentialRotatedOut,
 )
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
-from lakana_server.deps import get_deploy_service, get_grant_authorization, get_principal
+from lakana_server.deps import (
+    get_deploy_service,
+    get_grant_authorization,
+    get_principal,
+    get_stored_credential_service,
+)
 
 router = APIRouter(
     route_class=AuthenticateFirstRoute,
@@ -558,6 +566,91 @@ def list_orphans(
         hidden=report.hidden,
         next_cursor=report.next_cursor,
     )
+
+
+@router.get(
+    "/stored-credentials",
+    response_model=list[StoredCredentialListOut],
+    responses=errors(403, 404),
+)
+def list_stored_credentials(
+    env: str,
+    principal: PrincipalRef = Depends(get_principal),
+    service: StoredCredentialService = Depends(get_stored_credential_service),
+) -> list[StoredCredentialListOut]:
+    """List the lines of stored project versions that look like a credential, newest first.
+
+    The scan of the versions deployed before credentials were scanned finds them; each is one
+    line of one file of one repository, in every stored version that holds it, until someone
+    marks it rotated. Never a value: the file, line, rule and commit. Needs
+    `READ_ENVIRONMENT`. Answers 404 when the environment does not exist.
+
+    Parameters
+    ----------
+    env
+        Environment name.
+    principal
+        The authenticated caller.
+    service
+        The stored credential service.
+
+    Returns
+    -------
+    list of StoredCredentialListOut
+        At most 200 stored versions' lines, grouped.
+    """
+    return [
+        StoredCredentialListOut(
+            id=group.id,
+            repository=group.repository,
+            path=group.path,
+            line=group.line,
+            rule=group.rule,
+            commit=group.commit,
+            project_version_id=group.project_version_id,
+            versions=group.versions,
+            found_at=group.found_at,
+        )
+        for group in service.groups(principal, env)
+    ]
+
+
+@router.post(
+    "/stored-credentials/{credential_id}/rotated",
+    response_model=StoredCredentialRotatedOut,
+    responses=errors(403, 404),
+)
+def mark_stored_credential_rotated(
+    env: str,
+    credential_id: uuid.UUID,
+    principal: PrincipalRef = Depends(get_principal),
+    service: StoredCredentialService = Depends(get_stored_credential_service),
+) -> StoredCredentialRotatedOut:
+    """Say that a stored credential was rotated, so it is no longer listed.
+
+    Marks every stored version's row of the same repository, file, line and rule, with who
+    and when, and records `CREDENTIAL_ROTATED` in the audit log. A later scan that finds the
+    line in another stored version lists it again. Rotate the credential where it was issued
+    first: this changes nothing in storage. Needs `MANAGE_ENVIRONMENT`. Answers 404 when the
+    environment or the row does not exist there.
+
+    Parameters
+    ----------
+    env
+        Environment name.
+    credential_id
+        The `id` the list or Needs your attention gave.
+    principal
+        The authenticated caller.
+    service
+        The stored credential service.
+
+    Returns
+    -------
+    StoredCredentialRotatedOut
+        How many rows were marked.
+    """
+    return StoredCredentialRotatedOut(marked=service.mark_rotated(principal, env, credential_id))
 
 
 # Each list route declares and documents its own query parameters, which the OpenAPI document and

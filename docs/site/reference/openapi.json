@@ -19302,6 +19302,205 @@
         }
       }
     },
+    "/api/v1/environments/{env}/stored-credentials": {
+      "get": {
+        "tags": [
+          "deploys"
+        ],
+        "summary": "List the lines of stored project versions that look like a credential, newest first",
+        "description": "The scan of the versions deployed before credentials were scanned finds them; each is one line of one file of one repository, in every stored version that holds it, until someone marks it rotated. Never a value: the file, line, rule and commit. Needs `READ_ENVIRONMENT`. Answers 404 when the environment does not exist.",
+        "operationId": "list_stored_credentials_api_v1_environments__env__stored_credentials_get",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "At most 200 stored versions' lines, grouped.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StoredCredentialListOut"
+                  },
+                  "title": "Response List Stored Credentials Api V1 Environments  Env  Stored Credentials Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/environments/{env}/stored-credentials/{credential_id}/rotated": {
+      "post": {
+        "tags": [
+          "deploys"
+        ],
+        "summary": "Say that a stored credential was rotated, so it is no longer listed",
+        "description": "Marks every stored version's row of the same repository, file, line and rule, with who and when, and records `CREDENTIAL_ROTATED` in the audit log. A later scan that finds the line in another stored version lists it again. Rotate the credential where it was issued first: this changes nothing in storage. Needs `MANAGE_ENVIRONMENT`. Answers 404 when the environment or the row does not exist there.",
+        "operationId": "mark_stored_credential_rotated_api_v1_environments__env__stored_credentials__credential_id__rotated_post",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "credential_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Credential Id"
+            },
+            "description": "The `id` the list or Needs your attention gave."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "How many rows were marked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoredCredentialRotatedOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/deploys": {
       "get": {
         "tags": [
@@ -28359,7 +28558,7 @@
           "home"
         ],
         "summary": "Show what needs your attention",
-        "description": "Everyone sees the jobs whose newest finished run failed in the last seven days, in every environment they may read (`READ_ENVIRONMENT`), by the rule of `GET /api/v1/runs/failed`, and there the repositories whose newest finished deploy or rollback failed (dry runs do not count). A job, deploy or check that failed several times in a row is one row: the newest failure, with `count` and `since` saying how many and since when. Everyone who may read an environment also sees there, for 30 days after the upgrade's scan found it, each line of a project version deployed before credentials were scanned that looks like a credential (`credential_stored`, with `credential` naming the file, line, rule and commit): rotate that credential. An administrator also sees the late tables, the checks whose newest result failed or errored, the open recovery links, the lost workers and their own queries that failed in that time. Anyone else also sees the late tables and failed checks among the tables they read in the last seven days or opened, and their own queries that failed in that time. A row you may no longer read is left out, never refused. At most 50 rows, newest first. A task or CI token is refused with 403: this is a person's list.",
+        "description": "Everyone sees the jobs whose newest finished run failed in the last seven days, in every environment they may read (`READ_ENVIRONMENT`), by the rule of `GET /api/v1/runs/failed`, and there the repositories whose newest finished deploy or rollback failed (dry runs do not count). A job, deploy or check that failed several times in a row is one row: the newest failure, with `count` and `since` saying how many and since when. Everyone who may read an environment also sees there each line of a project version deployed before credentials were scanned that looks like a credential (`credential_stored`, with `credential` naming the file, line, rule and commit), until someone who may manage the environment marks it rotated (`credential.actions` holds `rotate` for them; `POST /api/v1/environments/{env}/stored-credentials/{id}/rotated`). An administrator also sees the late tables, the checks whose newest result failed or errored, the open recovery links, the lost workers and their own queries that failed in that time. Anyone else also sees the late tables and failed checks among the tables they read in the last seven days or opened, and their own queries that failed in that time. A row you may no longer read is left out, never refused. At most 50 rows, newest first. A task or CI token is refused with 403: this is a person's list.",
         "operationId": "read_attention_api_v1_home_attention_get",
         "parameters": [
           {
@@ -30032,7 +30231,8 @@
           "PROFILE_PICTURE_SET",
           "PROFILE_PICTURE_REMOVED",
           "REPOSITORY_PROBE_REQUESTED",
-          "DEPLOY_KEY_GENERATED"
+          "DEPLOY_KEY_GENERATED",
+          "CREDENTIAL_ROTATED"
         ],
         "title": "AuditEventFilter"
       },
@@ -30315,6 +30515,7 @@
           "PROFILE_PICTURE_REMOVED",
           "REPOSITORY_PROBE_REQUESTED",
           "DEPLOY_KEY_GENERATED",
+          "CREDENTIAL_ROTATED",
           "UNKNOWN"
         ],
         "title": "AuditEventType",
@@ -41221,8 +41422,79 @@
         "title": "StorageConfigIn",
         "description": "Storage configuration as accepted from a client."
       },
+      "StoredCredentialListOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id",
+            "description": "What `POST …/stored-credentials/{id}/rotated` takes."
+          },
+          "repository": {
+            "type": "string",
+            "title": "Repository",
+            "description": "The repository's name."
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "The file's path in the repository."
+          },
+          "line": {
+            "type": "integer",
+            "title": "Line",
+            "description": "The line, from 1."
+          },
+          "rule": {
+            "type": "string",
+            "title": "Rule",
+            "description": "The id of the gitleaks rule that matched, such as `aws-access-token`."
+          },
+          "commit": {
+            "type": "string",
+            "title": "Commit",
+            "description": "The commit of the newest stored version that holds it."
+          },
+          "project_version_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Project Version Id",
+            "description": "That version's id."
+          },
+          "versions": {
+            "type": "integer",
+            "title": "Versions",
+            "description": "How many stored versions hold it."
+          },
+          "found_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Found At",
+            "description": "When the scan found it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "repository",
+          "path",
+          "line",
+          "rule",
+          "commit",
+          "project_version_id",
+          "versions",
+          "found_at"
+        ],
+        "title": "StoredCredentialListOut",
+        "description": "One line of a stored project version that looks like a credential, not marked rotated."
+      },
       "StoredCredentialOut": {
         "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "What `POST …/stored-credentials/{id}/rotated` takes."
+          },
           "repository": {
             "type": "string",
             "title": "Repository",
@@ -41252,10 +41524,19 @@
             "type": "integer",
             "title": "Versions",
             "description": "How many stored versions hold it."
+          },
+          "actions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Actions",
+            "description": "`rotate` when you may manage the environment, so may mark it rotated."
           }
         },
         "type": "object",
         "required": [
+          "id",
           "repository",
           "path",
           "line",
@@ -41265,6 +41546,21 @@
         ],
         "title": "StoredCredentialOut",
         "description": "The line a `credential_stored` row of Needs your attention is about."
+      },
+      "StoredCredentialRotatedOut": {
+        "properties": {
+          "marked": {
+            "type": "integer",
+            "title": "Marked",
+            "description": "How many rows (one per stored version) were marked; 0 when someone marked them before."
+          }
+        },
+        "type": "object",
+        "required": [
+          "marked"
+        ],
+        "title": "StoredCredentialRotatedOut",
+        "description": "What marking a stored credential rotated did."
       },
       "SubjectPrincipalOut": {
         "properties": {

@@ -51,6 +51,7 @@ Usage: `lakana [OPTIONS] COMMAND [ARGS]...`
 - [`lakana deploys`](cli/lakana-deploys.md): Deploy history.
 - [`lakana deployments`](cli/lakana-deployments.md): Current deployments and the identity each one runs as.
 - [`lakana project-version`](cli/lakana-project-version.md): Immutable project versions.
+- [`lakana stored-credential`](cli/lakana-stored-credential.md): Lines of stored project versions that look like a credential.
 - [`lakana runs`](cli/lakana-runs.md): Runs of deployed project versions.
 - [`lakana scheduler`](cli/lakana-scheduler.md): The scheduler role.
 - [`lakana worker`](cli/lakana-worker.md): The workers of this instance.

@@ -18,6 +18,8 @@ export type AttentionKind =
 
 /** The line a `credential_stored` row is about. */
 interface StoredCredentialOut {
+  /** What {@link markCredentialRotated} takes. */
+  readonly id: string;
   /** The repository. */
   readonly repository: string;
   /** The file's path in the repository. */
@@ -30,6 +32,8 @@ interface StoredCredentialOut {
   readonly commit: string;
   /** How many stored versions hold it. */
   readonly versions: number;
+  /** `rotate` when the person may manage the environment, so may mark it rotated. */
+  readonly actions: readonly string[];
 }
 
 /** One row of Needs your attention. */
@@ -166,4 +170,30 @@ export async function getWork(): Promise<WorkOut> {
  */
 export async function getGetStarted(): Promise<GetStartedOut> {
   return api.request<GetStartedOut>("GET", "/api/v1/home/get-started");
+}
+
+/** What marking a stored credential rotated did. */
+export interface StoredCredentialRotatedOut {
+  /** How many stored versions' rows were marked; 0 when someone marked them before. */
+  readonly marked: number;
+}
+
+/**
+ * Says that a stored credential was rotated, so Needs your attention no longer lists it. The
+ * server records it in the audit log.
+ *
+ * @param environment - The environment.
+ * @param id - The row's `credential.id`.
+ * @returns How many rows were marked.
+ * @throws {ApiError} for a refusal: 403 without the right to manage the environment, 404 for a
+ *   row that is gone.
+ */
+export function markCredentialRotated(
+  environment: string,
+  id: string,
+): Promise<StoredCredentialRotatedOut> {
+  return api.request<StoredCredentialRotatedOut>(
+    "POST",
+    `/api/v1/environments/${encodeURIComponent(environment)}/stored-credentials/${encodeURIComponent(id)}/rotated`,
+  );
 }

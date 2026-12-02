@@ -143,6 +143,7 @@ class AuditEventType(enum.StrEnum):
     PROFILE_PICTURE_REMOVED = "PROFILE_PICTURE_REMOVED"
     REPOSITORY_PROBE_REQUESTED = "REPOSITORY_PROBE_REQUESTED"
     DEPLOY_KEY_GENERATED = "DEPLOY_KEY_GENERATED"
+    CREDENTIAL_ROTATED = "CREDENTIAL_ROTATED"
     UNKNOWN = "UNKNOWN"
     """Read only: a stored type this release does not know, which a newer release wrote before a
     downgrade (#613). Never written (`StoredEventType` refuses it); the stored text is read

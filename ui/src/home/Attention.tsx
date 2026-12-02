@@ -8,10 +8,17 @@ import { type JSX, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
-import { type AttentionItemOut, type AttentionKind, getAttention } from "../api";
+import {
+  type AttentionItemOut,
+  type AttentionKind,
+  getAttention,
+  markCredentialRotated,
+} from "../api";
 import { runsTabPath } from "../jobs/paths";
 import { Loaded } from "../shell/Loaded";
+import { PendingButton } from "../shell/PendingButton";
 import { useWhen } from "../shell/useWhen";
+import { VisibleText } from "../shell/VisibleText";
 import { StatusLabel } from "../status/StatusLabel";
 import type { StatusKind } from "../status/status";
 import { attentionPath } from "./links";
@@ -77,6 +84,65 @@ function useSince(): (iso: string) => string {
   };
 }
 
+/** Properties of {@link RotatedButton}. */
+interface RotatedButtonProps {
+  /** The row. */
+  readonly item: AttentionItemOut;
+  /** Reads the list again once the server marked it. */
+  readonly onMarked: () => void;
+}
+
+/**
+ * I rotated it, on a stored credential's row for a person who may manage its environment: says
+ * that the credential was rotated, so the row goes away once the list is read again. A refusal
+ * shows beside the button.
+ *
+ * @param props - The row and what to do after.
+ * @param props.item - The row.
+ * @param props.onMarked - Reads the list again.
+ * @returns The button, or nothing for a row the person may not mark.
+ */
+function RotatedButton({ item, onMarked }: RotatedButtonProps): JSX.Element | null {
+  const { t } = useTranslation();
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const credential = item.credential;
+  if (!credential?.actions.includes("rotate") || item.environment === null) {
+    return null;
+  }
+  const environment = item.environment;
+  return (
+    <span className="attention-rotate">
+      <PendingButton
+        className="button"
+        pending={pending}
+        aria-label={t("home.attention.rotatedName", { path: credential.path })}
+        onPress={() => {
+          setPending(true);
+          setFailed(null);
+          markCredentialRotated(environment, credential.id).then(
+            () => {
+              setPending(false);
+              onMarked();
+            },
+            (error: unknown) => {
+              setPending(false);
+              setFailed(error instanceof Error ? error.message : String(error));
+            },
+          );
+        }}
+      >
+        {t("home.attention.rotated")}
+      </PendingButton>
+      {failed !== null && (
+        <span className="attention-rotate-error" role="alert">
+          <VisibleText text={failed} />
+        </span>
+      )}
+    </span>
+  );
+}
+
 /** Properties of {@link Rows}. */
 interface RowsProps {
   /** Every row the server sent, newest first. */
@@ -87,6 +153,8 @@ interface RowsProps {
   readonly expanded: boolean;
   /** Shows every row, or only the newest five again. */
   readonly setExpanded: (expanded: boolean) => void;
+  /** Reads the list again, after a row was marked rotated. */
+  readonly reload: () => void;
 }
 
 /**
@@ -101,9 +169,10 @@ interface RowsProps {
  * @param props.truncated - Whether more were left out.
  * @param props.expanded - Whether every row is shown.
  * @param props.setExpanded - Shows every row or only the newest five.
+ * @param props.reload - Reads the list again.
  * @returns The table and its foot.
  */
-function Rows({ items, truncated, expanded, setExpanded }: RowsProps): JSX.Element {
+function Rows({ items, truncated, expanded, setExpanded, reload }: RowsProps): JSX.Element {
   const { t } = useTranslation();
   const when = useWhen();
   const since = useSince();
@@ -158,10 +227,19 @@ function Rows({ items, truncated, expanded, setExpanded }: RowsProps): JSX.Eleme
                 environment={item.environment}
                 second={secondLine(item)}
                 aside={
-                  <StatusLabel
-                    kind={GLYPHS[item.kind]}
-                    label={t(`home.attention.kinds.${item.kind}`)}
-                  />
+                  <>
+                    <StatusLabel
+                      kind={GLYPHS[item.kind]}
+                      label={t(`home.attention.kinds.${item.kind}`)}
+                    />
+                    <RotatedButton
+                      item={item}
+                      onMarked={() => {
+                        document.getElementById(table)?.closest<HTMLElement>("[tabindex]")?.focus();
+                        reload();
+                      }}
+                    />
+                  </>
                 }
                 focusable={to === null}
               />
@@ -234,6 +312,7 @@ export function Attention(): JSX.Element {
               truncated={found.truncated}
               expanded={expanded}
               setExpanded={setExpanded}
+              reload={attention.reload}
             />
           )
         }

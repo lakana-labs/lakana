@@ -72,6 +72,7 @@ Every name the `lakana` package exports and every resource of its client, with t
 | `client.deployments` | [Deploys](deploys.md) | Current project versions per repository. |
 | `client.project_versions` | [Deploys](deploys.md) | Immutable project versions and their manifests. |
 | `client.orphans` | [Deploys](deploys.md) | Tables earlier project versions produced that current ones do not. |
+| `client.stored_credentials` | [Deploys](deploys.md) | The lines of stored project versions that look like a credential, until marked rotated. |
 | `client.runs` | [Runs](runs.md) | Start, follow, cancel and resume runs. |
 | `client.scheduler` | [Runs](runs.md) | The scheduler role's status (admin). |
 | `client.workers` | [Runs](runs.md) | The workers of this instance (admin). |
@@ -80,4 +81,4 @@ Every name the `lakana` package exports and every resource of its client, with t
 
 ## Data classes
 
-[Data classes](data-classes.md): the 198 classes the methods return or take besides plain values, with their fields.
+[Data classes](data-classes.md): the 199 classes the methods return or take besides plain values, with their fields.

@@ -72,7 +72,21 @@ def test_a_password_in_a_url_is_found_by_lakanas_own_rule() -> None:
     assert hide(text, found)[0] == f'connect("postgresql://admin:{HIDDEN}@db.example.com/sales")\n'
 
 
-@pytest.mark.parametrize("placeholder", ["${PASSWORD}", "{{ password }}", "<password>", "****"])
+@pytest.mark.parametrize(
+    "placeholder",
+    [
+        "${DB_PASSWORD}",
+        "$DB_PASSWORD",
+        "{{password}}",
+        "<password>",
+        "%DB_PASSWORD%",
+        "**********",
+        "xxxxxxxxxx",
+        "password12",
+        "changeme99",
+        "Secret2026",
+    ],
+)
 def test_a_placeholder_in_a_url_is_no_credential(placeholder: str) -> None:
     """A variable, a template, an angle-bracketed name or stars stand in for the password.
 
@@ -82,6 +96,30 @@ def test_a_placeholder_in_a_url_is_no_credential(placeholder: str) -> None:
         What stands in the password's place.
     """
     assert scan_text("assets/a.py", f"x = 'postgresql://admin:{placeholder}@db/x'\n") == []
+
+
+@pytest.mark.parametrize(
+    ("password", "found"),
+    [
+        ("pw12345", False),
+        ("abcdefgh", False),
+        ("abcdefgh1", True),
+        ("aaaaaaaaaaaaaaaaaaaa", False),
+        ("Tr0ub4dor3", True),
+    ],
+)
+def test_a_urls_password_needs_8_characters_and_some_randomness(password: str, found: bool) -> None:
+    """Shorter than 8, or not above 3 bits a character (8 different ones give 3.0): no match.
+
+    Parameters
+    ----------
+    password
+        The password in the URL.
+    found
+        Whether `url-credentials` finds it.
+    """
+    text = f"x = 'postgresql://etl:{password}@db/sales'\n"
+    assert bool(scan_text("assets/a.py", text)) is found
 
 
 def test_a_comment_in_the_files_syntax_excuses_its_line_only() -> None:

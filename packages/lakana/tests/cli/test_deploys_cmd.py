@@ -1642,3 +1642,64 @@ def test_deploys_show_names_each_line_that_looked_like_a_credential(tmp_path: Pa
         invoke(state, "--output", "json", "deploys", "show", _ID, "--env", "dev").stdout
     )
     assert as_json["credentials"] == found
+
+
+_STORED: dict[str, str | int] = {
+    "id": "6f1c2b9e-0d3a-4c5b-8e7f-1a2b3c4d5e6f",
+    "repository": "analytics",
+    "path": "assets/gold/station_ranking.sql",
+    "line": 3,
+    "rule": "aws-access-token",
+    "commit": "c" * 40,
+    "project_version_id": "7f3e2d1c-0b9a-4876-9543-210fedcba987",
+    "versions": 2,
+    "found_at": "2026-12-01T09:00:00+00:00",
+}
+
+
+def test_stored_credential_list_prints_each_line(tmp_path: Path) -> None:
+    """The id to mark, the file, line and rule; as JSON every field."""
+    api = FakeApi()
+    api.on("GET", "/api/v1/environments/dev/stored-credentials", json=[_STORED])
+    state = make_state(tmp_path, api)
+    shown = _plain(invoke(state, "stored-credential", "list", "--env", "dev", env=_CI).stdout)
+    assert "assets/gold/station_ranking.sql" in shown
+    assert "aws-access-token" in shown
+    as_json = json.loads(
+        invoke(state, "--output", "json", "stored-credential", "list", "--env", "dev").stdout
+    )
+    assert [row["id"] for row in as_json] == [_STORED["id"]]
+
+
+@pytest.mark.parametrize(
+    ("marked", "said"),
+    [(2, "Marked rotated in 2 stored version(s)."), (0, "It was already marked rotated.")],
+)
+def test_stored_credential_rotated_says_what_it_marked(
+    tmp_path: Path, marked: int, said: str
+) -> None:
+    """The count of rows marked, or that someone marked them before; JSON carries the count.
+
+    Parameters
+    ----------
+    tmp_path
+        Pytest's per-test directory.
+    marked
+        What the server answers.
+    said
+        What the CLI prints.
+    """
+    api = FakeApi()
+    credential_id = str(_STORED["id"])
+    path = f"/api/v1/environments/dev/stored-credentials/{credential_id}/rotated"
+    api.on("POST", path, json={"marked": marked})
+    state = make_state(tmp_path, api)
+    result = invoke(state, "stored-credential", "rotated", credential_id, "--env", "dev", env=_CI)
+    assert result.exit_code == 0, result.output
+    assert result.stdout.strip() == said
+    as_json = json.loads(
+        invoke(
+            state, "--output", "json", "stored-credential", "rotated", credential_id, "--env", "dev"
+        ).stdout
+    )
+    assert as_json == {"marked": marked}

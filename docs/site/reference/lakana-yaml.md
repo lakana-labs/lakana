@@ -327,13 +327,14 @@ An asset's own `health:` goes over it, signal by signal, and only an asset can n
 
 ## `secrets_scan`
 
-What a deploy does with a project file line that looks like a credential, by gitleaks' rules
+What a deploy does with a project file line that looks like a credential, by gitleaks' rules and
+Lakana's one addition for a password in a URL
 ([Keep credentials out of project files](../how-to/keep-credentials-out-of-project-files.md)):
 
 | Key | Default | What it does |
 |---|---|---|
 | `on_match` | `warn` | `warn`: the deploy goes ahead and warns once per line, naming the file, the line and the rule. `block`: the deploy (and a dry run) is refused with the same lines. |
-| `allow` | `[]` | Paths and patterns, from the repository's root, of files whose matches are no credentials. `*` matches within one folder, `?` one character, `**` any depth; a path that ends with `/` names a folder and everything in it. At most 200 patterns of 500 characters each; no leading `/`, no `..` part, no backslash. |
+| `allow` | `[]` | Paths and patterns of paths, from the repository's root, of files whose matches are no credentials (never patterns of values, which could excuse any credential they match). `*` matches within one folder, `?` one character, `**` any depth; a path that ends with `/` names a folder and everything in it. At most 200 patterns of 500 characters each; no leading `/`, no `..` part, no backslash. |
 
 `secrets_scan: block` and `secrets_scan: warn` are short for `on_match: block` and `on_match: warn`.
 An `environments:` override merges key by key, so `secrets_scan: block` there keeps the top level's

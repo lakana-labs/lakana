@@ -4,9 +4,10 @@
 files that looked like a credential and each one a comment or `secrets_scan: allow:` excused.
 `job_versions.credential_scan_json` records the same for the version; a version without one has
 not been scanned, and Lakana withholds its files' texts. Both start empty: the worker's sweep
-scans each version deployed before (`lakana_core.projects.credential_sweep`). `stored_credentials`
-holds each line that sweep finds, for Needs your attention; `credential_texts` the values found in
-each text Lakana shows, by the text's digest, which a read applies without scanning.
+scans each version deployed before (`lakana_core.projects.credential_sweep`).
+`stored_credentials` holds each line that sweep finds, for Needs your attention until someone marks
+it rotated; `credential_texts` the values found in each text Lakana shows, by the text's digest,
+which a read applies without scanning.
 
 Revision ID: 9e4a7c2d1b58
 Revises: 9e2c5a7d1b40
@@ -44,7 +45,10 @@ def upgrade() -> None:
         sa.Column("line", sa.Integer(), nullable=False),
         sa.Column("rule", sa.String(length=100), nullable=False),
         sa.Column("found_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("rotated_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("rotated_by", sa.Uuid(), nullable=True),
         sa.ForeignKeyConstraint(["job_version_id"], ["job_versions.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["rotated_by"], ["principals.id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(["environment_id"], ["environments.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )

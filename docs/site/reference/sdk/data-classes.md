@@ -2192,6 +2192,24 @@ What an administrator sees of the instance beyond its state.
 | `memory_limit_bytes` | `int | None` | Their limits, added up; `None` when an alive worker reports no limit or none is alive. |
 | `workers` | `list[WorkerInfo]` | Every registered worker, as `client.workers.list()` lists them. |
 
+## `StoredCredential`
+
+A line of stored project versions that looks like a credential, not marked rotated.
+
+Lakana found it when it scanned the versions deployed before it checked files for credentials. It shows the value as ``••••`` everywhere; rotate the credential, then mark it rotated with `StoredCredentials.mark_rotated`.
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | `str` | What `StoredCredentials.mark_rotated` takes. |
+| `repository` | `str` | The repository. |
+| `path` | `str` | The file's path in the repository. |
+| `line` | `int` | The line, from 1. |
+| `rule` | `str` | The id of the gitleaks rule that matched, such as ``aws-access-token``. |
+| `commit` | `str` | The commit of the newest stored version that holds it. |
+| `project_version_id` | `str` | That version's id. |
+| `versions` | `int` | How many stored versions hold it. |
+| `found_at` | `datetime` | When the scan found it. |
+
 ## `SubjectPrincipal`
 
 The principal a grant, row filter or column mask is for.

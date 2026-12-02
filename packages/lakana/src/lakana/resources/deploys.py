@@ -24,6 +24,7 @@ from lakana._models import (
     Orphan,
     Orphans,
     ProjectVersion,
+    StoredCredential,
 )
 from lakana._routes import ROUTES
 from lakana.errors import DeployFailed, JobStartsNotRecorded
@@ -671,6 +672,94 @@ class ProjectVersions:
             created_at=datetime.fromisoformat(data["created_at"]),
             manifest=data["manifest"],
         )
+
+
+_StoredCredentialList = list[StoredCredential]
+"""The return type of `StoredCredentials.list`, named outside the class whose `list` method would
+shadow the builtin in its annotations."""
+
+
+class StoredCredentials:
+    """The lines of stored project versions that look like a credential, until marked rotated.
+
+    Parameters
+    ----------
+    transport
+        The HTTP transport.
+    """
+
+    def __init__(self, transport: HttpTransport) -> None:
+        self._transport = transport
+
+    def list(self, environment: str) -> _StoredCredentialList:
+        """List the stored credentials of an environment that no one has marked rotated.
+
+        Parameters
+        ----------
+        environment
+            Environment name.
+
+        Returns
+        -------
+        list of StoredCredential
+            Newest first.
+
+        Raises
+        ------
+        lakana.errors.PermissionDenied
+            If you may not read the environment.
+        lakana.errors.NotFound
+            If the environment does not exist.
+        """
+        response = self._transport.request(
+            ROUTES["stored_credentials.list"], path_params={"env": environment}
+        )
+        return [
+            StoredCredential(
+                id=item["id"],
+                repository=item["repository"],
+                path=item["path"],
+                line=item["line"],
+                rule=item["rule"],
+                commit=item["commit"],
+                project_version_id=item["project_version_id"],
+                versions=item["versions"],
+                found_at=datetime.fromisoformat(item["found_at"]),
+            )
+            for item in response.json()
+        ]
+
+    def mark_rotated(self, environment: str, credential_id: str) -> int:
+        """Say that a stored credential was rotated, so it is no longer listed.
+
+        Rotate the credential where it was issued first: this changes nothing in storage. The
+        mark is recorded in the audit log, and a later scan that finds the line in another
+        stored version lists it again.
+
+        Parameters
+        ----------
+        environment
+            Environment name.
+        credential_id
+            The `StoredCredential.id`.
+
+        Returns
+        -------
+        int
+            How many stored versions' rows were marked; 0 when someone marked them before.
+
+        Raises
+        ------
+        lakana.errors.PermissionDenied
+            If you may not manage the environment.
+        lakana.errors.NotFound
+            If the environment or the stored credential does not exist there.
+        """
+        response = self._transport.request(
+            ROUTES["stored_credentials.mark_rotated"],
+            path_params={"env": environment, "credential_id": credential_id},
+        )
+        return int(response.json()["marked"])
 
 
 class OrphanTables:

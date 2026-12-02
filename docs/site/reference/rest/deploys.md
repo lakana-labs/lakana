@@ -323,6 +323,57 @@ Answer fields: `OrphansOut`
 | `hidden` | whole number | yes | Orphans the caller may not read. |
 | `next_cursor` | text or null | no | Pass back as ``cursor`` for the next page; `None` on the last. |
 
+## `GET /api/v1/environments/{env}/stored-credentials`
+
+List the lines of stored project versions that look like a credential, newest first
+
+The scan of the versions deployed before credentials were scanned finds them; each is one line of one file of one repository, in every stored version that holds it, until someone marks it rotated. Never a value: the file, line, rule and commit. Needs `READ_ENVIRONMENT`. Answers 404 when the environment does not exist.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | Environment name. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `200` | At most 200 stored versions' lines, grouped. | list of `StoredCredentialListOut` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+
+## `POST /api/v1/environments/{env}/stored-credentials/{credential_id}/rotated`
+
+Say that a stored credential was rotated, so it is no longer listed
+
+Marks every stored version's row of the same repository, file, line and rule, with who and when, and records `CREDENTIAL_ROTATED` in the audit log. A later scan that finds the line in another stored version lists it again. Rotate the credential where it was issued first: this changes nothing in storage. Needs `MANAGE_ENVIRONMENT`. Answers 404 when the environment or the row does not exist there.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | Environment name. |
+| `credential_id` | path | yes | text (uuid) | The `id` the list or Needs your attention gave. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `200` | How many rows were marked. | `StoredCredentialRotatedOut` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+
+Answer fields: `StoredCredentialRotatedOut`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `marked` | whole number | yes | How many rows (one per stored version) were marked; 0 when someone marked them before. |
+
 ## `GET /api/v1/deploys`
 
 List the deploys of every environment you may read

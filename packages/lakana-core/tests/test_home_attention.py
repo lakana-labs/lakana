@@ -1025,7 +1025,7 @@ def _stored(session: Session, version: JobVersion, found_at: datetime, line: int
 def test_a_stored_credential_is_one_row_per_line_with_its_newest_version(
     svc: AttentionService, admin: PrincipalRef, session: Session
 ) -> None:
-    """Versions that hold the same line are one row; a line found over 30 days ago is gone."""
+    """Versions that hold the same line are one row; a line marked rotated is gone, however old."""
     repo, older = deployed_job(session, "prod", "analytics", "nightly")
     older.created_at = _ago(days=1)
     newer = JobVersion(
@@ -1043,6 +1043,12 @@ def test_a_stored_credential_is_one_row_per_line_with_its_newest_version(
     for version in (older, newer):
         _stored(session, version, _ago(hours=2))
     _stored(session, older, _ago(days=31), line=9)
+    rotated = session.scalars(select(StoredCredential).where(StoredCredential.line == 9)).one()
+    rotated.rotated_at = _ago(days=1)
+    session.commit()
+    newest = session.scalars(
+        select(StoredCredential).where(StoredCredential.job_version_id == newer.id)
+    ).one()
     items, _ = svc.for_caller(admin)
     assert items == [
         AttentionItem(
@@ -1052,7 +1058,14 @@ def test_a_stored_credential_is_one_row_per_line_with_its_newest_version(
             str(newer.id),
             _ago(hours=2),
             stored=StoredCredentialItem(
-                "analytics", "assets/gold/f.sql", 3, "aws-access-token", "c" * 40, 2
+                str(newest.id),
+                "analytics",
+                "assets/gold/f.sql",
+                3,
+                "aws-access-token",
+                "c" * 40,
+                2,
+                ("rotate",),
             ),
         )
     ]
@@ -1071,5 +1084,7 @@ def test_a_reader_sees_stored_credentials_only_where_they_may_read_the_environme
     assert [(item.kind, item.environment, item.ref) for item in items] == [
         ("credential_stored", "dev", str(seen.id))
     ]
+    assert items[0].stored is not None
+    assert items[0].stored.actions == ()
     nobody = person(session, "nora")
     assert svc.for_caller(nobody) == ([], False)

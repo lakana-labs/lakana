@@ -145,6 +145,8 @@ SHOWN_FIELDS: frozenset[str] = frozenset(
         "label_language",
         # the language a description or label edit was made in: a tag, never the text
         "language",
+        # the line of a file a stored credential was found on (#561)
+        "line",
         # the sign-in link a browser session began with (`lakana_core.identity.sessions`)
         "link_id",
         # how many people's links to the identity provider stopped counting when the server
@@ -188,6 +190,8 @@ SHOWN_FIELDS: frozenset[str] = frozenset(
         "requested_from",
         "resumed_from_run_id",
         "role",
+        # the gitleaks rule a stored credential matched (#561), never the value
+        "rule",
         "rule_id",
         "rule_ids",
         "run_as",

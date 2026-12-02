@@ -162,9 +162,11 @@ a time until all are done; two sweeps that overlap split the versions). Nothing 
 blocked. **Until a version is scanned, Lakana does not show its files' texts:** Defined in and
 the project version say `not_scanned` ("Lakana has not yet checked this file for credentials"),
 and the version's other texts are left out. Each line the scan finds is hidden from then on,
-logged with the code `credential_stored`, and listed under **Needs your attention** on Home for 30
-days, for everyone who may read its environment, with the file, the line and the commit. **Rotate
-each of those credentials:** it has been stored since that deploy. A version whose code archive
+logged with the code `credential_stored`, and listed under **Needs your attention** on Home, for
+everyone who may read its environment, with the file, the line and the commit, until someone who
+may manage the environment marks it rotated (**I rotated it** on the row, `lakana
+stored-credential rotated ID`, or the REST API; the audit log records it as `CREDENTIAL_ROTATED`).
+**Rotate each of those credentials:** it has been stored since that deploy. A version whose code archive
 is gone from storage or damaged is recorded as unread: its findings are not known, but the texts
 Lakana shows of it are checked all the same, from the database.
 

@@ -3694,6 +3694,47 @@ class ProjectVersion:
 
 
 @dataclass(frozen=True)
+class StoredCredential:
+    """A line of stored project versions that looks like a credential, not marked rotated.
+
+    Lakana found it when it scanned the versions deployed before it checked files for
+    credentials. It shows the value as ``••••`` everywhere; rotate the credential, then mark it
+    rotated with `StoredCredentials.mark_rotated`.
+
+    Parameters
+    ----------
+    id
+        What `StoredCredentials.mark_rotated` takes.
+    repository
+        The repository.
+    path
+        The file's path in the repository.
+    line
+        The line, from 1.
+    rule
+        The id of the gitleaks rule that matched, such as ``aws-access-token``.
+    commit
+        The commit of the newest stored version that holds it.
+    project_version_id
+        That version's id.
+    versions
+        How many stored versions hold it.
+    found_at
+        When the scan found it.
+    """
+
+    id: str
+    repository: str
+    path: str
+    line: int
+    rule: str
+    commit: str
+    project_version_id: str
+    versions: int
+    found_at: datetime
+
+
+@dataclass(frozen=True)
 class Orphan:
     """A table an earlier project version produced and the current one does not.
 

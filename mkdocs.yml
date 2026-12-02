@@ -212,6 +212,7 @@ nav:
               - reference/cli/lakana-deploys.md
               - reference/cli/lakana-deployments.md
               - reference/cli/lakana-project-version.md
+              - reference/cli/lakana-stored-credential.md
               - reference/cli/lakana-runs.md
               - reference/cli/lakana-scheduler.md
               - reference/cli/lakana-worker.md
