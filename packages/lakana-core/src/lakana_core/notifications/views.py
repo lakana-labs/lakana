@@ -30,6 +30,8 @@ class NotificationView:
         A short text on the last attempt; never the URL. `None` before the first attempt.
     delivered_at
         When it was delivered.
+    created_at
+        When the delivery was queued.
     """
 
     id: uuid.UUID
@@ -39,6 +41,7 @@ class NotificationView:
     max_attempts: int
     last_result: str | None
     delivered_at: datetime | None
+    created_at: datetime
 
 
 @dataclass(frozen=True)
@@ -81,6 +84,7 @@ def notification_view(row: NotificationDelivery) -> NotificationView:
         max_attempts=MAX_ATTEMPTS,
         last_result=row.last_result,
         delivered_at=row.delivered_at,
+        created_at=row.created_at,
     )
 
 
@@ -107,6 +111,7 @@ def delivery_view(row: NotificationDelivery, repository: str) -> DeliveryView:
         max_attempts=MAX_ATTEMPTS,
         last_result=row.last_result,
         delivered_at=row.delivered_at,
+        created_at=row.created_at,
         job=row.job,
         repository=repository,
         next_attempt_at=row.next_attempt_at,

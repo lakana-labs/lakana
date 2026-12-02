@@ -21752,7 +21752,7 @@
           "jobs"
         ],
         "summary": "Send a test message to a job's webhook",
-        "description": "Queues a test message and answers 202 with a delivery id; a worker sends it, and the delivery shows how it went. Needs `DEPLOY` on the environment; a CI token is always refused. Answers 404 when the environment, repository or job does not exist or is not deployed, and 409 when the job has no usable `notify:` setting in the environment.",
+        "description": "Queues a test message and answers 202 with a delivery id; a worker sends it, and the delivery shows how it went. Offered as `notify_test` in a job's `actions`. Needs `DEPLOY` on the environment; a CI token is always refused. Answers 404 when the environment, repository or job does not exist or is not deployed, and 409 when the job has no usable `notify:` setting in the environment.",
         "operationId": "notify_test_api_v1_environments__env__jobs__job__notify_test_post",
         "parameters": [
           {
@@ -32763,6 +32763,12 @@
             "title": "Delivered At",
             "description": "When it was delivered."
           },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "When the delivery was queued."
+          },
           "job": {
             "type": "string",
             "title": "Job",
@@ -32796,6 +32802,7 @@
           "max_attempts",
           "last_result",
           "delivered_at",
+          "created_at",
           "job",
           "repository",
           "next_attempt_at"
@@ -35792,7 +35799,7 @@
             },
             "type": "array",
             "title": "Actions",
-            "description": "The words of what the caller's rights allow on it: ``run``, ``pause``, ``resume``. Rights only, as for a table's `actions`: offer a control only when the word is listed and the job's state allows it (Pause for an unpaused job with a schedule, Resume for a paused one); the server decides every request again."
+            "description": "The words of what the caller's rights allow on it: ``run``, ``pause``, ``resume``, ``notify_test``. Rights only, as for a table's `actions`: offer a control only when the word is listed and the job's state allows it (Pause for an unpaused job with a schedule, Resume for a paused one). ``notify_test`` (send a test, for a caller who may deploy, never a CI token) is listed for a job without `notify` too: offer it only for a job with `notify`. The server decides every request again."
           },
           "commit_sha": {
             "type": "string",
@@ -36993,6 +37000,12 @@
             ],
             "title": "Delivered At",
             "description": "When it was delivered."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "When the delivery was queued."
           }
         },
         "type": "object",
@@ -37003,7 +37016,8 @@
           "attempts",
           "max_attempts",
           "last_result",
-          "delivered_at"
+          "delivered_at",
+          "created_at"
         ],
         "title": "NotificationOut",
         "description": "One notification of a run."

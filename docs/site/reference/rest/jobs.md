@@ -82,7 +82,7 @@ Answer fields: `JobOut`
 | `waiting_since` | text (date-time) or null | no | For a start that waits (``waiting`` or ``waiting to start``), when it was first asked for; a later request merges into it and keeps this time. Null otherwise. Who asked is not shown here. |
 | `waiting_trigger` | text or null | no | For a start that waits, what first asked for it: ``schedule``, ``api``, ``manual`` or ``deploy``, the request `waiting_since` names. Null otherwise, and for an older waiting start that merged several requests. The run that begins can run as another trigger: a schedule that merges into a start by hand makes it a scheduled run. |
 | `triggers` | list of `ScheduleTriggerOut` or `DeployTriggerOut` or `OnDemandTriggerOut` | yes | How the job starts, schedule first: a ``schedule`` trigger when the job has a schedule in this environment, a ``deploy`` trigger when it starts after each deploy here, and the ``on_demand`` trigger every job has, last. Kinds may be added. |
-| `actions` | list of text | no | The words of what the caller's rights allow on it: ``run``, ``pause``, ``resume``. Rights only, as for a table's `actions`: offer a control only when the word is listed and the job's state allows it (Pause for an unpaused job with a schedule, Resume for a paused one); the server decides every request again. |
+| `actions` | list of text | no | The words of what the caller's rights allow on it: ``run``, ``pause``, ``resume``, ``notify_test``. Rights only, as for a table's `actions`: offer a control only when the word is listed and the job's state allows it (Pause for an unpaused job with a schedule, Resume for a paused one). ``notify_test`` (send a test, for a caller who may deploy, never a CI token) is listed for a job without `notify` too: offer it only for a job with `notify`. The server decides every request again. |
 | `commit_sha` | text | yes | The commit of the project version deployed in the environment. |
 | `source_url` | text or null | yes | The link to ``lakana.yaml`` at that commit on the repository's git host; null for a repository without a known host. |
 | `notify` | `NotifyOut` or null | no | Where the job reports; null for a job without a usable `notify:`. |
@@ -182,7 +182,7 @@ Answer fields: `JobOut`
 | `waiting_since` | text (date-time) or null | no | For a start that waits (``waiting`` or ``waiting to start``), when it was first asked for; a later request merges into it and keeps this time. Null otherwise. Who asked is not shown here. |
 | `waiting_trigger` | text or null | no | For a start that waits, what first asked for it: ``schedule``, ``api``, ``manual`` or ``deploy``, the request `waiting_since` names. Null otherwise, and for an older waiting start that merged several requests. The run that begins can run as another trigger: a schedule that merges into a start by hand makes it a scheduled run. |
 | `triggers` | list of `ScheduleTriggerOut` or `DeployTriggerOut` or `OnDemandTriggerOut` | yes | How the job starts, schedule first: a ``schedule`` trigger when the job has a schedule in this environment, a ``deploy`` trigger when it starts after each deploy here, and the ``on_demand`` trigger every job has, last. Kinds may be added. |
-| `actions` | list of text | no | The words of what the caller's rights allow on it: ``run``, ``pause``, ``resume``. Rights only, as for a table's `actions`: offer a control only when the word is listed and the job's state allows it (Pause for an unpaused job with a schedule, Resume for a paused one); the server decides every request again. |
+| `actions` | list of text | no | The words of what the caller's rights allow on it: ``run``, ``pause``, ``resume``, ``notify_test``. Rights only, as for a table's `actions`: offer a control only when the word is listed and the job's state allows it (Pause for an unpaused job with a schedule, Resume for a paused one). ``notify_test`` (send a test, for a caller who may deploy, never a CI token) is listed for a job without `notify` too: offer it only for a job with `notify`. The server decides every request again. |
 | `commit_sha` | text | yes | The commit of the project version deployed in the environment. |
 | `source_url` | text or null | yes | The link to ``lakana.yaml`` at that commit on the repository's git host; null for a repository without a known host. |
 | `notify` | `NotifyOut` or null | no | Where the job reports; null for a job without a usable `notify:`. |
@@ -243,7 +243,7 @@ Answer fields: `JobOut`
 | `waiting_since` | text (date-time) or null | no | For a start that waits (``waiting`` or ``waiting to start``), when it was first asked for; a later request merges into it and keeps this time. Null otherwise. Who asked is not shown here. |
 | `waiting_trigger` | text or null | no | For a start that waits, what first asked for it: ``schedule``, ``api``, ``manual`` or ``deploy``, the request `waiting_since` names. Null otherwise, and for an older waiting start that merged several requests. The run that begins can run as another trigger: a schedule that merges into a start by hand makes it a scheduled run. |
 | `triggers` | list of `ScheduleTriggerOut` or `DeployTriggerOut` or `OnDemandTriggerOut` | yes | How the job starts, schedule first: a ``schedule`` trigger when the job has a schedule in this environment, a ``deploy`` trigger when it starts after each deploy here, and the ``on_demand`` trigger every job has, last. Kinds may be added. |
-| `actions` | list of text | no | The words of what the caller's rights allow on it: ``run``, ``pause``, ``resume``. Rights only, as for a table's `actions`: offer a control only when the word is listed and the job's state allows it (Pause for an unpaused job with a schedule, Resume for a paused one); the server decides every request again. |
+| `actions` | list of text | no | The words of what the caller's rights allow on it: ``run``, ``pause``, ``resume``, ``notify_test``. Rights only, as for a table's `actions`: offer a control only when the word is listed and the job's state allows it (Pause for an unpaused job with a schedule, Resume for a paused one). ``notify_test`` (send a test, for a caller who may deploy, never a CI token) is listed for a job without `notify` too: offer it only for a job with `notify`. The server decides every request again. |
 | `commit_sha` | text | yes | The commit of the project version deployed in the environment. |
 | `source_url` | text or null | yes | The link to ``lakana.yaml`` at that commit on the repository's git host; null for a repository without a known host. |
 | `notify` | `NotifyOut` or null | no | Where the job reports; null for a job without a usable `notify:`. |
@@ -254,7 +254,7 @@ Answer fields: `JobOut`
 
 Send a test message to a job's webhook
 
-Queues a test message and answers 202 with a delivery id; a worker sends it, and the delivery shows how it went. Needs `DEPLOY` on the environment; a CI token is always refused. Answers 404 when the environment, repository or job does not exist or is not deployed, and 409 when the job has no usable `notify:` setting in the environment.
+Queues a test message and answers 202 with a delivery id; a worker sends it, and the delivery shows how it went. Offered as `notify_test` in a job's `actions`. Needs `DEPLOY` on the environment; a CI token is always refused. Answers 404 when the environment, repository or job does not exist or is not deployed, and 409 when the job has no usable `notify:` setting in the environment.
 
 Parameters:
 
@@ -320,6 +320,7 @@ Answer fields: `DeliveryOut`
 | `max_attempts` | whole number | yes | Attempts before the delivery counts as failed. |
 | `last_result` | text or null | yes | A short text on the last attempt; never the URL. |
 | `delivered_at` | text (date-time) or null | yes | When it was delivered. |
+| `created_at` | text (date-time) | yes | When the delivery was queued. |
 | `job` | text | yes | The job. |
 | `repository` | text | yes | Repository name. |
 | `next_attempt_at` | text (date-time) or null | yes | When the next attempt is due; null once the delivery is over. |

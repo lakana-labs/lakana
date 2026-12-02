@@ -382,9 +382,10 @@ def notify_test(
     """Send a test message to a job's webhook.
 
     Queues a test message and answers 202 with a delivery id; a worker sends it, and the
-    delivery shows how it went. Needs `DEPLOY` on the environment; a CI token is always
-    refused. Answers 404 when the environment, repository or job does not exist or is not
-    deployed, and 409 when the job has no usable `notify:` setting in the environment.
+    delivery shows how it went. Offered as `notify_test` in a job's `actions`. Needs `DEPLOY`
+    on the environment; a CI token is always refused. Answers 404 when the environment,
+    repository or job does not exist or is not deployed, and 409 when the job has no usable
+    `notify:` setting in the environment.
 
     Parameters
     ----------

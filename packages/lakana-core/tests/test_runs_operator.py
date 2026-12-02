@@ -64,7 +64,7 @@ def _scope() -> CiScope:
 
 
 def test_the_words_are_fixed() -> None:
-    assert JOB_ACTIONS == ("run", "pause", "resume")
+    assert JOB_ACTIONS == ("run", "pause", "resume", "notify_test")
     assert RUN_ACTIONS == ("cancel", "resume")
     assert DEPLOY_ACTIONS == ("rollback", "undeploy")
 
@@ -73,7 +73,7 @@ def test_an_administrator_gets_every_word() -> None:
     authz = ActionAllowList(Action.RUN, Action.DEPLOY)
     rights = operator_rights_each(authz, _p(), ["dev"])["dev"]
 
-    assert job_actions(rights) == ("run", "pause", "resume")
+    assert job_actions(rights) == ("run", "pause", "resume", "notify_test")
     assert run_actions(rights) == ("cancel", "resume")
     assert deploy_actions(rights) == ("rollback", "undeploy")
 
@@ -83,6 +83,11 @@ def test_a_reader_gets_no_word() -> None:
 
     assert rights == OperatorRights(run=False, deploy=False)
     assert job_actions(rights) == run_actions(rights) == deploy_actions(rights) == ()
+
+
+def test_only_the_deploy_right_offers_a_test_of_the_webhook() -> None:
+    assert job_actions(OperatorRights(run=True, deploy=False)) == ("run",)
+    assert job_actions(OperatorRights(run=False, deploy=True)) == ("pause", "resume", "notify_test")
 
 
 def test_a_runner_may_start_and_cancel_but_not_pause() -> None:
