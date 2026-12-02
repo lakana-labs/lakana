@@ -606,6 +606,7 @@ def test_an_add_that_fills_nothing_records_the_column_and_a_later_value_fills_th
     assert _versions(world) == [(1, "Ada", None, True), (2, "Grace", "silver", True)]
 
 
+@pytest.mark.slow
 def test_a_set_back_fill_leaves_the_key_seen_so_a_later_value_opens_a_version(
     world: World,
 ) -> None:
