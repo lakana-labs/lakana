@@ -471,10 +471,9 @@ def sync_created_table(
             continue
         record = ScanRecord.from_json(scan)
         allow = () if record is None else record.allow
-        entry = _masked_entries(session, manifest, allow).get(dotted)
-        if entry is not None:
-            _apply_entry(session, row, entry, manifest_main_language(manifest))
-            return
+        entry = _masked_entries(session, manifest, allow)[dotted]
+        _apply_entry(session, row, entry, manifest_main_language(manifest))
+        return
 
 
 def edit_table(row: Table, text: str | None) -> tuple[int, int]:

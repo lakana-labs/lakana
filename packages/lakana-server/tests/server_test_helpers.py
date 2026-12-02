@@ -29,6 +29,9 @@ from lakana_core.models import (
     Repository,
     RepositoryKind,
 )
+from lakana_core.projects.credential_rules import RULE_SET
+from lakana_core.projects.credential_scan import ScanRecord
+from lakana_core.projects.credential_texts import store_spans, version_spans, version_texts
 from lakana_core.projects.source_map import ProjectFileRecord, write_source_map
 from lakana_server.browser_session import CSRF_HEADER, cookie_name
 from tests.conftest import AUTH_HEADER
@@ -530,8 +533,8 @@ def deploy_file(
     manifest has the asset `assets/<namespace path>/<name>.sql`, at the commit ``"a" * 40`` for
     the repository's first version in the environment and a new commit for each later one. Then
     it points the environment's deployment at that version and writes the source map with
-    `write_source_map`, as a deploy does (the `_deploy` pattern of
-    `tests/api/platform/test_graph.py`).
+    `write_source_map` and the credential scan's record and spans, as a deploy does (the
+    `_deploy` pattern of `tests/api/platform/test_graph.py`).
 
     Parameters
     ----------
@@ -594,9 +597,14 @@ def deploy_file(
         },
         code_uri="u",
         code_sha256="0" * 64,
+        credential_scan_json=ScanRecord(rules=RULE_SET).to_json(),
     )
     session.add(version)
     session.flush()
+    store_spans(
+        session,
+        version_spans(version_texts(version.manifest_json, [(record.path, record.text)])) or {},
+    )
     pointer = session.get(EnvironmentDeployment, (env_id, repo.id))
     if pointer is None:
         session.add(
