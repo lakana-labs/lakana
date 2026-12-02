@@ -63,7 +63,7 @@ layers:
   gold:
     reads: [silver, gold]
     write: [replace, append, merge, history, view]
-    kinds: [fact, dimension, wide]
+    kinds: [fact, dimension, wide, feature]
 # Table health runs at its defaults: every signal warns and none stops a run. To stop a run
 # whose row count falls outside the usual band, see the commented line in
 # assets/gold/fact_sales.sql and https://lakana-labs.github.io/lakana/reference/table-health/

@@ -32,7 +32,7 @@ layers:
   gold:
     reads: [silver, gold]
     write: [replace, append, merge, history, view]
-    kinds: [fact, dimension, wide]
+    kinds: [fact, dimension, wide, feature]
 ```
 
 - `reads`: the layers an asset may read (its SQL, its Python inputs and its `references:`).
@@ -107,8 +107,8 @@ says how many more there are. Fix them in passes, with `lakana deploy --dry-run`
 2. **Write modes.** A bronze asset written with `replace` either merges on a key (`write: merge`
    with `key:`) or appends (`write: append` with `watermark:`), or you add `replace` to
    `layers.bronze.write`.
-3. **Kinds.** Add `kind: staging` to silver tables and `kind: fact`, `dimension` or `wide` to gold
-   tables; remove `kind:` from bronze tables.
+3. **Kinds.** Add `kind: staging` to silver tables and `kind: fact`, `dimension`, `wide` or `feature` to
+   gold tables; remove `kind:` from bronze tables.
 4. **Reads.** A silver or gold asset that reads a source gets a bronze asset that loads it first;
    then it reads the bronze table. An ingestion asset (one that declares `connections`) belongs in
    bronze. A gold asset that reads bronze reads the silver table built from it.
@@ -137,8 +137,8 @@ Every message a deploy gives about the rules, with its next step:
 | A view not listed | ``` `bronze.orders_v` is a view (`materialize: view`), but layers.bronze.write allows only append and merge. Build it as a table, or add view to layers.bronze.write in lakana.yaml``` |
 | An empty `write` | ``` `bronze.orders` is in bronze, but layers.bronze.write is empty, so this project builds no bronze asset. Move the asset to another layer, or list its write mode in layers.bronze.write in lakana.yaml``` |
 | An artifact where `write` is empty | ``` `gold.churn_model` is in gold, but layers.gold.write is empty, so this project builds no gold asset, not even an artifact. Move the asset to another layer, or list a write mode in layers.gold.write in lakana.yaml to open the layer``` |
-| A kind missing | ``` `gold.daily_sales` declares no kind, but layers.gold.kinds needs every gold asset to declare one of fact, dimension, wide. Add `kind:` to its header``` |
-| A kind not listed | ``` `gold.stg_orders` declares `kind: staging`, but layers.gold.kinds allows only fact, dimension, wide. Move it to the layer for staging tables, or declare one of those kinds``` |
+| A kind missing | ``` `gold.daily_sales` declares no kind, but layers.gold.kinds needs every gold asset to declare one of fact, dimension, wide, feature. Add `kind:` to its header``` |
+| A kind not listed | ``` `gold.stg_orders` declares `kind: staging`, but layers.gold.kinds allows only fact, dimension, wide, feature. Move it to the layer for staging tables, or declare one of those kinds``` |
 | A kind where `kinds: none` | ``` `bronze.orders` declares `kind: staging`, but layers.bronze.kinds is none, so a bronze asset declares no kind. Remove `kind:` from its header``` |
 | An asset outside the layers | ``` `models.churn_model` is outside bronze, silver and gold, but a project with `layers:` builds every asset in one of them. Move it to the layer whose assets read it, such as assets/gold/churn_model.py for gold.churn_model``` |
 

@@ -42,6 +42,7 @@ from lakana_core.projects.history_columns import VALID_FROM, VALID_TO, added_col
 from lakana_core.projects.lookups import current_manifests
 from lakana_core.projects.manifest import entry_write, manifest_assets
 from lakana_core.projects.measures import NUMERIC_AGGREGATIONS, ORDERED_AGGREGATIONS
+from lakana_core.projects.sql_names import quote_identifier
 
 FLOAT_TYPES = frozenset({"float", "double"})
 """The catalog's spellings of the floating-point types, which cannot identify a row."""
@@ -144,9 +145,23 @@ It names the target, which the other texts never do: it is written only once the
 principal may read the target, and a reader who may not read it is not shown the check's result
 at all (`runs.hidden_checks`)."""
 
+TIME_MISSING = (
+    "Time column `{column}` is not a column of `{table}`; fix `time:` in {path} and deploy again."
+)
+"""An event-time feature table's `time:` column that the written table does not have."""
+
+FEATURE_TIME_NOT_TIME = (
+    "The `time:` column `{column}` of {table} has type {type}; a feature table's time must be a "
+    "date or a timestamp. Cast it in the asset, for example `CAST({quoted} AS TIMESTAMP)`, and "
+    "deploy again."
+)
+"""An event-time feature table whose time column is neither a date nor a timestamp, such as text
+read from a CSV file: compared as text, `'2026-1-9'` would sort after `'2026-10-01'`. `{quoted}`
+is the column quoted as SQL, so the suggestion runs as written for any name."""
+
 CASE_HINT = " Column names match exactly; the table has `{actual}`."
-"""Added to `KEY_MISSING`, `REFERENCE_MISSING`, `AT_MISSING`, `MEASURE_MISSING` or
-`NOT_OVER_MISSING` when the checked table has the column in another case. The table is the
+"""Added to `KEY_MISSING`, `TIME_MISSING`, `REFERENCE_MISSING`, `AT_MISSING`, `MEASURE_MISSING`
+or `NOT_OVER_MISSING` when the checked table has the column in another case. The table is the
 asset's own, which the run's principal has just written."""
 
 REFERENCE_UNCHECKABLE = (
@@ -265,7 +280,7 @@ def model_problem(
 def _key_problem(
     own: dict[str, str], generated: GeneratedFrom, spec: CheckSpec, environment: str
 ) -> str | None:
-    """Check a key's columns: each one there, none of a floating-point type.
+    """Check a key's columns: each one there, none a float, and a feature time a date or timestamp.
 
     Parameters
     ----------
@@ -281,17 +296,25 @@ def _key_problem(
     Returns
     -------
     str or None
-        `KEY_MISSING` or `KEY_FLOAT` for the first key column with a problem, then
-        `HISTORY_COLUMN_MISSING` for a history key whose table lacks an added column, else
-        `None`.
+        `KEY_MISSING`, `TIME_MISSING` or `KEY_FLOAT` for the first key column with a problem
+        (a feature table's time is never `KEY_FLOAT`), then
+        `FEATURE_TIME_NOT_TIME` for a feature table's time that is neither a date nor a
+        timestamp, then `HISTORY_COLUMN_MISSING` for a history key whose table lacks an added
+        column, else `None`.
     """
+    time = generated.time
     for column in generated.columns:
         type_ = own.get(column)
         if type_ is None:
-            text = KEY_MISSING.format(column=column, table=spec.table, path=spec.path)
+            missing = TIME_MISSING if column == time else KEY_MISSING
+            text = missing.format(column=column, table=spec.table, path=spec.path)
             return text + _case_hint(own, column)
-        if type_ in FLOAT_TYPES:
+        if type_ in FLOAT_TYPES and column != time:
             return KEY_FLOAT.format(column=column, type=type_)
+    if time in own and type_family(own[time]) not in ("date", "timestamp"):
+        return FEATURE_TIME_NOT_TIME.format(
+            column=time, quoted=quote_identifier(time), table=spec.table, type=own[time]
+        )
     if generated.history:
         for column in added_columns(spec.table):
             if column not in own:

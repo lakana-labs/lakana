@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Literal
 
 from test_projects_dag import make_asset
 
 from lakana_core.projects.asset_model import ParsedAsset, ResolvedReference
+from lakana_core.projects.discovery import DiscoveredAsset
 from lakana_core.projects.frontmatter import AssetMetadata
 from lakana_core.projects.issues import (
     WITHHELD_DEPLOY_MESSAGE,
@@ -16,19 +18,26 @@ from lakana_core.projects.issues import (
     withheld_lines,
 )
 from lakana_core.projects.model import (
+    TIME_COLUMN_MISSING,
     TargetInfo,
     project_model_issues,
     project_reference_target,
     resolve_references,
 )
+from lakana_core.projects.parse import parse_assets
+from lakana_core.projects.project_config import AssetDefaults
 
 _DIM = TargetInfo(kind="dimension", key=("store_id",), key_none=False, columns=("store_id", "n"))
 
 
 def _fact(
-    references: dict[str, str], columns: tuple[str, ...] | None = ("store_id", "id")
+    references: dict[str, str],
+    columns: tuple[str, ...] | None = ("store_id", "id"),
+    *,
+    kind: Literal["fact", "feature"] = "fact",
+    table: str = "gold.fact_orders",
 ) -> ParsedAsset:
-    """Build a fact asset with the given references.
+    """Build a fact asset (or another modelled kind) with the given references.
 
     Parameters
     ----------
@@ -36,6 +45,10 @@ def _fact(
         Column to target.
     columns
         Its output columns, or `None` for a star.
+    kind
+        The asset's kind.
+    table
+        Its table name.
 
     Returns
     -------
@@ -44,12 +57,12 @@ def _fact(
     """
     meta = AssetMetadata(
         materialize="table",
-        kind="fact",
+        kind=kind,
         grain="One row per order.",
         key=("id",),
         references=references,
     )
-    return make_asset("gold.fact_orders", ("gold.dim_store",), columns=columns, metadata=meta)
+    return make_asset(table, ("gold.dim_store",), columns=columns, metadata=meta)
 
 
 def _lookup(table: dict[str, TargetInfo]) -> Callable[[str], TargetInfo | None]:
@@ -137,6 +150,19 @@ def test_a_modelled_table_may_not_reference_a_staging_table() -> None:
     )
     assert [i.message for i in issues] == [
         "`gold.fact_orders` (a fact) references `gold.dim_store`, a staging table; point it at a "
+        "modelled table."
+    ]
+
+
+def test_a_feature_table_may_not_reference_a_staging_table() -> None:
+    staging = TargetInfo(kind="staging", key=("store_id",), key_none=False, columns=("store_id",))
+    _, issues = resolve_references(
+        [_fact({"store_id": "silver.s"}, kind="feature", table="gold.f")],
+        _lookup({"silver.s": staging}),
+        environment="dev",
+    )
+    assert [i.message for i in issues] == [
+        "`gold.f` (a feature table) references `silver.s`, a staging table; point it at a "
         "modelled table."
     ]
 
@@ -606,3 +632,50 @@ def test_an_at_naming_valid_from_of_a_table_without_it_says_what_at_names() -> N
         "when each of its rows happened, not the target's `valid_from`; name that column, and "
         "add it to the SELECT if it is missing."
     ]
+
+
+def _feature_asset(select: str) -> ParsedAsset:
+    """Parse a feature table's SQL asset with `time: event_time`.
+
+    Parameters
+    ----------
+    select
+        The asset's SELECT.
+
+    Returns
+    -------
+    ParsedAsset
+        The parsed asset `gold.customer_features`.
+    """
+    header = (
+        "/* lakana\nkind: feature\ngrain: One row per customer and event.\n"
+        "key: [customer_id]\ntime: event_time\n*/\n"
+    )
+    [parsed] = parse_assets(
+        [
+            DiscoveredAsset(
+                path="assets/gold/customer_features.sql",
+                table="gold.customer_features",
+                text=header + select,
+            )
+        ],
+        defaults=AssetDefaults(),
+    )
+    return parsed
+
+
+def test_the_time_column_must_be_a_column_of_an_explicit_select() -> None:
+    asset = _feature_asset("SELECT customer_id, revenue FROM silver.x")
+    assert [i.message for i in project_model_issues([asset])] == [
+        TIME_COLUMN_MISSING.format(time="event_time", table="gold.customer_features")
+    ]
+    assert TIME_COLUMN_MISSING.format(time="event_time", table="gold.customer_features") == (
+        "Time column `event_time` is not a column of `gold.customer_features`'s SELECT; add it "
+        "to the SELECT, or change `time:`."
+    )
+    present = _feature_asset("SELECT customer_id, event_time, revenue FROM silver.x")
+    assert project_model_issues([present]) == []
+
+
+def test_a_star_select_leaves_the_time_column_to_the_run() -> None:
+    assert project_model_issues([_feature_asset("SELECT * FROM silver.x")]) == []

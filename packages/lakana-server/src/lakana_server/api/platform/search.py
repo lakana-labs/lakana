@@ -28,8 +28,8 @@ def search(
     kind: SearchKind | None = Query(default=None, description="Only this kind of hit."),
     model_kind: str | None = Query(
         default=None,
-        description="Only tables whose asset header declares this kind: fact, dimension, wide "
-        "or staging.",
+        description="Only tables whose asset header declares this kind: fact, dimension, wide, "
+        "staging or feature.",
     ),
     limit: int = Query(default=20, description="Hits per page, 1 to 100."),
     offset: int = Query(default=0, description="Hits to skip."),

@@ -61,12 +61,48 @@ point at another column, write it out (`sku: gold.dim_product.sku`). The rules f
 each kind are in
 [Model fields](../reference/asset-front-matter.md#model-fields-kind-grain-key-and-references).
 
-A project can require a kind per layer, such as `staging` in silver and `fact`, `dimension` or
-`wide` in gold: see [Keep layers apart](keep-layers-apart.md).
+A project can require a kind per layer, such as `staging` in silver and `fact`, `dimension`, `wide` or
+`feature` in gold: see [Keep layers apart](keep-layers-apart.md).
 
 A dimension whose rows change can keep every version with `write: history`; a fact then points at
 the version valid at its own time with `customer_id: {to: gold.dim_customer, at: ordered_at}`. See
 [Keeping the history of a dimension](../reference/history.md).
+
+### A feature table
+
+A feature table (`kind: feature`) holds the values a model learns from, in gold. Its `key:` names
+the entity each value is about, and `time:` the moment from which the row's values were known.
+Here each day's revenue is known at the midnight after the day:
+
+<!-- source: docs/examples/features/project/assets/gold/customer_revenue.sql -->
+```sql
+/* lakana
+description: Each customer's revenue per day, known once the day is over.
+kind: feature
+grain: One row per customer and day.
+key: customer_id
+time: event_time
+columns:
+  event_time: When the day's revenue was known, the midnight after the day it counts.
+*/
+SELECT
+  customer_id,
+  CAST(ordered_at + INTERVAL 1 DAY AS TIMESTAMP) AS event_time,
+  SUM(amount) AS revenue
+FROM silver.orders
+GROUP BY customer_id, ordered_at
+```
+
+The time is never part of `key:`, and `key: none` is refused. Instead of `time:`, a feature table
+can keep its history with `write: history`: its versions' `valid_from` and `valid_to` are then the
+time. `write: merge` is refused for a feature table with `time:`, because a merge on the entity
+alone would overwrite its earlier values. The generated `key_unique` and `key_not_null` checks
+run over `key:` and `time:` together: one value per entity and time. Before they count, the
+worker checks that the `time:` column is a date or a timestamp; a time read as text must be cast
+in the asset (see
+[Before a generated check counts](../reference/checks.md#before-a-generated-check-counts)).
+The rules are in [Rules for each kind](../reference/asset-front-matter.md#rules-for-each-kind),
+and the whole of it in [Feature tables](../reference/features.md).
 
 ## Deploy, and see the generated checks
 
@@ -249,7 +285,7 @@ Referenced by:
 ```
 
 Search finds a table by the words of its grain. The kind is not matched as text: to keep only the
-tables of one kind, add `--model-kind` (`fact`, `dimension`, `wide` or `staging`):
+tables of one kind, add `--model-kind` (`fact`, `dimension`, `wide`, `staging` or `feature`):
 
 <!-- source: docs/examples/see-a-tables-model/run.sh#search -->
 ```bash

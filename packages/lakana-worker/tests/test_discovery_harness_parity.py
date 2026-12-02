@@ -33,12 +33,24 @@ from lakana.assets import ASSET_ATTRIBUTE
 from lakana_core.connections.kinds import NAME
 from lakana_core.projects.asset_model import (
     EVOLVE_NEEDS_REPLACE,
+    FEATURE_KEY_NONE,
+    FEATURE_NEEDS_KEY,
+    FEATURE_NEEDS_TIME,
+    FEATURE_NO_MERGE,
+    HISTORY_KINDS,
     HISTORY_NEEDS_DIMENSION,
     MAX_CONNECTIONS,
+    MAX_FEATURE_NAMES,
+    MAX_FEATURE_TABLES,
     MAX_KEEP_VERSIONS,
     MODEL_KINDS,
+    TIME_IN_KEY,
+    TIME_KINDS,
+    TIME_NEEDS_KIND,
+    TIME_WITH_HISTORY,
     WRITE_CHOICES,
     ParsedAsset,
+    TrainingSetDecl,
     key_issues,
 )
 from lakana_core.projects.deploys import ARTIFACT_PARAMETER, _artifact_parameter_issues
@@ -130,6 +142,16 @@ def scores():
     return {_RAN!r}
 """
 
+_TRAINING_SET = f"""\
+import lakana
+
+
+@lakana.asset(inputs={{"train": lakana.training_set(ARGS), "other": "gold.o"}}, output="artifact")
+def scores(train, other):
+    return {_RAN!r}
+"""
+"""An artifact asset whose input `train` is a training set; ARGS stands for its arguments."""
+
 _ACCEPTED = {
     "plain": _PLAIN,
     "artifact-asset": _ARTIFACT,
@@ -140,6 +162,17 @@ _ACCEPTED = {
     "decorator-over-several-lines": _DECORATOR_OVER_SEVERAL_LINES,
     "second-decorated-function-in-an-if": _NESTED_SECOND_IN_IF,
     "second-decorated-functions-in-a-class-and-a-function": _NESTED_SECOND_IN_CLASS_AND_FUNCTION,
+    "feature-table": _PLAIN.replace(
+        "@asset()",
+        '@asset(kind="feature", grain="One row per customer and day.", key="customer_id", '
+        'time="day")',
+    ),
+    "training-set": _TRAINING_SET.replace(
+        "ARGS", 'spine="gold.s", features=["gold.f", "gold.g.x"]'
+    ),
+    "training-set-imported-name": _TRAINING_SET.replace(
+        "import lakana\n", "import lakana\nfrom lakana import training_set\n"
+    ).replace("lakana.training_set(ARGS)", 'training_set(spine="gold.s", features=("gold.f",))'),
 }
 
 _REFUSED = {
@@ -400,6 +433,26 @@ _ARGUMENT_CASES: dict[str, str] = {
     "health-freshness-block": 'health={"freshness": "block"}',
     "health-columns-on-volume": 'health={"volume": {"x": "off"}}',
     "health-on-artifact": 'output="artifact", health="off"',
+    "feature-with-time": 'kind="feature", grain="g", key="id", time="day"',
+    "feature-with-history": 'kind="feature", grain="g", key="id", write="history"',
+    "feature-with-time-and-append": 'kind="feature", grain="g", key="id", time="day", '
+    'write="append", watermark="day"',
+    "feature-without-time": 'kind="feature", grain="g", key="id"',
+    "feature-key-none": 'kind="feature", grain="g", key="none", time="day"',
+    "feature-without-key": 'kind="feature", grain="g", time="day"',
+    "feature-time-in-key": 'kind="feature", grain="g", key=["id", "day"], time="day"',
+    "feature-time-in-key-other-case": 'kind="feature", grain="g", key=["id", "Day"], time="day"',
+    "feature-time-with-history": 'kind="feature", grain="g", key="id", time="day", write="history"',
+    "feature-time-with-merge": 'kind="feature", grain="g", key="id", time="day", write="merge"',
+    "fact-with-time": 'kind="fact", grain="g", key="id", time="day"',
+    "fact-time-in-key": 'kind="fact", grain="g", key=["id", "day"], time="day"',
+    "fact-time-with-merge": 'kind="fact", grain="g", key="id", time="day", write="merge"',
+    "time-on-a-dimension": 'kind="dimension", grain="g", key="id", time="day"',
+    "time-without-kind": 'time="day"',
+    "time-number": "time=3",
+    "time-empty": 'time=""',
+    "time-unsafe": 'kind="fact", grain="g", key="id", time="d\\u200bay"',
+    "time-on-artifact": 'output="artifact", time="day"',
 }
 
 
@@ -657,7 +710,9 @@ def test_the_health_signals_and_effects_are_the_same_in_core_and_the_sdk() -> No
 
 
 def test_the_model_kinds_are_the_same_in_core_and_the_sdk() -> None:
-    assert sdk_assets.MODEL_KINDS == MODEL_KINDS == ("fact", "dimension", "wide", "staging")
+    assert (
+        sdk_assets.MODEL_KINDS == MODEL_KINDS == ("fact", "dimension", "wide", "staging", "feature")
+    )
 
 
 def test_the_measure_values_are_the_same_in_core_and_the_sdk() -> None:
@@ -877,6 +932,22 @@ def test_the_history_rules_read_the_same_in_core_and_the_sdk(arguments: str) -> 
     assert refusal in _deploy_messages(source)
 
 
+@pytest.mark.parametrize(
+    ("kind", "article"),
+    [
+        ("fact", "a fact"),
+        ("dimension", "a dimension"),
+        ("wide", "a wide table"),
+        ("feature", "a feature table"),
+    ],
+)
+def test_a_modelled_kind_without_grain_is_refused_by_both(kind: str, article: str) -> None:
+    source = _PLAIN.replace("@asset()", f'@asset(kind="{kind}")')
+    refusal = _call(source)
+    assert refusal == f"{article} needs grain=: say in one sentence what one row is"
+    assert any(f"is {article} and needs `grain:`" in m for m in _deploy_messages(source))
+
+
 def test_a_history_asset_is_accepted_by_both() -> None:
     source = _PLAIN.replace(
         "@asset()",
@@ -888,3 +959,144 @@ def test_a_history_asset_is_accepted_by_both() -> None:
     assert parsed is not None
     assert (parsed.metadata.valid_from, parsed.metadata.close_missing) == ("changed_at", True)
     assert sdk_assets.HISTORY_NEEDS_DIMENSION == HISTORY_NEEDS_DIMENSION
+
+
+_FEATURE_RULES = {
+    "feature-without-time": (
+        sdk_assets._FEATURE_NEEDS_TIME,
+        FEATURE_NEEDS_TIME.format(table="gold.scores"),
+    ),
+    "feature-key-none": (
+        sdk_assets._FEATURE_KEY_NONE,
+        FEATURE_KEY_NONE.format(table="gold.scores"),
+    ),
+    "feature-without-key": (
+        sdk_assets._FEATURE_NEEDS_KEY,
+        FEATURE_NEEDS_KEY.format(table="gold.scores"),
+    ),
+    "time-on-a-dimension": (sdk_assets._TIME_NEEDS_KIND, TIME_NEEDS_KIND),
+    "time-without-kind": (sdk_assets._TIME_NEEDS_KIND, TIME_NEEDS_KIND),
+    "feature-time-with-history": (sdk_assets._TIME_WITH_HISTORY, TIME_WITH_HISTORY),
+    "feature-time-in-key": (
+        sdk_assets._TIME_IN_KEY.format(time="day"),
+        TIME_IN_KEY.format(time="day"),
+    ),
+    "feature-time-in-key-other-case": (
+        sdk_assets._TIME_IN_KEY.format(time="day"),
+        TIME_IN_KEY.format(time="day"),
+    ),
+    "feature-time-with-merge": (
+        sdk_assets._FEATURE_NO_MERGE.format(time="day"),
+        FEATURE_NO_MERGE.format(time="day"),
+    ),
+}
+"""Each feature or `time` rule: the SDK's text (its `=` spelling) and core's (the header's)."""
+
+
+@pytest.mark.parametrize("name", sorted(_FEATURE_RULES))
+def test_the_feature_and_time_rules_refuse_with_the_same_rule_in_core_and_the_sdk(
+    name: str,
+) -> None:
+    """Both sides refuse each case first with the same rule, each in its own spelling."""
+    source = _PLAIN.replace("@asset()", f"@asset({_ARGUMENT_CASES[name]})")
+    sdk_text, core_text = _FEATURE_RULES[name]
+    assert _call(source) == sdk_text
+    assert _deploy_messages(source) == [core_text]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["feature-with-time", "feature-with-history", "feature-with-time-and-append", "fact-with-time"],
+)
+def test_a_feature_or_a_fact_with_its_time_is_accepted_by_both(name: str) -> None:
+    source = _PLAIN.replace("@asset()", f"@asset({_ARGUMENT_CASES[name]})")
+    assert _call(source) is None
+    parsed = _discovered(source)
+    assert parsed is not None
+    assert parsed.metadata.kind in ("feature", "fact")
+    namespace: dict[str, object] = {"__name__": "parity"}
+    exec(compile(source, _PATH, "exec"), namespace)  # nosec B102 -- the test's own literal
+    assert getattr(namespace["scores"], ASSET_ATTRIBUTE).time == parsed.metadata.time
+
+
+def test_a_history_feature_table_is_accepted_by_both() -> None:
+    source = _PLAIN.replace("@asset()", f"@asset({_ARGUMENT_CASES['feature-with-history']})")
+    assert _call(source) is None
+    parsed = _discovered(source)
+    assert parsed is not None
+    assert (parsed.metadata.kind, parsed.metadata.write, parsed.metadata.time) == (
+        "feature",
+        "history",
+        None,
+    )
+    assert sdk_assets.HISTORY_NEEDS_DIMENSION == HISTORY_NEEDS_DIMENSION
+
+
+def test_the_kinds_that_take_a_time_or_history_are_the_same_in_core_and_the_sdk() -> None:
+    assert sdk_assets._TIME_KINDS == TIME_KINDS == ("fact", "feature")
+    assert sdk_assets._HISTORY_KINDS == HISTORY_KINDS == ("dimension", "feature")
+
+
+def test_the_training_set_limits_are_the_same_in_core_and_the_sdk() -> None:
+    assert sdk_assets.MAX_FEATURE_NAMES == MAX_FEATURE_NAMES == 100
+    assert sdk_assets.MAX_FEATURE_TABLES == MAX_FEATURE_TABLES == 16
+
+
+def test_a_training_set_is_read_alike_by_deploy_and_the_decorator() -> None:
+    source = _ACCEPTED["training-set"]
+    parsed = _discovered(source)
+    assert parsed is not None
+    namespace: dict[str, object] = {"__name__": "parity"}
+    exec(compile(source, _PATH, "exec"), namespace)  # nosec B102 -- the test's own literal
+    declared = getattr(namespace["scores"], ASSET_ATTRIBUTE).inputs["train"]
+    assert parsed.training_sets == (
+        ("train", TrainingSetDecl(declared.spine, declared.features, declared.time)),
+    )
+    assert parsed.inputs == (("other", "gold.o"),)
+
+
+_MOST = ", ".join(f'"gold.f{i}"' for i in range(MAX_FEATURE_NAMES))
+_TRAINING_SET_REFUSALS = {
+    "spine-one-part": 'spine="churn_spine", features=["gold.f"]',
+    "spine-empty-part": 'spine="gold.", features=["gold.f"]',
+    "spine-blank-part": 'spine="gold. ", features=["gold.f"]',
+    "spine-slash": 'spine="gold/x.s", features=["gold.f"]',
+    "spine-format-character": 'spine="gold.s\\u200b", features=["gold.f"]',
+    "spine-number": 'spine=3, features=["gold.f"]',
+    "spine-none": 'spine=None, features=["gold.f"]',
+    "features-string": 'spine="gold.s", features="gold.f"',
+    "features-empty": 'spine="gold.s", features=[]',
+    "features-none": 'spine="gold.s", features=None',
+    "features-set": 'spine="gold.s", features={"gold.f"}',
+    "features-one-part": 'spine="gold.s", features=["f"]',
+    "features-number": 'spine="gold.s", features=["gold.f", 3]',
+    "features-empty-part": 'spine="gold.s", features=["gold..f"]',
+    "features-nul": 'spine="gold.s", features=["gold.f\\x00"]',
+    "features-twice": 'spine="gold.s", features=["gold.f", "gold.f"]',
+    "features-too-many": f'spine="gold.s", features=[{_MOST}, "gold.extra"]',
+    "time-number": 'spine="gold.s", features=["gold.f"], time=3',
+    "time-empty": 'spine="gold.s", features=["gold.f"], time=""',
+    "time-format-character": 'spine="gold.s", features=["gold.f"], time="as\\u200bof"',
+}
+"""Every refusal of `training_set`, as its arguments; deploy refuses each with the SDK's text."""
+
+
+@pytest.mark.parametrize("name", sorted(_TRAINING_SET_REFUSALS))
+def test_deploy_refuses_a_training_set_with_the_sdk_s_words(name: str) -> None:
+    source = _TRAINING_SET.replace("ARGS", _TRAINING_SET_REFUSALS[name])
+    refusal = _call(source)
+    assert refusal is not None
+    assert _deploy_messages(source) == [f"Training set `train`: {refusal}"]
+
+
+def test_both_name_the_next_step_for_a_feature_listed_twice() -> None:
+    source = _TRAINING_SET.replace("ARGS", _TRAINING_SET_REFUSALS["features-twice"])
+    assert _call(source) == "features= lists `gold.f` twice; list it once"
+
+
+def test_the_most_names_are_accepted_by_both() -> None:
+    source = _TRAINING_SET.replace("ARGS", f'spine="gold.s", features=[{_MOST}]')
+    assert _call(source) is None
+    parsed = _discovered(source)
+    assert parsed is not None
+    assert len(parsed.training_sets[0][1].features) == MAX_FEATURE_NAMES

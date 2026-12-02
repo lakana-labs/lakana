@@ -36,6 +36,14 @@ MAX_CONNECTIONS = 16
 DEFAULT_DECIMALS = "float"
 """What an asset without the option, and a manifest entry without the key, means."""
 
+MAX_FEATURE_NAMES = 100
+"""The most names one training set's `features` lists. `lakana.assets.MAX_FEATURE_NAMES` is the
+same (a parity test pins both)."""
+
+MAX_FEATURE_TABLES = 16
+"""The most distinct feature tables one training set joins (each is a join).
+`lakana.assets.MAX_FEATURE_TABLES` is the same (a parity test pins both)."""
+
 
 def require_model_kind(value: str) -> None:
     """Refuse a model kind a reader asks for that no header can declare.
@@ -103,8 +111,44 @@ MERGE_KEY_NONE = (
     "there is nothing to merge on"
 )
 HISTORY_NEEDS_DIMENSION = (
-    "`write: history` keeps the versions of a dimension's rows; declare `kind: dimension`, with "
-    "`grain:` and `key:`"
+    "`write: history` keeps the versions of a dimension's or a feature table's rows; declare "
+    "`kind: dimension` or `kind: feature`, with `grain:` and `key:`"
+)
+TIME_KINDS = ("fact", "feature")
+"""The kinds that may declare `time:`: a feature table needs it (or `write: history`), a fact
+may say when each row happened."""
+HISTORY_KINDS = ("dimension", "feature")
+"""The kinds that may keep their rows' versions with `write: history`."""
+FEATURE_NEEDS_TIME = (
+    "Asset `{table}` is a feature table and needs its time: `time: <column>` names the column "
+    "from which each row's values hold, or `write: history` keeps versions whose `valid_from` "
+    "and `valid_to` are the time."
+)
+FEATURE_KEY_NONE = (
+    "Asset `{table}` is a feature table and needs `key:`, the columns that name the entity each "
+    "value is about (such as `customer_id`); `key: none` is not allowed for a feature table."
+)
+FEATURE_NEEDS_KEY = (
+    "Asset `{table}` is a feature table and needs `key:`, the columns that name the entity each "
+    "value is about (such as `customer_id`)."
+)
+"""A feature table without `key:`; unlike the other kinds' text it offers no `key: none`, which
+a feature table refuses (`FEATURE_KEY_NONE`)."""
+TIME_NEEDS_KIND = (
+    "`time:` is for a feature table or a fact; declare `kind: feature` or `kind: fact`, or "
+    "remove `time:`"
+)
+TIME_WITH_HISTORY = (
+    "`time:` says from when a feature row's values hold; with `write: history` the versions' "
+    "`valid_from` and `valid_to` say that. Remove `time:`."
+)
+TIME_IN_KEY = (
+    "`time:` column `{time}` is also in `key:`; for a feature table `key:` names the entity "
+    "alone (such as `customer_id`) and `time:` the moment. Remove `{time}` from `key:`."
+)
+FEATURE_NO_MERGE = (
+    "`write: merge` merges on `key:` alone, which would overwrite a feature table's earlier "
+    "values; use `write: append` with `watermark: {time}`, or `write: replace`"
 )
 HISTORY_TAKES_NO_WATERMARK = (
     "`write: history` takes no `watermark:`; its SELECT returns the current state of every row, "
@@ -128,7 +172,12 @@ _DIMENSION_KEY = (
     "Asset `{table}` is a dimension and needs `key:`; `key: none` is not allowed for a "
     "dimension, because nothing could refer to it."
 )
-_ARTICLE = {"fact": "a fact", "dimension": "a dimension", "wide": "a wide table"}
+_ARTICLE = {
+    "fact": "a fact",
+    "dimension": "a dimension",
+    "wide": "a wide table",
+    "feature": "a feature table",
+}
 _FAMILY_UNUSED = (
     "`checks: {family}` sets how the {what} checks fail, but the asset declares no `{field}:`; "
     "declare `{field}:`, or remove `checks: {family}`"
@@ -234,6 +283,43 @@ def _unstored_valid_from_issues(metadata: AssetMetadata) -> list[str]:
     return issues
 
 
+def _time_issues(metadata: AssetMetadata, *, table: str) -> list[str]:
+    """Check a feature table's time and key, and `time:` on any kind.
+
+    Parameters
+    ----------
+    metadata
+        The asset's merged metadata.
+    table
+        Its dotted table name, for the messages.
+
+    Returns
+    -------
+    list of str
+        In this order: a feature table without `time:` or `write: history`, a feature table's
+        `key: none`, `time:` on a kind outside `TIME_KINDS`, a feature table's `time:` with
+        `write: history`, in its key, or with `write: merge`; empty when they agree.
+    """
+    kind, time, write = metadata.kind, metadata.time, metadata.write
+    feature = kind == "feature"
+    issues: list[str] = []
+    if feature and time is None and write != "history":
+        issues.append(FEATURE_NEEDS_TIME.format(table=table))
+    if feature and metadata.key == KEY_NONE:
+        issues.append(FEATURE_KEY_NONE.format(table=table))
+    if time is None:
+        return issues
+    if kind not in TIME_KINDS:
+        issues.append(TIME_NEEDS_KIND)
+    if feature and write == "history":
+        issues.append(TIME_WITH_HISTORY)
+    if feature and time.casefold() in {c.casefold() for c in key_columns(metadata.key)}:
+        issues.append(TIME_IN_KEY.format(time=time))
+    if feature and write == "merge":
+        issues.append(FEATURE_NO_MERGE.format(time=time))
+    return issues
+
+
 def model_issues(metadata: AssetMetadata, *, table: str) -> list[str]:
     """Check an asset's model fields against the rules of its kind.
 
@@ -248,10 +334,10 @@ def model_issues(metadata: AssetMetadata, *, table: str) -> list[str]:
     -------
     list of str
         The spec's fixed texts for a missing grain or key, a dimension's `key: none`, a
-        `key: none` without a kind that allows it, `write: history` on another kind than a
-        dimension, a `columns:` text for a column history adds, a `columns:` text or a
-        `references:` entry for its unstored `valid_from:` column, a `checks:` family the asset has
-        nothing for, and `measure_issues`' texts; empty when the fields agree.
+        `key: none` without a kind that allows it, `_time_issues`' texts, `write: history` on a
+        kind outside `HISTORY_KINDS`, a `columns:` text for a column history adds, a `columns:`
+        text or a `references:` entry for its unstored `valid_from:` column, a `checks:` family
+        the asset has nothing for, and `measure_issues`' texts; empty when the fields agree.
     """
     kind, key = metadata.kind, metadata.key
     issues: list[str] = []
@@ -259,10 +345,13 @@ def model_issues(metadata: AssetMetadata, *, table: str) -> list[str]:
         issues.append(_NEEDS_GRAIN.format(table=table, article=_ARTICLE[kind]))
     if kind == "dimension" and key == KEY_NONE:
         issues.append(_DIMENSION_KEY.format(table=table))
+    elif kind == "feature" and not key:
+        issues.append(FEATURE_NEEDS_KEY.format(table=table))
     elif kind in _ARTICLE and not key:
         issues.append(_NEEDS_KEY.format(table=table, article=_ARTICLE[kind]))
-    elif key == KEY_NONE and kind not in ("fact", "wide"):
+    elif key == KEY_NONE and kind not in ("fact", "wide", "feature"):
         issues.append(KEY_NONE_NEEDS_KIND)
+    issues.extend(_time_issues(metadata, table=table))
     if "key" in metadata.checks and not key_columns(key):
         issues.append(_FAMILY_UNUSED.format(family="key", what="key", field="key"))
     if "references" in metadata.checks and not metadata.references:
@@ -272,7 +361,7 @@ def model_issues(metadata: AssetMetadata, *, table: str) -> list[str]:
     if "measures" in metadata.checks and not metadata.measures:
         issues.append(_FAMILY_UNUSED.format(family="measures", what="measure", field="measures"))
     if metadata.write == "history":
-        if kind != "dimension":
+        if kind not in HISTORY_KINDS:
             issues.append(HISTORY_NEEDS_DIMENSION)
         reserved = {name.casefold() for name in added_columns(table)}
         issues.extend(
@@ -461,6 +550,27 @@ def deploy_hints(assets: Sequence[ParsedAsset]) -> tuple[str, ...]:
 
 
 @dataclass(frozen=True)
+class TrainingSetDecl:
+    """A training set a Python asset declares as an input, as the decorator wrote it.
+
+    Parameters
+    ----------
+    spine
+        The dotted name of the table or view with one row per example.
+    features
+        Feature tables (``ns.table``) and feature columns (``ns.table.column``), in the order
+        given; which is which is decided when the deploy resolves them.
+    time
+        The spine's column that holds each row's time; `None` for the time the spine's asset
+        declares.
+    """
+
+    spine: str
+    features: tuple[str, ...]
+    time: str | None = None
+
+
+@dataclass(frozen=True)
 class ParsedAsset:
     """One asset, parsed and ready for DAG validation.
 
@@ -491,7 +601,8 @@ class ParsedAsset:
     kind
         ``sql`` or ``python``.
     inputs
-        A Python asset's ``(parameter, table)`` pairs in parameter order.
+        A Python asset's plain ``(parameter, table)`` pairs in parameter order; a training set
+        is in `training_sets` instead.
     output
         ``table`` or, for a Python asset declared with ``output="artifact"``, ``artifact``.
     keep_versions
@@ -500,6 +611,10 @@ class ParsedAsset:
         ``float`` or ``exact``: how a SQL decimal reaches a Python asset's function.
     connections
         The connections of the environment a Python asset declares, in the order given.
+    training_sets
+        A Python asset's ``(parameter, training set)`` pairs in parameter order. Its spine is
+        in `references`; its feature names are not, since ``ns.t.c`` may be a table or a column
+        until the deploy resolves it.
     """
 
     table: str
@@ -518,3 +633,4 @@ class ParsedAsset:
     keep_versions: int | None = None
     decimals: str = DEFAULT_DECIMALS
     connections: tuple[str, ...] = ()
+    training_sets: tuple[tuple[str, TrainingSetDecl], ...] = ()

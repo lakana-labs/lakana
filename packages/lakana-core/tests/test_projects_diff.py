@@ -463,6 +463,23 @@ def test_a_changed_key_of_a_replace_asset_is_a_model_change() -> None:
     assert diff.materialization_changed == ()
 
 
+def test_a_changed_time_is_a_model_change() -> None:
+    """Two manifests that differ only in `model.time`, and one that adds it."""
+    before = _manifest(_model(time="ordered_at"))
+    changed = _manifest(_model(time="placed_at"))
+    assert before["assets"][0]["model"]["time"] == "ordered_at"
+    assert {k: v for k, v in changed["assets"][0]["model"].items() if k != "time"} == {
+        k: v for k, v in before["assets"][0]["model"].items() if k != "time"
+    }
+    for old, new in ((before, changed), (_manifest(_model()), before)):
+        diff = diff_manifests(old, new, existing_unowned=set())
+        assert diff.model_changed == ("g.fact",)
+        assert diff.materialization_changed == ()
+        assert diff.metadata_changed == () and diff.sql_changed == ()
+    same = diff_manifests(before, _manifest(_model(time="ordered_at")), existing_unowned=set())
+    assert same == DeployDiff()
+
+
 def test_model_changed_round_trips_and_old_diffs_load_without_it() -> None:
     diff = DeployDiff(model_changed=("g.fact",))
     assert DeployDiff.from_json(diff.to_json()) == diff

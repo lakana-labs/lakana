@@ -46,6 +46,16 @@ from check_run_helpers import (
     _refused_text,
 )
 from fake_launcher import FakeLauncher
+from pyiceberg.schema import Schema
+from pyiceberg.types import (
+    DateType,
+    DoubleType,
+    IcebergType,
+    LongType,
+    NestedField,
+    StringType,
+    TimestamptzType,
+)
 from sqlalchemy import delete as sqlalchemy_delete
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -140,6 +150,7 @@ from lakana_core.projects.history_columns import HistorySpec
 from lakana_core.projects.issues import ProjectIssue
 from lakana_core.projects.manifest import MANIFEST_VERSION, VERSION_WITHOUT_CHECKS
 from lakana_core.projects.package_sources import RegisteredIndex
+from lakana_core.projects.point_in_time import FeatureJoin, point_in_time_sql
 from lakana_core.runs.checks import (
     RUN_CANCELLED_MESSAGE,
     RUN_STOPPED_MESSAGE,
@@ -191,6 +202,7 @@ from lakana_worker.runners import (
     RunOutcome,
     StopReason,
     StopSignal,
+    TrainingSetRead,
 )
 from lakana_worker.task_lease import LeaseKeeper, LeaseLost
 from lakana_worker.task_outcome import TaskFailure, TaskOutcome
@@ -8952,6 +8964,244 @@ def test_a_merging_python_asset_gets_no_history(py: PyWorld) -> None:
     run_claimed(engine, py.claim_python(engine))
     (task,) = py.runner.tasks
     assert task.history is None
+
+
+# --- Training sets: the point-in-time read --------------------------------------------------
+
+_FEATURES = [{"table": "bronze.feats", "key": ["customer_id"], "time": "day", "columns": ["score"]}]
+
+
+def _training_entry(time: str = "at", features: object = None) -> dict[str, object]:
+    """Build a stored `training_sets` value: `train` reads `bronze.spine` and `bronze.feats`.
+
+    Parameters
+    ----------
+    time
+        The spine's time column.
+    features
+        The stored features; `_FEATURES` when `None`.
+
+    Returns
+    -------
+    dict
+        Parameter to stored training set.
+    """
+    return {
+        "train": {
+            "spine": "bronze.spine",
+            "time": time,
+            "features": _FEATURES if features is None else features,
+        }
+    }
+
+
+def _spine(py: PyWorld, at: IcebergType | None, name: str = "at") -> None:
+    """Create the spine `bronze.spine` with a key and, unless `at` is `None`, a time column.
+
+    Parameters
+    ----------
+    py
+        The world.
+    at
+        The time column's type; `None` leaves the column out.
+    name
+        The time column's name.
+    """
+    fields = [NestedField(1, "customer_id", LongType(), required=False)]
+    if at is not None:
+        fields.append(NestedField(2, name, at, required=False))
+    with py.world.session() as session:
+        catalog = CatalogService(session, StorageResolver(session), AllowAllAuthorization())
+        catalog.create_table(
+            py.world.admin, TableRef.from_dotted("dev", "bronze.spine"), schema=Schema(*fields)
+        )
+
+
+def _refused(_task: PythonTask, _log: Callable[[bytes], None], _stop: StopSignal) -> RunOutcome:
+    """Fail the attempt permanently, as soon as the runner has recorded the task.
+
+    Returns
+    -------
+    RunOutcome
+        A permanent failure.
+    """
+    return RunOutcome(succeeded=False, error_message="x", retryable=False)
+
+
+_READ = TrainingSetRead(
+    point_in_time_sql(
+        "bronze.spine", "at", (FeatureJoin("bronze.feats", ("customer_id",), "day", ("score",)),)
+    ),
+    ("bronze.feats", "bronze.spine"),
+)
+
+
+@pytest.mark.parametrize(
+    ("at", "name"),
+    [(TimestamptzType(), "at"), (DateType(), "at"), (TimestamptzType(), "AT"), (None, None)],
+    ids=["timestamptz", "date", "case-folded", "no-spine-yet"],
+)
+def test_the_worker_builds_the_read_from_the_manifest(
+    py: PyWorld, at: IcebergType | None, name: str | None
+) -> None:
+    """The spine's time column is a date or a timestamp, or the spine is left to the query."""
+    if name is not None:
+        _spine(py, at, name)
+    py.deploy(training_sets=_training_entry())
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert task.training_sets == {"train": _READ}
+    assert task.inputs == {"clean": "silver.clean"}
+
+
+def test_a_task_without_a_training_set_gets_none(py: PyWorld) -> None:
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert task.training_sets == {}
+
+
+@pytest.mark.parametrize(
+    ("at", "message"),
+    [
+        (
+            StringType(),
+            "Training set `train`: the time column `at` of the spine `bronze.spine` is string, not "
+            "a date or a timestamp. Cast it in the spine asset, for example "
+            '`CAST("at" AS TIMESTAMP)`, and deploy again.',
+        ),
+        (
+            DoubleType(),
+            "Training set `train`: the time column `at` of the spine `bronze.spine` is double, not "
+            "a date or a timestamp. Cast it in the spine asset, for example "
+            '`CAST("at" AS TIMESTAMP)`, and deploy again.',
+        ),
+        (
+            None,
+            "Training set `train`: the spine `bronze.spine` has no time column `at`. Add the "
+            "column to the spine asset, or name the spine's time column with `time=` in the "
+            "training set, and deploy again.",
+        ),
+    ],
+    ids=["text", "float", "missing"],
+)
+def test_a_spine_time_that_is_not_a_time_fails_the_task_in_words(
+    py: PyWorld, at: IcebergType | None, message: str
+) -> None:
+    _spine(py, at)
+    py.deploy(training_sets=_training_entry())
+    task, shown = _fails(py, py.engine(_refused))
+    assert (task.status, task.attempt, task.failure_code) == (TaskStatus.FAILED, 1, "query_invalid")
+    assert shown == message
+    assert py.runner.tasks == [] and py.tokens() == []
+
+
+def test_a_spine_the_run_principal_may_not_read_is_left_to_the_query(py: PyWorld) -> None:
+    """Nothing of a table it may not read (its column types) reaches the attempt's message."""
+    _spine(py, StringType())
+    py.deploy(training_sets=_training_entry())
+    engine = py.engine(_refused)
+    denier = _DenyRead("spine")
+    engine.authz_factory = lambda _session: denier
+    claimed = py.claim_python(engine)
+    run_claimed(engine, claimed)
+    (task,) = py.runner.tasks
+    assert task.training_sets == {"train": _READ}
+    assert _attempts(py.world, claimed.task_run_id)[0].error_message == "x"
+    assert any(securable.table == "spine" for _, securable in denier.asked)
+
+
+def test_a_storage_error_reading_the_spine_is_retried(
+    py: PyWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def explode(*_args: object, **_kwargs: object) -> object:
+        raise OSError("connection reset")
+
+    _spine(py, StringType())
+    py.deploy(training_sets=_training_entry())
+    monkeypatch.setattr(CatalogService, "describe_table", explode)
+    task, message = _fails(py, py.engine(_refused))
+    assert (task.status, task.attempt) == (TaskStatus.PENDING, 1)
+    assert message == "the spine bronze.spine could not be read (storage error)"
+
+
+def test_a_read_the_builder_refuses_fails_the_task_with_its_text(py: PyWorld) -> None:
+    """The spine's time is also a feature column: the builder's own refusal, never a crash."""
+    py.deploy(
+        training_sets=_training_entry(
+            time="score",
+            features=[{**_FEATURES[0], "columns": ["score"]}],
+        )
+    )
+    with pytest.raises(ValidationError) as refused:
+        point_in_time_sql(
+            "bronze.spine",
+            "score",
+            (FeatureJoin("bronze.feats", ("customer_id",), "day", ("score",)),),
+        )
+    task, message = _fails(py, py.engine(_refused))
+    assert (task.status, task.attempt, task.failure_code) == (TaskStatus.FAILED, 1, "query_invalid")
+    assert message == str(refused.value)
+    assert "comes from both the spine" in message
+    assert py.runner.tasks == [] and py.tokens() == []
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        "bronze.spine",
+        {"train": {"spine": "bronze.spine", "time": "at"}},
+        _training_entry(features=[{**_FEATURES[0], "key": []}]),
+        _training_entry(time=""),
+    ],
+    ids=["not-a-mapping", "no-features", "no-key", "empty-time"],
+)
+def test_a_malformed_training_set_entry_fails_the_task_as_changed_code(
+    py: PyWorld, stored: object
+) -> None:
+    py.deploy(training_sets=stored)
+    task, message = _fails(py, py.engine(_refused))
+    assert (task.status, task.attempt, task.failure_code) == (TaskStatus.FAILED, 1, "code_changed")
+    assert message == (
+        "the project version's inputs for gold.scores are not a mapping of parameter names "
+        "to tables; redeploy"
+    )
+    assert py.runner.tasks == [] and py.tokens() == []
+
+
+def test_a_training_set_tampered_with_before_the_mint_fails_as_changed_code(
+    py: PyWorld,
+) -> None:
+    """The mint's strict read of the manifest refuses it, and that is a permanent failure."""
+    py.deploy(training_sets=_training_entry())
+
+    def tamper(
+        settings: VenvSettings,
+        sha: str,
+        project: Path,
+        on_log: Callable[[bytes], None],
+        indexes: IndexResolver | None = None,
+        *,
+        stop: Callable[[], bool] | None = None,
+    ) -> VenvLease:
+        with py.world.session() as session:
+            version = session.get(JobVersion, py.world.version_id)
+            assert version is not None
+            manifest = dict(version.manifest_json)
+            entry = {**manifest["assets"][1], "training_sets": _training_entry(time="")}
+            manifest["assets"] = [manifest["assets"][0], entry, *manifest["assets"][2:]]
+            version.manifest_json = manifest
+            session.commit()
+        return py.acquire(settings, sha, project, on_log, indexes, stop=stop)
+
+    task, message = _fails(py, py.engine(_refused, acquire_venv=tamper))
+    assert (task.status, task.attempt, task.failure_code) == (TaskStatus.FAILED, 1, "code_changed")
+    assert message == (
+        "the project version's inputs for gold.scores are not a mapping of parameter names "
+        "to tables; redeploy"
+    )
+    assert py.runner.tasks == [] and py.tokens() == []
 
 
 # --- The record of files read (#344) ------------------------------------------------------

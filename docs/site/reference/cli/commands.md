@@ -189,7 +189,7 @@ Matching ignores case and finds TEXT anywhere in a name, label or description. E
 |---|---|---|---|
 | `TEXT` | text | required | What to find; 1 to 200 characters. |
 | `--kind` | one of `table`, `column`, `run`, `principal`, `term` | none | Only this kind of result. |
-| `--model-kind` | one of `fact`, `dimension`, `wide`, `staging` | none | Only tables whose asset header declares this kind; other results are left out. |
+| `--model-kind` | one of `fact`, `dimension`, `wide`, `staging`, `feature` | none | Only tables whose asset header declares this kind; other results are left out. |
 | `--limit` | whole number, 1 to 100 | `20` | Most results to show (1 to 100). |
 | `--offset` | whole number, 0 or more | `0` | Results to skip, to show the next page. |
 | `--lang` | text | none | Match translated labels and descriptions in this language, such as de or fr-CH. |

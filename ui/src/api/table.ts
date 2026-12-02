@@ -138,7 +138,7 @@ interface CheckHealthOut {
 
 /** The model a table's asset header declares. */
 interface TableModelOut {
-  /** `fact`, `dimension`, `wide` or `staging`; null when the header names none. */
+  /** `fact`, `dimension`, `wide`, `staging` or `feature`; null when the header names none. */
   readonly kind: string | null;
   /** What one row is, in one sentence; null when the header says nothing. */
   readonly grain: string | null;

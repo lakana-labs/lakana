@@ -416,7 +416,8 @@
       "fact": "Fact",
       "dimension": "Dimension",
       "wide": "Wide",
-      "staging": "Staging"
+      "staging": "Staging",
+      "feature": "Feature"
     },
     "secondLine": "{{kind}} · {{namespace}}",
     "serviceAccount": "Service account",

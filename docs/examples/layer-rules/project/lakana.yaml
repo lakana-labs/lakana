@@ -12,4 +12,4 @@ layers:
   gold:
     reads: [silver, gold]
     write: [replace, append, merge, history, view]
-    kinds: [fact, dimension, wide]
+    kinds: [fact, dimension, wide, feature]

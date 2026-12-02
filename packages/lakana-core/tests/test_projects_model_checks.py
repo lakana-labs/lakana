@@ -473,3 +473,72 @@ def test_a_reference_with_at_generates_the_valid_at_check() -> None:
         "gold.fact_sales",
         "gold.dim_customer",
     }
+
+
+def _feature(**fields: object) -> ParsedAsset:
+    """Build a feature table `gold.f` keyed on `customer_id`.
+
+    Parameters
+    ----------
+    **fields
+        Overrides of the metadata; without one, its time is the column `day`.
+
+    Returns
+    -------
+    ParsedAsset
+        The asset.
+    """
+    values: dict[str, object] = {
+        "materialize": "table",
+        "kind": "feature",
+        "grain": "One row per customer and day.",
+        "key": ("customer_id",),
+        "time": "day",
+        **fields,
+    }
+    meta = AssetMetadata(**values)  # ty: ignore[invalid-argument-type]
+    return make_asset("gold.f", ("silver.s",), columns=("customer_id", "day"), metadata=meta)
+
+
+def test_an_event_time_feature_checks_one_value_per_entity_and_time() -> None:
+    checks = generated_checks([_feature()], {}, default_on_failure="block")
+    by_name = {c.check: c for c in checks}
+    assert sorted(by_name) == [KEY_NOT_NULL, KEY_UNIQUE]
+    assert by_name["key_unique"].sql == key_unique_sql("gold.f", ["customer_id", "day"])
+    assert by_name["key_not_null"].sql == key_not_null_sql("gold.f", ["customer_id", "day"])
+    assert by_name["key_unique"].sql == (
+        'SELECT * FROM "gold"."f" QUALIFY count(*) OVER (PARTITION BY "customer_id", "day") > 1'
+    )
+    assert by_name["key_not_null"].sql == (
+        'SELECT * FROM "gold"."f" WHERE "customer_id" IS NULL OR "day" IS NULL'
+    )
+    source = GeneratedFrom("key", ("customer_id", "day"), time="day")
+    assert {c.generated for c in checks} == {source}
+    assert {c.description for c in checks} == {
+        "generated from `key:` and `time:` (one value per entity and time)"
+    }
+
+
+def test_checks_key_sets_the_mode_of_both_feature_checks() -> None:
+    checks = generated_checks([_feature(checks={"key": "warn"})], {}, default_on_failure="block")
+    assert [(c.check, c.on_failure) for c in checks] == [
+        ("key_not_null", "warn"),
+        ("key_unique", "warn"),
+    ]
+
+
+def test_a_history_feature_gets_the_history_checks() -> None:
+    checks = generated_checks(
+        [_feature(time=None, write="history")], {}, default_on_failure="block"
+    )
+    assert [c.check for c in checks] == ["key_not_null", "key_unique", "surrogate_key_unique"]
+    assert {c.generated for c in checks} == {GeneratedFrom("key", ("customer_id",), history=True)}
+    assert checks[1].sql == history_key_unique_sql("gold.f", ["customer_id"])
+
+
+def test_a_facts_time_generates_no_check_and_leaves_its_key_checks_alone() -> None:
+    checks = generated_checks(
+        [_fact(time="sold_at", references={})], {}, default_on_failure="block"
+    )
+    assert {c.generated for c in checks} == {GeneratedFrom("key", ("date", "store_id"))}
+    assert {c.description for c in checks} == {"generated from `key:`"}

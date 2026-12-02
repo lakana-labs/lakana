@@ -509,8 +509,8 @@ class TableModel:
     Parameters
     ----------
     kind
-        The declared kind (``fact``, ``dimension``, ``wide``, ``staging``), or `None` without
-        one.
+        The declared kind (``fact``, ``dimension``, ``wide``, ``staging``, ``feature``), or `None`
+        without one.
     grain
         The header's one sentence on what a row stands for, or `None` without one.
     key
@@ -5107,7 +5107,7 @@ class SearchHit:
         For a table, ``TABLE``, ``EXTERNAL``, ``VIEW`` or ``ARTIFACT``.
     model_kind
         For a table whose asset header declares one, its ``kind``: ``fact``, ``dimension``,
-        ``wide`` or ``staging``.
+        ``wide``, ``staging`` or ``feature``.
     column
         For a column, its name.
     column_type

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from lakana._models import SavedQuery
 from lakana._version import resolve_version
-from lakana.assets import asset, output_dir
+from lakana.assets import asset, output_dir, training_set
 from lakana.client import Client
 from lakana.errors import (
     ArtifactCorrupt,
@@ -51,4 +51,5 @@ __all__ = [
     "__version__",
     "asset",
     "output_dir",
+    "training_set",
 ]

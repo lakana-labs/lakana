@@ -86,6 +86,7 @@ from lakana_core.projects.parse import ParsedAsset, parse_assets
 from lakana_core.projects.project_config import normalize_source, parse_project_config
 from lakana_core.projects.run_policy import RunCaps, run_policy_issues
 from lakana_core.projects.source_map import source_map_records
+from lakana_core.projects.training_sets import with_training_set_reads
 from lakana_core.projects.translations import (
     NO_GLOSSARY,
     coverage_hints,
@@ -904,6 +905,17 @@ def _deploy(
         # what translations may name: no folder refuses every term; a glossary that failed
         # to parse has said what is wrong, so its terms are not reported again as unknown
         translatable = NO_GLOSSARY if glossary is None else None if glossary_problems else glossary
+        # A training set's tables become references before anything reads the DAG, so they
+        # are ordered first, `find_cycle` sees cycles through them and the layer rules judge
+        # them with every other read.
+        training_sets, training_set_issues = service.resolve_training_sets(
+            principal,
+            environment_name,
+            repository_id,
+            assets,
+            default_on_failure=config.checks.on_failure,
+        )
+        assets = with_training_set_reads(assets, training_sets)
         graph = build_graph(assets)
         current = service.current_job_version(environment_id, repository_id)
         resolved, reference_issues = service.resolve_model_references(
@@ -955,6 +967,7 @@ def _deploy(
             + glossary_problems
             + translation_issues(project, assets, translations, translatable)
             + reference_issues
+            + training_set_issues
             + layer_issues(project.layers, assets)
             + service.validate_glossary(
                 principal, environment_name, repository_id, glossary, assets, check_time=check_time
@@ -974,6 +987,7 @@ def _deploy(
             package_indexes=[index.name for index in used],
             checks=every_check,
             references=resolved,
+            training_sets=training_sets,
             main_language=project.main_language,
             translations=translation_entries(translations),
             glossary=glossary_entries(glossary, translations) if glossary is not None else None,

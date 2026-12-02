@@ -21,7 +21,11 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
   the [reference](artifacts.md)). It is read as the run principal,
   so row filters and column masks apply, and it is bound by the query limits
   (`LAKANA_QUERY_LIMITS__MAX_RESULT_ROWS`, default one million rows). If an input is too large,
-  narrow it first with a SQL asset (usually a `view`) and declare that as the input. An asset
+  narrow it first with a SQL asset (usually a `view`) and declare that as the input. An entry
+  may also be a training set, `lakana.training_set(spine=..., features=[...])`: its parameter
+  receives a spine joined to feature tables "as of" each spine row's time, as one
+  `polars.DataFrame` ([Training sets](features.md#training-sets),
+  [Build a training set](../how-to/build-a-training-set.md)). An asset
   that reads its own table declares it as an input. The table must exist before such an asset
   runs: the first run of an asset that reads itself fails at once, before its environment is
   built and without retries, with
@@ -50,10 +54,11 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
   connection cannot be deleted. An asset without `connections` deploys as before. A project
   version in which an asset declares connections has manifest version 7 (8 when an asset also
   appends or merges, 9 when an asset declares a model field, 10 when an asset declares
-  measures, 12 when an asset keeps history), so a worker of an earlier release refuses its runs instead of running the
-  asset without them: upgrade the workers first. The kinds of connection and the commands that manage them are in
+  measures, 12 when an asset keeps history, 14 when an asset declares `health`, 15 when an asset
+  declares `kind="feature"` or `time`), so a worker of an earlier release refuses its runs instead
+  of running the asset without them: upgrade the workers first. The kinds of connection and the commands that manage them are in
   [Connections](connections.md).
-- **Model fields.** `kind` (`fact`, `dimension`, `wide` or `staging`), `grain`, `key`,
+- **Model fields.** `kind` (`fact`, `dimension`, `wide`, `staging` or `feature`), `grain`, `key`,
   `references` and `checks` take the same values and follow the same rules as in SQL front
   matter (see [Model fields](asset-front-matter.md#model-fields-kind-grain-key-and-references)),
   and are refused with `output="artifact"`. `key="none"` (a string) says that no
@@ -74,6 +79,40 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
   )
   def fact_orders(orders):
       return orders
+  ```
+- **Feature tables.** `kind="feature"` declares a feature table: `key` names the entity the
+  features describe (such as `customer_id`), and `time` the column from which each row's values
+  hold, so one row is the entity at that time. Instead of `time`, a feature table may keep its
+  history with `write="history"`: its versions' `valid_from` and `valid_to` are then the time. The
+  rules are those of SQL front matter (see
+  [Rules for each kind](asset-front-matter.md#rules-for-each-kind)): `key="none"` is refused, the
+  `time` column is never in `key`, and an event-time feature table is written with
+  `write="append"` (with `watermark`) or `write="replace"`, never `write="merge"`. `time` may
+  also name when each row of a `kind="fact"` happened; it is refused on every other kind and with
+  `output="artifact"`. The decorator refuses at import what deploy refuses, in its own spelling:
+
+  The table is replaced on each run, and each day's value is stamped at the midnight after the
+  day, when the day's revenue was known:
+
+  ```python
+  import polars as pl
+  from lakana import asset
+
+
+  @asset(
+      inputs={"orders": "silver.orders"},
+      kind="feature",
+      grain="One row per customer and day.",
+      key="customer_id",
+      time="known_at",
+  )
+  def customer_features(orders: pl.DataFrame) -> pl.DataFrame:
+      return (
+          orders.group_by("customer_id", pl.col("ordered_at").dt.date().alias("day"))
+          .agg(revenue=pl.col("amount").sum())
+          .with_columns(known_at=(pl.col("day") + pl.duration(days=1)).cast(pl.Datetime))
+          .drop("day")
+      )
   ```
 - **Measures.** `measures` says how the numbers of a fact or wide table are aggregated and what
   they are measured in. It is a dict of column to measure, with the keys and rules of SQL
@@ -107,19 +146,22 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
   `write="append", watermark="updated_at"` creates the table on the first run and adds the rows
   of each later run; `write="merge", key=["id"]` updates the rows whose key the table has and
   adds the others, deleting none (`watermark` is optional); `write="history", key="customer_id"`
-  on a `kind="dimension"` asset keeps every version of each row (with `valid_from=` and
-  `close_missing=`, see [Keeping the history of a dimension](history.md#python-assets)). A key of
-  one column may be written as a string: `key="id"`. A key of several columns takes at most 5,000
-  rows per run. The platform does not filter what a Python asset returns: an append
-  must return only the rows past `ctx.watermark()` (see [The asset's context](#the-assets-context)),
-  or it adds every row again. A merge holds its whole result in memory while it compares it with
-  the table, so what it returns counts against the worker's memory limit
-  (`LAKANA_WORKER__MEMORY_LIMIT`; `LAKANA_RUN__TASK_MEMORY` for a task in a container).
+  on a `kind="dimension"` or `kind="feature"` asset keeps every version of each row (with
+  `valid_from=` and `close_missing=`, see
+  [Keeping the history of a dimension](history.md#python-assets)). A key of one column may be
+  written as a string: `key="id"`. A key of several columns takes at most 5,000 rows per run.
+  The platform does not filter what a Python asset returns: an append must return only the rows
+  past `ctx.watermark()` (see [The asset's context](#the-assets-context)), or it adds every row
+  again. A merge holds its whole result in memory while it compares it with the table, so what
+  it returns counts against the worker's memory limit (`LAKANA_WORKER__MEMORY_LIMIT`;
+  `LAKANA_RUN__TASK_MEMORY` for a task in a container).
   `materialize="incremental"` is refused with
   ``a Python asset appends with write="append" and watermark="<column>", not materialize='incremental'``.
   A project version in which an asset appends or merges has manifest version 8 (9 when an asset
-  declares a model field, a `key` included, so every merge, 10 when an asset declares
-  measures, and 12 when an asset keeps history): a worker of an earlier release refuses it instead of replacing the table.
+  declares a model field, a `key` included, so every merge, 10 when an asset declares measures,
+  12 when an asset keeps history, 14 when an asset declares `health`, and 15 when an asset
+  declares `kind="feature"` or `time`): a worker of an earlier release refuses it instead of
+  replacing the table.
 - **Schema changes.** `evolve_schema=True` lets a replace give the table the columns the
   function returns, a removed column included; without it, a changed schema fails the run. See
   [When the output changes shape](#when-the-output-changes-shape).
@@ -337,7 +379,8 @@ there is one, the line, as `path:line: message`. Fix the cause and deploy again.
 | ``write must be one of replace, append, merge, history; got '…'``, ``` `write: append` needs `watermark:` … ```, ``` `write: merge` needs `key:` … ```, ``` `write: replace` takes no `watermark:`; to add only new rows use `write: append` ```, ``key column `id` is listed twice``, ``a key has at most 8 columns, and `key:` lists 9; …``, ``a key column must not be empty; …`` | A wrong write model. | See [Write modes](asset-front-matter.md#write-modes); the rules are the same as in SQL front-matter. |
 | ``Asset `gold.fact_orders` is a fact and needs `grain:`: …``, ``Reference target `gold.dim_store` does not exist in environment `dev`, or you may not read it; …``, ``Reference `store_id: gold.dim_store`: `gold.dim_store` declares no key. …`` | A model field breaks a rule of its kind, or a reference target cannot be resolved. | See [Model fields](asset-front-matter.md#model-fields-kind-grain-key-and-references): every text and its fix; the rules are the same as in SQL front-matter. |
 | ``measures.amount.currency: must be an ISO 4217 currency code in capitals, …``, ``Asset `gold.x` is a dimension and declares `measures:`; …``, `argument 'measures' must be a literal` | A measure breaks a rule, or the argument is not a literal. | See [Measures](asset-front-matter.md#measures); the rules are the same as in SQL front-matter. |
-| ``` `write: history` keeps the versions of a dimension's rows; declare `kind: dimension`, with `grain:` and `key:` ```, ``` `write: history` takes no `watermark:`; its SELECT returns the current state of every row, and each run compares it with the open versions ```, ``` `valid_from:` works with `write: history` only ```, ``` `close_missing:` works with `write: history` only ```, `argument 'close_missing' must be True or False`, ``` `valid_from: changed_at` names a key column; name the column that says when the row's values took effect, or leave `valid_from:` out to use the run's start time ```, `argument 'valid_from' must be a string`, `valid_from must not be empty; name the column that says when the row's values took effect, or leave `valid_from:` out to use the run's start time` | `write="history"` without `kind="dimension"`, `grain` and `key`, with a `watermark`, or `valid_from` or `close_missing` on another write mode, a `close_missing` that is not `True` or `False`, or a `valid_from` that is empty, not a string or a key column. | Declare the dimension's model, remove `watermark`, or write `write="history"`. See [Keeping the history of a dimension](history.md#python-assets). |
+| ``` `write: history` keeps the versions of a dimension's or a feature table's rows; declare `kind: dimension` or `kind: feature`, with `grain:` and `key:` ```, ``` `write: history` takes no `watermark:`; its SELECT returns the current state of every row, and each run compares it with the open versions ```, ``` `valid_from:` works with `write: history` only ```, ``` `close_missing:` works with `write: history` only ```, `argument 'close_missing' must be True or False`, ``` `valid_from: changed_at` names a key column; name the column that says when the row's values took effect, or leave `valid_from:` out to use the run's start time ```, `argument 'valid_from' must be a string`, `valid_from must not be empty; name the column that says when the row's values took effect, or leave `valid_from:` out to use the run's start time` | `write="history"` without `kind="dimension"` or `kind="feature"`, `grain` and `key`, with a `watermark`, or `valid_from` or `close_missing` on another write mode, a `close_missing` that is not `True` or `False`, or a `valid_from` that is empty, not a string or a key column. | Declare the dimension's or the feature table's model, remove `watermark`, or write `write="history"`. See [Keeping the history of a dimension](history.md#python-assets). |
+| `argument 'time' must be a string`, `argument 'time' does not apply to an artifact asset; remove it`, `time: time must not be empty; name the column that says from when each row's values hold`, ``Asset `gold.customer_features` is a feature table and needs its time: `time: <column>` names the column from which each row's values hold, or `write: history` keeps versions whose `valid_from` and `valid_to` are the time.``, ``Asset `gold.customer_features` is a feature table and needs `key:`, the columns that name the entity each value is about (such as `customer_id`).``, ``Asset `gold.customer_features` is a feature table and needs `key:`, the columns that name the entity each value is about (such as `customer_id`); `key: none` is not allowed for a feature table.``, ``` `time:` is for a feature table or a fact; declare `kind: feature` or `kind: fact`, or remove `time:` ```, ``` `time:` says from when a feature row's values hold; with `write: history` the versions' `valid_from` and `valid_to` say that. Remove `time:`. ```, ``` `time:` column `day` is also in `key:`; for a feature table `key:` names the entity alone (such as `customer_id`) and `time:` the moment. Remove `day` from `key:`. ```, ``` `write: merge` merges on `key:` alone, which would overwrite a feature table's earlier values; use `write: append` with `watermark: day`, or `write: replace` ``` | A `time` that is not a string, is empty, or is on an artifact asset; a `kind="feature"` asset without `time` or `write="history"`, without `key` or with `key="none"`; `time` on another kind than `feature` or `fact`, or on a feature table with `write="history"`, in `key` or with `write="merge"`. | Declare the feature table's `key` and `time` (see **Feature tables** above). See [Rules for each kind](asset-front-matter.md#rules-for-each-kind); the rules are the same as in SQL front matter. |
 | ``evolve_schema=True works with write="replace" (the default) only; …``, `argument 'evolve_schema' must be True or False`, `argument 'evolve_schema' does not apply to an artifact asset; remove it` | `evolve_schema=True` on an asset that appends, merges or keeps history, or on an artifact asset, or a value that is not `True` or `False`. | Remove it, or write the asset with `write="replace"`. See [When the output changes shape](#when-the-output-changes-shape). |
 | `` `ctx` is the asset's context; give the input another parameter name `` | `inputs` names a parameter `ctx`. | Rename the parameter and its entry in `inputs`. |
 | `assets/a.sql and assets/a.py both produce table 'a'` | A SQL file and a Python file for one table. | Keep one. |
@@ -376,16 +419,17 @@ worker gives the process a **task token**: a credential that is valid for this o
 only while it runs. With it, your code can:
 
 - read the tables and artifacts declared in `inputs` (and, when an input is a view, the tables that
-  view reads: a view is not a security boundary here);
+  view reads: a view is not a security boundary here), and the spine and feature tables of each
+  training set in `inputs`;
 - replace its own table, or add a version to its own artifact if it produces one, whether or not
   the environment is protected (a token belongs to one environment);
 - read the deploys and runs of its environment.
 
-It can do nothing else: no other table or artifact, no `DROP`, no deleting an artifact version,
-no listing of tables, no administrative action. It also cannot do more than the run principal could (see [Run principals](../how-to/projects.md#run-principals)): grant that
-principal `READ_TABLE` on the inputs (tables and artifacts) and `CREATE_TABLE` and `WRITE_TABLE` on
-the output. The
-token never appears on a command line, in the environment or in the task log.
+It can do nothing else: no other table or artifact, no `DROP`, no deleting an artifact version, no
+listing of tables, no administrative action. It also cannot do more than the run principal could
+(see [Run principals](../how-to/projects.md#run-principals)): grant that principal `READ_TABLE` on
+the inputs (tables, artifacts, and each training set's tables) and `CREATE_TABLE` and `WRITE_TABLE`
+on the output. The token never appears on a command line, in the environment or in the task log.
 
 The worker unpacks your repository fresh for every attempt into a private, read-only
 directory, which is the process's working directory. The process gets a private temporary
