@@ -192,6 +192,33 @@ tab says "Nothing upstream or downstream." A very large lineage shows its first 
 and says "Showing the first 500 nodes each way." If lineage cannot be read, the tab says why and
 offers **Try again**. If only the times cannot be read, the lineage shows without them.
 
+### If this table changes
+
+Under the lineage, **If this table changes** lists everything declared that depends on the table,
+as `lakana graph impact` does: the asset that builds it and everything downstream, the jobs that
+run those assets, and the references, checks, measures, row filters, column masks and glossary
+terms on it. Its columns are not listed; they are the table itself. The heading counts what you
+may see, such as "If this table changes: 6 things depend on it". Each row names the object, what
+kind it is and why it is listed, such as "Downstream of gold.sales.fact_sales" or "Runs
+gold.sales.daily_sales".
+
+A row opens its object where it has a page, and otherwise the page that holds it:
+
+- a table opens its page, and a column its table's **Columns** tab;
+- a job opens the job, and a connection the connection;
+- an asset opens the Overview of the table it builds, and is plain text when the list does not
+  name that table;
+- a check opens its table's **Health** tab, a reference the **References** tab, a measure the
+  **Columns** tab, and a row filter or a column mask the **Access** tab.
+
+A glossary term has no page yet, so its name is plain text. The panel shows even when nothing is
+drawn above it: a table with no lineage may still have checks, row filters or terms. With none of
+these, it says "Nothing declared depends on this table." The server answers 500 at a time: the
+heading then says "the first", such as "If this table changes: the first 493 things that depend
+on it", and **Show more** adds the next ones.
+If the list cannot be read, the panel says why and offers **Try again**; the lineage above it is
+not affected.
+
 ## References
 
 References are what the table's header declares it points at, such as a `store_id` that must

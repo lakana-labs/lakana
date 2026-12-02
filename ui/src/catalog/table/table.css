@@ -561,3 +561,19 @@
 .maintenance .fact dt {
   flex-basis: 224px;
 }
+
+/* If this table changes: a flat panel under the lineage, with the impact list (also a column's
+   Used by) and Show more under its rows. */
+.impact-panel {
+  margin-top: var(--panel-gap);
+}
+
+.impact-more {
+  margin-top: var(--space-3);
+}
+
+/* A new row with no page to open takes the focus after Show more: its ring stays inside the
+   list's scrolling region. */
+.impact-list tr:focus-visible {
+  outline-offset: -2px;
+}

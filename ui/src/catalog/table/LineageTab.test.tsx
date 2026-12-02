@@ -406,6 +406,18 @@ describe("LineageTab", () => {
     ).toBeNull();
   });
 
+  it("shows what depends on a table even when it has no lineage", async () => {
+    renderShell(TAB, { routes: { [ROUTE]: { status: 200, body: lineage([]) } } });
+
+    expect(await screen.findByText("Nothing upstream or downstream.")).toBeVisible();
+    const impact = await screen.findByRole("region", {
+      name: "If this table changes: 6 things depend on it",
+    });
+    expect(
+      within(impact).getByRole("link", { name: "analytics/daily_sales_rollup" }),
+    ).toBeVisible();
+  });
+
   it("says when only the first 500 nodes each way are shown", async () => {
     renderShell(TAB, {
       routes: { [ROUTE]: answering({ up1: { ...UP, next_cursor: "next" } }) },

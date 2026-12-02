@@ -18,6 +18,7 @@ import { useFocusAfter } from "../../shell/useFocusAfter";
 import { useResource } from "../../shell/useResource";
 import { markedName } from "../../shell/VisibleText";
 import { ReadFailed } from "../ReadFailed";
+import { ImpactPanel } from "./ImpactPanel";
 import { boxWidth, useTextMeasure } from "./boxText";
 import { type LastWrite, lastWrites } from "./lastWrites";
 import { depthQuery, layout, mergeGraphs, MOST_STEPS, readDepths } from "./layout";
@@ -231,7 +232,9 @@ async function readWay(
  * by default, at most ten), and reads again when a step button or Back changes it. A failed
  * read says why with Try again; the focus then goes to the tab, because the button is gone.
  * Beside it, it reads the table's run lineage for when each input last fed the table; when that
- * fails or is refused, the lineage shows without those times and without an error.
+ * fails or is refused, the lineage shows without those times and without an error. Below it,
+ * "If this table changes" reads and shows what depends on the table, whatever the lineage
+ * answered: a table with nothing drawn may still have checks, row filters or terms.
  *
  * @returns The tab's content.
  */
@@ -285,6 +288,7 @@ export default function LineageTab(): JSX.Element {
   return (
     <div className="lineage" ref={target} tabIndex={-1}>
       {shown}
+      <ImpactPanel />
     </div>
   );
 }

@@ -606,6 +606,67 @@ const LINEAGE_DOWN = {
   next_cursor: null,
 } satisfies GraphOut;
 
+/** The path of what depends on a node, which the Lineage tab's "If this table changes" reads. */
+const IMPACT_PATH = "/api/v1/environments/prod/graph/impact";
+
+/**
+ * What depends on the table, as the server answers it: the asset that reads it, the table that
+ * asset builds, the job that runs it and a check on the table.
+ */
+const IMPACT = {
+  nodes: [
+    LINEAGE_ROOT,
+    {
+      id: "asset:analytics/gold.sales.daily_sales",
+      kind: "asset",
+      name: "gold.sales.daily_sales",
+      distance: 1,
+      repository: "analytics",
+      reason: "reads gold.sales.fact_sales",
+      reason_code: "reads",
+      reason_names: "gold.sales.fact_sales",
+    },
+    {
+      id: "table:bbbb",
+      kind: "table",
+      name: "gold.sales.daily_sales",
+      distance: 1,
+      reason: "downstream of gold.sales.fact_sales",
+      reason_code: "downstream_of",
+      reason_names: "gold.sales.fact_sales",
+    },
+    {
+      id: "job:analytics/daily_sales_rollup",
+      kind: "job",
+      name: "analytics/daily_sales_rollup",
+      distance: 1,
+      repository: "analytics",
+      reason: "runs gold.sales.daily_sales",
+      reason_code: "runs",
+      reason_names: "gold.sales.daily_sales",
+    },
+    {
+      id: "check:gold.sales.fact_sales/amount_positive",
+      kind: "check",
+      name: "gold.sales.fact_sales/amount_positive",
+      distance: 1,
+      reason: "checks gold.sales.fact_sales",
+      reason_code: "checks",
+      reason_names: "gold.sales.fact_sales",
+      table: "gold.sales.fact_sales",
+    },
+  ],
+  edges: [
+    { kind: "builds", source: "asset:analytics/gold.sales.daily_sales", target: "table:bbbb" },
+    {
+      kind: "runs",
+      source: "job:analytics/daily_sales_rollup",
+      target: "asset:analytics/gold.sales.daily_sales",
+    },
+  ],
+  next_cursor: null,
+} satisfies GraphOut;
+
 /**
  * What a lineage question answers.
  *
@@ -823,6 +884,7 @@ export const STUBBED = [
   HEALTH_PATH,
   REFERENCES_PATH,
   LINEAGE_PATH,
+  IMPACT_PATH,
   PERMISSIONS_PATH,
   "/api/v1/grants",
   "/api/v1/row-filters",
@@ -937,6 +999,10 @@ export async function signInAsAdmin(page: Page): Promise<void> {
       route.fulfill({
         json: lineageAnswer(new URL(route.request().url()).searchParams.get("direction")),
       }),
+  );
+  await page.route(
+    (url) => url.pathname === IMPACT_PATH,
+    (route) => route.fulfill({ json: IMPACT }),
   );
   await page.route(
     (url) => url.pathname === PERMISSIONS_PATH,

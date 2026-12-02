@@ -428,6 +428,87 @@ export const DOWN: GraphOut = lineage(
   [graphEdge("reads", DAILY_ASSET, ROOT), graphEdge("builds", DAILY_ASSET, DAILY_SALES)],
 );
 
+/** The path of the graph's impact route. */
+export const IMPACT_PATH = "/api/v1/environments/prod/graph/impact";
+
+/**
+ * A node of an impact answer: a node of the graph with the reason the server gives for it.
+ *
+ * @param node - The node.
+ * @param code - The reason's code.
+ * @param names - The name the reason names.
+ * @param overrides - The fields that differ, such as `table` or `may_use`.
+ * @returns The node.
+ */
+export function impactNode(
+  node: GraphNodeOut,
+  code: NonNullable<GraphNodeOut["reason_code"]>,
+  names: string,
+  overrides: Partial<GraphNodeOut> = {},
+): GraphNodeOut {
+  return {
+    ...node,
+    reason: `${code.replaceAll("_", " ")} ${names}`,
+    reason_code: code,
+    reason_names: names,
+    may_use: false,
+    ...overrides,
+  };
+}
+
+/** The asset that builds the daily table from the fact table, as impact lists it. */
+const IMPACT_ASSET = impactNode(DAILY_ASSET, "reads", "gold.sales.fact_sales");
+
+/** The table the fact table feeds, as impact lists it. */
+const IMPACT_DAILY = impactNode(DAILY_SALES, "downstream_of", "gold.sales.fact_sales");
+
+/** The job that runs the daily table's asset, as impact lists it. */
+const IMPACT_JOB = impactNode(
+  graphNode("job", "analytics/daily_sales_rollup", 1, { repository: "analytics" }),
+  "runs",
+  "gold.sales.daily_sales",
+);
+
+/**
+ * What changes when the fact table changes (`GET …/graph/impact`): the table itself, one of its
+ * columns, the asset that reads it and the table that asset builds, the job that runs it, a check
+ * and a row filter on the table, and a glossary term that links it.
+ */
+export const IMPACT: GraphOut = {
+  nodes: [
+    ROOT,
+    impactNode(
+      graphNode("column", "gold.sales.fact_sales.sale_id", 1),
+      "column_of",
+      "gold.sales.fact_sales",
+    ),
+    IMPACT_ASSET,
+    IMPACT_DAILY,
+    IMPACT_JOB,
+    impactNode(
+      graphNode("check", "gold.sales.fact_sales/amount_positive", 1),
+      "checks",
+      "gold.sales.fact_sales",
+      { table: "gold.sales.fact_sales" },
+    ),
+    impactNode(
+      graphNode("row_filter", "row filter on gold.sales.fact_sales", 1, {
+        id: "row_filter:9f1c2b3a-4d5e-4f60-8a7b-1c2d3e4f5a6b",
+      }),
+      "filters",
+      "gold.sales.fact_sales",
+      { table: "gold.sales.fact_sales" },
+    ),
+    impactNode(graphNode("term", "revenue", 1), "links", "gold.sales.fact_sales"),
+  ],
+  edges: [
+    graphEdge("reads", IMPACT_ASSET, ROOT),
+    graphEdge("builds", IMPACT_ASSET, IMPACT_DAILY),
+    graphEdge("runs", IMPACT_JOB, IMPACT_ASSET),
+  ],
+  next_cursor: null,
+};
+
 /**
  * A grant on the fact table, with some fields changed.
  *
@@ -650,7 +731,7 @@ export const VIEW_RESULT: ResultPageOut = result({
 /**
  * The routes the table page reads and writes for a person: the table, what they may do, the
  * record that they opened it, its health (with the readers only when asked for them), lineage
- * (the graph's and the table's run lineage), where it is defined, its preview, which has
+ * (the graph's and the table's run lineage), what depends on it, where it is defined, its preview, which has
  * finished at the first poll, and the grants (on the table only), row filters and column masks
  * of the Access tab. The person may do everything.
  *
@@ -684,6 +765,7 @@ export function tableRoutes(person = "admin"): Record<string, FakeRoute> {
       body: request.path.includes("direction=up") ? UP : DOWN,
     }),
     [`GET ${TABLE_PATH}/lineage`]: { status: 200, body: RUN_LINEAGE },
+    [`GET ${IMPACT_PATH}`]: { status: 200, body: IMPACT },
     [`POST ${TABLE_PATH}/preview`]: { status: 202, body: { query_id: QUERY_ID } },
     [`GET ${QUERIES_PATH}/${QUERY_ID}`]: { status: 200, body: queryStatus("SUCCEEDED") },
     [`GET ${QUERIES_PATH}/${QUERY_ID}/result`]: { status: 200, body: RESULT },
