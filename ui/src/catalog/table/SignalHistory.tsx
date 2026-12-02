@@ -14,13 +14,10 @@ import type { HealthSignalOut } from "../../api/table";
 import { ListHead } from "../../shell/ListHead";
 import { PendingButton } from "../../shell/PendingButton";
 import { useResource } from "../../shell/useResource";
-import { VisibleText } from "../../shell/VisibleText";
 import { problemText } from "../../sign-in/messages";
-import { StatusGlyph } from "../../status/StatusGlyph";
 import { When } from "../cells";
 import { ReadFailed } from "../ReadFailed";
-import { bandWords, observedWords } from "./health";
-import { SIGNAL_NAMES, SIGNAL_STATES, wordOr } from "./healthWords";
+import { SignalState, SignalValueCells, SignalWhatCells } from "./signalCells";
 import { useTableData } from "./TableContext";
 import "./tableStrings";
 
@@ -37,52 +34,15 @@ const WORDS = "table.healthTab.signalHistory";
  * @returns The row.
  */
 function HistoryRow({ signal }: { readonly signal: HealthSignalOut }): JSX.Element {
-  const { t, i18n } = useTranslation();
-  const hidden = t("table.healthTab.signals.hidden");
-  const fired = signal.state === "fired";
   return (
     <tr data-signal={signal.id} tabIndex={-1}>
       <td className="one-line">
         <When iso={signal.observed_at} never="" />
       </td>
-      <td className="one-line">
-        {wordOr(SIGNAL_NAMES, signal.signal, (name) => t(`table.healthTab.signals.names.${name}`))}
-      </td>
+      <SignalWhatCells signal={signal} />
+      <SignalValueCells signal={signal} />
       <td>
-        {signal.column === null ? (
-          t("table.healthTab.signals.wholeTable")
-        ) : (
-          <VisibleText text={signal.column} breakable name />
-        )}
-      </td>
-      <td>
-        {signal.values_hidden ? (
-          hidden
-        ) : signal.observed === null ? (
-          t("table.healthTab.signals.nothing")
-        ) : (
-          <VisibleText text={observedWords(signal.signal, signal.observed, t, i18n.language)} />
-        )}
-      </td>
-      <td>
-        {signal.values_hidden ? (
-          hidden
-        ) : signal.band === null ? (
-          t("table.healthTab.signals.noBand")
-        ) : (
-          <VisibleText
-            text={bandWords(signal.signal, signal.band, signal.observed, t, i18n.language)}
-          />
-        )}
-      </td>
-      <td>
-        <span className="glyph-word">
-          {fired && <StatusGlyph kind={signal.effect === "block" ? "failed" : "warning"} />}
-          {signal.state === "ok" && <StatusGlyph kind="succeeded" />}
-          {wordOr(SIGNAL_STATES, signal.state, (state) =>
-            t(`table.healthTab.signals.states.${state}`),
-          )}
-        </span>
+        <SignalState signal={signal} />
       </td>
     </tr>
   );
