@@ -20612,6 +20612,25 @@
             "description": "Only this table's results (dotted name)."
           },
           {
+            "name": "check",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 1024
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this check's results, named `<namespace>.<table>/<check>`.",
+              "title": "Check"
+            },
+            "description": "Only this check's results, named `<namespace>.<table>/<check>`."
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -20640,7 +20659,7 @@
               ],
               "title": "Cursor"
             },
-            "description": "The `next_cursor` of the previous page; send the same `table` with every page."
+            "description": "The `next_cursor` of the previous page; send the same `table` and `check` with every page."
           },
           {
             "name": "authorization",

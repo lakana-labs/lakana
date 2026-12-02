@@ -277,10 +277,18 @@ Health shows everything the Overview's health block sums up. Its address ends in
   not run" with the reason), the number of rows it found ("Not counted" when the check does not
   count them) and when it finished. A reference check whose target is a table you may not read is
   not shown; the tab counts them: "2 reference checks are not shown: their target is a table you
-  may not read." Every earlier result is a command away: the tab shows
-  `lakana check list --env 'prod' --table 'gold.sales.fact_sales'` with **Copy command**. On a
-  narrow screen the checks, like the signals, scroll sideways in their own area, which you can
-  reach with <kbd>Tab</kbd> and scroll with the arrow keys.
+  may not read." On a narrow screen the checks, like the signals, scroll sideways in their own
+  area, which you can reach with <kbd>Tab</kbd> and scroll with the arrow keys.
+- **A check's history.** Each check's name opens its history in a dialog: every result of the
+  check, newest first, with when it finished, its result, the rows it found and the run that ran
+  it, which opens the run's page. The history reads 50 results at a time; **Show more** reads
+  the next 50. Its address carries the check (`?check=gold.sales.fact_sales/unique_sale_id`), so
+  you can share a link to it; closing it with **Close**, **×** or <kbd>Escape</kbd> returns to the
+  tab. A check that has not run yet says "This check has no results yet." The history is kept with
+  the environment's runs, so it needs read access to the environment as well as to the table:
+  without it, the dialog says "You cannot see this check's history: it is kept with the runs of the
+  environment prod, which you may not read. Ask an administrator for read access to prod." If the
+  history cannot be read for another reason, it says why and offers **Try again**.
 - **Signals.** Every signal that watches the table: what it watches (the whole table, or a
   column), its state, the value it observed, in words such as "54 minutes since the last
   write", "3 rows added, 3 in total", "Nothing loaded" or "0 of 3 values empty", or why there

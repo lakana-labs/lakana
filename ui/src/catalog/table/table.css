@@ -206,6 +206,11 @@
   width: min(960px, 100%);
 }
 
+/* A check's history: four short columns, as wide as How does this join to…. */
+.dialog.check-history-dialog {
+  width: min(720px, 100%);
+}
+
 .facts dl {
   margin: 0;
 }
@@ -269,7 +274,8 @@
 .references-tab a,
 .source-dialog a,
 .used-by-dialog a,
-.join-path-dialog a {
+.join-path-dialog a,
+.check-history-dialog a {
   color: var(--color-accent);
 }
 

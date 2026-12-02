@@ -2652,6 +2652,7 @@ class RunService:
         environment: str,
         *,
         table: str | None = None,
+        check: str | None = None,
         limit: int = 50,
         cursor: str | None = None,
     ) -> tuple[list[CheckResultView], str | None, int]:
@@ -2665,10 +2666,13 @@ class RunService:
             Environment name.
         table
             Only the results for this dotted table name.
+        check
+            Only the results of this check, named ``<namespace>.<table>/<check>`` as each
+            result's `name` is.
         limit
             Most results returned.
         cursor
-            The cursor of the previous page. Send the same `table` with every page.
+            The cursor of the previous page. Send the same `table` and `check` with every page.
 
         Returns
         -------
@@ -2700,6 +2704,8 @@ class RunService:
         )
         if table is not None:
             query = query.where(CheckResult.table_name == table)
+        if check is not None:
+            query = query.where(CheckResult.check_name == check)
         if cursor is not None:
             position = decode_cursor("checks", cursor)
             query = query.where(

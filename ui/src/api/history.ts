@@ -1,9 +1,11 @@
 /**
- * What happened to a table over time: when each of its inputs last fed it.
+ * What happened to a table over time: when each of its inputs last fed it, and every result of
+ * each of its checks.
  *
  * @packageDocumentation
  */
 import { api } from "./client";
+import { environmentPath, withQuery } from "./manage";
 import { tableApiPath, type TableRef } from "./table";
 
 /** One table, view, artifact or connection of a table's run lineage. */
@@ -62,5 +64,63 @@ export function getRunLineage(ref: TableRef): Promise<RunLineageOut> {
   return api.request<RunLineageOut>(
     "GET",
     tableApiPath(ref, "/lineage?direction=upstream&depth=1"),
+  );
+}
+
+/** One result of a check, as the environment's check results list it; the fields the interface reads. */
+export interface CheckResultOut {
+  /** The run that ran the check. */
+  readonly run_id: string;
+  /** The check, `<namespace>.<table>/<check>`. */
+  readonly name: string;
+  /** How it ended: `passed`, `failed`, `warned` or `errored`; a newer server may send another. */
+  readonly outcome: string;
+  /** How many rows are wrong; null when the check did not count them. */
+  readonly failing_rows: number | null;
+  /** Why the check could not run; null when it ran. */
+  readonly error: string | null;
+  /** When it finished, ISO 8601. */
+  readonly finished_at: string;
+  /** Whether it is a reference check generated from the table's header (absent from an older server). */
+  readonly generated?: boolean;
+}
+
+/** A page of check results (`GET …/checks`), newest first. */
+export interface CheckResultPageOut {
+  /** The results of the page. */
+  readonly items: readonly CheckResultOut[];
+  /** The cursor of the next page; null on the last. */
+  readonly next_cursor: string | null;
+  /** How many results of the page were left out: reference checks of a table the reader may not read. */
+  readonly hidden: number;
+}
+
+/** The most results a page of a check's history holds. */
+const CHECK_PAGE = 50;
+
+/**
+ * Reads one page of a check's results on a table, newest first.
+ *
+ * @param environment - The environment's name.
+ * @param table - The table's dotted name.
+ * @param check - The check's name, `<namespace>.<table>/<check>`.
+ * @param cursor - The previous page's `next_cursor`; null or absent for the first page.
+ * @returns The page.
+ * @throws {ApiError} for a refusal; 403 without the right to read the environment, 404 when
+ *   there is no such environment.
+ */
+export function listCheckResults(
+  environment: string,
+  table: string,
+  check: string,
+  cursor?: string | null,
+): Promise<CheckResultPageOut> {
+  const query = new URLSearchParams({ table, check, limit: String(CHECK_PAGE) });
+  if (cursor !== undefined && cursor !== null) {
+    query.set("cursor", cursor);
+  }
+  return api.request<CheckResultPageOut>(
+    "GET",
+    withQuery(environmentPath(environment, "/checks"), query),
   );
 }

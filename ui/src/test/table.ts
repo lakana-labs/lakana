@@ -21,7 +21,7 @@ import type {
   TableOut,
 } from "../api";
 import type { JoinPathsOut, JoinStepOut } from "../api/graph";
-import type { RunLineageOut } from "../api/history";
+import type { CheckResultOut, CheckResultPageOut, RunLineageOut } from "../api/history";
 import type { FakeRoute } from "./server";
 
 /**
@@ -254,6 +254,54 @@ export const MAINTENANCE: NonNullable<TableHealthOut["last_maintenance"]> = {
 export function health(overrides: Partial<TableHealthOut> = {}): TableHealthOut {
   return { ...HEALTH, ...overrides };
 }
+
+/** The path of the environment's check results on the server. */
+export const CHECKS_PATH = "/api/v1/environments/prod/checks";
+
+/** The name of the fact table's check that the history tests read. */
+export const HISTORY_CHECK = "gold.sales.fact_sales/unique_sale_id";
+
+/**
+ * One result of the fact table's `unique_sale_id` check, as the history lists it, with some
+ * fields changed.
+ *
+ * @param overrides - The fields that differ.
+ * @returns The result.
+ */
+export function historyResult(overrides: Partial<CheckResultOut> = {}): CheckResultOut {
+  return {
+    run_id: "5b1f0c52-0e0d-4b0a-9b53-6a53b8d2f001",
+    name: HISTORY_CHECK,
+    outcome: "passed",
+    failing_rows: 0,
+    error: null,
+    finished_at: "2026-11-12T06:05:00Z",
+    generated: false,
+    ...overrides,
+  };
+}
+
+/** The check's history: three results, newest first, on one page. */
+export const CHECK_HISTORY: CheckResultPageOut = {
+  items: [
+    historyResult(),
+    historyResult({
+      run_id: "5b1f0c52-0e0d-4b0a-9b53-6a53b8d2f000",
+      outcome: "failed",
+      failing_rows: 12,
+      finished_at: "2026-11-11T06:05:00Z",
+    }),
+    historyResult({
+      run_id: "5b1f0c52-0e0d-4b0a-9b53-6a53b8d2efff",
+      outcome: "errored",
+      failing_rows: null,
+      error: "The table could not be read.",
+      finished_at: "2026-11-10T06:05:00Z",
+    }),
+  ],
+  next_cursor: null,
+  hidden: 0,
+};
 
 /** An edge of a lineage answer. */
 type GraphEdge = GraphOut["edges"][number];
@@ -772,7 +820,7 @@ export const VIEW_RESULT: ResultPageOut = result({
 /**
  * The routes the table page reads and writes for a person: the table, what they may do, the
  * record that they opened it, its health (with the readers only when asked for them), lineage
- * (the graph's and the table's run lineage), what depends on it, where it is defined, its preview, which has
+ * (the graph's and the table's run lineage), each check's history, what depends on it, where it is defined, its preview, which has
  * finished at the first poll, and the grants (on the table only), row filters and column masks
  * of the Access tab. The person may do everything.
  *
@@ -806,6 +854,7 @@ export function tableRoutes(person = "admin"): Record<string, FakeRoute> {
       body: request.path.includes("direction=up") ? UP : DOWN,
     }),
     [`GET ${TABLE_PATH}/lineage`]: { status: 200, body: RUN_LINEAGE },
+    [`GET ${CHECKS_PATH}`]: { status: 200, body: CHECK_HISTORY },
     [`GET ${IMPACT_PATH}`]: { status: 200, body: IMPACT },
     [`POST ${TABLE_PATH}/preview`]: { status: 202, body: { query_id: QUERY_ID } },
     [`GET ${QUERIES_PATH}/${QUERY_ID}`]: { status: 200, body: queryStatus("SUCCEEDED") },

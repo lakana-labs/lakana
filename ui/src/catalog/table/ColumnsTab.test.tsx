@@ -696,6 +696,10 @@ describe("ColumnsTab editing", () => {
     });
     expect(router.state.location.pathname).toBe(PAGE);
     expect(router.state.location.search).toBe("");
+    // Not the page's body: the column's own Used by link, which would have opened it.
+    await waitFor(() => {
+      expect(screen.getByRole("link", { name: "Used by store_id" })).toHaveFocus();
+    });
   });
 
   it("opens no dialog for a column the table does not have", async () => {

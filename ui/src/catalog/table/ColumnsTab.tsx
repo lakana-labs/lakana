@@ -7,13 +7,14 @@
 import { type JSX, lazy, Suspense, useState } from "react";
 import { Button } from "react-aria-components";
 import { useTranslation } from "react-i18next";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
+import { Link } from "react-router";
 
 import type { ColumnOut, ModelReferenceOut, TableOut } from "../../api";
 import { markedName, VisibleText } from "../../shell/VisibleText";
 import { Unknown } from "../cells";
 import { splitDotted, tablePath } from "../paths";
 import { editLanguage, languageName } from "./language";
+import { useAddressDialog, useDialogLink } from "./addressDialog";
 import { useTableData } from "./TableContext";
 import { type ListSortSpec, sortRows } from "../../shell/listSort";
 import { SortHeader } from "../../shell/SortHeader";
@@ -56,30 +57,6 @@ const COLUMNS_WITH_ACTIONS = 9;
 /** The address's key that names the column whose Used by dialog is open. */
 const USED_BY = "usedBy";
 
-/** The location state a Used by link leaves: the dialog it opened closes by going back. */
-interface UsedByState {
-  /** Set by the link, so closing the dialog returns to the entry before it. */
-  readonly usedByOpened?: unknown;
-}
-
-/**
- * The address's query with the Used by dialog of a column open, or with none.
- *
- * @param search - The address's query, such as `?up=2`.
- * @param column - The column, or null for no dialog.
- * @returns The query, with the other keys kept.
- */
-function usedBySearch(search: string, column: string | null): string {
-  const params = new URLSearchParams(search);
-  if (column === null) {
-    params.delete(USED_BY);
-  } else {
-    params.set(USED_BY, column);
-  }
-  const query = params.toString();
-  return query === "" ? "" : `?${query}`;
-}
-
 /**
  * "Used by ›" for a column: a link to the same address with the column's Used by dialog open.
  * It carries no number: what uses a column is read only when the dialog opens.
@@ -90,14 +67,9 @@ function usedBySearch(search: string, column: string | null): string {
  */
 function UsedByLink({ name }: { readonly name: string }): JSX.Element {
   const { t } = useTranslation();
-  const { search } = useLocation();
-  const state: UsedByState = { usedByOpened: true };
+  const link = useDialogLink(USED_BY, name);
   return (
-    <Link
-      to={{ search: usedBySearch(search, name) }}
-      state={state}
-      aria-label={t("table.columns.usedByFor", { column: markedName(name) })}
-    >
+    <Link {...link} aria-label={t("table.columns.usedByFor", { column: markedName(name) })}>
       {t("table.columns.usedBy")}
       <span className="used-by-mark" aria-hidden="true">
         {" ›"}
@@ -394,29 +366,19 @@ function ColumnNotes(): JSX.Element | null {
 }
 
 /**
- * The Used by dialog the address names (`?usedBy=<column>`), for a column the table has. Closing
- * it goes back when a Used by link opened it, so Back and × end in the same place; a dialog the
- * address opened (a shared link) closes by dropping the key from the address.
+ * The Used by dialog the address names (`?usedBy=<column>`), for a column the table has. It
+ * closes as {@link useAddressDialog} says: back when a Used by link opened it, else by dropping
+ * the key, the focus then on the column's Used by link.
  *
  * @returns The dialog, or nothing.
  */
 function UsedByFromAddress(): JSX.Element | null {
   const { table } = useTableData();
-  const [params] = useSearchParams();
-  const location = useLocation();
-  const navigate = useNavigate();
-  const asked = params.get(USED_BY);
+  const { asked, close } = useAddressDialog(USED_BY);
   const column = table.schema.some((each) => each.name === asked) ? asked : null;
   if (column === null) {
     return null;
   }
-  const close = (): void => {
-    if ((location.state as UsedByState | null)?.usedByOpened === true) {
-      void navigate(-1);
-    } else {
-      void navigate({ search: usedBySearch(location.search, null) }, { replace: true });
-    }
-  };
   return (
     <Suspense fallback={null}>
       {/* A new column is a new dialog: nothing read for the last one stays. */}

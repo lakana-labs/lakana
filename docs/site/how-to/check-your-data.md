@@ -380,7 +380,10 @@ Three commands show the result of a run's checks, with the same information:
   every task, as in the summary above.
 - `lakana check list --env dev --run RUN_ID` lists them as a table, one row for each check, with
   its outcome and the number of rows it found. Without `--run` it lists the newest results of the
-  environment, and `--table silver.station_temperatures` keeps one table's.
+  environment, and `--table silver.station_temperatures` keeps one table's. In the web interface,
+  the table's **Health** tab lists its checks, and each check's name opens every result it has
+  had, newest first, each with a link to its run (see
+  [Open a table](open-a-table.md#health)).
 - `lakana runs logs RUN_ID --env dev` prints the log of each task, with its checks and its message
   in full.
 

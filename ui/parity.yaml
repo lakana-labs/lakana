@@ -52,8 +52,10 @@
 "bundle init": { class: git, reason: "local deployment tooling (compose.yaml, .env)" }
 "check list":
   {
-    class: git,
-    reason: "after M7: the screen for `check list` comes with #832; until then the CLI and REST API do it",
+    class: read,
+    part: 3,
+    done: true,
+    note: "each check's history on a table's Health tab; failures across the environment reach Home's Needs your attention and the Jobs runs",
   }
 "check rows": { class: ui, part: 5, done: true }
 "ci-trust create": { class: ui, part: 7, done: true }
@@ -445,8 +447,10 @@
 "GET /api/v1/environments/{env}/artifacts/uploads": { class: ui, part: 3, done: true }
 "GET /api/v1/environments/{env}/checks":
   {
-    class: git,
-    reason: "after M7: the screen for `check list` comes with #832; until then the CLI and REST API do it",
+    class: read,
+    part: 3,
+    done: true,
+    note: "each check's history on a table's Health tab; failures across the environment reach Home's Needs your attention and the Jobs runs",
   }
 "GET /api/v1/environments/{env}/deployments": { class: read, part: 5, done: true }
 "GET /api/v1/environments/{env}/deploys": { class: read, part: 5, done: true }
@@ -555,10 +559,7 @@
   { class: ui, part: 5, done: true, note: "the job page lists its job's runs with this filter" }
 "GET /api/v1/environments/{env}/runs/{run_id}": { class: ui, part: 5, done: true }
 "GET /api/v1/environments/{env}/runs/{run_id}/checks":
-  {
-    class: git,
-    reason: "after M7: the screen for `check list` comes with #832; until then the CLI and REST API do it",
-  }
+  { class: read, part: 5, done: true, note: "a run's checks are on its page" }
 "GET /api/v1/environments/{env}/runs/{run_id}/tasks/{asset}/log": { class: ui, part: 5, done: true }
 "GET /api/v1/environments/{env}/search":
   {

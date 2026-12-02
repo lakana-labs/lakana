@@ -225,14 +225,28 @@
       "notCounted": "Not counted",
       "hidden_one": "{{count}} reference check is not shown: its target is a table you may not read.",
       "hidden_other": "{{count}} reference checks are not shown: their target is a table you may not read.",
-      "history": "Every result of every check, in a terminal:",
-      "copy": "Copy command",
       "outcome": {
         "passed": "Passed",
         "failed": "Failed",
         "warned": "Warned",
         "errored": "Could not run"
       }
+    },
+    "checkHistory": {
+      "title": "History of {{check}}",
+      "reading": "Reading the check's results…",
+      "region": "Results of the check",
+      "finished": "Finished",
+      "result": "Result",
+      "failingRows": "Failing rows",
+      "run": "Run",
+      "runName": "Run {{id}}",
+      "none": "This check has no results yet.",
+      "hidden_one": "{{count}} result is not shown: it checks a table you may not read.",
+      "hidden_other": "{{count}} results are not shown: they check a table you may not read.",
+      "refused": "You cannot see this check's history: it is kept with the runs of the environment {{environment}}, which you may not read. Ask an administrator for read access to {{environment}}.",
+      "showMore": "Show more",
+      "close": "Close"
     },
     "signals": {
       "heading": "Signals",
