@@ -189,7 +189,8 @@
         "check_failed": "Check failed",
         "query_failed": "Query failed",
         "recovery_link_open": "Recovery link open",
-        "worker_lost": "Worker down"
+        "worker_lost": "Worker down",
+        "legacy_name": "Rename needed"
       }
     },
     "recent": {

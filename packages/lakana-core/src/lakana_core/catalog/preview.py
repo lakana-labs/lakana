@@ -22,6 +22,7 @@ from sqlglot import exp
 from lakana_core import sql_dialect
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable
 from lakana_core.catalog.identity import live_table
+from lakana_core.catalog.legacy_names import legacy_name_message, legacy_name_of
 from lakana_core.errors import ConflictError, NotFoundError, PermissionDenied
 from lakana_core.identifiers import NamespacePath, TableRef, shown
 from lakana_core.models import (
@@ -86,44 +87,6 @@ def preview_of_an_artifact_message(dotted: str, environment: str) -> str:
     return (
         "An artifact holds files, not rows; download it with "
         f"`lakana artifact download {shown(dotted)} DIRECTORY --env {shown(environment)}`."
-    )
-
-
-def preview_of_a_dotted_name_message(dotted: str) -> str:
-    """Say that a table whose namespace has a dot in its name cannot be previewed yet.
-
-    Parameters
-    ----------
-    dotted
-        The table's dotted name.
-
-    Returns
-    -------
-    str
-        The message, naming the next step: renaming the namespace.
-    """
-    return (
-        f"{shown(dotted)} is in a namespace whose name contains a dot, which a query cannot "
-        "name yet; rename the namespace to preview it."
-    )
-
-
-def preview_of_a_dotted_table_name_message(dotted: str) -> str:
-    """Say that a table whose own name has a dot in it cannot be previewed yet.
-
-    Parameters
-    ----------
-    dotted
-        The table's dotted name.
-
-    Returns
-    -------
-    str
-        The message, naming the next step: renaming the table.
-    """
-    return (
-        f"{shown(dotted)} has a table name that contains a dot, which a query cannot name yet; "
-        "rename the table to preview it."
     )
 
 
@@ -232,8 +195,9 @@ def submit_preview(
         If the environment is missing or deleted, or the namespace or table does not exist.
     ConflictError
         For an artifact, which has no rows (`preview_of_an_artifact_message`), and for a
-        namespace or table name that contains a dot, which no query can name yet
-        (`preview_of_a_dotted_name_message`, `preview_of_a_dotted_table_name_message`).
+        namespace or table name that holds a dot inside one part, which no query can name; the
+        text names the command that renames it
+        (`lakana_core.catalog.legacy_names.legacy_name_message`).
     """
     authorization.authorize(
         p, Action.READ_TABLE, Securable.table_scope(ref.environment, ref.namespace, ref.name)
@@ -265,11 +229,10 @@ def submit_preview(
         raise ConflictError(preview_of_an_artifact_message(dotted, ref.environment))
     # The query path names tables by dotted strings, so a dot inside a part would make the
     # worker look for another object; no run is queued that it could not check. The refusal
-    # names what to rename: the namespace first, should both hold a dot.
-    if any("." in part for part in namespace.parts):
-        raise ConflictError(preview_of_a_dotted_name_message(dotted))
-    if "." in table.name:
-        raise ConflictError(preview_of_a_dotted_table_name_message(dotted))
+    # names what to rename, and the command: the namespace first, should both hold a dot.
+    legacy = legacy_name_of(ref.environment, namespace, table.name)
+    if legacy is not None:
+        raise ConflictError(legacy_name_message(dotted, legacy))
     run = QueryRun(
         id=uuid.uuid4(),
         environment_id=environment_id,

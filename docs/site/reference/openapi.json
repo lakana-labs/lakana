@@ -1956,6 +1956,230 @@
         }
       }
     },
+    "/api/v1/environments/{env}/namespace-renames": {
+      "post": {
+        "tags": [
+          "namespaces"
+        ],
+        "summary": "Rename a namespace's last part, with everything below it",
+        "description": "Its child namespaces, tables, views and artifacts move with it, and no data moves. Grants, row filters and column masks of its tables stay bound to the tables; grants on the namespace and below it move to the new path. Needs `MANAGE_ENVIRONMENT`. Answers 404 when no namespace has this path or lies below it, 409 when the new path is taken or a deployed project builds a table below it, and 422 when the new name breaks the rules of a new name.",
+        "operationId": "rename_namespace_api_v1_environments__env__namespace_renames_post",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NamespaceRenameIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The new dotted path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenamedOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state; the message says what to change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/environments/{env}/table-renames": {
+      "post": {
+        "tags": [
+          "namespaces"
+        ],
+        "summary": "Rename a table, view or external table in its namespace",
+        "description": "No data moves; its grants, row filters, column masks and history stay with it. Needs `DROP_TABLE` on the table and `CREATE_TABLE` on the new name. Answers 404 when it does not exist or is an artifact, 409 when the new name is taken or a deployed project builds the table or declares the new name (rename it in git instead), and 422 when the new name breaks the rules of a new name.",
+        "operationId": "rename_table_api_v1_environments__env__table_renames_post",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TableRenameIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The new dotted name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenamedOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state; the message says what to change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/environments/{env}/queries": {
       "get": {
         "tags": [
@@ -28359,7 +28583,7 @@
           "home"
         ],
         "summary": "Show what needs your attention",
-        "description": "Everyone sees the jobs whose newest finished run failed in the last seven days, in every environment they may read (`READ_ENVIRONMENT`), by the rule of `GET /api/v1/runs/failed`, and there the repositories whose newest finished deploy or rollback failed (dry runs do not count). A job, deploy or check that failed several times in a row is one row: the newest failure, with `count` and `since` saying how many and since when. An administrator also sees the late tables, the checks whose newest result failed or errored, the open recovery links, the lost workers and their own queries that failed in that time. Anyone else also sees the late tables and failed checks among the tables they read in the last seven days or opened, and their own queries that failed in that time. A row you may no longer read is left out, never refused. At most 50 rows, newest first. A task or CI token is refused with 403: this is a person's list.",
+        "description": "Everyone sees the jobs whose newest finished run failed in the last seven days, in every environment they may read (`READ_ENVIRONMENT`), by the rule of `GET /api/v1/runs/failed`, and there the repositories whose newest finished deploy or rollback failed (dry runs do not count). A job, deploy or check that failed several times in a row is one row: the newest failure, with `count` and `since` saying how many and since when. An administrator also sees the late tables, the checks whose newest result failed or errored, the open recovery links, the lost workers, their own queries that failed in that time, and every namespace or table name with a dot inside one part, which no query can name until it is renamed (`legacy_name`, with the command that renames it in `command`). Anyone else also sees the late tables and failed checks among the tables they read in the last seven days or opened, and their own queries that failed in that time. A row you may no longer read is left out, never refused. At most 50 rows, newest first. A task or CI token is refused with 403: this is a person's list.",
         "operationId": "read_attention_api_v1_home_attention_get",
         "parameters": [
           {
@@ -29803,10 +30027,11 @@
               "check_failed",
               "query_failed",
               "recovery_link_open",
-              "worker_lost"
+              "worker_lost",
+              "legacy_name"
             ],
             "title": "Kind",
-            "description": "`run_failed` (a job's newest finished run failed), `deploy_failed` (a repository's newest finished deploy or rollback there failed), `table_late` (its freshness signal fired), `check_failed` (a check's newest result failed or errored), `query_failed` (one of your own queries failed), `recovery_link_open` or `worker_lost`; the last two only for administrators, failed runs and deploys for everyone who may read the environment."
+            "description": "`run_failed` (a job's newest finished run failed), `deploy_failed` (a repository's newest finished deploy or rollback there failed), `table_late` (its freshness signal fired), `check_failed` (a check's newest result failed or errored), `query_failed` (one of your own queries failed), `recovery_link_open`, `worker_lost` or `legacy_name` (a namespace or table name with a dot inside one part, which no query can name until it is renamed); the last three only for administrators, failed runs and deploys for everyone who may read the environment."
           },
           "environment": {
             "anyOf": [
@@ -29823,18 +30048,18 @@
           "title": {
             "type": "string",
             "title": "Title",
-            "description": "The object's name: a job, the repository of a failed deploy, a dotted table name, a check, `Query` and the first eight characters of its id, the person a recovery link signs in, a worker's host. Never a value, an error text or SQL."
+            "description": "The object's name: a job, the repository of a failed deploy, a dotted table name, a check, `Query` and the first eight characters of its id, the person a recovery link signs in, a worker's host, the dotted name to rename. Never a value, an error text or SQL."
           },
           "ref": {
             "type": "string",
             "title": "Ref",
-            "description": "The object the row opens: a run's id (a failed run or check), a deploy's id, a dotted table name, a query's id, a recovery link's id or a worker's id. For a failure in a row, the newest."
+            "description": "The object the row opens: a run's id (a failed run or check), a deploy's id, a dotted table name, a query's id, a recovery link's id or a worker's id; for `legacy_name` the dotted name, which opens nothing. For a failure in a row, the newest."
           },
           "at": {
             "type": "string",
             "format": "date-time",
             "title": "At",
-            "description": "When it happened; for a failure in a row, when the newest ended."
+            "description": "When it happened; for a failure in a row, when the newest ended; for `legacy_name`, when the list was read."
           },
           "count": {
             "type": "integer",
@@ -29853,6 +30078,18 @@
             ],
             "title": "Since",
             "description": "When the first of those failures ended; `null` when `count` is 1."
+          },
+          "command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command",
+            "description": "For `legacy_name`, the command that renames it, keeping its grants, row filters, column masks and history; `null` for every other kind."
           }
         },
         "type": "object",
@@ -29985,6 +30222,8 @@
           "TABLE_REBUILT",
           "NAMESPACE_CREATED",
           "NAMESPACE_DROPPED",
+          "NAMESPACE_RENAMED",
+          "TABLE_RENAMED",
           "TABLE_RETENTION_SET",
           "TABLE_RETENTION_CLEARED",
           "ENVIRONMENT_RETENTION_SET",
@@ -30267,6 +30506,8 @@
           "TABLE_REBUILT",
           "NAMESPACE_CREATED",
           "NAMESPACE_DROPPED",
+          "NAMESPACE_RENAMED",
+          "TABLE_RENAMED",
           "TABLE_RETENTION_SET",
           "TABLE_RETENTION_CLEARED",
           "ENVIRONMENT_RETENTION_SET",
@@ -36533,6 +36774,44 @@
         "title": "NamespaceOut",
         "description": "Response body for a namespace."
       },
+      "NamespaceRenameIn": {
+        "properties": {
+          "path": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Path",
+            "description": "The namespace's parts, outermost first: one string per part, so a part with a dot in it, from before dots were refused, is named exactly."
+          },
+          "new_name": {
+            "type": "string",
+            "title": "New Name",
+            "description": "The new last part. It follows the rules of a new name: no dot, among others."
+          },
+          "break_glass_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Break Glass Reason",
+            "description": "Write to a protected environment outside a run; needs `MANAGE_ENVIRONMENT`, audited."
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "new_name"
+        ],
+        "title": "NamespaceRenameIn",
+        "description": "Request body for renaming a namespace."
+      },
       "NotificationOut": {
         "properties": {
           "id": {
@@ -38718,6 +38997,27 @@
         ],
         "title": "RelatedTermOut",
         "description": "A term another term names as related."
+      },
+      "RenamedOut": {
+        "properties": {
+          "environment": {
+            "type": "string",
+            "title": "Environment",
+            "description": "The environment's name."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "The new dotted name."
+          }
+        },
+        "type": "object",
+        "required": [
+          "environment",
+          "name"
+        ],
+        "title": "RenamedOut",
+        "description": "Response body for a rename."
       },
       "ReplaceOut": {
         "properties": {
@@ -42527,6 +42827,50 @@
         ],
         "title": "TableReferencesOut",
         "description": "Response body of `GET .../tables/{name}/references`."
+      },
+      "TableRenameIn": {
+        "properties": {
+          "namespace": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Namespace",
+            "description": "The namespace's parts, outermost first: one string per part, so a part with a dot in it, from before dots were refused, is named exactly."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "The table's name as it is now; it may hold a dot."
+          },
+          "new_name": {
+            "type": "string",
+            "title": "New Name",
+            "description": "The new name. It follows the rules of a new name: no dot, among others."
+          },
+          "break_glass_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Break Glass Reason",
+            "description": "Write to a protected environment outside a run; needs `MANAGE_ENVIRONMENT`, audited."
+          }
+        },
+        "type": "object",
+        "required": [
+          "namespace",
+          "name",
+          "new_name"
+        ],
+        "title": "TableRenameIn",
+        "description": "Request body for renaming a table, view or external table in its namespace."
       },
       "TableRetentionIn": {
         "properties": {

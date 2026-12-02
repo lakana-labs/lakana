@@ -40,6 +40,7 @@ COMMANDS: dict[str, tuple[str, ...]] = {
     "ns list": ("namespaces.list", "namespaces.list_page", "namespaces.iter"),
     "ns get": ("namespaces.get",),
     "ns delete": ("namespaces.delete",),
+    "ns rename": ("namespaces.rename",),
     "table create": ("tables.create", "tables.set_retention"),
     "table create-external": ("tables.create_external",),
     "table list": (
@@ -53,6 +54,7 @@ COMMANDS: dict[str, tuple[str, ...]] = {
     "table get": ("tables.get",),
     "table delete": ("tables.delete",),
     "table undrop": ("tables.undrop",),
+    "table rename": ("tables.rename",),
     "table rebuild": ("tables.rebuild",),
     "table retention": ("tables.retention", "tables.set_retention"),
     "table expiring": ("tables.expiring", "tables.expiring_page", "tables.iter_expiring"),
