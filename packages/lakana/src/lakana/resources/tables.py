@@ -2504,6 +2504,66 @@ class Tables:
         )
         return QueryRun(self._transport, id=response.json()["query_id"], environment=environment)
 
+    def rename(
+        self,
+        environment: str,
+        table: str | Sequence[str],
+        new_name: str,
+        *,
+        break_glass_reason: str | None = None,
+    ) -> str:
+        """Give a table, view or external table a new name in its namespace.
+
+        No data moves, and the table keeps its grants, row filters, column masks and history.
+        Needs `DROP_TABLE` on the table and `CREATE_TABLE` on the new name. A table a deployed
+        project builds is renamed in git instead.
+
+        Parameters
+        ----------
+        environment
+            The environment name.
+        table
+            Dot-joined `"namespace.table"` name; or its parts, namespace first, such as
+            `["gold", "a.b"]`, to name a table whose name or namespace holds a dot, from before
+            dots were refused, exactly.
+        new_name
+            The new name, without a dot.
+        break_glass_reason
+            Write to a protected environment outside a run: 10-500 characters, needs
+            `MANAGE_ENVIRONMENT`, audited.
+
+        Returns
+        -------
+        str
+            The new dotted name.
+
+        Raises
+        ------
+        lakana.errors.ValidationError
+            If `table` names no namespace, or the server refuses `new_name`.
+        lakana.errors.NotFound
+            If the table does not exist, or is an artifact.
+        lakana.errors.Conflict
+            If the new name is taken, or a deployed project builds the table or declares the
+            new name.
+        lakana.errors.PermissionDenied
+            Without the rights to drop the table and create the new name.
+        """
+        parts = table.split(".") if isinstance(table, str) else list(table)
+        if len(parts) < 2:
+            raise ValidationError("Name the table by its namespace and its name.")
+        body: dict[str, object] = {
+            "namespace": parts[:-1],
+            "name": parts[-1],
+            "new_name": new_name,
+        }
+        if break_glass_reason is not None:
+            body["break_glass_reason"] = break_glass_reason
+        response = self._transport.request(
+            ROUTES["tables.rename"], path_params={"env": environment}, json=body
+        )
+        return str(response.json()["name"])
+
     def preview(self, environment: str, qualified_name: str) -> QueryRun:
         """Queue a preview of a table's first 100 rows, read as you.
 
@@ -2531,7 +2591,8 @@ class Tables:
             Without the right to run queries in the environment, or to read the table.
         lakana.errors.Conflict
             If the name is an artifact's, which holds files, not rows, or its namespace or table
-            name contains a dot, which a query cannot name yet; the message names the next step.
+            name holds a dot inside one part, which no query can name; the message names the
+            command that renames it.
         """
         namespace, name = _split_namespace_table(qualified_name)
         response = self._transport.request(

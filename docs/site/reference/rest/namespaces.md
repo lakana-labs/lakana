@@ -127,3 +127,80 @@ Answers:
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+
+## `POST /api/v1/environments/{env}/namespace-renames`
+
+Rename a namespace's last part, with everything below it
+
+Its child namespaces, tables, views and artifacts move with it, and no data moves. Grants, row filters and column masks of its tables stay bound to the tables; grants on the namespace and below it move to the new path. Needs `MANAGE_ENVIRONMENT`. Answers 404 when no namespace has this path or lies below it, 409 when the new path is taken or a deployed project builds a table below it, and 422 when the new name breaks the rules of a new name.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | Environment name. |
+
+Request body (application/json, required): `NamespaceRenameIn`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `path` | list of text | yes | The namespace's parts, outermost first: one string per part, so a part with a dot in it, from before dots were refused, is named exactly. |
+| `new_name` | text | yes | The new last part. It follows the rules of a new name: no dot, among others. |
+| `break_glass_reason` | text or null | no | Write to a protected environment outside a run; needs `MANAGE_ENVIRONMENT`, audited. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `200` | The new dotted path. | `RenamedOut` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+
+Answer fields: `RenamedOut`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `environment` | text | yes | The environment's name. |
+| `name` | text | yes | The new dotted name. |
+
+## `POST /api/v1/environments/{env}/table-renames`
+
+Rename a table, view or external table in its namespace
+
+No data moves; its grants, row filters, column masks and history stay with it. Needs `DROP_TABLE` on the table and `CREATE_TABLE` on the new name. Answers 404 when it does not exist or is an artifact, 409 when the new name is taken or a deployed project builds the table or declares the new name (rename it in git instead), and 422 when the new name breaks the rules of a new name.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | Environment name. |
+
+Request body (application/json, required): `TableRenameIn`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `namespace` | list of text | yes | The namespace's parts, outermost first: one string per part, so a part with a dot in it, from before dots were refused, is named exactly. |
+| `name` | text | yes | The table's name as it is now; it may hold a dot. |
+| `new_name` | text | yes | The new name. It follows the rules of a new name: no dot, among others. |
+| `break_glass_reason` | text or null | no | Write to a protected environment outside a run; needs `MANAGE_ENVIRONMENT`, audited. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `200` | The new dotted name. | `RenamedOut` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+
+Answer fields: `RenamedOut`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `environment` | text | yes | The environment's name. |
+| `name` | text | yes | The new dotted name. |

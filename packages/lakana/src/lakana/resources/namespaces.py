@@ -6,12 +6,13 @@ Namespace paths are dot-joined strings, such as ``gold.sales``, matching
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from typing import Any
 
 from lakana._http import NEXT_CURSOR_HEADER, HttpTransport, every_page, query_params
 from lakana._models import Namespace, NamespacePage
 from lakana._routes import ROUTES
+from lakana.errors import ValidationError
 
 
 def _namespace_from_json(data: dict[str, Any]) -> Namespace:
@@ -269,3 +270,59 @@ class Namespaces:
             if break_glass_reason is not None
             else None,
         )
+
+    def rename(
+        self,
+        environment: str,
+        namespace: str | Sequence[str],
+        new_name: str,
+        *,
+        break_glass_reason: str | None = None,
+    ) -> str:
+        """Give a namespace's last part a new name, with everything below it.
+
+        Its child namespaces, tables, views and artifacts move with it; no data moves. The
+        tables keep their grants, row filters, column masks and history, and grants on the
+        namespace and below it move to the new path. Needs `MANAGE_ENVIRONMENT`.
+
+        Parameters
+        ----------
+        environment
+            The environment name.
+        namespace
+            Dot-joined namespace path, such as `"gold.sales"`; or its parts, such as
+            `["le.gacy"]`, to name a namespace whose name holds a dot, from before dots were
+            refused, exactly.
+        new_name
+            The new last part, without a dot.
+        break_glass_reason
+            Write to a protected environment outside a run: 10-500 characters, needs
+            `MANAGE_ENVIRONMENT`, audited.
+
+        Returns
+        -------
+        str
+            The new dotted path.
+
+        Raises
+        ------
+        lakana.errors.ValidationError
+            If `namespace` has no part, or the server refuses `new_name`.
+        lakana.errors.NotFound
+            If no namespace has this path or lies below it.
+        lakana.errors.Conflict
+            If the new path is taken, or a deployed project builds a table below the
+            namespace.
+        lakana.errors.PermissionDenied
+            Without `MANAGE_ENVIRONMENT` on the environment.
+        """
+        parts = namespace.split(".") if isinstance(namespace, str) else list(namespace)
+        if not parts:
+            raise ValidationError("Name the namespace to rename by at least one part.")
+        body: dict[str, object] = {"path": parts, "new_name": new_name}
+        if break_glass_reason is not None:
+            body["break_glass_reason"] = break_glass_reason
+        response = self._transport.request(
+            ROUTES["namespaces.rename"], path_params={"env": environment}, json=body
+        )
+        return str(response.json()["name"])

@@ -28,7 +28,9 @@ from lakana_core.models import (
     AuditEvent,
     AuditEventType,
     Base,
+    Environment,
     Grant,
+    Namespace,
     PersonalAccessToken,
     Principal,
     PrincipalType,
@@ -934,3 +936,57 @@ def test_startup_goes_on_when_the_grants_cannot_be_read(
     assert any(
         "could not be listed at start-up" in m and "start-up continues" in m for m in messages
     )
+
+
+def test_startup_names_each_name_with_a_dot_inside_one_part_and_its_command(
+    settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The server starts and warns once, with the command that renames each name."""
+    with TestClient(create_app(settings)) as client, Session(client.app.state.engine) as session:
+        env = Environment(
+            id=uuid.uuid4(),
+            name="dev",
+            storage_root="file:///dev/null",
+            storage_options={},
+            properties={},
+        )
+        session.add(env)
+        session.flush()
+        session.add(
+            Namespace(id=uuid.uuid4(), environment_id=env.id, path="le.gacy", properties={})
+        )
+        session.commit()
+    with (
+        _app_logger_enabled(),
+        caplog.at_level(logging.WARNING),
+        TestClient(create_app(settings)) as client,
+    ):
+        assert client.get("/healthz").status_code == 200
+    found = [
+        r.getMessage() for r in caplog.records if "hold a dot inside one part" in r.getMessage()
+    ]
+    assert len(found) == 1
+    assert found[0].endswith(
+        "- dev: namespace le.gacy: lakana ns rename --parts le.gacy --to le_gacy --env dev"
+    )
+
+
+def test_startup_goes_on_when_the_names_with_a_dot_cannot_be_read(
+    settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A database error while looking for them is logged; the server still starts."""
+    from sqlalchemy.exc import OperationalError
+
+    with (
+        _app_logger_enabled(),
+        caplog.at_level(logging.WARNING),
+        mock.patch.object(
+            app_module,
+            "legacy_names_warning",
+            side_effect=OperationalError("s", {}, Exception("x")),
+        ),
+        TestClient(create_app(settings)) as client,
+    ):
+        assert client.get("/healthz").status_code == 200
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("names with a dot inside one part could not be listed" in m for m in messages)

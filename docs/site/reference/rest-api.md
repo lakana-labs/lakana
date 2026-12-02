@@ -135,7 +135,7 @@ route with its parameters, its request body and its answers.
 
 <!-- generated:begin rest-pages -->
 - [Environments](rest/environments.md): 14 routes
-- [Namespaces](rest/namespaces.md): 4 routes
+- [Namespaces](rest/namespaces.md): 6 routes
 - [Queries](rest/queries.md): 7 routes
 - [Saved queries](rest/saved-queries.md): 6 routes
 - [Tables](rest/tables.md): 27 routes

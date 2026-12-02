@@ -53,6 +53,26 @@ if paths | grep -qx 'gold.sales'; then
   exit 1
 fi
 
+# Rename a namespace, with the table in it, then the table.
+lakana ns create gold.team --env dev
+lakana table create gold.team.orders --column id:long --env dev
+
+# docs:start rename-namespace
+lakana ns rename gold.team --to people --env dev
+# docs:end rename-namespace
+
+paths | grep -qx 'gold.people'
+if paths | grep -qx 'gold.team'; then
+  echo "the renamed namespace is still listed under its old name" >&2
+  exit 1
+fi
+
+# docs:start rename-table
+lakana table rename gold.people.orders --to sales_orders --env dev
+# docs:end rename-table
+
+lakana --output json table get gold.people.sales_orders --env dev >/dev/null
+
 # A protected environment of its own.
 mkdir -p "$WORK/prod"
 lakana env create prod --storage-root "file://$WORK/prod"

@@ -884,6 +884,7 @@ _NOTHING_OF_A_KEPT_TABLE = {
     "list_namespaces": _NO_TABLE,
     "drop_namespace": _NO_TABLE,
     "update_namespace_properties": _NO_TABLE,
+    "rename_namespace": _NO_TABLE,
     "create_table": "a write: the table is new, so it has no note",
     "create_external_table": "a write: the table is new, so it has no note",
     "load_table_row": (
@@ -928,6 +929,7 @@ _NOTHING_OF_A_KEPT_TABLE = {
     "list_tables": "names",
     "commit_table": _OWN_ASSET,
     "rename_table": _OWN_ASSET,
+    "rename_in_place": _OWN_ASSET,
     "append": _OWN_ASSET,
     "replace": _OWN_ASSET,
     "merge": _OWN_ASSET,

@@ -33,6 +33,7 @@ const GLYPHS: Record<AttentionKind, StatusKind> = {
   query_failed: "failed",
   recovery_link_open: "warning",
   worker_lost: "failed",
+  legacy_name: "warning",
 };
 
 /** The days of the week a failure in a row is named by: within six days, so never ambiguous. */
@@ -140,9 +141,14 @@ function Rows({ items, truncated, expanded, setExpanded }: RowsProps): JSX.Eleme
                 name={item.title}
                 environment={item.environment}
                 second={
-                  item.count > 1 && item.since !== null
-                    ? t("home.attention.repeated", { count: item.count, since: since(item.since) })
-                    : when(item.at)
+                  item.command != null
+                    ? item.command
+                    : item.count > 1 && item.since !== null
+                      ? t("home.attention.repeated", {
+                          count: item.count,
+                          since: since(item.since),
+                        })
+                      : when(item.at)
                 }
                 aside={
                   <StatusLabel
