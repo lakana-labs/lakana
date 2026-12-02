@@ -1720,8 +1720,8 @@ def get_table_lineage(
     also lists each connection as a source (`kind` ``CONNECTION``), shown only to a caller who
     may read the environment's connections. Each edge keeps only the latest write per input,
     and names the job run whose task wrote it (`run_id`) to a caller who may read the
-    environment. Needs `READ_TABLE` on the table itself. Answers
-    404 when the table does not exist.
+    environment. Needs `READ_TABLE` on the table itself. Answers 404 when the table does not
+    exist.
 
     Parameters
     ----------
