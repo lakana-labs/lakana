@@ -5,10 +5,11 @@
  * @packageDocumentation
  */
 import type { JSX } from "react";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 
 import type { NotificationOut } from "../api/jobs";
 import type { StatusKind } from "../status/status";
+import { VisibleText } from "../shell/VisibleText";
 import { StatusLabel } from "../status/StatusLabel";
 import "./notifyStrings";
 
@@ -67,4 +68,36 @@ export function DeliveryState({ notification }: DeliveryStateProps): JSX.Element
   const { t } = useTranslation();
   const step = deliveryStep(notification);
   return <StatusLabel kind={KINDS[step]} label={t(`jobs.notify.states.${step}`)} />;
+}
+
+/** Properties of {@link DeliveryReason}. */
+export interface DeliveryReasonProps {
+  /** The delivery. */
+  readonly notification: Pick<NotificationOut, "last_result">;
+}
+
+/**
+ * The server's sentence on a delivery's last attempt, after "Last answer:" on a line of its own:
+ * a fixed English sentence, lowercase and without a full stop, shown as it is with hidden
+ * characters marked, so it never runs into the translated words around it. Nothing when the
+ * server has none.
+ *
+ * @param props - The delivery.
+ * @param props.notification - The delivery.
+ * @returns The reason, or nothing.
+ */
+export function DeliveryReason({ notification }: DeliveryReasonProps): JSX.Element | null {
+  const { t } = useTranslation();
+  if (notification.last_result === null) {
+    return null;
+  }
+  return (
+    <span className="jobs-delivery-reason">
+      <Trans
+        t={t}
+        i18nKey="jobs.notify.lastAnswer"
+        components={{ reason: <VisibleText text={notification.last_result} /> }}
+      />
+    </span>
+  );
 }

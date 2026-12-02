@@ -12,11 +12,11 @@ import { ReadFailed } from "../catalog/ReadFailed";
 import { DOCS_URL } from "../shell/docs";
 import { PendingButton } from "../shell/PendingButton";
 import { useWhen } from "../shell/useWhen";
-import { markedText, VisibleText } from "../shell/VisibleText";
+import { markedText } from "../shell/VisibleText";
 import { problemText } from "../sign-in/messages";
-import { DeliveryState } from "./delivery";
+import { DeliveryReason, DeliveryState } from "./delivery";
 import "./notifyStrings";
-import { type TestDelivery, useTestDelivery } from "./useTestDelivery";
+import { useTestDelivery } from "./useTestDelivery";
 
 /** The how-to's table of what a delivery can show, on the documentation site. */
 const OUTCOMES_URL = `${DOCS_URL}how-to/get-told-when-a-job-fails/#what-a-delivery-can-show`;
@@ -65,9 +65,11 @@ interface TestButtonProps {
 }
 
 /**
- * The button, which waits while the test is queued and its delivery read, and the line under it
- * that says how it went. The focus stays on the button; Look again and Try again hand it back
- * to the button as they go.
+ * The button, which waits while the test is queued and its delivery read, the line under it that
+ * says how it went, and Look again beside it while the delivery is still pending. The focus stays
+ * on the button; Look again and Try again hand it back to the button as they go. A test that
+ * could not be sent shows only why: a failed request may still have queued one, so nothing sends
+ * it again on its own, and Send a test is the way to try again.
  *
  * @param props - The job and where it notifies.
  * @param props.environment - The job's environment.
@@ -85,118 +87,95 @@ function TestButton({ environment, repository, job, notify }: TestButtonProps): 
     button.current?.focus();
   };
   const busy = test.phase === "sending" || test.phase === "waiting";
+  const shown = busy || test.refusal !== null || test.error !== null ? null : test.delivery;
   return (
     <div className="jobs-send-test">
       <PendingButton ref={button} className="button" pending={busy} onPress={test.send}>
         {t("jobs.notify.test.send")}
       </PendingButton>
       <p className="jobs-send-test-line" role="status">
-        {busy ? (
-          t("jobs.notify.test.sending")
-        ) : (
-          <Outcome test={test} notify={notify} onLookAgain={again} />
-        )}
+        {busy
+          ? t("jobs.notify.test.sending")
+          : shown !== null && <Outcome delivery={shown} notify={notify} />}
       </p>
+      {shown?.state === "pending" && (
+        <Button className="button" onPress={again}>
+          {t("jobs.notify.test.lookAgain")}
+        </Button>
+      )}
       {!busy && test.refusal !== null && (
         <p className="jobs-send-test-line" role="alert">
           {problemText(t, test.refusal)}
         </p>
       )}
-      {!busy && test.error !== null && <ReadFailed message={test.error} onRetry={again} />}
+      {!busy &&
+        test.error !== null &&
+        (test.queued ? (
+          <ReadFailed message={test.error} onRetry={again} />
+        ) : (
+          <p className="jobs-send-test-line" role="alert">
+            {test.error}
+          </p>
+        ))}
     </div>
   );
 }
 
 /** Properties of {@link Outcome}. */
 interface OutcomeProps {
-  /** The test, once its wait is over. */
-  readonly test: TestDelivery;
+  /** The delivery as last read, once the wait is over. */
+  readonly delivery: DeliveryOut;
   /** Where the job notifies. */
   readonly notify: NotifyOut;
-  /** Waits again for the delivery. */
-  readonly onLookAgain: () => void;
 }
 
 /**
- * How the test went, once the wait is over: delivered, failed with its reason and what to do,
- * or still queued or being tried with Look again. Nothing before a test, after a refusal or when
- * the last read failed (they show on their own).
+ * How the test went, once the wait is over: delivered (with its time when the server sent one),
+ * failed with what to do and the server's reason, or still queued or being tried.
  *
- * @param props - The test.
- * @param props.test - The test.
+ * @param props - The delivery.
+ * @param props.delivery - The delivery.
  * @param props.notify - Where the job notifies.
- * @param props.onLookAgain - Waits again.
- * @returns The outcome, or nothing.
+ * @returns The outcome.
  */
-function Outcome({ test, notify, onLookAgain }: OutcomeProps): JSX.Element | null {
+function Outcome({ delivery, notify }: OutcomeProps): JSX.Element {
   const { t } = useTranslation();
   const when = useWhen();
-  const delivery = test.delivery;
-  if (delivery === null || test.refusal !== null || test.error !== null) {
-    return null;
-  }
   if (delivery.state === "delivered") {
     return (
       <>
         <DeliveryState notification={delivery} />{" "}
-        {t("jobs.notify.test.delivered", {
-          when: when(delivery.delivered_at ?? delivery.created_at),
-        })}
+        {delivery.delivered_at === null
+          ? t("jobs.notify.test.deliveredNoTime")
+          : t("jobs.notify.test.delivered", { when: when(delivery.delivered_at) })}
       </>
     );
   }
   if (delivery.state === "failed") {
     return (
       <>
-        <DeliveryState notification={delivery} /> <Reason delivery={delivery} />
+        <DeliveryState notification={delivery} />{" "}
         {notify.secret === undefined
           ? t("jobs.notify.test.failedNextNoSecret")
           : t("jobs.notify.test.failedNext", { secret: markedText(notify.secret) })}{" "}
         <a href={OUTCOMES_URL} target="_blank" rel="noopener noreferrer">
           {t("jobs.notify.whatItMeans")}
           <span className="visually-hidden"> {t("home.newTab")}</span>
-        </a>
+        </a>{" "}
+        <DeliveryReason notification={delivery} />
       </>
     );
   }
   return (
     <>
       <DeliveryState notification={delivery} />{" "}
-      {delivery.attempts === 0 ? (
-        t("jobs.notify.test.stillQueued")
-      ) : (
-        <>
-          {t("jobs.notify.test.stillTrying", {
+      {delivery.attempts === 0
+        ? t("jobs.notify.test.stillQueued")
+        : t("jobs.notify.test.stillTrying", {
             n: delivery.attempts,
             max: delivery.max_attempts,
           })}{" "}
-          <Reason delivery={delivery} />
-        </>
-      )}{" "}
-      <Button className="button" onPress={onLookAgain}>
-        {t("jobs.notify.test.lookAgain")}
-      </Button>
-    </>
-  );
-}
-
-/**
- * The server's sentence on the last attempt, as it is (a fixed English sentence), with hidden
- * characters marked; nothing when there is none.
- *
- * @param props - The delivery.
- * @param props.delivery - The delivery.
- * @returns The reason and a space, or nothing.
- */
-function Reason({ delivery }: { readonly delivery: DeliveryOut }): JSX.Element | null {
-  if (delivery.last_result === null) {
-    return null;
-  }
-  return (
-    <>
-      <span className="jobs-send-test-reason">
-        <VisibleText text={delivery.last_result} />
-      </span>{" "}
+      <DeliveryReason notification={delivery} />
     </>
   );
 }

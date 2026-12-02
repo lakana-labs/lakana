@@ -464,3 +464,10 @@
 .jobs-send-test .read-failed {
   flex: 1 1 100%;
 }
+
+/* The server's sentence on a delivery's last attempt, on a line of its own after the words
+   around it: lowercase and without a full stop, it would run into them. */
+.jobs-delivery-reason {
+  display: block;
+  color: var(--color-text-muted);
+}

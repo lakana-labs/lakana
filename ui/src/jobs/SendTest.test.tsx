@@ -178,7 +178,7 @@ describe("SendTest", () => {
     expect(tests(server)).toEqual([expect.objectContaining({ body: { repository: "analytics" } })]);
   });
 
-  it("dates a delivered test by when it was queued if the server sent no delivery time", async () => {
+  it("leaves the time out of a delivered test whose delivery time the server did not send", async () => {
     const delivered = aDelivery({ state: "delivered", attempts: 1, delivered_at: null });
     const { user } = await openJob(JOB, {
       [TEST]: QUEUED,
@@ -188,10 +188,9 @@ describe("SendTest", () => {
     await user.click(within(notifies()).getByRole("button", { name: "Send a test" }));
 
     await waitFor(() => {
-      expect(outcome()).toHaveTextContent(
-        `The test message reached the webhook at ${when(delivered.created_at)}.`,
-      );
+      expect(outcome()).toHaveTextContent("Delivered The test message reached the webhook.");
     });
+    expect(outcome()).not.toHaveTextContent(when(delivered.created_at));
   });
 
   it("says why a delivery failed and what to do, marking the server's text", async () => {
@@ -210,10 +209,12 @@ describe("SendTest", () => {
       expect(outcome()).toHaveTextContent("Failed");
     });
     expect(within(outcome()).getByText("Failed").closest(".pill")).toHaveClass("pill-bad");
-    expect(outcome()).toHaveTextContent(
-      "secret `alertsU+200B-webhook` does not exist in this environment (create it with lakana secret create)",
+    const reason = within(outcome()).getByText("Last answer:", { exact: false });
+    expect(reason).toHaveClass("jobs-delivery-reason");
+    expect(reason).toHaveTextContent(
+      "Last answer: secret `alertsU+200B-webhook` does not exist in this environment (create it with lakana secret create)",
     );
-    expect(within(outcome()).getByText("U+200B")).toHaveClass("char-mark");
+    expect(within(reason).getByText("U+200B")).toHaveClass("char-mark");
     expect(outcome()).toHaveTextContent(
       "Check the secret alerts-webhook and the address it holds, then send a test again.",
     );
@@ -241,6 +242,7 @@ describe("SendTest", () => {
         "Failed Check the secret alerts-webhook and the address it holds, then send a test again. What this means",
       );
     });
+    expect(outcome()).not.toHaveTextContent("Last answer");
   });
 
   it("names the job's secret in words when the server did not send its name", async () => {
@@ -282,7 +284,8 @@ describe("SendTest", () => {
     expect(outcome()).not.toHaveTextContent("Delivered");
     expect(outcome().querySelector(".pending-sign")).toBeNull();
     expect(button.querySelector(".pending-sign")).toBeNull();
-    const again = within(outcome()).getByRole("button", { name: "Look again" });
+    expect(within(outcome()).queryByRole("button")).toBeNull();
+    const again = within(notifies()).getByRole("button", { name: "Look again" });
 
     await user.click(again);
 
@@ -291,7 +294,7 @@ describe("SendTest", () => {
     await tick(TEST_READ_EVERY_MS * (TEST_READS - 1));
     expect(reads(server)).toBe(2 * TEST_READS);
     expect(tests(server)).toHaveLength(1);
-    expect(within(outcome()).getByRole("button", { name: "Look again" })).toBeInTheDocument();
+    expect(within(notifies()).getByRole("button", { name: "Look again" })).toBeInTheDocument();
   });
 
   it("says the test is still being tried, with the attempt, after the wait", async () => {
@@ -315,10 +318,14 @@ describe("SendTest", () => {
     await tick(TEST_READ_EVERY_MS * (TEST_READS - 1));
 
     expect(outcome()).toHaveTextContent(
-      "Retrying Still trying: attempt 2 of 5 did not get through, and the worker tries again. the server answered 503",
+      "Retrying Still trying: attempt 2 of 5. Last answer: the server answered 503",
+    );
+    expect(within(outcome()).getByText("Last answer:", { exact: false })).toHaveClass(
+      "jobs-delivery-reason",
     );
     expect(within(outcome()).getByText("Retrying").closest(".pill")).toHaveClass("pill-accent");
-    expect(within(outcome()).getByRole("button", { name: "Look again" })).toBeInTheDocument();
+    expect(within(outcome()).queryByRole("button")).toBeNull();
+    expect(within(notifies()).getByRole("button", { name: "Look again" })).toBeInTheDocument();
   });
 
   it("shows the server's refusal when the job has no usable notify any more", async () => {
@@ -375,6 +382,41 @@ describe("SendTest", () => {
       expect(outcome()).toHaveTextContent("Delivered");
     });
     expect(reads(server)).toBe(TEST_READS + 1);
+    expect(within(notifies()).queryByRole("alert")).toBeNull();
+  });
+
+  it("shows only the problem when the test could not be sent, Send a test being the retry", async () => {
+    const { server, user } = await openJob(JOB, {
+      [TEST]: {
+        status: 503,
+        body: { type: "Unavailable", detail: "The server is busy; try again." },
+      },
+    });
+    const button = within(notifies()).getByRole("button", { name: "Send a test" });
+
+    await user.click(button);
+
+    await waitFor(() => {
+      expect(within(notifies()).getByRole("alert")).toHaveTextContent(
+        "The server is busy; try again.",
+      );
+    });
+    expect(tests(server)).toHaveLength(1);
+    expect(outcome()).toBeEmptyDOMElement();
+    expect(within(notifies()).queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(within(notifies()).queryByRole("button", { name: "Look again" })).toBeNull();
+    await tick(10_000);
+    expect(tests(server)).toHaveLength(1);
+    expect(reads(server)).toBe(0);
+    expect(button).toHaveFocus();
+    server.route({ [TEST]: QUEUED, [READ]: { status: 200, body: aDelivery() } });
+
+    await user.click(button);
+
+    await waitFor(() => {
+      expect(outcome()).toHaveTextContent("Delivered");
+    });
+    expect(tests(server)).toHaveLength(2);
     expect(within(notifies()).queryByRole("alert")).toBeNull();
   });
 

@@ -164,24 +164,25 @@ describe("useTestDelivery", () => {
     expect(reads()).toBe(0);
   });
 
-  it("says when the test could not be sent, and Look again sends it again", async () => {
+  it("says when the test could not be sent, and Look again sends nothing again", async () => {
     vi.mocked(notifyTest).mockRejectedValueOnce(UNAVAILABLE);
     answer(DELIVERED);
     const { result } = await sent();
 
     expect(result.current.phase).toBe("done");
     expect(result.current.error).toBe("The server is busy; try again.");
+    expect(result.current.queued).toBe(false);
     expect(result.current.delivery).toBeNull();
     expect(reads()).toBe(0);
 
     act(() => {
       result.current.lookAgain();
     });
-    expect(result.current.phase).toBe("sending");
-    await tick(0);
-    expect(notifyTest).toHaveBeenCalledTimes(2);
-    expect(result.current.delivery).toEqual(DELIVERED);
-    expect(result.current.error).toBeNull();
+    await tick(10_000);
+    expect(result.current.phase).toBe("done");
+    expect(result.current.error).toBe("The server is busy; try again.");
+    expect(notifyTest).toHaveBeenCalledTimes(1);
+    expect(reads()).toBe(0);
   });
 
   it("waits again for the same delivery with Look again", async () => {
@@ -189,6 +190,7 @@ describe("useTestDelivery", () => {
     const { result } = await sent();
     await tick(TEST_READ_EVERY_MS * (TEST_READS - 1));
     expect(result.current.phase).toBe("done");
+    expect(result.current.queued).toBe(true);
 
     act(() => {
       result.current.lookAgain();

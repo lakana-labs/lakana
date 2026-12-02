@@ -33,9 +33,15 @@ export interface TestDelivery {
   readonly refusal: ApiError | null;
   /** Why the last request failed (the server unreachable, a 5xx), in words; null otherwise. */
   readonly error: string | null;
+  /**
+   * Whether the server queued the test, so its delivery can be read again; false before, and
+   * when the test could not be sent (a failed request may still have queued one, so it is never
+   * sent again on its own: Send a test is the way to try again).
+   */
+  readonly queued: boolean;
   /** Queues a new test and waits for it; a wait still going is dropped. */
   readonly send: () => void;
-  /** Waits again for the same delivery; sends the test again when it was never queued. */
+  /** Waits again for the same delivery; does nothing when the test was never queued. */
   readonly lookAgain: () => void;
 }
 
@@ -49,10 +55,18 @@ interface TestState {
   readonly refusal: ApiError | null;
   /** What the last request threw, when it failed without a refusal. */
   readonly failure: unknown;
+  /** Whether the server queued the test. */
+  readonly queued: boolean;
 }
 
 /** Nothing sent yet. */
-const IDLE: TestState = { phase: "idle", delivery: null, refusal: null, failure: null };
+const IDLE: TestState = {
+  phase: "idle",
+  delivery: null,
+  refusal: null,
+  failure: null,
+  queued: false,
+};
 
 /**
  * Whether an error is the server's refusal.
@@ -118,6 +132,7 @@ export function useTestDelivery(
         }
         const over = reads >= TEST_READS || (delivery !== null && delivery.state !== "pending");
         setState((was) => ({
+          ...was,
           phase: over ? "done" : "waiting",
           delivery: delivery ?? was.delivery,
           refusal: null,
@@ -140,7 +155,7 @@ export function useTestDelivery(
       (id) => {
         if (mine === token.current) {
           deliveryId.current = id;
-          setState((was) => ({ ...was, phase: "waiting" }));
+          setState((was) => ({ ...was, phase: "waiting", queued: true }));
           wait(id, mine);
         }
       },
@@ -159,19 +174,19 @@ export function useTestDelivery(
   const lookAgain = useCallback((): void => {
     const id = deliveryId.current;
     if (id === null) {
-      send();
       return;
     }
     const mine = drop();
     setState((was) => ({ ...was, phase: "waiting", refusal: null, failure: null }));
     wait(id, mine);
-  }, [drop, send, wait]);
+  }, [drop, wait]);
 
   return {
     phase: state.phase,
     delivery: state.delivery,
     refusal: state.refusal,
     error: state.failure === null ? null : problemText(t, state.failure),
+    queued: state.queued,
     send,
     lookAgain,
   };

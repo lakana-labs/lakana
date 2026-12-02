@@ -6,14 +6,16 @@
     "retrying": "Retrying"
   },
   "whatItMeans": "What this means",
+  "lastAnswer": "Last answer: <reason/>",
   "test": {
     "send": "Send a test",
     "sending": "Sending a test message…",
     "delivered": "The test message reached the webhook at {{when}}.",
+    "deliveredNoTime": "The test message reached the webhook.",
     "failedNext": "Check the secret {{secret}} and the address it holds, then send a test again.",
     "failedNextNoSecret": "Check the secret that holds the job's webhook address, then send a test again.",
     "stillQueued": "Still queued: no worker has taken it yet. Is a worker running?",
-    "stillTrying": "Still trying: attempt {{n}} of {{max}} did not get through, and the worker tries again.",
+    "stillTrying": "Still trying: attempt {{n}} of {{max}}.",
     "lookAgain": "Look again"
   }
 }

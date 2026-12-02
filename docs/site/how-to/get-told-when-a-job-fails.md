@@ -104,11 +104,16 @@ In the web interface, someone who may deploy in the environment finds **Send a t
 shows the outcome under the button:
 
 - **Delivered**, with the time the receiver answered.
-- **Failed**, with the reason as above and what to do next, and a link to
+- **Failed**, with what to do next, the reason as above, and a link to
   [What a delivery can show](#what-a-delivery-can-show).
 - **Queued** ("Still queued: no worker has taken it yet") or **Retrying** ("Still trying: attempt 2
-  of 5 ..."), with **Look again**, which waits another 30 seconds for the same message without
-  sending a new one.
+  of 5.", with the last answer under it), with **Look again**, which waits another 30 seconds for
+  the same message without sending a new one.
+
+The reason is the worker's own sentence, in English, after **Last answer:** on a line of its own. When the test could
+not be sent at all (the server could not be reached, or failed), only that problem shows: the request may
+still have queued a message, so nothing is sent again by itself. Press **Send a test** to try
+again.
 
 ## See where a job reports
 
