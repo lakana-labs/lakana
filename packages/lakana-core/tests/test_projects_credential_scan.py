@@ -258,14 +258,17 @@ def test_a_file_dense_with_findings_is_scanned_in_bounded_time(
 def test_a_file_of_1_mib_dense_with_findings_is_scanned_in_bounded_time() -> None:
     """The review's file: some 40,000 findings in 1 MiB, about 4 s (about a minute when quadratic).
 
-    The bound leaves a slow runner four times the time this takes on a developer's machine, and
-    stays well below what the quadratic code took (58.5 s, round 2 of the review).
+    Compared with a quarter of it, under the same conditions (a coverage run is several times
+    slower, alike for both): linear is about 4 times as long, the quadratic code about 14 times.
     """
     draw = random.Random(1)
     text = "".join(f"key={_random(draw, 14)}\n" for _ in range(80_000))[: 1024 * 1024]
     started = time.perf_counter()
     assert len(scan_text("assets/a.sql", text)) > 30_000
-    assert time.perf_counter() - started < 20.0
+    whole = time.perf_counter() - started
+    started = time.perf_counter()
+    scan_text("assets/a.sql", text[: 256 * 1024])
+    assert whole / (time.perf_counter() - started) < 7.0
 
 
 def _best_time(text: str) -> float:
