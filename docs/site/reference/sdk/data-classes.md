@@ -880,9 +880,13 @@ A node of the metadata graph (`client.graph`).
 | `repository` | `str | None` | The repository that declares it (or builds its table); `None` for a node without one or for a reader without ``READ_ENVIRONMENT``. |
 | `label` | `str | None` | A table's label, or a term's name, in your language. |
 | `column_type` | `str | None` | A column's type. |
-| `reason` | `str | None` | Always `None` for lineage and neighbours. |
+| `reason` | `str | None` | Why impact lists it, in English; always `None` for lineage and neighbours. |
 | `may_use` | `bool` | Always `False` for lineage and neighbours. |
 | `connection_kind` | `str | None` | A connection's kind, such as ``postgresql``; `None` for any other node, for a connection the environment does not have, and from an older server. |
+| `reason_code` | `str | None` | Why impact lists it, as a code to word in your own language, such as ``references`` or ``downstream_of``; `None` wherever `reason` is, and from an older server. |
+| `reason_names` | `str | None` | The one name the reason names: a dotted table, ``&lt;table&gt;.&lt;column&gt;``, or for ``runs`` an asset's name; `None` wherever `reason` is, and from an older server. |
+| `table` | `str | None` | The dotted table a check, measure, row filter or column mask belongs to, or the table that declares a reference; `None` for any other node and from an older server. |
+| `column` | `str | None` | The column of a column mask or a measure, or the column that declares a reference; `None` for any other node and from an older server. |
 
 ## `Group`
 

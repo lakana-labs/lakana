@@ -191,6 +191,35 @@ def test_impact_sends_the_key_flag_only_when_set() -> None:
     assert (graph.nodes[0].reason, graph.nodes[0].may_use) == (None, False)
 
 
+def test_impact_reads_each_reason_as_a_code_with_the_name_it_names() -> None:
+    check = {
+        "id": "check:1",
+        "kind": "check",
+        "name": "store_id_not_null",
+        "distance": 1,
+        "reason": "Checks gold.fact_sales",
+        "reason_code": "checks",
+        "reason_names": "gold.fact_sales",
+        "table": "gold.fact_sales",
+        "column": None,
+    }
+    body = {"nodes": [check], "edges": [], "next_cursor": None}
+    node = _graph([body], []).impact("dev", "gold.fact_sales").nodes[0]
+    assert (node.reason_code, node.reason_names, node.table, node.column) == (
+        "checks",
+        "gold.fact_sales",
+        "gold.fact_sales",
+        None,
+    )
+    older = {
+        "nodes": [{**_NODE, "reason": "Downstream of gold.f"}],
+        "edges": [],
+        "next_cursor": None,
+    }
+    old = _graph([older], []).impact("dev", "gold.f").nodes[0]
+    assert (old.reason_code, old.reason_names, old.table, old.column) == (None, None, None, None)
+
+
 _STEP: dict[str, Any] = {
     "reference": "reference:1",
     "from_table": "table:1",
