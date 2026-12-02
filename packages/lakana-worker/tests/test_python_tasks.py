@@ -4380,7 +4380,6 @@ def test_nothing_about_an_unreadable_upstream_is_looked_up(
 
 
 @pytest.mark.parametrize("recorded", ["table", "artifact"])
-@pytest.mark.slow
 def test_a_readable_upstream_outside_the_selection_that_was_never_built_is_named(
     py: PyWorld, recorded: str
 ) -> None:

@@ -661,6 +661,7 @@ def test_a_lacked_key_that_comes_back_with_null_no_longer_waits(world: World) ->
     ]
 
 
+@pytest.mark.slow
 def test_a_set_back_add_is_added_again_by_the_next_run(world: World) -> None:
     """A failed check sets the add back: the old schema returns, and a later add works."""
     _people(world, [(1, "Ada", "gold"), (2, "Grace", None)])
