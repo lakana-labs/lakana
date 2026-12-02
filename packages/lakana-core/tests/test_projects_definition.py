@@ -49,9 +49,11 @@ from lakana_core.models import (
 )
 from lakana_core.projects.credential_rules import RULE_SET
 from lakana_core.projects.credential_scan import HIDDEN, ScanRecord
+from lakana_core.projects.credential_texts import store_spans, version_spans, version_texts
 from lakana_core.projects.definition import (
     NOT_DEFINED,
     NOT_RECORDED_MESSAGE,
+    NOT_SCANNED_MESSAGE,
     RESTRICTED_MESSAGE,
     TOO_LARGE_MESSAGE,
     DefiningFile,
@@ -1548,35 +1550,79 @@ _AWS = "AKIA" + "Z3MXQ7LPV2KDT4NB"
 def test_a_value_that_looks_like_a_credential_is_shown_hidden_with_a_note(
     session: Session,
 ) -> None:
-    """Only the value is replaced; the line, the stored text and an excused line stay."""
+    """Only the stored span is replaced; the line, the stored text and an excused line stay."""
     excused = f"SELECT '{_AWS}' AS j -- lakana: not-a-secret\n"
     body = f"SELECT a, '{_AWS}' AS k FROM silver.a\n{excused}"
     _tables(session, "gold.f", "silver.a")
-    version = deploy_files(session, "dev", "analytics", [_rec("gold.f", "silver.a", body=body)])
-    analyst = _analyst(session)
-    got = _file(session, analyst)
+    deploy_files(session, "dev", "analytics", [_rec("gold.f", "silver.a", body=body)])
+    got = _file(session, _analyst(session))
     assert got.content == f"SELECT a, '{HIDDEN}' AS k FROM silver.a\n{excused}"
     assert got.bytes == len(got.content.encode())
     assert got.hidden_credentials == 1
     assert got.hidden_message is not None
     assert got.hidden_message.startswith("1 value that looks like a credential is shown as ••••")
     assert session.scalar(select(ProjectFileText.text)) == body
-    version.credential_scan_json = ScanRecord(rules=RULE_SET).to_json()
+
+
+def test_a_file_whose_version_was_not_scanned_yet_is_withheld(session: Session) -> None:
+    """A version deployed before the scan has no record: its file is `not_scanned`, not shown."""
+    _tables(session, "gold.f", "silver.a")
+    deploy_files(session, "dev", "analytics", [_rec("gold.f", "silver.a")], scanned=False)
+    got = _file(session, _analyst(session))
+    assert (got.content, got.reason, got.message) == (
+        None,
+        DefinitionReason.NOT_SCANNED,
+        NOT_SCANNED_MESSAGE,
+    )
+    assert _source_viewed(session) == []
+
+
+def test_a_file_an_allow_pattern_names_is_shown_as_it_is(session: Session) -> None:
+    """The version's `secrets_scan: allow:` names the file: its spans are not applied."""
+    body = f"SELECT a, '{_AWS}' AS k FROM silver.a\n"
+    _tables(session, "gold.f", "silver.a")
+    version = deploy_files(session, "dev", "analytics", [_rec("gold.f", "silver.a", body=body)])
+    version.credential_scan_json = ScanRecord(rules=RULE_SET, allow=("assets/gold/",)).to_json()
     session.commit()
-    nothing = _file(session, analyst)
-    assert (nothing.content, nothing.bytes, nothing.hidden_credentials) == (body, len(body), 0)
-    assert nothing.hidden_message is None
+    got = _file(session, _analyst(session))
+    assert (got.content, got.hidden_credentials, got.hidden_message) == (body, 0, None)
 
 
-def test_a_project_versions_sql_shows_the_value_hidden_in_both_texts(session: Session) -> None:
-    """`sql` and `normalized_sql` hide the value; a check's SQL too; counts and the note."""
+def _store_manifest_spans(session: Session, version: JobVersion) -> None:
+    """Store the spans of a version's manifest strings, as a deploy does.
+
+    Parameters
+    ----------
+    session
+        Database session; commits.
+    version
+        The version, its manifest set.
+    """
+    store_spans(session, version_spans(version_texts(version.manifest_json, [])) or {})
+    session.commit()
+
+
+def test_a_project_version_hides_only_the_matched_spans(session: Session) -> None:
+    """The password is hidden where it was found, not where the same word is a table name.
+
+    The count is the same as Defined in's; `normalized_sql` is withheld, since its regenerated
+    text could hold the value elsewhere; `config`, `metadata` and a check's SQL and description
+    are hidden too.
+    """
     _tables(session, "gold.f", "silver.a")
     version = deploy_files(session, "dev", "analytics", [_rec("gold.f", "silver.a")])
-    sql = f"SELECT a, '{_AWS}' AS k FROM silver.a"
+    url = "postgres://etl:" + "orders@db/x"
+    sql = f"SELECT a FROM silver.a WHERE b = '{url}' AND c IN (SELECT orders FROM silver.a)"
     version.manifest_json = {
         **version.manifest_json,
+        "config": {"properties": {"source": url}, "defaults": {"description": "plain"}},
         "assets": [
-            {**version.manifest_json["assets"][0], "sql": sql, "normalized_sql": sql.upper()}
+            {
+                **version.manifest_json["assets"][0],
+                "sql": sql,
+                "normalized_sql": sql.upper(),
+                "metadata": {"description": f"Copied from {url}"},
+            }
         ],
         "checks": [
             {
@@ -1585,21 +1631,55 @@ def test_a_project_versions_sql_shows_the_value_hidden_in_both_texts(session: Se
                 "check": "no_key",
                 "path": "checks/gold/f/no_key.sql",
                 "on_failure": "block",
-                "sql": f"SELECT * FROM gold.f WHERE a = '{_AWS}'",
+                "description": f"Compares with {url}",
+                "sql": f"SELECT * FROM gold.f WHERE a = '{url}'",
                 "references": ["gold.f"],
             }
         ],
     }
     session.commit()
+    _store_manifest_spans(session, version)
+    view = _version(session, _analyst(session))
+    hidden_url = "postgres://etl:" + HIDDEN + "@db/x"
+    [asset] = view.manifest["assets"]
+    assert asset["sql"] == sql.replace(url, hidden_url)
+    assert "orders FROM" in asset["sql"]
+    assert "normalized_sql" not in asset
+    assert asset["metadata"] == {"description": f"Copied from {hidden_url}"}
+    assert (asset["hidden_credentials"], asset["content_reason"]) == (2, None)
+    assert asset["credential_message"].startswith("2 values that look like credentials")
+    assert view.manifest["config"] == {
+        "properties": {"source": hidden_url},
+        "defaults": {"description": "plain"},
+    }
+    [check] = view.manifest["checks"]
+    assert check["sql"] == f"SELECT * FROM gold.f WHERE a = '{hidden_url}'"
+    assert check["description"] == f"Compares with {hidden_url}"
+    assert check["hidden_credentials"] == 2
+
+
+def test_a_project_version_not_scanned_yet_withholds_its_texts(session: Session) -> None:
+    """No record: the SQL is `not_scanned` and every string of config and metadata is null."""
+    _tables(session, "gold.f", "silver.a")
+    version = deploy_files(session, "dev", "analytics", [_rec("gold.f", "silver.a")], scanned=False)
+    version.manifest_json = {
+        **version.manifest_json,
+        "config": {"properties": {"source": "x"}},
+        "assets": [
+            {**version.manifest_json["assets"][0], "sql": "SELECT 1", "metadata": {"tags": ["a"]}}
+        ],
+    }
+    session.commit()
     view = _version(session, _analyst(session))
     [asset] = view.manifest["assets"]
-    assert asset["sql"] == f"SELECT a, '{HIDDEN}' AS k FROM silver.a"
-    assert asset["normalized_sql"] == f"SELECT A, '{HIDDEN}' AS K FROM SILVER.A"
-    assert (asset["hidden_credentials"], asset["content_reason"]) == (1, None)
-    assert asset["credential_message"].startswith("1 value that looks like a credential")
-    [check] = view.manifest["checks"]
-    assert check["sql"] == f"SELECT * FROM gold.f WHERE a = '{HIDDEN}'"
-    assert check["hidden_credentials"] == 1
+    assert "sql" not in asset and "normalized_sql" not in asset
+    assert (asset["content_reason"], asset["content_message"]) == (
+        "not_scanned",
+        NOT_SCANNED_MESSAGE,
+    )
+    assert asset["metadata"] == {"tags": [None]}
+    assert view.manifest["config"] == {"properties": {"source": None}}
+    assert _source_viewed(session) == []
 
 
 def test_defining_scan_finds_the_first_repository_that_declares_the_exact_table(

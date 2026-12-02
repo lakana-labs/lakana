@@ -29,6 +29,9 @@ cp -R "$EXAMPLE_DIR/project/assets/." assets/
 git config --global user.name "Your Name"
 git config --global user.email "you@example.com"
 
+# The project's `environments:` replaces the one `lakana init` wrote, which holds only prod's
+# `secrets_scan: block`: a file may have the key once.
+sed -i '/^# A deploy to prod is refused/,$d' lakana.yaml
 # docs:start declare
 cat "$EXAMPLE_DIR/project/jobs.yaml" >> lakana.yaml
 # docs:end declare

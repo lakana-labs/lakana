@@ -1,4 +1,4 @@
-r"""The rules that find a credential in a project file: gitleaks' default rules, run by Python.
+"""The rules that find a credential in a project file: gitleaks' default rules, run by RE2.
 
 `gitleaks/gitleaks.toml` is gitleaks' own default configuration (`config/gitleaks.toml` of
 release 8.30.1, MIT, licence beside it in `gitleaks/LICENSE`), copied without a change; the
@@ -12,11 +12,9 @@ path never fires (Lakana reads no such file). Two parts of gitleaks are left out
 (base64, hex and percent-encoded text is not decoded and scanned again) and `gitleaks:allow`,
 whose place Lakana's own excuse takes (`credential_scan.EXCUSE`).
 
-gitleaks writes its patterns for Go's RE2. `translate` turns the three forms Python's `re` reads
-differently: a flag group such as ``(?i)`` that is not at the start (RE2 applies it to the rest
-of the group, `re` refuses it), ``\z`` (the end of the text, ``\Z`` in `re`) and a ``[`` inside a
-character class (a literal in both, but `re` warns about it). Every pattern is compiled with
-`re.ASCII`, since RE2's ``\w``, ``\d``, ``\s`` and ``\b`` are ASCII.
+gitleaks writes its patterns for Go's RE2, and they are run by RE2 itself (`google-re2`), so they
+mean what they mean in gitleaks, and a match takes time linear in the text: a file from a
+repository cannot make a scan backtrack. Every pattern of the file compiles under RE2.
 
 Lakana adds one rule of its own, `url-credentials`: a URL with a password in it, such as a
 database connection string (``postgresql://user:password@host/db``), which no gitleaks rule finds.
@@ -26,13 +24,14 @@ from __future__ import annotations
 
 import functools
 import math
-import re
 import tomllib
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib import resources
 from typing import Any, Literal
+
+import re2
 
 GITLEAKS_VERSION: str = "8.30.1"
 """The gitleaks release whose default rules `gitleaks/gitleaks.toml` holds."""
@@ -66,9 +65,6 @@ _URL_RULE: dict[str, Any] = {
 """Lakana's own rule, in gitleaks' shape. A placeholder in the password's place (``${PASSWORD}``,
 ``{{ password }}``, ``<password>``, ``****``, the word itself) is not a credential."""
 
-_FLAG_GROUP = re.compile(r"\(\?([a-z]+)\)")
-"""A flag group of RE2 that sets flags for the rest of its group, such as ``(?i)``."""
-
 Target = Literal["secret", "match", "line"]
 """What an allowlist's regexes are matched against."""
 
@@ -91,9 +87,9 @@ class Allowlist:
         gitleaks' ``condition = "AND"``: allowed only when every check given holds.
     """
 
-    regexes: tuple[re.Pattern[str], ...] = ()
+    regexes: tuple[re2._Regexp, ...] = ()
     target: Target = "secret"
-    paths: tuple[re.Pattern[str], ...] = ()
+    paths: tuple[re2._Regexp, ...] = ()
     stopwords: tuple[str, ...] = ()
     all_of: bool = False
 
@@ -174,12 +170,23 @@ class Rule:
     """
 
     id: str
-    regex: re.Pattern[str] | None
+    regex: re2._Regexp | None
     keywords: tuple[str, ...]
     entropy: float
     secret_group: int
-    path: re.Pattern[str] | None
+    path: re2._Regexp | None
     allowlists: tuple[Allowlist, ...]
+
+    @property
+    def groups(self) -> int:
+        """Give how many capture groups the pattern has.
+
+        Returns
+        -------
+        int
+            0 for a rule without a pattern.
+        """
+        return 0 if self.regex is None else self.regex.groups
 
 
 @dataclass(frozen=True)
@@ -209,13 +216,8 @@ class RuleSet:
         return frozenset(rule.id for rule in self.rules)
 
 
-def translate(pattern: str) -> str:
-    r"""Rewrite an RE2 pattern of gitleaks' configuration into one Python's `re` reads alike.
-
-    A flag group that is not at the start (``a(?i)b``) becomes a scoped group over the rest of
-    its enclosing group (``a(?i:b)``), closed and opened again at each ``|`` of that group, as
-    RE2 applies the flag to every later alternative too. ``\z`` becomes ``\Z``. A ``[`` inside a
-    character class is escaped.
+def _compiled(pattern: str) -> re2._Regexp:
+    """Compile a pattern with RE2.
 
     Parameters
     ----------
@@ -224,63 +226,10 @@ def translate(pattern: str) -> str:
 
     Returns
     -------
-    str
-        The `re` pattern.
+    re2._Regexp
+        The compiled pattern.
     """
-    out: list[str] = []
-    opened: list[list[str]] = [[]]
-    i, in_class = 0, False
-    while i < len(pattern):
-        char = pattern[i]
-        if char == "\\":
-            pair = pattern[i : i + 2]
-            out.append("\\Z" if pair == "\\z" else pair)
-            i += 2
-        elif in_class:
-            in_class = char != "]"
-            out.append("\\[" if char == "[" else char)
-            i += 1
-        elif char == "[":
-            in_class = True
-            start = i + 1 + (pattern[i + 1 : i + 2] == "^")
-            start += pattern[start : start + 1] == "]"
-            out.append(pattern[i:start])
-            i = start
-        elif (found := _FLAG_GROUP.match(pattern, i)) is not None and i > 0:
-            opened[-1].append(f"(?{found.group(1)}:")
-            out.append(opened[-1][-1])
-            i = found.end()
-        elif char == "(":
-            opened.append([])
-            out.append(char)
-            i += 1
-        elif char == ")":
-            out.append(")" * len(opened.pop()) + ")")
-            i += 1
-        elif char == "|":
-            out.append(")" * len(opened[-1]) + "|" + "".join(opened[-1]))
-            i += 1
-        else:
-            out.append(char)
-            i += 1
-    out.append(")" * len(opened[-1]))
-    return "".join(out)
-
-
-def _compiled(pattern: str) -> re.Pattern[str]:
-    """Compile a translated pattern the way RE2 reads it.
-
-    Parameters
-    ----------
-    pattern
-        The RE2 pattern.
-
-    Returns
-    -------
-    re.Pattern
-        Compiled with `re.ASCII`.
-    """
-    return re.compile(translate(pattern), re.ASCII)
+    return re2.compile(pattern)
 
 
 def _allowlist(raw: Mapping[str, Any]) -> Allowlist:
@@ -389,23 +338,3 @@ def entropy(text: str) -> float:
         return 0.0
     size = len(text.encode())
     return -sum(count / size * math.log2(count / size) for count in Counter(text).values())
-
-
-def rules_for(ids: Iterable[str] | None) -> Sequence[Rule]:
-    """Give the rules with some ids, or every rule.
-
-    Parameters
-    ----------
-    ids
-        The ids; `None` for every rule. An id this release does not know is passed over.
-
-    Returns
-    -------
-    Sequence of Rule
-        The rules, in the rule set's order.
-    """
-    rules = rule_set().rules
-    if ids is None:
-        return rules
-    wanted = set(ids)
-    return [rule for rule in rules if rule.id in wanted]

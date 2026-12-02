@@ -428,7 +428,8 @@ from lakana_core.policy.schema_change import (
     broken_policies,
     changed_columns,
 )
-from lakana_core.projects.credential_scan import hidden_message, hide_credentials
+from lakana_core.projects.credential_scan import Span, hidden_message
+from lakana_core.projects.credential_texts import hide_once, store_spans
 from lakana_core.projects.definition import (
     REASON_MESSAGES,
     DefiningFile,
@@ -5351,9 +5352,11 @@ class CatalogService:
         Returns
         -------
         TableDescription
-            `described`, with its SQL, or without it and with the reason. In SQL a project
-            declares, each value that looks like a credential is shown as ``••••``
-            (`hide_credentials`, with the declaring version's scan record).
+            `described`, with its SQL, or without it and with the reason. Each value of the SQL
+            that looks like a credential is shown as ``••••`` (`credential_texts.hide_once`: the
+            stored spans, or a scan of this SQL the first time it is shown, stored for the next
+            reads), unless the declaring version's ``secrets_scan: allow:`` names its file. The
+            audit row's digest is of the SQL as shown.
 
         Raises
         ------
@@ -5388,28 +5391,53 @@ class CatalogService:
             bool(sql_file_references(sql, stored)),
         ):
             return self._restricted_view_sql(described)
+        environment_id = self._session.execute(
+            select(Namespace.environment_id).where(Namespace.id == row.namespace_id)
+        ).scalar_one()
+        found = defining_scan(self._session, environment_id, ref)
+        path, record = found if found is not None else (None, None)
+        shown_sql, hidden = hide_once(
+            self._session,
+            self._store_spans,
+            sql,
+            path,
+            () if record is None else record.allow,
+        )
         record_view_sql_view(
             sessions_like(self._session),
             p,
             Securable.table_scope(ref.environment, ref.namespace, ref.name),
-            sql_sha256=hashlib.sha256(sql.encode()).hexdigest(),
+            sql_sha256=hashlib.sha256(shown_sql.encode()).hexdigest(),
             window_minutes=window_minutes,
         )
-        environment_id = self._session.scalar(
-            select(Namespace.environment_id).where(Namespace.id == row.namespace_id)
-        )
-        found = (
-            None if environment_id is None else defining_scan(self._session, environment_id, ref)
-        )
-        if found is None:
-            return described
-        shown_sql, hidden = hide_credentials(found[0], sql, found[1])
         return replace(
             described,
             sql=shown_sql,
             hidden_credentials=hidden,
             credential_message=hidden_message(hidden),
         )
+
+    def _store_spans(self, key: str, spans: list[Span]) -> None:
+        """Store the spans of a view's SQL scanned on its first read, in a session of its own.
+
+        A failure is logged and does not stop the answer: the SQL is shown hidden all the same,
+        and the next read scans it again.
+
+        Parameters
+        ----------
+        key
+            The SQL's `text_key`.
+        spans
+            What the scan found (empty when nothing).
+        """
+        try:
+            with sessions_like(self._session)() as session:
+                store_spans(session, {key: spans})
+                session.commit()
+        except Exception:
+            logger.warning(
+                "The credential scan of a view's SQL could not be stored.", exc_info=True
+            )
 
     @staticmethod
     def _restricted_view_sql(described: TableDescription) -> TableDescription:

@@ -54,6 +54,7 @@ from lakana_core.models import (
 from lakana_core.projects.asset_model import deploy_hints, normalized_write
 from lakana_core.projects.checks import check_issues, checks_listing, parse_checks
 from lakana_core.projects.credential_scan import block_issues, scan_archive
+from lakana_core.projects.credential_texts import version_spans, version_texts
 from lakana_core.projects.dag import build_graph, validate_project
 from lakana_core.projects.deploys import DeclaredConnections, DeployService, connection_issues
 from lakana_core.projects.diff import diff_manifests
@@ -989,6 +990,10 @@ def _deploy(
         )
         # Built here, from the model references: the upload below rebinds `resolved`.
         files = source_map_records(checkout.assets, assets, resolved)
+        # The values of every text Lakana will show of the version, so a read only applies them.
+        shown_spans = version_spans(
+            version_texts(manifest, [(record.path, record.text) for record in files])
+        )
         diff = dataclasses.replace(
             diff_manifests(
                 current.manifest_json if current is not None else None,
@@ -1060,6 +1065,7 @@ def _deploy(
                 code_bytes=code_bytes,
                 files=files,
                 credentials=credentials,
+                credential_texts=shown_spans,
             )
             if uploaded is not None:
                 _restore_if_missing(

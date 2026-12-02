@@ -144,22 +144,34 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 ### A deploy warns of a project file that looks like it holds a credential
 
 Migration `0093` adds a column to the deploys and one to the project versions (both empty) and
-the table `stored_credentials`. From this release every deploy and dry run checks its project files
-with gitleaks' rules and warns once per line that looks like a credential, naming the file, the
-line and the rule; nothing is refused unless an environment says `secrets_scan: block` in
-`lakana.yaml`. Wherever Lakana shows a stored file (Defined in, a project version's SQL, a view's
-SQL), such a value is shown as `••••`; the stored files stay as they were deployed. A line that is
-no credential is excused with a `lakana: not-a-secret` comment or `secrets_scan: allow:`. See
+the tables `stored_credentials` and `credential_texts`. From this release every deploy and dry run
+checks its project files with gitleaks' rules and warns once per line that looks like a
+credential, naming the file, the line and the rule; nothing is refused unless an environment says
+`secrets_scan: block` in `lakana.yaml`. A file larger than 1 MiB is not checked, and the deploy
+says so. Wherever Lakana shows a stored file or a text from one (Defined in, a project version's
+SQL, `lakana.yaml` values and asset metadata, a table's description, a view's SQL), such a value
+is shown as `••••`; the stored files stay as they were deployed. A line that is no credential is
+excused with a `lakana: not-a-secret` comment or `secrets_scan: allow:`. See
 [Keep credentials out of project files](../how-to/keep-credentials-out-of-project-files.md).
+The patterns run on RE2, a new dependency of `lakana-core` (`google-re2`, BSD-3-Clause, with wheels
+for Python 3.10 to 3.14).
 
 The first start of the workers after the upgrade scans every project version deployed before,
 once, in the background (the worker with the scheduler role, in its hourly sweep, five minutes at
-a time until all are done). Nothing is blocked; until a version is scanned, its files are scanned
-whenever they are shown. Each line it finds is hidden from then on, logged with the code
-`credential_stored`, and listed under **Needs your attention** on Home for 30 days with the file,
-the line and the commit. **Rotate each of those credentials:** it has been stored since that
-deploy. A version whose code archive is gone from storage is recorded as unread and its files are
-always scanned when shown.
+a time until all are done; two sweeps that overlap split the versions). Nothing is
+blocked. **Until a version is scanned, Lakana does not show its files' texts:** Defined in and
+the project version say `not_scanned` ("Lakana has not yet checked this file for credentials"),
+and the version's other texts are left out. Each line the scan finds is hidden from then on,
+logged with the code `credential_stored`, and listed under **Needs your attention** on Home for 30
+days, for everyone who may read its environment, with the file, the line and the commit. **Rotate
+each of those credentials:** it has been stored since that deploy. A version whose code archive
+is gone from storage or damaged is recorded as unread: its findings are not known, but the texts
+Lakana shows of it are checked all the same, from the database.
+
+`lakana init` now writes `environments:` with `secrets_scan: block` for `prod`. A script that
+appends its own `environments:` section to a `lakana.yaml` that `lakana init` made fails with
+`duplicate key 'environments'`: add the environment's keys to the section that is there.
+
 ### A history table can take a new column
 
 Migration `0092` adds the table `history_waiting_fills`; nothing in it has to be filled. A history

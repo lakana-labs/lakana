@@ -106,10 +106,11 @@ def read_attention(
     environment they may read (`READ_ENVIRONMENT`), by the rule of `GET /api/v1/runs/failed`,
     and there the repositories whose newest finished deploy or rollback failed (dry runs do not
     count). A job, deploy or check that failed several times in a row is one row: the newest
-    failure, with `count` and `since` saying how many and since when. Everyone also sees, for
-    30 days after the upgrade's scan found it, each line of a project version deployed before
-    credentials were scanned that looks like a credential (`credential_stored`, with
-    `credential` naming the file, line, rule and commit): rotate that credential.
+    failure, with `count` and `since` saying how many and since when. Everyone who may read an
+    environment also sees there, for 30 days after the upgrade's scan found it, each line of a
+    project version deployed before credentials were scanned that looks like a credential
+    (`credential_stored`, with `credential` naming the file, line, rule and commit): rotate
+    that credential.
     An administrator also sees the late tables, the checks whose newest result failed or
     errored, the open recovery links, the lost workers and their own queries that failed in
     that time. Anyone else also sees the late tables and failed checks among the tables they

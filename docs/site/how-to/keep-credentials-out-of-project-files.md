@@ -14,8 +14,9 @@ the line and the rule that matched, such as `aws-access-token` or `generic-api-k
 gitleaks' own default rules (release 8.30.1) and one rule of its own, `url-credentials`, for a URL
 with a password in it, such as a database connection string `postgresql://user:password@host/db`.
 A placeholder in the password's place (`${PASSWORD}`, `{{ password }}`, `<password>`, `****`) is
-no match. A file larger than 1 MiB, or one that is not UTF-8 text, is not checked; the deploy says
-so.
+no match. A file larger than 1 MiB is too large to scan, and one that is not UTF-8 text is not
+checked; the deploy says so. The patterns run on RE2, whose time grows only with the length of a
+file, so no file can make a deploy's check slow.
 
 ## What happens with a match
 
@@ -30,10 +31,14 @@ environments:
     secrets_scan: block
 ```
 
-Either way, Lakana never shows the value. Wherever it shows a stored file (a table's **Defined
-in** in the web interface, `lakana table definition --show`, a project version's SQL, a view's
-SQL), the matched value reads `••••` and a note says why; the rest of the line stays as it is.
-The stored file itself stays exactly as it was deployed.
+Either way, Lakana does not show the value. Wherever it shows a stored file or a text that comes
+from one (a table's **Defined in** in the web interface, `lakana table definition --show`, a
+project version's SQL, its `lakana.yaml` values and asset metadata, a table's description and
+column texts, a view's SQL), the matched value reads `••••` and a note says why; the rest of the
+line stays as it is, and another place where the same word appears is not touched. The deploy
+stores where each value is, so showing a text runs no pattern (a view's SQL, which the catalog
+keeps apart, is checked once, the first time it is shown). The stored file itself stays
+exactly as it was deployed.
 
 ## Move the credential into a secret
 
@@ -74,8 +79,9 @@ is refused, nor is hidden. The full form of the setting is in
 
 The first start of a worker after the upgrade to the release with this check scans every project
 version stored before, once, in the background ([Upgrade notes](../explanation/upgrades.md)).
-Nothing is refused or changed: Lakana hides each matched value the same way from then on, and
-lists each line under **Needs your attention** on Home, with the file, the line, the rule and the
-commit, for 30 days, to everyone who may read its environment. The worker's log has a line with
+Nothing is refused or changed in storage. Until a version is scanned, Lakana does not show its
+files' texts ("Lakana has not yet checked this file for credentials"); after, it hides each
+matched value the same way, and lists each line under **Needs your attention** on Home, with the
+file, the line, the rule and the commit, for 30 days, to everyone who may read its environment. The worker's log has a line with
 the code `credential_stored` for each ([Log events](../reference/log-events.md)). Rotate each of
 these credentials: it has been stored since that deploy.

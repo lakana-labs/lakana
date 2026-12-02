@@ -33,6 +33,8 @@ from lakana_core.models import (
     Table,
     TableType,
 )
+from lakana_core.projects.credential_scan import ScanRecord, text_key
+from lakana_core.projects.credential_texts import TextHider, manifest_strings, stored_spans
 from lakana_core.projects.health import entry_effects
 from lakana_core.projects.manifest import entry_translations, manifest_main_language
 from lakana_core.projects.project_config import (
@@ -361,8 +363,54 @@ def _entries(manifest: object) -> dict[str, Mapping[str, Any]]:
     }
 
 
+def _masked_entries(
+    session: Session, manifest: object, allow: tuple[str, ...]
+) -> dict[str, Mapping[str, Any]]:
+    """Index a manifest's assets with each stored credential span of their texts hidden.
+
+    The texts a deploy writes onto the catalog (descriptions, labels, column texts, their
+    translations) come from the asset's `metadata`; each string there is shown with the spans the
+    deploy or the sweep stored for it (`credential_texts`), so the catalog never holds the value.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    manifest
+        The manifest.
+    allow
+        The version's patterns of ``secrets_scan: allow:``.
+
+    Returns
+    -------
+    dict
+        As `_entries`, each `metadata` a hidden copy.
+    """
+    entries = _entries(manifest)
+    hider = TextHider(
+        stored_spans(
+            session,
+            [
+                text_key(text)
+                for entry in entries.values()
+                for text in manifest_strings({"assets": [{"metadata": entry.get("metadata")}]})
+            ],
+        ),
+        scanned=True,
+        allow=allow,
+    )
+    masked: dict[str, Mapping[str, Any]] = {}
+    for dotted, entry in entries.items():
+        path = entry.get("path")
+        masked[dotted] = {
+            **entry,
+            "metadata": hider.value(entry.get("metadata"), path if isinstance(path, str) else None),
+        }
+    return masked
+
+
 def sync_project_descriptions(
-    session: Session, environment_id: uuid.UUID, manifest: object
+    session: Session, environment_id: uuid.UUID, manifest: object, allow: tuple[str, ...] = ()
 ) -> None:
     """Write a project's descriptions, models and health effects onto an environment's tables.
 
@@ -378,9 +426,12 @@ def sync_project_descriptions(
         The environment.
     manifest
         The manifest of the project version that becomes current.
+    allow
+        Its patterns of ``secrets_scan: allow:``; a text's stored credential spans are hidden
+        unless one names the asset's file (`_masked_entries`).
     """
     main_language = manifest_main_language(manifest)
-    for dotted, entry in _entries(manifest).items():
+    for dotted, entry in _masked_entries(session, manifest, allow).items():
         row = find_project_table(session, environment_id, dotted)
         if row is not None:
             _apply_entry(session, row, entry, main_language)
@@ -406,8 +457,8 @@ def sync_created_table(
     """
     with session.no_autoflush:
         manifests = list(
-            session.scalars(
-                select(JobVersion.manifest_json)
+            session.execute(
+                select(JobVersion.manifest_json, JobVersion.credential_scan_json)
                 .join(
                     EnvironmentDeployment,
                     EnvironmentDeployment.current_job_version_id == JobVersion.id,
@@ -415,8 +466,12 @@ def sync_created_table(
                 .where(EnvironmentDeployment.environment_id == environment_id)
             )
         )
-    for manifest in manifests:
-        entry = _entries(manifest).get(dotted)
+    for manifest, scan in manifests:
+        if dotted not in _entries(manifest):
+            continue
+        record = ScanRecord.from_json(scan)
+        allow = () if record is None else record.allow
+        entry = _masked_entries(session, manifest, allow).get(dotted)
         if entry is not None:
             _apply_entry(session, row, entry, manifest_main_language(manifest))
             return

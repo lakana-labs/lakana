@@ -51,7 +51,8 @@ from lakana_core.models import (
 from lakana_core.policy.field_binding import UnreadablePolicyError
 from lakana_core.policy.resolver import PolicyResolver
 from lakana_core.projects.browse import browse_url
-from lakana_core.projects.credential_scan import ScanRecord, hidden_message, hide_credentials
+from lakana_core.projects.credential_scan import ScanRecord, hidden_message, text_key
+from lakana_core.projects.credential_texts import TextHider, stored_spans
 from lakana_core.projects.manifest import entry_output, manifest_assets
 from lakana_core.projects.source_map import (
     GATE_VERSION,
@@ -67,6 +68,7 @@ class DefinitionReason(enum.StrEnum):
     RESTRICTED = "restricted"
     NOT_RECORDED = "not_recorded"
     TOO_LARGE = "too_large"
+    NOT_SCANNED = "not_scanned"
 
 
 RESTRICTED_MESSAGE: str = (
@@ -88,10 +90,18 @@ TOO_LARGE_MESSAGE: str = (
 )
 """The answer for a recorded file above `SOURCE_FILE_MAX_BYTES`."""
 
+NOT_SCANNED_MESSAGE: str = (
+    "Lakana has not yet checked this file for credentials, so it is not shown: the version was "
+    "deployed before Lakana checked files, and a worker checks it in the background. Try again "
+    "later, or deploy a new commit."
+)
+"""The answer for a file of a version the credential scan has not reached yet."""
+
 REASON_MESSAGES: dict[DefinitionReason, str] = {
     DefinitionReason.RESTRICTED: RESTRICTED_MESSAGE,
     DefinitionReason.NOT_RECORDED: NOT_RECORDED_MESSAGE,
     DefinitionReason.TOO_LARGE: TOO_LARGE_MESSAGE,
+    DefinitionReason.NOT_SCANNED: NOT_SCANNED_MESSAGE,
 }
 """The fixed sentence of each reason; a project version's entries use the same ones."""
 
@@ -951,9 +961,9 @@ def table_definition_file(
     reason; a version without a current row for the file (none, or one whose `gate_version`
     is not this release's) is `not_recorded`; a reader or file that fails the content rule
     is `restricted`; a file above `SOURCE_FILE_MAX_BYTES` is `too_large`. Otherwise the text is
-    read by its digest, the read is recorded as `SOURCE_VIEWED`, and the text is returned with
-    each value that looks like a credential shown as ``••••`` (`hide_credentials`, with the
-    version's scan record).
+    read by its digest; a version the credential scan has not reached is `not_scanned`; otherwise
+    the read is recorded as `SOURCE_VIEWED`, and the text is returned with each stored credential
+    span shown as ``••••`` (`credential_texts.TextHider`; nothing is scanned here).
 
     Parameters
     ----------
@@ -1000,9 +1010,17 @@ def table_definition_file(
     )
     if content is None:
         return _refused(definition, DefinitionReason.NOT_RECORDED)
-    shown_text, hidden = hide_credentials(
-        row.path, content, ScanRecord.from_json(row.credential_scan_json)
+    record = ScanRecord.from_json(row.credential_scan_json)
+    key = text_key(content, row.path)
+    hider = TextHider(
+        stored_spans(session, [key]),
+        scanned=record is not None,
+        allow=() if record is None else record.allow,
     )
+    shown_text = hider.text(content, row.path, whole_file=True)
+    if shown_text is None:
+        return _refused(definition, DefinitionReason.NOT_SCANNED)
+    hidden = hider.hidden
     record_source_view(
         session_factory,
         p,

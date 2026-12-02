@@ -126,11 +126,17 @@ from lakana_core.projects.asset_model import KEY_NONE, ResolvedReference, key_co
 from lakana_core.projects.checks import ParsedCheck, check_sql_references, may_read_every
 from lakana_core.projects.credential_scan import (
     ScanRecord,
+    Span,
     StoredFinding,
     deploy_warnings,
     hidden_message,
-    hidden_values,
-    hide_values,
+    text_key,
+)
+from lakana_core.projects.credential_texts import (
+    TextHider,
+    manifest_strings,
+    store_spans,
+    stored_spans,
 )
 from lakana_core.projects.dag import ProjectGraph
 from lakana_core.projects.definition import REASON_MESSAGES, ContentGate, DefinitionReason
@@ -532,65 +538,57 @@ def _found(stored: object) -> tuple[StoredFinding, ...]:
     return () if record is None else record.found
 
 
-def _hide_entry_credentials(entry: dict[str, Any], record: ScanRecord | None) -> None:
-    """Show each value of a shown entry's SQL that looks like a credential as ``••••``.
-
-    The values are found in `sql`, which keeps the file's comments (and so its excusing ones),
-    and replaced wherever `normalized_sql`, regenerated from it, repeats them.
-
-    Parameters
-    ----------
-    entry
-        An asset or check entry whose SQL is shown, changed in place.
-    record
-        The version's scan record; `None` scans with every rule.
-    """
-    path = entry["path"]
-    sql = entry.get("sql")
-    values: list[str] = []
-    hidden = 0
-    if isinstance(sql, str):
-        values = hidden_values(path, sql, record)
-        entry["sql"], hidden = hide_values(sql, values)
-    normalized = entry.get("normalized_sql")
-    if isinstance(normalized, str):
-        more = {*values, *hidden_values(path, normalized, record)}
-        entry["normalized_sql"], _ = hide_values(
-            normalized, sorted(more, key=lambda value: (-len(value), value))
-        )
-    entry["hidden_credentials"] = hidden
-    entry["credential_message"] = hidden_message(hidden)
-
-
 def _gate_content(
     entry: dict[str, Any],
     reason: DefinitionReason | None,
     shown_files: set[tuple[str, str]],
-    record: ScanRecord | None,
+    hider: TextHider,
+    texts: tuple[str, ...],
 ) -> None:
-    """Apply the content gate's outcome to an asset or check entry of a project version.
+    """Apply the content gate's outcome, and the stored credential spans, to an entry.
 
     Parameters
     ----------
     entry
-        The entry, changed in place.
+        An asset or check entry of a project version, changed in place.
     reason
-        Why its text is withheld, or `None` when it is shown.
+        Why its SQL is withheld, or `None` when the content gate shows it.
     shown_files
         The `(table, path)` of each file shown; the entry's is added when shown. A caller
         passes `None` as `reason` only for an entry whose table and path are strings.
-    record
-        The version's scan record: a shown entry's values that look like a credential are
-        shown as ``••••`` (`_hide_entry_credentials`), counted in `hidden_credentials`.
+    hider
+        The version's stored spans (`TextHider`). In SQL that is shown, each value that looks like
+        a credential is shown as ``••••``; `normalized_sql`, regenerated from `sql` without its
+        comments, is withheld when `sql` hides one. A version that has not been scanned has its
+        SQL withheld (`not_scanned`).
+    texts
+        The entry's other keys whose strings are shown whatever the gate says (`metadata` of an
+        asset, `description` of a check); a string that has not been scanned becomes `None`.
     """
+    path = entry.get("path") if isinstance(entry.get("path"), str) else None
+    before = hider.hidden
+    for key in texts:
+        if key in entry:
+            entry[key] = hider.value(entry[key], path)
+    if reason is None and not hider.scanned:
+        reason = DefinitionReason.NOT_SCANNED
     if reason is None:
         shown_files.add((entry["table"], entry["path"]))
-        _hide_entry_credentials(entry, record)
+        sql = entry.get("sql")
+        if isinstance(sql, str):
+            at = hider.hidden
+            entry["sql"] = hider.text(sql, path)
+            if hider.hidden > at:
+                entry.pop("normalized_sql", None)
+        normalized = entry.get("normalized_sql")
+        if isinstance(normalized, str):
+            entry["normalized_sql"] = hider.text(normalized, path)
     else:
         for key in _CONTENT_KEYS:
             entry.pop(key, None)
-        entry["hidden_credentials"] = 0
-        entry["credential_message"] = None
+    hidden = hider.hidden - before
+    entry["hidden_credentials"] = hidden
+    entry["credential_message"] = hidden_message(hidden)
     entry["content_reason"] = None if reason is None else reason.value
     entry["content_message"] = None if reason is None else REASON_MESSAGES[reason]
 
@@ -774,7 +772,7 @@ def _visible_checks(
     gate: ContentGate,
     checks: object,
     shown_files: set[tuple[str, str]],
-    record: ScanRecord | None = None,
+    hider: TextHider,
 ) -> list[dict[str, Any]]:
     """Withhold the SQL of every check the reader may not see.
 
@@ -791,9 +789,8 @@ def _visible_checks(
         The manifest's `checks`; untrusted.
     shown_files
         The `(table, path)` of each file whose text is shown; a check shown is added.
-    record
-        The version's scan record, for the values a shown check's SQL hides
-        (`_hide_entry_credentials`); `None` scans with every rule.
+    hider
+        The version's stored credential spans (`_gate_content`).
 
     Returns
     -------
@@ -841,7 +838,13 @@ def _visible_checks(
                 defines=False,
             )
         )
-        _gate_content(entry, None if passes else DefinitionReason.RESTRICTED, shown_files, record)
+        _gate_content(
+            entry,
+            None if passes else DefinitionReason.RESTRICTED,
+            shown_files,
+            hider,
+            ("description",),
+        )
         visible.append(entry)
     return visible
 
@@ -3347,7 +3350,16 @@ class DeployService:
         }
         shown_files: set[tuple[str, str]] = set()
         record = ScanRecord.from_json(version.credential_scan_json)
+        hider = TextHider(
+            stored_spans(
+                self._session, [text_key(text) for text in manifest_strings(version.manifest_json)]
+            ),
+            scanned=record is not None,
+            allow=() if record is None else record.allow,
+        )
         manifest = dict(version.manifest_json)
+        if "config" in manifest:
+            manifest["config"] = hider.value(manifest["config"], "lakana.yaml")
         may_read = _ReadableNames(self._authz, p, environment)
         may_read.prefetch(_manifest_names(manifest))
         gate = ContentGate(self._session, self._authz, p, environment)
@@ -3387,12 +3399,12 @@ class DeployService:
                 reason = DefinitionReason.RESTRICTED
             else:
                 reason = None
-            _gate_content(entry, reason, shown_files, record)
+            _gate_content(entry, reason, shown_files, hider, ("metadata",))
             assets.append(entry)
         manifest["assets"] = assets
         if "checks" in manifest:
             manifest["checks"] = _visible_checks(
-                may_read, gate, manifest["checks"], shown_files, record
+                may_read, gate, manifest["checks"], shown_files, hider
             )
         edges = manifest.get("edges", [])
         # An edge into a hidden asset reveals what its SQL reads; an edge from a table the
@@ -4832,6 +4844,7 @@ class DeployService:
         code_bytes: int | None = None,
         files: Sequence[ProjectFileRecord] = (),
         credentials: ScanRecord | None = None,
+        credential_texts: Mapping[str, list[Span]] | None = None,
     ) -> JobVersion:
         """Record a successful deploy in one transaction.
 
@@ -4875,6 +4888,11 @@ class DeployService:
             What looked like a credential in the commit's project files (`scan_archive`),
             stored on the run and on the new or reused version, with a warning per flagged line
             first among the run's warnings; `None` records none.
+        credential_texts
+            The spans of the texts Lakana will show of the version
+            (`credential_texts.version_spans`), stored before the catalog's texts are written,
+            so those are written hidden. Required with `credentials`: a version with a scan
+            record shows a text without stored spans as it is.
 
         Returns
         -------
@@ -4970,7 +4988,14 @@ class DeployService:
                 p, run, names[0], previous.manifest_json if previous is not None else None, manifest
             ),
         ]
-        sync_project_descriptions(self._session, environment_id, manifest)
+        if credential_texts:
+            store_spans(self._session, credential_texts)
+        sync_project_descriptions(
+            self._session,
+            environment_id,
+            manifest,
+            () if credentials is None else credentials.allow,
+        )
         clear_removed_models(
             self._session,
             environment_id,
@@ -5168,7 +5193,13 @@ class DeployService:
                 target.manifest_json,
             ),
         ]
-        sync_project_descriptions(self._session, environment_id, target.manifest_json)
+        target_scan = ScanRecord.from_json(target.credential_scan_json)
+        sync_project_descriptions(
+            self._session,
+            environment_id,
+            target.manifest_json,
+            () if target_scan is None else target_scan.allow,
+        )
         clear_removed_models(
             self._session,
             environment_id,

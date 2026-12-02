@@ -5868,8 +5868,10 @@ class TableDefinitionFile(TableDefinition):
         The size of the text's UTF-8 encoding, set only with `content`.
     reason
         Why `content` is `None`: ``"restricted"`` (you do not pass the rules for reading the
-        file), ``"not_recorded"`` (the deployed version has no record of the file) or
-        ``"too_large"`` (over 1 MiB); `None` with content and for a table no deployment defines.
+        file), ``"not_recorded"`` (the deployed version has no record of the file),
+        ``"too_large"`` (over 1 MiB) or ``"not_scanned"`` (a version deployed before Lakana
+        checked files for credentials, not checked yet); `None` with content and for a table no
+        deployment defines.
     message
         The sentence for `reason`, with the next step, or `None`.
     hidden_credentials

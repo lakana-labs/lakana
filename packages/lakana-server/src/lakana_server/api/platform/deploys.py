@@ -453,9 +453,17 @@ def get_project_version(
     rule of a table's "Defined in" file: to a reader of every table the file uses, with no
     row filter or column mask on any of them, for a file that reads no raw path or connection
     and that Lakana recorded at deploy. Every asset and check carries `content_reason` and
-    `content_message`: both `null` when its SQL is shown, otherwise `restricted` or
-    `not_recorded` and the sentence that says what to do. Each file shown is recorded in the
-    audit log (`SOURCE_VIEWED`); when that fails, the answer is 503 and shows nothing.
+    `content_message`: both `null` when its SQL is shown, otherwise `restricted`,
+    `not_recorded` or `not_scanned` and the sentence that says what to do. Each file shown is
+    recorded in the audit log (`SOURCE_VIEWED`); when that fails, the answer is 503 and shows
+    nothing.
+
+    Every value that looks like a credential, in the SQL, in `config` (from `lakana.yaml`), in an
+    asset's `metadata` and in a check's `description`, is shown as `••••`, as the deploy stored
+    it; an entry's `hidden_credentials` and `credential_message` say how many and why, and
+    `normalized_sql` is left out when its `sql` hides one. Of a version deployed before
+    credentials were scanned, which the worker has not scanned yet, the SQL is `not_scanned` and
+    each of those strings is `null`.
 
     Parameters
     ----------

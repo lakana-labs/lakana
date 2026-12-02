@@ -62,6 +62,9 @@ from lakana_core.models import (
     TaskStatus,
     WriteMode,
 )
+from lakana_core.projects.credential_rules import RULE_SET
+from lakana_core.projects.credential_scan import ScanRecord
+from lakana_core.projects.credential_texts import store_spans, version_spans, version_texts
 from lakana_core.projects.source_map import ProjectFileRecord, write_source_map
 from lakana_core.secrets.crypto import EncryptedSecret
 from lakana_core.storage.resolver import StorageResolver
@@ -1325,6 +1328,7 @@ def deploy_files(
     url: str = "https://github.com/acme/analytics.git",
     sha: str = "a" * 40,
     gate_version: int | None = None,
+    scanned: bool = True,
 ) -> JobVersion:
     """Make a project version with these asset files the current one, with its source map.
 
@@ -1350,6 +1354,10 @@ def deploy_files(
         The version's commit.
     gate_version
         Given, the version's file rows are then set to this `gate_version`.
+    scanned
+        Store a scan record and the spans of the files' texts and the manifest's strings, as a
+        deploy does (`credential_texts`); `False` leaves the version as one deployed before
+        credentials were scanned.
 
     Returns
     -------
@@ -1384,9 +1392,15 @@ def deploy_files(
         },
         code_uri="file:///code.tar.gz",
         code_sha256="0" * 64,
+        credential_scan_json=ScanRecord(rules=RULE_SET).to_json() if scanned else None,
     )
     session.add(version)
     session.flush()
+    if scanned:
+        found = version_spans(
+            version_texts(version.manifest_json, [(r.path, r.text) for r in files])
+        )
+        store_spans(session, found or {})
     pointer = session.get(EnvironmentDeployment, (env_id, repo.id))
     if pointer is None:
         session.add(

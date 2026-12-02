@@ -1,33 +1,36 @@
 """Find what looks like a credential in a project's files, and hide it wherever Lakana shows one.
 
 A deploy scans the project files of its commit (`scan_archive`) with gitleaks' rules
-(`credential_rules`) and records what it found, with each excused line, on the deploy and on the
-project version (`ScanRecord`). Where Lakana later shows a stored file's text (a table's "Defined
-in", a project version's SQL, a view's SQL), `hide_credentials` replaces each matched value with
-`HIDDEN` and leaves the rest of the line as it is; the stored file stays as it was deployed.
+(`credential_rules`, run by RE2 in time linear in the text, at most `MAX_FILE_BYTES` a file) and
+records what it found, with each excused line, on the deploy and on the project version
+(`ScanRecord`). It also scans each text Lakana will show of the version (a file's text for
+"Defined in", an asset's or check's SQL, a description, a value of `lakana.yaml`) and stores the
+values it found by the text's digest (`scan_spans`, `text_key`; the table `credential_texts`).
+Where Lakana shows such a text, it applies the stored spans (`apply_spans`): each value becomes
+`HIDDEN` and the rest of the line stays; the stored file stays as it was deployed. A read never
+runs a pattern on a version's text; a version deployed before this release is withheld until the
+worker's sweep has scanned it (`credential_sweep`).
 
 A line is excused by a comment in the file's own syntax that says `EXCUSE`
 (``-- lakana: not-a-secret`` in SQL, ``# lakana: not-a-secret`` in Python, YAML and TOML), a file
-by a pattern of `lakana.yaml`'s ``secrets_scan: allow:``. An excused match is recorded but not
-hidden and warns of nothing.
-
-The text shown is scanned again when it is read, with only the rules that matched at deploy, so a
-version where nothing matched costs nothing; a version deployed before this release (no record
-yet) is scanned with every rule until the sweep has recorded it (`credential_sweep`).
+by a pattern of `lakana.yaml`'s ``secrets_scan: allow:`` (`glob_matches`, which cannot be made to
+backtrack). An excused match is recorded but not hidden and warns of nothing.
 """
 
 from __future__ import annotations
 
+import hashlib
 import io
-import re
 import tarfile
-from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
-from lakana_core.projects.credential_rules import RULE_SET, Rule, entropy, rule_set, rules_for
+import re2
+
+from lakana_core.projects.credential_rules import RULE_SET, Rule, entropy, rule_set
 from lakana_core.projects.issues import ProjectIssue
 
 HIDDEN: str = "••••"
@@ -122,6 +125,22 @@ class StoredFinding:
     excused: Excuse | None
 
 
+def _strings(value: object) -> tuple[str, ...]:
+    """Read a stored list of strings, passing over anything else.
+
+    Parameters
+    ----------
+    value
+        The stored value.
+
+    Returns
+    -------
+    tuple of str
+        Its strings; empty when it is no list.
+    """
+    return tuple(item for item in value if isinstance(item, str)) if isinstance(value, list) else ()
+
+
 @dataclass(frozen=True)
 class ScanRecord:
     """What a scan found in a deploy's project files, as the deploy and the version record it.
@@ -139,9 +158,12 @@ class ScanRecord:
     at
         When the scan ran; `None` when not recorded.
     unread
-        The upgrade's scan could not read the version's code archive, so nothing is known.
-    skipped
-        Files not scanned: larger than `MAX_FILE_BYTES` or not UTF-8 text.
+        The upgrade's scan could not read the version's code archive, so its findings are not
+        known; the texts Lakana shows were scanned all the same.
+    too_large
+        Files not scanned because they are larger than `MAX_FILE_BYTES`.
+    not_text
+        Files not scanned because they are not UTF-8 text.
     """
 
     rules: str
@@ -150,7 +172,8 @@ class ScanRecord:
     source: Source = "deploy"
     at: datetime | None = None
     unread: bool = False
-    skipped: tuple[str, ...] = ()
+    too_large: tuple[str, ...] = ()
+    not_text: tuple[str, ...] = ()
 
     @property
     def flagged(self) -> tuple[StoredFinding, ...]:
@@ -162,18 +185,6 @@ class ScanRecord:
             In the stored order.
         """
         return tuple(finding for finding in self.found if finding.excused is None)
-
-    def rules_to_hide(self) -> frozenset[str] | None:
-        """Give the rules a shown text is scanned with again.
-
-        Returns
-        -------
-        frozenset of str or None
-            The rules of the flagged findings; `None` (every rule) when the archive was unread.
-        """
-        if self.unread:
-            return None
-        return frozenset(finding.rule for finding in self.flagged)
 
     def to_json(self) -> dict[str, object]:
         """Give the record as it is stored.
@@ -193,7 +204,8 @@ class ScanRecord:
             "source": self.source,
             "at": None if self.at is None else self.at.isoformat(),
             "unread": self.unread,
-            "skipped": list(self.skipped),
+            "too_large": list(self.too_large),
+            "not_text": list(self.not_text),
         }
 
     @classmethod
@@ -228,12 +240,13 @@ class ScanRecord:
         at = value.get("at")
         return cls(
             rules=value["rules"],
-            allow=tuple(p for p in value.get("allow") or () if isinstance(p, str)),
+            allow=_strings(value.get("allow")),
             found=tuple(found),
             source="upgrade" if value.get("source") == "upgrade" else "deploy",
             at=datetime.fromisoformat(at) if isinstance(at, str) else None,
             unread=value.get("unread") is True,
-            skipped=tuple(p for p in value.get("skipped") or () if isinstance(p, str)),
+            too_large=_strings(value.get("too_large")),
+            not_text=_strings(value.get("not_text")),
         )
 
 
@@ -245,12 +258,15 @@ class ArchiveScan:
     ----------
     findings
         Every finding, excused ones included, by path and line.
-    skipped
-        Files not scanned: larger than `MAX_FILE_BYTES` or not UTF-8 text.
+    too_large
+        Files not scanned because they are larger than `MAX_FILE_BYTES`.
+    not_text
+        Files not scanned because they are not UTF-8 text.
     """
 
     findings: tuple[Finding, ...] = ()
-    skipped: tuple[str, ...] = field(default=())
+    too_large: tuple[str, ...] = ()
+    not_text: tuple[str, ...] = ()
 
     @property
     def flagged(self) -> tuple[Finding, ...]:
@@ -286,7 +302,8 @@ class ArchiveScan:
             found=tuple(StoredFinding(f.path, f.line, f.rule, f.excused) for f in self.findings),
             source=source,
             at=at,
-            skipped=self.skipped,
+            too_large=self.too_large,
+            not_text=self.not_text,
         )
 
 
@@ -323,28 +340,6 @@ def excuse_comment(path: str) -> str:
     return f"{'--' if comment_marks(path) == _SQL_MARKS else '#'} {EXCUSE}"
 
 
-def _excuse_pattern(marks: Iterable[str]) -> re.Pattern[str]:
-    """Build the pattern of an excusing comment.
-
-    Parameters
-    ----------
-    marks
-        The comment openers.
-
-    Returns
-    -------
-    re.Pattern
-        An opener, optional blanks, then `EXCUSE` with any blanks after the colon.
-    """
-    openers = "|".join(re.escape(mark) for mark in marks)
-    return re.compile(rf"(?:{openers})[ \t]*lakana:[ \t]*not-a-secret\b")
-
-
-_EXCUSES: dict[tuple[str, ...], re.Pattern[str]] = {
-    marks: _excuse_pattern(marks) for marks in (_SQL_MARKS, _HASH_MARKS, _ANY_MARKS)
-}
-
-
 def excused_line(path: str, line: str) -> bool:
     """Say whether a line carries the excusing comment in its file's syntax.
 
@@ -360,39 +355,98 @@ def excused_line(path: str, line: str) -> bool:
     bool
         True when the comment is on the line.
     """
-    return _EXCUSES[comment_marks(path)].search(line) is not None
+    for mark in comment_marks(path):
+        at = line.find(mark)
+        while at >= 0:
+            rest = line[at + len(mark) :].lstrip(" \t")
+            if rest.startswith("lakana:"):
+                words = rest[len("lakana:") :].lstrip(" \t")
+                after = words[len("not-a-secret") : len("not-a-secret") + 1]
+                if words.startswith("not-a-secret") and not (after.isalnum() or after == "_"):
+                    return True
+            at = line.find(mark, at + 1)
+    return False
 
 
-def glob_pattern(pattern: str) -> re.Pattern[str]:
-    """Compile a pattern of ``secrets_scan: allow:``.
+def _segment_matches(pattern: str, name: str) -> bool:
+    """Match one path segment against one segment of a pattern, without backtracking.
 
-    ``*`` matches within one folder, ``?`` one character, ``**`` any depth; a pattern that ends
-    with ``/`` names a folder and everything in it; anything else must match the whole path.
+    The two-pointer algorithm of wildcard matching: a ``*`` remembers where it stood, and a
+    mismatch moves only the text's pointer on from there, so the time is at most the product of
+    the two lengths whatever the pattern.
+
+    Parameters
+    ----------
+    pattern
+        The pattern's segment: ``*`` any run of characters, ``?`` one character.
+    name
+        The path's segment.
+
+    Returns
+    -------
+    bool
+        Whether the whole segment matches.
+    """
+    p = n = 0
+    star, mark = -1, 0
+    while n < len(name):
+        if p < len(pattern) and pattern[p] == "*":
+            star, mark = p, n
+            p += 1
+        elif p < len(pattern) and pattern[p] in ("?", name[n]):
+            p, n = p + 1, n + 1
+        elif star >= 0:
+            p, mark = star + 1, mark + 1
+            n = mark
+        else:
+            return False
+    return all(char == "*" for char in pattern[p:])
+
+
+def glob_matches(pattern: str, path: str) -> bool:
+    """Say whether a pattern of ``secrets_scan: allow:`` names a file.
+
+    The pattern and the path are compared folder by folder: ``*`` matches within one folder,
+    ``?`` one character, a ``**`` part any number of folders; a pattern that ends with ``/``
+    names a folder and everything in it. Each part is matched by `_segment_matches` and the
+    ``**`` parts by a table over the two lists of parts, so the time is bounded by the product
+    of the lengths: no pattern can make it explode.
 
     Parameters
     ----------
     pattern
         The pattern, as written.
+    path
+        The file's repository-relative path.
 
     Returns
     -------
-    re.Pattern
-        A pattern for `re.fullmatch`.
+    bool
+        Whether the pattern matches the whole path.
     """
     if pattern.endswith("/"):
         pattern += "**"
-    parts = re.split(r"(\*\*/|\*\*|\*|\?)", pattern)
-    wildcards = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
-    return re.compile("".join(wildcards.get(part, re.escape(part)) for part in parts), re.DOTALL)
+    parts, names = pattern.split("/"), path.split("/")
+    # reach[j]: the first i parts can match the first j names.
+    reach = [True] + [False] * len(names)
+    for part in parts:
+        if part == "**":
+            for j in range(1, len(names) + 1):
+                reach[j] = reach[j] or reach[j - 1]
+        else:
+            reach = [False] + [
+                reach[j] and _segment_matches(part, names[j]) for j in range(len(names))
+            ]
+    return reach[-1]
 
 
-def allowed_path(path: str, patterns: Iterable[str]) -> bool:
+def allowed_path(path: str | None, patterns: Iterable[str]) -> bool:
     """Say whether a pattern of ``secrets_scan: allow:`` names a file.
 
     Parameters
     ----------
     path
-        The file's repository-relative path.
+        The file's repository-relative path; `None` for a text of no file, which none names.
     patterns
         The patterns.
 
@@ -401,7 +455,7 @@ def allowed_path(path: str, patterns: Iterable[str]) -> bool:
     bool
         True when one of them matches the whole path.
     """
-    return any(glob_pattern(pattern).fullmatch(path) for pattern in patterns)
+    return path is not None and any(glob_matches(pattern, path) for pattern in patterns)
 
 
 def _lines_of(text: str, start: int, end: int) -> str:
@@ -426,7 +480,7 @@ def _lines_of(text: str, start: int, end: int) -> str:
     return text[first : len(text) if last < 0 else last]
 
 
-def _secret_span(rule: Rule, match: re.Match[str]) -> tuple[int, int]:
+def _secret_span(rule: Rule, match: re2._Match) -> tuple[int, int]:
     """Give where a match's secret is, as gitleaks picks it.
 
     Parameters
@@ -444,7 +498,7 @@ def _secret_span(rule: Rule, match: re.Match[str]) -> tuple[int, int]:
     """
     if rule.secret_group:
         return match.span(rule.secret_group)
-    for index in range(1, match.re.groups + 1):
+    for index in range(1, rule.groups + 1):
         start, end = match.span(index)
         if end > start:
             return start, end
@@ -525,20 +579,19 @@ def scan_text(
     text: str,
     *,
     allow: Iterable[str] = (),
-    rules: Collection[str] | None = None,
 ) -> list[Finding]:
     """Find what looks like a credential in one text.
 
     Parameters
     ----------
     path
-        The file's repository-relative path; rules and allowlists that name paths read it.
+        The file's repository-relative path; rules and allowlists that name paths read it. ``""``
+        for a text that is not a whole file (a file's SQL body, a description), which no rule's
+        or allowlist's path matches.
     text
         The text, line feeds only.
     allow
         The patterns of ``secrets_scan: allow:``.
-    rules
-        The ids of the rules to run; `None` runs every rule.
 
     Returns
     -------
@@ -550,7 +603,7 @@ def scan_text(
         return []
     lowered = text.lower()
     findings: list[Finding] = []
-    for rule in rules_for(rules):
+    for rule in every.rules:
         if (
             rule.regex is None
             or (rule.path is not None and rule.path.search(path) is None)
@@ -605,33 +658,8 @@ def hide(text: str, findings: Iterable[Finding]) -> tuple[str, int]:
     return "".join(out), len(merged)
 
 
-def hide_credentials(path: str, text: str, record: ScanRecord | None) -> tuple[str, int]:
-    """Hide the values in a stored file's text that look like credentials, for showing it.
-
-    Parameters
-    ----------
-    path
-        The file's repository-relative path.
-    text
-        The text to show: the file, or a part of it.
-    record
-        The version's scan record; `None` for a version not scanned yet, whose text is scanned
-        with every rule.
-
-    Returns
-    -------
-    tuple of (str, int)
-        The text with each value replaced, and how many were.
-    """
-    rules = None if record is None else record.rules_to_hide()
-    if rules is not None and not rules:
-        return text, 0
-    allow = () if record is None else record.allow
-    return hide(text, scan_text(path, text, allow=allow, rules=rules))
-
-
 def hidden_message(count: int) -> str | None:
-    """Give the note shown beside a text whose values `hide_credentials` replaced.
+    """Give the note shown beside a text whose stored spans `apply_spans` replaced.
 
     Parameters
     ----------
@@ -657,56 +685,111 @@ def hidden_message(count: int) -> str | None:
     )
 
 
-def hidden_values(path: str, text: str, record: ScanRecord | None) -> list[str]:
-    """Give the values `hide_credentials` would hide in a text.
+Span = tuple[int, int, str, bool]
+"""A value found in a text: where it starts and ends (characters), the rule, and whether a comment
+on its line excuses it."""
 
-    For a text derived from it (a regenerated SQL), whose own scan could miss what the file shows.
+
+def text_key(text: str, path: str = "") -> str:
+    """Give the key a text's spans are stored under.
 
     Parameters
     ----------
-    path
-        The file's path.
     text
-        The text.
-    record
-        The version's scan record, or `None`.
+        The text, as Lakana shows it.
+    path
+        The file's path for a whole file (path-bound rules ran on it); ``""`` for a part of one.
 
     Returns
     -------
-    list of str
-        The values, longest first.
+    str
+        The hex SHA-256 of the path, a NUL and the text.
     """
-    rules = None if record is None else record.rules_to_hide()
-    if rules is not None and not rules:
-        return []
-    allow = () if record is None else record.allow
-    values = {
-        text[f.start : f.end]
-        for f in scan_text(path, text, allow=allow, rules=rules)
-        if f.excused is None
-    }
-    return sorted(values, key=lambda value: (-len(value), value))
+    return hashlib.sha256(f"{path}\0{text}".encode()).hexdigest()
 
 
-def hide_values(text: str, values: Sequence[str]) -> tuple[str, int]:
-    """Replace every occurrence of some values with `HIDDEN`.
+def scan_spans(text: str, path: str = "") -> list[Span]:
+    """Find the values a text holds that look like credentials, for storing.
+
+    No allow list is applied: whether a pattern of ``secrets_scan: allow:`` excuses a span is
+    decided when it is shown, with the path it is shown for.
 
     Parameters
     ----------
     text
-        The text.
-    values
-        The values, longest first.
+        The text; one larger than `MAX_FILE_BYTES` gives no spans (the caller withholds it).
+    path
+        The file's path for a whole file, ``""`` for a part of one.
+
+    Returns
+    -------
+    list of Span
+        By place.
+    """
+    return [
+        (finding.start, finding.end, finding.rule, finding.excused == "inline")
+        for finding in scan_text(path, text)
+    ]
+
+
+def read_spans(value: object) -> list[Span]:
+    """Read stored spans, passing over anything that is not one.
+
+    Parameters
+    ----------
+    value
+        The stored JSON list.
+
+    Returns
+    -------
+    list of Span
+        The spans.
+    """
+    spans: list[Span] = []
+    for item in value if isinstance(value, list) else ():
+        if (
+            isinstance(item, list)
+            and len(item) == 4
+            and isinstance(item[0], int)
+            and isinstance(item[1], int)
+            and isinstance(item[2], str)
+            and isinstance(item[3], bool)
+        ):
+            spans.append((item[0], item[1], item[2], item[3]))
+    return spans
+
+
+def apply_spans(
+    text: str, spans: Iterable[Span], *, path: str | None, allow: Iterable[str] = ()
+) -> tuple[str, int]:
+    """Show a text with each stored span nothing excuses replaced by `HIDDEN`.
+
+    Only the spans themselves are replaced, never another occurrence of the same value, so the
+    places of the others cannot tell what was hidden.
+
+    Parameters
+    ----------
+    text
+        The text the spans were found in.
+    spans
+        Its stored spans.
+    path
+        The file the text is shown for, which a pattern of ``secrets_scan: allow:`` may name;
+        `None` when none is known.
+    allow
+        Those patterns.
 
     Returns
     -------
     tuple of (str, int)
-        The text, and how many occurrences were replaced.
+        The text, and how many values it hides (overlapping ones count once).
     """
-    if not values:
+    if allowed_path(path, allow):
         return text, 0
-    pattern = re.compile("|".join(re.escape(value) for value in values))
-    return pattern.subn(HIDDEN, text)
+    return hide(
+        text,
+        (Finding("", 0, rule, start, end) for start, end, rule, inline in spans if not inline),
+    )
 
 
 def is_project_file(path: str) -> bool:
@@ -745,8 +828,20 @@ def _decoded(raw: bytes) -> str | None:
     return text.removeprefix("﻿").replace("\r\n", "\n")
 
 
-def scan_archive(archive: Path | bytes, *, allow: Sequence[str] = ()) -> ArchiveScan:
+class ScanStopped(Exception):
+    """A scan stopped between two files because its caller's time was up."""
+
+
+def scan_archive(
+    archive: Path | bytes,
+    *,
+    allow: Sequence[str] = (),
+    should_stop: Callable[[], bool] | None = None,
+) -> ArchiveScan:
     """Scan the project files of a commit's archive.
+
+    Each file is at most `MAX_FILE_BYTES` and RE2 runs in time linear in it, so one file takes a
+    bounded time; `should_stop` is asked before each file.
 
     Parameters
     ----------
@@ -755,6 +850,8 @@ def scan_archive(archive: Path | bytes, *, allow: Sequence[str] = ()) -> Archive
         archive (gzipped or not).
     allow
         The patterns of ``secrets_scan: allow:``.
+    should_stop
+        Asked before each project file; `None` never stops.
 
     Returns
     -------
@@ -765,23 +862,31 @@ def scan_archive(archive: Path | bytes, *, allow: Sequence[str] = ()) -> Archive
     ------
     tarfile.TarError
         If the archive cannot be read.
+    ScanStopped
+        When `should_stop` said so; nothing is returned.
     """
     findings: list[Finding] = []
-    skipped: list[str] = []
+    too_large: list[str] = []
+    not_text: list[str] = []
     source = io.BytesIO(archive) if isinstance(archive, bytes) else archive.open("rb")
     with source, tarfile.open(fileobj=source, mode="r:*") as tar:
         for member in tar:
             path = member.name.removeprefix("./")
             if not member.isreg() or not is_project_file(path):
                 continue
-            handle = tar.extractfile(member) if member.size <= MAX_FILE_BYTES else None
+            if should_stop is not None and should_stop():
+                raise ScanStopped
+            if member.size > MAX_FILE_BYTES:
+                too_large.append(path)
+                continue
+            handle = tar.extractfile(member)
             text = None if handle is None else _decoded(handle.read())
             if text is None:
-                skipped.append(path)
+                not_text.append(path)
                 continue
             findings.extend(scan_text(path, text, allow=allow))
     findings.sort(key=lambda f: (f.path, f.line, f.start, f.rule))
-    return ArchiveScan(tuple(findings), tuple(sorted(skipped)))
+    return ArchiveScan(tuple(findings), tuple(sorted(too_large)), tuple(sorted(not_text)))
 
 
 def finding_warning(finding: Finding | StoredFinding) -> str:
@@ -856,7 +961,7 @@ def deploy_warnings(scan: ScanRecord) -> list[str]:
     -------
     list of str
         One per flagged finding, at most `WARNINGS_SHOWN`, then one that counts the rest; one
-        that names the files not scanned.
+        for the files too large to scan and one for the files that are not text.
     """
     flagged = scan.flagged
     warnings = [finding_warning(finding) for finding in flagged[:WARNINGS_SHOWN]]
@@ -865,9 +970,14 @@ def deploy_warnings(scan: ScanRecord) -> list[str]:
             f"{len(flagged) - WARNINGS_SHOWN} more lines look like they hold a credential; "
             f"`lakana deploys show` lists them all."
         )
-    if scan.skipped:
+    if scan.too_large:
         warnings.append(
-            f"{len(scan.skipped)} project files were not checked for credentials: each is "
-            f"larger than 1 MiB or not UTF-8 text (first: {scan.skipped[0]})."
+            f"{len(scan.too_large)} project files are too large to scan for credentials (over "
+            f"1 MiB; first: {scan.too_large[0]}); Lakana does not show a file that large."
+        )
+    if scan.not_text:
+        warnings.append(
+            f"{len(scan.not_text)} project files were not scanned for credentials: they are not "
+            f"UTF-8 text (first: {scan.not_text[0]})."
         )
     return warnings

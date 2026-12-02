@@ -650,6 +650,7 @@ def test_project_version_show_says_why_an_assets_sql_is_withheld(tmp_path: Path)
                     asset("gold.e", 0, "restricted", restricted),
                     {**asset("gold.f", 0, None, None), "hidden_credentials": 1},
                     {**asset("gold.g", 0, None, None), "hidden_credentials": 3},
+                    asset("gold.h", 0, "not_scanned", "Lakana has not yet checked this file."),
                 ],
                 "edges": [],
             },
@@ -669,6 +670,7 @@ def test_project_version_show_says_why_an_assets_sql_is_withheld(tmp_path: Path)
         "gold.e": "hidden (restricted)",
         "gold.f": "shown, 1 value hidden",
         "gold.g": "shown, 3 values hidden",
+        "gold.h": "not checked yet",
     }
     assert shown.stdout.count(restricted) == 1 and shown.stdout.count(not_recorded) == 1
 

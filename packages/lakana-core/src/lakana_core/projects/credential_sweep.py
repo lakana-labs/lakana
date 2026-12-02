@@ -22,36 +22,39 @@ import logging
 import tarfile
 import time
 import uuid
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
 
-from sqlalchemy import select, update
+from sqlalchemy import Row, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
+from lakana_core.catalog.descriptions import sync_project_descriptions
 from lakana_core.errors import NotFoundError
 from lakana_core.identifiers import shown
 from lakana_core.log_events import LogEvent, log_event
 from lakana_core.models import (
     LIVE_ENVIRONMENT,
     Environment,
+    EnvironmentDeployment,
     JobVersion,
+    ProjectFile,
+    ProjectFileText,
     Repository,
     StoredCredential,
 )
 from lakana_core.projects.credential_rules import RULE_SET
-from lakana_core.projects.credential_scan import ScanRecord, scan_archive
+from lakana_core.projects.credential_scan import ScanRecord, ScanStopped, scan_archive
+from lakana_core.projects.credential_texts import store_spans, version_spans, version_texts
 from lakana_core.storage.resolver import StorageResolver
 
 logger = logging.getLogger(__name__)
 
 CREDENTIAL_SWEEP_MAX_SECONDS = 300.0
 """Default length of one run; the next sweep goes on where it stopped."""
-
-_BATCH = 50
-"""The versions read from the database at a time."""
 
 
 @dataclass(frozen=True)
@@ -98,10 +101,10 @@ def _archive_path(code_uri: str, storage_root: str) -> str | None:
     return code_uri[len(root) :] if code_uri.startswith(root) else None
 
 
-def _scan(
-    resolver: StorageResolver, environment: str, code_uri: str, storage_root: str, now: datetime
-) -> ScanRecord:
-    """Scan one version's code archive.
+def _read_archive(
+    resolver: StorageResolver, environment: str, code_uri: str, storage_root: str
+) -> bytes | None:
+    """Read one version's code archive.
 
     Parameters
     ----------
@@ -113,25 +116,121 @@ def _scan(
         The version's `code_uri`.
     storage_root
         The environment's storage root.
+
+    Returns
+    -------
+    bytes or None
+        The archive; `None` when it is not under the root or not in storage.
+
+    Raises
+    ------
+    Exception
+        Whatever the storage raises when it does not answer; the caller leaves the version for
+        the next sweep.
+    """
+    path = _archive_path(code_uri, storage_root)
+    if path is None:
+        return None
+    try:
+        return resolver.for_environment(environment).storage.read(path)
+    except NotFoundError:
+        return None
+
+
+def _findings(archive: bytes | None, stop: Callable[[], bool], now: datetime) -> ScanRecord:
+    """Scan an archive's project files, or record that it could not be read.
+
+    Parameters
+    ----------
+    archive
+        The archive, or `None` when it is gone.
+    stop
+        Asked before each file.
     now
         When the scan runs.
 
     Returns
     -------
     ScanRecord
-        What it found, or ``unread`` when the archive is not there or not an archive.
+        What it found; ``unread`` for no archive, and for one that is not a tar archive or a
+        truncated or corrupt gzip.
+
+    Raises
+    ------
+    ScanStopped
+        When `stop` said so.
     """
-    path = _archive_path(code_uri, storage_root)
-    if path is None:
-        return ScanRecord(rules=RULE_SET, source="upgrade", at=now, unread=True)
+    unread = ScanRecord(rules=RULE_SET, source="upgrade", at=now, unread=True)
+    if archive is None:
+        return unread
     try:
-        archive = resolver.for_environment(environment).storage.read(path)
-    except NotFoundError:
-        return ScanRecord(rules=RULE_SET, source="upgrade", at=now, unread=True)
-    try:
-        return scan_archive(archive).record((), source="upgrade", at=now)
-    except tarfile.TarError:
-        return ScanRecord(rules=RULE_SET, source="upgrade", at=now, unread=True)
+        return scan_archive(archive, should_stop=stop).record((), source="upgrade", at=now)
+    except (tarfile.TarError, EOFError, zlib.error, OSError):
+        return unread
+
+
+def _shown_texts(session: Session, version_id: uuid.UUID, manifest: object) -> dict[str, Any]:
+    """Give the texts Lakana shows of a version, read from the database.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    version_id
+        The version.
+    manifest
+        Its manifest.
+
+    Returns
+    -------
+    dict
+        `credential_texts.version_texts` of its recorded files and its manifest.
+    """
+    files = session.execute(
+        select(ProjectFile.path, ProjectFileText.text)
+        .join(ProjectFileText, ProjectFileText.sha256 == ProjectFile.sha256)
+        .where(ProjectFile.job_version_id == version_id)
+    ).all()
+    return version_texts(manifest, [(path, text) for path, text in files])
+
+
+def _claim(session: Session, skipped: set[uuid.UUID]) -> Row[*tuple[Any, ...]] | None:
+    """Lock the oldest unscanned version of a live environment that no other sweep holds.
+
+    Parameters
+    ----------
+    session
+        Database session; the lock lasts until its commit or rollback.
+    skipped
+        Versions this run left for the next one.
+
+    Returns
+    -------
+    Row or None
+        The version's id, code URI, commit, manifest, environment id, name and storage root and
+        repository name; `None` when none is left.
+    """
+    query = (
+        select(
+            JobVersion.id,
+            JobVersion.code_uri,
+            JobVersion.commit_sha,
+            JobVersion.manifest_json,
+            Environment.id,
+            Environment.name,
+            Environment.storage_root,
+            Repository.name,
+        )
+        .join(Environment, Environment.id == JobVersion.environment_id)
+        .join(Repository, Repository.id == JobVersion.repository_id)
+        .where(JobVersion.credential_scan_json.is_(None), LIVE_ENVIRONMENT)
+        .order_by(JobVersion.created_at, JobVersion.id)
+        .limit(1)
+        .with_for_update(of=JobVersion, skip_locked=True)
+    )
+    if skipped:
+        query = query.where(JobVersion.id.not_in(skipped))
+    return session.execute(query).one_or_none()
 
 
 def sweep_credentials(
@@ -145,9 +244,15 @@ def sweep_credentials(
 ) -> CredentialSweepReport:
     """Scan every unscanned project version of a live environment, oldest first, until time is up.
 
-    Each record is written only where none is yet, so a deploy that recorded the version
-    meanwhile keeps its own; each is committed on its own, with a `StoredCredential` row per
-    flagged line.
+    Each version is claimed with ``FOR UPDATE SKIP LOCKED``, so sweeps of several workers split
+    the versions between them. Its archive's project files are scanned for the findings, and every
+    text Lakana shows of it (its recorded files and its manifest's strings, from the database,
+    so also when the archive is gone) for the spans a read applies. The record is written only
+    where none is yet, so a deploy that recorded the version meanwhile keeps its own; with it, a
+    `StoredCredential` row per flagged line, the spans, and, for the version an environment runs,
+    the catalog's texts written again hidden. Each version is committed on its own. The deadline
+    and the stop are checked between files, and a version they stop is left whole for the next
+    run.
 
     Parameters
     ----------
@@ -158,11 +263,11 @@ def sweep_credentials(
     now
         The run's time (the database's clock in production), recorded as the scan's.
     max_seconds
-        How long the run may take before it stops at the next version.
+        How long the run may take before it stops at the next file.
     monotonic
         The clock the deadline is read from; `time.monotonic` when `None`.
     should_stop
-        Called before every version; the run ends when it returns `True` (shutdown).
+        Called before every file; the run ends when it returns `True` (shutdown).
 
     Returns
     -------
@@ -170,82 +275,93 @@ def sweep_credentials(
         What it did.
     """
     clock = monotonic or time.monotonic
-    stop = should_stop or (lambda: False)
     final = clock() + max_seconds
+
+    def stop() -> bool:
+        """Say whether the run must end now.
+
+        Returns
+        -------
+        bool
+            At shutdown or past the deadline.
+        """
+        return (should_stop is not None and should_stop()) or clock() >= final
+
     scanned = flagged = unread = failed = 0
     skipped: set[uuid.UUID] = set()
     while True:
-        query = (
-            select(
-                JobVersion.id,
-                JobVersion.code_uri,
-                JobVersion.commit_sha,
-                Environment.id,
-                Environment.name,
-                Environment.storage_root,
-                Repository.name,
-            )
-            .join(Environment, Environment.id == JobVersion.environment_id)
-            .join(Repository, Repository.id == JobVersion.repository_id)
-            .where(JobVersion.credential_scan_json.is_(None), LIVE_ENVIRONMENT)
-            .order_by(JobVersion.created_at, JobVersion.id)
-            .limit(_BATCH)
-        )
-        if skipped:
-            query = query.where(JobVersion.id.not_in(skipped))
-        rows = session.execute(query).all()
-        session.rollback()
-        if not rows:
+        if stop():
+            session.rollback()
+            return CredentialSweepReport(scanned, flagged, unread, failed, stopped=True)
+        row = _claim(session, skipped)
+        if row is None:
+            session.rollback()
             return CredentialSweepReport(scanned, flagged, unread, failed)
-        for version_id, code_uri, sha, environment_id, environment, root, repository in rows:
-            if stop() or clock() >= final:
-                return CredentialSweepReport(scanned, flagged, unread, failed, stopped=True)
-            try:
-                record = _scan(resolver, environment, code_uri, root, now)
-            except Exception:
-                session.rollback()
-                skipped.add(version_id)
-                failed += 1
-                logger.warning(
-                    "The code archive of project version %s could not be read for the "
-                    "credential scan; the next sweep tries again.",
-                    version_id,
-                    exc_info=True,
-                )
-                continue
-            written = session.execute(
-                update(JobVersion)
-                .where(JobVersion.id == version_id, JobVersion.credential_scan_json.is_(None))
-                .values(credential_scan_json=record.to_json())
+        version_id, code_uri, sha, manifest, environment_id, environment, root, repository = row
+        try:
+            archive = _read_archive(resolver, environment, code_uri, root)
+        except Exception:
+            session.rollback()
+            skipped.add(version_id)
+            failed += 1
+            logger.warning(
+                "The code archive of project version %s could not be read for the "
+                "credential scan; the next sweep tries again.",
+                version_id,
+                exc_info=True,
             )
-            if cast("CursorResult[Any]", written).rowcount != 1:
-                session.rollback()
-                continue
-            session.add_all(
-                StoredCredential(
-                    job_version_id=version_id,
-                    environment_id=environment_id,
-                    path=finding.path,
-                    line=finding.line,
-                    rule=finding.rule,
-                    found_at=now,
-                )
-                for finding in record.flagged
+            continue
+        try:
+            record = _findings(archive, stop, now)
+        except ScanStopped:
+            session.rollback()
+            return CredentialSweepReport(scanned, flagged, unread, failed, stopped=True)
+        spans = version_spans(_shown_texts(session, version_id, manifest), stop)
+        if spans is None:
+            session.rollback()
+            return CredentialSweepReport(scanned, flagged, unread, failed, stopped=True)
+        written = session.execute(
+            update(JobVersion)
+            .where(JobVersion.id == version_id, JobVersion.credential_scan_json.is_(None))
+            .values(credential_scan_json=record.to_json())
+        )
+        if cast("CursorResult[Any]", written).rowcount != 1:
+            session.rollback()
+            continue
+        store_spans(session, spans)
+        session.add_all(
+            StoredCredential(
+                job_version_id=version_id,
+                environment_id=environment_id,
+                path=finding.path,
+                line=finding.line,
+                rule=finding.rule,
+                found_at=now,
             )
-            session.commit()
-            scanned += 1
-            unread += record.unread
-            for finding in record.flagged:
-                flagged += 1
-                logger.warning(
-                    "A project version deployed before this release holds what looks like a "
-                    "credential: %s line %d (rule %s), commit %s of %s in %s. Lakana now shows "
-                    "the value hidden; rotate the credential.",
-                    shown(finding.path),
-                    finding.line,
-                    finding.rule,
-                    sha[:12],
-                    shown(repository),
-                    shown(environment),
-                    extra=log_event(LogEvent.CREDENTIAL_STORED),
-                )
+            for finding in record.flagged
+        )
+        current = session.scalar(
+            select(EnvironmentDeployment.environment_id).where(
+                EnvironmentDeployment.current_job_version_id == version_id
+            )
+        )
+        if current is not None and spans:
+            session.flush()
+            sync_project_descriptions(session, environment_id, manifest)
+        session.commit()
+        scanned += 1
+        unread += record.unread
+        for finding in record.flagged:
+            flagged += 1
+            logger.warning(
+                "A project version deployed before this release holds what looks like a "
+                "credential: %s line %d (rule %s), commit %s of %s in %s. Lakana now shows "
+                "the value hidden; rotate the credential.",
+                shown(finding.path),
+                finding.line,
+                finding.rule,
+                sha[:12],
+                shown(repository),
+                shown(environment),
+                extra=log_event(LogEvent.CREDENTIAL_STORED),
+            )

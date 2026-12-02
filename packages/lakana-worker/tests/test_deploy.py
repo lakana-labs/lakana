@@ -71,6 +71,8 @@ from lakana_core.models import (
     WriteMode,
 )
 from lakana_core.models.table import Table, TableType
+from lakana_core.projects.credential_scan import text_key
+from lakana_core.projects.credential_texts import stored_spans
 from lakana_core.projects.deploys import CONFLICT_MESSAGE, DeployService
 from lakana_core.projects.glossary import DiscoveredGlossaryFile, parse_glossary
 from lakana_core.projects.issues import ProjectIssue, ProjectValidationError, error_for_reader
@@ -4571,6 +4573,11 @@ def test_a_credential_in_a_project_file_warns_and_is_recorded(
     assert version.credential_scan_json is not None
     assert version.credential_scan_json == run.credential_scan_json
     assert version.credential_scan_json["source"] == "deploy"
+    text = f"SELECT id,\n  '{_AWS}' AS k\nFROM bronze.events\n"
+    stored = stored_spans(session, [text_key(text, "assets/silver/keyed.sql")])
+    assert [rule for _, _, rule, _ in stored[text_key(text, "assets/silver/keyed.sql")]] == [
+        "aws-access-token"
+    ]
 
 
 def test_an_environment_that_blocks_refuses_the_deploy_naming_the_line(

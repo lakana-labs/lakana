@@ -2,11 +2,11 @@
 
 `deploy_runs.credential_scan_json` records, for a deploy or dry run, each line of its project
 files that looked like a credential and each one a comment or `secrets_scan: allow:` excused.
-`job_versions.credential_scan_json` records the same for the version, and decides which values
-Lakana hides where it shows the version's files. Both start empty: the worker's sweep scans each
-version deployed before (`lakana_core.projects.credential_sweep`), and until it has, the files
-of an unscanned version are scanned with every rule whenever they are shown. `stored_credentials`
-holds each line that sweep finds, for Needs your attention.
+`job_versions.credential_scan_json` records the same for the version; a version without one has
+not been scanned, and Lakana withholds its files' texts. Both start empty: the worker's sweep
+scans each version deployed before (`lakana_core.projects.credential_sweep`). `stored_credentials`
+holds each line that sweep finds, for Needs your attention; `credential_texts` the values found in
+each text Lakana shows, by the text's digest, which a read applies without scanning.
 
 Revision ID: 9e4a7c2d1b58
 Revises: 9e2c5a7d1b40
@@ -29,7 +29,7 @@ depends_on: str | Sequence[str] | None = None
 def upgrade() -> None:
     """Upgrade schema.
 
-    Adds the two nullable columns and the empty table; nothing is filled in here.
+    Adds the two nullable columns and the two empty tables; nothing is filled in here.
     """
     with op.batch_alter_table("deploy_runs") as batch_op:
         batch_op.add_column(sa.Column("credential_scan_json", sa.JSON(), nullable=True))
@@ -51,6 +51,12 @@ def upgrade() -> None:
     op.create_index(
         "ix_stored_credentials_job_version_id", "stored_credentials", ["job_version_id"]
     )
+    op.create_table(
+        "credential_texts",
+        sa.Column("sha256", sa.String(length=64), nullable=False),
+        sa.Column("spans", sa.JSON(), nullable=False),
+        sa.PrimaryKeyConstraint("sha256"),
+    )
     op.create_index(
         "ix_stored_credentials_environment_found",
         "stored_credentials",
@@ -61,9 +67,10 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Downgrade schema.
 
-    Drops the table and both columns; the release before neither warns of nor hides a
+    Drops the two tables and both columns; the release before neither warns of nor hides a
     credential.
     """
+    op.drop_table("credential_texts")
     op.drop_table("stored_credentials")
     with op.batch_alter_table("job_versions") as batch_op:
         batch_op.drop_column("credential_scan_json")

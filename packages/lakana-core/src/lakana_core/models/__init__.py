@@ -52,6 +52,7 @@ from lakana_core.models.connection import (
     ConnectionTestState,
 )
 from lakana_core.models.deploy import (
+    CredentialText,
     DeployKind,
     DeployRun,
     DeployStatus,
@@ -123,6 +124,7 @@ __all__ = [
     "ConnectionTest",
     "ConnectionTestOutcome",
     "ConnectionTestState",
+    "CredentialText",
     "DeclaredMeasure",
     "DeclaredReference",
     "DeployKind",

@@ -40,7 +40,10 @@ environments:                # per-environment overrides, deep-merged over the b
       daily_gold: { schedule: null }   # no schedule in dev
 ```
 
-Unknown keys are errors. An override for an environment that does not exist is allowed.
+Unknown keys are errors, and so is a key written twice: a file `lakana init` made already has
+`environments:` (with `secrets_scan: block` for `prod`), so add an environment's overrides to it
+rather than a second `environments:`. An override for an environment that does not exist is
+allowed.
 
 ## The Python of your tasks
 

@@ -9,11 +9,10 @@ from __future__ import annotations
 
 import hashlib
 import math
-import re
-import warnings
+import time
 from importlib import resources
 
-import pytest
+import re2
 
 from lakana_core.projects.credential_rules import (
     GITLEAKS_SHA256,
@@ -25,8 +24,6 @@ from lakana_core.projects.credential_rules import (
     gitleaks_text,
     read_rules,
     rule_set,
-    rules_for,
-    translate,
 )
 
 
@@ -42,11 +39,9 @@ def test_the_vendored_rules_are_gitleaks_own_file_with_its_licence() -> None:
     assert "Zachary Rice" in licence
 
 
-def test_every_rule_compiles_without_a_warning() -> None:
-    """Every pattern translates into one `re` compiles silently; Lakana's own rule is last."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        rules = read_rules(gitleaks_text())
+def test_every_rule_compiles_under_re2() -> None:
+    """Every pattern of the file compiles as it is; Lakana's own rule is last."""
+    rules = read_rules(gitleaks_text())
     assert len(rules.rules) == 223
     assert rules.rules[-1].id == URL_CREDENTIALS
     assert "aws-access-token" in rules.ids
@@ -54,38 +49,27 @@ def test_every_rule_compiles_without_a_warning() -> None:
     assert rule_set() is rule_set()
 
 
-@pytest.mark.parametrize(
-    ("pattern", "translated"),
-    [
-        (r"\b(p8e-(?i)[a-z0-9]{32})", r"\b(p8e-(?i:[a-z0-9]{32}))"),
-        (r"(?i)\bkey", r"(?i)\bkey"),
-        (r"x(?i)a|b", r"x(?i:a)|(?i:b)"),
-        (r"(?:[^\w-]|\z)", r"(?:[^\w-]|\Z)"),
-        (r"[[:x]", r"[\[:x]"),
-        (r"[^]a]|[]b]", r"[^]a]|[]b]"),
-        (r"(?-i:acc)x", r"(?-i:acc)x"),
-    ],
-)
-def test_translate_rewrites_what_re_reads_differently(pattern: str, translated: str) -> None:
-    r"""A late flag group is scoped to the rest of its group, ``\z`` is ``\Z``, a ``[`` escaped.
-
-    Parameters
-    ----------
-    pattern
-        The RE2 pattern.
-    translated
-        What `re` is given.
-    """
-    assert translate(pattern) == translated
-    re.compile(translated)
+def test_rules_run_with_re2s_own_syntax() -> None:
+    r"""A flag group inside a pattern and ``\z`` mean what they mean in gitleaks."""
+    rules = {rule.id: rule for rule in rule_set().rules}
+    adobe = rules["adobe-client-secret"].regex
+    assert adobe is not None
+    assert adobe.search("x p8e-" + "AbCdEf0123456789AbCdEf0123456789 ") is not None
+    openshift = rules["openshift-user-token"].regex
+    assert openshift is not None
+    assert openshift.search("sha256~" + "a" * 43) is not None
+    assert rules["pkcs12-file"].groups == 0
 
 
-def test_a_late_flag_group_reaches_every_later_alternative() -> None:
-    """``a(?i)b|c`` matches ``C`` as RE2 does, and the flag stays inside its group."""
-    pattern = re.compile(translate("(a(?i)b|c)d"))
-    assert pattern.fullmatch("aBd")
-    assert pattern.fullmatch("Cd")
-    assert pattern.fullmatch("cD") is None
+def test_a_scan_of_a_hostile_file_takes_linear_time() -> None:
+    """The prefix gitleaks' provider rules share cannot be made to backtrack (RE2)."""
+    rules = {rule.id: rule for rule in rule_set().rules}
+    okta = rules["okta-access-token"].regex
+    assert okta is not None
+    text = "okta" * (256 * 1024)
+    started = time.perf_counter()
+    assert list(okta.finditer(text)) == []
+    assert time.perf_counter() - started < 5.0
 
 
 def test_entropy_is_shannons_in_bits() -> None:
@@ -98,8 +82,8 @@ def test_entropy_is_shannons_in_bits() -> None:
 def test_an_or_allowlist_takes_a_regex_or_a_stopword_and_judges_paths_before_a_scan() -> None:
     """The default condition: a path allows the whole file, a regex or a stopword the finding."""
     allowlist = Allowlist(
-        regexes=(re.compile(r"EXAMPLE$"),),
-        paths=(re.compile(r"fixtures/"),),
+        regexes=(re2.compile(r"EXAMPLE$"),),
+        paths=(re2.compile(r"fixtures/"),),
         stopwords=("dummy",),
     )
     assert allowlist.allows_path("fixtures/a.sql")
@@ -113,9 +97,9 @@ def test_an_or_allowlist_takes_a_regex_or_a_stopword_and_judges_paths_before_a_s
 def test_an_and_allowlist_needs_every_check_it_has() -> None:
     """``condition = "AND"``: the path, a regex on the line and a stopword must all hold."""
     allowlist = Allowlist(
-        regexes=(re.compile(r"^LICENSE"),),
+        regexes=(re2.compile(r"^LICENSE"),),
         target="line",
-        paths=(re.compile(r"\.bb$"),),
+        paths=(re2.compile(r"\.bb$"),),
         stopwords=("x",),
         all_of=True,
     )
@@ -125,14 +109,7 @@ def test_an_and_allowlist_needs_every_check_it_has() -> None:
     assert not allowlist.allows(**{**good, "path": "a.sql"})
     assert not allowlist.allows(**{**good, "line": "SRC = x1"})
     assert not allowlist.allows(**{**good, "secret": "y1"})
-    by_match = Allowlist(regexes=(re.compile(r"^m$"),), target="match", all_of=True)
+    by_match = Allowlist(regexes=(re2.compile(r"^m$"),), target="match", all_of=True)
     assert by_match.allows(**good)
-    by_path = Allowlist(paths=(re.compile(r"\.bb$"),), all_of=True)
+    by_path = Allowlist(paths=(re2.compile(r"\.bb$"),), all_of=True)
     assert by_path.allows(**good)
-
-
-def test_rules_for_picks_known_ids_in_order() -> None:
-    """`None` is every rule; an id this release does not know is passed over."""
-    assert rules_for(None) == rule_set().rules
-    picked = rules_for(["url-credentials", "aws-access-token", "gone-rule"])
-    assert [rule.id for rule in picked] == ["aws-access-token", "url-credentials"]

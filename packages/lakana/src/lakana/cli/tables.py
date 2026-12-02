@@ -923,6 +923,8 @@ def get(ctx: typer.Context, name: str, lang: _LANG = None, env: _ENV = None) -> 
             _output.emit(state, f"SQL hidden: {table.content_message or table.content_reason}")
         else:
             _output.emit(state, table.sql or "")
+            if table.credential_message is not None:
+                _output.emit(state, table.credential_message)
         _output.emit(state, table.references)
         _emit_defined_by(state, table)
         _emit_texts(state, table)

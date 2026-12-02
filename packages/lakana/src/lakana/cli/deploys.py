@@ -764,7 +764,8 @@ def _sql_state(asset: dict[str, Any]) -> str:
     -------
     str
         ``hidden (N references)`` for tables the caller may not read, ``hidden (restricted)``
-        for the content rule, ``not recorded`` when Lakana kept no record of the file,
+        for the content rule, ``not recorded`` when Lakana kept no record of the file, ``not
+        checked yet`` for a version the credential scan has not reached,
         ``shown, N values hidden`` when values that look like a credential are shown as
         ``••••``, else ``shown``.
     """
@@ -773,6 +774,8 @@ def _sql_state(asset: dict[str, Any]) -> str:
     reason = asset.get("content_reason")
     if reason == "not_recorded":
         return "not recorded"
+    if reason == "not_scanned":
+        return "not checked yet"
     if reason is not None:
         return "hidden (restricted)"
     hidden = asset.get("hidden_credentials")
@@ -821,7 +824,11 @@ def show_project_version(ctx: typer.Context, project_version_id: str, env: _ENV 
         for asset in version.manifest.get("assets", [])
     ]
     _output.emit(state, rows)
-    messages = [asset.get("content_message") for asset in version.manifest.get("assets", [])]
+    messages = [
+        asset.get(key)
+        for asset in version.manifest.get("assets", [])
+        for key in ("content_message", "credential_message")
+    ]
     for message in dict.fromkeys(m for m in messages if isinstance(m, str)):
         typer.echo(_output.inline(message))
     for line in dag_lines(version.manifest):

@@ -8,28 +8,38 @@ from __future__ import annotations
 
 import gzip
 import io
+import itertools
 import logging
 import tarfile
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import pytest
+from core_test_helpers import ensure_table
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lakana_core.models import (
     Environment,
+    EnvironmentDeployment,
     JobVersion,
+    ProjectFile,
+    ProjectFileText,
     Repository,
     RepositoryKind,
     StoredCredential,
+    Table,
 )
 from lakana_core.projects import credential_sweep
 from lakana_core.projects.credential_rules import RULE_SET
-from lakana_core.projects.credential_scan import ScanRecord, StoredFinding
+from lakana_core.projects.credential_scan import ScanRecord, StoredFinding, text_key
 from lakana_core.projects.credential_sweep import CredentialSweepReport, sweep_credentials
+from lakana_core.projects.credential_texts import stored_spans
+from lakana_core.projects.source_map import text_digest
 from lakana_core.storage.resolver import StorageResolver
 
 _NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
@@ -83,7 +93,14 @@ class World:
         session.commit()
         self.count = 0
 
-    def version(self, data: bytes | None, *, uri: str | None = None) -> uuid.UUID:
+    def version(
+        self,
+        data: bytes | None,
+        *,
+        uri: str | None = None,
+        manifest: dict[str, Any] | None = None,
+        current: bool = False,
+    ) -> uuid.UUID:
         """Record a version whose archive holds `data` (none written for `None`).
 
         Parameters
@@ -92,6 +109,10 @@ class World:
             The archive's bytes, or `None` for an archive that is gone.
         uri
             The `code_uri` to record; under the root by default.
+        manifest
+            Its manifest; empty by default.
+        current
+            Make it the version the environment runs.
 
         Returns
         -------
@@ -107,13 +128,22 @@ class World:
             repository_id=self.repository.id,
             environment_id=self.environment.id,
             commit_sha=str(self.count) * 40,
-            manifest_json={},
+            manifest_json=manifest or {},
             code_uri=uri or f"{self.root}/{path}",
             code_sha256="b" * 64,
             created_at=datetime(2026, 1, 1, 0, self.count, tzinfo=UTC),
         )
         self.session.add(version)
         self.session.commit()
+        if current:
+            self.session.add(
+                EnvironmentDeployment(
+                    environment_id=self.environment.id,
+                    repository_id=self.repository.id,
+                    current_job_version_id=version.id,
+                )
+            )
+            self.session.commit()
         return version.id
 
     def record(self, version_id: uuid.UUID) -> ScanRecord | None:
@@ -201,16 +231,61 @@ def test_each_earlier_version_is_scanned_once_and_a_finding_is_logged(
 
 
 def test_an_archive_that_cannot_be_read_is_recorded_unread(session: Session, world: World) -> None:
-    """Gone, elsewhere or no archive at all: recorded so, never tried again."""
+    """Gone, elsewhere, no archive or a truncated gzip: recorded so, never tried again."""
+    whole = _tarball({"assets/a.sql": "select 1\n" * 2000})
     gone = world.version(None)
     elsewhere = world.version(b"x", uri="s3://other-root/code.tar.gz")
     broken = world.version(b"not an archive")
-    assert _sweep(session) == CredentialSweepReport(scanned=3, unread=3)
-    for version_id in (gone, elsewhere, broken):
+    truncated = world.version(whole[: len(whole) // 2])
+    assert _sweep(session) == CredentialSweepReport(scanned=4, unread=4)
+    for version_id in (gone, elsewhere, broken, truncated):
         record = world.record(version_id)
         assert record is not None
         assert record.unread
-        assert record.rules_to_hide() is None
+
+
+def test_the_texts_lakana_shows_are_scanned_from_the_database(
+    session: Session, world: World
+) -> None:
+    """The recorded files and the manifest's strings get their spans, the archive gone or not.
+
+    For the version an environment runs, the catalog's texts are written again, hidden.
+    """
+    url = "postgresql://etl:" + "Sup3rS3cr3tPw@db/x"
+    _, table_id = ensure_table(session, "dev", "gold", "f")
+    manifest = {
+        "assets": [
+            {"table": "gold.f", "path": "assets/gold/f.sql", "metadata": {"description": url}}
+        ],
+        "config": {"properties": {"source": "plain"}},
+    }
+    version_id = world.version(None, manifest=manifest, current=True)
+    text = f"SELECT '{_AWS}'\n"
+    session.add(ProjectFileText(sha256=text_digest(text), text=text))
+    session.flush()
+    session.add(
+        ProjectFile(
+            job_version_id=version_id,
+            path_sha256=text_digest("assets/gold/f.sql"),
+            path="assets/gold/f.sql",
+            table_sha256=text_digest("gold.f"),
+            table_name="gold.f",
+            sha256=text_digest(text),
+            line=1,
+            bytes=len(text),
+            gate_tables=["gold.f"],
+            gate_raw=False,
+            gate_version=1,
+        )
+    )
+    session.commit()
+    assert _sweep(session) == CredentialSweepReport(scanned=1, unread=1)
+    stored = stored_spans(session, [text_key(text, "assets/gold/f.sql"), text_key(url)])
+    assert set(stored) == {text_key(text, "assets/gold/f.sql"), text_key(url)}
+    session.expire_all()
+    table = session.get(Table, table_id)
+    assert table is not None
+    assert table.description_project == "postgresql://etl:••••@db/x"
 
 
 def test_a_storage_that_does_not_answer_leaves_the_version_for_the_next_sweep(
@@ -219,17 +294,17 @@ def test_a_storage_that_does_not_answer_leaves_the_version_for_the_next_sweep(
     """The failure is logged, the other versions go on, and the version stays unscanned."""
     first = world.version(_tarball({"assets/a.sql": "select 1\n"}))
     second = world.version(_tarball({"assets/b.sql": "select 1\n"}))
-    real = credential_sweep._scan
+    real = credential_sweep._read_archive
     calls = []
 
-    def flaky(*args: object) -> ScanRecord:
+    def flaky(*args: object) -> bytes | None:
         calls.append(args)
         if len(calls) == 1:
             raise OSError("storage down")
         return real(*args)  # ty: ignore[invalid-argument-type]
 
     with (
-        mock.patch.object(credential_sweep, "_scan", flaky),
+        mock.patch.object(credential_sweep, "_read_archive", flaky),
         caplog.at_level(logging.WARNING),
     ):
         report = _sweep(session)
@@ -240,24 +315,51 @@ def test_a_storage_that_does_not_answer_leaves_the_version_for_the_next_sweep(
     assert _sweep(session) == CredentialSweepReport(scanned=1)
 
 
-def test_the_sweep_stops_at_its_deadline_and_at_shutdown(
-    session: Session, world: World, monkeypatch: pytest.MonkeyPatch
+def _stopping_at(call: int) -> Callable[[], bool]:
+    """Give a stop that says yes from its `call`-th question on, counted from 0.
+
+    Parameters
+    ----------
+    call
+        The first question answered with yes.
+
+    Returns
+    -------
+    Callable
+        The stop.
+    """
+    asked = itertools.count()
+    return lambda: next(asked) >= call
+
+
+def test_the_sweep_stops_at_its_deadline_between_files_and_at_shutdown(
+    session: Session, world: World
 ) -> None:
-    """Batches go on until none is left; the deadline or a stop ends the run with versions left."""
-    monkeypatch.setattr(credential_sweep, "_BATCH", 1)
-    for _ in range(3):
-        world.version(_tarball({"assets/a.sql": "select 1\n"}))
-    ticks = iter([0.0, 0.0, 0.0, 10.0])
-    report = _sweep(session, max_seconds=5.0, monotonic=lambda: next(ticks))
-    assert report == CredentialSweepReport(scanned=2, stopped=True)
+    """A stop before a version, inside its archive or inside its texts leaves it whole.
+
+    The questions, in order: before the first version (0), before each of its two files (1, 2),
+    before the second version (3), its two files (4, 5) and its one text (6).
+    """
+    two = _tarball({"assets/a.sql": "select 1\n", "assets/b.sql": "select 2\n"})
+    first = world.version(two)
+    second = world.version(two, manifest={"config": {"a": "x"}})
     assert _sweep(session, should_stop=lambda: True) == CredentialSweepReport(stopped=True)
+    assert _sweep(session, should_stop=_stopping_at(1)) == CredentialSweepReport(stopped=True)
+    assert world.record(first) is None
+    assert _sweep(session, should_stop=_stopping_at(6)) == CredentialSweepReport(
+        scanned=1, stopped=True
+    )
+    assert world.record(second) is None
+    ticks = iter([0.0, 0.0, 10.0])
+    report = _sweep(session, max_seconds=5.0, monotonic=lambda: next(ticks))
+    assert report == CredentialSweepReport(stopped=True)
     assert _sweep(session) == CredentialSweepReport(scanned=1)
 
 
 def test_a_record_a_deploy_wrote_meanwhile_is_kept(session: Session, world: World) -> None:
     """The sweep writes only where no record is: a redeploy's own record wins."""
     version_id = world.version(_tarball({"assets/a.sql": f"select '{_AWS}'\n"}))
-    real = credential_sweep._scan
+    real = credential_sweep._findings
     own = ScanRecord(rules=RULE_SET, at=_NOW)
 
     def racing(*args: object) -> ScanRecord:
@@ -267,7 +369,7 @@ def test_a_record_a_deploy_wrote_meanwhile_is_kept(session: Session, world: Worl
         session.commit()
         return real(*args)  # ty: ignore[invalid-argument-type]
 
-    with mock.patch.object(credential_sweep, "_scan", racing):
+    with mock.patch.object(credential_sweep, "_findings", racing):
         assert _sweep(session) == CredentialSweepReport()
     assert world.record(version_id) == own
     assert session.scalars(select(StoredCredential)).all() == []

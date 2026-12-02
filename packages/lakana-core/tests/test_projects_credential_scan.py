@@ -8,14 +8,15 @@ from __future__ import annotations
 
 import gzip
 import io
-import re
 import tarfile
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+import re2
 
-from lakana_core.projects.credential_rules import RULE_SET, Rule
+from lakana_core.projects.credential_rules import RULE_SET, Rule, rule_set
 from lakana_core.projects.credential_scan import (
     HIDDEN,
     MAX_FILE_BYTES,
@@ -23,9 +24,11 @@ from lakana_core.projects.credential_scan import (
     ArchiveScan,
     Finding,
     ScanRecord,
+    ScanStopped,
     StoredFinding,
     _secret_span,
     allowed_path,
+    apply_spans,
     block_issues,
     comment_marks,
     deploy_warnings,
@@ -33,13 +36,14 @@ from lakana_core.projects.credential_scan import (
     excused_line,
     finding_issue,
     finding_warning,
-    hidden_values,
+    glob_matches,
     hide,
-    hide_credentials,
-    hide_values,
     is_project_file,
+    read_spans,
     scan_archive,
+    scan_spans,
     scan_text,
+    text_key,
 )
 
 AWS = "AKIA" + "Z3MXQ7LPV2KDT4NB"
@@ -118,6 +122,12 @@ def test_an_allow_pattern_excuses_a_file() -> None:
         ("lakana.yaml", "lakana.yaml", True),
         ("lakana.yaml", "x/lakana.yaml", False),
         ("assets/a+b.sql", "assets/a+b.sql", True),
+        ("assets/*x*.sql", "assets/axb.sql", True),
+        ("assets/*x*.sql", "assets/ab.sql", False),
+        ("assets/a*", "assets/ab/c.sql", False),
+        ("**/c.sql", "assets/ab/c.sql", True),
+        ("assets/**/**/c.sql", "assets/c.sql", True),
+        ("assets/*.sql", "assets/b.sqlx", False),
     ],
 )
 def test_allow_patterns(pattern: str, path: str, allowed: bool) -> None:
@@ -133,6 +143,24 @@ def test_allow_patterns(pattern: str, path: str, allowed: bool) -> None:
         Whether the pattern names it.
     """
     assert allowed_path(path, [pattern]) is allowed
+
+
+def test_a_hostile_allow_pattern_cannot_stall_a_match() -> None:
+    """The reviewer's pattern, that took 69 s with a backtracking regex, and a far longer one."""
+    started = time.perf_counter()
+    assert not glob_matches("assets/" + "*a" * 12 + "b", "assets/" + "a" * 40 + ".sql")
+    assert not glob_matches("assets/" + "*a" * 240 + "b", "assets/" + "a" * 2000 + ".sql")
+    assert not glob_matches("/".join(["**"] * 200) + "/x", "/".join(["a"] * 2000))
+    assert time.perf_counter() - started < 2.0
+
+
+def test_a_scan_of_a_hostile_file_of_1_mib_is_bounded() -> None:
+    """Every keyword on one line, then lines of dashes: the reviewer's file, at 1 MiB."""
+    keywords = " ".join(word for rule in rule_set().rules for word in rule.keywords)
+    text = keywords + "\n" + ("-" * 1023 + "\n") * 1000
+    started = time.perf_counter()
+    scan_text("assets/a.sql", text)
+    assert time.perf_counter() - started < 10.0
 
 
 def test_global_and_rule_allowlists_and_rule_paths_are_honoured() -> None:
@@ -165,8 +193,8 @@ def test_the_secret_group_and_the_first_group_that_matched() -> None:
     found = scan_text("assets/a.sh", curl)
     assert [f.rule for f in found] == ["curl-auth-user"]
     assert curl[found[0].start : found[0].end] == "'adm:" + "pVx9Kq2Lm'"
-    rule = Rule("r", re.compile(r"(a)?(b)"), (), 0.0, 0, None, ())
-    match = re.search(r"(a)?(b)", "xb")
+    rule = Rule("r", re2.compile(r"(a)?(b)"), (), 0.0, 0, None, ())
+    match = re2.search(r"(a)?(b)", "xb")
     assert match is not None
     assert _secret_span(rule, match) == (1, 2)
 
@@ -210,11 +238,11 @@ def test_a_record_round_trips_and_reads_what_a_later_release_may_write() -> None
         ),
         source="upgrade",
         at=AT,
-        skipped=("assets/big.sql",),
+        too_large=("assets/big.sql",),
+        not_text=("checks/bin.sql",),
     )
     assert ScanRecord.from_json(record.to_json()) == record
     assert record.flagged == record.found[:1]
-    assert record.rules_to_hide() == frozenset({"aws-access-token"})
     assert ScanRecord.from_json(None) is None
     assert ScanRecord.from_json({"found": []}) is None
     odd = ScanRecord.from_json(
@@ -228,48 +256,30 @@ def test_a_record_round_trips_and_reads_what_a_later_release_may_write() -> None
             ],
             "source": "other",
             "unread": "yes",
+            "too_large": "x",
         }
     )
     assert odd == ScanRecord(
         rules="gitleaks 9", allow=("a",), found=(StoredFinding("a", 2, "r", None),)
     )
-    assert ScanRecord(rules=RULE_SET, unread=True).rules_to_hide() is None
 
 
-def test_hide_credentials_scans_again_only_with_the_rules_that_matched() -> None:
-    """No record: every rule. A record without findings: nothing. Unread: every rule."""
-    text = f"select '{AWS}', '{URL}'\n"
-    both = f"select '{HIDDEN}', 'postgresql://admin:{HIDDEN}@db.example.com/sales'\n"
-    assert hide_credentials("assets/a.sql", text, None) == (both, 2)
-    assert hide_credentials("assets/a.sql", text, ScanRecord(rules=RULE_SET)) == (text, 0)
-    aws_only = ScanRecord(
-        rules=RULE_SET, found=(StoredFinding("assets/a.sql", 1, "aws-access-token", None),)
-    )
-    shown, count = hide_credentials("assets/a.sql", text, aws_only)
+def test_spans_are_stored_by_text_and_applied_without_a_scan() -> None:
+    """A whole file's key holds its path; a comment's excuse and an allow pattern are kept."""
+    text = f"select '{AWS}' -- lakana: not-a-secret\nselect '{URL}'\n"
+    assert text_key(text, "assets/a.sql") != text_key(text)
+    spans = scan_spans(text, "assets/a.sql")
+    assert [(rule, inline) for _, _, rule, inline in spans] == [
+        ("aws-access-token", True),
+        ("url-credentials", False),
+    ]
+    assert read_spans([list(span) for span in spans] + [["x"], [1, 2, "r", "no"], "y"]) == spans
+    assert read_spans(None) == []
+    shown, count = apply_spans(text, spans, path="assets/a.sql")
     assert (shown.count(HIDDEN), count) == (1, 1)
-    assert hide_credentials("assets/a.sql", text, ScanRecord(rules=RULE_SET, unread=True))[1] == 2
-    allowed = ScanRecord(
-        rules=RULE_SET,
-        allow=("assets/",),
-        found=(StoredFinding("assets/x.sql", 1, "aws-access-token", None),),
-    )
-    assert hide_credentials("assets/a.sql", text, allowed) == (text, 0)
-
-
-def test_hidden_values_feed_a_regenerated_text() -> None:
-    """The values a file shows are replaced wherever a derived text repeats them."""
-    record = ScanRecord(
-        rules=RULE_SET, found=(StoredFinding("assets/a.sql", 1, "aws-access-token", None),)
-    )
-    values = hidden_values("assets/a.sql", f"select '{AWS}' -- k\n", record)
-    assert values == [AWS]
-    assert hidden_values("assets/a.sql", "x", ScanRecord(rules=RULE_SET)) == []
-    assert hidden_values("assets/a.sql", f"select '{AWS}'", None) == [AWS]
-    assert hide_values(f"SELECT '{AWS}' AS k, '{AWS}'", values) == (
-        f"SELECT '{HIDDEN}' AS k, '{HIDDEN}'",
-        2,
-    )
-    assert hide_values("SELECT 1", []) == ("SELECT 1", 0)
+    assert AWS in shown
+    assert apply_spans(text, spans, path="assets/a.sql", allow=["assets/"]) == (text, 0)
+    assert apply_spans(text, spans, path=None, allow=["**"]) == (shown, 1)
 
 
 def _tar(files: dict[str, bytes], *, link: bool = False) -> bytes:
@@ -323,7 +333,7 @@ def test_scan_archive_reads_the_project_files_only(tmp_path: Path) -> None:
         ("assets/sales/b.sql", 1, "url-credentials", "inline"),
     ]
     assert scan.flagged == scan.findings[:1]
-    assert scan.skipped == ("assets/big.sql", "checks/bin.sql")
+    assert (scan.too_large, scan.not_text) == (("assets/big.sql",), ("checks/bin.sql",))
     assert scan_archive(gzip.compress(archive)) == scan
     path = tmp_path / "commit.tar"
     path.write_bytes(archive)
@@ -338,11 +348,14 @@ def test_scan_archive_reads_the_project_files_only(tmp_path: Path) -> None:
             StoredFinding("assets/sales/b.sql", 1, "url-credentials", "inline"),
         ),
         at=AT,
-        skipped=("assets/big.sql", "checks/bin.sql"),
+        too_large=("assets/big.sql",),
+        not_text=("checks/bin.sql",),
     )
     assert record.flagged == ()
     with pytest.raises(tarfile.TarError):
         scan_archive(b"not an archive")
+    with pytest.raises(ScanStopped):
+        scan_archive(archive, should_stop=lambda: True)
 
 
 def test_project_files_and_comment_syntax() -> None:
@@ -358,6 +371,9 @@ def test_project_files_and_comment_syntax() -> None:
     assert excuse_comment("notes.md") == "# lakana: not-a-secret"
     assert excused_line("a.md", "<!-- lakana: not-a-secret -->")
     assert not excused_line("a.sql", "lakana: not-a-secret")
+    assert not excused_line("a.sql", "-- lakana: not-a-secretive")
+    assert not excused_line("a.sql", "-- lakana: other -- lakana not-a-secret")
+    assert excused_line("a.sql", "x -- note -- lakana:not-a-secret.")
 
 
 def test_the_messages_name_the_file_line_rule_and_the_way_on() -> None:
@@ -378,13 +394,18 @@ def test_the_messages_name_the_file_line_rule_and_the_way_on() -> None:
             Finding("assets/a.sql", 30, "aws-access-token", 0, 1, "inline"),
         ),
         ("assets/big.sql",),
+        ("checks/bin.sql",),
     )
     warnings = deploy_warnings(many.record((), source="deploy", at=AT))
-    assert len(warnings) == WARNINGS_SHOWN + 2
+    assert len(warnings) == WARNINGS_SHOWN + 3
     assert warnings[WARNINGS_SHOWN].startswith("2 more lines look like they hold a credential")
+    assert warnings[-2] == (
+        "1 project files are too large to scan for credentials (over 1 MiB; first: "
+        "assets/big.sql); Lakana does not show a file that large."
+    )
     assert warnings[-1] == (
-        "1 project files were not checked for credentials: each is larger than 1 MiB or not "
-        "UTF-8 text (first: assets/big.sql)."
+        "1 project files were not scanned for credentials: they are not UTF-8 text (first: "
+        "checks/bin.sql)."
     )
     assert deploy_warnings(ArchiveScan().record((), source="deploy", at=AT)) == []
     issues = block_issues(many)

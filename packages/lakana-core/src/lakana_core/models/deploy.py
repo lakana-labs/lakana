@@ -82,6 +82,23 @@ class JobVersion(Base):
     column existed by the worker's sweep (`credential_sweep`); `None` until then."""
 
 
+class CredentialText(Base):
+    """What looked like a credential in one text Lakana shows, by the text's digest.
+
+    `sha256` is `lakana_core.projects.credential_scan.text_key` of the text (and of its file's
+    path, for a whole file); `spans` lists each value found as ``[start, end, rule, inline]``
+    (character offsets; `inline` when a ``lakana: not-a-secret`` comment on its line excuses it).
+    A deploy and the worker's sweep write a row only for a text with a span; a view's SQL is
+    written once when first shown, with or without one. Rows are never changed: the same text gives
+    the same spans.
+    """
+
+    __tablename__ = "credential_texts"
+
+    sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
+    spans: Mapped[list] = mapped_column(JSON)
+
+
 class StoredCredential(Base):
     """A line of a version deployed before credentials were scanned that looks like one.
 
