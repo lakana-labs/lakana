@@ -646,12 +646,21 @@ def test_a_feature_time_that_is_text_stops_at_the_pre_check(
     text = model_problem(
         session, AllowAllAuthorization(), env_with_tables.principal, "dev", _spec(_FEATURE_KEY)
     )
-    assert text == FEATURE_TIME_NOT_TIME.format(column="day", table="gold.f", type="string")
     assert text == (
         "The `time:` column `day` of gold.f has type string; a feature table's time must be a "
-        "date or a timestamp. Cast it in the asset, for example `CAST(day AS TIMESTAMP)`, and "
+        'date or a timestamp. Cast it in the asset, for example `CAST("day" AS TIMESTAMP)`, and '
         "deploy again."
     )
+
+
+def test_the_cast_suggestion_quotes_the_time_column(
+    session: Session, env_with_tables: _Tables
+) -> None:
+    """A name that is a keyword or holds a space still gives a snippet that runs as written."""
+    env_with_tables(own={"customer_id": "long", "order day": "string"}, target={})
+    spec = _spec(GeneratedFrom("key", ("customer_id", "order day"), time="order day"))
+    text = model_problem(session, AllowAllAuthorization(), env_with_tables.principal, "dev", spec)
+    assert text is not None and '`CAST("order day" AS TIMESTAMP)`' in text
 
 
 @pytest.mark.parametrize("type_", ["long", "time", "boolean", "double", "float"])
@@ -662,7 +671,9 @@ def test_a_feature_time_of_another_type_names_it(
     text = model_problem(
         session, AllowAllAuthorization(), env_with_tables.principal, "dev", _spec(_FEATURE_KEY)
     )
-    assert text == FEATURE_TIME_NOT_TIME.format(column="day", table="gold.f", type=type_)
+    assert text == FEATURE_TIME_NOT_TIME.format(
+        column="day", quoted='"day"', table="gold.f", type=type_
+    )
 
 
 @pytest.mark.parametrize("type_", ["date", "timestamp", "timestamptz", "timestamp[us, tz=UTC]"])

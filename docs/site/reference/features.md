@@ -18,26 +18,34 @@ so `key:` names the entity alone, never the time:
 <!-- source: docs/examples/features/project/assets/gold/customer_revenue.sql -->
 ```sql
 /* lakana
-description: Each customer's revenue, from the day it was counted.
+description: Each customer's revenue per day, known once the day is over.
 kind: feature
 grain: One row per customer and day.
 key: customer_id
 time: event_time
-write: append
-watermark: event_time
+columns:
+  event_time: When the day's revenue was known, the midnight after the day it counts.
 */
-SELECT customer_id, ordered_at AS event_time, SUM(amount) AS revenue
+SELECT
+  customer_id,
+  CAST(ordered_at + INTERVAL 1 DAY AS TIMESTAMP) AS event_time,
+  SUM(amount) AS revenue
 FROM silver.orders
 GROUP BY customer_id, ordered_at
 ```
 
+The time is the moment the value was known, not the day or period it describes. A day's revenue
+is complete only when the day is over, so it is stamped with the midnight after it; stamped with
+its own day (a `date` is midnight at the start of the day), it would be seen from the first
+moment of that day, before the day's later orders were placed. In general, an aggregate's time
+is when its window closes.
+
 The `time:` column is a `date` (midnight UTC), a `timestamp` (read as UTC) or a `timestamptz`.
-It says when each value was known: this example's revenue counts as known from the start of its
-day, which a training set reads correctly only when its spine's times are ends of days, as
-[What "as of" means](#what-as-of-means) explains.
-An event-time feature table is written with `write: append` (with `watermark:`) or
-`write: replace`: a `write: merge` matches rows on `key:` alone, and would overwrite each
-entity's earlier values.
+An event-time feature table is written with `write: replace` (as here) or `write: append` (with
+`watermark:`): a `write: merge` matches rows on `key:` alone, and would overwrite each entity's
+earlier values. Append only closed windows: a run during a day that appended that day's partial
+total would never add the rest of the day's orders, since the next run appends only rows past
+the watermark.
 
 ### The versions of a history table
 
@@ -87,15 +95,16 @@ In the example, the revenue table's time is put in its key as well:
 <!-- source: docs/examples/features/refused/customer_revenue.sql -->
 ```sql
 /* lakana
-description: Each customer's revenue, from the day it was counted.
+description: Each customer's revenue per day, known once the day is over.
 kind: feature
 grain: One row per customer and day.
 key: [customer_id, event_time]
 time: event_time
-write: append
-watermark: event_time
 */
-SELECT customer_id, ordered_at AS event_time, SUM(amount) AS revenue
+SELECT
+  customer_id,
+  CAST(ordered_at + INTERVAL 1 DAY AS TIMESTAMP) AS event_time,
+  SUM(amount) AS revenue
 FROM silver.orders
 GROUP BY customer_id, ordered_at
 ```
@@ -141,7 +150,7 @@ A feature table that keeps history gets the checks of a history table instead
 Before the key checks count, the worker checks that the `time:` column is there and is a date or
 a timestamp. A time read as text, as from a CSV file, makes both checks `errored` with
 ``The `time:` column `day` of gold.customer_features has type string; a feature table's time
-must be a date or a timestamp. Cast it in the asset, for example `CAST(day AS TIMESTAMP)`, and
+must be a date or a timestamp. Cast it in the asset, for example `CAST("day" AS TIMESTAMP)`, and
 deploy again.``, rather than compare text. The other texts are in
 [Before a generated check counts](checks.md#before-a-generated-check-counts).
 
@@ -163,12 +172,10 @@ A value holds from its time on. These are the rules a read "as of" a moment `t` 
 - A date, a timestamp and a timestamp with time zone are compared as instants in UTC, so the
   answer does not depend on a session's time zone.
 
-**A feature row's time is the moment its value was known**, not the day or period it describes.
-The join can only keep each spine row from rows stamped after its time; the stamp decides what
-was really known. A daily total stamped with its own day (a `DATE` is midnight at the start of
-that day) is seen by a spine row at 09:00 on that day, before the day's later orders happened.
-Stamp a total over a window with the end of the window instead, for example
-`CAST(day + INTERVAL 1 DAY AS TIMESTAMP)` for a day. In the same way, a `DATE` spine time is the
+**A feature row's time is the moment its value was known** ([An event time](#an-event-time)).
+The join keeps each spine row only from rows stamped after its time, so the stamp decides what
+was really known: a daily total stamped with its own day would be seen by a spine row at 09:00
+on that day, before the day's later orders happened. In the same way, a `DATE` spine time is the
 start of its day.
 
 Two more cases decide what a row sees:

@@ -42,6 +42,7 @@ from lakana_core.projects.history_columns import VALID_FROM, VALID_TO, added_col
 from lakana_core.projects.lookups import current_manifests
 from lakana_core.projects.manifest import entry_write, manifest_assets
 from lakana_core.projects.measures import NUMERIC_AGGREGATIONS, ORDERED_AGGREGATIONS
+from lakana_core.projects.sql_names import quote_identifier
 
 FLOAT_TYPES = frozenset({"float", "double"})
 """The catalog's spellings of the floating-point types, which cannot identify a row."""
@@ -151,11 +152,12 @@ TIME_MISSING = (
 
 FEATURE_TIME_NOT_TIME = (
     "The `time:` column `{column}` of {table} has type {type}; a feature table's time must be a "
-    "date or a timestamp. Cast it in the asset, for example `CAST({column} AS TIMESTAMP)`, and "
+    "date or a timestamp. Cast it in the asset, for example `CAST({quoted} AS TIMESTAMP)`, and "
     "deploy again."
 )
 """An event-time feature table whose time column is neither a date nor a timestamp, such as text
-read from a CSV file: compared as text, `'2026-1-9'` would sort after `'2026-10-01'`."""
+read from a CSV file: compared as text, `'2026-1-9'` would sort after `'2026-10-01'`. `{quoted}`
+is the column quoted as SQL, so the suggestion runs as written for any name."""
 
 CASE_HINT = " Column names match exactly; the table has `{actual}`."
 """Added to `KEY_MISSING`, `TIME_MISSING`, `REFERENCE_MISSING`, `AT_MISSING`, `MEASURE_MISSING`
@@ -310,7 +312,9 @@ def _key_problem(
         if type_ in FLOAT_TYPES and column != time:
             return KEY_FLOAT.format(column=column, type=type_)
     if time in own and type_family(own[time]) not in ("date", "timestamp"):
-        return FEATURE_TIME_NOT_TIME.format(column=time, table=spec.table, type=own[time])
+        return FEATURE_TIME_NOT_TIME.format(
+            column=time, quoted=quote_identifier(time), table=spec.table, type=own[time]
+        )
     if generated.history:
         for column in added_columns(spec.table):
             if column not in own:

@@ -18,7 +18,11 @@ The meaning, which the worker's tests pin on DuckDB:
   happen when the history key checks are set to ``warn`` and make the interval join add rows;
   the result is ordered ``ORDER BY ALL``, so the same inputs always give the same rows in the
   same order when key and time are unique in each event-time feature table, which its generated
-  ``key_unique`` check enforces unless set to warn.
+  ``key_unique`` check enforces unless set to warn. Ordering by the entity and the spine's time
+  alone would sort less, but it is not a total order: the builder knows no key of the spine, and a
+  spine may hold two rows for one entity and time (two labels, or a fact without such a key), whose
+  order would then be undefined. ``ORDER BY ALL`` keeps the order total at the cost of a sort over
+  every column.
 
 The builders quote every identifier and check their arguments, not names against a catalog: the
 deploy does that.

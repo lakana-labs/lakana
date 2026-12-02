@@ -285,7 +285,7 @@ checks:
 
 | Key | What it says | Rules |
 |---|---|---|
-| `kind` | `fact`: events or measurements at a grain. `dimension`: the things facts refer to. `wide`: a denormalised table for consumption. `staging`: an intermediate step, not for consumers. `feature`: a gold table of values for a model, one row per entity. | One of the five. Without `kind`, no rule of the table below applies. |
+| `kind` | `fact`: events or measurements at a grain. `dimension`: the things facts refer to. `wide`: a denormalised table for consumption. `staging`: an intermediate step, not for consumers. `feature`: a gold table of values for a model, one row per entity and time (per entity and version when it keeps history). | One of the five. Without `kind`, no rule of the table below applies. |
 | `grain` | One sentence saying what exactly one row stands for. It is for people. | One line, not empty, at most 300 characters. |
 | `key` | The columns that identify one row; usually the grain written as columns. It is also the key `write: merge` matches rows on: there is one key, not a second one for merging. | Distinct, non-empty columns of the `SELECT`, at most 8 (a merge key too), or `none` where the kind allows it (below). Allowed with every write mode. For an event-time feature table the key is the entity (such as `customer_id`), and one row is the entity plus its `time:`. |
 | `time` | The column from which each row's values hold: a feature table's event time, or a fact's time of each row. | A column of the `SELECT`, only with `kind: feature` or `kind: fact`. A feature table needs it, unless it keeps history; never in `key`, and never with `write: history` or `write: merge` for a feature table. |
