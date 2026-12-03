@@ -344,9 +344,16 @@ describe("SearchScreen", () => {
     renderShell(ADDRESS, {
       routes: routes({ status: 422, body: { detail: "The search text is not allowed." } }),
     });
-    await waitFor(() => {
-      expect(document.querySelector(SAID)).toHaveTextContent("The search text is not allowed.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("The search text is not allowed.");
+    // The alert says it; the status line stays empty so it is not read out twice.
+    expect(document.querySelector(SAID)).toBeEmptyDOMElement();
+    cleanup();
+
+    renderShell(ADDRESS, {
+      routes: routes({ status: 503, body: { detail: "Busy, try again." } }),
     });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Busy, try again.");
+    expect(document.querySelector(SAID)).toBeEmptyDOMElement();
     cleanup();
 
     renderShell(ADDRESS, { routes: routes({ status: 404, body: { detail: "No environment." } }) });

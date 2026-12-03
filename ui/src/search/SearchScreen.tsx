@@ -154,7 +154,7 @@ function Results({ environment, q, announce }: ResultsProps): JSX.Element {
     // told in its words, with no Try again.
     if (answer.failure?.status === 422 || answer.failure?.status === 403) {
       return {
-        status: answer.error as string,
+        status: "",
         node: (
           <p className="step-error" role="alert">
             {answer.error}
@@ -168,7 +168,7 @@ function Results({ environment, q, announce }: ResultsProps): JSX.Element {
     }
     if (answer.error !== null) {
       return {
-        status: answer.error,
+        status: "",
         node: <ReadFailed message={answer.error} onRetry={answer.reload} />,
       };
     }
