@@ -4170,6 +4170,8 @@ class Notification:
         `None` before the first attempt.
     delivered_at
         When it was delivered; `None` until then.
+    created_at
+        When the delivery was queued; `None` from an older server.
     """
 
     id: str
@@ -4179,6 +4181,8 @@ class Notification:
     max_attempts: int
     last_result: str | None
     delivered_at: datetime | None
+    # Keyword-only, so `Delivery` can add its own fields without a default after it.
+    created_at: datetime | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True)
