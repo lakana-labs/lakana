@@ -6957,6 +6957,48 @@ class SearchOut(BaseModel):
     has_more: bool
 
 
+class SearchKindOut(BaseModel):
+    """The hits of one kind in a search.
+
+    Parameters
+    ----------
+    kind
+        The kind: ``table``, ``column``, ``run``, ``principal`` or ``term``.
+    searched
+        Whether the caller may find this kind here: runs and terms need `READ_ENVIRONMENT`,
+        principals the right to list them. It states the caller's own rights and nothing else.
+    count
+        How many hits of the kind the caller may read, at most 100.
+    capped
+        Whether more than 100 matched (or the search stopped at its limit of 5,000
+        candidates), so `count` means "at least".
+    results
+        The first hits of the kind, best first.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    kind: Literal["table", "column", "run", "principal", "term"]
+    searched: bool
+    count: int
+    capped: bool
+    results: list[SearchHitOut]
+
+
+class SearchKindsOut(BaseModel):
+    """Counts and the first hits of every kind in a search.
+
+    Parameters
+    ----------
+    kinds
+        Every kind, in the order Tables, Columns, Runs, People, Terms.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    kinds: list[SearchKindOut]
+
+
 class CiTrustRuleCreate(BaseModel):
     """Request body for creating a CI trust rule.
 

@@ -139,6 +139,28 @@ Returns: `SearchPage`. The page; ``has_more`` says whether to ask again with a l
 | `lakana.NotFound` | If the environment does not exist. |
 | `lakana.ValidationError` | If the text, ``model_kind``, ``limit`` or ``offset`` is out of range, the message naming the range, or ``lang`` is not a language tag. |
 
+## `client.search_kinds`
+
+Signature: `client.search_kinds(environment: str, q: str, *, per_kind: int = 5, lang: str | None = None) -> SearchKinds`
+
+Count the hits of each kind and get the first of each.
+
+Answers every kind (tables, columns, runs, principals, terms, in that order) with the number of hits you may read and the first ``per_kind`` of them, ranked as `search` ranks them. Counts stop at 100 (``capped``); to see more of one kind, call `search` with that ``kind`` and an ``offset``, which continues where the first hits end. Only what you may read is counted. A kind you may not search (runs and terms without ``READ_ENVIRONMENT``, principals without the right to list them) has ``searched`` false.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `q` | `str` | required | The text, 1 to 200 characters after trimming. |
+| `per_kind` | `int` | `5` | Hits to get of each kind, 1 to 20. |
+| `lang` | `str | None` | `None` | The language to match translated texts in, such as ``de`` or ``fr-CH``; without it, your profile's language, else the instance's main language. |
+
+Returns: `SearchKinds`. The five kinds.
+
+| Error | When |
+|---|---|
+| `lakana.NotFound` | If the environment does not exist, or the server is older than this route. |
+| `lakana.ValidationError` | If the text or ``per_kind`` is out of range, the message naming the range, or ``lang`` is not a language tag. |
+
 ## `client.info`
 
 Signature: `client.info() -> InstanceInfo`

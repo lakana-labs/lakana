@@ -2144,6 +2144,26 @@ One search hit.
 | `term` | `str | None` | For a term, its key; for a table or column with ``matched`` ``term``, the key of the term whose name or synonym matched. |
 | `started_at` | `str | None` | For a run, when it started, ISO 8601; `None` before it starts, for every other kind and from an older server. |
 
+## `SearchKindGroup`
+
+The hits of one kind in a search.
+
+| Field | Type | Description |
+|---|---|---|
+| `kind` | `str` | The kind: ``table``, ``column``, ``run``, ``principal`` or ``term``. |
+| `searched` | `bool` | Whether you may find this kind here: runs and terms need ``READ_ENVIRONMENT``, principals the right to list them. A kind that was not searched has no hits, which says nothing about whether any exist. |
+| `count` | `int` | How many hits of the kind you may read, at most 100. |
+| `capped` | `bool` | Whether more than 100 matched, so `count` means "at least". |
+| `results` | `list[SearchHit]` | The first hits of the kind, best first. |
+
+## `SearchKinds`
+
+Counts and the first hits of every kind in a search.
+
+| Field | Type | Description |
+|---|---|---|
+| `kinds` | `list[SearchKindGroup]` | Every kind, in the order tables, columns, runs, principals, terms. |
+
 ## `SearchPage`
 
 One page of search hits.

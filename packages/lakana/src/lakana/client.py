@@ -25,6 +25,8 @@ from lakana._models import (
     InstanceStatus,
     QueryStatus,
     SearchHit,
+    SearchKindGroup,
+    SearchKinds,
     SearchPage,
     StatusDetail,
     TaskTokenScope,
@@ -485,6 +487,63 @@ class Client:
             limit=body["limit"],
             offset=body["offset"],
             has_more=body["has_more"],
+        )
+
+    def search_kinds(
+        self, environment: str, q: str, *, per_kind: int = 5, lang: str | None = None
+    ) -> SearchKinds:
+        """Count the hits of each kind and get the first of each.
+
+        Answers every kind (tables, columns, runs, principals, terms, in that order) with the
+        number of hits you may read and the first ``per_kind`` of them, ranked as `search`
+        ranks them. Counts stop at 100 (``capped``); to see more of one kind, call `search` with
+        that ``kind`` and an ``offset``, which continues where the first hits end. Only what you
+        may read is counted. A kind you may not search (runs and terms without
+        ``READ_ENVIRONMENT``, principals without the right to list them) has ``searched``
+        false.
+
+        Parameters
+        ----------
+        environment
+            The environment name.
+        q
+            The text, 1 to 200 characters after trimming.
+        per_kind
+            Hits to get of each kind, 1 to 20.
+        lang
+            The language to match translated texts in, such as ``de`` or ``fr-CH``; without it,
+            your profile's language, else the instance's main language.
+
+        Returns
+        -------
+        SearchKinds
+            The five kinds.
+
+        Raises
+        ------
+        lakana.errors.NotFound
+            If the environment does not exist, or the server is older than this route.
+        lakana.errors.ValidationError
+            If the text or ``per_kind`` is out of range, the message naming the range, or
+            ``lang`` is not a language tag.
+        """
+        params: dict[str, str | int] = {"q": q, "per_kind": per_kind}
+        if lang is not None:
+            params["lang"] = lang
+        body = self._transport.request(
+            ROUTES["search.kinds"], path_params={"env": environment}, params=params
+        ).json()
+        return SearchKinds(
+            kinds=[
+                SearchKindGroup(
+                    kind=group["kind"],
+                    searched=group["searched"],
+                    count=group["count"],
+                    capped=group["capped"],
+                    results=[SearchHit(**known_fields(SearchHit, hit)) for hit in group["results"]],
+                )
+                for group in body["kinds"]
+            ]
         )
 
     def info(self) -> InstanceInfo:

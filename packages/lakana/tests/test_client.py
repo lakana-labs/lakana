@@ -283,6 +283,44 @@ def test_search_reads_started_at_and_tolerates_its_absence() -> None:
     assert [hit.started_at for hit in page.results] == ["2026-11-03T04:05:06Z", None, None]
 
 
+def test_search_kinds_gets_the_route_and_parses_it() -> None:
+    """`Client.search_kinds` GETs `/environments/{env}/search/kinds`, `lang` only if given."""
+    seen: list[httpx.Request] = []
+    groups = [
+        {
+            "kind": "table",
+            "searched": True,
+            "count": 1,
+            "capped": False,
+            "results": [_SEARCH_HITS[0]],
+        },
+        {"kind": "column", "searched": True, "count": 100, "capped": True, "results": []},
+        {"kind": "run", "searched": False, "count": 0, "capped": False, "results": []},
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200, json={"kinds": [{**g, "added_later": 1} for g in groups], "added_later": 1}
+        )
+
+    client = _client(handler)
+    found = client.search_kinds("dev", "order")
+    client.search_kinds("dev", "order", per_kind=3, lang="de")
+
+    assert seen[0].method == "GET"
+    assert seen[0].url.path == "/api/v1/environments/dev/search/kinds"
+    assert dict(seen[0].url.params) == {"q": "order", "per_kind": "5"}
+    assert dict(seen[1].url.params) == {"q": "order", "per_kind": "3", "lang": "de"}
+    assert [(g.kind, g.searched, g.count, g.capped) for g in found.kinds] == [
+        ("table", True, 1, False),
+        ("column", True, 100, True),
+        ("run", False, 0, False),
+    ]
+    assert [h.name for h in found.kinds[0].results] == ["silver.orders"]
+    assert found.kinds[1].results == []
+
+
 def _client(handler: Callable[[httpx.Request], httpx.Response]) -> Client:
     """Build a client whose requests go to `handler`.
 

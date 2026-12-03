@@ -8484,6 +8484,139 @@
         }
       }
     },
+    "/api/v1/environments/{env}/search/kinds": {
+      "get": {
+        "tags": [
+          "search"
+        ],
+        "summary": "Count the hits of each kind and show the first of each",
+        "description": "Answers every kind (tables, columns, runs, people, terms, in that order) with the number of hits the caller may read and the first `per_kind` of them, as `GET …/search` would rank them. Counts stop at 100 (`capped`); page one kind with `GET …/search?kind=…&offset=…`. A kind the caller may not search (runs and terms without `READ_ENVIRONMENT`, principals without the right to list them) has `searched: false` and no hits; a count counts only what the caller may read. Needs `READ_ENVIRONMENT`. Answers 404 when the environment does not exist and 422 for a `q` out of range or with a control, format or surrogate character or a line separator (such as NUL), a `per_kind` out of range or an invalid `lang`.",
+        "operationId": "search_kinds_api_v1_environments__env__search_kinds_get",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The text to find; 1 to 200 characters, case-insensitive.",
+              "title": "Q"
+            },
+            "description": "The text to find; 1 to 200 characters, case-insensitive."
+          },
+          {
+            "name": "per_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "description": "Hits per kind, 1 to 20.",
+              "default": 5,
+              "title": "Per Kind"
+            },
+            "description": "Hits per kind, 1 to 20."
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language.",
+              "title": "Lang"
+            },
+            "description": "The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The five kinds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchKindsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tables": {
       "get": {
         "tags": [
@@ -41318,6 +41451,73 @@
         ],
         "title": "SearchKind",
         "description": "What a hit is."
+      },
+      "SearchKindOut": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "table",
+              "column",
+              "run",
+              "principal",
+              "term"
+            ],
+            "title": "Kind",
+            "description": "The kind: ``table``, ``column``, ``run``, ``principal`` or ``term``."
+          },
+          "searched": {
+            "type": "boolean",
+            "title": "Searched",
+            "description": "Whether the caller may find this kind here: runs and terms need `READ_ENVIRONMENT`, principals the right to list them. It states the caller's own rights and nothing else."
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "How many hits of the kind the caller may read, at most 100."
+          },
+          "capped": {
+            "type": "boolean",
+            "title": "Capped",
+            "description": "Whether more than 100 matched (or the search stopped at its limit of 5,000 candidates), so `count` means \"at least\"."
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/SearchHitOut"
+            },
+            "type": "array",
+            "title": "Results",
+            "description": "The first hits of the kind, best first."
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "searched",
+          "count",
+          "capped",
+          "results"
+        ],
+        "title": "SearchKindOut",
+        "description": "The hits of one kind in a search."
+      },
+      "SearchKindsOut": {
+        "properties": {
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/SearchKindOut"
+            },
+            "type": "array",
+            "title": "Kinds",
+            "description": "Every kind, in the order Tables, Columns, Runs, People, Terms."
+          }
+        },
+        "type": "object",
+        "required": [
+          "kinds"
+        ],
+        "title": "SearchKindsOut",
+        "description": "Counts and the first hits of every kind in a search."
       },
       "SearchOut": {
         "properties": {

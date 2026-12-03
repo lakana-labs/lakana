@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable, Generator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import pytest
 from core_test_helpers import FakeColumnCatalog, _config
 from pyiceberg.schema import Schema
 from pyiceberg.types import LongType, NestedField, StringType
-from sqlalchemy import event, select, text, update
+from sqlalchemy import Select, event, select, text, update
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import Action, AllowAllAuthorization, PrincipalRef, SecurableKind
@@ -19,7 +21,7 @@ from lakana_core.catalog import search as search_module
 from lakana_core.catalog.glossary import write_glossary
 from lakana_core.catalog.glossary_read import GlossaryService
 from lakana_core.catalog.json_schema import ColumnSpec
-from lakana_core.catalog.search import CatalogSearch, SearchKind, SearchPage
+from lakana_core.catalog.search import CatalogSearch, SearchKind, SearchKinds, SearchPage
 from lakana_core.catalog.service import CatalogService
 from lakana_core.errors import NotFoundError, ValidationError
 from lakana_core.grants.authorization import GrantAuthorization
@@ -180,6 +182,27 @@ class World:
         """
         return CatalogSearch(self.session, GrantAuthorization(self.session)).search(
             who, "dev", q, kind=kind, limit=limit, offset=offset
+        )
+
+    def kinds(self, who: PrincipalRef, q: str, *, per_kind: int = 5) -> SearchKinds:
+        """Count the hits per kind in `dev` as a caller, under the real grants.
+
+        Parameters
+        ----------
+        who
+            The caller.
+        q
+            The query.
+        per_kind
+            Hits to keep of each kind.
+
+        Returns
+        -------
+        SearchKinds
+            The groups.
+        """
+        return CatalogSearch(self.session, GrantAuthorization(self.session)).kinds(
+            who, "dev", q, per_kind=per_kind
         )
 
     def names(self, who: PrincipalRef, q: str, *, kind: SearchKind | None = None) -> list[str]:
@@ -1713,3 +1736,245 @@ def test_many_terms_on_one_column_do_not_crowd_another_column_out_of_the_scan(
         ("silver.payroll.salary", "name", None),
     ]
     assert found.has_more is False
+
+
+def _zq(world: World, tables: dict[str, int]) -> None:
+    """Create tables in `silver` whose names and columns all contain ``zq``.
+
+    Parameters
+    ----------
+    world
+        The fixture's world.
+    tables
+        Table name → how many columns it has.
+    """
+    for name, columns in tables.items():
+        world.catalog.create_table(
+            world.admin,
+            TableRef("dev", _SILVER, name),
+            schema=_schema(*(f"zq_{name}_{i:03}" for i in range(columns))),
+        )
+
+
+def _tables_only_reader(world: World, name: str, *tables: str) -> PrincipalRef:
+    """Create a caller who may read the given tables of `silver` and not the environment.
+
+    Parameters
+    ----------
+    world
+        The fixture's world.
+    name
+        The caller's name.
+    *tables
+        The tables of `silver` it may read.
+
+    Returns
+    -------
+    PrincipalRef
+        The caller.
+    """
+    who = _person(world.session, name)
+    grants = GrantService(world.session, AllowAllAuthorization())
+    for table in tables:
+        grants.grant(
+            world.admin,
+            principal=name,
+            action=Action.READ_TABLE,
+            kind=SecurableKind.TABLE,
+            environment="dev",
+            namespace="silver",
+            table=table,
+        )
+    return who
+
+
+def _counts(found: SearchKinds) -> list[int]:
+    """Read the counts of the groups.
+
+    Parameters
+    ----------
+    found
+        The answer.
+
+    Returns
+    -------
+    list of int
+        The counts, in the groups' order.
+    """
+    return [group.count for group in found.kinds]
+
+
+def test_kinds_answers_every_kind_in_order_with_its_first_hits(world: World) -> None:
+    _zq(world, {"zq_a": 4, "zq_b": 3})
+    _run(world, job="zq-load", started_at=datetime(2026, 11, 3, 4, 5, 6, tzinfo=UTC))
+    _person(world.session, "zq-user")
+
+    found = world.kinds(world.root, "zq", per_kind=3)
+
+    assert [g.kind for g in found.kinds] == [
+        SearchKind.TABLE,
+        SearchKind.COLUMN,
+        SearchKind.RUN,
+        SearchKind.PRINCIPAL,
+        SearchKind.TERM,
+    ]
+    assert _counts(found) == [2, 7, 1, 1, 0]
+    assert [g.searched for g in found.kinds] == [True] * 5
+    assert [g.capped for g in found.kinds] == [False] * 5
+    columns = found.kinds[1]
+    assert len(columns.results) == 3
+    assert (
+        columns.results == world.search(world.root, "zq", kind=SearchKind.COLUMN, limit=3).results
+    )
+    assert found.kinds[2].results[0].started_at == datetime(2026, 11, 3, 4, 5, 6, tzinfo=UTC)
+    assert found.kinds[4].results == []
+
+
+def test_a_kinds_page_two_continues_with_search_by_offset(world: World) -> None:
+    _zq(world, {"zq_a": 4, "zq_b": 3})
+
+    first = world.kinds(world.root, "zq", per_kind=3).kinds[1].results
+    rest = world.search(world.root, "zq", kind=SearchKind.COLUMN, offset=3, limit=4).results
+    everything = world.search(world.root, "zq", kind=SearchKind.COLUMN, limit=7).results
+
+    assert len(rest) == 4
+    assert first + rest == everything
+
+
+def test_a_count_stops_at_the_cap_and_says_so(world: World) -> None:
+    _zq(world, {"zq_wide": 150})
+
+    columns = world.kinds(world.root, "zq").kinds[1]
+
+    assert (columns.count, columns.capped) == (100, True)
+    assert len(columns.results) == 5
+
+
+def test_a_count_of_exactly_the_cap_is_not_capped(world: World) -> None:
+    _zq(world, {"zq_wide": 100})
+
+    columns = world.kinds(world.root, "zq_wide_").kinds[1]
+
+    assert (columns.count, columns.capped) == (100, False)
+
+
+def test_a_count_counts_only_readable_hits(world: World) -> None:
+    _zq(world, {"zq_a": 4, "zq_b": 3})
+    carol = _environment_reader(world, "carol", "zq_a")
+
+    found = world.kinds(carol, "zq")
+
+    assert _counts(found)[:2] == [1, 4]
+    assert [h.name for h in found.kinds[0].results] == ["silver.zq_a"]
+    assert all(h.table == "zq_a" for h in found.kinds[1].results)
+    assert "zq_b" not in repr(found)
+
+
+def test_a_reader_without_the_environment_is_not_searched_for_runs_and_terms(
+    world: World,
+) -> None:
+    _zq(world, {"zq_a": 4})
+    _run(world, job="zq-load")
+    _person(world.session, "zq-user")
+    carol = _tables_only_reader(world, "carol", "zq_a")
+
+    found = world.kinds(carol, "zq")
+
+    assert [(g.kind, g.searched) for g in found.kinds] == [
+        (SearchKind.TABLE, True),
+        (SearchKind.COLUMN, True),
+        (SearchKind.RUN, False),
+        (SearchKind.PRINCIPAL, False),
+        (SearchKind.TERM, False),
+    ]
+    assert _counts(found) == [1, 4, 0, 0, 0]
+    assert world.kinds(world.bob, "zq").kinds[3].searched is False
+    assert world.kinds(world.bob, "zq").kinds[2].searched is True
+
+
+def test_a_walk_cut_at_max_scanned_marks_every_searched_kind_capped(world: World) -> None:
+    _zq(world, {"zq_a": 4, "zq_b": 3})
+
+    with mock.patch.object(search_module, "MAX_SCANNED", 5):
+        found = world.kinds(world.root, "zq")
+    complete = world.kinds(world.root, "zq")
+
+    assert [g.capped for g in found.kinds] == [True] * 5
+    assert [g.searched for g in found.kinds] == [True] * 5
+    assert _counts(found) == [2, 3, 0, 0, 0]
+    assert [g.capped for g in complete.kinds] == [False] * 5
+
+
+def test_the_walk_stops_once_every_kind_is_past_the_cap(world: World) -> None:
+    _zq(world, {"zq_a": 40, "zq_b": 40, "zq_c": 40})
+    carol = _tables_only_reader(world, "carol", "zq_a", "zq_b", "zq_c")
+    yielded: list[object] = []
+    walk = search_module._walk
+
+    def _counting(
+        session: Session,
+        selects: Sequence[Select[tuple[Any, ...]]],
+        may_see: Callable[[Any], bool],
+        *,
+        max_scanned: int | None,
+        on_cut: Callable[[], None] | None = None,
+    ) -> Generator[object]:
+        """Walk, noting every row handed on.
+
+        Parameters
+        ----------
+        session
+            Database session.
+        selects
+            The candidate selects.
+        may_see
+            Whether the caller may read what a row names.
+        max_scanned
+            The most candidates examined.
+        on_cut
+            Called when the walk stops at `max_scanned`.
+
+        Yields
+        ------
+        object
+            Each row the walk yields.
+        """
+        for row in walk(session, selects, may_see, max_scanned=max_scanned, on_cut=on_cut):
+            yielded.append(row)
+            yield row
+
+    with (
+        mock.patch.object(search_module, "COUNT_CAP", 2),
+        mock.patch.object(search_module, "_walk", _counting),
+    ):
+        found = world.kinds(carol, "zq")
+
+    assert [(g.count, g.capped) for g in found.kinds[:2]] == [(2, True), (2, True)]
+    assert 0 < len(yielded) < 3 + 120
+
+
+@pytest.mark.parametrize("per_kind", [0, 21])
+def test_per_kind_out_of_range_is_refused(world: World, per_kind: int) -> None:
+    with pytest.raises(ValidationError, match="per_kind must be between 1 and 20"):
+        world.kinds(world.bob, "o", per_kind=per_kind)
+
+
+def test_the_text_is_refused_before_per_kind(world: World) -> None:
+    with pytest.raises(ValidationError, match="between 1 and 200 characters"):
+        world.kinds(world.bob, "  ", per_kind=0)
+    with pytest.raises(ValidationError, match="control, format or surrogate"):
+        world.kinds(world.bob, "a\x00b")
+
+
+def test_an_unknown_environment_is_404_or_an_empty_answer_as_search(
+    session: Session, world: World
+) -> None:
+    allow = CatalogSearch(session, AllowAllAuthorization())
+    with pytest.raises(NotFoundError, match="nope"):
+        allow.kinds(world.admin, "nope", "x")
+
+    empty = CatalogSearch(session, GrantAuthorization(session)).kinds(world.alice, "nope", "x")
+
+    assert [g.searched for g in empty.kinds] == [False] * 5
+    assert _counts(empty) == [0] * 5
+    assert [g.results for g in empty.kinds] == [[]] * 5

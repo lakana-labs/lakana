@@ -12,6 +12,7 @@ from conftest import FakeApi, invoke, make_state
 from typer.testing import Result
 
 _ROUTE = "/api/v1/environments/dev/search"
+_KINDS_ROUTE = "/api/v1/environments/dev/search/kinds"
 
 
 def _hit(kind: str, name: str, matched: str = "name", **fields: Any) -> dict[str, Any]:  # ruff: ignore[any-type]
@@ -361,3 +362,166 @@ def test_search_kind_term_is_sent(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.stderr
     assert api.requests[-1].url.params["kind"] == "term"
     assert "glossary terms and their synonyms" in _plain(result.stdout)
+
+
+def _group(
+    kind: str,
+    *results: dict[str, Any],
+    count: int | None = None,
+    capped: bool = False,
+    searched: bool = True,
+) -> dict[str, Any]:
+    """Build one kind's group as the server sends it.
+
+    Parameters
+    ----------
+    kind
+        The kind.
+    *results
+        Its first hits.
+    count
+        Its count; the number of hits by default.
+    capped
+        Whether more than 100 matched.
+    searched
+        Whether the caller may find the kind.
+
+    Returns
+    -------
+    dict
+        The JSON object.
+    """
+    return {
+        "kind": kind,
+        "searched": searched,
+        "count": len(results) if count is None else count,
+        "capped": capped,
+        "results": list(results),
+    }
+
+
+def _kinds(tmp_path: Path, groups: list[dict[str, Any]], *args: str) -> tuple[FakeApi, Result]:
+    """Run `lakana search --by-kind` against a canned answer.
+
+    Parameters
+    ----------
+    tmp_path
+        Pytest's per-test directory.
+    groups
+        The kinds the route answers.
+    *args
+        Arguments for the command.
+
+    Returns
+    -------
+    tuple
+        The fake API and the result.
+    """
+    api = FakeApi()
+    api.on("GET", _KINDS_ROUTE, json={"kinds": groups})
+    return api, invoke(make_state(tmp_path, api), "search", *args, "--by-kind", "--env", "dev")
+
+
+def _all_kinds() -> list[dict[str, Any]]:
+    """Build an answer with hits of tables, columns and terms, and runs not searched.
+
+    Returns
+    -------
+    list of dict
+        The five groups.
+    """
+    return [
+        _group("table", _hit("table", "silver.orders", model_kind="fact"), count=2),
+        _group("column", _hit("column", "silver.orders.order_id"), count=7),
+        _group("run", searched=False),
+        _group("principal", searched=False),
+        _group("term", count=0),
+    ]
+
+
+def test_search_by_kind_counts_each_kind_and_names_the_next_command(tmp_path: Path) -> None:
+    api, result = _kinds(tmp_path, _all_kinds(), "my text")
+
+    assert result.exit_code == 0, result.stderr
+    assert dict(api.requests[-1].url.params) == {"q": "my text", "per_kind": "5"}
+    plain = _plain(result.stdout)
+    assert "table 2 silver.orders [fact]" in plain
+    assert "column 7 silver.orders.order_id" in plain
+    assert "run" not in plain.replace("order", "")
+    assert "term" not in plain.split("One kind")[0]
+    assert "One kind: lakana search 'my text' --kind KIND --env dev" in plain
+
+
+def test_search_by_kind_writes_100_plus_when_capped(tmp_path: Path) -> None:
+    groups = [_group("column", _hit("column", "silver.orders.order_id"), count=100, capped=True)]
+
+    _, result = _kinds(tmp_path, groups, "order")
+
+    assert result.exit_code == 0, result.stderr
+    assert "column 100+ silver.orders.order_id" in _plain(result.stdout)
+
+
+def test_search_by_kind_with_nothing_found_says_so(tmp_path: Path) -> None:
+    _, result = _kinds(tmp_path, [_group("table"), _group("run", searched=False)], "zzz")
+
+    assert result.exit_code == 0, result.stderr
+    assert "No match for 'zzz'" in _plain(result.stdout)
+    assert "One kind" not in result.stdout
+
+
+def test_search_by_kind_hint_for_text_that_starts_with_a_dash(tmp_path: Path) -> None:
+    api = FakeApi()
+    api.on("GET", _KINDS_ROUTE, json={"kinds": _all_kinds()})
+
+    result = invoke(
+        make_state(tmp_path, api),
+        *("search", "--lang", "de", "--by-kind", "--env", "dev", "--", "-x y"),
+    )
+
+    assert "One kind: lakana search --lang de --kind KIND --env dev -- '-x y'" in _plain(
+        result.stdout
+    )
+    assert _plain(result.stdout).count("--lang de") == 1
+
+
+def test_search_by_kind_refuses_kind_and_paging(tmp_path: Path) -> None:
+    for option in (
+        ("--kind", "table"),
+        ("--model-kind", "fact"),
+        ("--offset", "5"),
+        ("--limit", "5"),
+    ):
+        api, result = _kinds(tmp_path, _all_kinds(), "x", *option)
+
+        assert result.exit_code == 2, (option, result.stdout)
+        assert (
+            "--by-kind counts every kind; leave out --kind, --model-kind, --limit and --offset."
+            in (_plain(result.stderr))
+        )
+        assert api.requests == []
+
+
+def test_search_by_kind_json_emits_every_kind(tmp_path: Path) -> None:
+    api = FakeApi()
+    api.on("GET", _KINDS_ROUTE, json={"kinds": _all_kinds()})
+
+    result = invoke(
+        make_state(tmp_path, api),
+        "--output",
+        "json",
+        "search",
+        "order",
+        "--by-kind",
+        "--env",
+        "dev",
+    )
+
+    body = json.loads(result.stdout)
+    assert [(g["kind"], g["searched"], g["count"]) for g in body["kinds"]] == [
+        ("table", True, 2),
+        ("column", True, 7),
+        ("run", False, 0),
+        ("principal", False, 0),
+        ("term", True, 0),
+    ]
+    assert body["kinds"][0]["results"][0]["name"] == "silver.orders"

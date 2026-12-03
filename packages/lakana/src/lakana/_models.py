@@ -5307,6 +5307,46 @@ class SearchPage:
     has_more: bool
 
 
+@dataclass(frozen=True)
+class SearchKindGroup:
+    """The hits of one kind in a search.
+
+    Parameters
+    ----------
+    kind
+        The kind: ``table``, ``column``, ``run``, ``principal`` or ``term``.
+    searched
+        Whether you may find this kind here: runs and terms need ``READ_ENVIRONMENT``,
+        principals the right to list them. A kind that was not searched has no hits, which says
+        nothing about whether any exist.
+    count
+        How many hits of the kind you may read, at most 100.
+    capped
+        Whether more than 100 matched, so `count` means "at least".
+    results
+        The first hits of the kind, best first.
+    """
+
+    kind: str
+    searched: bool
+    count: int
+    capped: bool
+    results: list[SearchHit]
+
+
+@dataclass(frozen=True)
+class SearchKinds:
+    """Counts and the first hits of every kind in a search.
+
+    Parameters
+    ----------
+    kinds
+        Every kind, in the order tables, columns, runs, principals, terms.
+    """
+
+    kinds: list[SearchKindGroup]
+
+
 # jscpd:ignore-end
 
 
