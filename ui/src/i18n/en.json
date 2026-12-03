@@ -84,6 +84,7 @@
     "seeAllMore": "See all {{count}}+ results for “{{query}}” ›",
     "found_one": "{{count}} match in {{environment}}.",
     "found_other": "{{count}} matches in {{environment}}.",
+    "foundMore": "{{count}}+ matches in {{environment}}.",
     "emptyIn": "Nothing in {{environment}} or among the commands matches “{{query}}”.",
     "searching": "Searching {{environment}}…",
     "searchFailed": "Search cannot reach the server; type again to retry."

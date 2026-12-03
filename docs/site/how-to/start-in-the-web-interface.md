@@ -70,16 +70,16 @@ person → **Remove picture**. The person can set a new one whenever they like.
 
 ## Keyboard shortcuts
 
-| Keys                                  | What they do                                                                                                                                                              |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Ctrl K** (**⌘ K** on a Mac)         | Open the search: find a table, column, run, person or term, go to a place or run a command. Works anywhere, a text field included.                                        |
-| **Esc**                               | Close a menu, a window or the tour.                                                                                                                                       |
-| **Tab**, **Shift Tab**                | Move to the next or the previous control.                                                                                                                                 |
-| **Enter**                             | Open the row that has focus.                                                                                                                                              |
-| **Alt ←**                             | Go back to the page before, from any page, such as from a table to the Catalog. Not in a text field, where it moves the cursor, and not while a menu or a window is open. |
-| **Ctrl Enter** (**⌘ Enter** on a Mac) | In the editor of **Queries**: run the query.                                                                                                                              |
-| **Esc** in the editor of **Queries**  | Close the completion list or a tooltip; with none open, cancel the running query.                                                                                         |
-| **Alt Shift N** (**⌥⇧N** on a Mac)    | In **Queries**: start a new, empty query, as **New query** does. Works in the editor too, not while a menu or a window is open.                                           |
+| Keys | What they do |
+|---|---|
+| **Ctrl K** (**⌘ K** on a Mac) | Open the search: find a table, column, run, person or term, go to a place or run a command. Works anywhere, a text field included. |
+| **Esc** | Close a menu, a window or the tour. |
+| **Tab**, **Shift Tab** | Move to the next or the previous control. |
+| **Enter** | Open the row that has focus. |
+| **Alt ←** | Go back to the page before, from any page, such as from a table to the Catalog. Not in a text field, where it moves the cursor, and not while a menu or a window is open. |
+| **Ctrl Enter** (**⌘ Enter** on a Mac) | In the editor of **Queries**: run the query. |
+| **Esc** in the editor of **Queries** | Close the completion list or a tooltip; with none open, cancel the running query. |
+| **Alt Shift N** (**⌥⇧N** on a Mac) | In **Queries**: start a new, empty query, as **New query** does. Works in the editor too, not while a menu or a window is open. |
 
 Home shows everything you may see across all environments; each row carries a small label with
 its environment (`dev`, `prod`), or `Instance` for something that belongs to the whole instance,
@@ -176,7 +176,6 @@ whoever may manage environments also sees every worker with what it does and whe
 seen, and the scheduler. The same answer is on the command line:
 
 <!-- source: docs/examples/getting-started/run.sh#status -->
-
 ```bash
 lakana status
 ```

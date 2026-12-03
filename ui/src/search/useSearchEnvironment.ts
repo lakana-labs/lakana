@@ -4,6 +4,8 @@
  *
  * @packageDocumentation
  */
+import { useCallback } from "react";
+
 import { type EnvironmentChoice, listEnvironments } from "../api/environments";
 import { readRemembered, writeRemembered } from "../shell/remembered";
 import { useRecordedRead } from "../shell/useRecordedRead";
@@ -38,10 +40,17 @@ export function rememberSearchEnvironment(environment: string): void {
  * decides what the person may read.
  *
  * @param asked - The environment the address names; null for none.
+ * @param needed - Whether the list is needed now; false reads nothing (the palette asks for it
+ *   only once a text of two characters needs a fallback).
  * @returns The environment, the list and why the list failed.
  */
-export function useSearchEnvironment(asked: string | null): SearchEnvironment {
-  const list = useRecordedRead(listEnvironments);
+export function useSearchEnvironment(asked: string | null, needed = true): SearchEnvironment {
+  const read = useCallback(
+    (): Promise<readonly EnvironmentChoice[] | null> =>
+      needed ? listEnvironments() : Promise.resolve(null),
+    [needed],
+  );
+  const list = useRecordedRead(read);
   const environments = list.data ?? null;
   const remembered = readRemembered(SEARCH_ENVIRONMENT_KEY);
   let environment = asked;

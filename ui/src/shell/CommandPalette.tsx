@@ -22,6 +22,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 
 import type { SearchHitOut, SearchKind } from "../api/search";
+import { searchPath } from "../search/searchPath";
 import { useTour } from "../tour/TourProvider";
 import { AREA_NAVIGATION, type ShippedArea } from "./areas";
 import { usePaletteSearch } from "./usePaletteSearch";
@@ -145,7 +146,10 @@ function PaletteContent({ areas, onClose, onShortcuts }: PaletteContentProps): J
   const marked = markedText(query.trim());
   let status = "";
   if (hits !== null) {
-    status = t("palette.found", { count: hits.matches.total, environment });
+    status = t(hits.matches.capped ? "palette.foundMore" : "palette.found", {
+      count: hits.matches.total,
+      environment,
+    });
     if (commandCount > 0) {
       status = `${status} ${t("palette.results", { count: commandCount })}`;
     }
@@ -158,6 +162,8 @@ function PaletteContent({ areas, onClose, onShortcuts }: PaletteContentProps): J
   let note: string | null = null;
   if (search.state === "failed") {
     note = search.refusal ?? t("palette.searchFailed");
+    // The note is not a live region: a failure is announced with the status line.
+    status = `${note} ${status}`.trim();
   } else if (waiting && slow) {
     note = t("palette.searching", { environment: markedName(search.environment) });
   }
@@ -236,7 +242,7 @@ function PaletteContent({ areas, onClose, onShortcuts }: PaletteContentProps): J
             textValue={marked}
             onAction={() => {
               onClose();
-              void navigate(hits.module.searchPath(hits.matches.q, hits.matches.environment));
+              void navigate(searchPath(hits.matches.q, hits.matches.environment));
             }}
           >
             {t(hits.matches.capped ? "palette.seeAllMore" : "palette.seeAll", {

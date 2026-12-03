@@ -58,9 +58,11 @@ const IDLE: PaletteSearch = { state: "idle" };
  */
 export function usePaletteSearch(query: string): PaletteSearch {
   const { pathname, search } = useLocation();
-  const { environment } = useSearchEnvironment(currentEnvironment(pathname, search));
-  const [answer, setAnswer] = useState<Answer | null>(null);
   const q = query.trim();
+  const asked = currentEnvironment(pathname, search);
+  // The list of environments is read only when the address names none and a text needs one.
+  const { environment } = useSearchEnvironment(asked, asked === null && q.length >= MIN_SEARCH);
+  const [answer, setAnswer] = useState<Answer | null>(null);
   const searching = environment !== null && q.length >= MIN_SEARCH;
   useEffect(() => {
     if (environment === null || q.length < MIN_SEARCH) {

@@ -12,8 +12,6 @@ import "./searchStrings";
 export { HitText } from "./HitText";
 /** @public */
 export { hitPath } from "./hitPath";
-/** @public */
-export { searchPath } from "./searchPath";
 
 /** How many hits of each kind the palette shows. */
 const PER_KIND = 3;
