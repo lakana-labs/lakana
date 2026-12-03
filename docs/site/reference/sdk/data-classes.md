@@ -2142,6 +2142,7 @@ One search hit.
 | `language` | `str | None` | For a table or column that a text matched, the language of that text; for a term that a translated text matched, its language; `None` for a name match, a term match, a term's main-language text, and for runs and principals. |
 | `translated` | `bool` | Whether the text that matched is a translation, in a language other than the table's or term's main one; `False` for a header text, a name, a run and a principal. |
 | `term` | `str | None` | For a term, its key; for a table or column with ``matched`` ``term``, the key of the term whose name or synonym matched. |
+| `started_at` | `str | None` | For a run, when it started, ISO 8601; `None` before it starts, for every other kind and from an older server. |
 
 ## `SearchPage`
 

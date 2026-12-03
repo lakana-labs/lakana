@@ -24,7 +24,8 @@ import re
 import uuid
 from collections.abc import Callable, Collection, Generator, Sequence
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime
 from functools import partial
 from itertools import islice
 from typing import Any, Protocol
@@ -77,6 +78,7 @@ from lakana_core.models import (
 from lakana_core.models.table import table_kind
 from lakana_core.pagination import escape_like
 from lakana_core.projects.asset_model import require_model_kind
+from lakana_core.projects.project_config import unsafe_identifier
 
 MAX_QUERY_LENGTH = 200
 """The most characters a query may have."""
@@ -203,6 +205,9 @@ class SearchHit:
     term
         For a term hit, its key; for a table or column hit with `matched` ``term``, the key of the
         term whose name or synonym matched.
+    started_at
+        For a run, when it started; `None` for one that has not started, and for every other
+        kind.
     """
 
     kind: SearchKind
@@ -224,6 +229,7 @@ class SearchHit:
     language: str | None = None
     translated: bool = False
     term: str | None = None
+    started_at: datetime | None = None
 
 
 # jscpd:ignore-end
@@ -471,7 +477,8 @@ def _normalized_query(q: str) -> str:
     Raises
     ------
     ValidationError
-        If it is empty after trimming or longer than `MAX_QUERY_LENGTH`.
+        If it is empty after trimming or longer than `MAX_QUERY_LENGTH`, or holds a control,
+        format or surrogate character or a line separator.
     """
     needle = q.strip()
     if not 1 <= len(needle) <= MAX_QUERY_LENGTH:
@@ -479,7 +486,39 @@ def _normalized_query(q: str) -> str:
             f"The search text must be between 1 and {MAX_QUERY_LENGTH} characters after "
             "trimming; give a name, a part of one or a run id."
         )
+    if unsafe_identifier(needle):
+        raise ValidationError(
+            "The search text contains a control, format or surrogate character or a line "
+            "separator (such as NUL), which no name or text has. Send it without one."
+        )
     return needle
+
+
+def _with_run_times(session: Session, hits: list[SearchHit]) -> list[SearchHit]:
+    """Add the start time to the run hits of a page.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    hits
+        The page's hits.
+
+    Returns
+    -------
+    list of SearchHit
+        The hits, each run hit with its run's `started_at`; no statement is issued when the page
+        holds no run.
+    """
+    ids = [hit.run_id for hit in hits if hit.kind is SearchKind.RUN and hit.run_id is not None]
+    if not ids:
+        return hits
+    rows = session.execute(select(Run.id, Run.started_at).where(Run.id.in_(ids)))
+    started = {run_id: at for run_id, at in rows}
+    return [
+        replace(hit, started_at=started.get(hit.run_id)) if hit.run_id in started else hit
+        for hit in hits
+    ]
 
 
 class CatalogSearch:
@@ -620,7 +659,8 @@ class CatalogSearch:
         if not selects:
             return SearchPage([], limit, offset, False)
         hits = self._permitted(p, environment, needle, selects, offset + limit + 1, offset)
-        return SearchPage(hits[:limit], limit, offset, len(hits) > limit)
+        page = _with_run_times(self._session, hits[:limit])
+        return SearchPage(page, limit, offset, len(hits) > limit)
 
     def _permitted(
         self,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
@@ -12,10 +13,14 @@ from lakana_core.catalog.glossary import write_glossary
 from lakana_core.models import (
     DeclaredMeasure,
     Environment,
+    JobVersion,
     Namespace,
     Principal,
     Repository,
     RepositoryKind,
+    Run,
+    RunKind,
+    RunStatus,
     Table,
 )
 from tests.conftest import AUTH_HEADER
@@ -435,6 +440,63 @@ def _glossary(client: TestClient) -> None:
         session.flush()
         write_glossary(session, env, shop.id, _GLOSSARY)
         session.commit()
+
+
+def test_a_nul_in_q_is_422_not_500(client: TestClient) -> None:
+    _setup(client)
+
+    for char in ("\x00", "\u202e", "\u2028"):
+        response = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": f"ord{char}ers"})
+        assert response.status_code == 422, (char, response.text)
+        assert "control, format or surrogate" in response.text, (char, response.text)
+
+
+def test_a_run_hit_through_rest_carries_started_at(client: TestClient) -> None:
+    _setup(client)
+    with Session(client.app.state.engine) as session:
+        env = session.scalars(select(Environment.id).where(Environment.name == "dev")).one()
+        repo = Repository(id=uuid.uuid4(), name="shop", kind=RepositoryKind.LOCAL, url="/shop")
+        session.add(repo)
+        session.flush()
+        version = JobVersion(
+            id=uuid.uuid4(),
+            repository_id=repo.id,
+            environment_id=env,
+            commit_sha="a" * 40,
+            manifest_json={"version": 5, "assets": [], "edges": []},
+            code_uri="file:///x",
+            code_sha256="0" * 64,
+        )
+        session.add(version)
+        session.flush()
+        for job, started in (
+            ("nightly-a", datetime(2026, 11, 3, 4, 5, 6, tzinfo=UTC)),
+            ("nightly-b", None),
+        ):
+            session.add(
+                Run(
+                    id=uuid.uuid4(),
+                    environment_id=env,
+                    repository_id=repo.id,
+                    job_version_id=version.id,
+                    kind=RunKind.FULL,
+                    status=RunStatus.SUCCEEDED,
+                    selection_json={},
+                    job=job,
+                    started_at=started,
+                )
+            )
+        session.commit()
+
+    response = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": "nightly", "kind": "run"})
+
+    assert response.status_code == 200, response.text
+    assert {h["job"]: h["started_at"] for h in response.json()["results"]} == {
+        "nightly-a": "2026-11-03T04:05:06Z",
+        "nightly-b": None,
+    }
+    tables = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": "orders", "kind": "table"})
+    assert tables.json()["results"][0]["started_at"] is None
 
 
 def _environment_reader(client: TestClient, name: str) -> dict[str, str]:

@@ -270,6 +270,19 @@ def test_search_ignores_a_field_of_a_hit_it_does_not_know() -> None:
     assert not hasattr(page.results[0], "added_later")
 
 
+def test_search_reads_started_at_and_tolerates_its_absence() -> None:
+    """A run hit carries `started_at` as sent; an older server's hit has none."""
+    run = {**_SEARCH_HITS[1], "started_at": "2026-11-03T04:05:06Z"}
+    older = {key: value for key, value in _SEARCH_HITS[1].items() if key != "started_at"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={**_SEARCH_BODY, "results": [run, older, _SEARCH_HITS[0]]})
+
+    page = _client(handler).search("dev", "order")
+
+    assert [hit.started_at for hit in page.results] == ["2026-11-03T04:05:06Z", None, None]
+
+
 def _client(handler: Callable[[httpx.Request], httpx.Response]) -> Client:
     """Build a client whose requests go to `handler`.
 

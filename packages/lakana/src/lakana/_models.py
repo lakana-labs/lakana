@@ -5258,6 +5258,9 @@ class SearchHit:
     term
         For a term, its key; for a table or column with ``matched`` ``term``, the key of the term
         whose name or synonym matched.
+    started_at
+        For a run, when it started, ISO 8601; `None` before it starts, for every other kind and
+        from an older server.
     """
 
     kind: str
@@ -5279,6 +5282,7 @@ class SearchHit:
     language: str | None = None
     translated: bool = False
     term: str | None = None
+    started_at: str | None = None
 
 
 @dataclass(frozen=True)

@@ -53,7 +53,8 @@ def search(
     list them. Glossary terms need `READ_ENVIRONMENT`. A table or column found by a term's name or
     synonym (`matched: term`) needs `READ_ENVIRONMENT` and the table's `READ_TABLE`. Needs
     `READ_ENVIRONMENT`. Answers 404 when the environment does not exist and 422 for a `q`,
-    `model_kind`, `lang` or paging value out of range.
+    `model_kind`, `lang` or paging value out of range, and for a `q` with a control, format or
+    surrogate character or a line separator (such as NUL).
 
     Parameters
     ----------

@@ -71,7 +71,8 @@ Physical names are never translated.
 
 Matching ignores case and finds the text anywhere. Case is ignored for ASCII letters on SQLite (local
 mode) and for all letters on Postgres. `%`, `_` and `\` in the text match themselves. The
-text is trimmed and must be 1 to 200 characters.
+text is trimmed and must be 1 to 200 characters. A text with a control, format or surrogate character or
+a line separator (such as NUL) is refused with `422`: no name or text holds one.
 
 ## Ranking and paging
 
@@ -126,12 +127,12 @@ The answer is `{"results": [...], "limit": N, "offset": N, "has_more": true|fals
 |---|---|
 | `table` | `namespace`, `table`, `table_kind`, `model_kind` (the declared kind, else `null`) |
 | `column` | `namespace`, `table`, `column`, `column_type` |
-| `run` | `run_id`, `job`, `repository`, `status` |
+| `run` | `run_id`, `job`, `repository`, `status`, `started_at` (when it started, ISO 8601 in UTC; `null` for a run that has not started) |
 | `principal` | `principal`, `principal_type` |
 | `term` | `term` (the key), `repository`, `language`, `translated` |
 
 `snippet` is set when `matched` is `label`, `description`, `grain` or `measure`, and for every term and every `matched: term` hit: at most 160 characters of that text around
-the first hit. `language` is set on a table or column result that a text matched, and `translated` is `true` when that text is a translation rather than a header text (see [Languages](#languages)). A bad `q`,
+the first hit. `language` is set on a table or column result that a text matched, and `translated` is `true` when that text is a translation rather than a header text (see [Languages](#languages)). A bad `q` (empty, too long, or with a hidden character),
 `limit`, `offset` or `kind` is `422` and says the range. `matched` may gain values in a later release; a client should treat
 one it does not know as a match in a text.
 

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Iterator, Sequence
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from home_test_helpers import environment, person
+from home_test_helpers import deployed_job, environment, person, run_of
 from sqlalchemy import event, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
@@ -286,3 +287,26 @@ def test_name_matches_the_table_name_alone_in_any_case_and_only_where_readable(
     assert [i.name for i in listing.list(admin, name="cGOLD").items] == ["cgold0", "cgold1"]
     assert listing.list(reader, name="cgold").items == []
     assert len(listing.list(reader, name="csilver").items) == 8
+
+
+def test_a_run_hit_reads_its_start_time_and_a_nul_in_the_text_never_reaches_the_database(
+    session: Session,
+) -> None:
+    admin, _ = _world(session)
+    repo, version = deployed_job(session, "dev", "shop", "nightly")
+    started = run_of(session, repo, version)
+    started.started_at = datetime(2026, 11, 3, 4, 5, 6, tzinfo=UTC)
+    waiting = run_of(session, repo, version)
+    waiting.job = "nightly-load"
+    started.job = "nightly-load"
+    session.commit()
+    found = CatalogSearch(session, GrantAuthorization(session))
+
+    hits = found.search(admin, "dev", "nightly", kind=search.SearchKind.RUN).results
+
+    assert {h.run_id: h.started_at for h in hits} == {
+        started.id: datetime(2026, 11, 3, 4, 5, 6, tzinfo=UTC),
+        waiting.id: None,
+    }
+    with pytest.raises(ValidationError, match="control, format or surrogate"):
+        found.search(admin, "dev", "ord\x00ers")

@@ -6891,6 +6891,8 @@ class SearchHitOut(BaseModel):
     term
         For a term, its key; for a table or column with `matched` ``term``, the key of the term
         whose name or synonym matched.
+    started_at
+        For a run, when it started; ``null`` before it starts and for other kinds.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -6926,6 +6928,7 @@ class SearchHitOut(BaseModel):
     language: str | None = None
     translated: bool = False
     term: str | None = None
+    started_at: datetime | None = None
 
 
 class SearchOut(BaseModel):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
@@ -473,7 +474,13 @@ def test_a_view_is_found_with_its_columns(world: World) -> None:
     ]
 
 
-def _run(world: World, *, job: str | None, repository: str = "analytics") -> Run:
+def _run(
+    world: World,
+    *,
+    job: str | None,
+    repository: str = "analytics",
+    started_at: datetime | None = None,
+) -> Run:
     """Persist a finished run of the repository in `dev`.
 
     Parameters
@@ -484,6 +491,8 @@ def _run(world: World, *, job: str | None, repository: str = "analytics") -> Run
         The run's job, or `None` for an ad-hoc run.
     repository
         The repository's name.
+    started_at
+        When the run started, or `None` for one that has not.
 
     Returns
     -------
@@ -519,6 +528,7 @@ def _run(world: World, *, job: str | None, repository: str = "analytics") -> Run
         status=RunStatus.SUCCEEDED,
         selection_json={},
         job=job,
+        started_at=started_at,
     )
     session.add(run)
     session.commit()
@@ -555,6 +565,118 @@ def test_runs_need_read_environment(world: World) -> None:
     assert world.search(world.alice, "nightly").results == []
     assert world.search(world.alice, "nightly", kind=SearchKind.RUN).results == []
     assert len(world.search(world.bob, "nightly").results) == 1
+
+
+def test_a_run_hit_carries_its_start_time(world: World) -> None:
+    started = datetime(2026, 11, 3, 4, 5, 6, tzinfo=UTC)
+    run = _run(world, job="nightly-load", started_at=started)
+
+    (hit,) = world.search(world.bob, "nightly", kind=SearchKind.RUN).results
+
+    assert hit.run_id == run.id
+    assert hit.started_at == started
+
+
+def test_a_run_not_yet_started_has_no_start_time(world: World) -> None:
+    _run(world, job="nightly-load")
+
+    (hit,) = world.search(world.bob, "nightly", kind=SearchKind.RUN).results
+
+    assert hit.started_at is None
+    assert all(h.started_at is None for h in world.search(world.bob, "o").results)
+
+
+def test_a_page_without_runs_asks_no_run_times(world: World) -> None:
+    _run(world, job="orders-load", started_at=datetime(2026, 11, 3, tzinfo=UTC))
+    statements: list[str] = []
+
+    def _keep(conn: object, cursor: object, statement: str, *args: object) -> None:
+        """Record one statement.
+
+        Parameters
+        ----------
+        conn
+            The connection.
+        cursor
+            The cursor.
+        statement
+            The SQL.
+        *args
+            The rest.
+        """
+        statements.append(statement)
+
+    engine = world.session.get_bind()
+    event.listen(engine, "before_cursor_execute", _keep)
+    try:
+        with_run = world.search(world.bob, "orders")
+        times_with_run = sum("started_at" in statement for statement in statements)
+        statements.clear()
+        without_run = world.search(world.bob, "orders", kind=SearchKind.TABLE)
+        times_without_run = sum("started_at" in statement for statement in statements)
+    finally:
+        event.remove(engine, "before_cursor_execute", _keep)
+    assert any(h.kind is SearchKind.RUN for h in with_run.results)
+    assert all(h.kind is not SearchKind.RUN for h in without_run.results)
+    assert (times_with_run, times_without_run) == (1, 0)
+
+
+class _SpyAuthz(AllowAllAuthorization):
+    """Allow everything and remember that a right was asked.
+
+    Attributes
+    ----------
+    asked
+        Whether `permits` was called.
+    """
+
+    def __init__(self) -> None:
+        """Start with no call."""
+        self.asked = False
+
+    def permits(self, *args: object, **kwargs: object) -> bool:
+        """Record the call.
+
+        Parameters
+        ----------
+        *args
+            The arguments.
+        **kwargs
+            The keyword arguments.
+
+        Returns
+        -------
+        bool
+            Always ``True``.
+        """
+        self.asked = True
+        return True
+
+
+@pytest.mark.parametrize("char", ["\x00", "\u202e", "\u2028"], ids=["NUL", "U+202E", "U+2028"])
+def test_a_search_text_with_a_control_or_format_character_is_refused(
+    world: World, char: str
+) -> None:
+    spy = _SpyAuthz()
+    search = CatalogSearch(world.session, spy)
+
+    with pytest.raises(ValidationError, match="control, format or surrogate"):
+        search.search(world.bob, "dev", f"ord{char}ers")
+
+    assert not spy.asked
+
+
+def test_percent_and_underscore_match_themselves(world: World) -> None:
+    world.catalog.create_table(
+        world.admin, TableRef("dev", _GOLD, "margin_50"), schema=_schema("id", "x")
+    )
+    world.catalog.create_table(
+        world.admin, TableRef("dev", _GOLD, "margin_500"), schema=_schema("id", "x")
+    )
+    world.session.execute(update(Table).where(Table.name == "margin_50").values(name="margin_50%"))
+    world.session.commit()
+
+    assert world.names(world.root, "50%", kind=SearchKind.TABLE) == ["table:gold.margin_50%"]
 
 
 def test_principals_are_listed_only_to_a_caller_who_may_list_them(world: World) -> None:

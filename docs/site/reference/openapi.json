@@ -8309,7 +8309,7 @@
           "search"
         ],
         "summary": "Search an environment",
-        "description": "Finds tables, columns, runs, jobs, repositories, principals and glossary terms whose names, labels or descriptions, a table's declared grain, the label or description of a column's declared measure, or a term's synonyms or definition contain `q` (1 to 200 characters, case-insensitive; run ids need four characters or more), one page at a time. Texts in a table's main language always match; translated texts match in your languages (`lang`, else your profile's language, else `Accept-Language`, else the instance's main language), and each hit says which language matched. A table or column a term links is also found by the term's name and synonyms, with `matched: term` and the term's key in `term`. A table, column or term is one hit, however many of its texts match. What the caller may not read is left out of the hits, not refused: tables and columns need `READ_TABLE`, runs `READ_ENVIRONMENT`, principals the right to list them. Glossary terms need `READ_ENVIRONMENT`. A table or column found by a term's name or synonym (`matched: term`) needs `READ_ENVIRONMENT` and the table's `READ_TABLE`. Needs `READ_ENVIRONMENT`. Answers 404 when the environment does not exist and 422 for a `q`, `model_kind`, `lang` or paging value out of range.",
+        "description": "Finds tables, columns, runs, jobs, repositories, principals and glossary terms whose names, labels or descriptions, a table's declared grain, the label or description of a column's declared measure, or a term's synonyms or definition contain `q` (1 to 200 characters, case-insensitive; run ids need four characters or more), one page at a time. Texts in a table's main language always match; translated texts match in your languages (`lang`, else your profile's language, else `Accept-Language`, else the instance's main language), and each hit says which language matched. A table or column a term links is also found by the term's name and synonyms, with `matched: term` and the term's key in `term`. A table, column or term is one hit, however many of its texts match. What the caller may not read is left out of the hits, not refused: tables and columns need `READ_TABLE`, runs `READ_ENVIRONMENT`, principals the right to list them. Glossary terms need `READ_ENVIRONMENT`. A table or column found by a term's name or synonym (`matched: term`) needs `READ_ENVIRONMENT` and the table's `READ_TABLE`. Needs `READ_ENVIRONMENT`. Answers 404 when the environment does not exist and 422 for a `q`, `model_kind`, `lang` or paging value out of range, and for a `q` with a control, format or surrogate character or a line separator (such as NUL).",
         "operationId": "search_api_v1_environments__env__search_get",
         "parameters": [
           {
@@ -41270,6 +41270,19 @@
             ],
             "title": "Term",
             "description": "For a term, its key; for a table or column with `matched` ``term``, the key of the term whose name or synonym matched."
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At",
+            "description": "For a run, when it started; ``null`` before it starts and for other kinds."
           }
         },
         "type": "object",
