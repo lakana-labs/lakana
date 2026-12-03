@@ -11,7 +11,7 @@ Every route on this page takes the `authorization` header, which the parameter t
 
 List the environment's glossary terms, sorted by key
 
-Each term shows its texts in your language (`lang`, else your profile's language, else `Accept-Language`, else the instance's main language); a text without a translation shows in the main language. Without `READ_ENVIRONMENT` the page is empty, as for an environment that does not exist. A link appears only when you may read its table, or when its table does not exist (`missing: true`). Answers 404 when the environment does not exist and you may read environments, and 422 for a `lang` that is not a language tag, a cursor this list did not issue, a `repository` over 255 characters, or an `owner` or `repository` with a control, format or surrogate character or a line separator (such as NUL).
+Each term shows its texts in your language (`lang`, else your profile's language, else `Accept-Language`, else the instance's main language); a text without a translation shows in the main language. Without `READ_ENVIRONMENT` the page is empty, as for an environment that does not exist. A link appears only when you may read its table, or when its table does not exist (`missing: true`). Answers 404 when the environment does not exist and you may read environments, and 422 for a `lang` that is not a language tag, a cursor this list did not issue, a `repository` over 255 characters, an `owner` or `repository` with a control, format or surrogate character or a line separator (such as NUL), or a `q` that is empty, over 200 characters or holds a control, format or surrogate character.
 
 Parameters:
 
@@ -20,6 +20,7 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `owner` | query | no | text or null | Only terms with exactly this owner. |
 | `repository` | query | no | text or null | Only terms this repository defines. |
+| `q` | query | no | text or null | Only terms whose key, name, synonym or definition contains this text, in the main language or yours, ignoring case; 1 to 200 characters. Send the same q with each cursor. |
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
 | `limit` | query | no | whole number | Most terms returned (1 to 200). |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page. |

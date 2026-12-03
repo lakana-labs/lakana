@@ -1,0 +1,40 @@
+{
+  "purpose": "The business terms of {{environment}}: what each means and which tables and columns it describes. Terms come from the projects' glossary files.",
+  "region": "Glossary terms",
+  "columns": {
+    "term": "Term",
+    "definition": "Definition",
+    "owner": "Owner",
+    "open": "Open"
+  },
+  "empty": "No glossary terms in {{environment}} that you may see.",
+  "emptyNext": "A project adds terms in YAML files under glossary/ and deploys them. How to keep a glossary:",
+  "howTo": "Keep a glossary",
+  "noMatch": "No term in {{environment}} matches “{{q}}”.",
+  "gone": "{{environment}} does not exist any more.",
+  "trail": "Glossary of {{environment}}",
+  "missing": "No term {{key}} in {{environment}}.",
+  "back": "Back to the glossary",
+  "term": {
+    "definition": "Definition",
+    "synonyms": "Synonyms",
+    "none": "None",
+    "owner": "Owner",
+    "repository": "Repository",
+    "related": "Related terms",
+    "relatedBy": "Named as related by",
+    "notInGlossary": "not in this glossary",
+    "usedHeading": "Where it is used",
+    "noUses": "No table or column you may see uses this term.",
+    "tableGone": "This table is not in {{environment}}",
+    "columnGone": "No longer in {{environment}}",
+    "table": "Table",
+    "what": "What",
+    "open": "Open"
+  },
+  "kinds": {
+    "table": "Table",
+    "column": "Column",
+    "measure": "Measure"
+  }
+}

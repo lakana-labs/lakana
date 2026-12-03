@@ -27,7 +27,8 @@ def set_preferences(
 
     Labels and descriptions of tables and columns are then shown in it where the project or an
     edit has them; `--lang` on a command still asks for another. A task or CI token cannot set
-    one.
+    one. Any tag is taken; `client.catalog.languages()` in the Python SDK lists the ones the
+    catalog has texts in.
 
     Parameters
     ----------

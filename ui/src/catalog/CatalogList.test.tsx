@@ -1095,6 +1095,24 @@ describe("CatalogList", () => {
       expect(screen.getByRole("link", { name: "Dropped" })).toHaveAttribute("aria-current", "page");
     });
 
+    it("shows the glossary's own search field, without a sort, and reads no table list", async () => {
+      const { server } = renderShell("/catalog?view=glossary&env=prod", {
+        routes: {
+          ...manageRoutes(),
+          "GET /api/v1/environments/prod/terms": {
+            status: 200,
+            body: { items: [], next_cursor: null },
+          },
+        },
+      });
+
+      await screen.findByText("No glossary terms in prod that you may see.");
+
+      expect(screen.getByRole("searchbox", { name: "Search the glossary" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Sort by/ })).not.toBeInTheDocument();
+      expect(server.sent.some((request) => /^\/api\/v1\/tables\?/.test(request.path))).toBe(false);
+    });
+
     it("shows the switch above the search on All, and switches to Dropped keeping the place", async () => {
       const { user, router } = renderShell("/catalog?env=prod&ns=gold", { routes: manageRoutes() });
       await screen.findByRole("link", { name: "fact_sales" });

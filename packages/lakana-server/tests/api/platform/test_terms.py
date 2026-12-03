@@ -258,3 +258,41 @@ def test_a_key_filter_or_cursor_no_term_can_have_is_422_with_the_next_step(
     assert [a.status_code for a in answers] == [422] * 5, [a.text for a in answers]
     assert all("lakana term list --env dev" in a.text for a in answers[:4])
     assert "cursor" in answers[4].text
+
+
+def test_terms_can_be_filtered_by_text(client: TestClient) -> None:
+    _setup(client)
+
+    def keys(**params: str) -> list[str]:
+        page = client.get(_TERMS, headers=AUTH_HEADER, params=params)
+        assert page.status_code == 200, page.text
+        return [t["key"] for t in page.json()["items"]]
+
+    assert keys(q="revenue") == ["gross_revenue", "net_revenue"]
+    assert keys(q="AFTER RET") == ["net_revenue"]
+    assert keys(q="CA net", lang="fr") == ["net_revenue"]
+    assert keys(q="CA net") == []
+    assert keys(q="nothing like it") == []
+    first = client.get(_TERMS, headers=AUTH_HEADER, params={"q": "revenue", "limit": 1}).json()
+    second = client.get(
+        _TERMS,
+        headers=AUTH_HEADER,
+        params={"q": "revenue", "limit": 1, "cursor": first["next_cursor"]},
+    ).json()
+    assert [t["key"] for t in first["items"] + second["items"]] == ["gross_revenue", "net_revenue"]
+    assert second["next_cursor"] is None
+
+
+def test_a_filter_with_a_nul_is_422(client: TestClient) -> None:
+    _setup(client)
+    answers = [
+        client.get(_TERMS, headers=AUTH_HEADER, params={"q": q}) for q in ("rev\x00", "", "x" * 201)
+    ]
+    assert [a.status_code for a in answers] == [422] * 3, [a.text for a in answers]
+
+
+def test_a_reader_without_the_environment_gets_an_empty_filtered_page(client: TestClient) -> None:
+    _setup(client)
+    carol = _outsider(client, "carol")
+    page = client.get(_TERMS, headers=carol, params={"q": "revenue"})
+    assert (page.status_code, page.json()) == (200, {"items": [], "next_cursor": None})

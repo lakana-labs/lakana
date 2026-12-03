@@ -564,3 +564,153 @@ def test_an_owner_of_any_length_that_deploys_is_found_by_the_filter(world: World
     world.session.commit()
 
     assert [t.key for t in world.service.list(world.bob, "dev", owner=owner).items] == ["t"]
+
+
+def _deploy_texts(world: World, repository: str, glossary: dict[str, Any]) -> None:
+    """Deploy a repository whose terms are `glossary`, a manifest's `glossary` mapping.
+
+    Parameters
+    ----------
+    world
+        The fixture.
+    repository
+        The repository's name.
+    glossary
+        Term id → the term in manifest form.
+    """
+    repo = Repository(
+        id=uuid.uuid4(), name=repository, kind=RepositoryKind.HTTPS, url=f"https://h/{repository}"
+    )
+    world.session.add(repo)
+    world.session.flush()
+    write_glossary(world.session, world.env_id, repo.id, {**_GLOSSARY, "glossary": glossary})
+    world.session.commit()
+
+
+def _term(name: str, definition: str = "Text.", **more: Any) -> dict[str, Any]:  # ruff: ignore[any-type]
+    """Build a term in manifest form.
+
+    Parameters
+    ----------
+    name
+        The name.
+    definition
+        The definition.
+    **more
+        Further manifest fields, such as ``synonyms`` or ``translations``.
+
+    Returns
+    -------
+    dict
+        The term.
+    """
+    return {"name": name, "definition": definition, "owner": "o", **more}
+
+
+def _found(world: World, q: str, languages: tuple[str, ...] = ()) -> list[str]:
+    """List the keys a search text finds, as `bob` reads them.
+
+    Parameters
+    ----------
+    world
+        The fixture.
+    q
+        The search text.
+    languages
+        The reader's languages.
+
+    Returns
+    -------
+    list
+        The keys, in the list's order.
+    """
+    page = world.service.list(world.bob, "dev", q=q, languages=languages)
+    return [t.key for t in page.items]
+
+
+def test_a_search_text_finds_a_term_by_key_name_synonym_or_definition(world: World) -> None:
+    _deploy_texts(
+        world,
+        "zz",
+        {
+            "zq_key": _term("Alpha", "First."),
+            "b_one": _term("Zq name", "Second."),
+            "c_one": _term("Gamma", "Third.", synonyms=["zq word"]),
+            "d_one": _term("Delta", "Has a zq in its definition."),
+            "e_one": _term("Epsilon", "Nothing here."),
+        },
+    )
+
+    assert _found(world, "zq") == ["b_one", "c_one", "d_one", "zq_key"]
+    assert _found(world, "nothing at all") == []
+
+
+def test_a_search_text_finds_a_translation_in_the_readers_language_only(world: World) -> None:
+    _deploy_texts(
+        world,
+        "zz",
+        {"t_one": _term("Plain", translations={"de": {"name": "Umsatzsteuer"}})},
+    )
+
+    assert _found(world, "umsatz", ("de",)) == ["t_one"]
+    assert _found(world, "umsatz", ("fr",)) == []
+    assert _found(world, "umsatz") == []
+
+
+def test_a_search_text_ignores_case_and_matches_percent_and_underscore_literally(
+    world: World,
+) -> None:
+    _deploy_texts(
+        world,
+        "zz",
+        {
+            "m_pct": _term("Margin 50%"),
+            "m_big": _term("Margin 500"),
+            "u_lit": _term("Has a_b inside"),
+            "u_any": _term("Has axb inside"),
+        },
+    )
+
+    assert _found(world, "50%") == ["m_pct"]
+    assert _found(world, "MARGIN 50%") == ["m_pct"]
+    assert _found(world, "a_b") == ["u_lit"]
+
+
+def test_a_search_text_pages_by_key(world: World) -> None:
+    _deploy_texts(
+        world,
+        "zz",
+        {"p_two": _term("Zq two"), "p_one": _term("Zq one"), "p_other": _term("Other")},
+    )
+
+    first = world.service.list(world.bob, "dev", q="zq", limit=1)
+    assert [t.key for t in first.items] == ["p_one"]
+    assert first.next_cursor is not None
+    second = world.service.list(world.bob, "dev", q="zq", limit=1, cursor=first.next_cursor)
+    assert [t.key for t in second.items] == ["p_two"]
+    assert second.next_cursor is None
+
+
+@pytest.mark.parametrize("q", ["a\x00b", "a‮b"])
+def test_a_search_text_with_a_control_character_is_refused(world: World, q: str) -> None:
+    with pytest.raises(ValidationError, match="search text") as refused:
+        world.service.list(world.bob, "dev", q=q)
+    assert "lakana" not in str(refused.value)
+
+
+@pytest.mark.parametrize("q", ["", "   ", "x" * 201])
+def test_an_empty_or_too_long_search_text_is_refused(world: World, q: str) -> None:
+    with pytest.raises(ValidationError, match="search text"):
+        world.service.list(world.bob, "dev", q=q)
+
+
+def test_another_refused_filter_keeps_its_command_line_hint(world: World) -> None:
+    with pytest.raises(ValidationError, match="lakana term list --env dev"):
+        world.service.list(world.bob, "dev", owner="a\x00b")
+
+
+def test_a_search_text_is_checked_before_the_reader_is_authorized(world: World) -> None:
+    with pytest.raises(ValidationError):
+        world.service.list(world.carol, "dev", q="a\x00")
+    with pytest.raises(PermissionDenied):
+        world.service.list(world.carol, "dev", q="gross")

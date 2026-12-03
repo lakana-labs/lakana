@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { ARTIFACT_TABS, catalogPath, splitDotted, TABLE_TABS, tablePath, tabsFor } from "./paths";
+import {
+  ARTIFACT_TABS,
+  catalogPath,
+  glossaryPath,
+  splitDotted,
+  TABLE_TABS,
+  tablePath,
+  tabsFor,
+  termPath,
+} from "./paths";
 import { DEFAULT_VIEW } from "./view";
 
 describe("catalog paths", () => {
@@ -9,6 +18,13 @@ describe("catalog paths", () => {
     expect(catalogPath({ ...DEFAULT_VIEW, environment: "prod", namespace: "gold" })).toBe(
       "/catalog?env=prod&ns=gold",
     );
+  });
+
+  it("builds the glossary's and a term's addresses, encoded", () => {
+    expect(glossaryPath("prod")).toBe("/catalog?env=prod&view=glossary");
+    expect(glossaryPath("my env&x")).toBe("/catalog?env=my+env%26x&view=glossary");
+    expect(termPath("prod", "net-revenue")).toBe("/catalog/glossary/net-revenue?env=prod");
+    expect(termPath("my env", "a/b c")).toBe("/catalog/glossary/a%2Fb%20c?env=my%20env");
   });
 
   it("links a table by environment, dotted namespace and name", () => {

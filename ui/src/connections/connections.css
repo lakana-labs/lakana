@@ -139,12 +139,6 @@
   margin: 0 0 var(--space-4);
 }
 
-/* Each kind's line sits under its name, in line with the name rather than the circle. */
-.connection-kinds .radio-field [slot="description"] {
-  display: block;
-  margin: 0 0 var(--space-2) calc(16px + var(--space-2));
-}
-
 /* The secret is a group of its own, its legend in the look of a label. */
 .secret-fields {
   min-width: 0;

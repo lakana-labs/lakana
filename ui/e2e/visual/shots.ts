@@ -13,6 +13,7 @@ import { PROD_RULE, stubCiTrust } from "../ciTrust";
 import { stubConnect } from "../connect";
 import { stubConnections } from "../connections";
 import { stubEnvironments } from "../environments";
+import { stubGlossary } from "../glossary";
 import {
   FAILED_ID,
   keepRollbackRunning,
@@ -381,6 +382,16 @@ export const SHOTS: readonly Shot[] = [
     act: menu("Signed in as admin"),
   },
   {
+    name: "user-menu-text-language",
+    stub: admin(stubGlossary),
+    path: "/",
+    ready: text("daily_sales"),
+    act: async (page) => {
+      await menu("Signed in as admin", "Language of table and column texts…")(page);
+      await expect(page.getByRole("radio", { name: "Automatic" })).toBeVisible();
+    },
+  },
+  {
     name: "home-tour-welcome",
     stub: firstSignIn,
     path: "/",
@@ -446,6 +457,31 @@ export const SHOTS: readonly Shot[] = [
     stub: signInAsAdmin,
     path: "/catalog?env=prod&ns=bronze",
     ready: text("No tables in bronze yet"),
+  },
+  {
+    name: "catalog-glossary",
+    stub: admin(stubGlossary),
+    path: "/catalog?env=prod&view=glossary",
+    ready: (page) => page.getByRole("region", { name: "Glossary terms" }),
+    phone: true,
+  },
+  {
+    name: "catalog-glossary-no-match",
+    stub: admin(stubGlossary),
+    path: "/catalog?env=prod&view=glossary&q=nothing",
+    ready: text(/No term in .* matches/),
+  },
+  {
+    name: "catalog-term",
+    stub: admin(stubGlossary),
+    path: "/catalog/glossary/net_revenue?env=prod",
+    ready: heading("Net revenue"),
+  },
+  {
+    name: "catalog-term-missing",
+    stub: admin(stubGlossary),
+    path: "/catalog/glossary/no_such_term?env=prod",
+    ready: text(/No term .* in .*\./),
   },
   {
     name: "catalog-error",

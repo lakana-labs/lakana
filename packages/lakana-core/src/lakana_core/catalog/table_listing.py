@@ -23,9 +23,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from sqlalchemy import ColumnElement, Row, Select, distinct, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable, permits_each
+from lakana_core.catalog.glossary import MAIN_TEXT_LANGUAGE
 from lakana_core.catalog.health import CheckHealth
 from lakana_core.catalog.health_summary import (
     HealthSummary,
@@ -37,10 +38,12 @@ from lakana_core.catalog.search import CatalogSearch, SearchHit, _normalized_que
 from lakana_core.db import db_now
 from lakana_core.errors import NotFoundError, ValidationError
 from lakana_core.identifiers import NAMESPACE_SEPARATOR, NamespacePath, TableRef
-from lakana_core.languages import DEFAULT_MAIN_LANGUAGE
+from lakana_core.languages import DEFAULT_MAIN_LANGUAGE, canonical_language
 from lakana_core.models import (
     LIVE_ENVIRONMENT,
     Environment,
+    GlossaryTerm,
+    GlossaryTermText,
     Namespace,
     Principal,
     Table,
@@ -600,6 +603,23 @@ def _match(hit: SearchHit | None) -> TableMatch | None:
     )
 
 
+@dataclass(frozen=True)
+class CatalogLanguages:
+    """The languages the catalog has texts in, for one reader.
+
+    Attributes
+    ----------
+    main_language : str
+        The instance's main language.
+    languages : tuple of str
+        Every canonical tag the readable tables, columns and glossary terms have texts in,
+        sorted, the main language among them.
+    """
+
+    main_language: str
+    languages: tuple[str, ...]
+
+
 class TableListing:
     """List and count the tables a caller may read.
 
@@ -828,6 +848,74 @@ class TableListing:
         shown.sort(key=lambda e: e.name)
         return TableTree(sum(e.count for e in shown), shown)
 
+    def text_languages(
+        self, p: PrincipalRef, *, environment: str | None = None, main_language: str
+    ) -> CatalogLanguages:
+        """List the languages the tables and glossaries `p` may read have texts in.
+
+        A table counts with ``READ_TABLE`` (its own language, or the instance's, and every
+        translation), a glossary with ``READ_ENVIRONMENT`` on its environment (each term's
+        language, or the instance's, and every translated text). A tag that is not a canonical
+        one is left out. Nothing is audited.
+
+        Parameters
+        ----------
+        p
+            The caller.
+        environment
+            Only this environment; `None` for every one.
+        main_language
+            The instance's main language, which is always among the answer.
+
+        Returns
+        -------
+        CatalogLanguages
+            The main language and the sorted tags.
+
+        Raises
+        ------
+        NotFoundError
+            If `environment` does not exist and `p` may read environments.
+        """
+        ids = self._environments(p, environment)
+        found = {main_language}
+        for row in self._readable_rows(
+            p, [Namespace.environment_id.in_(ids)], Table.text_language, Table.text_languages
+        ):
+            found.add(row[-2] or main_language)
+            found.update(row[-1] or ())
+        names = self._session.execute(
+            select(Environment.id, Environment.name).where(Environment.id.in_(ids))
+        ).all()
+        answers = permits_each(
+            self._authz,
+            p,
+            [(Action.READ_ENVIRONMENT, Securable.environment_scope(name)) for _, name in names],
+        )
+        readable = [env_id for (env_id, _), may in zip(names, answers, strict=True) if may]
+        if readable:
+            for own in self._session.scalars(
+                select(func.coalesce(GlossaryTerm.main_language, main_language))
+                .where(GlossaryTerm.environment_id.in_(readable))
+                .distinct()
+            ):
+                found.add(own)
+            found.update(
+                self._session.scalars(
+                    select(GlossaryTermText.language)
+                    .join(GlossaryTerm, GlossaryTerm.id == GlossaryTermText.term_id)
+                    .where(
+                        GlossaryTerm.environment_id.in_(readable),
+                        GlossaryTermText.language != MAIN_TEXT_LANGUAGE,
+                    )
+                    .distinct()
+                )
+            )
+        tags = {canonical_language(tag) for tag in found}
+        return CatalogLanguages(
+            main_language, tuple(sorted(tag for tag in tags if tag is not None))
+        )
+
     def _environments(self, p: PrincipalRef, environment: str | None) -> Sequence[uuid.UUID]:
         """Find the live environments a list covers.
 
@@ -875,8 +963,33 @@ class TableListing:
         set of uuid.UUID
             The ids of the tables `p` holds ``READ_TABLE`` on.
         """
+        return {row[0] for row in self._readable_rows(p, filters)}
+
+    def _readable_rows(
+        self,
+        p: PrincipalRef,
+        filters: Sequence[ColumnElement[bool]],
+        *columns: InstrumentedAttribute[Any],
+    ) -> Sequence[Row[*tuple[Any, ...]]]:
+        """Read the filtered tables `p` may read, with more columns, in one read and one batch.
+
+        Parameters
+        ----------
+        p
+            The caller.
+        filters
+            The conditions on the table, its namespace and its environment.
+        *columns
+            Further columns of the same rows.
+
+        Returns
+        -------
+        sequence of Row
+            ``(table id, environment, path, name, *columns)`` of each table `p` holds
+            ``READ_TABLE`` on.
+        """
         rows = self._session.execute(
-            select(Table.id, Environment.name, Namespace.path, Table.name)
+            select(Table.id, Environment.name, Namespace.path, Table.name, *columns)
             .join(Namespace, Namespace.id == Table.namespace_id)
             .join(Environment, Environment.id == Namespace.environment_id)
             .where(*filters)
@@ -884,9 +997,9 @@ class TableListing:
         answers = permits_each(
             self._authz,
             p,
-            [(Action.READ_TABLE, _table_scope(env, path, name)) for _, env, path, name in rows],
+            [(Action.READ_TABLE, _table_scope(env, path, name)) for _, env, path, name, *_ in rows],
         )
-        return {row[0] for row, may_read in zip(rows, answers, strict=True) if may_read}
+        return [row for row, may_read in zip(rows, answers, strict=True) if may_read]
 
     def _scan(
         self,

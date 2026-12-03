@@ -147,8 +147,10 @@ describe("impactTarget", () => {
     expect(target(mask)).toBe("/catalog/prod/gold.sales/fact_sales/access");
   });
 
-  it("opens nothing for a glossary term", () => {
-    expect(target(graphNode("term", "revenue", 1))).toBeNull();
+  it("opens a term on its page", () => {
+    expect(target(graphNode("term", "net-revenue", 1))).toBe(
+      "/catalog/glossary/net-revenue?env=prod",
+    );
   });
 
   it("opens nothing for a name it cannot split, a job without its repository, or a kind it does not know", () => {

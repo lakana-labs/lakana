@@ -16,7 +16,11 @@ from lakana_core.catalog.table_listing import (
 )
 from lakana_core.errors import ValidationError
 from lakana_server.api.platform.languages import LANG_DESCRIPTION, reader_languages
-from lakana_server.api.platform.schemas import TableListPageOut, TableTreeOut
+from lakana_server.api.platform.schemas import (
+    CatalogLanguagesOut,
+    TableListPageOut,
+    TableTreeOut,
+)
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
 from lakana_server.deps import get_main_language, get_principal, get_table_listing
@@ -204,6 +208,39 @@ def list_tables(
         languages=reader_languages(request, lang, principal, main_language),
     )
     return TableListPageOut.model_validate(page, from_attributes=True)
+
+
+@router.get("/languages", response_model=CatalogLanguagesOut, responses=errors(404))
+def catalog_languages(
+    environment: str | None = Query(default=None, description="Only this environment."),
+    principal: PrincipalRef = Depends(get_principal),
+    service: TableListing = Depends(get_table_listing),
+    main_language: str = Depends(get_main_language),
+) -> CatalogLanguagesOut:
+    """List the languages the catalog has texts in, for the language of texts a person picks.
+
+    Holds every language that the tables you hold `READ_TABLE` on (and their columns) and the
+    glossary terms of the environments you hold `READ_ENVIRONMENT` on have texts in, and the
+    instance's main language, sorted. Writes no audit event.
+
+    Parameters
+    ----------
+    environment
+        Only this environment.
+    principal
+        The authenticated caller.
+    service
+        The listing service for this request, with this request's authorization.
+    main_language
+        The instance's main language.
+
+    Returns
+    -------
+    CatalogLanguagesOut
+        The main language and the sorted tags.
+    """
+    found = service.text_languages(principal, environment=environment, main_language=main_language)
+    return CatalogLanguagesOut.model_validate(found, from_attributes=True)
 
 
 @router.get("/tree", response_model=TableTreeOut)

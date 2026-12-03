@@ -10,6 +10,7 @@ import httpx
 from lakana._config import ResolvedConfig
 from lakana._http import HttpTransport
 from lakana._models import (
+    CatalogLanguages,
     DefinedBy,
     HealthSummary,
     TableListItem,
@@ -306,3 +307,18 @@ def test_the_other_rows_read_their_actions_and_tolerate_their_absence() -> None:
     body = {"orphans": [{**orphan, "actions": ["drop"]}, orphan], "hidden": 0}
     report = OrphanTables(_transport([body], sent)).list("dev")
     assert [o.actions for o in report.orphans] == [("drop",), ()]
+
+
+def test_catalog_languages_reads_the_route() -> None:
+    sent: list[httpx.Request] = []
+    body = {"main_language": "en", "languages": ["de", "en"], "a_field_of_a_newer_server": 1}
+    assert Catalog(_transport([body], sent)).languages() == CatalogLanguages("en", ("de", "en"))
+    assert sent[-1].url.path == "/api/v1/tables/languages"
+    assert sent[-1].url.query == b""
+
+
+def test_catalog_languages_sends_the_environment() -> None:
+    sent: list[httpx.Request] = []
+    body = {"main_language": "en", "languages": ["en"]}
+    Catalog(_transport([body], sent)).languages(environment="dev")
+    assert dict(sent[-1].url.params) == {"environment": "dev"}

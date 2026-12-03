@@ -37,6 +37,8 @@ export type {
   TableTreeOut,
 } from "./catalog";
 export { ApiError, onUnauthorized } from "./client";
+export { getTerm, listTerms } from "./glossary";
+export type { RelatedTermOut, TermLinkOut } from "./glossary";
 export { getAttention, getGetStarted, getWork, markCredentialRotated } from "./home";
 export type {
   AttentionItemOut,
@@ -159,6 +161,7 @@ export {
 export type { OrphanOut, RetentionRule, TableRebuildOut, TableRetentionOut } from "./manage";
 export { createExternalTable, createNamespace, deleteNamespace } from "./namespaces";
 export type { ExternalFormat } from "./namespaces";
+export { getCatalogLanguages, getTextLanguage, setTextLanguage } from "./textLanguage";
 export { listRaw } from "./raw";
 export type { RawEntryOut } from "./raw";
 export {

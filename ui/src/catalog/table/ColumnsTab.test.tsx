@@ -319,6 +319,31 @@ describe("ColumnsTab", () => {
     expect(region.textContent).not.toMatch(/\u202E/u);
   });
 
+  it("opens a column's term from the Terms column", async () => {
+    renderShell(PAGE, {
+      routes: {
+        [`GET ${TABLE_PATH}`]: {
+          status: 200,
+          body: withColumn("sale_id", {
+            terms: [
+              { key: "net-revenue", name: "Net revenue" },
+              { key: "sale", name: "Sale" },
+            ],
+          }),
+        },
+      },
+    });
+
+    const region = await screen.findByRole("region", { name: "Table columns" });
+    const link = within(region).getByRole("link", { name: "Sale" });
+    expect(link).toHaveAttribute("href", "/catalog/glossary/sale?env=prod");
+    expect(link.parentElement).toHaveTextContent("Net revenue, Sale");
+    expect(within(region).getByRole("link", { name: "Net revenue" })).toHaveAttribute(
+      "href",
+      "/catalog/glossary/net-revenue?env=prod",
+    );
+  });
+
   it("shows a column's label under its name", async () => {
     renderShell(PAGE, {
       routes: {

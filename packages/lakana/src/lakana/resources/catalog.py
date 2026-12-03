@@ -8,6 +8,7 @@ from typing import Any
 
 from lakana._http import HttpTransport
 from lakana._models import (
+    CatalogLanguages,
     HealthSummary,
     TableListItem,
     TableListPage,
@@ -216,6 +217,32 @@ class Catalog:
             if page.next_cursor is None:
                 return
             cursor = page.next_cursor
+
+    def languages(self, *, environment: str | None = None) -> CatalogLanguages:
+        """List the languages the catalog has texts in.
+
+        The languages of the tables and columns you may read, of the glossary terms of the
+        environments you may read, and the instance's main language. Any of them is a value for
+        the language of catalog texts (``lakana me set``).
+
+        Parameters
+        ----------
+        environment
+            Only this environment.
+
+        Returns
+        -------
+        CatalogLanguages
+            The main language and the sorted tags.
+
+        Raises
+        ------
+        lakana.errors.NotFound
+            If ``environment`` does not exist.
+        """
+        params = None if environment is None else {"environment": environment}
+        body = self._transport.request(ROUTES["catalog.languages"], params=params).json()
+        return CatalogLanguages(body["main_language"], tuple(body["languages"]))
 
     def tree(self) -> TableTree:
         """Count the tables you may read, by environment and namespace.

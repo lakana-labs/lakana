@@ -19,6 +19,7 @@ List the glossary's terms, sorted by key, with their names in your language.
 |---|---|---|---|
 | `--owner` | text | none | Only terms with exactly this owner. |
 | `--repository` | text | none | Only terms this repository defines. |
+| `--search` | text | none | Only terms whose key, name, synonym or definition contains TEXT. |
 | `--lang` | text | none | Show the texts in this language, such as de or fr-CH. |
 | `--env` | text | none | Environment (default: the profile's). |
 

@@ -120,6 +120,7 @@ the refusal. `lakana.ingest` calls them inside the task; a person reads connecti
 _UI_ONLY = frozenset(
     {
         "catalog.tree",
+        "catalog.languages",
         "queries.environments",
         "connections.environments",
         "access.managed_scopes",
@@ -132,7 +133,9 @@ person may query fill the query editor's environment picker (M7 part 4), where i
 may read, and what they may do there, fill the Connections screen's environment filter and its
 Add connection (M7 part 6), where in a terminal a refused command says why; the managed scopes a
 policy manager may know mark the policies of Row filters & masks (M7 part 7), where in a terminal an
-administrator runs `lakana access status` and a refused write names its file."""
+administrator runs `lakana access status` and a refused write names its file; the languages the
+catalog has texts in fill the dialog for the language of catalog texts (#832), where in a terminal
+`lakana me set --language` takes any tag."""
 
 _ASSET_ONLY = frozenset({"tables.history"})
 """SDK methods a Python asset's harness calls and no person runs by hand: a history version

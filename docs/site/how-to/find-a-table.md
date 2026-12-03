@@ -138,8 +138,8 @@ shares it.
 
 ### The views
 
-Above the search, a row of links switches the Catalog between **All tables**, **Dropped**,
-**Expiring** and **Orphans**. The current one is marked. Dropped lists the tables dropped from an
+Above the search, a row of links switches the Catalog between **All tables**, **Glossary**,
+**Dropped**, **Expiring** and **Orphans**. The current one is marked. Dropped lists the tables dropped from an
 environment that can still be restored and lets you restore them
 (see [Drop and restore a table](drop-and-restore-a-table.md#see-what-can-be-restored)).
 
@@ -157,7 +157,12 @@ chosen, and says so. A line says how many orphans are not shown because you may 
 orphan that was dropped and can still be restored says so and links to **Dropped**, where you
 restore it.
 
-Only All tables has the search and the sort. The other views list one
+**Glossary** lists the business terms of the environment, each with its definition and owner,
+and opens a term's page with the tables and columns it describes. It always lists the whole
+environment, even when a namespace is chosen. See [Keep a glossary](keep-a-glossary.md).
+
+All tables and Glossary have the search field, and the text stays when you switch between them.
+Only All tables has the sort. The other views list one
 environment, or one namespace of it, so they start by asking you to choose an environment when the
 address names none: the page lists your environments as links, each keeping the view. Choosing a
 place in the tree, switching views and following a link keep the place; the choice is part of the

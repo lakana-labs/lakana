@@ -28,7 +28,7 @@ export interface ViewSwitchProps {
 export function ViewSwitch({ view }: ViewSwitchProps): JSX.Element {
   const { t } = useTranslation();
   return (
-    <nav className="tabs" aria-label={t("catalog.view.label")}>
+    <nav className="tabs view-tabs" aria-label={t("catalog.view.label")}>
       {VIEW_KINDS.map((kind) => (
         <Link
           key={kind}

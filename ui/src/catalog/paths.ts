@@ -4,7 +4,7 @@
  * @packageDocumentation
  */
 import type { TableOut } from "../api";
-import { viewSearch } from "./view";
+import { DEFAULT_VIEW, viewSearch } from "./view";
 import type { CatalogView } from "./view";
 
 /**
@@ -15,6 +15,31 @@ import type { CatalogView } from "./view";
  */
 export function catalogPath(view: CatalogView): string {
   return `/catalog${viewSearch(view)}`;
+}
+
+/**
+ * The address of an environment's glossary in the Catalog.
+ *
+ * @param environment - The environment's name.
+ * @returns The path with its query.
+ */
+export function glossaryPath(environment: string): string {
+  return catalogPath({ ...DEFAULT_VIEW, environment, view: "glossary" });
+}
+
+/**
+ * The address of one glossary term's page.
+ *
+ * No address under `/catalog/<env>/…` is free of a table's (`/catalog/<env>/<namespace>/<table>`,
+ * and names are free text, so `glossary` could be an environment), so a term lives under
+ * `/catalog/glossary/<key>`: two segments after `/catalog` are never a table's address.
+ *
+ * @param environment - The environment's name.
+ * @param key - The term's key.
+ * @returns The path with its query, each part encoded.
+ */
+export function termPath(environment: string, key: string): string {
+  return `/catalog/glossary/${encodeURIComponent(key)}?env=${encodeURIComponent(environment)}`;
 }
 
 /** The tabs of a table's page, and of an artifact's, which shows it at the same address. */

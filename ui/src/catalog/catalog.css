@@ -227,3 +227,10 @@
   align-items: center;
   gap: var(--space-2);
 }
+
+/* Five views do not fit one line at 320 px, nor beside the tree at 768 px, so they wrap
+   (WCAG 1.4.10 reflow). */
+.view-tabs {
+  flex-wrap: wrap;
+  row-gap: 0;
+}

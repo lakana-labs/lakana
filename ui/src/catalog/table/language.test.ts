@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { table } from "../../test/table";
-import { editLanguage, languageName } from "./language";
+import { editLanguage } from "./language";
 
 const GERMAN = [{ language: "de", translated: 3, total: 5 }];
 
@@ -82,16 +82,5 @@ describe("editLanguage", () => {
     expect(
       editLanguage(shown, { description_language: "en", label_language: null }).labelLang,
     ).toBe("de");
-  });
-});
-
-describe("languageName", () => {
-  it("names a language in the interface's language", () => {
-    expect(languageName("de", "en")).toBe("German");
-    expect(languageName("de", "de")).toBe("Deutsch");
-  });
-
-  it("returns the tag for one the browser does not know", () => {
-    expect(languageName("not a tag!", "en")).toBe("not a tag!");
   });
 });

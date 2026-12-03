@@ -5805,6 +5805,23 @@ class TableListPage:
 
 
 @dataclass(frozen=True)
+class CatalogLanguages:
+    """The languages the catalog has texts in.
+
+    Parameters
+    ----------
+    main_language
+        The instance's main language.
+    languages
+        The languages the tables, columns and glossary terms you may read have texts in, sorted,
+        the main language among them.
+    """
+
+    main_language: str
+    languages: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class TreeNamespace:
     """A namespace of the catalog tree.
 

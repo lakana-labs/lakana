@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable
 from lakana_core.catalog.glossary import MAIN_TEXT_LANGUAGE
+from lakana_core.catalog.search import term_ids_matching
 from lakana_core.errors import NotFoundError, ValidationError
 from lakana_core.identifiers import TableRef
 from lakana_core.languages import DEFAULT_MAIN_LANGUAGE, lookup_chain
@@ -439,7 +440,9 @@ _MAX_REPOSITORY = 255
 """The longest repository name, the size of its column."""
 
 
-def _check_lookup(what: str, value: str | None, limit: int | None, environment: str) -> None:
+def _check_lookup(
+    what: str, value: str | None, limit: int | None, environment: str, *, hint: bool = True
+) -> None:
     """Refuse a key or filter that no stored term can match, before it reaches the database.
 
     A NUL would otherwise be a driver error on Postgres, and a lone surrogate cannot be encoded.
@@ -455,6 +458,9 @@ def _check_lookup(what: str, value: str | None, limit: int | None, environment: 
         text of any length.
     environment
         The environment's name, for the next step.
+    hint
+        Whether the message ends with the command that lists the terms; `False` for the search
+        text, which a web screen shows and where a command line means nothing.
 
     Raises
     ------
@@ -464,7 +470,7 @@ def _check_lookup(what: str, value: str | None, limit: int | None, environment: 
     """
     if value is None:
         return
-    after = f"; list the terms with: lakana term list --env {environment}"
+    after = f"; list the terms with: lakana term list --env {environment}" if hint else "."
     if limit is not None and len(value) > limit:
         raise ValidationError(
             f"The {what} has {len(value)} characters, more than the {limit} allowed. "
@@ -543,11 +549,17 @@ class GlossaryService:
         *,
         owner: str | None = None,
         repository: str | None = None,
+        q: str | None = None,
         languages: Sequence[str] = (),
         limit: int = 100,
         cursor: str | None = None,
     ) -> Page[TermView]:
         """List an environment's terms, sorted by id.
+
+        A search text `q` narrows the list to the terms the environment search finds by their key,
+        name, synonym or definition, in the main language and the reader's languages; the list
+        stays sorted by key and paged, not ranked. A cursor is valid only with the same `q` the
+        page was asked with: it carries the key only.
 
         Parameters
         ----------
@@ -559,6 +571,9 @@ class GlossaryService:
             Only the terms of this owner.
         repository
             Only the terms this repository deployed.
+        q
+            Only the terms whose text contains this, ignoring case; 1 to 200 characters after
+            trimming.
         languages
             The reader's canonical languages, most wanted first.
         limit
@@ -579,10 +594,11 @@ class GlossaryService:
             If it does not exist.
         ValidationError
             If `limit` is below 1, `cursor` is not one of this list, or a filter is longer than
-            any stored value or has a control character.
+            any stored value or has a control character, or `q` is empty, too long or has one.
         """
         _check_lookup("owner filter", owner, None, environment)
         _check_lookup("repository filter", repository, _MAX_REPOSITORY, environment)
+        _check_lookup("search text", q, None, environment, hint=False)
         env = self._read_environment(p, environment)
         query = select(GlossaryTerm).where(GlossaryTerm.environment_id == env.id)
         if owner is not None:
@@ -591,6 +607,9 @@ class GlossaryService:
             query = query.join(Repository, Repository.id == GlossaryTerm.repository_id).where(
                 Repository.name == repository
             )
+        if q is not None:
+            matching = term_ids_matching(env.id, q, languages, self._main_language)
+            query = query.where(GlossaryTerm.id.in_(matching))
         page = by_key(
             self._session,
             query,

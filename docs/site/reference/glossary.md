@@ -136,6 +136,7 @@ All routes are `GET` and need `READ_ENVIRONMENT` on the environment.
 |---|---|
 | `owner` | List only. Only terms with exactly this owner, of any length. One with a control, format or surrogate character or a line separator (such as NUL) is `422`. |
 | `repository` | List only. Only terms this repository defines. Over 255 characters, or with a control, format or surrogate character or a line separator, is `422`. |
+| `q` | List only. Only terms whose key, name, synonym or definition contains this text, ignoring case, in the main language and in yours (the same texts [Search](search.md) finds a term by); `%` and `_` match themselves. 1 to 200 characters after trimming; an empty one, a longer one, or one with a control, format or surrogate character is `422`. The list stays sorted by key; send the same `q` with each `cursor`. |
 | `lang` | The language of the texts, such as `de` or `fr-CH`. Without it, your profile's language, then `Accept-Language`, then the instance's main language. A value that is not a language tag is `422`. |
 | `limit` | List only. Terms per page, 1 to 200 (100). |
 | `cursor` | List only. The `next_cursor` of the previous page; one the list did not issue is `422`. |
@@ -153,11 +154,11 @@ A term (`TermOut`) has `key`, `id` (stable across deploys), `name`, `definition`
   language. The synonyms are the main language's, then those of your languages that come before
   the term's main language in your list ([Translations](translations.md)).
 
-**SDK:** `client.terms.list(environment, owner=None, repository=None, lang=None, limit=None,
-cursor=None)` returns one page; `client.terms.iter(environment, ...)` yields every term; and
+**SDK:** `client.terms.list(environment, owner=None, repository=None, q=None, lang=None,
+limit=None, cursor=None)` returns one page; `client.terms.iter(environment, ...)` yields every term; and
 `client.terms.get(environment, key, lang=None)` returns one `Term`.
 
-**CLI:** `lakana term list [--owner] [--repository] [--lang] [--env]` and
+**CLI:** `lakana term list [--owner] [--repository] [--search TEXT] [--lang] [--env]` and
 `lakana term get KEY [--lang] [--env]`; `--output json` prints every field.
 
 **`table get`:** the table and each column carry `terms` (`{key, name}` in your language): the terms

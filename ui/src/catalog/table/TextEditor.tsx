@@ -20,7 +20,8 @@ import { ApiError, describeColumn, describeTable, type TableOut, type TextChange
 import { PendingButton } from "../../shell/PendingButton";
 import { useAttempt } from "../../sign-in/Attempt";
 import { problemText } from "../../sign-in/messages";
-import { editLanguage, languageName } from "./language";
+import { languageName } from "../../i18n/languageName";
+import { editLanguage } from "./language";
 import { useTableData } from "./TableContext";
 import "./tableStrings";
 

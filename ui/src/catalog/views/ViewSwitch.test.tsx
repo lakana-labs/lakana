@@ -19,17 +19,33 @@ describe("ViewSwitch", () => {
     const links = nav.querySelectorAll("a");
     expect([...links].map((link) => link.textContent)).toEqual([
       "All tables",
+      "Glossary",
       "Dropped",
       "Expiring",
       "Orphans",
     ]);
     expect([...links].map((link) => link.getAttribute("href"))).toEqual([
       "/catalog?env=prod&ns=gold",
+      "/catalog?env=prod&ns=gold&view=glossary",
       "/catalog?env=prod&ns=gold&view=dropped",
       "/catalog?env=prod&ns=gold&view=expiring",
       "/catalog?env=prod&ns=gold&view=orphans",
     ]);
     expect(screen.getByRole("link", { name: "Dropped" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Orphans" })).not.toHaveAttribute("aria-current");
+  });
+
+  it("offers Glossary next to All", () => {
+    render(
+      <MemoryRouter>
+        <ViewSwitch view={{ ...DEFAULT_VIEW, environment: "prod", q: "revenue" }} />
+      </MemoryRouter>,
+    );
+
+    const nav = screen.getByRole("navigation", { name: "Views of the catalog" });
+    const [all, glossary] = [...nav.querySelectorAll("a")];
+    expect(all).toHaveTextContent("All tables");
+    expect(glossary).toHaveTextContent("Glossary");
+    expect(glossary).toHaveAttribute("href", "/catalog?env=prod&view=glossary&q=revenue");
   });
 });

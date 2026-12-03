@@ -1,5 +1,5 @@
 {
-  "choose": "Dropped tables, expiring tables and orphans are listed per environment. Choose one:",
+  "choose": "The glossary, dropped tables, expiring tables and orphans are listed per environment. Choose one:",
   "chooseLabel": "Environments",
   "dropped": {
     "region": "Dropped tables",

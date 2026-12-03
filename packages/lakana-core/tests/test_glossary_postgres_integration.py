@@ -23,6 +23,7 @@ from lakana_core.catalog.glossary import (
     terms_elsewhere,
     write_glossary,
 )
+from lakana_core.catalog.search import term_ids_matching
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine
 from lakana_core.models import (
@@ -426,3 +427,25 @@ def test_a_rollback_to_a_term_another_repository_now_owns_is_refused(
     shown = world.service.current_job_version(world.env, world.shop.id)
     assert shown is not None
     assert shown.id == current.id
+
+
+def test_a_search_text_selects_the_terms_the_search_finds_by_on_postgres(
+    session: Session, world: _World
+) -> None:
+    other = {"name": "Other", "definition": "Plain.", "owner": "finance"}
+    write_glossary(
+        session, world.env, world.shop.id, _manifest({"net_revenue": _TERM, "other": other})
+    )
+    session.commit()
+    keys = {t.id: t.term_key for t in session.scalars(select(GlossaryTerm))}
+
+    def found(q: str, languages: tuple[str, ...] = ()) -> set[str]:
+        query = term_ids_matching(world.env, q, languages, "en")
+        return {keys[i] for i in session.scalars(query)}
+
+    assert found("RETURNS") == {"net_revenue"}
+    assert found("ventes") == set()
+    assert found("ventes", ("fr",)) == {"net_revenue"}
+    assert found("ca net", ("fr", "de")) == {"net_revenue"}
+    assert found("sales") == {"net_revenue"}
+    assert found("100%") == set()

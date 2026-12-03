@@ -46,6 +46,8 @@ export interface ShellOptions {
   readonly session?: SessionValue;
   /** Server routes beyond the default (no sign-in notices). */
   readonly routes?: Record<string, FakeRoute>;
+  /** Whether to render under StrictMode, which mounts every effect twice; off by default. */
+  readonly strict?: boolean;
 }
 
 /**
@@ -100,6 +102,7 @@ export function renderShell(path = "/", options: ShellOptions = {}): RenderedShe
         </SessionContext>
       </PreferencesProvider>
     </LanguageProvider>,
+    { reactStrictMode: options.strict ?? false },
   );
   return { router, storage, user, server };
 }

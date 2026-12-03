@@ -21,6 +21,24 @@ export const ADMIN_SESSION = {
   absolute_expires_at: "2099-01-01T00:00:00Z",
 };
 
+/** What `GET /api/v1/whoami` answers for the administrator, with Automatic as the text language. */
+export const ADMIN_WHOAMI = {
+  name: "admin",
+  type: "USER",
+  task_token: null,
+  ci_token: null,
+  language: null,
+  admin: true,
+  has_access: true,
+  may_deploy: true,
+  secret_environments: ["dev", "prod"],
+  manage_policy: true,
+  reads_environments: true,
+  instance_actions: ["MANAGE_ENVIRONMENT", "MANAGE_REPOSITORY", "MANAGE_PACKAGE_INDEX"],
+  managed_environments: ["dev", "prod"],
+  picture: "e1",
+};
+
 /** The session lengths as a new instance has them. */
 const SIGN_IN_SETTINGS = {
   idle_timeout_minutes: 720,
@@ -655,6 +673,15 @@ const IMPACT = {
       reason_names: "gold.sales.fact_sales",
       table: "gold.sales.fact_sales",
     },
+    {
+      id: "term:net_revenue",
+      kind: "term",
+      name: "net_revenue",
+      distance: 1,
+      reason: "links gold.sales.fact_sales",
+      reason_code: "links",
+      reason_names: "gold.sales.fact_sales",
+    },
   ],
   edges: [
     { kind: "builds", source: "asset:analytics/gold.sales.daily_sales", target: "table:bbbb" },
@@ -1032,6 +1059,9 @@ const COLUMN_MASKS = [
   },
 ];
 
+/** The glossary term `fact_sales` and its `amount` column link to, as the table page names it. */
+const NET_REVENUE_REF = { key: "net_revenue", name: "Net revenue" };
+
 /** The table `fact_sales` as its page reads it. */
 export const TABLE_DETAIL = {
   name: "fact_sales",
@@ -1049,7 +1079,7 @@ export const TABLE_DETAIL = {
     label_source: null,
     label_language: null,
     description_language: null,
-    terms: [],
+    terms: name === "amount" ? [NET_REVENUE_REF] : [],
   })),
   sql: null,
   references: null,
@@ -1092,7 +1122,7 @@ export const TABLE_DETAIL = {
   language: "en",
   main_language: "en",
   translations: [],
-  terms: [],
+  terms: [NET_REVENUE_REF],
   health: {},
   health_missing: [],
   health_never_judged: {},
@@ -1220,26 +1250,7 @@ export async function signInAsAdmin(page: Page): Promise<void> {
   await page.route("**/api/v1/access/status", (route) =>
     route.fulfill({ json: { scopes: [], overrides: [] } }),
   );
-  await page.route("**/api/v1/whoami", (route) =>
-    route.fulfill({
-      json: {
-        name: "admin",
-        type: "USER",
-        task_token: null,
-        ci_token: null,
-        language: null,
-        admin: true,
-        has_access: true,
-        may_deploy: true,
-        secret_environments: ["dev", "prod"],
-        manage_policy: true,
-        reads_environments: true,
-        instance_actions: ["MANAGE_ENVIRONMENT", "MANAGE_REPOSITORY", "MANAGE_PACKAGE_INDEX"],
-        managed_environments: ["dev", "prod"],
-        picture: "e1",
-      },
-    }),
-  );
+  await page.route("**/api/v1/whoami", (route) => route.fulfill({ json: ADMIN_WHOAMI }));
   for (const [path, json] of Object.entries({ ...HOME, ...CATALOG })) {
     await page.route(
       (url) => url.pathname === path,
