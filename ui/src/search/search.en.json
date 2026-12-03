@@ -41,6 +41,7 @@
   "noneOf": "No matches in {{kinds}}.",
   "nothing": "No {{kinds}} in {{environment}} matches “{{q}}”.",
   "nothingToSearch": "You may not search anything in {{environment}}.",
+  "loadingEnvironments": "Reading the environments you may search…",
   "noEnvironment": "There is no environment you may search.",
   "gone": "{{environment}} does not exist any more."
 }

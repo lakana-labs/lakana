@@ -27,14 +27,6 @@ interface HitPage {
   readonly next_cursor: string | null;
 }
 
-/**
- * What reading the section's first rows again does: nothing, since the page read them with the
- * other kinds' and a new text mounts a new section. {@link useLaterPages} asks for it.
- */
-export function nothingToRead(): void {
-  // The first rows are the search's own answer.
-}
-
 /** Properties of {@link SearchSection}. */
 export interface SearchSectionProps {
   /** The environment searched. */
@@ -43,6 +35,8 @@ export interface SearchSectionProps {
   readonly q: string;
   /** One kind's answer: its count and its first hits. */
   readonly group: SearchKindOut;
+  /** Reads the search again: what reading the first rows again means. */
+  readonly reload: () => void;
 }
 
 /**
@@ -56,9 +50,10 @@ export interface SearchSectionProps {
  * @param props.environment - The environment searched.
  * @param props.q - The text searched.
  * @param props.group - The kind's answer.
+ * @param props.reload - Reads the search again.
  * @returns The section.
  */
-export function SearchSection({ environment, q, group }: SearchSectionProps): JSX.Element {
+export function SearchSection({ environment, q, group, reload }: SearchSectionProps): JSX.Element {
   const { t } = useTranslation();
   const headingId = useId();
   const tableId = useId();
@@ -74,7 +69,7 @@ export function SearchSection({ environment, q, group }: SearchSectionProps): JS
     error: null,
     failure: null,
     busy: false,
-    reload: nothingToRead,
+    reload,
   };
   const { pages, cursor, loadingMore, laterError, holder, heading, more, retryMore } =
     useLaterPages(
@@ -137,7 +132,7 @@ export function SearchSection({ environment, q, group }: SearchSectionProps): JS
       {laterError !== null && (
         <ReadFailed message={problemText(t, laterError)} onRetry={retryMore} />
       )}
-      {hasMore && laterError === null && (
+      {hasMore && (
         <p className="panel-foot">
           <button
             type="button"
@@ -149,10 +144,13 @@ export function SearchSection({ environment, q, group }: SearchSectionProps): JS
                 setExpanded(false);
               } else {
                 setExpanded(true);
-                if (pages.length === 1) {
-                  more();
-                } else {
-                  reopened.current = true;
+                // A page already on its way is read once, and takes the focus when it arrives.
+                if (!loadingMore) {
+                  if (pages.length === 1) {
+                    more();
+                  } else {
+                    reopened.current = true;
+                  }
                 }
               }
             }}
@@ -161,7 +159,7 @@ export function SearchSection({ environment, q, group }: SearchSectionProps): JS
               ? t("search.showFewer")
               : t(group.capped ? "search.showAllMore" : "search.showAll", { count: group.count })}
           </button>
-          {expanded && cursor !== null && (
+          {expanded && cursor !== null && pages.length > 1 && laterError === null && (
             <PendingButton className="button" pending={loadingMore} onPress={more}>
               {t("search.showMore")}
             </PendingButton>

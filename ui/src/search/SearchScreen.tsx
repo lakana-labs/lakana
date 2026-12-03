@@ -65,8 +65,11 @@ function SearchBox({ q, onSearch }: SearchBoxProps): JSX.Element {
       return undefined;
     }
     const timer = setTimeout(() => {
-      sent.current = wanted;
-      onSearch(wanted);
+      // Enter may have handed the same text on already.
+      if (wanted !== sent.current) {
+        sent.current = wanted;
+        onSearch(wanted);
+      }
     }, SEARCH_PAUSE_MS);
     return () => {
       clearTimeout(timer);
@@ -127,7 +130,9 @@ function Results({ environment, q }: ResultsProps): JSX.Element {
       </p>
     );
   }
-  if (answer.failure?.status === 422) {
+  // A refusal of the server (a text it refuses, an environment the person may not read) is
+  // told in its words, with no Try again.
+  if (answer.failure?.status === 422 || answer.failure?.status === 403) {
     return (
       <p className="step-error" role="alert">
         {answer.error}
@@ -167,6 +172,7 @@ function Results({ environment, q }: ResultsProps): JSX.Element {
             environment={environment}
             q={q}
             group={group}
+            reload={answer.reload}
           />
         ))}
       </div>
@@ -210,12 +216,18 @@ export function SearchScreen(): JSX.Element {
   const text = q.trim();
   const named = environment === null ? "" : markedName(environment);
   let body: JSX.Element | null;
-  if (failed !== null) {
-    body = <ReadFailed message={failed} onRetry={reload} />;
-  } else if (environments !== null && environment === null) {
-    body = <p className="empty">{t("search.noEnvironment")}</p>;
-  } else if (environment === null) {
-    body = null;
+  if (environment === null) {
+    if (environments !== null) {
+      body = <p className="empty">{t("search.noEnvironment")}</p>;
+    } else if (failed !== null) {
+      body = <ReadFailed message={failed} onRetry={reload} />;
+    } else {
+      body = (
+        <p className="step-status" role="status">
+          {t("search.loadingEnvironments")}
+        </p>
+      );
+    }
   } else if (text.length < MIN_SEARCH) {
     body = <p className="empty">{t("search.tooShort", { environment: named })}</p>;
   } else {

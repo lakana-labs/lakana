@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider, useLocation } from "react-router";
 import { describe, expect, it } from "vitest";
@@ -9,7 +9,7 @@ import { type FakeAnswer, fakeServer, type FakeServer } from "../test/server";
 
 /** A request the fake server saw. */
 type SentRequest = FakeServer["sent"][number];
-import { nothingToRead, SearchSection } from "./SearchSection";
+import { SearchSection } from "./SearchSection";
 
 const SEARCH = "GET /api/v1/environments/prod/search";
 
@@ -63,7 +63,7 @@ function Where(): React.JSX.Element {
  */
 function renderSection(
   shown: SearchKindOut,
-  pages: readonly FakeAnswer[] = [],
+  pages: readonly (FakeAnswer | Promise<FakeAnswer>)[] = [],
 ): { sent: SentRequest[]; user: ReturnType<typeof userEvent.setup> } {
   let next = 0;
   const server = fakeServer({
@@ -78,7 +78,7 @@ function renderSection(
       path: "*",
       element: (
         <>
-          <SearchSection environment="prod" q="rank" group={shown} />
+          <SearchSection environment="prod" q="rank" group={shown} reload={() => undefined} />
           <Where />
         </>
       ),
@@ -231,12 +231,6 @@ describe("SearchSection", () => {
     expect(screen.getByRole("button", { name: "Show more" })).toBeInTheDocument();
   });
 
-  it("has nothing to read again for its first rows", () => {
-    expect(() => {
-      nothingToRead();
-    }).not.toThrow();
-  });
-
   it("offers no Show all when every hit is shown", () => {
     renderSection(group({ count: 5 }));
 
@@ -253,6 +247,8 @@ describe("SearchSection", () => {
 
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(rows()).toHaveLength(5);
+    expect(screen.getByRole("button", { name: "Show fewer" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Try again" }));
 
@@ -260,5 +256,28 @@ describe("SearchSection", () => {
       expect(rows()).toHaveLength(12);
     });
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("reads the first later page once when Show all is pressed again while it is on its way", async () => {
+    let release: (answer: FakeAnswer) => void = () => undefined;
+    const slow = new Promise<FakeAnswer>((resolve) => {
+      release = resolve;
+    });
+    const { sent, user } = renderSection(group(), [slow]);
+
+    await user.click(screen.getByRole("button", { name: "Show all 12" }));
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Show fewer" }));
+    await user.click(screen.getByRole("button", { name: "Show all 12" }));
+    await act(async () => {
+      release(page(hits(5, 7), false));
+      await slow;
+    });
+
+    await waitFor(() => {
+      expect(rows()).toHaveLength(12);
+    });
+    expect(sent.filter((request) => request.path.includes("/search?"))).toHaveLength(1);
+    expect(new Set(rows().map((row) => row.textContent)).size).toBe(12);
   });
 });

@@ -75,8 +75,8 @@ function areaRoute(
 
 /**
  * The route tree: one route per shipped area under the shell (with every path under it when the
- * area has a screen), one's own passkeys and sessions at `/account`, the search page at `/search`, and the not-found state for
- * every other path. A shipped area outside the user's access answers with the permission
+ * area has a screen), one's own passkeys and sessions at `/account`, the search page at
+ * `/search`, and the not-found state for every other path. A shipped area outside the user's access answers with the permission
  * state, so a deep link to it says why instead of "not found", and its screen is never loaded.
  *
  * @param access - The areas the user may use.

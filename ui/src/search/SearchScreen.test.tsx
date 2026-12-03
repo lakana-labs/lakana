@@ -212,6 +212,11 @@ describe("SearchScreen", () => {
       expect(reads(server)).toHaveLength(3);
     });
     expect(router.state.location.search).toBe("?q=rankings&env=prod");
+    // The pause that was running when Enter was pressed hands nothing on a second time.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+    });
+    expect(reads(server)).toHaveLength(3);
   });
 
   it("follows the address when it changes, as on Back", async () => {
@@ -320,15 +325,15 @@ describe("SearchScreen", () => {
   });
 
   it("takes the remembered environment without one in the address", async () => {
-    writeRemembered("lakana.search.environment", "dev");
+    writeRemembered("lakana.search.environment", "prod");
     const { server } = renderShell("/search?q=station", {
       routes: routes({ status: 200, body: SOME }, { [DEV_KINDS]: { status: 200, body: SOME } }),
     });
 
     await screen.findByRole("heading", { level: 2, name: "Tables · 12" });
 
-    expect(reads(server, "/api/v1/environments/dev/search/kinds")).toHaveLength(1);
-    expect(reads(server)).toHaveLength(0);
+    expect(reads(server)).toHaveLength(1);
+    expect(reads(server, "/api/v1/environments/dev/search/kinds")).toHaveLength(0);
   });
 
   it("takes the first listed environment when none was remembered", async () => {
@@ -385,6 +390,53 @@ describe("SearchScreen", () => {
     expect(refusal).toHaveTextContent("The search text may not contain control characters.");
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(screen.getByRole("searchbox")).toBeInTheDocument();
+  });
+
+  it("tells a refusal to read the environment in the server's words, with no Try again", async () => {
+    const { server } = renderShell(ADDRESS, {
+      routes: routes({
+        status: 403,
+        body: { detail: "You may not read the environment prod." },
+      }),
+    });
+
+    const refusal = await screen.findByRole("alert");
+
+    expect(reads(server)).toHaveLength(1);
+    expect(refusal).toHaveClass("step-error");
+    expect(refusal).toHaveTextContent("You may not read the environment prod.");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByRole("button", { name: /Environment/ })).toBeInTheDocument();
+  });
+
+  it("says it reads the environments while the list is on its way", async () => {
+    let release: (answer: FakeAnswer) => void = () => undefined;
+    const slow = new Promise<FakeAnswer>((resolve) => {
+      release = resolve;
+    });
+    renderShell("/search?q=station", {
+      routes: routes(undefined, { [LIST]: () => slow, [DEV_KINDS]: { status: 200, body: SOME } }),
+    });
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Reading the environments you may search…",
+    );
+
+    await act(async () => {
+      release({ status: 200, body: ENVIRONMENTS });
+      await slow;
+    });
+    await screen.findByRole("heading", { level: 2, name: "Tables · 12" });
+  });
+
+  it("searches the asked environment although the list cannot be read", async () => {
+    renderShell(ADDRESS, {
+      routes: routes(undefined, { [LIST]: { status: 503, body: { detail: "Busy." } } }),
+    });
+
+    await screen.findByRole("heading", { level: 2, name: "Tables · 12" });
+
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("says the environment is gone", async () => {
