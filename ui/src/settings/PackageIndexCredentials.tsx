@@ -13,6 +13,7 @@ import { Link } from "react-router";
 
 import type { PackageIndexCredentialOut, PackageIndexOut } from "../api";
 import { EnvironmentLabel } from "../shell/EnvironmentLabel";
+import { markedName } from "../shell/VisibleText";
 import { StatusLabel } from "../status/StatusLabel";
 import type { StatusKind } from "../status/status";
 import "./packageIndexStrings";
@@ -38,7 +39,7 @@ export interface PackageIndexCredentialsProps {
 
 /**
  * The states in a list of facts (its rows open nothing), what to do where the secret is not
- * set and, for someone who manages secrets, the way to Secrets.
+ * set and, for someone who manages secrets where it is not, the way to Secrets.
  *
  * @param props - The index.
  * @param props.index - The index, with a credential secret.
@@ -48,15 +49,12 @@ export function PackageIndexCredentials({ index }: PackageIndexCredentialsProps)
   const { t } = useTranslation();
   const title = useId();
   const managed = new Set(useSettingsViewer().secretEnvironments);
-  const secret = index.credential_secret;
+  const secret = markedName(index.credential_secret);
   const states = index.credential_environments;
   const unset = (states ?? []).filter((row) => row.state !== "set");
-  // Secrets opens on the first environment to fix that the person manages, else on its own choice.
+  // Secrets opens on the first environment to fix that the person manages; with none, there is
+  // nothing they could fix there, and no link.
   const first = unset.find((row) => managed.has(row.environment));
-  const secrets =
-    first === undefined
-      ? SECRETS_PATH
-      : `${SECRETS_PATH}?${new URLSearchParams({ environment: first.environment }).toString()}`;
   return (
     <section className="flat-panel settings-panel" aria-labelledby={title}>
       <h2 id={title}>{t(`${P}.title`)}</h2>
@@ -91,9 +89,13 @@ export function PackageIndexCredentials({ index }: PackageIndexCredentialsProps)
           {unset.length > 0 && (
             <>
               <p>{t(`${P}.todo`, { secret })}</p>
-              {managed.size > 0 && (
+              {first !== undefined && (
                 <p>
-                  <Link to={secrets}>{t(`${P}.openSecrets`)}</Link>
+                  <Link
+                    to={`${SECRETS_PATH}?${new URLSearchParams({ environment: first.environment }).toString()}`}
+                  >
+                    {t(`${P}.openSecrets`)}
+                  </Link>
                 </p>
               )}
             </>

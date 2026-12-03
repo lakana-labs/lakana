@@ -95,7 +95,7 @@ describe("PackageIndexCredentials", () => {
 
     const credentials = await panel();
     expect(
-      within(credentials).getByText(/creates the secret team-index bound to this index/),
+      within(credentials).getByText(/not bound to this index, someone who manages secrets/),
     ).toHaveTextContent(/a build there that needs this index fails/);
     expect(within(credentials).getByRole("link", { name: "Open Secrets" })).toHaveAttribute(
       "href",
@@ -122,14 +122,27 @@ describe("PackageIndexCredentials", () => {
     expect(within(credentials).queryByRole("link")).not.toBeInTheDocument();
   });
 
-  it("links to Secrets without an environment when the person manages none of those not set", async () => {
+  it("leaves the link out when the person manages secrets only where it is set", async () => {
     renderIndex(MIXED, ["dev"]);
 
     const credentials = await panel();
-    expect(within(credentials).getByRole("link", { name: "Open Secrets" })).toHaveAttribute(
-      "href",
-      "/settings/access/secrets",
-    );
+    expect(
+      within(credentials).getByText(/a build there that needs this index fails/),
+    ).toBeVisible();
+    expect(within(credentials).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("marks a hidden character in the secret's name in every sentence", async () => {
+    renderIndex({ ...MIXED, credential_secret: "team\u202e-index\u3164" });
+
+    const credentials = await panel();
+    expect(
+      within(credentials).getByText(/from the secret teamU\+202E-indexU\+3164 in each/),
+    ).toBeInTheDocument();
+    expect(
+      within(credentials).getByText(/creates the secret teamU\+202E-indexU\+3164 bound/),
+    ).toBeInTheDocument();
+    expect(credentials.textContent).not.toMatch(/[\u202e\u3164]/);
   });
 
   it("says the page cannot tell when the person reads no environment", async () => {
@@ -171,7 +184,7 @@ describe("PackageIndexCredentials", () => {
         "Environment devSet",
         "Environment prodSet, but not bound to this index",
         "Environment testNot set",
-        "Where it is not set, someone who manages secrets in that environment creates the secret team-index bound to this index, or binds the one that exists. Until then, a build there that needs this index fails.",
+        "Where it is not set, or not bound to this index, someone who manages secrets in that environment creates the secret team-index bound to this index, or binds the one that exists. Until then, a build there that needs this index fails.",
         "Open Secrets",
       ].join(""),
     );
