@@ -131,9 +131,10 @@ export function PackageIndexPage({ name }: PackageIndexPageProps): JSX.Element {
   const close = (): void => {
     setOpen(null);
   };
-  const done = (kind: "edit" | "remove"): void => {
+  // Null: removed here, or found gone by Edit; either way the list is where to go on.
+  const done = (index: PackageIndexOut | null): void => {
     setOpen(null);
-    if (kind === "remove") {
+    if (index === null) {
       void navigate(PACKAGE_INDEXES_PATH, { replace: true });
       return;
     }
@@ -187,14 +188,7 @@ export function PackageIndexPage({ name }: PackageIndexPageProps): JSX.Element {
             )}
             {open !== null && (
               <Suspense fallback={null}>
-                <OpenDialog
-                  kind={open}
-                  index={index}
-                  onDone={() => {
-                    done(open);
-                  }}
-                  onClose={close}
-                />
+                <OpenDialog kind={open} index={index} onDone={done} onClose={close} />
               </Suspense>
             )}
           </>

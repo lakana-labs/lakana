@@ -57,6 +57,7 @@
     "removeSubmit": "Remove index",
     "gone": "This index was already removed.",
     "outage": "Lakana could not finish this: the server did not answer, so nothing was changed. What you typed is kept; try again.",
-    "removeOutage": "Lakana could not finish this: the server did not answer, so the index was not removed. Try again."
+    "removeOutage": "Lakana could not finish this: the server did not answer, so the index was not removed. Try again.",
+    "editGone": "This index no longer exists: someone removed it, so nothing was saved. Register it again with Add index if projects still need it."
   }
 }

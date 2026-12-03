@@ -179,8 +179,9 @@ describe("PackageIndexDialogs", () => {
       "POST /api/v1/package-indexes": {
         status: 409,
         body: {
-          type: "AlreadyExistsError",
           detail: "A package index named 'team' already exists.",
+          type: "AlreadyExistsError",
+          field: "name",
         },
       },
     });
@@ -203,9 +204,10 @@ describe("PackageIndexDialogs", () => {
       "POST /api/v1/package-indexes": {
         status: 422,
         body: {
-          type: "ValidationError",
           detail:
             "The package index URL must not contain a user name or a password. Store them in a secret and name it with --credential-secret.",
+          type: "ValidationError",
+          field: "url",
         },
       },
     });
@@ -226,13 +228,20 @@ describe("PackageIndexDialogs", () => {
   });
 
   it.each([
-    ["Name", "Package index name must not contain a '.'."],
-    ["Credential secret (optional)", "credential_secret must be a secret name with no spaces."],
+    ["Name", "name", "Package index name must not contain a '.'."],
+    [
+      "Credential secret (optional)",
+      "credential_secret",
+      "credential_secret must be a secret name with no spaces.",
+    ],
   ])(
     "puts the server's refusal beside %s, and forgets it once the field changes",
-    async (label, detail) => {
+    async (label, field, detail) => {
       const { user } = renderAsManager(LIST, {
-        "POST /api/v1/package-indexes": { status: 422, body: { type: "ValidationError", detail } },
+        "POST /api/v1/package-indexes": {
+          status: 422,
+          body: { detail, type: "ValidationError", field },
+        },
       });
       const dialog = await openAdd(user, {
         name: "te.am",
@@ -243,12 +252,12 @@ describe("PackageIndexDialogs", () => {
       await user.click(within(dialog).getByRole("button", { name: "Add index" }));
 
       expect(await within(dialog).findByRole("alert")).toHaveTextContent(detail);
-      const field = within(dialog).getByRole("textbox", { name: label });
-      expect(field).toHaveAttribute("aria-invalid", "true");
+      const textbox = within(dialog).getByRole("textbox", { name: label });
+      expect(textbox).toHaveAttribute("aria-invalid", "true");
       await user.type(within(dialog).getByRole("textbox", { name: "URL" }), "/");
-      expect(field).toHaveAttribute("aria-invalid", "true");
-      await user.type(field, "x");
-      expect(field).not.toHaveAttribute("aria-invalid");
+      expect(textbox).toHaveAttribute("aria-invalid", "true");
+      await user.type(textbox, "x");
+      expect(textbox).not.toHaveAttribute("aria-invalid");
       expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
     },
   );
@@ -257,14 +266,16 @@ describe("PackageIndexDialogs", () => {
     const { user } = renderAsManager(LIST, {
       "POST /api/v1/package-indexes": {
         status: 422,
-        body: { type: "RequestValidationError", detail: "body: Field required" },
+        body: {
+          detail: [{ type: "missing", loc: ["body", "url"], msg: "Field required" }],
+        },
       },
     });
     const dialog = await openAdd(user, { name: "team", url: "https://pkgs.example.org/simple" });
 
     await user.click(within(dialog).getByRole("button", { name: "Add index" }));
 
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent("body: Field required");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Field required");
     for (const textbox of within(dialog).getAllByRole("textbox")) {
       expect(textbox).not.toHaveAttribute("aria-invalid");
     }
@@ -288,7 +299,12 @@ describe("PackageIndexDialogs", () => {
     const { user } = renderAsManager(LIST, {
       "POST /api/v1/package-indexes": {
         status: 403,
-        body: { type: "SecretBindingRefused", detail },
+        body: {
+          detail,
+          type: "SecretBindingRefused",
+          reason: "secret_not_bound_to_entry",
+          field: "credential_secret",
+        },
       },
     });
     const dialog = await openAdd(user, {
@@ -333,7 +349,10 @@ describe("PackageIndexDialogs", () => {
     const { server, user } = renderAsManager(LIST, {
       "POST /api/v1/package-indexes": {
         status: 503,
-        body: { type: "ServiceUnavailable", detail: "Service Unavailable" },
+        body: {
+          detail: "The audit log cannot be written right now.",
+          type: "AuditUnavailableError",
+        },
       },
     });
     const dialog = await openAdd(user, { name: "team", url: "https://pkgs.example.org/simple" });
@@ -342,7 +361,7 @@ describe("PackageIndexDialogs", () => {
 
     const retry = await within(dialog).findByRole("button", { name: "Try again" });
     expect(within(dialog).getByRole("alert")).toHaveTextContent(/nothing was changed/);
-    expect(within(dialog).getByRole("alert")).not.toHaveTextContent("Service Unavailable");
+    expect(within(dialog).getByRole("alert")).not.toHaveTextContent("audit log");
     expect(within(dialog).getByRole("textbox", { name: "Name" })).not.toHaveAttribute(
       "aria-invalid",
     );
@@ -454,9 +473,10 @@ describe("PackageIndexDialogs", () => {
       "PATCH /api/v1/package-indexes/team": {
         status: 409,
         body: {
-          type: "AlreadyExistsError",
           detail:
             "The package index 'mirror' already has this URL. Use that index, or remove it first (`lakana index remove mirror`).",
+          type: "AlreadyExistsError",
+          field: "url",
         },
       },
     });
@@ -473,6 +493,85 @@ describe("PackageIndexDialogs", () => {
     );
     expect(url).toHaveAttribute("aria-invalid", "true");
     expect(url).toHaveValue("https://artifacts.example.net/simple");
+  });
+
+  it("puts a refusal to move the bound secret beside the URL", async () => {
+    const detail =
+      "Changing the URL of package index 'team' would send secret 'team-index' of environment 'prod' to another host. Ask someone who may manage secrets in 'prod' to change it.";
+    const { user } = renderAsManager(PAGE, {
+      "PATCH /api/v1/package-indexes/team": {
+        status: 403,
+        body: {
+          detail,
+          type: "SecretBindingRefused",
+          reason: "url_moves_bound_secret",
+          field: "url",
+        },
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Edit package index team" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit team" });
+    const url = within(dialog).getByRole("textbox", { name: "URL" });
+    await user.clear(url);
+    await user.type(url, "https://elsewhere.example.org/simple");
+
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(detail);
+    expect(url).toHaveAttribute("aria-invalid", "true");
+    expect(within(dialog).getByRole("textbox", { name: /Credential secret/ })).not.toHaveAttribute(
+      "aria-invalid",
+    );
+  });
+
+  it("shows above the form a refusal naming a field Edit does not show", async () => {
+    const { user } = renderAsManager(PAGE, {
+      "PATCH /api/v1/package-indexes/team": {
+        status: 409,
+        body: {
+          detail: "A package index named 'team' already exists.",
+          type: "AlreadyExistsError",
+          field: "name",
+        },
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Edit package index team" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit team" });
+    await user.clear(within(dialog).getByRole("textbox", { name: /Credential secret/ }));
+
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("already exists");
+    for (const textbox of within(dialog).getAllByRole("textbox")) {
+      expect(textbox).not.toHaveAttribute("aria-invalid");
+    }
+  });
+
+  it("says the index is gone when saving an edit", async () => {
+    const { server, user } = renderAsManager(PAGE, {
+      "PATCH /api/v1/package-indexes/team": {
+        status: 404,
+        body: { detail: "No package index named 'team'.", type: "NotFoundError" },
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Edit package index team" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit team" });
+    await user.clear(within(dialog).getByRole("textbox", { name: /Credential secret/ }));
+
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "This index no longer exists: someone removed it, so nothing was saved.",
+    );
+    expect(within(dialog).queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+    server.route({ "GET /api/v1/package-indexes": { status: 200, body: [] } });
+    await user.click(within(dialog).getByRole("button", { name: "Back to Package indexes" }));
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Package indexes" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(writes(server)).toEqual(["PATCH /api/v1/package-indexes/team"]);
   });
 
   it("asks for a URL before saving", async () => {
@@ -516,7 +615,7 @@ describe("PackageIndexDialogs", () => {
     const { server, user } = renderAsManager(PAGE, {
       "DELETE /api/v1/package-indexes/team": {
         status: 404,
-        body: { type: "NotFoundError", detail: "No package index named 'team'." },
+        body: { detail: "No package index named 'team'.", type: "NotFoundError" },
       },
     });
     await user.click(await screen.findByRole("button", { name: "Remove package index team" }));

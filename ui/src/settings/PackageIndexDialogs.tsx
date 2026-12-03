@@ -42,7 +42,8 @@ import { type Attempt, AttemptStatus, useAttempt } from "../sign-in/Attempt";
 import { problemText } from "../sign-in/messages";
 import "./packageIndexStrings";
 
-const D = "settings.packageIndexes.dialogs";
+const P = "settings.packageIndexes";
+const D = `${P}.dialogs`;
 
 /** Properties of every dialog of Package indexes. */
 export interface PackageIndexDialogProps {
@@ -70,21 +71,16 @@ export interface IndexDialogProps extends PackageIndexDialogProps {
 type IndexField = "name" | "url" | "credential_secret";
 
 /**
- * The field a refusal of the server concerns, read from its type, status and sentence; null for
- * one that concerns the whole step.
+ * The field of the dialog a refusal concerns, as the server names it in the problem's `field`;
+ * null for one that names none, or a field the dialog does not show.
  *
  * @param failure - What the request threw.
+ * @param fields - The dialog's fields.
  * @returns The field, or null.
  */
-function refusalField(failure: unknown): IndexField | null {
+function refusalField(failure: unknown, fields: readonly IndexField[]): IndexField | null {
   if (!(failure instanceof ApiError)) return null;
-  if (failure.type === "SecretBindingRefused") return "credential_secret";
-  if (failure.status === 409) return failure.detail.includes("this URL") ? "url" : "name";
-  if (failure.status !== 422) return null;
-  if (failure.detail.startsWith("The package index URL")) return "url";
-  if (failure.detail.startsWith("Package index name")) return "name";
-  if (failure.detail.startsWith("credential_secret")) return "credential_secret";
-  return null;
+  return fields.find((field) => field === failure.field) ?? null;
 }
 
 /**
@@ -106,7 +102,7 @@ interface IndexWrite {
   readonly shown: Attempt;
   /** Whether the server did not answer: the error state with Try again. */
   readonly outage: boolean;
-  /** A 404: what the dialog acts on is gone. */
+  /** A 404 where the dialog asked for it: the index it acts on is gone. */
   readonly gone: boolean;
   /** The server's refusal beside a field, or null. */
   readonly refusalOf: (field: IndexField) => string | null;
@@ -117,13 +113,19 @@ interface IndexWrite {
 }
 
 /**
- * A write whose refusal is placed beside the field it concerns (one of `fields`), above the
- * form when it concerns the whole step, or as the error state when the server did not answer.
+ * A write whose refusal is placed beside the field the server names (one of `fields`), above the
+ * form when it names none, or as the error state when the server did not answer.
  *
  * @param fields - The dialog's fields.
+ * @param options - How the dialog shows a 404.
+ * @param options.goneOn404 - Whether a 404 says that the index is gone (`gone`), for a dialog
+ *   that acts on one; otherwise it is a refusal above the form.
  * @returns The write.
  */
-function useIndexWrite(fields: readonly IndexField[]): IndexWrite {
+function useIndexWrite(
+  fields: readonly IndexField[],
+  { goneOn404 }: { readonly goneOn404: boolean },
+): IndexWrite {
   const { t } = useTranslation();
   const attempt = useAttempt();
   const [refusal, setRefusal] = useState<{ field: IndexField; text: string } | null>(null);
@@ -147,10 +149,10 @@ function useIndexWrite(fields: readonly IndexField[]): IndexWrite {
       setPlaced(false);
       attempt.run(action, (failure) => {
         const text = problemText(t, failure);
-        const field = refusalField(failure);
+        const field = refusalField(failure, fields);
         if (isOutage(failure)) setOutage(true);
-        else if (failure instanceof ApiError && failure.status === 404) setGone(true);
-        else if (field !== null && fields.includes(field)) setRefusal({ field, text });
+        else if (goneOn404 && failure instanceof ApiError && failure.status === 404) setGone(true);
+        else if (field !== null) setRefusal({ field, text });
         else return text;
         setPlaced(true);
         return text;
@@ -258,7 +260,7 @@ export function AddPackageIndexDialog({
   onClose,
 }: AddPackageIndexDialogProps): JSX.Element {
   const { t } = useTranslation();
-  const write = useIndexWrite(["name", "url", "credential_secret"]);
+  const write = useIndexWrite(["name", "url", "credential_secret"], { goneOn404: false });
   const [typed, setTyped] = useState<AddTyped>({ name: "", url: "", credential_secret: "" });
   const [checked, setChecked] = useState(false);
   const nameInput = useRef<HTMLInputElement>(null);
@@ -358,17 +360,18 @@ function changesOf(index: PackageIndexOut, typed: EditTyped): PackageIndexChange
 
 /**
  * Edit: the URL and the credential secret's name, prefilled. Only what changed is sent; with
- * nothing changed the dialog closes without a request.
+ * nothing changed the dialog closes without a request. An index removed meanwhile (404) says so,
+ * with the way back to the list (`onDone(null)`).
  *
  * @param props - The index and what to call.
  * @param props.index - The index.
- * @param props.onDone - Called with the index once it is saved.
+ * @param props.onDone - Called with the index once it is saved; with null once it is found gone.
  * @param props.onClose - Closes the dialog.
  * @returns The dialog.
  */
 export function EditPackageIndexDialog({ index, onDone, onClose }: IndexDialogProps): JSX.Element {
   const { t } = useTranslation();
-  const write = useIndexWrite(["url", "credential_secret"]);
+  const write = useIndexWrite(["url", "credential_secret"], { goneOn404: true });
   const [typed, setTyped] = useState<EditTyped>({
     url: index.url,
     credential_secret: index.credential_secret ?? "",
@@ -395,6 +398,27 @@ export function EditPackageIndexDialog({ index, onDone, onClose }: IndexDialogPr
       onDone(await updatePackageIndex(index.name, changes));
     });
   };
+  const title = (
+    <Heading slot="title">{t(`${D}.editTitle`, { name: markedText(index.name) })}</Heading>
+  );
+  if (write.gone) {
+    const back = (): void => {
+      onDone(null);
+    };
+    return (
+      <ActionDialog onClose={back}>
+        {title}
+        <p className="step-error" role="alert">
+          {t(`${D}.editGone`)}
+        </p>
+        <div className="step-actions">
+          <Button className="button button-primary" onPress={back}>
+            {t(`${P}.back`)}
+          </Button>
+        </div>
+      </ActionDialog>
+    );
+  }
   return (
     <ActionDialog onClose={onClose}>
       <Form
@@ -404,7 +428,7 @@ export function EditPackageIndexDialog({ index, onDone, onClose }: IndexDialogPr
           submit();
         }}
       >
-        <Heading slot="title">{t(`${D}.editTitle`, { name: markedText(index.name) })}</Heading>
+        {title}
         <IndexTextField
           label={t(`${D}.url`)}
           help={t(`${D}.urlHelp`)}
@@ -452,7 +476,7 @@ export function RemovePackageIndexDialog({
   onClose,
 }: IndexDialogProps): JSX.Element {
   const { t } = useTranslation();
-  const write = useIndexWrite([]);
+  const write = useIndexWrite([], { goneOn404: true });
   const confirm = useConfirm({
     busy: write.busy,
     disabled: false,
