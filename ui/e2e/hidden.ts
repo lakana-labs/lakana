@@ -326,6 +326,13 @@ export const READ_AS: Readonly<Record<string, string>> = {
   '["error","failing_rows","finished_at","generated","name","outcome","run_id"]': "CheckHealthOut",
   '["added","total"]': "HealthObservedOut",
   '["high","low"]': "HealthBandOut",
+  // The glossary (#832): a term a table or column names, a term with its links, a link of a term
+  // and a related term.
+  '["key","name"]': "TermRefOut",
+  '["definition","id","key","language","links","name","owner","related","related_by","repository","synonyms"]':
+    "TermOut",
+  '["column","kind","missing","table"]': "TermLinkOut",
+  '["key","missing","name"]': "RelatedTermOut",
 };
 
 /**

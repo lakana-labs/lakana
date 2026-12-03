@@ -118,6 +118,7 @@ function entry(definedBy: typeof DEFINED_BY | null): Record<string, unknown> {
     namespace: "ml",
     uuid: MODEL_UUID,
     kind: "ARTIFACT",
+    terms: [],
     metadata_location: null,
     schema: [],
     snapshot_id: null,

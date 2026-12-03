@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
+import { stubGlossary } from "./glossary";
 import { consoleErrors, signInAsAdmin, STUBBED, SUB_PIXEL, tabTo, violations } from "./session";
 
 const KEY = "lakana.preferences";
@@ -20,6 +21,16 @@ async function openCatalog(
   await page.goto(address);
   await expect(page.getByRole("heading", { level: 1, name: "Catalog" })).toBeVisible();
   await expect(waitFor).toBeVisible();
+}
+
+/**
+ * The Glossary's list.
+ *
+ * @param page - The page.
+ * @returns The region.
+ */
+function glossaryList(page: Page): Locator {
+  return page.getByRole("region", { name: "Glossary terms" });
 }
 
 /**
@@ -544,5 +555,79 @@ test.describe("the Catalog", () => {
         .getByRole("treegrid", { name: "Environments and namespaces" })
         .getByRole("link", { name: "All tables, 4 tables" }),
     ).toHaveAttribute("aria-current", "page");
+  });
+
+  test("axe finds nothing on the Glossary, a search without a match, a term and a term that is not there", async ({
+    page,
+  }) => {
+    await stubGlossary(page);
+    await openCatalog(page, "/catalog?env=prod&view=glossary", glossaryList(page));
+    await expect(glossaryList(page).locator("tbody tr")).toHaveCount(3);
+    expect(await violations(page), "the Glossary").toEqual([]);
+
+    await openCatalog(
+      page,
+      "/catalog?env=prod&view=glossary&q=zzz",
+      page.getByText(/No term in prod matches/),
+    );
+    expect(await violations(page), "no match").toEqual([]);
+
+    await page.goto("/catalog/glossary/net_revenue?env=prod");
+    await expect(page.getByRole("heading", { level: 1, name: "Net revenue" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Where it is used" })).toBeVisible();
+    expect(await violations(page), "a term").toEqual([]);
+
+    await page.goto("/catalog/glossary/no_such_term?env=prod");
+    await expect(page.getByRole("alert")).toContainText("No term no_such_term in prod");
+    expect(await violations(page), "a term that is not there").toEqual([]);
+  });
+
+  test("the Glossary finds a term by a text, opens it, goes to its table and comes back", async ({
+    page,
+  }) => {
+    await stubGlossary(page);
+    await openCatalog(page, "/catalog?env=prod");
+    const views = page.getByRole("navigation", { name: "Views of the catalog" });
+    await views.getByRole("link", { name: "Glossary" }).click();
+    await expect.poll(() => where(page)).toBe("/catalog?env=prod&view=glossary");
+    const list = glossaryList(page);
+    await expect(list).toBeVisible();
+    await expect(list.locator("tbody tr")).toHaveCount(3);
+    // A hidden character in a name shows as its mark, never as itself.
+    await expect(list.getByRole("link", { name: /^Active.*customer$/ })).toContainText("U+200B");
+
+    await page.getByRole("searchbox", { name: "Search the glossary" }).fill("sales");
+    await expect.poll(() => where(page)).toBe("/catalog?env=prod&view=glossary&q=sales");
+    await expect(list.locator("tbody tr")).toHaveCount(2);
+
+    await page.getByRole("searchbox", { name: "Search the glossary" }).fill("net sales");
+    await expect(list.locator("tbody tr")).toHaveCount(1);
+    await list.getByRole("link", { name: "Net revenue" }).click();
+    await expect.poll(() => where(page)).toBe("/catalog/glossary/net_revenue?env=prod");
+    await expect(page.getByRole("heading", { level: 1, name: "Net revenue" })).toBeFocused();
+    await expect(page.getByText("Net sales")).toBeVisible();
+    // A link to a table that is gone is text, with the reason beside it.
+    await expect(page.getByText("This table is not in prod")).toBeVisible();
+    await expect(page.getByRole("link", { name: "gold.sales.fact_returns" })).toHaveCount(0);
+
+    await page.getByRole("link", { name: "gold.sales.fact_sales" }).first().click();
+    await expect.poll(() => where(page)).toBe("/catalog/prod/gold.sales/fact_sales");
+    await expect(page.getByRole("heading", { level: 1, name: "fact_sales" })).toBeVisible();
+    await page.getByRole("link", { name: "Net revenue" }).click();
+    await expect.poll(() => where(page)).toBe("/catalog/glossary/net_revenue?env=prod");
+
+    // The breadcrumb leads back to the glossary, whose search text is kept in the address only.
+    await page
+      .getByRole("navigation", { name: "Breadcrumb" })
+      .getByRole("link", { name: "Glossary of prod" })
+      .click();
+    await expect.poll(() => where(page)).toBe("/catalog?env=prod&view=glossary");
+    await expect(list).toBeVisible();
+  });
+
+  test("a term's name with a hidden character is marked on its page", async ({ page }) => {
+    await stubGlossary(page);
+    await page.goto(`/catalog/glossary/active_customer?env=prod`);
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("U+200B");
   });
 });

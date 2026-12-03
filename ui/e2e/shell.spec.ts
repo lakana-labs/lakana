@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 import { runAxe } from "./axe";
+import { stubGlossary } from "./glossary";
 import { consoleErrors, signInAsAdmin, STUBBED, violations } from "./session";
 
 const KEY = "lakana.preferences";
@@ -47,6 +48,38 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: "Search" }).click();
       await expect(page.getByRole("dialog", { name: "Search" })).toBeVisible();
       expect(await violations(page), "palette").toEqual([]);
+    });
+
+    test("the user menu chooses the language of table and column texts: one save, a live line, the focus back", async ({
+      page,
+    }) => {
+      const saved = await stubGlossary(page);
+      await page.goto("/");
+      const button = page.getByRole("button", { name: "Signed in as admin" });
+      await button.click();
+      await page.getByRole("menuitem", { name: "Language of table and column texts…" }).click();
+      const dialog = page.getByRole("dialog", { name: "Language of table and column texts" });
+      await expect(dialog.getByRole("radio", { name: "Automatic" })).toBeChecked();
+      await expect(dialog.getByText("Your browser's language")).toBeVisible();
+      expect(await violations(page), "the dialog").toEqual([]);
+
+      // Escape closes it and the focus returns to the menu's button.
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await expect(button).toBeFocused();
+      expect(saved).toEqual([]);
+
+      await button.click();
+      await page.getByRole("menuitem", { name: "Language of table and column texts…" }).click();
+      await dialog.locator("label", { hasText: /^German/ }).click();
+      await expect(dialog.getByRole("radio", { name: /^German/ })).toBeChecked();
+      await dialog.getByRole("button", { name: "Save" }).click();
+      await expect(dialog).toBeHidden();
+      await expect(page.locator(".user-menu [aria-live=polite]")).toHaveText(
+        "Table and column texts now show in German on the pages you open.",
+      );
+      expect(saved).toEqual(["de"]);
+      await expect(button).toBeFocused();
     });
 
     test("a deep link loads styled", async ({ page }) => {

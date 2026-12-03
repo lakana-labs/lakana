@@ -405,6 +405,21 @@ async function sessionHeaders(page: Page): Promise<Record<string, string>> {
 }
 
 /**
+ * Reads the language stored for the signed-in page's person, as the command line would read it
+ * from `GET /api/v1/whoami`; the server leaves it out while none is stored.
+ *
+ * @param page - The page, signed in.
+ * @returns The language tag, or null for Automatic.
+ */
+export async function storedLanguageOf(page: Page): Promise<string | null> {
+  const response = await page.request.get("/api/v1/whoami", {
+    headers: await sessionHeaders(page),
+  });
+  await ensureOk("GET /api/v1/whoami", response);
+  return ((await response.json()) as { language?: string | null }).language ?? null;
+}
+
+/**
  * Begins an upload of one small file as the signed-in page's person, with the page's session and
  * CSRF token, so that the upload is the person's own, and leaves it open.
  *
@@ -1033,6 +1048,139 @@ export function recordReference(
   } finally {
     database.close();
   }
+}
+
+/** A glossary term, as {@link recordGlossaryTerm} records it. */
+export interface RecordedTerm {
+  /** The term's id in the glossary. */
+  readonly key: string;
+  /** The name, in the main language. */
+  readonly name: string;
+  /** The definition, in the main language. */
+  readonly definition: string;
+  /** The main-language synonyms. */
+  readonly synonyms?: readonly string[];
+  /** The tables and columns it points to, each a dotted table and its column or none. */
+  readonly links: readonly { readonly table: string; readonly column?: string }[];
+}
+
+/**
+ * Records a glossary term of a repository, as a deploy of its `glossary/` files would. Only a
+ * deploy writes one, and this suite has no git host, so the rows are written straight into the
+ * server's SQLite file, the columns those of `GlossaryTerm`, `GlossaryTermText` and
+ * `GlossaryTermLink` (`models/glossary_term.py`); the Glossary and a term's page read it back as
+ * they would a deployed one.
+ *
+ * @param environment - The environment.
+ * @param repository - The name of a repository already registered, which owns the term.
+ * @param term - The term.
+ */
+export function recordGlossaryTerm(
+  environment: string,
+  repository: string,
+  term: RecordedTerm,
+): void {
+  const database = serverDatabase();
+  try {
+    const id = (sql: string, name: string): string =>
+      (database.prepare(sql).get(name) as { id: string }).id;
+    const termId = randomUUID().replaceAll("-", "");
+    database
+      .prepare(
+        `INSERT INTO glossary_terms (id, environment_id, repository_id, term_key, name, definition,
+           owner, main_language, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'finance', NULL, '2026-11-01 08:00:00.000000',
+           '2026-11-01 08:00:00.000000')`,
+      )
+      .run(
+        termId,
+        id("SELECT id FROM environments WHERE name = ?", environment),
+        id("SELECT id FROM repositories WHERE name = ?", repository),
+        term.key,
+        term.name,
+        term.definition,
+      );
+    (term.synonyms ?? []).forEach((word, position) => {
+      database
+        .prepare(
+          `INSERT INTO glossary_term_texts (term_id, language, field, position, text)
+           VALUES (?, '', 'synonym', ?, ?)`,
+        )
+        .run(termId, position, word);
+    });
+    term.links.forEach((link, position) => {
+      database
+        .prepare(
+          `INSERT INTO glossary_term_links (term_id, position, table_name, column_name)
+           VALUES (?, ?, ?, ?)`,
+        )
+        .run(termId, position, link.table, link.column ?? null);
+    });
+  } finally {
+    database.close();
+  }
+}
+
+/**
+ * Records a text of a table in another language, as a deploy of its translation file would:
+ * a `TextTranslation` row with the project's text, and the table's `text_languages` that lists
+ * it (`models/text_translation.py`, `models/table.py`).
+ *
+ * @param environment - The environment.
+ * @param table - The dotted table.
+ * @param language - The language tag, such as `de`.
+ * @param field - ``label`` or ``description``.
+ * @param text - The text.
+ */
+export function recordTableTranslation(
+  environment: string,
+  table: string,
+  language: string,
+  field: "label" | "description",
+  text: string,
+): void {
+  const database = serverDatabase();
+  try {
+    const id = tableId(database, environment, table);
+    database
+      .prepare(
+        `INSERT INTO text_translations (id, table_id, subject, name, language, field, text_project,
+           text_edited)
+         VALUES (?, ?, 'table', '', ?, ?, ?, NULL)`,
+      )
+      .run(randomUUID().replaceAll("-", ""), id, language, field, text);
+    database
+      .prepare("UPDATE tables SET text_languages = ? WHERE id = ?")
+      .run(JSON.stringify([language]), id);
+  } finally {
+    database.close();
+  }
+}
+
+/**
+ * Sets a table's description in the main language through the API, as an edit in the table's
+ * page does, as the bootstrap administrator.
+ *
+ * @param request - The request context.
+ * @param environment - The environment.
+ * @param namespace - The dotted namespace.
+ * @param name - The table's name.
+ * @param description - The text.
+ * @returns Resolves once the server answered.
+ */
+export async function describeTableAs(
+  request: APIRequestContext,
+  environment: string,
+  namespace: string,
+  name: string,
+  description: string,
+): Promise<void> {
+  const path = `/api/v1/environments/${environment}/namespaces/${namespace}/tables/${name}?lang=en`;
+  const response = await request.patch(path, {
+    headers: { Authorization: `Bearer ${BOOTSTRAP_TOKEN}` },
+    data: { description },
+  });
+  await ensureOk(`PATCH ${path}`, response);
 }
 
 /**

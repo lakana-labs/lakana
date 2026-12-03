@@ -261,3 +261,22 @@ def test_the_settings_screens_of_832_leave_no_entry_waiting() -> None:
     for key in _SETTINGS_832:
         assert entries[key]["class"] in {"ui", "read"}, key
         assert entries[key]["done"] is True, key
+
+
+_CATALOG_832 = (
+    "term list",
+    "term get",
+    "me set",
+    "GET /api/v1/environments/{env}/terms",
+    "GET /api/v1/environments/{env}/terms/{key}",
+    "PATCH /api/v1/whoami",
+    "GET /api/v1/tables/languages",
+)
+
+
+def test_the_catalog_screens_of_832_leave_no_entry_waiting() -> None:
+    """Every key the Catalog screens of #832 cover is in the interface and built."""
+    entries = load_entries(PARITY_FILE)
+    for key in _CATALOG_832:
+        assert entries[key]["class"] in {"ui", "read"}, key
+        assert entries[key]["done"] is True, key

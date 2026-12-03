@@ -379,7 +379,10 @@ const NAMED_LIMITS = [
   // moved into a chunk of their own (below) once an artifact's open uploads became their second
   // importer.
   // #856: measured 3.29 kB (2026-11-28) + 10 %, its lists sorting by every column.
-  { name: "the Catalog's views", prefix: "ViewBody-", limit: "3.62 kB" },
+  // #832 PR 4: raised to the measured 3.76 kB (2026-12-04) + 10 %: the Glossary view (its list of
+  // terms with the name, key, definition and owner, the empty and no-match sentences, and the way
+  // to the how-to), which the views' loader shows beside the other lists.
+  { name: "the Catalog's views", prefix: "ViewBody-", limit: "4.14 kB" },
   // Measured 1.1 kB (2026-11-16) + 10 %: the list frame (skeleton, the server's sentence with Try
   // again, the empty sentence, the scrolling table and Show more) and the paging by cursor, which
   // the Catalog's views share with an artifact's open uploads.
@@ -776,6 +779,9 @@ export default [
   // Raised to the measured 16.61 kB (2026-11-26, #829) + 10 %: CI trust's stylesheet (the rules'
   // and claims' tables, the claim rows of Add rule, Explain's claims and report) and the run-as
   // table of an environment's page, each loaded with its own place.
-  { name: "CSS", path: `${ASSETS}/*.css`, gzip: true, limit: "18.27 kB" },
+  // #832 PR 4: raised to the measured 18.33 kB (2026-12-04) + 10 %: the Glossary's stylesheet (the
+  // list's clamped definition, a term's page and its links), the language dialog's, the wrapping
+  // views row and the shared hint under a radio.
+  { name: "CSS", path: `${ASSETS}/*.css`, gzip: true, limit: "20.16 kB" },
   { name: "Fonts", path: `${ASSETS}/*.woff2`, gzip: false, limit: "200 kB" },
 ];
