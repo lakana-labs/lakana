@@ -66,6 +66,7 @@
     "menu": "Menu",
     "signedInAs": "<hidden>Signed in as</hidden> <name/>",
     "account": "Account",
+    "textLanguage": "Language of table and column texts…",
     "signOut": "Sign out",
     "signOutEverywhere": "Sign out everywhere",
     "signOutFailed": "Signing out did not work: {{detail}}",

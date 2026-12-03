@@ -1,0 +1,10 @@
+/* The language dialog: the hint of each choice sits under its name, in line with the name rather
+   than the circle, and a tag follows its name quietly. */
+.text-language .radio-field [slot="description"] {
+  display: block;
+  margin: 0 0 var(--space-2) calc(16px + var(--space-2));
+}
+
+.text-language-tag {
+  color: var(--color-text-muted);
+}

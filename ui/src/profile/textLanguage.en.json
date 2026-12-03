@@ -1,0 +1,11 @@
+{
+  "title": "Language of table and column texts",
+  "intro": "Tables, columns and glossary terms show their texts in this language where they have one, here and in the lakana command line; it is saved with your account.",
+  "automatic": "Automatic",
+  "automaticHint": "Your browser's language ({{browser}}), else {{main}}",
+  "noTexts": "No table or term has texts in it yet.",
+  "save": "Save",
+  "cancel": "Cancel",
+  "saved": "Table and column texts now show in {{language}} on the pages you open.",
+  "savedAutomatic": "Table and column texts now follow your browser's language on the pages you open."
+}

@@ -232,6 +232,25 @@ describe("UserMenu", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("offers the language of table and column texts", async () => {
+    const { user } = await openMenu();
+
+    expect(
+      screen.getByRole("menuitem", { name: "Language of table and column texts…" }),
+    ).toBeVisible();
+    await user.click(screen.getByRole("menuitem", { name: "Language of table and column texts…" }));
+
+    expect(
+      await screen.findByRole("dialog", { name: "Language of table and column texts" }),
+    ).toBeInTheDocument();
+  });
+
+  it("loads nothing for it until the item is chosen", async () => {
+    const { server } = await openMenu();
+
+    expect(server.sent.some((request) => request.path.includes("/tables/languages"))).toBe(false);
+  });
+
   it("says why signing out did not work", async () => {
     const session = signedIn({
       signOut: vi.fn(() =>

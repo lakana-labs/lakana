@@ -159,10 +159,7 @@
 "login": { class: ui, part: 1, done: true }
 "logout": { class: ui, part: 1, done: true }
 "me set":
-  {
-    class: git,
-    reason: "after M7: the screen for `me set` (the catalog-text language) comes with #832; until then the CLI and REST API do it",
-  }
+  { class: ui, part: 1, done: true, note: "the user menu's Language of table and column texts" }
 "ns create": { class: ui, part: 3, done: true, note: "properties are set from the CLI" }
 "ns delete": { class: ui, part: 3, done: true }
 "ns rename":
@@ -641,10 +638,7 @@
 "GET /api/v1/status": { class: read, part: 2, done: true }
 "GET /api/v1/tables": { class: read, part: 3, done: true }
 "GET /api/v1/tables/languages":
-  {
-    class: git,
-    reason: "after M7: the screen for `me set` (the catalog-text language) comes with #832; until then the CLI and REST API do it",
-  }
+  { class: read, part: 1, done: true, note: "the choices of Language of table and column texts" }
 "GET /api/v1/tables/tree": { class: read, part: 3, done: true }
 "GET /api/v1/tasks/self/connections/{name}":
   { class: git, reason: "task-only (lakana.ingest inside asset code)" }
@@ -673,10 +667,7 @@
 "PATCH /api/v1/repositories/{name}": { class: ui, part: 8, done: true }
 "PATCH /api/v1/settings/sign-in": { class: ui, part: 8, done: true, note: "Settings › Sign-in" }
 "PATCH /api/v1/whoami":
-  {
-    class: git,
-    reason: "after M7: the screen for `me set` (the catalog-text language) comes with #832; until then the CLI and REST API do it",
-  }
+  { class: ui, part: 1, done: true, note: "the user menu's Language of table and column texts" }
 "POST /api/v1/access/apply":
   {
     class: git,
