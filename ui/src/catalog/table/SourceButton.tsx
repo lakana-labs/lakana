@@ -166,7 +166,8 @@ interface FileBodyProps {
 
 /**
  * Reads the file when it mounts, that is when the dialog opens, and shows the text, the server's
- * sentence for why it is not shown, or why it could not be read with Try again. A 503 means the
+ * sentence for why it is not shown, or why it could not be read with Try again. Above a text whose
+ * values that look like credentials the server shows as `••••`, its sentence says so. A 503 means the
  * read could not be recorded in the audit log, so no text came.
  *
  * @param props - The table.
@@ -217,7 +218,14 @@ function FileBody({ place }: FileBodyProps): JSX.Element {
           <VisibleText text={file.data.message ?? ""} />
         </p>
       ) : (
-        <SourceText content={file.data.content} line={where.line} />
+        <>
+          {typeof file.data.hidden_message === "string" && (
+            <p className="step-warning">
+              <VisibleText text={file.data.hidden_message} />
+            </p>
+          )}
+          <SourceText content={file.data.content} line={where.line} />
+        </>
       )}
       {where.link !== null && (
         <p>

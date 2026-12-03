@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from lakana_core.auth import AuthorizationService, PrincipalRef
 from lakana_core.grants.service import GrantService
-from lakana_core.home.attention import AttentionService
+from lakana_core.home.attention import AttentionService, StoredCredentialItem
 from lakana_core.home.get_started import get_started
 from lakana_core.home.work import your_work
 from lakana_core.jobs.service import JobService
@@ -22,6 +22,7 @@ from lakana_server.api.platform.schemas import (
     AttentionOut,
     GetStartedOut,
     GetStartedStepOut,
+    StoredCredentialOut,
     WorkEnvironmentOut,
     WorkJobOut,
     WorkOut,
@@ -92,6 +93,31 @@ def read_get_started(
     )
 
 
+def _stored_out(stored: StoredCredentialItem) -> StoredCredentialOut:
+    """Give a stored credential row's detail in its REST shape.
+
+    Parameters
+    ----------
+    stored
+        The detail.
+
+    Returns
+    -------
+    StoredCredentialOut
+        The same fields.
+    """
+    return StoredCredentialOut(
+        id=stored.id,
+        repository=stored.repository,
+        path=stored.path,
+        line=stored.line,
+        rule=stored.rule,
+        commit=stored.commit,
+        versions=stored.versions,
+        actions=list(stored.actions),
+    )
+
+
 @router.get("/attention", response_model=AttentionOut, responses=errors(403))
 def read_attention(
     principal: PrincipalRef = Depends(get_principal),
@@ -103,7 +129,12 @@ def read_attention(
     environment they may read (`READ_ENVIRONMENT`), by the rule of `GET /api/v1/runs/failed`,
     and there the repositories whose newest finished deploy or rollback failed (dry runs do not
     count). A job, deploy or check that failed several times in a row is one row: the newest
-    failure, with `count` and `since` saying how many and since when.
+    failure, with `count` and `since` saying how many and since when. Everyone who may read an
+    environment also sees there each line of a project version deployed before credentials were
+    scanned that looks like a credential (`credential_stored`, with `credential` naming the
+    file, line, rule and commit), until someone who may manage the environment marks it rotated
+    (`credential.actions` holds `rotate` for them; `POST
+    /api/v1/environments/{env}/stored-credentials/{id}/rotated`).
     An administrator also sees the late tables, the checks whose newest result failed or
     errored, the open recovery links, the lost workers, their own queries that failed in
     that time, and every namespace or table name with a dot inside one part, which no query can
@@ -136,6 +167,7 @@ def read_attention(
                 at=item.at,
                 count=item.count,
                 since=item.since,
+                credential=None if item.stored is None else _stored_out(item.stored),
                 command=item.command,
             )
             for item in items

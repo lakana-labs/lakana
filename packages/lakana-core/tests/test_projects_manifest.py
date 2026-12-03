@@ -183,7 +183,7 @@ def test_manifest_pins_every_field() -> None:
         ],
         "edges": [],
         "external_inputs": ["bronze.raw"],
-        "config": config.model_dump(mode="json", exclude={"jobs", "health"}),
+        "config": config.model_dump(mode="json", exclude={"jobs", "health", "secrets_scan"}),
     }
 
 
@@ -1441,6 +1441,7 @@ def test_health_raises_the_version_to_14_and_only_then() -> None:
     assert manifest["assets"][0]["health"] == {"range": "off", "volume": "block"}
     assert isinstance(manifest["checks"], list)
     assert "health" not in manifest["config"]
+    assert "secrets_scan" not in manifest["config"]
     plain = _health_manifest(make_asset("gold.a"))
     assert plain["version"] == VERSION_WITHOUT_CHECKS
     assert "health" not in plain["assets"][0]

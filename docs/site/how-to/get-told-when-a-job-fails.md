@@ -37,7 +37,8 @@ jobs:
 ```
 
 `webhook:` is the name of a secret and `format:` is optional. An environment can turn the
-notification off or point it elsewhere, as it does for a schedule:
+notification off or point it elsewhere, as it does for a schedule (in a file `lakana init` made,
+add `dev:` to the `environments:` that is already there, beside `prod:`):
 
 ```yaml
 environments:

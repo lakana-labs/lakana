@@ -31,6 +31,9 @@ deployments_app = typer.Typer(
     help="Current deployments and the identity each one runs as.", invoke_without_command=True
 )
 project_version_app = typer.Typer(help="Immutable project versions.", no_args_is_help=True)
+stored_credential_app = typer.Typer(
+    help="Lines of stored project versions that look like a credential.", no_args_is_help=True
+)
 
 
 _JOB_CHANGES = {"jobs_added": "added", "jobs_removed": "removed", "jobs_changed": "changed"}
@@ -69,7 +72,8 @@ class AssetRow:
     owner
         Owner.
     sql
-        ``shown``, ``hidden (N references)``, ``hidden (restricted)`` or ``not recorded``.
+        ``shown``, ``shown, N values hidden``, ``hidden (N references)``,
+        ``hidden (restricted)`` or ``not recorded``.
     """
 
     table: str
@@ -282,6 +286,8 @@ def _wait(
 def register(app: typer.Typer) -> None:
     """Add `deploy`, `rollback`, `deploys`, `deployments`, `undeploy`, `project-version`, `orphans`.
 
+    And `stored-credential`.
+
     Parameters
     ----------
     app
@@ -294,6 +300,63 @@ def register(app: typer.Typer) -> None:
     app.command("undeploy")(undeploy)
     app.add_typer(project_version_app, name="project-version")
     app.command("orphans")(orphans)
+    app.add_typer(stored_credential_app, name="stored-credential")
+
+
+@stored_credential_app.command("list")
+def list_stored_credentials(ctx: typer.Context, env: _ENV = None) -> None:
+    """List the lines of stored project versions that look like a credential.
+
+    Lakana found them when it scanned the versions deployed before it checked files for
+    credentials, and shows each value as `••••`. Rotate each credential where it was issued,
+    then mark it with `lakana stored-credential rotated ID`.
+
+    Parameters
+    ----------
+    ctx
+        The Typer context.
+    env
+        Environment.
+    """
+    state = state_of(ctx)
+    rows = state.client().stored_credentials.list(resolve_environment(state, env))
+    _output.emit(
+        state,
+        rows,
+        columns=["id", "repository", "path", "line", "rule", "commit", "versions", "found_at"],
+        droppable=["found_at", "versions", "commit"],
+    )
+
+
+@stored_credential_app.command("rotated")
+def mark_stored_credential_rotated(
+    ctx: typer.Context, credential_id: str, env: _ENV = None
+) -> None:
+    """Say that the credential of stored credential ID was rotated, so it is no longer listed.
+
+    Rotate it where it was issued first: this changes nothing in storage. The mark is recorded
+    in the audit log. Needs the right to manage the environment.
+
+    Parameters
+    ----------
+    ctx
+        The Typer context.
+    credential_id
+        The id `lakana stored-credential list` printed.
+    env
+        Environment.
+    """
+    state = state_of(ctx)
+    environment = resolve_environment(state, env)
+    marked = state.client().stored_credentials.mark_rotated(environment, credential_id)
+    if state.output == "json":
+        _output.emit(state, {"marked": marked})
+        return
+    typer.echo(
+        f"Marked rotated in {marked} stored version(s)."
+        if marked
+        else "It was already marked rotated."
+    )
 
 
 def deploy(
@@ -535,6 +598,10 @@ def list_deploys(
 def show_deploy(ctx: typer.Context, deploy_id: str, env: _ENV = None) -> None:
     """Show deploy DEPLOY_ID.
 
+    `credentials` lists each line of its project files that looked like a credential, as
+    `path:line rule`, with `(excused: inline)` or `(excused: allow)` after one a comment or
+    `secrets_scan: allow:` excused.
+
     Parameters
     ----------
     ctx
@@ -549,7 +616,31 @@ def show_deploy(ctx: typer.Context, deploy_id: str, env: _ENV = None) -> None:
         state,
         state.client().deploys.get(resolve_environment(state, env), deploy_id),
         columns=[f.name for f in fields(Deploy)],
-        derived={"jobs": lambda deploy: "" if deploy.jobs is None else ", ".join(deploy.jobs)},
+        derived={
+            "jobs": lambda deploy: "" if deploy.jobs is None else ", ".join(deploy.jobs),
+            "credentials": _credential_lines,
+        },
+    )
+
+
+def _credential_lines(deploy: Deploy) -> str:
+    """Say which lines of a deploy looked like a credential, and which were excused.
+
+    Parameters
+    ----------
+    deploy
+        The deploy.
+
+    Returns
+    -------
+    str
+        ``path:line rule`` per line, ``(excused: inline)`` or ``(excused: allow)`` after an
+        excused one, joined by ``; ``; empty for none.
+    """
+    return "; ".join(
+        f"{found.path}:{found.line} {found.rule}"
+        + ("" if found.excused is None else f" (excused: {found.excused})")
+        for found in deploy.credentials
     )
 
 
@@ -735,16 +826,26 @@ def _sql_state(asset: dict[str, Any]) -> str:
     -------
     str
         ``hidden (N references)`` for tables the caller may not read, ``hidden (restricted)``
-        for the content rule, ``not recorded`` when Lakana kept no record of the file, else
-        ``shown``.
+        for the content rule, ``not recorded`` when Lakana kept no record of the file, ``not
+        checked yet`` for a version the credential scan has not reached, ``not checked in
+        time`` for one whose scan ran out of time before it,
+        ``shown, N values hidden`` when values that look like a credential are shown as
+        ``••••``, else ``shown``.
     """
     if asset.get("hidden_references"):
         return f"hidden ({asset['hidden_references']} references)"
     reason = asset.get("content_reason")
     if reason == "not_recorded":
         return "not recorded"
+    if reason == "not_scanned":
+        return "not checked yet"
+    if reason == "scan_incomplete":
+        return "not checked in time"
     if reason is not None:
         return "hidden (restricted)"
+    hidden = asset.get("hidden_credentials")
+    if isinstance(hidden, int) and hidden > 0:
+        return f"shown, {hidden} {'value' if hidden == 1 else 'values'} hidden"
     return "shown"
 
 
@@ -788,7 +889,11 @@ def show_project_version(ctx: typer.Context, project_version_id: str, env: _ENV 
         for asset in version.manifest.get("assets", [])
     ]
     _output.emit(state, rows)
-    messages = [asset.get("content_message") for asset in version.manifest.get("assets", [])]
+    messages = [
+        asset.get(key)
+        for asset in version.manifest.get("assets", [])
+        for key in ("content_message", "credential_message")
+    ]
     for message in dict.fromkeys(m for m in messages if isinstance(m, str)):
         typer.echo(_output.inline(message))
     for line in dag_lines(version.manifest):

@@ -101,6 +101,7 @@ nav:
           - how-to/filter-rows.md
           - how-to/mask-a-column.md
           - how-to/manage-secrets.md
+          - how-to/keep-credentials-out-of-project-files.md
       - The catalog and the web interface:
           - how-to/start-in-the-web-interface.md
           - how-to/find-a-table.md
@@ -213,6 +214,7 @@ nav:
               - reference/cli/lakana-deploys.md
               - reference/cli/lakana-deployments.md
               - reference/cli/lakana-project-version.md
+              - reference/cli/lakana-stored-credential.md
               - reference/cli/lakana-runs.md
               - reference/cli/lakana-scheduler.md
               - reference/cli/lakana-worker.md

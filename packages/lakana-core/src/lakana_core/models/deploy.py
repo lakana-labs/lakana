@@ -75,6 +75,61 @@ class JobVersion(Base):
         ForeignKey("principals.id", ondelete="SET NULL"), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    credential_scan_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    """What looked like a credential in the version's project files
+    (`lakana_core.projects.credential_scan.ScanRecord`): written by the deploy that recorded the
+    version, again by each later deploy of its commit, and for a version deployed before the
+    column existed by the worker's sweep (`credential_sweep`); `None` until then."""
+
+
+class CredentialText(Base):
+    """What looked like a credential in one text Lakana shows, by the text's digest.
+
+    `sha256` is `lakana_core.projects.credential_scan.text_key` of the text (and of its file's
+    path, for a whole file); `spans` lists each value found as ``[start, end, rule, inline]``
+    (character offsets; `inline` when a ``lakana: not-a-secret`` comment on its line excuses it).
+    A deploy and the worker's sweep write a row only for a text with a span; a view's SQL is
+    written once when first shown, with or without one. Rows are never changed: the same text gives
+    the same spans.
+    """
+
+    __tablename__ = "credential_texts"
+
+    sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
+    spans: Mapped[list] = mapped_column(JSON)
+
+
+class StoredCredential(Base):
+    """A line of a version deployed before credentials were scanned that looks like one.
+
+    Written by the worker's sweep (`lakana_core.projects.credential_sweep`) for each flagged line
+    it finds, in the transaction that records the version's scan; read by Needs your attention
+    and `stored_credentials` until it is marked rotated. Deleted with its version or environment.
+    """
+
+    __tablename__ = "stored_credentials"
+    __table_args__ = (
+        Index("ix_stored_credentials_environment_found", "environment_id", "found_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    job_version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("job_versions.id", ondelete="CASCADE"), index=True
+    )
+    environment_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("environments.id", ondelete="CASCADE")
+    )
+    path: Mapped[str] = mapped_column(Text)
+    line: Mapped[int] = mapped_column(Integer)
+    rule: Mapped[str] = mapped_column(String(100))
+    found_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    rotated_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    """When a person said the credential was rotated (`stored_credentials.mark_rotated`); `None`
+    until then, and the row is listed."""
+    rotated_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("principals.id", ondelete="SET NULL"), nullable=True
+    )
+    """Who said so; `None` before, and once that principal is deleted."""
 
 
 class ProjectFileText(Base):
@@ -176,6 +231,10 @@ class DeployRun(Base):
     warnings_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
     """What the deploy leaves for its owner to act on and only the deploy could tell, as
     sentences: a waiting job start it dropped, a scheduled job with no run principal."""
+    credential_scan_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    """What looked like a credential in the project files a deploy or dry run read, each excused
+    line with why (`lakana_core.projects.credential_scan.ScanRecord`); `None` for a rollback, a
+    run that failed before the scan, and a run written before the column existed."""
     job_starts_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
     """The jobs with ``on_deploy: true`` that a successful deploy starts, one entry per job:
     ``job``, ``outcome`` (``pending`` until the worker started it) and what came of the start

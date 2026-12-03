@@ -9,6 +9,8 @@ jobs:
     select: ["bronze.*"]
     schedule: { cron: "15 * * * *" }
 environments:
+  prod:
+    secrets_scan: block
   dev:
     jobs:
       hourly_bronze: { schedule: null }

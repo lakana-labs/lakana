@@ -3,6 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { preloadJobsScreen } from "../test/jobs";
 import { renderShell } from "../test/render";
+import { ADMIN_SESSION } from "../test/server";
 
 const AT = "2026-11-10T08:00:00Z";
 
@@ -114,6 +115,156 @@ describe("Attention", () => {
       cleanup();
     },
   );
+
+  it.each([
+    [1, "Line 3 · aws-access-token · commit c0ffee1 · rotate it"],
+    [4, "Line 3 · aws-access-token · commit c0ffee1 and 4 versions in all · rotate it"],
+  ])(
+    "names a stored credential's line, rule and commit and opens its deploys (%i versions)",
+    async (versions, second) => {
+      const credential = {
+        ...once("credential_stored", "prod", "assets/gold/fact_sales.sql", "version-1"),
+        credential: {
+          id: "c1",
+          actions: [],
+          repository: "analytics",
+          path: "assets/gold/fact_sales.sql",
+          line: 3,
+          rule: "aws-access-token",
+          commit: "c0ffee1234567890c0ffee1234567890c0ffee12",
+          versions,
+        },
+      };
+      const { user, router } = renderShell("/", { routes: answering([credential]) });
+
+      const list = await region();
+      const link = await within(list).findByRole("link", { name: "assets/gold/fact_sales.sql" });
+      const row = link.closest("tr") as HTMLElement;
+      expect(within(row).getByText("Credential stored").closest(".pill")).not.toBeNull();
+      expect(within(row).getByText(second)).toBeVisible();
+      await user.click(link);
+      await waitFor(() => {
+        expect(router.state.location.pathname + router.state.location.search).toBe(
+          "/jobs/deploys?environment=prod&repository=analytics",
+        );
+      });
+      cleanup();
+    },
+  );
+
+  it("marks a stored credential rotated from its row and reads the list again", async () => {
+    const row = {
+      ...once("credential_stored", "prod", "assets/gold/fact_sales.sql", "version-1"),
+      credential: {
+        id: "c1",
+        actions: ["rotate"],
+        repository: "analytics",
+        path: "assets/gold/fact_sales.sql",
+        line: 3,
+        rule: "aws-access-token",
+        commit: "c0ffee1234567890c0ffee1234567890c0ffee12",
+        versions: 1,
+      },
+    };
+    const rotated = "POST /api/v1/environments/prod/stored-credentials/c1/rotated";
+    let reads = 0;
+    const { user } = renderShell("/", {
+      routes: {
+        "GET /api/v1/home/attention": () => {
+          reads += 1;
+          return { status: 200, body: { items: reads === 1 ? [row] : [], truncated: false } };
+        },
+        [rotated]: { status: 200, body: { marked: 1 } },
+      },
+    });
+
+    const list = await region();
+    await user.click(
+      await within(list).findByRole("button", {
+        name: "I rotated the credential in assets/gold/fact_sales.sql",
+      }),
+    );
+
+    expect(await within(await region()).findByText("Nothing needs your attention.")).toBeVisible();
+  });
+
+  it("asks a person linked to the identity provider to confirm there first, and sends nothing", async () => {
+    const credential = {
+      id: "c1",
+      actions: ["rotate"],
+      repository: "analytics",
+      path: "assets/gold/f.sql",
+      line: 3,
+      rule: "aws-access-token",
+      commit: "c".repeat(40),
+      versions: 1,
+    };
+    const assign = vi.fn();
+    vi.stubGlobal("location", { assign, pathname: "/", search: "" });
+    const rotated = "POST /api/v1/environments/prod/stored-credentials/c1/rotated";
+    const { user, server } = renderShell("/", {
+      routes: {
+        ...answering([
+          { ...once("credential_stored", "prod", "assets/gold/f.sql", "v1"), credential },
+        ]),
+        "GET /api/v1/sign-in/session": {
+          status: 200,
+          body: { ...ADMIN_SESSION, step_up_until: null, provider_linked: true },
+        },
+        "POST /api/v1/sign-in/oidc/step-up/start": {
+          status: 200,
+          body: { authorization_url: "https://id.example.org/authorize" },
+        },
+        [rotated]: { status: 200, body: { marked: 1 } },
+      },
+    });
+
+    const list = await region();
+    await user.click(await within(list).findByRole("button", { name: /assets\/gold\/f\.sql/ }));
+
+    await waitFor(() => {
+      expect(assign).toHaveBeenCalledWith("https://id.example.org/authorize");
+    });
+    expect(server.sent.map((request) => `${request.method} ${request.path}`)).not.toContain(
+      rotated,
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it("says why the server refused to mark it, and offers no button without the right", async () => {
+    const credential = {
+      id: "c1",
+      actions: ["rotate"],
+      repository: "analytics",
+      path: "assets/gold/f.sql",
+      line: 3,
+      rule: "aws-access-token",
+      commit: "c".repeat(40),
+      versions: 1,
+    };
+    const rows = [
+      { ...once("credential_stored", "prod", "assets/gold/f.sql", "v1"), credential },
+      {
+        ...once("credential_stored", "dev", "assets/gold/g.sql", "v2"),
+        credential: { ...credential, id: "c2", path: "assets/gold/g.sql", actions: [] },
+      },
+    ];
+    const { user } = renderShell("/", {
+      routes: {
+        ...answering(rows),
+        "POST /api/v1/environments/prod/stored-credentials/c1/rotated": {
+          status: 403,
+          body: { detail: "You may not manage prod." },
+        },
+      },
+    });
+
+    const list = await region();
+    await user.click(await within(list).findByRole("button", { name: /assets\/gold\/f\.sql/ }));
+
+    expect(await within(list).findByRole("alert")).toHaveTextContent("You may not manage prod.");
+    expect(within(list).getAllByRole("button", { name: /I rotated/ })).toHaveLength(1);
+  });
 
   it("shows the newest five, then Show all N that opens the rest in place", async () => {
     const { user, router } = renderShell("/", { routes: answering(ITEMS) });

@@ -76,6 +76,12 @@ dependencies = [
     # MIT. Verifies the signature of a CI provider's OIDC ID token (`lakana_core.ci_oidc`); every
     # claim is checked by Lakana itself. Its `crypto` extra only adds `cryptography`, listed above.
     "pyjwt>=2.15.1",
+    # BSD-3-Clause. RE2, a regular expression engine that runs in time linear in its input, for
+    # gitleaks' patterns (`lakana_core.projects.credential_rules`): they are RE2 syntax, and a
+    # deploy scans files from a repository. The wheels link RE2 (BSD-3-Clause) and Abseil
+    # (Apache-2.0) statically and need only the system's C++ runtime; there are wheels for
+    # CPython 3.10 to 3.14 on manylinux x86_64 and aarch64, macOS and Windows, none yet for 3.15.
+    "google-re2>=1.1.20251105,<2",
     # BSD-3-Clause. WebAuthn ceremonies for passkey sign-in (lakana_core.identity.passkeys).
     # Brings cbor2 (MIT), pyasn1 (BSD-2-Clause), pyasn1-modules (BSD) and pyOpenSSL
     # (Apache-2.0).

@@ -266,3 +266,46 @@ Yield every orphan visible to the caller, fetching pages as needed.
 | `page_size` | `int` | `100` | Orphans per request (1 to 200). |
 
 Returns: `Iterator of Orphan`. Each orphan, once, in repository and table order.
+
+## `client.stored_credentials`
+
+The lines of stored project versions that look like a credential, to mark rotated.
+
+The lines of stored project versions that look like a credential, until marked rotated.
+
+### `client.stored_credentials.list`
+
+Signature: `client.stored_credentials.list(environment: str) -> list[StoredCredential]`
+
+List the stored credentials of an environment that no one has marked rotated.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | Environment name. |
+
+Returns: `list of StoredCredential`. Newest first.
+
+| Error | When |
+|---|---|
+| `lakana.PermissionDenied` | If you may not read the environment. |
+| `lakana.NotFound` | If the environment does not exist. |
+
+### `client.stored_credentials.mark_rotated`
+
+Signature: `client.stored_credentials.mark_rotated(environment: str, credential_id: str) -> int`
+
+Say that a stored credential was rotated, so it is no longer listed.
+
+Rotate the credential where it was issued first: this changes nothing in storage. The mark is recorded in the audit log, and a later scan that finds the line in another stored version lists it again.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | Environment name. |
+| `credential_id` | `str` | required | The `StoredCredential.id`. |
+
+Returns: `int`. How many stored versions' rows were marked; 0 when someone marked them before.
+
+| Error | When |
+|---|---|
+| `lakana.PermissionDenied` | If you may not manage the environment. |
+| `lakana.NotFound` | If the environment or the stored credential does not exist there. |

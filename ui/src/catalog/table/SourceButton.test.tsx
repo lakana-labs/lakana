@@ -211,6 +211,25 @@ describe("SourceButton", () => {
     expect(within(dialog).queryByRole("region")).not.toBeInTheDocument();
   });
 
+  it("says above the text why values are shown as ••••", async () => {
+    const message =
+      "1 value that looks like a credential is shown as ••••; the stored file keeps them as deployed.";
+    const content = "SELECT '••••' AS k FROM silver.sales\n";
+    const { user } = renderButton({
+      routes: {
+        [`GET ${FILE_PATH}`]: {
+          status: 200,
+          body: definitionFile({ content, hidden_credentials: 1, hidden_message: message }),
+        },
+      },
+    });
+
+    const dialog = await openFile(user);
+
+    expect(await within(dialog).findByText(message)).toHaveClass("step-warning");
+    expect(await fileText(dialog)).toHaveTextContent("SELECT '••••' AS k FROM silver.sales");
+  });
+
   it("shows no text and says why when the read could not be recorded", async () => {
     const { server, user } = renderButton({
       routes: {

@@ -648,6 +648,10 @@ def test_project_version_show_says_why_an_assets_sql_is_withheld(tmp_path: Path)
                     asset("gold.c", 0, "not_recorded", not_recorded),
                     asset("gold.d", 2, "restricted", restricted),
                     asset("gold.e", 0, "restricted", restricted),
+                    {**asset("gold.f", 0, None, None), "hidden_credentials": 1},
+                    {**asset("gold.g", 0, None, None), "hidden_credentials": 3},
+                    asset("gold.h", 0, "not_scanned", "Lakana has not yet checked this file."),
+                    asset("gold.i", 0, "scan_incomplete", "Deploy the same commit again."),
                 ],
                 "edges": [],
             },
@@ -665,6 +669,10 @@ def test_project_version_show_says_why_an_assets_sql_is_withheld(tmp_path: Path)
         "gold.c": "not recorded",
         "gold.d": "hidden (2 references)",
         "gold.e": "hidden (restricted)",
+        "gold.f": "shown, 1 value hidden",
+        "gold.g": "shown, 3 values hidden",
+        "gold.h": "not checked yet",
+        "gold.i": "not checked in time",
     }
     assert shown.stdout.count(restricted) == 1 and shown.stdout.count(not_recorded) == 1
 
@@ -1616,3 +1624,84 @@ def test_deploys_show_lists_the_jobs(tmp_path: Path) -> None:
         invoke(state, "--output", "json", "deploys", "show", _ID, "--env", "dev").stdout
     )
     assert (as_json["submitted_by"], as_json["jobs"]) == ("ada", ["hourly", "nightly"])
+
+
+def test_deploys_show_names_each_line_that_looked_like_a_credential(tmp_path: Path) -> None:
+    """`credentials` lists file, line and rule, and why an excused line was excused."""
+    api = FakeApi()
+    path = f"/api/v1/environments/dev/deploys/{_ID}"
+    found = [
+        {"path": "assets/a.sql", "line": 2, "rule": "aws-access-token", "excused": None},
+        {"path": "assets/b.sql", "line": 4, "rule": "generic-api-key", "excused": "inline"},
+    ]
+    api.on("GET", path, json=_deploy("succeeded", credentials=found))
+    state = make_state(tmp_path, api)
+    shown = _plain(invoke(state, "deploys", "show", _ID, "--env", "dev", env=_CI).stdout)
+    assert "assets/a.sql:2 aws-access-token; assets/b.sql:4 generic-api-key (excused: inline)" in (
+        " ".join(shown.split())
+    )
+    as_json = json.loads(
+        invoke(state, "--output", "json", "deploys", "show", _ID, "--env", "dev").stdout
+    )
+    assert as_json["credentials"] == found
+
+
+_STORED: dict[str, str | int] = {
+    "id": "6f1c2b9e-0d3a-4c5b-8e7f-1a2b3c4d5e6f",
+    "repository": "analytics",
+    "path": "assets/gold/station_ranking.sql",
+    "line": 3,
+    "rule": "aws-access-token",
+    "commit": "c" * 40,
+    "project_version_id": "7f3e2d1c-0b9a-4876-9543-210fedcba987",
+    "versions": 2,
+    "found_at": "2026-12-01T09:00:00+00:00",
+}
+
+
+def test_stored_credential_list_prints_each_line(tmp_path: Path) -> None:
+    """The id to mark, the file, line and rule; as JSON every field."""
+    api = FakeApi()
+    api.on("GET", "/api/v1/environments/dev/stored-credentials", json=[_STORED])
+    state = make_state(tmp_path, api)
+    shown = _plain(invoke(state, "stored-credential", "list", "--env", "dev", env=_CI).stdout)
+    assert "assets/gold/station_ranking.sql" in shown
+    assert "aws-access-token" in shown
+    as_json = json.loads(
+        invoke(state, "--output", "json", "stored-credential", "list", "--env", "dev").stdout
+    )
+    assert [row["id"] for row in as_json] == [_STORED["id"]]
+
+
+@pytest.mark.parametrize(
+    ("marked", "said"),
+    [(2, "Marked rotated in 2 stored version(s)."), (0, "It was already marked rotated.")],
+)
+def test_stored_credential_rotated_says_what_it_marked(
+    tmp_path: Path, marked: int, said: str
+) -> None:
+    """The count of rows marked, or that someone marked them before; JSON carries the count.
+
+    Parameters
+    ----------
+    tmp_path
+        Pytest's per-test directory.
+    marked
+        What the server answers.
+    said
+        What the CLI prints.
+    """
+    api = FakeApi()
+    credential_id = str(_STORED["id"])
+    path = f"/api/v1/environments/dev/stored-credentials/{credential_id}/rotated"
+    api.on("POST", path, json={"marked": marked})
+    state = make_state(tmp_path, api)
+    result = invoke(state, "stored-credential", "rotated", credential_id, "--env", "dev", env=_CI)
+    assert result.exit_code == 0, result.output
+    assert result.stdout.strip() == said
+    as_json = json.loads(
+        invoke(
+            state, "--output", "json", "stored-credential", "rotated", credential_id, "--env", "dev"
+        ).stdout
+    )
+    assert as_json == {"marked": marked}

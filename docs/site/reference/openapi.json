@@ -5854,7 +5854,7 @@
           "tables"
         ],
         "summary": "Give the file that defines a table, when you may see its text",
-        "description": "Answers the location as `…/definition` does, with the file's text read from what Lakana recorded at deploy, never from the repository or the git host. The text is shown only to someone who may read the environment (`READ_ENVIRONMENT`) and every table the file uses, the table itself included, with no row filter or column mask applying to them on any of those tables, when no other table the file uses is a view, and when the file reads no file path and uses no connection. Anyone else gets `content: null` with `reason: restricted` and one sentence that names no table and no failed condition. `not_recorded` means the deployed version has no record of the file (deploy a new commit), and `too_large` a file over 1 MiB. Each read of a text is recorded in the audit log as `SOURCE_VIEWED`, once per reader, table and commit within `LAKANA_VIEW_AUDIT__WINDOW_MINUTES`, before the text is returned. Needs `READ_TABLE` on the table. Answers 403 alike for a table you may not read and one that does not exist, 404 when the environment does not exist or for a table you may read that is gone, and 503 with `Retry-After` when the audit row could not be written; no text is returned then.",
+        "description": "Answers the location as `…/definition` does, with the file's text read from what Lakana recorded at deploy, never from the repository or the git host. The text is shown only to someone who may read the environment (`READ_ENVIRONMENT`) and every table the file uses, the table itself included, with no row filter or column mask applying to them on any of those tables, when no other table the file uses is a view, and when the file reads no file path and uses no connection. Anyone else gets `content: null` with `reason: restricted` and one sentence that names no table and no failed condition. `not_recorded` means the deployed version has no record of the file (deploy a new commit), and `too_large` a file over 1 MiB. Each read of a text is recorded in the audit log as `SOURCE_VIEWED`, once per reader, table and commit within `LAKANA_VIEW_AUDIT__WINDOW_MINUTES`, before the text is returned. Needs `READ_TABLE` on the table. A value in the text that looks like a credential (gitleaks' rules) is shown as `••••`, and `hidden_credentials` and `hidden_message` say how many and why; the rest of its line is shown. Answers 403 alike for a table you may not read and one that does not exist, 404 when the environment does not exist or for a table you may read that is gone, and 503 with `Retry-After` when the audit row could not be written; no text is returned then.",
         "operationId": "get_table_definition_file_api_v1_environments__env__namespaces__path__tables__name__definition_file_get",
         "parameters": [
           {
@@ -19260,7 +19260,7 @@
           "deploys"
         ],
         "summary": "Show a project version",
-        "description": "Shows the version's manifest, limited to what the caller may see. Needs `READ_ENVIRONMENT`. Answers 404 when the environment has no such project version.\n\nAn asset's or check's SQL is the text of a project file, so it is shown only under the rule of a table's \"Defined in\" file: to a reader of every table the file uses, with no row filter or column mask on any of them, for a file that reads no raw path or connection and that Lakana recorded at deploy. Every asset and check carries `content_reason` and `content_message`: both `null` when its SQL is shown, otherwise `restricted` or `not_recorded` and the sentence that says what to do. Each file shown is recorded in the audit log (`SOURCE_VIEWED`); when that fails, the answer is 503 and shows nothing.",
+        "description": "Shows the version's manifest, limited to what the caller may see. Needs `READ_ENVIRONMENT`. Answers 404 when the environment has no such project version.\n\nAn asset's or check's SQL is the text of a project file, so it is shown only under the rule of a table's \"Defined in\" file: to a reader of every table the file uses, with no row filter or column mask on any of them, for a file that reads no raw path or connection and that Lakana recorded at deploy. Every asset and check carries `content_reason` and `content_message`: both `null` when its SQL is shown, otherwise `restricted`, `not_recorded`, `not_scanned` or `scan_incomplete` and the sentence that says what to do. Each file shown is recorded in the audit log (`SOURCE_VIEWED`); when that fails, the answer is 503 and shows nothing.\n\nEvery value that looks like a credential, in the SQL, in `config` (from `lakana.yaml`), in an asset's `metadata` and in a check's `description`, is shown as `••••`, as the deploy stored it; an entry's `hidden_credentials` and `credential_message` say how many and why, and `normalized_sql` is left out when its `sql` hides one. Of a version deployed before credentials were scanned, which the worker has not scanned yet, the SQL is `not_scanned` and each of those strings is `null`; when the worker's scan of the version ran out of time, the SQL it did not reach is `scan_incomplete`, which says to deploy the same commit again.",
         "operationId": "get_project_version_api_v1_environments__env__project_versions__project_version_id__get",
         "parameters": [
           {
@@ -19479,6 +19479,205 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/OrphansOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/environments/{env}/stored-credentials": {
+      "get": {
+        "tags": [
+          "deploys"
+        ],
+        "summary": "List the lines of stored project versions that look like a credential, newest first",
+        "description": "The scan of the versions deployed before credentials were scanned finds them; each is one line of one file of one repository, in every stored version that holds it, until someone marks it rotated. Never a value: the file, line, rule and commit. Needs `READ_ENVIRONMENT`. Answers 404 when the environment does not exist.",
+        "operationId": "list_stored_credentials_api_v1_environments__env__stored_credentials_get",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "At most 200 stored versions' lines, grouped.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StoredCredentialListOut"
+                  },
+                  "title": "Response List Stored Credentials Api V1 Environments  Env  Stored Credentials Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/environments/{env}/stored-credentials/{credential_id}/rotated": {
+      "post": {
+        "tags": [
+          "deploys"
+        ],
+        "summary": "Say that a stored credential was rotated, so it is no longer listed",
+        "description": "Marks every stored version's row of the same repository, file, line and rule, with who and when, and records `CREDENTIAL_ROTATED` in the audit log. A later scan that finds the line in another stored version lists it again. Rotate the credential where it was issued first: this changes nothing in storage. Needs `MANAGE_ENVIRONMENT`; a browser session whose last passkey touch is older than 15 minutes is asked for one first (403 `StepUpRequired`); a token never is. Answers 404 when the environment or the row does not exist there.",
+        "operationId": "mark_stored_credential_rotated_api_v1_environments__env__stored_credentials__credential_id__rotated_post",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "credential_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Credential Id"
+            },
+            "description": "The `id` the list or Needs your attention gave."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "How many rows were marked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoredCredentialRotatedOut"
                 }
               }
             }
@@ -28602,7 +28801,7 @@
           "home"
         ],
         "summary": "Show what needs your attention",
-        "description": "Everyone sees the jobs whose newest finished run failed in the last seven days, in every environment they may read (`READ_ENVIRONMENT`), by the rule of `GET /api/v1/runs/failed`, and there the repositories whose newest finished deploy or rollback failed (dry runs do not count). A job, deploy or check that failed several times in a row is one row: the newest failure, with `count` and `since` saying how many and since when. An administrator also sees the late tables, the checks whose newest result failed or errored, the open recovery links, the lost workers, their own queries that failed in that time, and every namespace or table name with a dot inside one part, which no query can name until it is renamed (`legacy_name`, with the command that renames it in `command`). Anyone else also sees the late tables and failed checks among the tables they read in the last seven days or opened, and their own queries that failed in that time. A row you may no longer read is left out, never refused. At most 50 rows, newest first. A task or CI token is refused with 403: this is a person's list.",
+        "description": "Everyone sees the jobs whose newest finished run failed in the last seven days, in every environment they may read (`READ_ENVIRONMENT`), by the rule of `GET /api/v1/runs/failed`, and there the repositories whose newest finished deploy or rollback failed (dry runs do not count). A job, deploy or check that failed several times in a row is one row: the newest failure, with `count` and `since` saying how many and since when. Everyone who may read an environment also sees there each line of a project version deployed before credentials were scanned that looks like a credential (`credential_stored`, with `credential` naming the file, line, rule and commit), until someone who may manage the environment marks it rotated (`credential.actions` holds `rotate` for them; `POST /api/v1/environments/{env}/stored-credentials/{id}/rotated`). An administrator also sees the late tables, the checks whose newest result failed or errored, the open recovery links, the lost workers, their own queries that failed in that time, and every namespace or table name with a dot inside one part, which no query can name until it is renamed (`legacy_name`, with the command that renames it in `command`). Anyone else also sees the late tables and failed checks among the tables they read in the last seven days or opened, and their own queries that failed in that time. A row you may no longer read is left out, never refused. At most 50 rows, newest first. A task or CI token is refused with 403: this is a person's list.",
         "operationId": "read_attention_api_v1_home_attention_get",
         "parameters": [
           {
@@ -30047,10 +30246,11 @@
               "query_failed",
               "recovery_link_open",
               "worker_lost",
+              "credential_stored",
               "legacy_name"
             ],
             "title": "Kind",
-            "description": "`run_failed` (a job's newest finished run failed), `deploy_failed` (a repository's newest finished deploy or rollback there failed), `table_late` (its freshness signal fired), `check_failed` (a check's newest result failed or errored), `query_failed` (one of your own queries failed), `recovery_link_open`, `worker_lost` or `legacy_name` (a namespace or table name with a dot inside one part, which no query can name until it is renamed); the last three only for administrators, failed runs and deploys for everyone who may read the environment."
+            "description": "`run_failed` (a job's newest finished run failed), `deploy_failed` (a repository's newest finished deploy or rollback there failed), `table_late` (its freshness signal fired), `check_failed` (a check's newest result failed or errored), `query_failed` (one of your own queries failed), `recovery_link_open`, `worker_lost`, `credential_stored` (a version deployed before credentials were scanned holds a line that looks like one: rotate it) or `legacy_name` (a namespace or table name with a dot inside one part, which no query can name until it is renamed); recovery links, workers and names to rename only for administrators, failed runs and deploys and stored credentials for everyone who may read the environment."
           },
           "environment": {
             "anyOf": [
@@ -30097,6 +30297,17 @@
             ],
             "title": "Since",
             "description": "When the first of those failures ended; `null` when `count` is 1."
+          },
+          "credential": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoredCredentialOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For `credential_stored`, the file, line, rule and commit (the title is the path, the ref the newest version's id, `at` when the scan found it); `null` for every other kind."
           },
           "command": {
             "anyOf": [
@@ -30278,7 +30489,8 @@
           "PROFILE_PICTURE_SET",
           "PROFILE_PICTURE_REMOVED",
           "REPOSITORY_PROBE_REQUESTED",
-          "DEPLOY_KEY_GENERATED"
+          "DEPLOY_KEY_GENERATED",
+          "CREDENTIAL_ROTATED"
         ],
         "title": "AuditEventFilter"
       },
@@ -30563,6 +30775,7 @@
           "PROFILE_PICTURE_REMOVED",
           "REPOSITORY_PROBE_REQUESTED",
           "DEPLOY_KEY_GENERATED",
+          "CREDENTIAL_ROTATED",
           "UNKNOWN"
         ],
         "title": "AuditEventType",
@@ -32882,6 +33095,49 @@
         "title": "DeployCreate",
         "description": "Request body for a deploy, dry run or rollback."
       },
+      "DeployCredentialOut": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "The file's path in the repository."
+          },
+          "line": {
+            "type": "integer",
+            "title": "Line",
+            "description": "The line, from 1."
+          },
+          "rule": {
+            "type": "string",
+            "title": "Rule",
+            "description": "The id of the gitleaks rule that matched, such as `aws-access-token`."
+          },
+          "excused": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "inline",
+                  "allow"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excused",
+            "description": "`inline` (a `lakana: not-a-secret` comment on the line), `allow` (a pattern of `secrets_scan: allow:`) or `null`: not excused, so the deploy warned (or refused) and Lakana shows the value as `••••`."
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "line",
+          "rule"
+        ],
+        "title": "DeployCredentialOut",
+        "description": "A line of a deploy's project files that looked like a credential."
+      },
       "DeployJobStartOut": {
         "properties": {
           "job": {
@@ -33341,6 +33597,14 @@
             "type": "array",
             "title": "Actions",
             "description": "The words of what the caller's rights allow on it: ``rollback`` and ``undeploy`` (to undeploy its repository from the environment). Rights only, as for a table's `actions`: offer a control only when the word is listed and the deploy's state allows it (Roll back for a succeeded deploy, Undeploy for the one that made the repository's current version); the server decides every request again."
+          },
+          "credentials": {
+            "items": {
+              "$ref": "#/components/schemas/DeployCredentialOut"
+            },
+            "type": "array",
+            "title": "Credentials",
+            "description": "Each line of the deploy's or dry run's project files that looked like a credential, those a comment or `secrets_scan: allow:` excused included; empty for a rollback and a run from before credentials were scanned."
           }
         },
         "type": "object",
@@ -41663,6 +41927,145 @@
         "title": "StorageConfigIn",
         "description": "Storage configuration as accepted from a client."
       },
+      "StoredCredentialListOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "What `POST …/stored-credentials/{id}/rotated` takes."
+          },
+          "repository": {
+            "type": "string",
+            "title": "Repository",
+            "description": "The repository's name."
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "The file's path in the repository."
+          },
+          "line": {
+            "type": "integer",
+            "title": "Line",
+            "description": "The line, from 1."
+          },
+          "rule": {
+            "type": "string",
+            "title": "Rule",
+            "description": "The id of the gitleaks rule that matched, such as `aws-access-token`."
+          },
+          "commit": {
+            "type": "string",
+            "title": "Commit",
+            "description": "The commit of the newest stored version that holds it."
+          },
+          "versions": {
+            "type": "integer",
+            "title": "Versions",
+            "description": "How many stored versions hold it."
+          },
+          "project_version_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Project Version Id",
+            "description": "The newest stored version that holds it."
+          },
+          "found_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Found At",
+            "description": "When the scan found it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "repository",
+          "path",
+          "line",
+          "rule",
+          "commit",
+          "versions",
+          "project_version_id",
+          "found_at"
+        ],
+        "title": "StoredCredentialListOut",
+        "description": "One line of `GET …/stored-credentials`.\n\nThe fields of `StoredCredentialLineOut`, and:"
+      },
+      "StoredCredentialOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "What `POST …/stored-credentials/{id}/rotated` takes."
+          },
+          "repository": {
+            "type": "string",
+            "title": "Repository",
+            "description": "The repository's name."
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "The file's path in the repository."
+          },
+          "line": {
+            "type": "integer",
+            "title": "Line",
+            "description": "The line, from 1."
+          },
+          "rule": {
+            "type": "string",
+            "title": "Rule",
+            "description": "The id of the gitleaks rule that matched, such as `aws-access-token`."
+          },
+          "commit": {
+            "type": "string",
+            "title": "Commit",
+            "description": "The commit of the newest stored version that holds it."
+          },
+          "versions": {
+            "type": "integer",
+            "title": "Versions",
+            "description": "How many stored versions hold it."
+          },
+          "actions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Actions",
+            "description": "`rotate` when you may manage the environment, so may mark it rotated."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "repository",
+          "path",
+          "line",
+          "rule",
+          "commit",
+          "versions"
+        ],
+        "title": "StoredCredentialOut",
+        "description": "The line a `credential_stored` row of Needs your attention is about.\n\nThe fields of `StoredCredentialLineOut`, and:"
+      },
+      "StoredCredentialRotatedOut": {
+        "properties": {
+          "marked": {
+            "type": "integer",
+            "title": "Marked",
+            "description": "How many rows (one per stored version) were marked; 0 when someone marked them before."
+          }
+        },
+        "type": "object",
+        "required": [
+          "marked"
+        ],
+        "title": "StoredCredentialRotatedOut",
+        "description": "What marking a stored credential rotated did."
+      },
       "SubjectPrincipalOut": {
         "properties": {
           "id": {
@@ -41857,7 +42260,9 @@
                 "enum": [
                   "restricted",
                   "not_recorded",
-                  "too_large"
+                  "too_large",
+                  "not_scanned",
+                  "scan_incomplete"
                 ]
               },
               {
@@ -41865,7 +42270,7 @@
               }
             ],
             "title": "Reason",
-            "description": "Why `content` is `null`: `restricted` (the reader does not pass the content rule), `not_recorded` (the deployed version has no record of the file) or `too_large` (over 1 MiB); `null` with content and for a table no deployment defines."
+            "description": "Why `content` is `null`: `restricted` (the reader does not pass the content rule), `not_recorded` (the deployed version has no record of the file), `too_large` (over 1 MiB), `not_scanned` (a version deployed before credentials were scanned, which the worker has not scanned yet) or `scan_incomplete` (the worker's scan of that version ran out of time before this file; deploying the same commit again scans it in full); `null` with content and for a table no deployment defines."
           },
           "message": {
             "anyOf": [
@@ -41878,6 +42283,24 @@
             ],
             "title": "Message",
             "description": "The sentence for `reason`, naming no table, or `null`."
+          },
+          "hidden_credentials": {
+            "type": "integer",
+            "title": "Hidden Credentials",
+            "default": 0,
+            "description": "How many values of `content` are shown as `••••` because they look like credentials; the stored file keeps them. `0` when nothing is hidden."
+          },
+          "hidden_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hidden Message",
+            "description": "The sentence that says why they are hidden and what to do, or `null`."
           }
         },
         "type": "object",
@@ -42573,6 +42996,24 @@
             ],
             "title": "Content Message",
             "description": "What `content_reason` means and what to do, in one sentence; `None` when it is `None`."
+          },
+          "hidden_credentials": {
+            "type": "integer",
+            "title": "Hidden Credentials",
+            "default": 0,
+            "description": "How many values of a view's `sql` are shown as `••••` because they look like credentials; `0` when none is."
+          },
+          "credential_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Message",
+            "description": "Why they are hidden and what to do; `None` when nothing is."
           },
           "snapshot_id": {
             "anyOf": [

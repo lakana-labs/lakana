@@ -360,10 +360,11 @@ def _counting(session: Session, call: Callable[[], object]) -> int:
     return len(seen)
 
 
-_FIXED_STATEMENTS = 21
+_FIXED_STATEMENTS = 22
 """What a project version costs apart from the files it shows (#589: 63 statements for one
 asset and 882 for 40 before the gate was batched); the rows of the files shown are inserted
-together, so today the count does not grow with them at all."""
+together, so today the count does not grow with them at all. One of them reads the stored
+credential spans of every string it shows (#561), at most 500 a statement."""
 
 
 @pytest.mark.parametrize("assets", [1, 12, 40])
@@ -388,8 +389,9 @@ def test_a_project_version_costs_a_fixed_number_of_statements_plus_one_per_file(
     assert withheld <= _FIXED_STATEMENTS
 
 
-_DEFINED_IN_STATEMENTS = 20
-"""What one "Defined in" call costs once its read is recorded, whatever the environment holds."""
+_DEFINED_IN_STATEMENTS = 21
+"""What one "Defined in" call costs once its read is recorded, whatever the environment holds;
+one statement reads the file's stored credential spans (#561)."""
 
 
 def test_defined_in_reads_only_the_tables_its_file_uses(session: Session) -> None:

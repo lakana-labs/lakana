@@ -129,8 +129,27 @@ from lakana_core.projects.checks import (
     manifest_checks,
     may_read_every,
 )
+from lakana_core.projects.credential_scan import (
+    ScanRecord,
+    Span,
+    StoredFinding,
+    deploy_warnings,
+    hidden_message,
+    text_key,
+)
+from lakana_core.projects.credential_texts import (
+    TextHider,
+    manifest_strings,
+    store_spans,
+    stored_spans,
+)
 from lakana_core.projects.dag import ProjectGraph
-from lakana_core.projects.definition import REASON_MESSAGES, ContentGate, DefinitionReason
+from lakana_core.projects.definition import (
+    REASON_MESSAGES,
+    ContentGate,
+    DefinitionReason,
+    withheld_reason,
+)
 from lakana_core.projects.deploy_jobs import (
     OUTCOME_PENDING,
     DeployJobStart,
@@ -513,26 +532,79 @@ _CONTENT_KEYS = ("sql", "normalized_sql")
 """The keys of a project version's entry that hold a file's text (or its digest)."""
 
 
+def _found(stored: object) -> tuple[StoredFinding, ...]:
+    """Read the findings of a stored scan record.
+
+    Parameters
+    ----------
+    stored
+        The run's `credential_scan_json`.
+
+    Returns
+    -------
+    tuple of StoredFinding
+        Its findings; empty without a record.
+    """
+    record = ScanRecord.from_json(stored)
+    return () if record is None else record.found
+
+
 def _gate_content(
-    entry: dict[str, Any], reason: DefinitionReason | None, shown_files: set[tuple[str, str]]
+    entry: dict[str, Any],
+    reason: DefinitionReason | None,
+    shown_files: set[tuple[str, str]],
+    hider: TextHider,
+    texts: tuple[str, ...],
 ) -> None:
-    """Apply the content gate's outcome to an asset or check entry of a project version.
+    """Apply the content gate's outcome, and the stored credential spans, to an entry.
 
     Parameters
     ----------
     entry
-        The entry, changed in place.
+        An asset or check entry of a project version, changed in place.
     reason
-        Why its text is withheld, or `None` when it is shown.
+        Why its SQL is withheld, or `None` when the content gate shows it.
     shown_files
         The `(table, path)` of each file shown; the entry's is added when shown. A caller
         passes `None` as `reason` only for an entry whose table and path are strings.
+    hider
+        The version's stored spans (`TextHider`). In SQL that is shown, each value that looks like
+        a credential is shown as ``••••``; `normalized_sql`, regenerated from `sql` without its
+        comments, is withheld when `sql` hides one. SQL without a stored row has not been scanned
+        and is withheld (`not_scanned`, or `scan_incomplete` when the version's scan ran out of
+        time).
+    texts
+        The entry's other keys whose strings are shown whatever the gate says (`metadata` of an
+        asset, `description` of a check); a string that has not been scanned becomes `None`.
     """
+    path = entry.get("path") if isinstance(entry.get("path"), str) else None
+    before = hider.hidden
+    for key in texts:
+        if key in entry:
+            entry[key] = hider.value(entry[key], path)
     if reason is None:
-        shown_files.add((entry["table"], entry["path"]))
-    else:
+        at = hider.hidden
+        shown: dict[str, str | None] = {}
+        sql = entry.get("sql")
+        if isinstance(sql, str):
+            shown["sql"] = hider.text(sql, path)
+        normalized = entry.get("normalized_sql")
+        if hider.hidden > at:
+            entry.pop("normalized_sql", None)
+        elif isinstance(normalized, str):
+            shown["normalized_sql"] = hider.text(normalized, path)
+        if None in shown.values():
+            reason = withheld_reason(hider)
+            hider.hidden = at
+        else:
+            entry.update(shown)
+            shown_files.add((entry["table"], entry["path"]))
+    if reason is not None:
         for key in _CONTENT_KEYS:
             entry.pop(key, None)
+    hidden = hider.hidden - before
+    entry["hidden_credentials"] = hidden
+    entry["credential_message"] = hidden_message(hidden)
     entry["content_reason"] = None if reason is None else reason.value
     entry["content_message"] = None if reason is None else REASON_MESSAGES[reason]
 
@@ -716,6 +788,7 @@ def _visible_checks(
     gate: ContentGate,
     checks: object,
     shown_files: set[tuple[str, str]],
+    hider: TextHider,
 ) -> list[dict[str, Any]]:
     """Withhold the SQL of every check the reader may not see.
 
@@ -732,6 +805,8 @@ def _visible_checks(
         The manifest's `checks`; untrusted.
     shown_files
         The `(table, path)` of each file whose text is shown; a check shown is added.
+    hider
+        The version's stored credential spans (`_gate_content`).
 
     Returns
     -------
@@ -779,7 +854,13 @@ def _visible_checks(
                 defines=False,
             )
         )
-        _gate_content(entry, None if passes else DefinitionReason.RESTRICTED, shown_files)
+        _gate_content(
+            entry,
+            None if passes else DefinitionReason.RESTRICTED,
+            shown_files,
+            hider,
+            ("description",),
+        )
         visible.append(entry)
     return visible
 
@@ -982,6 +1063,10 @@ class DeployRunView:
     jobs
         The sorted names of the jobs the run's project version defines (`DeployService.get`
         only); `None` when the run made no project version, and in a listing.
+    credentials
+        Each line of the run's project files that looked like a credential, excused ones
+        included, with why (`credential_scan.ScanRecord`); empty for a rollback and a run from
+        before credentials were scanned.
     """
 
     id: uuid.UUID
@@ -1007,6 +1092,7 @@ class DeployRunView:
     submitted_by: str | None = None
     jobs: tuple[str, ...] | None = None
     commit_subject: str | None = None
+    credentials: tuple[StoredFinding, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1365,6 +1451,7 @@ class DeployService:
                 repository=repo_name,
                 environment=env_name,
             ),
+            credentials=_found(run.credential_scan_json),
         )
 
     def _names_of(self, runs: Collection[DeployRun]) -> dict[uuid.UUID, tuple[str, str]]:
@@ -3335,9 +3422,11 @@ class DeployService:
         the version's current source-map row (none, or one of another `gate_version`, is
         `not_recorded`), a check on the tables its SQL names. Every entry gets
         `content_reason` and `content_message` (both `None` when the SQL is shown); a withheld
-        entry loses `sql` and `normalized_sql`. Each file shown is recorded as `SOURCE_VIEWED`
-        first, once per reader, table, commit and path within the window, and nothing is returned
-        when that fails.
+        entry loses `sql` and `normalized_sql`. In SQL that is shown, each value that looks
+        like a credential is shown as ``••••`` (the version's scan record), counted in the
+        entry's `hidden_credentials` with the reason in `credential_message`. Each file shown
+        is recorded as `SOURCE_VIEWED` first, once per reader, table, commit and path within the
+        window, and nothing is returned when that fails.
 
         Parameters
         ----------
@@ -3389,7 +3478,17 @@ class DeployService:
             )
         }
         shown_files: set[tuple[str, str]] = set()
+        record = ScanRecord.from_json(version.credential_scan_json)
+        hider = TextHider.of(
+            stored_spans(
+                self._session,
+                [text_key(text) for text, _ in manifest_strings(version.manifest_json)],
+            ),
+            record,
+        )
         manifest = dict(version.manifest_json)
+        if "config" in manifest:
+            manifest["config"] = hider.value(manifest["config"], "lakana.yaml")
         may_read = _ReadableNames(self._authz, p, environment)
         may_read.prefetch(_manifest_names(manifest))
         gate = ContentGate(self._session, self._authz, p, environment)
@@ -3429,11 +3528,13 @@ class DeployService:
                 reason = DefinitionReason.RESTRICTED
             else:
                 reason = None
-            _gate_content(entry, reason, shown_files)
+            _gate_content(entry, reason, shown_files, hider, ("metadata",))
             assets.append(entry)
         manifest["assets"] = assets
         if "checks" in manifest:
-            manifest["checks"] = _visible_checks(may_read, gate, manifest["checks"], shown_files)
+            manifest["checks"] = _visible_checks(
+                may_read, gate, manifest["checks"], shown_files, hider
+            )
         edges = manifest.get("edges", [])
         # An edge into a hidden asset reveals what its SQL reads; an edge from a table the
         # reader may not read can come from `references:` alone, and reveals the target that
@@ -5011,6 +5112,8 @@ class DeployService:
         checks: Mapping[str, object] | None = None,
         code_bytes: int | None = None,
         files: Sequence[ProjectFileRecord] = (),
+        credentials: ScanRecord | None = None,
+        credential_texts: Mapping[str, list[Span]] | None = None,
     ) -> JobVersion:
         """Record a successful deploy in one transaction.
 
@@ -5050,6 +5153,15 @@ class DeployService:
         files
             The source map's records (`source_map_records`), written for the new or the reused
             version after every `tables` lock (`write_source_map`); empty records none.
+        credentials
+            What looked like a credential in the commit's project files (`scan_archive`),
+            stored on the run and on the new or reused version, with a warning per flagged line
+            first among the run's warnings; `None` records none.
+        credential_texts
+            The spans of the texts Lakana will show of the version
+            (`credential_texts.version_spans`), stored before the catalog's texts are written,
+            so those are written hidden. Required with `credentials`: a version with a scan
+            record shows a text without stored spans as it is.
 
         Returns
         -------
@@ -5132,6 +5244,7 @@ class DeployService:
             db_now(self._session),
         )
         run.warnings_json = [
+            *(deploy_warnings(credentials) if credentials is not None else ()),
             *schedules,
             *self._impact_warnings(
                 p,
@@ -5144,7 +5257,14 @@ class DeployService:
                 p, run, names[0], previous.manifest_json if previous is not None else None, manifest
             ),
         ]
-        sync_project_descriptions(self._session, environment_id, manifest)
+        if credential_texts:
+            store_spans(self._session, credential_texts)
+        sync_project_descriptions(
+            self._session,
+            environment_id,
+            manifest,
+            credentials,
+        )
         clear_removed_models(
             self._session,
             environment_id,
@@ -5153,6 +5273,9 @@ class DeployService:
         )
         write_glossary(self._session, environment_id, repository_id, manifest)
         write_source_map(self._session, version, files)
+        if credentials is not None:
+            run.credential_scan_json = credentials.to_json()
+            version.credential_scan_json = credentials.to_json()
         run.job_version_id = version.id
         run.diff_json = diff.to_json()
         run.checks_json = dict(checks) if checks else None
@@ -5170,6 +5293,7 @@ class DeployService:
         worker_id: str | None,
         checks: Mapping[str, object] | None = None,
         manifest: dict[str, Any] | None = None,
+        credentials: ScanRecord | None = None,
     ) -> None:
         """Record a successful dry run: the diff, warnings and an audit event, nothing else.
 
@@ -5188,6 +5312,9 @@ class DeployService:
         manifest
             The manifest the deploy would make current; its job warnings are stored as
             conditionals. `None` for none.
+        credentials
+            What looked like a credential in the commit's project files, stored on the run with a
+            warning per flagged line; `None` records none.
 
         Raises
         ------
@@ -5200,12 +5327,16 @@ class DeployService:
         names = self._require_alive(run)
         self._require_kind(run, DeployKind.DRY_RUN)
         self._hold(run, worker_id)
+        if credentials is not None:
+            run.credential_scan_json = credentials.to_json()
+            run.warnings_json = deploy_warnings(credentials)
         if manifest is not None:
             schedules = self.job_schedule_warnings(
                 run.environment_id, run.repository_id, names[0], manifest, dry_run=True
             )
             current = self.current_job_version(run.environment_id, run.repository_id)
             run.warnings_json = [
+                *(run.warnings_json or ()),
                 *schedules,
                 *self._impact_warnings(
                     p,
@@ -5331,7 +5462,12 @@ class DeployService:
                 target.manifest_json,
             ),
         ]
-        sync_project_descriptions(self._session, environment_id, target.manifest_json)
+        sync_project_descriptions(
+            self._session,
+            environment_id,
+            target.manifest_json,
+            ScanRecord.from_json(target.credential_scan_json),
+        )
         clear_removed_models(
             self._session,
             environment_id,

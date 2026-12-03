@@ -23,7 +23,9 @@ command below is run against a local instance by the documentation's tests.
 
 ## Declare a job
 
-Add a `jobs:` section to `lakana.yaml`:
+Add a `jobs:` section to `lakana.yaml`, and the override to its `environments:` section: a file
+made by `lakana init` already has one, with `secrets_scan: block` for `prod`, and a key may appear
+only once in the file.
 
 <!-- source: docs/examples/run-a-job/project/jobs.yaml -->
 ```yaml
@@ -38,6 +40,8 @@ jobs:
     select: ["bronze.*"]
     schedule: { cron: "15 * * * *" }
 environments:
+  prod:
+    secrets_scan: block
   dev:
     jobs:
       hourly_bronze: { schedule: null }
@@ -306,7 +310,8 @@ becomes a run.
 
 A job can also start by itself right after a deploy, for example to rebuild the tables whose SQL
 the deploy just changed. Add `on_deploy: true` to it. This guide's second example,
-`docs/examples/run-after-deploy/`, has the project:
+`docs/examples/run-after-deploy/`, has the project (its `prod` override sits beside the
+`secrets_scan: block` that `lakana init` wrote):
 
 <!-- source: docs/examples/run-after-deploy/project/jobs.yaml -->
 ```yaml
@@ -317,6 +322,7 @@ jobs:
     on_deploy: true
 environments:
   prod:
+    secrets_scan: block
     jobs:
       refresh: { on_deploy: false }
 ```

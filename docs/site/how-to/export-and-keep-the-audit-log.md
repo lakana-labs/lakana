@@ -23,7 +23,7 @@ in the `AuditEventType` of `lakana_core.models`; in groups:
 | Policies | `ROW_FILTER_*`, `COLUMN_MASK_*` |
 | Secrets and connections | `SECRET_*`, `CONNECTION_*`, `PACKAGE_INDEX_*`, `REPOSITORY_*` |
 | Environments, namespaces and tables | `ENVIRONMENT_*`, `NAMESPACE_CREATED`, `NAMESPACE_DROPPED`, `NAMESPACE_RENAMED`, `TABLE_CREATED` (an external table registered), `TABLE_RENAMED`, `TABLE_WRITE`, `TABLE_APPENDED`, `TABLE_SCHEMA_CHANGED`, `TABLE_MAINTAINED`, `TABLE_DROPPED`, `TABLE_UNDROPPED`, `TABLE_REBUILT`, `TABLE_PURGED`, `TABLE_ROLLED_BACK`, `TABLE_RETENTION_*`, `TABLE_KEPT*`, `TABLE_DESCRIBED`, `COLUMN_DESCRIBED`, `TABLE_LOCATION_ABANDONED`, `ORPHANED_LOCATIONS_DELETED` |
-| Code and runs | `DEPLOYED`, `DEPLOY_DRY_RUN`, `ROLLED_BACK`, `UNDEPLOYED`, `RUN_*`, `RUN_AS_*`, `BREAK_GLASS_WRITE`, `CHECK_FAILED`, `JOB_*`, `NOTIFICATION_*` |
+| Code and runs | `DEPLOYED`, `DEPLOY_DRY_RUN`, `ROLLED_BACK`, `UNDEPLOYED`, `CREDENTIAL_ROTATED`, `RUN_*`, `RUN_AS_*`, `BREAK_GLASS_WRITE`, `CHECK_FAILED`, `JOB_*`, `NOTIFICATION_*` |
 | Queries | `QUERY_COMPLETED` (also for a query that failed: `detail.status` says), `QUERY_CANCELLED`, `QUERY_RESULT_EXPORTED` (a whole result downloaded as Arrow, CSV or a spreadsheet: the query, `format`, `rows` and `size_bytes`; not a JSON page, nor a pipeline task reading its inputs as Arrow) |
 | Saved queries | `SAVED_QUERY_CREATED`, `SAVED_QUERY_UPDATED`, `SAVED_QUERY_DELETED` (the environment is the securable; `detail` holds the saved query's `id`, `name`, `visibility` and `owner`, never its SQL; a refused change writes none) |
 | Artifacts | `ARTIFACT_*`, among them `ARTIFACT_UPLOAD_ABORTED` (an upload withdrawn before its commit) |

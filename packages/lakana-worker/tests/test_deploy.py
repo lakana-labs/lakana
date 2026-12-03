@@ -46,6 +46,7 @@ from lakana_core.grants.service import GrantService
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.log_events import LogEvent
 from lakana_core.models import (
+    CredentialText,
     DeployKind,
     DeployRun,
     DeployStatus,
@@ -71,6 +72,8 @@ from lakana_core.models import (
     WriteMode,
 )
 from lakana_core.models.table import Table, TableType
+from lakana_core.projects.credential_scan import HIDDEN, text_key
+from lakana_core.projects.credential_texts import stored_spans
 from lakana_core.projects.deploys import CONFLICT_MESSAGE, DeployService
 from lakana_core.projects.glossary import DiscoveredGlossaryFile, parse_glossary
 from lakana_core.projects.issues import ProjectIssue, ProjectValidationError, error_for_reader
@@ -815,16 +818,102 @@ def test_a_failing_cleanup_does_not_fail_a_deploy_that_recorded(
     assert "Could not remove a superseded code tarball" in caplog.text
 
 
-def test_job_time_limit_after_the_upload(
-    session: Session, principal: PrincipalRef, world: World
+def _late_after(monkeypatch: pytest.MonkeyPatch, name: str) -> Callable[[], float]:
+    """Make a clock that passes the deadline once `name` in the deploy module has run.
+
+    Parameters
+    ----------
+    monkeypatch
+        Replaces `lakana_worker.deploy.<name>` with a wrapper.
+    name
+        The function after which the deadline has passed.
+
+    Returns
+    -------
+    Callable[[], float]
+        The clock to give `run_deploy`.
+    """
+    late = [False]
+    real = getattr(deploy_module, name)
+
+    def wrapped(*args: object, **kwargs: object) -> object:
+        late[0] = True
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(deploy_module, name, wrapped)
+    return lambda: time.monotonic() + (1e6 if late[0] else 0)
+
+
+def _calls(monkeypatch: pytest.MonkeyPatch, name: str) -> list[object]:
+    """Count the calls of `name` in the deploy module.
+
+    Parameters
+    ----------
+    monkeypatch
+        Replaces `lakana_worker.deploy.<name>` with a wrapper.
+    name
+        The function.
+
+    Returns
+    -------
+    list
+        One entry per call, filled as the deploy runs.
+    """
+    calls: list[object] = []
+    real = getattr(deploy_module, name)
+
+    def wrapped(*args: object, **kwargs: object) -> object:
+        calls.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(deploy_module, name, wrapped)
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("name", "next_step"),
+    [
+        # The scan's own `should_stop`: without it, the check after validation would stop the
+        # deploy only once the assets were parsed.
+        ("scan_archive", "parse_assets"),
+        # The check after validation: without it, the span pass would stop it.
+        ("layer_issues", "version_texts"),
+        # The span pass's own `should_stop`: without it, the check after the upload would stop
+        # it only once the archive was uploaded.
+        ("version_spans", "code_path"),
+        # The check after the upload: without it, the deploy would be recorded.
+        ("code_path", None),
+    ],
+)
+def test_the_deadline_is_checked_at_each_step(
+    session: Session,
+    principal: PrincipalRef,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    next_step: str | None,
 ) -> None:
-    """The deadline is checked once more after the upload, before anything is recorded."""
-    calls = iter(range(1_000_000))
+    """Past the deadline during a step, the deploy stops right there: the next step never runs.
 
-    def clock() -> float:
-        # 1st: the deadline; 2nd: after validation; 3rd: after the upload.
-        return time.monotonic() + (1e6 if next(calls) >= 2 else 0)
+    Each case proves its own check, since every later one raises the same error.
 
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The deployer.
+    world
+        The fixture's values.
+    monkeypatch
+        For the clock and the step that must not be reached.
+    name
+        The step after whose start the deadline has passed.
+    next_step
+        A function the deploy would call next if this step's check were missing.
+    """
+    clock = _late_after(monkeypatch, name)
+    reached = [] if next_step is None else _calls(monkeypatch, next_step)
     view = DeployService(session, AllowAllAuthorization()).submit(
         principal, "dev", repository="analytics", kind=DeployKind.DEPLOY
     )
@@ -832,27 +921,9 @@ def test_job_time_limit_after_the_upload(
     run = session.get(DeployRun, view.id)
     assert run is not None
     assert run.error_message == "the deploy exceeded its time limit"
+    assert reached == []
     assert session.query(JobVersion).count() == 0
     assert session.query(EnvironmentDeployment).count() == 0
-
-
-def test_job_time_limit_after_validation(
-    session: Session, principal: PrincipalRef, world: World
-) -> None:
-    """The deadline is checked again once validation is done."""
-    calls = iter(range(1_000_000))
-
-    def clock() -> float:
-        return time.monotonic() if next(calls) == 0 else time.monotonic() + 1e6
-
-    view = DeployService(session, AllowAllAuthorization()).submit(
-        principal, "dev", repository="analytics", kind=DeployKind.DEPLOY
-    )
-    run_deploy(session, view.id, AllowAllAuthorization(), _KEY, world.settings, clock)
-    run = session.get(DeployRun, view.id)
-    assert run is not None
-    assert run.error_message == "the deploy exceeded its time limit"
-    assert session.query(JobVersion).count() == 0
 
 
 def test_local_repository_outside_the_current_roots_is_refused(
@@ -4536,6 +4607,210 @@ def test_a_control_character_fails_the_deploy_with_file_and_line(
         in run.error_message
     )
     assert session.scalar(select(func.count()).select_from(ProjectFile)) == 0
+
+
+_AWS = "AKIA" + "Z3MXQ7LPV2KDT4NB"
+"""A made-up AWS key id, put together so that the repository's own gitleaks scan finds none."""
+
+
+def test_a_credential_in_a_project_file_warns_and_is_recorded(
+    session: Session, principal: PrincipalRef, world: World
+) -> None:
+    """By default the deploy goes ahead, names file, line and rule, and records the finding."""
+    commit(
+        world.repo_path,
+        {"assets/silver/keyed.sql": f"SELECT id,\n  '{_AWS}' AS k\nFROM bronze.events\n"},
+    )
+    dry = _submit_and_run(session, principal, world, DeployKind.DRY_RUN)
+    run = _submit_and_run(session, principal, world)
+    for each in (dry, run):
+        assert each.status is DeployStatus.SUCCEEDED, each.error_message
+        assert each.warnings_json is not None
+        assert each.warnings_json[0].startswith(
+            "assets/silver/keyed.sql line 2 looks like it holds a credential "
+            "(rule aws-access-token)"
+        )
+        assert each.credential_scan_json is not None
+        assert each.credential_scan_json["found"] == [
+            {
+                "path": "assets/silver/keyed.sql",
+                "line": 2,
+                "rule": "aws-access-token",
+                "excused": None,
+            }
+        ]
+    version = session.get(JobVersion, run.job_version_id)
+    assert version is not None
+    assert version.credential_scan_json is not None
+    assert version.credential_scan_json == run.credential_scan_json
+    assert version.credential_scan_json["source"] == "deploy"
+    text = f"SELECT id,\n  '{_AWS}' AS k\nFROM bronze.events\n"
+    stored = stored_spans(session, [text_key(text, "assets/silver/keyed.sql")])
+    assert [rule for _, _, rule, _ in stored[text_key(text, "assets/silver/keyed.sql")]] == [
+        "aws-access-token"
+    ]
+
+
+def test_an_environment_that_blocks_refuses_the_deploy_naming_the_line(
+    session: Session, principal: PrincipalRef, world: World
+) -> None:
+    """`secrets_scan: block` for the environment fails the deploy with every flagged line."""
+    commit(
+        world.repo_path,
+        {
+            "lakana.yaml": (
+                "repo: analytics\ndefaults:\n  owner: data-eng\n"
+                "environments:\n  dev:\n    secrets_scan: block\n"
+            ),
+            "assets/silver/keyed.sql": f"SELECT id, '{_AWS}' AS k FROM bronze.events\n",
+        },
+    )
+    run = _submit_and_run(session, principal, world)
+    assert run.status is DeployStatus.FAILED
+    assert run.error_message is not None
+    assert run.error_message.startswith(
+        "assets/silver/keyed.sql:1: looks like it holds a credential (rule aws-access-token), "
+        "and this environment refuses one (`secrets_scan: block` in lakana.yaml)"
+    )
+    assert session.query(JobVersion).count() == 0
+
+
+def test_excused_lines_and_files_deploy_without_a_warning_and_are_recorded(
+    session: Session, principal: PrincipalRef, world: World
+) -> None:
+    """A comment and an allow pattern excuse a match even where the environment blocks."""
+    commit(
+        world.repo_path,
+        {
+            "lakana.yaml": (
+                "repo: analytics\ndefaults:\n  owner: data-eng\nsecrets_scan:\n"
+                "  on_match: block\n  allow: [assets/examples/]\n"
+            ),
+            "assets/silver/keyed.sql": (
+                f"SELECT id, '{_AWS}' AS k -- lakana: not-a-secret\nFROM bronze.events\n"
+            ),
+            "assets/examples/sample.sql": f"SELECT id, '{_AWS}' AS k FROM bronze.events\n",
+        },
+    )
+    run = _submit_and_run(session, principal, world)
+    assert run.status is DeployStatus.SUCCEEDED, run.error_message
+    assert not any("credential" in warning for warning in run.warnings_json or [])
+    assert run.credential_scan_json is not None
+    assert run.credential_scan_json["allow"] == ["assets/examples/"]
+    assert [(f["path"], f["excused"]) for f in run.credential_scan_json["found"]] == [
+        ("assets/examples/sample.sql", "allow"),
+        ("assets/silver/keyed.sql", "inline"),
+    ]
+    view = DeployService(session, AllowAllAuthorization()).get(principal, "dev", run.id)
+    assert [(c.path, c.line, c.rule, c.excused) for c in view.credentials] == [
+        ("assets/examples/sample.sql", 1, "aws-access-token", "allow"),
+        ("assets/silver/keyed.sql", 1, "aws-access-token", "inline"),
+    ]
+
+
+@pytest.mark.parametrize("first_excused", [True, False], ids=["excused first", "excused second"])
+def test_an_excuse_holds_only_for_the_commit_whose_file_says_it(
+    session: Session, principal: PrincipalRef, world: World, first_excused: bool
+) -> None:
+    """The same `lakana.yaml` value with and without the comment, in either order (#561).
+
+    The version whose file excuses the value shows it and does not warn; the other warns and
+    shows it as ``••••``, although both store the same string under the same digest.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The deployer.
+    world
+        The fixture's values.
+    first_excused
+        Whether the first commit is the one that excuses the value.
+    """
+    made_up = "Xk9mQ2vL" + "7pR4wZ8t"
+    url = f"postgresql://etl:{made_up}@db.internal/x"
+    versions = []
+    for excused in (first_excused, not first_excused):
+        comment = "  # lakana: not-a-secret" if excused else ""
+        commit(
+            world.repo_path,
+            {
+                "lakana.yaml": (
+                    "repo: analytics\ndefaults:\n  owner: data-eng\n"
+                    f"properties:\n  source: {url}{comment}\n"
+                )
+            },
+        )
+        run = _submit_and_run(session, principal, world)
+        assert run.status is DeployStatus.SUCCEEDED, run.error_message
+        warned = any("lakana.yaml line 5" in warning for warning in run.warnings_json or [])
+        assert warned is not excused
+        versions.append((excused, run.job_version_id))
+    service = DeployService(session, AllowAllAuthorization())
+    for excused, version_id in versions:
+        assert version_id is not None
+        view = service.job_version(principal, "dev", version_id, window_minutes=60)
+        shown = view.manifest["config"]["properties"]["source"]
+        assert shown == (url if excused else url.replace(made_up, HIDDEN))
+
+
+@pytest.mark.parametrize(
+    "placeholder",
+    ["{password}", "%(password)s", "#{password}", "$(PG_PASSWORD)", ":password", "${PG_PASSWORD}"],
+)
+def test_a_placeholder_in_a_urls_password_deploys_where_the_environment_blocks(
+    session: Session, principal: PrincipalRef, world: World, placeholder: str
+) -> None:
+    """A format string, f-string, Ruby, shell or bind placeholder is no credential.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The deployer.
+    world
+        The fixture's values.
+    placeholder
+        What stands in the password's place.
+    """
+    commit(
+        world.repo_path,
+        {
+            "lakana.yaml": (
+                "repo: analytics\ndefaults:\n  owner: data-eng\n"
+                "environments:\n  dev:\n    secrets_scan: block\n"
+            ),
+            "assets/silver/url.sql": (
+                f"SELECT id, 'postgresql://etl:{placeholder}@db.internal/x' AS u "
+                "FROM bronze.events\n"
+            ),
+        },
+    )
+    run = _submit_and_run(session, principal, world)
+    assert run.status is DeployStatus.SUCCEEDED, run.error_message
+
+
+def test_a_redeploy_that_reuses_a_version_not_scanned_yet_stores_its_own_texts(
+    session: Session, principal: PrincipalRef, world: World
+) -> None:
+    """The reused version keeps the manifest an older release wrote: its strings get rows."""
+    first = _submit_and_run(session, principal, world)
+    version = session.get(JobVersion, first.job_version_id)
+    assert version is not None
+    older = {**version.manifest_json, "config": {"properties": {"team": "written-by-0.23"}}}
+    version.manifest_json = older
+    version.credential_scan_json = None
+    session.execute(delete(CredentialText))
+    session.commit()
+    second = _submit_and_run(session, principal, world)
+    assert second.job_version_id == version.id
+    assert stored_spans(session, [text_key("written-by-0.23")]) == {text_key("written-by-0.23"): []}
+    view = DeployService(session, AllowAllAuthorization()).job_version(
+        principal, "dev", version.id, window_minutes=60
+    )
+    assert view.manifest["config"]["properties"] == {"team": "written-by-0.23"}
 
 
 _SPINE_SQL = (

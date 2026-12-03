@@ -124,6 +124,7 @@ Answer fields: `DeployOut`
 | `jobs` | list of text or null | no | The sorted names of the jobs the deploy's project version defines. Set on the single read only; null in the history, and for a run that made no project version (queued, failed, a dry run). |
 | `job_starts` | list of `DeployJobStartOut` | no | The jobs with `on_deploy: true` that a successful deploy started, by name, each with what came of its start; empty for a run that starts no job (a dry run, a rollback, a failed deploy, a deploy of the commit already current). |
 | `actions` | list of text | no | The words of what the caller's rights allow on it: ``rollback`` and ``undeploy`` (to undeploy its repository from the environment). Rights only, as for a table's `actions`: offer a control only when the word is listed and the deploy's state allows it (Roll back for a succeeded deploy, Undeploy for the one that made the repository's current version); the server decides every request again. |
+| `credentials` | list of `DeployCredentialOut` | no | Each line of the deploy's or dry run's project files that looked like a credential, those a comment or `secrets_scan: allow:` excused included; empty for a rollback and a run from before credentials were scanned. |
 
 ## `GET /api/v1/environments/{env}/deployments`
 
@@ -252,7 +253,9 @@ Show a project version
 
 Shows the version's manifest, limited to what the caller may see. Needs `READ_ENVIRONMENT`. Answers 404 when the environment has no such project version.
 
-An asset's or check's SQL is the text of a project file, so it is shown only under the rule of a table's "Defined in" file: to a reader of every table the file uses, with no row filter or column mask on any of them, for a file that reads no raw path or connection and that Lakana recorded at deploy. Every asset and check carries `content_reason` and `content_message`: both `null` when its SQL is shown, otherwise `restricted` or `not_recorded` and the sentence that says what to do. Each file shown is recorded in the audit log (`SOURCE_VIEWED`); when that fails, the answer is 503 and shows nothing.
+An asset's or check's SQL is the text of a project file, so it is shown only under the rule of a table's "Defined in" file: to a reader of every table the file uses, with no row filter or column mask on any of them, for a file that reads no raw path or connection and that Lakana recorded at deploy. Every asset and check carries `content_reason` and `content_message`: both `null` when its SQL is shown, otherwise `restricted`, `not_recorded`, `not_scanned` or `scan_incomplete` and the sentence that says what to do. Each file shown is recorded in the audit log (`SOURCE_VIEWED`); when that fails, the answer is 503 and shows nothing.
+
+Every value that looks like a credential, in the SQL, in `config` (from `lakana.yaml`), in an asset's `metadata` and in a check's `description`, is shown as `••••`, as the deploy stored it; an entry's `hidden_credentials` and `credential_message` say how many and why, and `normalized_sql` is left out when its `sql` hides one. Of a version deployed before credentials were scanned, which the worker has not scanned yet, the SQL is `not_scanned` and each of those strings is `null`; when the worker's scan of the version ran out of time, the SQL it did not reach is `scan_incomplete`, which says to deploy the same commit again.
 
 Parameters:
 
@@ -319,6 +322,57 @@ Answer fields: `OrphansOut`
 | `orphans` | list of `OrphanOut` | yes | Readable orphans. |
 | `hidden` | whole number | yes | Orphans the caller may not read. |
 | `next_cursor` | text or null | no | Pass back as ``cursor`` for the next page; `None` on the last. |
+
+## `GET /api/v1/environments/{env}/stored-credentials`
+
+List the lines of stored project versions that look like a credential, newest first
+
+The scan of the versions deployed before credentials were scanned finds them; each is one line of one file of one repository, in every stored version that holds it, until someone marks it rotated. Never a value: the file, line, rule and commit. Needs `READ_ENVIRONMENT`. Answers 404 when the environment does not exist.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | Environment name. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `200` | At most 200 stored versions' lines, grouped. | list of `StoredCredentialListOut` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+
+## `POST /api/v1/environments/{env}/stored-credentials/{credential_id}/rotated`
+
+Say that a stored credential was rotated, so it is no longer listed
+
+Marks every stored version's row of the same repository, file, line and rule, with who and when, and records `CREDENTIAL_ROTATED` in the audit log. A later scan that finds the line in another stored version lists it again. Rotate the credential where it was issued first: this changes nothing in storage. Needs `MANAGE_ENVIRONMENT`; a browser session whose last passkey touch is older than 15 minutes is asked for one first (403 `StepUpRequired`); a token never is. Answers 404 when the environment or the row does not exist there.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | Environment name. |
+| `credential_id` | path | yes | text (uuid) | The `id` the list or Needs your attention gave. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `200` | How many rows were marked. | `StoredCredentialRotatedOut` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+
+Answer fields: `StoredCredentialRotatedOut`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `marked` | whole number | yes | How many rows (one per stored version) were marked; 0 when someone marked them before. |
 
 ## `GET /api/v1/deploys`
 

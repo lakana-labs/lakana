@@ -64,7 +64,9 @@ def test_init_writes_the_project_without_prompts(tmp_path: Path) -> None:
     result = invoke(make_state(tmp_path, FakeApi()), "init", str(target))
     assert result.exit_code == 0, result.output
     assert _files(target) == _EXPECTED
-    assert yaml.safe_load((target / "lakana.yaml").read_text())["repo"] == "analytics"
+    config = yaml.safe_load((target / "lakana.yaml").read_text())
+    assert config["repo"] == "analytics"
+    assert config["environments"] == {"prod": {"secrets_scan": "block"}}
     assert "lakana repo add analytics" in result.stdout
 
 
@@ -1594,7 +1596,9 @@ def test_the_medallion_glossary_is_the_glossary_example_unchanged() -> None:
 def test_the_medallion_assets_obey_the_layer_rules_the_template_declares() -> None:
     """Kind and write mode of every asset are allowed by its layer; every asset is described."""
     texts = medallion_files("retail")
-    layers = yaml.safe_load(texts["lakana.yaml"])["layers"]
+    config = yaml.safe_load(texts["lakana.yaml"])
+    assert config["environments"] == {"prod": {"secrets_scan": "block"}}
+    layers = config["layers"]
     assets = [name for name in texts if name.startswith("assets/")]
     assert len(assets) == 13
     for name in assets:

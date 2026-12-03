@@ -900,6 +900,7 @@ def _run_main(
         mock.patch("lakana_worker.__main__.sweep_code_archives"),
         mock.patch("lakana_worker.__main__.sweep_temp_files"),
         mock.patch("lakana_worker.__main__.sweep_project_file_texts"),
+        mock.patch("lakana_worker.__main__.sweep_credentials"),
         mock.patch("lakana_worker.__main__.sweep_table_locations"),
         mock.patch("lakana_worker.__main__.backfill_table_columns"),
         mock.patch("lakana_worker.__main__.bind_legacy_policies"),
@@ -961,6 +962,7 @@ def _housekeeping(
     health_keys: mock.MagicMock | None = None,
     texts: mock.MagicMock | None = None,
     temps: mock.MagicMock | None = None,
+    credentials: mock.MagicMock | None = None,
 ) -> None:
     """Run `main`, then the housekeeping callable it gave the scheduler, once.
 
@@ -994,6 +996,8 @@ def _housekeeping(
         Stands in for `sweep_project_file_texts`; a mock that succeeds when `None`.
     temps
         Stands in for `sweep_temp_files`; a mock that succeeds when `None`.
+    credentials
+        Stands in for `sweep_credentials`; a mock that succeeds when `None`.
     """
     monkeypatch.setenv("LAKANA_DATABASE__URL", f"sqlite:///{tmp_path}/lakana.db")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
@@ -1004,6 +1008,7 @@ def _housekeeping(
         mock.patch("lakana_worker.__main__.sweep_code_archives", code),
         mock.patch("lakana_worker.__main__.sweep_temp_files", temps or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.sweep_project_file_texts", texts or mock.MagicMock()),
+        mock.patch("lakana_worker.__main__.sweep_credentials", credentials or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.sweep_job_fires", fires or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.sweep_table_reads", reads or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.backfill_table_columns", columns or mock.MagicMock()),
@@ -1078,6 +1083,40 @@ def test_a_failing_project_file_sweep_is_logged_and_the_others_still_run(
         )
     assert artifacts.call_count == code.call_count == fires.call_count == 1
     assert "The project file sweep failed (RuntimeError)." in caplog.text
+    assert "sweep_failed" in {getattr(r, "event", None) for r in caplog.records}
+
+
+def test_housekeeping_scans_the_earlier_project_versions_for_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sweep of #561 gets the storage, the step's time and the stop."""
+    from lakana_core.storage.resolver import StorageResolver
+
+    credentials = mock.MagicMock()
+    _housekeeping(
+        tmp_path, monkeypatch, mock.MagicMock(), mock.MagicMock(), credentials=credentials
+    )
+    assert credentials.call_count == 1
+    assert isinstance(credentials.call_args.args[1], StorageResolver)
+    assert credentials.call_args.kwargs["now"] == datetime(2026, 10, 5, 12, 0, tzinfo=UTC)
+    assert credentials.call_args.kwargs["should_stop"]() is False
+
+
+def test_a_failing_credential_scan_is_logged_and_the_others_still_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    texts = mock.MagicMock()
+    with caplog.at_level(logging.WARNING):
+        _housekeeping(
+            tmp_path,
+            monkeypatch,
+            mock.MagicMock(),
+            mock.MagicMock(),
+            texts=texts,
+            credentials=mock.MagicMock(side_effect=RuntimeError("x")),
+        )
+    assert texts.call_count == 1
+    assert "The credential scan of earlier project versions failed (RuntimeError)." in caplog.text
     assert "sweep_failed" in {getattr(r, "event", None) for r in caplog.records}
 
 

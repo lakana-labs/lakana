@@ -533,17 +533,17 @@ def test_the_milestone_pattern_matches_the_names_it_is_meant_to_catch() -> None:
 
 
 CREDENTIALS_SENTENCE = (
-    "A password, token or key typed into a project file is shown to everyone who passes these "
-    "rules, so keep credentials in Lakana's secrets and name them in the file."
+    "A value that looks like a password, token or key, by gitleaks' rules, is shown as `••••`, "
+    "with a note above the file that says so; the rest of its line, and every comment, is shown."
 )
-"""The known gap of "Defined in" that its page must state, word for word."""
+"""What "Defined in" does with a credential (#561), which its page must state, word for word."""
 
 
-def test_the_defined_in_page_states_the_credentials_gap() -> None:
-    """The page says that a credential typed into a file is shown, and where to keep one."""
+def test_the_defined_in_page_states_how_a_credential_is_shown() -> None:
+    """The page says that a credential's value is hidden, and where to keep one."""
     page = (SITE / "how-to" / "see-where-a-table-is-defined.md").read_text(encoding="utf-8")
     assert CREDENTIALS_SENTENCE in " ".join(page.split())
-    assert "(manage-secrets.md" in page
+    assert "(keep-credentials-out-of-project-files.md" in page
 
 
 def test_no_page_holds_an_invisible_format_character() -> None:

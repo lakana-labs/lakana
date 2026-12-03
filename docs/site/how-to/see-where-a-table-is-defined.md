@@ -96,9 +96,11 @@ only when all four of these hold:
 These are checked when you ask, against the rules of that moment (see
 [Access](../reference/access.md), [Filter rows](filter-rows.md) and [Mask a column](mask-a-column.md)).
 
-A password, token or key typed into a project file is shown to everyone who passes these rules, so
-keep credentials in Lakana's secrets and name them in the file. [Manage secrets](manage-secrets.md)
-shows how. Comments in a file are shown too.
+A value that looks like a password, token or key, by gitleaks' rules, is shown as `••••`, with a note
+above the file that says so; the rest of its line, and every comment, is shown. Keep credentials in
+Lakana's secrets and name them in the file:
+[Keep credentials out of project files](keep-credentials-out-of-project-files.md) shows how, and how
+to say that a match is no credential.
 
 ## When the file is not shown
 
@@ -110,6 +112,8 @@ command still succeeds:
 | `restricted` | You do not pass the rules above. Lakana does not say which one, so a file never reveals what it reads. | Open the file in your git host if you have access there, or ask an administrator. |
 | `not_recorded` | Lakana has no record of the file for the deployed version: it was deployed before Lakana kept project files, or its code no longer matches what this release records. | Deploy a new commit. |
 | `too_large` | The file is larger than 1 MiB. | Open it in your git host. |
+| `not_scanned` | The version was deployed before Lakana checked files for credentials, and a worker has not checked it yet. | Try again later, or deploy a new commit. |
+| `scan_incomplete` | The worker's check of that version ran out of time before it reached this file, so a credential in it may also be missing from **Needs your attention**. | Deploy the same commit again: that checks the version in full. A new commit makes a new version and leaves this one as it is. Or open the file in your git host. |
 
 ## Reading a file is recorded
 

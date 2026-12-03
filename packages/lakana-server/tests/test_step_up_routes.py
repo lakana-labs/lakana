@@ -46,6 +46,7 @@ from lakana_core.models import (
     Passkey,
     Principal,
     Repository,
+    StoredCredential,
 )
 from lakana_server.app import create_app
 from lakana_server.settings import Settings, UiConfig
@@ -480,6 +481,48 @@ def _repository(client: TestClient) -> str:
     body = _repository_body()
     _ok(client.post("/api/v1/repositories", headers=AUTH_HEADER, json=body))
     return str(body["name"])
+
+
+def _stored_credential(client: TestClient) -> Request:
+    """Record a credential the upgrade's scan found in a stored version of `dev`, to mark rotated.
+
+    Parameters
+    ----------
+    client
+        The client.
+
+    Returns
+    -------
+    tuple
+        The rotated path and no body.
+    """
+    repository = _repository(client)
+    app = cast(FastAPI, client.app)
+    with Session(app.state.engine) as session:
+        env = session.execute(select(Environment).where(Environment.name == "dev")).scalar_one()
+        repo = session.execute(select(Repository).where(Repository.name == repository)).scalar_one()
+        version = JobVersion(
+            id=uuid.uuid4(),
+            repository_id=repo.id,
+            environment_id=env.id,
+            commit_sha="a" * 40,
+            manifest_json={},
+            code_uri="s3://b/x.tar.gz",
+            code_sha256="0" * 64,
+        )
+        session.add(version)
+        session.flush()
+        row = StoredCredential(
+            job_version_id=version.id,
+            environment_id=env.id,
+            path="assets/gold/f.sql",
+            line=3,
+            rule="aws-access-token",
+            found_at=datetime.now(UTC),
+        )
+        session.add(row)
+        session.commit()
+        return f"/api/v1/environments/dev/stored-credentials/{row.id}/rotated", None
 
 
 def _ssh_repository(client: TestClient) -> str:
@@ -937,6 +980,9 @@ STEP_UP_ROUTES: dict[tuple[str, str], Case] = {
     ("PATCH", "/api/v1/package-indexes/{name}"): Case(
         lambda c: (f"/api/v1/package-indexes/{_index(c)}", {"url": _index_url()}),
         200,
+    ),
+    ("POST", "/api/v1/environments/{env}/stored-credentials/{credential_id}/rotated"): Case(
+        _stored_credential, 200
     ),
     ("POST", "/api/v1/repositories"): Case(
         lambda c: ("/api/v1/repositories", _repository_body()), 201

@@ -19,6 +19,8 @@ from lakana_core.audit.service import AuditService
 from lakana_core.auth import Action, PrincipalRef, Securable
 from lakana_core.errors import PermissionDenied
 from lakana_core.models import AuditEvent, AuditEventType, ProjectFile
+from lakana_core.projects.credential_scan import text_key
+from lakana_core.projects.credential_texts import store_spans
 from lakana_core.projects.definition import (
     NOT_RECORDED_MESSAGE,
     RESTRICTED_MESSAGE,
@@ -411,6 +413,8 @@ def test_the_flat_rest_shape_maps_every_field_of_the_core_answer() -> None:
         "bytes": None,
         "reason": "restricted",
         "message": RESTRICTED_MESSAGE,
+        "hidden_credentials": 0,
+        "hidden_message": None,
     }
 
 
@@ -509,6 +513,8 @@ def test_a_forged_path_in_project_files_is_never_opened(
     ann = person(defs, "ann", "ANALYST")
     with _session(defs) as session:
         session.execute(update(ProjectFile).values(path=forged))
+        # The deploy stores a file's spans under its path; a forged path has its own key.
+        store_spans(session, {text_key(F_TEXT, forged): []})
         session.commit()
     # A first answer loads whatever the route imports lazily; only the second is watched.
     assert defs.get(url("gold.f") + "/file", headers=ann).status_code == 200
@@ -550,4 +556,6 @@ def test_definition_of_a_table_no_project_defines_is_not_defined(defs: TestClien
         "defined": False,
         **{k: None for k in LOCATION_KEYS},
         **{k: None for k in FILE_KEYS},
+        "hidden_credentials": 0,
+        "hidden_message": None,
     }

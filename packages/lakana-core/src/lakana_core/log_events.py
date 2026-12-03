@@ -44,6 +44,7 @@ class LogEvent(StrEnum):
     INTERNAL_ERROR = "internal_error"
     PACKAGE_CACHE_TRIMMED = "package_cache_trimmed"
     PACKAGE_CACHE_OVER_LIMIT = "package_cache_over_limit"
+    CREDENTIAL_STORED = "credential_stored"
 
 
 WHERE: dict[LogEvent, str] = {
@@ -69,6 +70,7 @@ WHERE: dict[LogEvent, str] = {
     LogEvent.INTERNAL_ERROR: "worker",
     LogEvent.PACKAGE_CACHE_TRIMMED: "worker",
     LogEvent.PACKAGE_CACHE_OVER_LIMIT: "worker",
+    LogEvent.CREDENTIAL_STORED: "worker",
 }
 """The process whose log has each code, as the reference table says it."""
 

@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from lakana_core.catalog.descriptions import sync_project_descriptions
 from lakana_core.catalog.glossary import write_glossary
 from lakana_core.models import (
     DeclaredMeasure,
@@ -20,7 +19,7 @@ from lakana_core.models import (
     Table,
 )
 from tests.conftest import AUTH_HEADER
-from tests.server_test_helpers import create_environment
+from tests.server_test_helpers import create_environment, scanned_descriptions
 
 _SEARCH = "/api/v1/environments/dev/search"
 
@@ -314,7 +313,7 @@ def _translated(client: TestClient, translations: dict | None = None) -> None:
     assert created.status_code == 201, created.text
     with Session(client.app.state.engine) as session:
         env = session.scalars(select(Environment.id).where(Environment.name == "dev")).one()
-        sync_project_descriptions(
+        scanned_descriptions(
             session,
             env,
             {
