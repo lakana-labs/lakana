@@ -693,14 +693,20 @@ def test_a_search_text_pages_by_key(world: World) -> None:
 
 @pytest.mark.parametrize("q", ["a\x00b", "a‮b"])
 def test_a_search_text_with_a_control_character_is_refused(world: World, q: str) -> None:
-    with pytest.raises(ValidationError, match="search text"):
+    with pytest.raises(ValidationError, match="search text") as refused:
         world.service.list(world.bob, "dev", q=q)
+    assert "lakana" not in str(refused.value)
 
 
 @pytest.mark.parametrize("q", ["", "   ", "x" * 201])
 def test_an_empty_or_too_long_search_text_is_refused(world: World, q: str) -> None:
     with pytest.raises(ValidationError, match="search text"):
         world.service.list(world.bob, "dev", q=q)
+
+
+def test_another_refused_filter_keeps_its_command_line_hint(world: World) -> None:
+    with pytest.raises(ValidationError, match="lakana term list --env dev"):
+        world.service.list(world.bob, "dev", owner="a\x00b")
 
 
 def test_a_search_text_is_checked_before_the_reader_is_authorized(world: World) -> None:

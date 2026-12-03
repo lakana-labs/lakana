@@ -440,7 +440,9 @@ _MAX_REPOSITORY = 255
 """The longest repository name, the size of its column."""
 
 
-def _check_lookup(what: str, value: str | None, limit: int | None, environment: str) -> None:
+def _check_lookup(
+    what: str, value: str | None, limit: int | None, environment: str, *, hint: bool = True
+) -> None:
     """Refuse a key or filter that no stored term can match, before it reaches the database.
 
     A NUL would otherwise be a driver error on Postgres, and a lone surrogate cannot be encoded.
@@ -456,6 +458,9 @@ def _check_lookup(what: str, value: str | None, limit: int | None, environment: 
         text of any length.
     environment
         The environment's name, for the next step.
+    hint
+        Whether the message ends with the command that lists the terms; `False` for the search
+        text, which a web screen shows and where a command line means nothing.
 
     Raises
     ------
@@ -465,7 +470,7 @@ def _check_lookup(what: str, value: str | None, limit: int | None, environment: 
     """
     if value is None:
         return
-    after = f"; list the terms with: lakana term list --env {environment}"
+    after = f"; list the terms with: lakana term list --env {environment}" if hint else "."
     if limit is not None and len(value) > limit:
         raise ValidationError(
             f"The {what} has {len(value)} characters, more than the {limit} allowed. "
@@ -593,7 +598,7 @@ class GlossaryService:
         """
         _check_lookup("owner filter", owner, None, environment)
         _check_lookup("repository filter", repository, _MAX_REPOSITORY, environment)
-        _check_lookup("search text", q, None, environment)
+        _check_lookup("search text", q, None, environment, hint=False)
         env = self._read_environment(p, environment)
         query = select(GlossaryTerm).where(GlossaryTerm.environment_id == env.id)
         if owner is not None:
