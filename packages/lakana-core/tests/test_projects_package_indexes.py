@@ -1083,6 +1083,7 @@ def test_the_states_of_many_indexes_take_one_read_of_the_secrets(
 ) -> None:
     dev, prod = _environment(session, "dev"), _environment(session, "prod")
     rows = [_named_index(session, f"corp{n}", f"secret-{n}") for n in range(3)]
+    open_index = _named_index(session, "open", None)
     for row in rows:
         _secret(
             session,
@@ -1108,7 +1109,7 @@ def test_the_states_of_many_indexes_take_one_read_of_the_secrets(
     engine = session.get_bind()
     event.listen(engine, "after_cursor_execute", count)
     try:
-        found = service.credentials(admin, rows)
+        found = service.credentials(admin, [*rows, open_index])
     finally:
         event.remove(engine, "after_cursor_execute", count)
 
@@ -1118,3 +1119,4 @@ def test_the_states_of_many_indexes_take_one_read_of_the_secrets(
         "corp1": [("dev", CredentialState.SET), ("prod", CredentialState.NOT_BOUND)],
         "corp2": [("dev", CredentialState.SET), ("prod", CredentialState.MISSING)],
     }
+    assert found[open_index.id] == ()

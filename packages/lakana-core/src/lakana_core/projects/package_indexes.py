@@ -62,7 +62,7 @@ from lakana_core.projects.package_sources import RegisteredIndex, normalize_inde
 from lakana_core.secrets.uses import (
     SecretBindingRefused,
     SecretUse,
-    _bound_to,
+    accepts,
     bind_or_require_named_secrets,
     lock_row,
     record_refusal,
@@ -500,7 +500,7 @@ class PackageIndexService:
                 secret = secrets.get((environment, row.credential_secret))
                 if secret is None:
                     state = CredentialState.MISSING
-                elif _bound_to(secret, use):
+                elif accepts(secret, use):
                     state = CredentialState.SET
                 else:
                     state = CredentialState.NOT_BOUND
