@@ -2900,6 +2900,23 @@ class DeployKeys:
 
 
 @dataclass(frozen=True)
+class PackageIndexCredential:
+    """Whether a package index's credential secret is set in one environment. Never a value.
+
+    Parameters
+    ----------
+    environment
+        The environment's name.
+    state
+        ``set`` (bound to this index), ``not_bound`` (a secret of that name exists there but is
+        not bound to this index, so builds there cannot use it) or ``missing``.
+    """
+
+    environment: str
+    state: str
+
+
+@dataclass(frozen=True)
 class PackageIndex:
     """A registered package index. Carries a secret's name, never a value.
 
@@ -2919,6 +2936,9 @@ class PackageIndex:
         When.
     updated_at
         Last change.
+    credential_environments
+        Whether the credential secret is set in each environment you may read, by name; empty
+        for an index without one, and empty from an older server.
     """
 
     id: str
@@ -2928,6 +2948,7 @@ class PackageIndex:
     created_by: str | None
     created_at: datetime
     updated_at: datetime
+    credential_environments: tuple[PackageIndexCredential, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -10,13 +10,17 @@ name must already be bound to the index. Binding is for someone who may manage s
 `lakana secret bind` or by naming an unbound secret. The URL of an index with a bound secret
 changes only for a principal who has that right.
 A build sends a secret's `password` only to the index it is bound to.
+Whether an index's secret is set in each environment a reader may read (`credentials`) is told
+by name and state only, never a value, and is not audited.
 """
 
 from __future__ import annotations
 
 import shlex
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
 
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
@@ -24,7 +28,13 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from lakana_core.audit.service import AuditService
-from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable
+from lakana_core.auth import (
+    Action,
+    AuthorizationService,
+    PrincipalRef,
+    Securable,
+    permits_each,
+)
 from lakana_core.errors import (
     AlreadyExistsError,
     ConflictError,
@@ -40,12 +50,19 @@ from lakana_core.identifiers import (
     validate_path_component,
 )
 from lakana_core.identity.sessions import require_step_up
-from lakana_core.models import AuditEventType, PackageIndex
+from lakana_core.models import (
+    LIVE_ENVIRONMENT,
+    AuditEventType,
+    Environment,
+    PackageIndex,
+    Secret,
+)
 from lakana_core.projects.lookups import live_environment_names
 from lakana_core.projects.package_sources import RegisteredIndex, normalize_index_url
 from lakana_core.secrets.uses import (
     SecretBindingRefused,
     SecretUse,
+    _bound_to,
     bind_or_require_named_secrets,
     lock_row,
     record_refusal,
@@ -56,6 +73,33 @@ UPDATABLE_FIELDS = frozenset({"url", "credential_secret"})
 """What `PATCH /package-indexes/{name}` may change. The name is fixed."""
 
 _MAX_NAME = 255
+
+
+class CredentialState(StrEnum):
+    """Whether an index's credential secret is set in one environment."""
+
+    SET = "set"
+    """An active secret of that name in the environment is bound to this index."""
+    NOT_BOUND = "not_bound"
+    """One exists but is unbound or bound to another use, so a build refuses it."""
+    MISSING = "missing"
+    """No active secret of that name exists in the environment."""
+
+
+@dataclass(frozen=True)
+class IndexCredential:
+    """The state of an index's credential secret in one environment.
+
+    Parameters
+    ----------
+    environment
+        The environment's name.
+    state
+        Whether the secret is set there.
+    """
+
+    environment: str
+    state: CredentialState
 
 
 def registered_indexes(session: Session) -> tuple[RegisteredIndex, ...]:
@@ -397,6 +441,72 @@ class PackageIndexService:
         return list(
             self._session.execute(select(PackageIndex).order_by(PackageIndex.name)).scalars()
         )
+
+    def credentials(
+        self, p: PrincipalRef, rows: Sequence[PackageIndex]
+    ) -> dict[uuid.UUID, tuple[IndexCredential, ...]]:
+        """Say, per environment `p` may read, whether each index's credential secret is set.
+
+        One read of the live environments, one batch of `READ_ENVIRONMENT` questions
+        (`permits_each`) and one read of the active secrets the indexes name, however many
+        indexes there are. An environment `p` may not read is left out entirely. Never a
+        value; not audited. The caller has authorized reading the indexes.
+
+        Parameters
+        ----------
+        p
+            The reader.
+        rows
+            The indexes.
+
+        Returns
+        -------
+        dict
+            Index id → one `IndexCredential` per live environment `p` may read, by name; an
+            empty tuple for an index without a credential secret. Every id of `rows` is a key.
+        """
+        found: dict[uuid.UUID, tuple[IndexCredential, ...]] = {row.id: () for row in rows}
+        named = {row.credential_secret for row in rows if row.credential_secret is not None}
+        if not named:
+            return found
+        names = sorted(live_environment_names(self._session))
+        answers = permits_each(
+            self._authz,
+            p,
+            [(Action.READ_ENVIRONMENT, Securable.environment_scope(name)) for name in names],
+        )
+        readable = [name for name, may in zip(names, answers, strict=True) if may]
+        if not readable:
+            return found
+        secrets: dict[tuple[str, str], Secret] = {
+            (environment, secret.name): secret
+            for secret, environment in self._session.execute(
+                select(Secret, Environment.name)
+                .join(Environment, Environment.id == Secret.environment_id)
+                .where(
+                    Secret.name.in_(sorted(named)),
+                    Secret.revoked_at.is_(None),
+                    Environment.name.in_(readable),
+                    LIVE_ENVIRONMENT,
+                )
+            ).all()
+        }
+        for row in rows:
+            if row.credential_secret is None:
+                continue
+            use = SecretUse.package_index(row)
+            states = []
+            for environment in readable:
+                secret = secrets.get((environment, row.credential_secret))
+                if secret is None:
+                    state = CredentialState.MISSING
+                elif _bound_to(secret, use):
+                    state = CredentialState.SET
+                else:
+                    state = CredentialState.NOT_BOUND
+                states.append(IndexCredential(environment, state))
+            found[row.id] = tuple(states)
+        return found
 
     def get(self, p: PrincipalRef, name: str) -> PackageIndex:
         """Show one index.

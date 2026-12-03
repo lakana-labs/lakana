@@ -17994,7 +17994,7 @@
           "package-indexes"
         ],
         "summary": "Register a package index",
-        "description": "From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.\n\nRegisters an index that projects may install packages from, by name and URL, optionally with a credential secret. Only a registered URL is accepted. Needs `MANAGE_PACKAGE_INDEX` on the instance. Answers 409 when the name or URL is taken and 422 for a name, URL or secret name that is not valid.",
+        "description": "From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.\n\nRegisters an index that projects may install packages from, by name and URL, optionally with a credential secret. Only a registered URL is accepted. Needs `MANAGE_PACKAGE_INDEX` on the instance. Answers 409 when the name or URL is taken and 422 for a name, URL or secret name that is not valid. The answer says, for each environment you may read, whether the credential secret is set there.",
         "operationId": "create_package_index_api_v1_package_indexes_post",
         "parameters": [
           {
@@ -18084,7 +18084,7 @@
           "package-indexes"
         ],
         "summary": "List package indexes",
-        "description": "Needs `MANAGE_PACKAGE_INDEX` on the instance, or `READ_ENVIRONMENT` on any environment.",
+        "description": "Needs `MANAGE_PACKAGE_INDEX` on the instance, or `READ_ENVIRONMENT` on any environment. Each index says, for each environment you may read, whether its credential secret is set there; an environment you may not read is left out.",
         "operationId": "list_package_indexes_api_v1_package_indexes_get",
         "parameters": [
           {
@@ -18160,7 +18160,7 @@
           "package-indexes"
         ],
         "summary": "Show a package index",
-        "description": "Needs `MANAGE_PACKAGE_INDEX` on the instance, or `READ_ENVIRONMENT` on any environment. Answers 404 when no index has that name.",
+        "description": "Needs `MANAGE_PACKAGE_INDEX` on the instance, or `READ_ENVIRONMENT` on any environment. Answers 404 when no index has that name. The answer says, for each environment you may read, whether the credential secret is set there; an environment you may not read is left out.",
         "operationId": "get_package_index_api_v1_package_indexes__name__get",
         "parameters": [
           {
@@ -18250,7 +18250,7 @@
           "package-indexes"
         ],
         "summary": "Change a package index",
-        "description": "From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.\n\nChanges its URL or credential secret. Needs `MANAGE_PACKAGE_INDEX` on the instance. Answers 404 when no index has that name, 409 when the new URL belongs to another index, and 422 when nothing is given or a field cannot be changed.",
+        "description": "From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.\n\nChanges its URL or credential secret. Needs `MANAGE_PACKAGE_INDEX` on the instance. Answers 404 when no index has that name, 409 when the new URL belongs to another index, and 422 when nothing is given or a field cannot be changed. The answer says, for each environment you may read, whether the credential secret is set there.",
         "operationId": "update_package_index_api_v1_package_indexes__name__patch",
         "parameters": [
           {
@@ -37893,6 +37893,32 @@
         "title": "PackageIndexCreate",
         "description": "Request body for registering a package index."
       },
+      "PackageIndexCredentialOut": {
+        "properties": {
+          "environment": {
+            "type": "string",
+            "title": "Environment",
+            "description": "The environment's name."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "set",
+              "not_bound",
+              "missing"
+            ],
+            "title": "State",
+            "description": "``set`` (an active secret of that name there is bound to this index), ``not_bound`` (one exists but is unbound or bound to another use, so builds there cannot use it) or ``missing``."
+          }
+        },
+        "type": "object",
+        "required": [
+          "environment",
+          "state"
+        ],
+        "title": "PackageIndexCredentialOut",
+        "description": "Whether an index's credential secret is set in one environment. Never a value."
+      },
       "PackageIndexOut": {
         "properties": {
           "id": {
@@ -37947,6 +37973,15 @@
             "format": "date-time",
             "title": "Updated At",
             "description": "Last change."
+          },
+          "credential_environments": {
+            "items": {
+              "$ref": "#/components/schemas/PackageIndexCredentialOut"
+            },
+            "type": "array",
+            "title": "Credential Environments",
+            "default": [],
+            "description": "Whether the credential secret is set in each environment you may read, by name: `set` (bound to this index), `not_bound` (a secret of that name exists there but is not bound to this index, so builds there cannot use it), `missing`. Empty for an index without a credential secret. Never a value."
           }
         },
         "type": "object",

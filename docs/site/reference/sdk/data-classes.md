@@ -1473,6 +1473,16 @@ A registered package index. Carries a secret's name, never a value.
 | `created_by` | `str | None` | Who registered it. |
 | `created_at` | `datetime` | When. |
 | `updated_at` | `datetime` | Last change. |
+| `credential_environments` | `tuple[PackageIndexCredential, ...]` | Whether the credential secret is set in each environment you may read, by name; empty for an index without one, and empty from an older server. |
+
+## `PackageIndexCredential`
+
+Whether a package index's credential secret is set in one environment. Never a value.
+
+| Field | Type | Description |
+|---|---|---|
+| `environment` | `str` | The environment's name. |
+| `state` | `str` | ``set`` (bound to this index), ``not_bound`` (a secret of that name exists there but is not bound to this index, so builds there cannot use it) or ``missing``. |
 
 ## `Passkey`
 

@@ -4034,6 +4034,23 @@ class PackageIndexUpdate(BaseModel):
     credential_secret: str | None = None
 
 
+class PackageIndexCredentialOut(BaseModel):
+    """Whether an index's credential secret is set in one environment. Never a value.
+
+    Parameters
+    ----------
+    environment
+        The environment's name.
+    state
+        ``set`` (an active secret of that name there is bound to this index), ``not_bound`` (one
+        exists but is unbound or bound to another use, so builds there cannot use it) or
+        ``missing``.
+    """
+
+    environment: str
+    state: Literal["set", "not_bound", "missing"]
+
+
 class PackageIndexOut(BaseModel):
     """Response body for a package index. Carries a secret's name, never a value.
 
@@ -4053,6 +4070,11 @@ class PackageIndexOut(BaseModel):
         When.
     updated_at
         Last change.
+    credential_environments
+        Whether the credential secret is set in each environment you may read, by name: `set`
+        (bound to this index), `not_bound` (a secret of that name exists there but is not bound
+        to this index, so builds there cannot use it), `missing`. Empty for an index without a
+        credential secret. Never a value.
     """
 
     id: uuid.UUID
@@ -4062,6 +4084,7 @@ class PackageIndexOut(BaseModel):
     created_by: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
+    credential_environments: list[PackageIndexCredentialOut] = []
 
 
 def _check_connection_secret_values(value: object) -> object:

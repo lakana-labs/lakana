@@ -13,7 +13,7 @@ Register a package index
 
 From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.
 
-Registers an index that projects may install packages from, by name and URL, optionally with a credential secret. Only a registered URL is accepted. Needs `MANAGE_PACKAGE_INDEX` on the instance. Answers 409 when the name or URL is taken and 422 for a name, URL or secret name that is not valid.
+Registers an index that projects may install packages from, by name and URL, optionally with a credential secret. Only a registered URL is accepted. Needs `MANAGE_PACKAGE_INDEX` on the instance. Answers 409 when the name or URL is taken and 422 for a name, URL or secret name that is not valid. The answer says, for each environment you may read, whether the credential secret is set there.
 
 Request body (application/json, required): `PackageIndexCreate`
 
@@ -44,12 +44,13 @@ Answer fields: `PackageIndexOut`
 | `created_by` | text (uuid) or null | yes | Who registered it. |
 | `created_at` | text (date-time) | yes | When. |
 | `updated_at` | text (date-time) | yes | Last change. |
+| `credential_environments` | list of `PackageIndexCredentialOut` | no | Whether the credential secret is set in each environment you may read, by name: `set` (bound to this index), `not_bound` (a secret of that name exists there but is not bound to this index, so builds there cannot use it), `missing`. Empty for an index without a credential secret. Never a value. |
 
 ## `GET /api/v1/package-indexes`
 
 List package indexes
 
-Needs `MANAGE_PACKAGE_INDEX` on the instance, or `READ_ENVIRONMENT` on any environment.
+Needs `MANAGE_PACKAGE_INDEX` on the instance, or `READ_ENVIRONMENT` on any environment. Each index says, for each environment you may read, whether its credential secret is set there; an environment you may not read is left out.
 
 Answers:
 
@@ -64,7 +65,7 @@ Answers:
 
 Show a package index
 
-Needs `MANAGE_PACKAGE_INDEX` on the instance, or `READ_ENVIRONMENT` on any environment. Answers 404 when no index has that name.
+Needs `MANAGE_PACKAGE_INDEX` on the instance, or `READ_ENVIRONMENT` on any environment. Answers 404 when no index has that name. The answer says, for each environment you may read, whether the credential secret is set there; an environment you may not read is left out.
 
 Parameters:
 
@@ -93,6 +94,7 @@ Answer fields: `PackageIndexOut`
 | `created_by` | text (uuid) or null | yes | Who registered it. |
 | `created_at` | text (date-time) | yes | When. |
 | `updated_at` | text (date-time) | yes | Last change. |
+| `credential_environments` | list of `PackageIndexCredentialOut` | no | Whether the credential secret is set in each environment you may read, by name: `set` (bound to this index), `not_bound` (a secret of that name exists there but is not bound to this index, so builds there cannot use it), `missing`. Empty for an index without a credential secret. Never a value. |
 
 ## `PATCH /api/v1/package-indexes/{name}`
 
@@ -100,7 +102,7 @@ Change a package index
 
 From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.
 
-Changes its URL or credential secret. Needs `MANAGE_PACKAGE_INDEX` on the instance. Answers 404 when no index has that name, 409 when the new URL belongs to another index, and 422 when nothing is given or a field cannot be changed.
+Changes its URL or credential secret. Needs `MANAGE_PACKAGE_INDEX` on the instance. Answers 404 when no index has that name, 409 when the new URL belongs to another index, and 422 when nothing is given or a field cannot be changed. The answer says, for each environment you may read, whether the credential secret is set there.
 
 Parameters:
 
@@ -137,6 +139,7 @@ Answer fields: `PackageIndexOut`
 | `created_by` | text (uuid) or null | yes | Who registered it. |
 | `created_at` | text (date-time) | yes | When. |
 | `updated_at` | text (date-time) | yes | Last change. |
+| `credential_environments` | list of `PackageIndexCredentialOut` | no | Whether the credential secret is set in each environment you may read, by name: `set` (bound to this index), `not_bound` (a secret of that name exists there but is not bound to this index, so builds there cannot use it), `missing`. Empty for an index without a credential secret. Never a value. |
 
 ## `DELETE /api/v1/package-indexes/{name}`
 

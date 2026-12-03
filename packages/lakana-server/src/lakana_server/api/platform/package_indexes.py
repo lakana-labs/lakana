@@ -5,13 +5,16 @@ Instance-wide: an index is registered once by an administrator; a project names 
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from fastapi import APIRouter, Depends
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.models import PackageIndex
-from lakana_core.projects.package_indexes import PackageIndexService
+from lakana_core.projects.package_indexes import IndexCredential, PackageIndexService
 from lakana_server.api.platform.schemas import (
     PackageIndexCreate,
+    PackageIndexCredentialOut,
     PackageIndexOut,
     PackageIndexUpdate,
 )
@@ -27,13 +30,16 @@ router = APIRouter(
 )
 
 
-def _to_out(index: PackageIndex) -> PackageIndexOut:
+def _to_out(index: PackageIndex, credentials: Sequence[IndexCredential]) -> PackageIndexOut:
     """Build a response body.
 
     Parameters
     ----------
     index
         The row.
+    credentials
+        Its credential secret's state in each environment the caller may read
+        (`PackageIndexService.credentials`).
 
     Returns
     -------
@@ -48,7 +54,33 @@ def _to_out(index: PackageIndex) -> PackageIndexOut:
         created_by=index.created_by,
         created_at=index.created_at,
         updated_at=index.updated_at,
+        credential_environments=[
+            PackageIndexCredentialOut(environment=entry.environment, state=entry.state.value)
+            for entry in credentials
+        ],
     )
+
+
+def _one(
+    service: PackageIndexService, principal: PrincipalRef, index: PackageIndex
+) -> PackageIndexOut:
+    """Build the body of one index, with its credential states.
+
+    Parameters
+    ----------
+    service
+        The package index service.
+    principal
+        The caller, whose readable environments the states cover.
+    index
+        The row.
+
+    Returns
+    -------
+    PackageIndexOut
+        The body.
+    """
+    return _to_out(index, service.credentials(principal, [index])[index.id])
 
 
 @router.post("", response_model=PackageIndexOut, status_code=201, responses=errors(403, 409))
@@ -65,7 +97,8 @@ def create_package_index(
     Registers an index that projects may install packages from, by name and URL, optionally
     with a credential secret. Only a registered URL is accepted. Needs
     `MANAGE_PACKAGE_INDEX` on the instance. Answers 409 when the name or URL is taken and
-    422 for a name, URL or secret name that is not valid.
+    422 for a name, URL or secret name that is not valid. The answer says, for each
+    environment you may read, whether the credential secret is set there.
 
     Parameters
     ----------
@@ -84,7 +117,7 @@ def create_package_index(
     index = service.create(
         principal, name=body.name, url=body.url, credential_secret=body.credential_secret
     )
-    return _to_out(index)
+    return _one(service, principal, index)
 
 
 @router.get("", response_model=list[PackageIndexOut], responses=errors(403))
@@ -95,6 +128,8 @@ def list_package_indexes(
     """List package indexes.
 
     Needs `MANAGE_PACKAGE_INDEX` on the instance, or `READ_ENVIRONMENT` on any environment.
+    Each index says, for each environment you may read, whether its credential secret is set
+    there; an environment you may not read is left out.
 
     Parameters
     ----------
@@ -108,7 +143,9 @@ def list_package_indexes(
     list of PackageIndexOut
         Sorted by name.
     """
-    return [_to_out(index) for index in service.list_indexes(principal)]
+    indexes = service.list_indexes(principal)
+    credentials = service.credentials(principal, indexes)
+    return [_to_out(index, credentials[index.id]) for index in indexes]
 
 
 @router.get("/{name}", response_model=PackageIndexOut, responses=errors(403, 404))
@@ -120,7 +157,9 @@ def get_package_index(
     """Show a package index.
 
     Needs `MANAGE_PACKAGE_INDEX` on the instance, or `READ_ENVIRONMENT` on any environment.
-    Answers 404 when no index has that name.
+    Answers 404 when no index has that name. The answer says, for each environment you may
+    read, whether the credential secret is set there; an environment you may not read is left
+    out.
 
     Parameters
     ----------
@@ -136,7 +175,7 @@ def get_package_index(
     PackageIndexOut
         The index.
     """
-    return _to_out(service.get(principal, name))
+    return _one(service, principal, service.get(principal, name))
 
 
 @router.patch("/{name}", response_model=PackageIndexOut, responses=errors(403, 404, 409))
@@ -153,7 +192,8 @@ def update_package_index(
 
     Changes its URL or credential secret. Needs `MANAGE_PACKAGE_INDEX` on the instance.
     Answers 404 when no index has that name, 409 when the new URL belongs to another index,
-    and 422 when nothing is given or a field cannot be changed.
+    and 422 when nothing is given or a field cannot be changed. The answer says, for each
+    environment you may read, whether the credential secret is set there.
 
     Parameters
     ----------
@@ -171,7 +211,8 @@ def update_package_index(
     PackageIndexOut
         The updated index.
     """
-    return _to_out(service.update(principal, name, body.model_dump(exclude_unset=True)))
+    index = service.update(principal, name, body.model_dump(exclude_unset=True))
+    return _one(service, principal, index)
 
 
 @router.delete("/{name}", status_code=204, responses=errors(403, 404))

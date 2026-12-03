@@ -5,11 +5,12 @@ from __future__ import annotations
 import dataclasses
 import uuid
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from core_test_helpers import _catalog_with
-from sqlalchemy import delete, event, select
+from sqlalchemy import delete, event, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
@@ -17,6 +18,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from lakana_core.auth import (
     Action,
     AllowAllAuthorization,
+    CiScope,
     PrincipalRef,
     SecurableKind,
     TaskScope,
@@ -37,11 +39,19 @@ from lakana_core.models import (
     AuditEvent,
     AuditEventType,
     Base,
+    Environment,
     PackageIndex,
     Principal,
     PrincipalType,
+    Secret,
+    SecretUseKind,
 )
-from lakana_core.projects.package_indexes import PackageIndexService, registered_indexes
+from lakana_core.projects.package_indexes import (
+    CredentialState,
+    IndexCredential,
+    PackageIndexService,
+    registered_indexes,
+)
 from lakana_core.projects.package_sources import RegisteredIndex
 
 _URL = "https://pkgs.example.org/simple"
@@ -790,3 +800,321 @@ def test_an_update_whose_flush_finds_the_row_gone_is_not_found(
             service.update(admin, "team", changes)
     finally:
         event.remove(session, "before_flush", _gone)
+
+
+def _environment(session: Session, name: str, *, deleted: bool = False) -> Environment:
+    """Insert an environment.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    name
+        Its name.
+    deleted
+        Whether it is deleted (in the trash).
+
+    Returns
+    -------
+    Environment
+        The row.
+    """
+    row = Environment(
+        id=uuid.uuid4(),
+        name=name,
+        storage_root=f"file:///srv/{name}",
+        deleted_at=datetime.now(UTC) if deleted else None,
+    )
+    session.add(row)
+    session.commit()
+    return row
+
+
+def _secret(
+    session: Session,
+    environment: Environment,
+    principal: PrincipalRef,
+    name: str = "corp-pypi",
+    *,
+    kind: SecretUseKind | None = None,
+    target: uuid.UUID | None = None,
+    revoked: bool = False,
+) -> Secret:
+    """Insert a secret row; its encrypted fields are placeholders nobody decrypts here.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    environment
+        Its environment.
+    principal
+        Its creator.
+    name
+        Its name.
+    kind
+        Its use, or `None` for unbound.
+    target
+        The index it is bound to.
+    revoked
+        Whether it is revoked.
+
+    Returns
+    -------
+    Secret
+        The row.
+    """
+    row = Secret(
+        id=uuid.uuid4(),
+        environment_id=environment.id,
+        name=name,
+        ciphertext=b"x",
+        nonce=b"n" * 12,
+        wrapped_data_key=b"k",
+        format_version=2,
+        key_id="env",
+        created_by=principal.id,
+        created_at=datetime.now(UTC),
+        revoked_at=datetime.now(UTC) if revoked else None,
+        use_kind=kind,
+        use_target_id=target,
+    )
+    session.add(row)
+    session.commit()
+    return row
+
+
+def _named_index(
+    session: Session, name: str = "corp", secret: str | None = "corp-pypi"
+) -> PackageIndex:
+    """Register an index row directly, naming a credential secret.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    name
+        Its name.
+    secret
+        The credential secret's name, or `None`.
+
+    Returns
+    -------
+    PackageIndex
+        The row.
+    """
+    row = PackageIndex(
+        id=uuid.uuid4(),
+        name=name,
+        url=f"https://{name}.example.org/simple",
+        credential_secret=secret,
+    )
+    session.add(row)
+    session.commit()
+    return row
+
+
+def _states(
+    service: PackageIndexService, p: PrincipalRef, index: PackageIndex
+) -> list[tuple[str, CredentialState]]:
+    """Read one index's credential states as plain pairs.
+
+    Parameters
+    ----------
+    service
+        The service.
+    p
+        The reader.
+    index
+        The index.
+
+    Returns
+    -------
+    list of tuple
+        ``(environment, state)``, in the order the service gives them.
+    """
+    found = service.credentials(p, [index])
+    assert set(found) == {index.id}
+    return [(entry.environment, entry.state) for entry in found[index.id]]
+
+
+def test_an_index_says_per_environment_whether_its_secret_is_set(
+    session: Session, service: PackageIndexService, admin: PrincipalRef
+) -> None:
+    # Created out of name order, so the answer's order is the service's own.
+    test, prod, dev = (_environment(session, name) for name in ("test", "prod", "dev"))
+    index = _named_index(session)
+    _secret(session, dev, admin, kind=SecretUseKind.PACKAGE_INDEX, target=index.id)
+    _secret(session, prod, admin)
+    _secret(session, test, admin, "other-secret", kind=SecretUseKind.PACKAGE_INDEX, target=index.id)
+
+    assert _states(service, admin, index) == [
+        ("dev", CredentialState.SET),
+        ("prod", CredentialState.NOT_BOUND),
+        ("test", CredentialState.MISSING),
+    ]
+    assert IndexCredential("dev", CredentialState.SET).state.value == "set"
+    assert [state.value for state in CredentialState] == ["set", "not_bound", "missing"]
+
+
+def test_a_secret_bound_to_another_use_is_not_bound_for_this_index(
+    session: Session, service: PackageIndexService, admin: PrincipalRef
+) -> None:
+    dev, prod = _environment(session, "dev"), _environment(session, "prod")
+    index, other = _named_index(session), _named_index(session, "other")
+    _secret(session, dev, admin, kind=SecretUseKind.PACKAGE_INDEX, target=other.id)
+    _secret(session, prod, admin, kind=SecretUseKind.ENVIRONMENT)
+
+    assert _states(service, admin, index) == [
+        ("dev", CredentialState.NOT_BOUND),
+        ("prod", CredentialState.NOT_BOUND),
+    ]
+    assert _states(service, admin, other) == [
+        ("dev", CredentialState.SET),
+        ("prod", CredentialState.NOT_BOUND),
+    ]
+
+
+def test_a_revoked_secret_counts_as_missing(
+    session: Session, service: PackageIndexService, admin: PrincipalRef
+) -> None:
+    dev = _environment(session, "dev")
+    index = _named_index(session)
+    _secret(session, dev, admin, kind=SecretUseKind.PACKAGE_INDEX, target=index.id, revoked=True)
+
+    assert _states(service, admin, index) == [("dev", CredentialState.MISSING)]
+
+
+def _grant_read(session: Session, admin: PrincipalRef, principal: str, environment: str) -> None:
+    """Grant `READ_ENVIRONMENT` on one environment.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    admin
+        Who grants.
+    principal
+        Who receives it.
+    environment
+        The environment.
+    """
+    GrantService(session, AllowAllAuthorization()).grant(
+        admin,
+        principal=principal,
+        action=Action.READ_ENVIRONMENT,
+        kind=SecurableKind.ENVIRONMENT,
+        environment=environment,
+    )
+
+
+def test_only_environments_the_reader_may_read_are_listed(
+    session: Session, admin: PrincipalRef
+) -> None:
+    """Nothing about an environment the reader may not read: no entry, no count, no denial."""
+    dev, prod, _test = (_environment(session, name) for name in ("dev", "prod", "test"))
+    index = _named_index(session)
+    _secret(session, dev, admin)
+    _secret(session, prod, admin, kind=SecretUseKind.PACKAGE_INDEX, target=index.id)
+    reader, manager = _principal(session, "reader"), _principal(session, "manager")
+    _grant_read(session, admin, "reader", "dev")
+    GrantService(session, AllowAllAuthorization()).grant(
+        admin,
+        principal="manager",
+        action=Action.MANAGE_PACKAGE_INDEX,
+        kind=SecurableKind.INSTANCE,
+    )
+    GrantService(session, AllowAllAuthorization()).grant(
+        admin, principal="admin", role=Role.ADMIN, kind=SecurableKind.INSTANCE
+    )
+    service = PackageIndexService(session, GrantAuthorization(session))
+    before = session.execute(select(func.count()).select_from(AuditEvent)).scalar_one()
+
+    assert _states(service, reader, index) == [("dev", CredentialState.NOT_BOUND)]
+    # A manager of indexes who reads no environment is told nothing about any.
+    assert _states(service, manager, index) == []
+    assert _states(service, admin, index) == [
+        ("dev", CredentialState.NOT_BOUND),
+        ("prod", CredentialState.SET),
+        ("test", CredentialState.MISSING),
+    ]
+    # A CI token narrows its principal to deploying: it reads no environment's state.
+    ci = dataclasses.replace(
+        admin,
+        ci_scope=CiScope(
+            token_id=uuid.uuid4(),
+            rule_id=uuid.uuid4(),
+            environment="prod",
+            environment_id=prod.id,
+            repository="repo",
+            repository_id=uuid.uuid4(),
+            kinds=frozenset({"deploy"}),
+            sha=None,
+        ),
+    )
+    assert _states(service, ci, index) == []
+    assert session.execute(select(func.count()).select_from(AuditEvent)).scalar_one() == before
+
+
+def test_a_deleted_environment_is_not_listed(
+    session: Session, service: PackageIndexService, admin: PrincipalRef
+) -> None:
+    dev = _environment(session, "dev")
+    gone = _environment(session, "gone", deleted=True)
+    index = _named_index(session)
+    _secret(session, gone, admin, kind=SecretUseKind.PACKAGE_INDEX, target=index.id)
+    _secret(session, dev, admin, kind=SecretUseKind.PACKAGE_INDEX, target=index.id)
+
+    assert _states(service, admin, index) == [("dev", CredentialState.SET)]
+
+
+def test_an_index_without_a_credential_lists_no_environment(
+    session: Session, service: PackageIndexService, admin: PrincipalRef
+) -> None:
+    _secret(session, _environment(session, "dev"), admin)
+    index = _named_index(session, secret=None)
+
+    assert service.credentials(admin, [index]) == {index.id: ()}
+    assert service.credentials(admin, []) == {}
+
+
+def test_the_states_of_many_indexes_take_one_read_of_the_secrets(
+    session: Session, service: PackageIndexService, admin: PrincipalRef
+) -> None:
+    dev, prod = _environment(session, "dev"), _environment(session, "prod")
+    rows = [_named_index(session, f"corp{n}", f"secret-{n}") for n in range(3)]
+    for row in rows:
+        _secret(
+            session,
+            dev,
+            admin,
+            row.credential_secret or "",
+            kind=SecretUseKind.PACKAGE_INDEX,
+            target=row.id,
+        )
+    _secret(session, prod, admin, "secret-1")
+    statements: list[str] = []
+
+    def count(*args: object) -> None:
+        """Record one executed statement.
+
+        Parameters
+        ----------
+        *args
+            The listener's arguments; the third is the statement.
+        """
+        statements.append(str(args[2]))
+
+    engine = session.get_bind()
+    event.listen(engine, "after_cursor_execute", count)
+    try:
+        found = service.credentials(admin, rows)
+    finally:
+        event.remove(engine, "after_cursor_execute", count)
+
+    assert len([s for s in statements if "FROM secrets" in s]) == 1, statements
+    assert {row.name: [(e.environment, e.state) for e in found[row.id]] for row in rows} == {
+        "corp0": [("dev", CredentialState.SET), ("prod", CredentialState.MISSING)],
+        "corp1": [("dev", CredentialState.SET), ("prod", CredentialState.NOT_BOUND)],
+        "corp2": [("dev", CredentialState.SET), ("prod", CredentialState.MISSING)],
+    }
