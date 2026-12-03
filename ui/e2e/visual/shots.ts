@@ -30,6 +30,7 @@ import { CORP, stubPackageIndexes } from "../packageIndexes";
 import { stubPlaces } from "../places";
 import { SALES_SQL, stubQueries, WEEKLY } from "../queries";
 import { stubRepositories } from "../repositories";
+import { stubSearch } from "../search";
 import { ADMIN_SESSION, askJoinPath, signInAsAdmin } from "../session";
 
 /** One screenshot: a screen, or a state of one. */
@@ -375,6 +376,18 @@ export const SHOTS: readonly Shot[] = [
     },
   },
   {
+    name: "home-palette-search",
+    stub: admin(stubSearch),
+    path: "/",
+    ready: text("daily_sales"),
+    act: async (page) => {
+      await page.keyboard.press("Control+k");
+      await expect(page.getByRole("dialog", { name: "Search" })).toBeVisible();
+      await page.keyboard.type("sta");
+      await expect(page.getByRole("menuitem", { name: /^See all/ })).toBeVisible();
+    },
+  },
+  {
     name: "home-user-menu",
     stub: signInAsAdmin,
     path: "/",
@@ -484,6 +497,38 @@ export const SHOTS: readonly Shot[] = [
     ready: text(/No term .* in .*\./),
   },
   {
+    name: "search-results",
+    stub: admin(stubSearch),
+    path: "/search?q=sta&env=prod",
+    ready: (page) => page.getByRole("region", { name: "Tables · 2" }),
+    phone: true,
+  },
+  {
+    name: "search-results-expanded",
+    stub: admin(stubSearch),
+    path: "/search?q=sta&env=prod",
+    ready: (page) => page.getByRole("region", { name: "Columns · 100+" }),
+    act: async (page) => {
+      const columns = page.getByRole("region", { name: "Columns · 100+" });
+      await columns.getByRole("button", { name: "Show all 100+" }).click();
+      await expect(columns.locator("tbody tr")).toHaveCount(25);
+      // The pointer rests on the corner, not on the row the click's place became.
+      await page.mouse.move(0, 0);
+    },
+  },
+  {
+    name: "search-no-results",
+    stub: admin(stubSearch),
+    path: "/search?q=qq&env=prod",
+    ready: text(/No table, column, run, person, or term in .* matches/),
+  },
+  {
+    name: "search-refused",
+    stub: admin(stubSearch),
+    path: "/search?q=a%00b&env=prod",
+    ready: text("The search text may not contain control characters."),
+  },
+  {
     name: "catalog-error",
     stub: admin(failing("**/api/v1/tables?*")),
     path: "/catalog?env=prod&ns=gold.sales",
@@ -524,6 +569,12 @@ export const SHOTS: readonly Shot[] = [
     phone: true,
   },
   { name: "table-columns", stub: signInAsAdmin, path: `${TABLE}/columns`, ready: text("store_id") },
+  {
+    name: "table-columns-at-column",
+    stub: signInAsAdmin,
+    path: `${TABLE}/columns?column=store_id`,
+    ready: (page) => page.locator("tr[aria-current='true']"),
+  },
   {
     name: "table-preview",
     stub: signInAsAdmin,

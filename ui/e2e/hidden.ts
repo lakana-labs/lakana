@@ -23,7 +23,8 @@ const API_TYPES = apiTypes();
  * Fields `src/api` types as `string` but documents as a code the interface translates (`item`,
  * `causes`, `via`, a check's `outcome`, a failure's `code`, a job's notification `events`, an
  * attempt's `outcome`, a delivery's `event`, a task history entry's `status` and its
- * `failure_code`, a project version's entry's `content_reason` and a check's `on_failure`), by
+ * `failure_code`, a project version's entry's `content_reason`, a check's `on_failure`, and a
+ * search hit's `status` and the `language` of its matching text), by
  * type. An override in one sends the screen down a branch the server
  * never takes, which the named values of a step then miss. A code the interface compares is a
  * union of string literals in `src/api`, which the check finds by type. Every other `string`
@@ -38,6 +39,7 @@ export const STRING_CODES: Readonly<Record<string, readonly string[]>> = {
   InstanceStatusOut: ["causes"],
   NotificationOut: ["event"],
   NotifyOut: ["events"],
+  SearchHitOut: ["language", "status"],
   SessionOut: ["via"],
   TaskAttemptOut: ["outcome"],
   TaskHistoryEntryOut: ["status", "failure_code"],
@@ -333,6 +335,11 @@ export const READ_AS: Readonly<Record<string, string>> = {
     "TermOut",
   '["column","kind","missing","table"]': "TermLinkOut",
   '["key","missing","name"]': "RelatedTermOut",
+  // The search (#832): the kinds of an answer, one kind's hits and a hit.
+  '["kinds"]': "SearchKindsOut",
+  '["capped","count","kind","results","searched"]': "SearchKindOut",
+  '["column","column_type","job","kind","language","matched","model_kind","name","namespace","principal","principal_type","repository","run_id","snippet","started_at","status","table","table_kind","term","translated"]':
+    "SearchHitOut",
 };
 
 /**

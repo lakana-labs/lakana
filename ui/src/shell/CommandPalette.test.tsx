@@ -137,6 +137,16 @@ describe("CommandPalette", () => {
     expect(screen.getByRole("searchbox", { name: "Search" })).toBeInTheDocument();
   });
 
+  it("makes the list a tab stop, since it scrolls once matches fill it", async () => {
+    const { user } = await shellAtHome();
+    await user.keyboard("{Control>}k{/Control}");
+
+    expect(await screen.findByRole("menu", { name: "Places and commands" })).toHaveAttribute(
+      "tabindex",
+      "0",
+    );
+  });
+
   it("opens the Catalog at the last choice, like the menu's link", async () => {
     window.localStorage.setItem(
       "lakana.catalog.admin",

@@ -15,6 +15,7 @@ import { languageName } from "../i18n/languageName";
 import { markedText, VisibleText } from "../shell/VisibleText";
 import { STATUS_KINDS } from "../status/status";
 import { StatusLabel } from "../status/StatusLabel";
+import "./hit.css";
 import "./searchStrings";
 
 /** How many characters of a run's id its row shows. */

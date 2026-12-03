@@ -177,19 +177,24 @@
   margin-bottom: var(--space-2);
 }
 
-/* The column a link names (`?column=`): the accent's tint and a 3 px bar on its first cell. Every
-   first cell keeps the transparent bar, so no row moves when one is marked. */
-.columns-table tbody tr > :first-child {
-  border-left: 3px solid transparent;
-}
-
+/* The column a link names (`?column=`): the accent's tint and a 3 px bar inside its first cell. The
+   bar is an inset shadow, as the palette's field has, so nothing moves when a row is marked and
+   the table keeps its edge in line with its panel's. */
 .columns-table tbody tr[aria-current="true"],
 .columns-table tbody tr[aria-current="true"]:hover {
   background: var(--color-accent-bg);
 }
 
 .columns-table tbody tr[aria-current="true"] > :first-child {
-  border-left-color: var(--color-accent);
+  box-shadow: inset 3px 0 0 var(--color-accent);
+}
+
+@media (forced-colors: active) {
+  /* A shadow is dropped in forced colours: the mark is an outline there. */
+  .columns-table tbody tr[aria-current="true"] > :first-child {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
 }
 
 .column-name:focus-visible {

@@ -1004,6 +1004,64 @@ function tableId(database: DatabaseSync, environment: string, dotted: string): s
   return row.id;
 }
 
+/** A run of a deployed project, as {@link recordRun} records it. */
+export interface RecordedRun {
+  /** The run's id as 32 hex digits, so a test can search by its first characters. */
+  readonly id: string;
+  /** The job the run belongs to. */
+  readonly job: string;
+  /** How long ago the run started, in minutes. */
+  readonly startedMinutesAgo: number;
+}
+
+/**
+ * Records a succeeded run of a repository that {@link recordDeployedJob} deployed, as a worker
+ * would have left it: only a worker finishes a run, and this suite has none for it, so the row
+ * is written straight into the server's SQLite file, the columns those of `Run`
+ * (`models/run.py`); the run page and the search read it back as they would a real one's. The
+ * enums are stored by their names (`RunKind`, `RunStatus`, `RunTrigger`).
+ *
+ * @param environment - The environment.
+ * @param repository - The deployed repository.
+ * @param run - The run.
+ */
+export function recordRun(environment: string, repository: string, run: RecordedRun): void {
+  const database = serverDatabase();
+  try {
+    const row = database
+      .prepare(
+        `SELECT job_versions.id AS version, environments.id AS environment,
+                repositories.id AS repository
+           FROM environment_deployments
+           JOIN job_versions ON job_versions.id = environment_deployments.current_job_version_id
+           JOIN environments ON environments.id = environment_deployments.environment_id
+           JOIN repositories ON repositories.id = environment_deployments.repository_id
+          WHERE environments.name = ? AND repositories.name = ?`,
+      )
+      .get(environment, repository) as { version: string; environment: string; repository: string };
+    const started = Date.now() - run.startedMinutesAgo * 60_000;
+    database
+      .prepare(
+        `INSERT INTO runs (id, environment_id, repository_id, job_version_id, kind,
+           selection_json, status, cancel_requested, created_at, started_at, finished_at, job,
+           trigger, missed)
+         VALUES (?, ?, ?, ?, 'FULL', '{}', 'SUCCEEDED', 0, ?, ?, ?, ?, 'MANUAL', 0)`,
+      )
+      .run(
+        run.id,
+        row.environment,
+        row.repository,
+        row.version,
+        sqliteTime(new Date(started)),
+        sqliteTime(new Date(started)),
+        sqliteTime(new Date(started + 60_000)),
+        run.job,
+      );
+  } finally {
+    database.close();
+  }
+}
+
 /**
  * Records a reference a table declares to another, as a deploy of its asset header
  * (`references: {column: table}`) would. Only a deploy writes one, and this suite has no git

@@ -1,0 +1,26 @@
+/* A hit as the page and the palette write it (`HitText`): a title with its quiet second part under
+   it, or on the same line in the palette. Imported by `HitText`, so the palette's lazy chunk has
+   it too. */
+/* The start of a run's id stands beside its title in the monospace face, like a term's key. */
+.hit-id,
+.hit-key {
+  font-family: var(--font-mono);
+}
+
+.hit-id {
+  margin-left: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--type-dense-size);
+  line-height: var(--type-dense-line);
+}
+
+/* A hit with nothing to add under its title leaves no empty line. */
+.hit .second:empty {
+  display: none;
+}
+
+/* In the palette both parts share one line. */
+.hit-compact .second {
+  display: inline;
+  margin-left: var(--space-2);
+}

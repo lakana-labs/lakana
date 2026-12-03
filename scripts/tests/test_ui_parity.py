@@ -280,3 +280,23 @@ def test_the_catalog_screens_of_832_leave_no_entry_waiting() -> None:
     for key in _CATALOG_832:
         assert entries[key]["class"] in {"ui", "read"}, key
         assert entries[key]["done"] is True, key
+
+
+_SEARCH_832 = (
+    "search",
+    "GET /api/v1/environments/{env}/search",
+    "GET /api/v1/environments/{env}/search/kinds",
+)
+
+
+def test_the_search_of_832_leaves_no_entry_waiting() -> None:
+    """Search and its two routes are placed in the interface and built."""
+    entries = load_entries(PARITY_FILE)
+    for key in _SEARCH_832:
+        assert entries[key]["class"] in {"ui", "read"}, key
+        assert entries[key]["done"] is True, key
+
+
+def test_no_entry_waits_for_832() -> None:
+    """No entry of the inventory still says it comes with #832."""
+    assert "comes with #832" not in PARITY_FILE.read_text(encoding="utf-8")

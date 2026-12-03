@@ -22,6 +22,7 @@ const SCREENS = [
   "home",
   "home-no-access",
   "catalog",
+  "search-results",
   "table-overview",
   "table-health",
   "table-lineage",

@@ -2,6 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 
 import { runAxe } from "./axe";
 import { stubGlossary } from "./glossary";
+import { stubSearch } from "./search";
 import { consoleErrors, signInAsAdmin, STUBBED, violations } from "./session";
 
 const KEY = "lakana.preferences";
@@ -48,6 +49,19 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: "Search" }).click();
       await expect(page.getByRole("dialog", { name: "Search" })).toBeVisible();
       expect(await violations(page), "palette").toEqual([]);
+    });
+
+    test("the search page, and the palette with matches, have no axe violations", async ({
+      page,
+    }) => {
+      await stubSearch(page);
+      await page.goto("/search?q=sta&env=prod");
+      await expect(page.getByRole("region", { name: "Tables · 2" })).toBeVisible();
+      expect(await violations(page), "the search page").toEqual([]);
+      await page.keyboard.press("Control+k");
+      await page.keyboard.type("sta");
+      await expect(page.getByRole("menuitem", { name: /^See all/ })).toBeVisible();
+      expect(await violations(page), "the palette with matches").toEqual([]);
     });
 
     test("the user menu chooses the language of table and column texts: one save, a live line, the focus back", async ({

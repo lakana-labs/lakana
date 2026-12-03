@@ -4,7 +4,7 @@
  *
  * @packageDocumentation
  */
-import { type JSX, useEffect, useState } from "react";
+import { type JSX, useEffect, useRef, useState } from "react";
 import {
   Autocomplete,
   Dialog,
@@ -114,6 +114,15 @@ function PaletteContent({ areas, onClose, onShortcuts }: PaletteContentProps): J
     { id: "shortcuts", label: t("help.shortcuts"), run: onShortcuts },
   ];
   const search = usePaletteSearch(query);
+  // With the matches, the list is taller than its place and scrolls: a scrolling region must be
+  // reachable by keyboard (WCAG 2.1.1; axe's scrollable-region-focusable). React Aria's menu
+  // takes no tabIndex of its own, so the list is made a tab stop here; the field keeps the
+  // virtual focus.
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Mounted with the dialog, so the ref is set when the effect runs.
+    (list.current as HTMLDivElement).setAttribute("tabindex", "0");
+  }, []);
   const [now] = useState(() => Date.now());
   const [slow, setSlow] = useState(false);
   const waiting = search.state === "waiting";
@@ -197,6 +206,7 @@ function PaletteContent({ areas, onClose, onShortcuts }: PaletteContentProps): J
       </SearchField>
       {note !== null && <p className="palette-note">{note}</p>}
       <Menu
+        ref={list}
         className="menu palette-menu"
         aria-label={t("palette.commands")}
         renderEmptyState={() => (
