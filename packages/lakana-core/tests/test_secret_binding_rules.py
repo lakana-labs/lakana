@@ -714,8 +714,10 @@ def test_a_re_registered_entry_of_the_same_name_does_not_inherit_the_binding(
         call = lambda: repos.update(  # ruff: ignore[lambda-assignment]
             world["manager"], "x", {"credential_secret": "cred"}
         )
-    with pytest.raises(PermissionDenied, match=match):
+    with pytest.raises(PermissionDenied, match=match) as caught:
         call()
+    # An index's refusal names the field a form shows it beside; a repository's names none yet.
+    assert caught.value.field == ("credential_secret" if kind == "index" else None)
 
 
 def test_changing_the_url_of_a_credentialed_index_needs_manage_secret(
@@ -729,6 +731,8 @@ def test_changing_the_url_of_a_credentialed_index_needs_manage_secret(
         service.update(world["manager"], "corp", {"url": "https://evil.example.org/simple"})
 
     assert str(caught.value) == _URL_REFUSAL.format(use="package index 'corp'", secret="pypi")
+    # A form shows it beside the URL, the field that moves the secret.
+    assert caught.value.field == "url"
     assert _url(session, PackageIndex, row.id) == "https://corp.example.org/simple"
     service.update(world["manager"], "corp", {"credential_secret": None})
     with pytest.raises(PermissionDenied):

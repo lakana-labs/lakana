@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
 
+from lakana_core.auth import Securable
 from lakana_core.errors import (
     AlreadyExistsError,
     AuthenticationError,
@@ -25,6 +26,7 @@ from lakana_core.errors import (
     StorageRefusedError,
     ValidationError,
 )
+from lakana_core.secrets.uses import SecretBindingRefused
 from lakana_server.errors import install_exception_handlers
 
 
@@ -171,3 +173,37 @@ def test_provider_step_up_required_is_409() -> None:
     response = _client_raising(ProviderStepUpRequired("at the provider")).get("/boom")
     assert response.status_code == 409
     assert response.json()["type"] == "ProviderStepUpRequired"
+
+
+def test_a_field_the_raiser_named_is_in_the_body_and_absent_otherwise() -> None:
+    """A form shows a refusal beside the field the server names; no field, no key."""
+    named = AlreadyExistsError("A package index named 'team' already exists.")
+    named.field = "name"
+    with _client_raising(named) as client:
+        body = client.get("/boom").json()
+    assert body == {
+        "detail": "A package index named 'team' already exists.",
+        "type": "AlreadyExistsError",
+        "field": "name",
+    }
+    with _client_raising(ConflictError("the write failed")) as client:
+        assert "field" not in client.get("/boom").json()
+
+
+def test_a_secret_binding_refusal_says_its_reason() -> None:
+    """`SecretBindingRefused` sends its reason, as an ended session does."""
+    refusal = SecretBindingRefused(
+        "Changing the URL of package index 'corp' would send secret 'pypi'.",
+        Securable.environment_scope("prod"),
+        "url_moves_bound_secret",
+    )
+    refusal.field = "url"
+    with _client_raising(refusal) as client:
+        response = client.get("/boom")
+    assert response.status_code == 403
+    assert response.json() == {
+        "detail": "Changing the URL of package index 'corp' would send secret 'pypi'.",
+        "type": "SecretBindingRefused",
+        "reason": "url_moves_bound_secret",
+        "field": "url",
+    }

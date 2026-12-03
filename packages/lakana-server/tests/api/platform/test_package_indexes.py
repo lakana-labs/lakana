@@ -83,17 +83,22 @@ def test_a_url_with_a_credential_is_a_422_that_does_not_repeat_it(client: TestCl
     assert response.status_code == 422
     assert "Store them in a secret" in response.text
     assert "hunter2" not in response.text
+    assert response.json()["field"] == "url"
 
 
 def test_duplicates_fixed_fields_and_empty_patches(client: TestClient) -> None:
     assert client.post(_BASE, headers=AUTH_HEADER, json=_TEAM).status_code == 201
-    assert client.post(_BASE, headers=AUTH_HEADER, json=_TEAM).status_code == 409
+    taken = client.post(_BASE, headers=AUTH_HEADER, json=_TEAM)
+    assert taken.status_code == 409
+    assert taken.json()["field"] == "name"
     other = client.post(_BASE, headers=AUTH_HEADER, json={"name": "other", "url": _TEAM["url"]})
     assert other.status_code == 409
     assert "'team' already has this URL" in other.text
-    for patch in ({"name": "x"}, {}, {"url": None}):
+    assert other.json()["field"] == "url"
+    for patch, field in (({"name": "x"}, None), ({}, None), ({"url": None}, "url")):
         refused = client.patch(f"{_BASE}/team", headers=AUTH_HEADER, json=patch)
         assert refused.status_code == 422, (patch, refused.text)
+        assert refused.json().get("field") == field, (patch, refused.text)
     unknown = client.post(
         _BASE, headers=AUTH_HEADER, json={"name": "x", "url": "https://x.example/s", "kind": "y"}
     )
@@ -365,3 +370,36 @@ def test_no_secret_value_reaches_the_answer(client: TestClient) -> None:
         assert _PASSWORD not in answer.text, route
         for value in sealed:
             assert value not in answer.text, route
+
+
+def test_each_refusal_of_a_field_names_it(client: TestClient) -> None:
+    """A form shows each refusal beside its field: the body's `field` names it."""
+    bodies = {
+        "name": {"name": "te.am", "url": _TEAM["url"]},
+        "url": {"name": "team", "url": "http://pkgs.example.org/simple"},
+        "credential_secret": {**_TEAM, "credential_secret": "two words"},
+    }
+    for field, body in bodies.items():
+        refused = client.post(_BASE, headers=AUTH_HEADER, json=body)
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["field"] == field, refused.text
+
+
+def test_a_secret_bound_elsewhere_is_refused_beside_the_secret_with_its_reason(
+    client: TestClient,
+) -> None:
+    """The 403 `SecretBindingRefused` says why (`reason`) and which field (`field`)."""
+    create_environment(client, "dev")
+    _secret_in(client, "dev")
+    assert client.post(_BASE, headers=AUTH_HEADER, json=_TEAM).status_code == 201
+    taken = client.post(
+        _BASE,
+        headers=AUTH_HEADER,
+        json={**_TEAM, "name": "other", "url": "https://other.example.org/simple"},
+    )
+
+    assert taken.status_code == 403, taken.text
+    body = taken.json()
+    assert body["type"] == "SecretBindingRefused"
+    assert body["reason"] == "secret_bound_elsewhere"
+    assert body["field"] == "credential_secret"

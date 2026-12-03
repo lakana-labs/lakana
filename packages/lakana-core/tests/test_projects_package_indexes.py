@@ -28,6 +28,7 @@ from lakana_core.db import create_engine
 from lakana_core.errors import (
     AlreadyExistsError,
     ConflictError,
+    LakanaError,
     NotFoundError,
     PermissionDenied,
     ValidationError,
@@ -165,8 +166,12 @@ def test_a_second_spelling_of_a_registered_url_is_refused_and_names_the_index(
         "The package index 'team' already has this URL. Use that index, or remove it first "
         "(`lakana index remove team`)."
     )
-    with pytest.raises(AlreadyExistsError, match="A package index named 'team' already exists"):
+    assert caught.value.field == "url"
+    with pytest.raises(
+        AlreadyExistsError, match="A package index named 'team' already exists"
+    ) as taken:
         service.create(admin, name="team", url="https://other.example.org/simple")
+    assert taken.value.field == "name"
 
 
 @pytest.mark.parametrize(
@@ -175,6 +180,8 @@ def test_a_second_spelling_of_a_registered_url_is_refused_and_names_the_index(
         ({"name": "a.b"}, "Package index name"),
         ({"name": ""}, "Package index name must not be empty."),
         ({"name": "n" * 256}, "longer than 255 characters"),
+        ({"name": "te\u202eam"}, "Package index name"),
+        ({"name": " team"}, "Package index name"),
         ({"url": "https://u:p@pkgs.example.org/simple"}, "must not contain a user name"),
         ({"url": "http://pkgs.example.org/simple"}, "must use https"),
         ({"credential_secret": "two words"}, "credential_secret must be a secret name"),
@@ -191,8 +198,10 @@ def test_create_validates_every_field(
     fields: dict[str, str],
     message: str,
 ) -> None:
-    with pytest.raises(ValidationError, match=message):
+    with pytest.raises(ValidationError, match=message) as caught:
         service.create(admin, **{"name": "team", "url": _URL, **fields})
+    # The refusal names the field it concerns, for a form to show it there.
+    assert caught.value.field == next(iter(fields))
     assert session.execute(select(PackageIndex)).first() is None
     assert _events(session, AuditEventType.PACKAGE_INDEX_CREATED) == []
 
@@ -269,24 +278,35 @@ def test_an_update_audit_event_holds_the_old_and_the_new_value_of_each_changed_f
 
 
 @pytest.mark.parametrize(
-    ("changes", "error", "message"),
+    ("changes", "error", "message", "field"),
     [
-        ({}, ValidationError, "Nothing to change; name at least one field."),
-        ({"name": "x"}, ValidationError, "name cannot be changed."),
-        ({"url": None}, ValidationError, "url cannot be cleared."),
-        ({5: "x"}, ValidationError, "cannot be changed"),
-        ({"url": 5}, ValidationError, "URL must be text"),
-        ({"url": ["https://x.example.org/simple"]}, ValidationError, "URL must be text"),
-        ({"credential_secret": 5}, ValidationError, "credential_secret must be a secret name"),
-        ({"credential_secret": b"x"}, ValidationError, "credential_secret must be a secret name"),
-        ({"url": _URL, "color": "red"}, ValidationError, "color cannot be changed"),
-        ({"url": "http://pkgs.example.org/simple"}, ValidationError, "must use https"),
+        ({}, ValidationError, "Nothing to change; name at least one field.", None),
+        ({"name": "x"}, ValidationError, "name cannot be changed.", None),
+        ({"url": None}, ValidationError, "url cannot be cleared.", "url"),
+        ({5: "x"}, ValidationError, "cannot be changed", None),
+        ({"url": 5}, ValidationError, "URL must be text", "url"),
+        ({"url": ["https://x.example.org/simple"]}, ValidationError, "URL must be text", "url"),
+        (
+            {"credential_secret": 5},
+            ValidationError,
+            "credential_secret must be a secret name",
+            "credential_secret",
+        ),
+        (
+            {"credential_secret": b"x"},
+            ValidationError,
+            "credential_secret must be a secret name",
+            "credential_secret",
+        ),
+        ({"url": _URL, "color": "red"}, ValidationError, "color cannot be changed", None),
+        ({"url": "http://pkgs.example.org/simple"}, ValidationError, "must use https", "url"),
         (
             {"credential_secret": "two words"},
             ValidationError,
             "credential_secret must be a secret name with no spaces.",
+            "credential_secret",
         ),
-        ({"url": "https://OTHER.example.org/simple/"}, AlreadyExistsError, "'other'"),
+        ({"url": "https://OTHER.example.org/simple/"}, AlreadyExistsError, "'other'", "url"),
     ],
 )
 def test_update_refusals_change_nothing(
@@ -294,13 +314,15 @@ def test_update_refusals_change_nothing(
     service: PackageIndexService,
     admin: PrincipalRef,
     changes: dict,
-    error: type[Exception],
+    error: type[LakanaError],
     message: str,
+    field: str | None,
 ) -> None:
     service.create(admin, name="team", url=_URL, credential_secret="team-index")
     service.create(admin, name="other", url="https://other.example.org/simple")
-    with pytest.raises(error, match=message):
+    with pytest.raises(error, match=message) as caught:
         service.update(admin, "team", changes)
+    assert caught.value.field == field
     session.expire_all()
     row = service.get(admin, "team")
     assert (row.url, row.credential_secret) == (_URL, "team-index")
@@ -514,9 +536,11 @@ def test_a_lost_race_on_the_name_or_the_url_is_already_exists(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The loser of two concurrent creates gets the same answer as a late one."""
-    answers = iter([None, "A package index named 'team' already exists."])
+    answers = iter([None, AlreadyExistsError("A package index named 'team' already exists.")])
 
-    def clash(name: str, url: str, *, except_id: uuid.UUID | None = None) -> str | None:
+    def clash(
+        name: str, url: str, *, except_id: uuid.UUID | None = None
+    ) -> AlreadyExistsError | None:
         """Find nothing before the commit and the winner's row after it.
 
         Parameters
@@ -530,7 +554,7 @@ def test_a_lost_race_on_the_name_or_the_url_is_already_exists(
 
         Returns
         -------
-        str or None
+        AlreadyExistsError or None
             The next scripted answer.
         """
         return next(answers)
@@ -600,7 +624,7 @@ def test_an_update_that_fails_to_commit_is_a_conflict_or_already_exists(
     with pytest.raises(ConflictError, match="Could not update package index 'team'"):
         service.update(admin, "team", {"credential_secret": "x"})
     other = "https://third.example.org/simple"
-    answers = iter([None, "The package index 'other' already has this URL."])
+    answers = iter([None, AlreadyExistsError("The package index 'other' already has this URL.")])
     monkeypatch.setattr(service, "_clash", lambda *a, **k: next(answers))
     with pytest.raises(AlreadyExistsError, match="'other' already has this URL"):
         service.update(admin, "team", {"url": other})
@@ -657,7 +681,9 @@ def _win_after_the_check(
     original = service._clash
     calls = []
 
-    def clash(name: str, url: str, *, except_id: uuid.UUID | None = None) -> str | None:
+    def clash(
+        name: str, url: str, *, except_id: uuid.UUID | None = None
+    ) -> AlreadyExistsError | None:
         """Look for a collision, and on the first look let the winner commit.
 
         Parameters
@@ -671,7 +697,7 @@ def _win_after_the_check(
 
         Returns
         -------
-        str or None
+        AlreadyExistsError or None
             What the real check found.
         """
         found = original(name, url, except_id=except_id)
@@ -684,10 +710,15 @@ def _win_after_the_check(
 
 
 @pytest.mark.parametrize(
-    ("name", "url", "message"),
+    ("name", "url", "message", "field"),
     [
-        ("team", "https://other.example.org/simple", "A package index named 'team' already exists"),
-        ("late", _URL, "The package index 'team' already has this URL"),
+        (
+            "team",
+            "https://other.example.org/simple",
+            "A package index named 'team' already exists",
+            "name",
+        ),
+        ("late", _URL, "The package index 'team' already has this URL", "url"),
     ],
 )
 def test_the_loser_of_a_real_create_race_gets_already_exists(
@@ -696,6 +727,7 @@ def test_the_loser_of_a_real_create_race_gets_already_exists(
     name: str,
     url: str,
     message: str,
+    field: str,
 ) -> None:
     """Review I5: the rollback in the commit path turns a unique violation into a clear answer."""
     loser, winner = two_sessions
@@ -709,8 +741,9 @@ def test_the_loser_of_a_real_create_race_gets_already_exists(
             winner.commit(),
         ),
     )
-    with pytest.raises(AlreadyExistsError, match=message):
+    with pytest.raises(AlreadyExistsError, match=message) as caught:
         service.create(admin, name=name, url=url)
+    assert caught.value.field == field
     assert _events(loser, AuditEventType.PACKAGE_INDEX_CREATED) == []
     assert loser.execute(select(PackageIndex.name)).scalars().all() == ["team"]
 

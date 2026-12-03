@@ -34238,7 +34238,7 @@
               }
             ],
             "title": "Reason",
-            "description": "Why a browser session ended (`idle`, `lifetime`, `sign_out`, ...); only with `SessionEndedError`."
+            "description": "Why a browser session ended (`idle`, `lifetime`, `sign_out`, ...), with `SessionEndedError`; why a secret may not be named or moved (`secret_not_bound_to_entry`, `url_moves_bound_secret`, ...), with `SecretBindingRefused`."
           },
           "state": {
             "anyOf": [
@@ -34251,6 +34251,18 @@
             ],
             "title": "State",
             "description": "Why a sign-in link cannot be used (`used`, `expired`, `withdrawn`, `unknown`); only with `LinkUnusableError`."
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field",
+            "description": "The field of the request body the error concerns (such as `name`, `url` or `credential_secret`), where the server knows it; absent for the whole request."
           }
         },
         "type": "object",
