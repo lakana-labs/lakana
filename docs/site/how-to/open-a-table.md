@@ -142,6 +142,11 @@ Columns lists every column of the table. Its address ends in `/columns`. A row s
 - **Terms**: the glossary terms that link the column, as plain text;
 - **Used by ›**, which opens what uses the column in a dialog (see below).
 
+A link to a column, such as a search hit, opens this tab with the column marked: its row has an
+accent bar and tint, scrolls to the middle of the list, and its name takes the keyboard focus. The
+order of the rows is left as it is. If the table has no column of that name any more, a line above
+the list says so and nothing is marked.
+
 **Used by ›** carries no number: what uses a column is read only when you open it. The dialog, such
 as "What uses store_id", lists what depends on the column, as `lakana graph impact --column` does
 (see [Ask what depends on a column](find-what-a-change-breaks.md#ask-what-depends-on-a-column)):

@@ -1,5 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderShell } from "../../test/render";
 import {
@@ -787,5 +787,91 @@ describe("ColumnsTab editing", () => {
 
     expect(screen.queryByRole("link", { name: /^Used by / })).toBeNull();
     expect(screen.queryByText("Used by")).toBeNull();
+  });
+});
+
+describe("ColumnsTab, a column the address names", () => {
+  // jsdom lays nothing out and has no scrollIntoView; the spy records what was scrolled to.
+  const scrolled = vi.fn();
+  beforeEach(() => {
+    scrolled.mockClear();
+    Element.prototype.scrollIntoView = scrolled;
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  });
+
+  it("marks and focuses the column the address names", async () => {
+    const { router } = renderShell("/catalog/prod/gold.sales/fact_sales", {
+      routes: { [PERMISSIONS]: READ_ONLY },
+    });
+    await screen.findByRole("heading", { level: 1, name: /fact_sales/ });
+
+    await router.navigate(`${PAGE}?column=store_id`);
+
+    const all = await rows();
+    const marked = all.filter((row) => row.getAttribute("aria-current") === "true");
+    expect(marked).toHaveLength(1);
+    const name = within(marked[0] as HTMLElement).getByRole("cell", { name: "store_id" });
+    // After the shell moved the focus to the heading, the name cell takes it.
+    await waitFor(() => {
+      expect(name).toHaveFocus();
+    });
+    expect(name).toHaveAttribute("tabindex", "-1");
+    expect(scrolled).toHaveBeenCalledWith({ block: "center" });
+    expect(scrolled.mock.contexts).toEqual([marked[0]]);
+    expect(screen.queryByText(/has no column/)).toBeNull();
+    // The sort order is left alone.
+    expect(columnTexts(screen.getByRole("region", { name: "Table columns" }))).toEqual(
+      TABLE.schema.map((column) => column.name),
+    );
+  });
+
+  it("says so when the table has no such column, and moves no focus", async () => {
+    renderShell(`${PAGE}?column=gone`, { routes: { [PERMISSIONS]: READ_ONLY } });
+
+    const all = await rows();
+
+    expect(screen.getByText("This table has no column gone now.")).toBeInTheDocument();
+    expect(all.some((row) => row.hasAttribute("aria-current"))).toBe(false);
+    expect(scrolled).not.toHaveBeenCalled();
+    expect(document.activeElement).not.toBe(within(all[0] as HTMLElement).getAllByRole("cell")[0]);
+    expect(
+      screen.getByRole("region", { name: "Table columns" }).contains(document.activeElement),
+    ).toBe(false);
+  });
+
+  it("marks nothing without a column in the address", async () => {
+    renderShell(PAGE, { routes: { [PERMISSIONS]: READ_ONLY } });
+
+    const all = await rows();
+
+    expect(all.some((row) => row.hasAttribute("aria-current"))).toBe(false);
+    expect(screen.queryByText(/has no column/)).toBeNull();
+    expect(scrolled).not.toHaveBeenCalled();
+  });
+
+  it("marks a hidden character in the missing column's name", async () => {
+    renderShell(`${PAGE}?column=${encodeURIComponent("sale\u202Eid")}`, {
+      routes: { [PERMISSIONS]: READ_ONLY },
+    });
+    await rows();
+
+    expect(screen.getByText(/This table has no column/)).toHaveTextContent(
+      "This table has no column saleU+202Eid now.",
+    );
+  });
+
+  it("focuses the column once under StrictMode too", async () => {
+    renderShell(`${PAGE}?column=store_id`, {
+      strict: true,
+      routes: { [PERMISSIONS]: READ_ONLY },
+    });
+    const all = await rows();
+
+    await waitFor(() => {
+      expect(within(all[1] as HTMLElement).getByRole("cell", { name: "store_id" })).toHaveFocus();
+    });
+    expect(all.filter((row) => row.getAttribute("aria-current") === "true")).toHaveLength(1);
   });
 });

@@ -4,10 +4,10 @@
  *
  * @packageDocumentation
  */
-import { type JSX, lazy, Suspense, useState } from "react";
+import { type JSX, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 
 import type { ColumnOut, ModelReferenceOut, TableOut } from "../../api";
 import { markedName, VisibleText } from "../../shell/VisibleText";
@@ -58,6 +58,9 @@ const COLUMNS_WITH_ACTIONS = 9;
 
 /** The address's key that names the column whose Used by dialog is open. */
 const USED_BY = "usedBy";
+
+/** The address's key that names the column a link to it marks (a search hit's, #832). */
+const COLUMN = "column";
 
 /**
  * "Used by ›" for a column: a link to the same address with the column's Used by dialog open.
@@ -131,6 +134,8 @@ interface ColumnRowProps {
   readonly column: ColumnOut;
   /** Whether to show nullability, joins, terms and the way to edit. */
   readonly full: boolean;
+  /** Whether the address names this column: it is marked, scrolled to and focused. */
+  readonly current: boolean;
   /** Whether this column's editor is open. */
   readonly editing: boolean;
   /** Whether another column's editor is open: Edit waits until it is saved or cancelled. */
@@ -146,12 +151,20 @@ interface ColumnRowProps {
  * @param props - The column and whether it is being edited.
  * @param props.column - The column.
  * @param props.full - Whether to show every fact and the way to edit.
+ * @param props.current - Whether the address names this column.
  * @param props.editing - Whether the editor is open.
  * @param props.blocked - Whether another column's editor is open.
  * @param props.onEditing - Opens or closes the editor.
  * @returns The row, and the editor's row while it is open.
  */
-function ColumnRow({ column, full, editing, blocked, onEditing }: ColumnRowProps): JSX.Element {
+function ColumnRow({
+  column,
+  full,
+  current,
+  editing,
+  blocked,
+  onEditing,
+}: ColumnRowProps): JSX.Element {
   const { t } = useTranslation();
   const { ref, table, mayEdit } = useTableData();
   const { lang, labelLang, named, saveColumn } = useDescribe(column);
@@ -164,10 +177,19 @@ function ColumnRow({ column, full, editing, blocked, onEditing }: ColumnRowProps
     onEditing(false);
     returned();
   };
+  // An ordinary effect, so it runs after the shell's move to the page's heading and wins it: the
+  // column's row comes to the middle of its region, and its name takes the focus once.
+  const name = useRef<HTMLTableCellElement>(null);
+  useEffect(() => {
+    if (current) {
+      row.current?.scrollIntoView({ block: "center" });
+      name.current?.focus({ preventScroll: true });
+    }
+  }, [current, row]);
   return (
     <>
-      <tr tabIndex={-1} ref={row}>
-        <td className="column-name">
+      <tr tabIndex={-1} ref={row} aria-current={current ? "true" : undefined}>
+        <td className="column-name" tabIndex={-1} ref={name}>
           <VisibleText text={column.name} name />
           {column.label !== null && (
             <span className="second column-label">
@@ -272,6 +294,8 @@ export function ColumnsTable({ columns, full }: ColumnsTableProps): JSX.Element 
   const { t } = useTranslation();
   const { table, mayEdit } = useTableData();
   const [editing, setEditing] = useState<string | null>(null);
+  const [params] = useSearchParams();
+  const asked = params.get(COLUMN);
   // Overview's first columns keep the table's own order: it is a glimpse, Columns sorts.
   const sorting = useListSort(COLUMN_SORT);
   const sort = full ? sorting.sort : { field: null, order: "asc" as const };
@@ -327,6 +351,7 @@ export function ColumnsTable({ columns, full }: ColumnsTableProps): JSX.Element 
             key={column.name}
             column={column}
             full={full}
+            current={asked === column.name}
             editing={editing === column.name}
             blocked={editing !== null && editing !== column.name}
             onEditing={(open) => {
@@ -398,12 +423,17 @@ function UsedByFromAddress(): JSX.Element | null {
 export function ColumnsTab(): JSX.Element {
   const { t } = useTranslation();
   const { table } = useTableData();
+  const [params] = useSearchParams();
+  const asked = params.get(COLUMN);
   if (table.schema.length === 0) {
     return <p className="empty">{t("table.columns.none")}</p>;
   }
   return (
     <>
       <ColumnNotes />
+      {asked !== null && !table.schema.some((column) => column.name === asked) && (
+        <p className="second">{t("table.columns.notAColumn", { column: markedName(asked) })}</p>
+      )}
       <div
         className="list-scroll"
         role="region"
