@@ -128,6 +128,10 @@ terms by key, name, synonym or definition, and the same text stays in the field 
 back to **All tables**. A term shows in your language where it has a text in it, else in the main
 language.
 
+Choosing a term opens its page: its definition, synonyms, owner and repository, the terms it is
+related to and the terms that name it, and the tables and columns it is attached to that you may
+read. A table or column that is gone is named in words, without a link.
+
 `lakana term list` lists all terms. A table shows the terms that point to it, and to each of its
 columns, in a `Terms:` section of `table get`:
 

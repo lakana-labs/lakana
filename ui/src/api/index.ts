@@ -37,7 +37,8 @@ export type {
   TableTreeOut,
 } from "./catalog";
 export { ApiError, onUnauthorized } from "./client";
-export { listTerms } from "./glossary";
+export { getTerm, listTerms } from "./glossary";
+export type { RelatedTermOut, TermLinkOut } from "./glossary";
 export { getAttention, getGetStarted, getWork, markCredentialRotated } from "./home";
 export type {
   AttentionItemOut,

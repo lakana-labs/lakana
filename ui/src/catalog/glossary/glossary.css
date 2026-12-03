@@ -16,3 +16,39 @@
 .list-scroll.glossary-scroll .list {
   min-width: 560px;
 }
+
+/* A term's key under its title, quiet and in monospace, as a name's key is in the list. */
+.term-key {
+  margin: 0 0 var(--space-4);
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+/* The definition keeps the author's line breaks and runs at the reading width. */
+.term-definition {
+  max-width: var(--reading-width);
+  margin: 0 0 var(--space-4);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Related terms and the terms that name this one: a wrapping row of links. */
+.term-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* What a missing related term is, and the column of a link, are quiet. */
+.term-quiet {
+  color: var(--color-text-muted);
+}
+
+/* A row without a link opens nothing, so it has no hover. */
+.term-uses tbody tr:not(:has(a.row-name)):hover {
+  background: none;
+}

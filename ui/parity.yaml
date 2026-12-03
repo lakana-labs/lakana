@@ -321,11 +321,7 @@
 "task-token mint":
   { class: exception, reason: "debugging tool; minted by the platform for running tasks" }
 "task-token revoke": { class: ui, part: 7, done: true }
-"term get":
-  {
-    class: git,
-    reason: "after M7: the screen for `term get` comes with #832; until then the CLI and REST API do it",
-  }
+"term get": { class: read, part: 3, done: true, note: "a term's page, from the Catalog's Glossary" }
 "term list":
   { class: read, part: 3, done: true, note: "the Catalog's Glossary view, with its search field" }
 "token issue":
@@ -550,10 +546,7 @@
 "GET /api/v1/environments/{env}/terms":
   { class: read, part: 3, done: true, note: "the Catalog's Glossary view, with its search field" }
 "GET /api/v1/environments/{env}/terms/{key}":
-  {
-    class: git,
-    reason: "after M7: the screen for `term get` comes with #832; until then the CLI and REST API do it",
-  }
+  { class: read, part: 3, done: true, note: "a term's page, from the Catalog's Glossary" }
 "GET /api/v1/environments/{name}": { class: ui, part: 8, done: true }
 "GET /api/v1/environments/{name}/orphaned-locations": { class: ui, part: 8, done: true }
 "GET /api/v1/environments/{name}/storage": { class: ui, part: 8, done: true }
