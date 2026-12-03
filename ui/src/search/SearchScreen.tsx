@@ -100,6 +100,8 @@ interface ResultsProps {
   readonly environment: string;
   /** The text searched, at least {@link MIN_SEARCH} characters. */
   readonly q: string;
+  /** Hands the screen's live region the line to read out; an empty line when the results go. */
+  readonly announce: (line: string) => void;
 }
 
 /**
@@ -109,9 +111,10 @@ interface ResultsProps {
  * @param props - The environment and the text.
  * @param props.environment - The environment.
  * @param props.q - The text.
+ * @param props.announce - Hands the live region its line.
  * @returns The state, or the sections.
  */
-function Results({ environment, q }: ResultsProps): JSX.Element {
+function Results({ environment, q, announce }: ResultsProps): JSX.Element {
   const { t, i18n } = useTranslation();
   const older = useRef<AbortController | null>(null);
   const read = useCallback(() => {
@@ -123,72 +126,108 @@ function Results({ environment, q }: ResultsProps): JSX.Element {
   }, [environment, q]);
   const answer = useRecordedRead(read);
   const named = markedName(environment);
-  if (answer.busy) {
-    return (
-      <p className="step-status" role="status">
-        {t("search.searching", { environment: named })}
-      </p>
-    );
-  }
-  // A refusal of the server (a text it refuses, an environment the person may not read) is
-  // told in its words, with no Try again.
-  if (answer.failure?.status === 422 || answer.failure?.status === 403) {
-    return (
-      <p className="step-error" role="alert">
-        {answer.error}
-      </p>
-    );
-  }
-  if (answer.failure?.status === 404) {
-    return <p className="empty">{t("search.gone", { environment: named })}</p>;
-  }
-  if (answer.error !== null) {
-    return <ReadFailed message={answer.error} onRetry={answer.reload} />;
-  }
-  // Not busy and not failed: the read has answered.
-  const { kinds: answered } = answer.data as SearchKindsOut;
-  // The server's order is the page's order, and a kind it did not search is never shown.
-  const searched = SEARCH_KINDS.flatMap((kind) =>
-    answered.filter((group) => group.kind === kind && group.searched),
-  );
-  const found = searched.filter((group) => group.count > 0);
-  const empty = searched.filter((group) => group.count === 0);
   const language = i18n.language;
-  if (searched.length === 0) {
-    return <p className="empty">{t("search.nothingToSearch", { environment: named })}</p>;
-  }
-  if (found.length === 0) {
-    const kinds = new Intl.ListFormat(language, { type: "disjunction" }).format(
-      searched.map((group) => t(`search.kindOne.${group.kind}`)),
-    );
-    return <p className="empty">{t("search.nothing", { kinds, q, environment: named })}</p>;
-  }
-  return (
-    <>
-      <div className="panel-stack">
-        {found.map((group) => (
-          <SearchSection
-            key={`${environment}\u0000${q}\u0000${group.kind}`}
-            environment={environment}
-            q={q}
-            group={group}
-            reload={answer.reload}
-          />
-        ))}
-      </div>
-      {empty.length > 0 && (
-        <p className="second search-none">
-          {t("search.noneOf", {
-            kinds: new Intl.ListFormat(language, { type: "unit" }).format(
-              empty.map((group) =>
-                t("search.heading", { kind: t(`search.kinds.${group.kind}`), count: 0 }),
-              ),
-            ),
-          })}
-        </p>
-      )}
-    </>
+  const { status, node } = present();
+  // The page's one live region is the screen's; this hands it the line to read out.
+  useEffect(() => {
+    announce(status);
+  }, [announce, status]);
+  useEffect(
+    () => () => {
+      announce("");
+    },
+    [announce],
   );
+  return node;
+
+  /**
+   * What the read's state shows and says.
+   *
+   * @returns The line a screen reader hears and the page's content.
+   */
+  function present(): { readonly status: string; readonly node: JSX.Element } {
+    if (answer.busy) {
+      const line = t("search.searching", { environment: named });
+      return { status: line, node: <p className="step-status">{line}</p> };
+    }
+    // A refusal of the server (a text it refuses, an environment the person may not read) is
+    // told in its words, with no Try again.
+    if (answer.failure?.status === 422 || answer.failure?.status === 403) {
+      return {
+        status: answer.error as string,
+        node: (
+          <p className="step-error" role="alert">
+            {answer.error}
+          </p>
+        ),
+      };
+    }
+    if (answer.failure?.status === 404) {
+      const line = t("search.gone", { environment: named });
+      return { status: line, node: <p className="empty">{line}</p> };
+    }
+    if (answer.error !== null) {
+      return {
+        status: answer.error,
+        node: <ReadFailed message={answer.error} onRetry={answer.reload} />,
+      };
+    }
+    // Not busy and not failed: the read has answered.
+    const { kinds: answered } = answer.data as SearchKindsOut;
+    // The server's order is the page's order, and a kind it did not search is never shown.
+    const searched = SEARCH_KINDS.flatMap((kind) =>
+      answered.filter((group) => group.kind === kind && group.searched),
+    );
+    const found = searched.filter((group) => group.count > 0);
+    const empty = searched.filter((group) => group.count === 0);
+    if (searched.length === 0) {
+      const line = t("search.nothingToSearch", { environment: named });
+      return { status: line, node: <p className="empty">{line}</p> };
+    }
+    if (found.length === 0) {
+      const kinds = new Intl.ListFormat(language, { type: "disjunction" }).format(
+        searched.map((group) => t(`search.kindOne.${group.kind}`)),
+      );
+      const line = t("search.nothing", { kinds, q, environment: named });
+      return { status: line, node: <p className="empty">{line}</p> };
+    }
+    const heading = (group: (typeof found)[number]): string =>
+      t(group.capped ? "search.headingMore" : "search.heading", {
+        kind: t(`search.kinds.${group.kind}`),
+        count: group.count,
+      });
+    return {
+      status: t("search.found", {
+        kinds: new Intl.ListFormat(language, { type: "unit" }).format(found.map(heading)),
+      }),
+      node: (
+        <>
+          <div className="panel-stack">
+            {found.map((group) => (
+              <SearchSection
+                key={`${environment}\u0000${q}\u0000${group.kind}`}
+                environment={environment}
+                q={q}
+                group={group}
+                reload={answer.reload}
+              />
+            ))}
+          </div>
+          {empty.length > 0 && (
+            <p className="second search-none">
+              {t("search.noneOf", {
+                kinds: new Intl.ListFormat(language, { type: "unit" }).format(
+                  empty.map((group) =>
+                    t("search.heading", { kind: t(`search.kinds.${group.kind}`), count: 0 }),
+                  ),
+                ),
+              })}
+            </p>
+          )}
+        </>
+      ),
+    };
+  }
 }
 
 /**
@@ -203,6 +242,7 @@ export function SearchScreen(): JSX.Element {
   const { t } = useTranslation();
   const [params, update] = useAddressParams();
   const q = params.get("q") ?? "";
+  const [announcement, setAnnouncement] = useState("");
   const asked = params.get("env") ?? "";
   const { environment, environments, failed, reload } = useSearchEnvironment(
     asked === "" ? null : asked,
@@ -213,6 +253,7 @@ export function SearchScreen(): JSX.Element {
     },
     [update],
   );
+  const loadingEnvironments = environment === null && environments === null && failed === null;
   const text = q.trim();
   const named = environment === null ? "" : markedName(environment);
   let body: JSX.Element | null;
@@ -222,16 +263,12 @@ export function SearchScreen(): JSX.Element {
     } else if (failed !== null) {
       body = <ReadFailed message={failed} onRetry={reload} />;
     } else {
-      body = (
-        <p className="step-status" role="status">
-          {t("search.loadingEnvironments")}
-        </p>
-      );
+      body = <p className="step-status">{t("search.loadingEnvironments")}</p>;
     }
   } else if (text.length < MIN_SEARCH) {
     body = <p className="empty">{t("search.tooShort", { environment: named })}</p>;
   } else {
-    body = <Results environment={environment} q={text} />;
+    body = <Results environment={environment} q={text} announce={setAnnouncement} />;
   }
   return (
     <Page title={t("search.title")}>
@@ -250,6 +287,9 @@ export function SearchScreen(): JSX.Element {
           </div>
         )}
       </div>
+      <p className="visually-hidden" role="status">
+        {loadingEnvironments ? t("search.loadingEnvironments") : announcement}
+      </p>
       <div className="search-results">{body}</div>
     </Page>
   );

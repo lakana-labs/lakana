@@ -38,6 +38,7 @@
   "showMore": "Show more",
   "tooShort": "Type two or more characters to search {{environment}}.",
   "searching": "Searching {{environment}}…",
+  "found": "Found {{kinds}}.",
   "noneOf": "No matches in {{kinds}}.",
   "nothing": "No {{kinds}} in {{environment}} matches “{{q}}”.",
   "nothingToSearch": "You may not search anything in {{environment}}.",

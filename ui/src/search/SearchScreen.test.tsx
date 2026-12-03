@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18next from "i18next";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -72,6 +72,11 @@ function listReads(server: FakeServer): SentRequest[] {
 function headings(): string[] {
   return screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
 }
+
+/** The one line a screen reader hears. */
+const SAID = "p[role='status']";
+/** The text a person sees, not the line read out. */
+const SEEN = "p:not([role='status'])";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -167,7 +172,9 @@ describe("SearchScreen", () => {
     });
 
     expect(
-      await screen.findByText("No table, column, run, or term in prod matches “station”."),
+      await screen.findByText("No table, column, run, or term in prod matches “station”.", {
+        selector: SEEN,
+      }),
     ).toBeInTheDocument();
     expect(screen.queryByText(/No matches in/)).toBeNull();
     expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
@@ -181,7 +188,9 @@ describe("SearchScreen", () => {
       }),
     });
 
-    expect(await screen.findByText("You may not search anything in prod.")).toBeInTheDocument();
+    expect(
+      await screen.findByText("You may not search anything in prod.", { selector: SEEN }),
+    ).toBeInTheDocument();
   });
 
   it("replaces the text in the address after the pause, and at once on Enter", async () => {
@@ -279,6 +288,71 @@ describe("SearchScreen", () => {
     });
     expect(await screen.findByRole("heading", { level: 2, name: "Tables · 12" })).toBeVisible();
     expect(screen.queryByText("Searching prod…")).toBeNull();
+  });
+
+  it("reads out each state of the search in one always-present status line", async () => {
+    let release: (answer: FakeAnswer) => void = () => undefined;
+    const slow = new Promise<FakeAnswer>((resolve) => {
+      release = resolve;
+    });
+    renderShell(ADDRESS, { routes: routes(() => slow) });
+    const status = (): HTMLElement | null => document.querySelector(SAID);
+
+    await waitFor(() => {
+      expect(status()).toHaveTextContent("Searching prod…");
+    });
+    const line = status();
+    expect(line).toHaveClass("visually-hidden");
+    expect(document.querySelectorAll("[role='status']")).toHaveLength(1);
+
+    await act(async () => {
+      release({ status: 200, body: SOME });
+      await slow;
+    });
+
+    await waitFor(() => {
+      expect(status()).toHaveTextContent("Found Tables · 12, Columns · 1, Runs · 1, Terms · 1.");
+    });
+    expect(status()).toBe(line);
+    expect(document.querySelectorAll("[role='status']")).toHaveLength(1);
+    cleanup();
+    renderShell(ADDRESS, {
+      routes: routes({
+        status: 200,
+        body: {
+          kinds: kindsOf({ table: { count: 100, results: [aTableHit()] } }).kinds.map((group) => ({
+            ...group,
+            capped: group.kind === "table",
+          })),
+        },
+      }),
+    });
+    await waitFor(() => {
+      expect(document.querySelector(SAID)).toHaveTextContent("Found Tables · 100+.");
+    });
+  });
+
+  it("reads out the no-match sentence, the refusal and the gone sentence", async () => {
+    renderShell(ADDRESS, { routes: routes({ status: 200, body: kindsOf({}) }) });
+    await waitFor(() => {
+      expect(document.querySelector(SAID)).toHaveTextContent(
+        "No table, column, run, person, or term in prod matches “station”.",
+      );
+    });
+    cleanup();
+
+    renderShell(ADDRESS, {
+      routes: routes({ status: 422, body: { detail: "The search text is not allowed." } }),
+    });
+    await waitFor(() => {
+      expect(document.querySelector(SAID)).toHaveTextContent("The search text is not allowed.");
+    });
+    cleanup();
+
+    renderShell(ADDRESS, { routes: routes({ status: 404, body: { detail: "No environment." } }) });
+    await waitFor(() => {
+      expect(document.querySelector(SAID)).toHaveTextContent("prod does not exist any more.");
+    });
   });
 
   it("asks for two characters before searching", async () => {
@@ -444,7 +518,9 @@ describe("SearchScreen", () => {
       routes: routes({ status: 404, body: { detail: "No environment." } }),
     });
 
-    expect(await screen.findByText("prod does not exist any more.")).toBeInTheDocument();
+    expect(
+      await screen.findByText("prod does not exist any more.", { selector: SEEN }),
+    ).toBeInTheDocument();
 
     expect(reads(server)).toHaveLength(1);
     expect(screen.getByRole("button", { name: /Environment/ })).toBeInTheDocument();

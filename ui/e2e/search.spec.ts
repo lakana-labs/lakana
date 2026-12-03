@@ -178,12 +178,16 @@ test("the page's picker chooses the environment: the address holds it, and a tex
   await page.getByRole("option", { name: "dev" }).click();
   await expect(page).toHaveURL(/[?&]env=dev(&|$)/);
   await expect(
-    page.getByText("No table, column, run, person, or term in dev matches “sta”."),
+    page
+      .locator(".search-results")
+      .getByText("No table, column, run, person, or term in dev matches “sta”."),
   ).toBeVisible();
 
   await page.goto(`/search?q=${NOTHING}&env=prod`);
   await expect(
-    page.getByText("No table, column, run, person, or term in prod matches “qq”."),
+    page
+      .locator(".search-results")
+      .getByText("No table, column, run, person, or term in prod matches “qq”."),
   ).toBeVisible();
 
   // A text the server refuses is told in its words, with no Try again.
