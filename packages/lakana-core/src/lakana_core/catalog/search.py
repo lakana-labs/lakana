@@ -667,11 +667,13 @@ class CatalogSearch:
         if offset < 0:
             raise ValidationError(f"offset must be 0 or more; got {offset}.")
         environment_id = self._environment_id(p, environment)
-        if environment_id is None:
-            return SearchPage([], limit, offset, False)
         wanted = {kind} if kind is not None else set(SearchKind)
         if model_kind is not None:
             wanted &= {SearchKind.TABLE}
+        if environment_id is None:
+            # No such environment, for a caller who is told no more than for one that exists:
+            # only the instance-wide people arm answers, as it does for an environment that exists.
+            wanted &= {SearchKind.PRINCIPAL}
         selects, _ = self._arms(
             p, environment, environment_id, needle, wanted, model_kind, languages
         )
@@ -721,7 +723,8 @@ class CatalogSearch:
             follows the caller's rights alone (tables and columns always; runs and terms with
             `READ_ENVIRONMENT`; principals with `MANAGE_PRINCIPAL`), so an environment that does
             not exist, for a caller who may not read environments, reads the same as one that
-            exists where they hold no grant.
+            exists where they hold no grant, people included (`MANAGE_PRINCIPAL` is instance-wide,
+            so they are counted and listed whether or not the environment exists).
 
         Raises
         ------
@@ -734,15 +737,13 @@ class CatalogSearch:
         if not 1 <= per_kind <= MAX_PER_KIND:
             raise ValidationError(f"per_kind must be between 1 and {MAX_PER_KIND}; got {per_kind}.")
         environment_id = self._environment_id(p, environment)
-        selects: list[_Candidates] = []
-        if environment_id is None:
-            # No such environment, for a caller who is told no more than for one that exists:
-            # `searched` states the caller's rights alone, as for an environment with no grant.
-            searched = self._searchable(p, environment, set(SearchKind))
-        else:
-            selects, searched = self._arms(
-                p, environment, environment_id, needle, set(SearchKind), None, languages
-            )
+        # No such environment, for a caller who is told no more than for one that exists: the
+        # people arm (instance-wide) still answers, every environment's arm is absent, and
+        # `searched` states the caller's rights alone, as for an environment with no grant.
+        searched = self._searchable(p, environment, set(SearchKind))
+        selects, _ = self._arms(
+            p, environment, environment_id, needle, set(SearchKind), None, languages
+        )
         counts = dict.fromkeys(SearchKind, 0)
         capped = dict.fromkeys(SearchKind, False)
         kept: dict[SearchKind, list[SearchHit]] = {kind: [] for kind in SearchKind}
@@ -848,7 +849,7 @@ class CatalogSearch:
         self,
         p: PrincipalRef,
         environment: str,
-        environment_id: uuid.UUID,
+        environment_id: uuid.UUID | None,
         needle: str,
         kinds: set[SearchKind],
         model_kind: str | None,
@@ -863,7 +864,8 @@ class CatalogSearch:
         environment
             Environment name.
         environment_id
-            The environment's id.
+            The environment's id, or `None` when there is none: then only the people arm is
+            built, since people belong to the instance.
         needle
             The trimmed query.
         kinds
@@ -886,7 +888,11 @@ class CatalogSearch:
             p, Action.READ_ENVIRONMENT, Securable.environment_scope(environment)
         )
         selects: list[_Candidates] = []
-        searched = kinds & {SearchKind.TABLE, SearchKind.COLUMN}
+        searched = self._searchable(p, environment, kinds)
+        if environment_id is None:
+            if SearchKind.PRINCIPAL in searched:
+                selects.append(_principals(match))
+            return selects, searched
         if SearchKind.TABLE in kinds:
             selects.append(_tables(match, [environment_id], model_kind, main))
             if chain:
@@ -897,17 +903,12 @@ class CatalogSearch:
             selects.append(_columns(match, [environment_id], main))
             if chain:
                 selects.append(_column_translations(match, [environment_id], chain, main))
-        if SearchKind.RUN in kinds and may_read_environment:
+        if SearchKind.RUN in searched:
             selects.append(_runs(match, needle, environment_id))
-            searched.add(SearchKind.RUN)
         if may_read_environment:
             selects.extend(_glossary_arms(match, environment_id, kinds, model_kind, chain, main))
-            searched |= kinds & {SearchKind.TERM}
-        if SearchKind.PRINCIPAL in kinds and self._authz.permits(
-            p, Action.MANAGE_PRINCIPAL, Securable.instance_scope()
-        ):
+        if SearchKind.PRINCIPAL in searched:
             selects.append(_principals(match))
-            searched.add(SearchKind.PRINCIPAL)
         return selects, searched
 
     def _permitted(

@@ -2010,3 +2010,24 @@ def test_an_unknown_environment_is_404_or_reads_as_one_the_caller_has_no_grant_i
     with pytest.raises(NotFoundError, match="nope"):
         grants.kinds(world.root, "nope", "x")
     assert _counts(grants.kinds(world.alice, "nope", "x")) == [0] * 5
+
+
+def test_a_person_search_answers_alike_for_a_missing_and_an_existing_environment(
+    session: Session, world: World, tmp_path: Path
+) -> None:
+    clerk = _person(session, "clerk")
+    GrantService(session, AllowAllAuthorization()).grant(
+        world.admin, principal="clerk", action=Action.MANAGE_PRINCIPAL, kind=SecurableKind.INSTANCE
+    )
+    world.catalog.create_environment(world.admin, name="other", storage=_config(tmp_path / "o"))
+    grants = CatalogSearch(session, GrantAuthorization(session))
+
+    for kind in (None, SearchKind.PRINCIPAL):
+        missing = grants.search(clerk, "nope", "bob", kind=kind)
+        existing = grants.search(clerk, "other", "bob", kind=kind)
+        assert missing == existing
+        assert [(h.kind, h.principal) for h in missing.results] == [(SearchKind.PRINCIPAL, "bob")]
+    assert grants.search(clerk, "nope", "bob", kind=SearchKind.TABLE).results == []
+    found = grants.kinds(clerk, "nope", "bob")
+    assert found == grants.kinds(clerk, "other", "bob")
+    assert _counts(found) == [0, 0, 0, 1, 0]
