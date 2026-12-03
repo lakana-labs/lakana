@@ -2377,3 +2377,31 @@ def test_runs_failed_says_when_more_were_cut(tmp_path: Path) -> None:
     api.on("GET", "/api/v1/runs/failed", json=body)
     result = invoke(make_state(tmp_path, api), "runs", "failed", env=_CI)
     assert "More failed runs than shown; narrow with --env." in _plain(result.stdout)
+
+
+@pytest.mark.usefixtures("_worker_clock")
+def test_worker_list_reads_the_package_cache_limit_and_none_from_an_older_server(
+    tmp_path: Path,
+) -> None:
+    measured = {
+        "environments_bytes": 1,
+        "packages_bytes": 2,
+        "tasks_bytes": 0,
+        "complete": True,
+        "measured_at": _WNOW.isoformat(),
+    }
+    api = FakeApi()
+    api.on(
+        "GET",
+        _WORKERS,
+        json=[
+            _worker("a:1:x", caches={**measured, "packages_limit_bytes": 10 * 1024**3}),
+            _worker("b:2:y", caches={**measured, "packages_limit_bytes": 0}),
+            _worker("c:3:z", caches={**measured, "packages_limit_bytes": None}),
+            _worker("d:4:w", caches=measured),
+        ],
+    )
+    whole = json.loads(
+        invoke(make_state(tmp_path, api), "--output", "json", "worker", "list").stdout
+    )
+    assert [w["caches"]["packages_limit_bytes"] for w in whole] == [10 * 1024**3, 0, None, None]

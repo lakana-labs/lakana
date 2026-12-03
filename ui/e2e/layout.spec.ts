@@ -5,8 +5,9 @@ import { stubAudit } from "./audit";
 import { PROD_RULE, stubCiTrust } from "./ciTrust";
 import { PROD, stubConnections, WAREHOUSE } from "./connections";
 import { stubEnvironments } from "./environments";
-import { FAILED_ID, stubJobs, TIMED_OUT } from "./jobs";
+import { FAILED_ID, stubJobs, TIMED_OUT, VERSION_ASSET, VERSIONS } from "./jobs";
 import { stubProvider } from "./oidc";
+import { CORP, stubPackageIndexes } from "./packageIndexes";
 import { SALES_SQL, stubQueries } from "./queries";
 import { stubRepositories } from "./repositories";
 import { signInAsAdmin, SUB_PIXEL } from "./session";
@@ -87,6 +88,30 @@ const SCREENS: readonly Screen[] = [
     },
     path: "/settings/access/grants",
     loaded: (page) => page.getByRole("region", { name: "Grants" }),
+  },
+  {
+    name: "Settings › Package indexes",
+    stub: async (page) => {
+      await signInAsAdmin(page);
+      await stubPackageIndexes(page);
+    },
+    path: "/settings/package-indexes",
+    loaded: (page) => page.locator(".list tbody tr").first(),
+  },
+  {
+    name: "a package index",
+    stub: async (page) => {
+      await signInAsAdmin(page);
+      await stubPackageIndexes(page);
+    },
+    path: `/settings/package-indexes/${CORP}`,
+    loaded: (page) => page.getByText("Set, but not bound to this index"),
+  },
+  {
+    name: "a project version",
+    stub: stubJobs,
+    path: `/jobs/prod/versions/${VERSIONS.current}`,
+    loaded: (page) => page.getByRole("region", { name: "Assets of this version" }),
   },
 ];
 
@@ -289,6 +314,21 @@ const DETAILS: readonly {
     to: `/settings/ci-trust/${PROD_RULE}`,
   },
   {
+    name: "a package index",
+    stub: async (page) => {
+      await signInAsAdmin(page);
+      await stubPackageIndexes(page);
+    },
+    from: "/settings/package-indexes",
+    to: `/settings/package-indexes/${CORP}`,
+  },
+  {
+    name: "a project version",
+    stub: stubJobs,
+    from: "/jobs/deploys?environment=prod",
+    to: `/jobs/prod/versions/${VERSIONS.current}`,
+  },
+  {
     name: "a group",
     stub: async (page) => {
       await signInAsAdmin(page);
@@ -389,6 +429,7 @@ const TOOLBARS: readonly [string, (page: Page) => Promise<unknown>, string, bool
   ["Recovery links", admin(stubSignInAndConfiguration), "/settings/sign-in/recovery-links", true],
   ["Configuration", admin(stubSignInAndConfiguration), "/settings/configuration", true],
   ["Audit log", admin(stubAudit), "/settings/audit", true],
+  ["Package indexes", admin(stubPackageIndexes), "/settings/package-indexes", true],
 ];
 
 for (const [name, stub, path, counted] of TOOLBARS) {
@@ -434,6 +475,7 @@ const WITH_CHEVRON = new Set([
   "Runs",
   "Environments",
   "Repositories",
+  "Package indexes",
   "People",
   "Groups",
   "Recovery links",
@@ -564,3 +606,85 @@ test("running text keeps the reading width", async ({ page }) => {
   expect(widths.length).toBeGreaterThan(0);
   expect(new Set(widths)).toEqual(new Set(["720px"]));
 });
+
+/** The screens and dialogs of #832's Settings and a project version, at a phone's width. */
+const NARROW: readonly {
+  name: string;
+  stub: (page: Page) => Promise<unknown>;
+  path: string;
+  loaded: (page: Page) => Locator;
+  open?: (page: Page) => Promise<void>;
+}[] = [
+  {
+    name: "Status with the caches",
+    stub: admin(stubRepositories),
+    path: "/settings/status",
+    loaded: (page) => page.getByRole("region", { name: "Caches of the workers" }),
+  },
+  {
+    name: "Package indexes",
+    stub: admin(stubPackageIndexes),
+    path: "/settings/package-indexes",
+    loaded: (page) => page.getByRole("region", { name: "Package indexes" }),
+  },
+  {
+    name: "Add index",
+    stub: admin(stubPackageIndexes),
+    path: "/settings/package-indexes",
+    loaded: (page) => page.getByRole("dialog", { name: "Add a package index" }),
+    open: (page) => page.getByRole("button", { name: "Add index" }).click(),
+  },
+  {
+    name: "a package index",
+    stub: admin(stubPackageIndexes),
+    path: `/settings/package-indexes/${CORP}`,
+    loaded: (page) => page.getByText("Set, but not bound to this index"),
+  },
+  {
+    name: "Remove index",
+    stub: admin(stubPackageIndexes),
+    path: `/settings/package-indexes/${CORP}`,
+    loaded: (page) => page.getByRole("dialog"),
+    open: (page) => page.getByRole("button", { name: `Remove package index ${CORP}` }).click(),
+  },
+  {
+    name: "a project version",
+    stub: stubJobs,
+    path: `/jobs/prod/versions/${VERSIONS.current}`,
+    loaded: (page) => page.getByRole("region", { name: "Checks of this version" }),
+  },
+  {
+    name: "an asset's SQL",
+    stub: stubJobs,
+    path: `/jobs/prod/versions/${VERSIONS.current}?asset=${VERSION_ASSET}`,
+    loaded: (page) => page.getByRole("dialog", { name: `SQL of ${VERSION_ASSET}` }),
+  },
+];
+
+for (const screen of NARROW) {
+  test(`${screen.name} at 320 px: no sideways page scroll, lists and dialogs within the width`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await screen.stub(page);
+    await page.goto(screen.path);
+    if (screen.open !== undefined) {
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await screen.open(page);
+    }
+    await expect(screen.loaded(page)).toBeVisible();
+    const { page: overflow } = await sideways(page);
+    expect(overflow, "the page").toBeLessThanOrEqual(0);
+    // A list wider than the window scrolls inside its own region, which stays within the page.
+    const regions = await page
+      .locator(".list-scroll")
+      .evaluateAll((all) => all.map((region) => region.getBoundingClientRect().right));
+    for (const right of regions) {
+      expect(right).toBeLessThanOrEqual(320 + SUB_PIXEL);
+    }
+    const dialog = page.getByRole("dialog");
+    if ((await dialog.count()) > 0) {
+      expect((await dialog.boundingBox())?.width ?? 999).toBeLessThanOrEqual(320);
+    }
+  });
+}

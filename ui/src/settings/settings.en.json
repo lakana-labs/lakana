@@ -4,6 +4,7 @@
   "status": "Status",
   "environments": "Environments",
   "repositories": "Repositories",
+  "packageIndexes": "Package indexes",
   "ciTrust": "CI trust",
   "access": "Access",
   "people": "People",

@@ -1,7 +1,10 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
+import { aProjectVersion } from "../test/jobs";
+import { held } from "../test/pending";
 import { jobsListRoutes } from "../test/jobsList";
+import { VERSION_API, VERSION_PAGE } from "../test/projectVersion";
 import { renderShell } from "../test/render";
 
 describe("the Jobs screen", () => {
@@ -26,6 +29,42 @@ describe("the Jobs screen", () => {
       await screen.findByRole("heading", { level: 1, name: "silver.sales" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Run" })).toHaveAttribute("href", "/jobs/prod/runs/r1");
+  });
+
+  it("routes a project version to its page", async () => {
+    renderShell(VERSION_PAGE, {
+      routes: { [`GET ${VERSION_API}`]: { status: 200, body: aProjectVersion() } },
+    });
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "analytics at 4f9d2a7" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Jobs views" })).toBeNull();
+  });
+
+  it("starts a project version's page afresh for another version", async () => {
+    const other = held();
+    const { router } = renderShell(VERSION_PAGE, {
+      routes: {
+        [`GET ${VERSION_API}`]: { status: 200, body: aProjectVersion() },
+        "GET /api/v1/environments/prod/project-versions/v2": other.route,
+      },
+    });
+    await screen.findByRole("heading", { level: 1, name: "analytics at 4f9d2a7" });
+
+    await router.navigate("/jobs/prod/versions/v2");
+    // A new page: nothing of the last version stays while the next is read.
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Project version" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("4f9d2a7c81b3e5f60718293a4b5c6d7e8f901234")).toBeNull();
+    other.release({
+      status: 200,
+      body: aProjectVersion({ id: "v2", commit_sha: "9c1e5b3a2d4f6e8a0b1c2d3e4f5a6b7c8d9e0f12" }),
+    });
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "analytics at 9c1e5b3" }),
+    ).toBeInTheDocument();
   });
 
   it("shows the tabs Jobs, Runs and Deploys on the tab pages and not on a detail page", async () => {

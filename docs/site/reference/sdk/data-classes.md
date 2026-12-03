@@ -1473,6 +1473,16 @@ A registered package index. Carries a secret's name, never a value.
 | `created_by` | `str | None` | Who registered it. |
 | `created_at` | `datetime` | When. |
 | `updated_at` | `datetime` | Last change. |
+| `credential_environments` | `tuple[PackageIndexCredential, ...]` | Whether the credential secret is set in each environment you may read, by name; empty for an index without one, and empty from an older server. |
+
+## `PackageIndexCredential`
+
+Whether a package index's credential secret is set in one environment. Never a value.
+
+| Field | Type | Description |
+|---|---|---|
+| `environment` | `str` | The environment's name. |
+| `state` | `str` | ``set`` (bound to this index), ``not_bound`` (a secret of that name exists there but is not bound to this index, so builds there cannot use it) or ``missing``. |
 
 ## `Passkey`
 
@@ -1579,6 +1589,7 @@ An immutable, validated commit for one environment.
 | `deployed_by` | `str | None` | Who first deployed it. |
 | `created_at` | `datetime` | When. |
 | `manifest` | `dict[str, Any]` | The (caller-filtered) manifest. |
+| `deployed_by_name` | `str | None` | The name of who first deployed it; `None` once that principal is deleted, and from an older server. |
 
 ## `ProviderLink`
 
@@ -2781,6 +2792,7 @@ The sizes of a worker's caches, as it last measured them (every sweep, hourly).
 | `tasks_bytes` | `int` | The working directories of Python tasks. |
 | `complete` | `bool` | `False` when the measurement stopped at its time limit: the figures are a floor. |
 | `measured_at` | `datetime` | When the worker stored them. |
+| `packages_limit_bytes` | `int | None` | The size above which this worker trims the package cache; 0 when it never trims; `None` from a worker older than the field, or from a server that does not send it. |
 
 ### `WorkerCaches.total_bytes`
 

@@ -23,7 +23,7 @@ import { When } from "../cells";
 import { formatBytes } from "../format";
 import { effectWord, firedLines, judged } from "./health";
 import { OUTCOME_GLYPHS, SIGNAL_NAMES, SIGNAL_STATES, wordOr, wordText } from "./healthWords";
-import { useAddressDialog, useDialogLink } from "./addressDialog";
+import { useAddressDialog, useDialogLink } from "../../shell/addressDialog";
 import { SignalState, SignalValueCells, SignalWhatCells } from "./signalCells";
 import { SignalHistory } from "./SignalHistory";
 import { TabBody } from "./TabBody";

@@ -6,7 +6,7 @@
  *
  * @packageDocumentation
  */
-import { type JSX, type ReactNode, useCallback, useEffect, useRef } from "react";
+import { type JSX, type ReactNode, useCallback } from "react";
 import { Button, Dialog, DialogTrigger, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { useTranslation } from "react-i18next";
 
@@ -17,7 +17,8 @@ import {
   type TableRef,
 } from "../../api";
 import { DialogClose } from "../../shell/DialogClose";
-import { useResource } from "../../shell/useResource";
+import { SourceText } from "../../shell/SourceText";
+import { useRecordedRead } from "../../shell/useRecordedRead";
 import { markedText, VisibleText } from "../../shell/VisibleText";
 import "./tableStrings";
 import { ReadFailed } from "../ReadFailed";
@@ -99,65 +100,6 @@ export function HostLink({ url, label, before }: HostLinkProps): JSX.Element | n
   );
 }
 
-/** Properties of {@link SourceText}. */
-interface SourceTextProps {
-  /** The file's text. */
-  readonly content: string;
-  /** The line that defines the table, marked and scrolled into view. */
-  readonly line: number;
-}
-
-/**
- * The file's text in its own scrolling region that takes a tab stop: one line per row with a
- * number screen readers skip, the defining line marked, every character through
- * {@link VisibleText}.
- *
- * @param props - The text and the line.
- * @param props.content - The file's text.
- * @param props.line - The line that defines the table.
- * @returns The text.
- */
-function SourceText({ content, line }: SourceTextProps): JSX.Element {
-  const { t } = useTranslation();
-  const marked = useRef<HTMLElement>(null);
-  useEffect(() => {
-    marked.current?.scrollIntoView({ block: "center" });
-  }, []);
-  const lines = content.endsWith("\n") ? content.slice(0, -1).split("\n") : content.split("\n");
-  return (
-    <pre
-      className="source-text"
-      role="region"
-      aria-label={t("table.definedIn.text")}
-      // A scrolling region must be reachable by keyboard (WCAG 2.1.1), so it takes a tab stop.
-      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
-      tabIndex={0}
-    >
-      <code>
-        {lines.map((text, index) => {
-          const number = index + 1;
-          const parts = (
-            <>
-              <span className="line-number" aria-hidden="true">
-                {number}
-              </span>
-              <VisibleText text={text} />
-              {"\n"}
-            </>
-          );
-          return number === line ? (
-            <mark key={number} ref={marked}>
-              {parts}
-            </mark>
-          ) : (
-            <span key={number}>{parts}</span>
-          );
-        })}
-      </code>
-    </pre>
-  );
-}
-
 /** Properties of {@link FileBody}. */
 interface FileBodyProps {
   /** The table. */
@@ -165,7 +107,8 @@ interface FileBodyProps {
 }
 
 /**
- * Reads the file when it mounts, that is when the dialog opens, and shows the text, the server's
+ * Reads the file when it mounts, that is when the dialog opens, once for the whole open (the
+ * server records each read; Try again reads anew), and shows the text, the server's
  * sentence for why it is not shown, or why it could not be read with Try again. Above a text whose
  * values that look like credentials the server shows as `••••`, its sentence says so. A 503 means the
  * read could not be recorded in the audit log, so no text came.
@@ -176,8 +119,14 @@ interface FileBodyProps {
  */
 function FileBody({ place }: FileBodyProps): JSX.Element {
   const { t } = useTranslation();
-  const load = useCallback(() => getDefinitionFile(place), [place]);
-  const file = useResource<TableDefinitionFileOut>(load);
+  const { environment, namespace, name } = place;
+  // Keyed on the table's fields, not the object: a caller that builds `place` on every render
+  // (a task's controls) must not make each render a new read, which the server would record.
+  const load = useCallback(
+    () => getDefinitionFile({ environment, namespace, name }),
+    [environment, namespace, name],
+  );
+  const file = useRecordedRead<TableDefinitionFileOut>(load);
   if (file.error !== null) {
     const message =
       file.failure?.status === 503 ? t("table.definedIn.auditUnavailable") : file.error;
@@ -224,7 +173,11 @@ function FileBody({ place }: FileBodyProps): JSX.Element {
               <VisibleText text={file.data.hidden_message} />
             </p>
           )}
-          <SourceText content={file.data.content} line={where.line} />
+          <SourceText
+            content={file.data.content}
+            label={t("table.definedIn.text")}
+            line={where.line}
+          />
         </>
       )}
       {where.link !== null && (

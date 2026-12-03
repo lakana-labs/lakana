@@ -10,13 +10,18 @@ name must already be bound to the index. Binding is for someone who may manage s
 `lakana secret bind` or by naming an unbound secret. The URL of an index with a bound secret
 changes only for a principal who has that right.
 A build sends a secret's `password` only to the index it is bound to.
+Whether an index's secret is set in each environment a reader may read (`credentials`) is told
+by name and state only, never a value, and is not audited.
 """
 
 from __future__ import annotations
 
 import shlex
 import uuid
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
+from enum import StrEnum
 
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
@@ -24,10 +29,17 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from lakana_core.audit.service import AuditService
-from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable
+from lakana_core.auth import (
+    Action,
+    AuthorizationService,
+    PrincipalRef,
+    Securable,
+    permits_each,
+)
 from lakana_core.errors import (
     AlreadyExistsError,
     ConflictError,
+    LakanaError,
     NotFoundError,
     PermissionDenied,
     ValidationError,
@@ -40,12 +52,19 @@ from lakana_core.identifiers import (
     validate_path_component,
 )
 from lakana_core.identity.sessions import require_step_up
-from lakana_core.models import AuditEventType, PackageIndex
+from lakana_core.models import (
+    LIVE_ENVIRONMENT,
+    AuditEventType,
+    Environment,
+    PackageIndex,
+    Secret,
+)
 from lakana_core.projects.lookups import live_environment_names
 from lakana_core.projects.package_sources import RegisteredIndex, normalize_index_url
 from lakana_core.secrets.uses import (
     SecretBindingRefused,
     SecretUse,
+    accepts,
     bind_or_require_named_secrets,
     lock_row,
     record_refusal,
@@ -56,6 +75,33 @@ UPDATABLE_FIELDS = frozenset({"url", "credential_secret"})
 """What `PATCH /package-indexes/{name}` may change. The name is fixed."""
 
 _MAX_NAME = 255
+
+
+class CredentialState(StrEnum):
+    """Whether an index's credential secret is set in one environment."""
+
+    SET = "set"
+    """An active secret of that name in the environment is bound to this index."""
+    NOT_BOUND = "not_bound"
+    """One exists but is unbound or bound to another use, so a build refuses it."""
+    MISSING = "missing"
+    """No active secret of that name exists in the environment."""
+
+
+@dataclass(frozen=True)
+class IndexCredential:
+    """The state of an index's credential secret in one environment.
+
+    Parameters
+    ----------
+    environment
+        The environment's name.
+    state
+        Whether the secret is set there.
+    """
+
+    environment: str
+    state: CredentialState
 
 
 def registered_indexes(session: Session) -> tuple[RegisteredIndex, ...]:
@@ -113,6 +159,46 @@ def _validate_secret_name(secret: str | None) -> None:
     """
     if secret is not None and not is_secret_name(secret):
         raise ValidationError("credential_secret must be a secret name with no spaces.")
+
+
+@contextmanager
+def _about(field: str) -> Generator[None]:
+    """Mark an error raised inside the block as concerning one field of the request.
+
+    Parameters
+    ----------
+    field
+        The request body's field (``name``, ``url`` or ``credential_secret``); an error that
+        names its own field keeps it.
+
+    Yields
+    ------
+    None
+        The block runs.
+
+    Raises
+    ------
+    LakanaError
+        The error the block raised, with `field` set.
+    """
+    try:
+        yield
+    except LakanaError as error:
+        if error.field is None:
+            error.field = field
+        raise
+
+
+def _mark_binding_refusal(refusal: SecretBindingRefused) -> None:
+    """Mark a refusal over the index's secret with the field it concerns.
+
+    Parameters
+    ----------
+    refusal
+        The refusal, given ``url`` when the URL may not move the bound secret, else
+        ``credential_secret``.
+    """
+    refusal.field = "url" if refusal.reason == "url_moves_bound_secret" else "credential_secret"
 
 
 class PackageIndexService:
@@ -189,7 +275,9 @@ class PackageIndexService:
             raise NotFoundError(f"No package index named '{shown(row.name)}'.")
         return locked
 
-    def _clash(self, name: str, url: str, *, except_id: uuid.UUID | None = None) -> str | None:
+    def _clash(
+        self, name: str, url: str, *, except_id: uuid.UUID | None = None
+    ) -> AlreadyExistsError | None:
         """Find a registered index that has this name or this URL.
 
         Parameters
@@ -203,9 +291,9 @@ class PackageIndexService:
 
         Returns
         -------
-        str or None
-            The `AlreadyExistsError` text: the name's when the name is taken,
-            otherwise the URL's, which names the index that has it. `None`
+        AlreadyExistsError or None
+            The error to raise: the name's (`field` ``name``) when the name is taken,
+            otherwise the URL's (`field` ``url``), which names the index that has it. `None`
             when both are free.
         """
         rows = self._session.execute(
@@ -214,12 +302,16 @@ class PackageIndexService:
         clashing = [row for row in rows if row.id != except_id]
         for row in clashing:
             if row.name == name:
-                return f"A package index named {name!r} already exists."
+                taken = AlreadyExistsError(f"A package index named {name!r} already exists.")
+                taken.field = "name"
+                return taken
         for row in clashing:
-            return (
+            taken = AlreadyExistsError(
                 f"The package index {row.name!r} already has this URL. Use that index, or "
                 f"remove it first (`lakana index remove {shlex.quote(row.name)}`)."
             )
+            taken.field = "url"
+            return taken
         return None
 
     def _authorize_read(self, p: PrincipalRef) -> None:
@@ -297,14 +389,17 @@ class PackageIndexService:
         """
         self._authz.authorize(p, Action.MANAGE_PACKAGE_INDEX, Securable.instance_scope())
         require_step_up(p)
-        _validate_name(name)
-        refuse_hidden_characters(name, what="Package index name")
-        refuse_outer_whitespace(name, what="Package index name")
-        stored = normalize_index_url(url, credential=credential_secret is not None)
-        _validate_secret_name(credential_secret)
+        with _about("name"):
+            _validate_name(name)
+            refuse_hidden_characters(name, what="Package index name")
+            refuse_outer_whitespace(name, what="Package index name")
+        with _about("url"):
+            stored = normalize_index_url(url, credential=credential_secret is not None)
+        with _about("credential_secret"):
+            _validate_secret_name(credential_secret)
         clash = self._clash(name, stored)
         if clash is not None:
-            raise AlreadyExistsError(clash)
+            raise clash
         row = PackageIndex(
             id=uuid.uuid4(),
             name=name,
@@ -325,6 +420,7 @@ class PackageIndexService:
             except SecretBindingRefused as refusal:
                 self._session.rollback()
                 record_refusal(self._authz, p, refusal)
+                _mark_binding_refusal(refusal)
                 raise
         AuditService(self._session).record(
             p.id,
@@ -369,7 +465,7 @@ class PackageIndexService:
             self._session.rollback()
             clash = self._clash(name, url, except_id=row_id)
             if clash is not None:
-                raise AlreadyExistsError(clash) from exc
+                raise clash from exc
             raise ConflictError(
                 f"Could not {verb} package index {name!r}: the write failed for a reason "
                 "other than a name or URL collision."
@@ -397,6 +493,72 @@ class PackageIndexService:
         return list(
             self._session.execute(select(PackageIndex).order_by(PackageIndex.name)).scalars()
         )
+
+    def credentials(
+        self, p: PrincipalRef, rows: Sequence[PackageIndex]
+    ) -> dict[uuid.UUID, tuple[IndexCredential, ...]]:
+        """Say, per environment `p` may read, whether each index's credential secret is set.
+
+        One read of the live environments, one batch of `READ_ENVIRONMENT` questions
+        (`permits_each`) and one read of the active secrets the indexes name, however many
+        indexes there are. An environment `p` may not read is left out entirely. Never a
+        value; not audited. The caller has authorized reading the indexes.
+
+        Parameters
+        ----------
+        p
+            The reader.
+        rows
+            The indexes.
+
+        Returns
+        -------
+        dict
+            Index id → one `IndexCredential` per live environment `p` may read, by name; an
+            empty tuple for an index without a credential secret. Every id of `rows` is a key.
+        """
+        found: dict[uuid.UUID, tuple[IndexCredential, ...]] = {row.id: () for row in rows}
+        named = {row.credential_secret for row in rows if row.credential_secret is not None}
+        if not named:
+            return found
+        names = sorted(live_environment_names(self._session))
+        answers = permits_each(
+            self._authz,
+            p,
+            [(Action.READ_ENVIRONMENT, Securable.environment_scope(name)) for name in names],
+        )
+        readable = [name for name, may in zip(names, answers, strict=True) if may]
+        if not readable:
+            return found
+        secrets: dict[tuple[str, str], Secret] = {
+            (environment, secret.name): secret
+            for secret, environment in self._session.execute(
+                select(Secret, Environment.name)
+                .join(Environment, Environment.id == Secret.environment_id)
+                .where(
+                    Secret.name.in_(sorted(named)),
+                    Secret.revoked_at.is_(None),
+                    Environment.name.in_(readable),
+                    LIVE_ENVIRONMENT,
+                )
+            ).all()
+        }
+        for row in rows:
+            if row.credential_secret is None:
+                continue
+            use = SecretUse.package_index(row)
+            states = []
+            for environment in readable:
+                secret = secrets.get((environment, row.credential_secret))
+                if secret is None:
+                    state = CredentialState.MISSING
+                elif accepts(secret, use):
+                    state = CredentialState.SET
+                else:
+                    state = CredentialState.NOT_BOUND
+                states.append(IndexCredential(environment, state))
+            found[row.id] = tuple(states)
+        return found
 
     def get(self, p: PrincipalRef, name: str) -> PackageIndex:
         """Show one index.
@@ -482,16 +644,20 @@ class PackageIndexService:
                 f"{', '.join(sorted(shown(key) for key in fixed))} cannot be changed."
             )
         if "url" in changes and changes["url"] is None:
-            raise ValidationError("url cannot be cleared.")
+            cleared = ValidationError("url cannot be cleared.")
+            cleared.field = "url"
+            raise cleared
         row = self._lock(row)
         new_secret = changes.get("credential_secret", row.credential_secret)
         new_url = changes.get("url", row.url)
         assert new_url is not None  # nosec B101 -- the stored URL is never null; a null change was refused
-        new_url = normalize_index_url(new_url, credential=new_secret is not None)
-        _validate_secret_name(new_secret)
+        with _about("url"):
+            new_url = normalize_index_url(new_url, credential=new_secret is not None)
+        with _about("credential_secret"):
+            _validate_secret_name(new_secret)
         clash = self._clash(name, new_url, except_id=row.id)
         if clash is not None:
-            raise AlreadyExistsError(clash)
+            raise clash
         use = SecretUse.package_index(row, new_url)
         try:
             if new_url != row.url:
@@ -503,6 +669,7 @@ class PackageIndexService:
         except SecretBindingRefused as refusal:
             self._session.rollback()
             record_refusal(self._authz, p, refusal)
+            _mark_binding_refusal(refusal)
             raise
         after = {"url": new_url, "credential_secret": new_secret}
         changed = sorted(key for key in changes if getattr(row, key) != after[key])

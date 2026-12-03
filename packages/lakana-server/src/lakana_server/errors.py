@@ -39,6 +39,7 @@ from lakana_core.errors import (
     UnsupportedPicture,
     ValidationError,
 )
+from lakana_core.secrets.uses import SecretBindingRefused
 
 
 class PayloadTooLargeError(LakanaError):
@@ -248,7 +249,10 @@ def install_exception_handlers(app: FastAPI) -> None:
             ``not_linked``, ``deactivated``, ``token_invalid``, ...). A `LinkUnusableError`
             (410) adds `state` (``used``, ``expired``, ``withdrawn``, ``unknown``), so the
             sign-in page can say which. A `CliPollTooFast` (429) adds ``error: slow_down``, RFC
-            8628's name for it.
+            8628's name for it. A `SecretBindingRefused` (403) adds its `reason` too
+            (``secret_not_bound_to_entry``, ``url_moves_bound_secret``, ...). An error whose
+            raiser named the request's field it concerns (`LakanaError.field`, such as ``url``)
+            adds `field`, so a form can show it beside that field.
 
         Notes
         -----
@@ -267,12 +271,14 @@ def install_exception_handlers(app: FastAPI) -> None:
         retry_after = _RETRY_AFTER_SECONDS.get(type(exc))
         headers = {"Retry-After": retry_after} if retry_after is not None else None
         content = {"detail": str(exc), "type": type(exc).__name__}
-        if isinstance(exc, (SessionEndedError, OidcSignInRefused)):
+        if isinstance(exc, (SessionEndedError, OidcSignInRefused, SecretBindingRefused)):
             content["reason"] = exc.reason
         if isinstance(exc, LinkUnusableError):
             content["state"] = exc.state
         if isinstance(exc, CliPollTooFast):
             content["error"] = "slow_down"
+        if isinstance(exc, LakanaError) and exc.field is not None:
+            content["field"] = exc.field
         return JSONResponse(status_code=status_code, content=content, headers=headers)
 
     def handle_validation_error(request: Request, exc: Exception) -> JSONResponse:

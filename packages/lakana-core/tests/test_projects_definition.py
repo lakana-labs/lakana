@@ -15,7 +15,7 @@ import uuid
 from collections.abc import Callable, Generator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import pytest
 from core_test_helpers import deploy_assets, deploy_files, ensure_table
@@ -27,7 +27,12 @@ from lakana_core.audit.service import AuditService
 from lakana_core.audit.views import sessions_like
 from lakana_core.auth import Action, AllowAllAuthorization, PrincipalRef, SecurableKind
 from lakana_core.catalog.identity import resolve_environment_id
-from lakana_core.errors import AuditUnavailableError, NotFoundError, PermissionDenied
+from lakana_core.errors import (
+    AuditUnavailableError,
+    NotFoundError,
+    PermissionDenied,
+    ValidationError,
+)
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.grants.roles import Role
 from lakana_core.grants.service import GrantService
@@ -1109,6 +1114,8 @@ def _version(
     *,
     window_minutes: int = 60,
     session_factory: Callable[[], Session] | None = None,
+    sql: bool = True,
+    entry: tuple[Literal["asset", "check"], str] | None = None,
 ) -> JobVersionView:
     """Ask for the current project version of `dev` as `p`.
 
@@ -1122,6 +1129,10 @@ def _version(
         The audit window.
     session_factory
         Given, the sessions the audit uses.
+    sql
+        `False` asks for no SQL at all.
+    entry
+        Given, the one asset or check whose SQL is asked for.
 
     Returns
     -------
@@ -1136,6 +1147,8 @@ def _version(
         version.id,
         window_minutes=window_minutes,
         session_factory=session_factory,
+        sql=sql,
+        entry=entry,
     )
 
 
@@ -1390,6 +1403,173 @@ def test_a_check_that_reads_a_file_is_withheld(session: Session) -> None:
     _with_sql(session, "SELECT * FROM 'silver.a'")
     [check] = _version(session, _analyst(session)).manifest["checks"]
     assert _content_withheld(check, DefinitionReason.RESTRICTED)
+
+
+def _with_sql_entries(view: JobVersionView) -> list[str]:
+    """Name the entries of a version that hold SQL.
+
+    Parameters
+    ----------
+    view
+        The answer.
+
+    Returns
+    -------
+    list of str
+        The table of each asset and the name of each check with `sql` or `normalized_sql`.
+    """
+    return [
+        entry.get("table") if kind == "assets" else entry.get("name")
+        for kind in ("assets", "checks")
+        for entry in view.manifest.get(kind, [])
+        if "sql" in entry or "normalized_sql" in entry
+    ]
+
+
+_KEPT = ("content_reason", "content_message", "hidden_credentials", "credential_message")
+"""What each entry says of its SQL, kept however the SQL is asked for."""
+
+
+def _said(view: JobVersionView) -> list[tuple[object, ...]]:
+    """Read what each entry of a version says of its SQL.
+
+    Parameters
+    ----------
+    view
+        The answer.
+
+    Returns
+    -------
+    list of tuple
+        `_KEPT` of each asset, then of each check.
+    """
+    return [
+        tuple(entry[key] for key in _KEPT)
+        for kind in ("assets", "checks")
+        for entry in view.manifest.get(kind, [])
+    ]
+
+
+def _two_files(session: Session) -> None:
+    """Deploy `gold.f` and `gold.g`, with a check on `gold.f`, all shown to a viewer of `dev`."""
+    _tables(session, "silver.b", "gold.g")
+    _world(session, _rec("gold.f", "silver.a"), _rec("gold.g", "silver.b"))
+    _with_sql(session, "SELECT * FROM gold.f WHERE a IS NULL")
+
+
+def test_a_project_version_without_sql_records_no_source_view(session: Session) -> None:
+    _two_files(session)
+    analyst = _analyst(session)
+    bare = _version(session, analyst, sql=False)
+    assert _with_sql_entries(bare) == []
+    assert _source_viewed(session) == []
+    assert _said(bare) == _said(_version(session, analyst))
+
+
+def test_one_assets_source_answers_and_records_only_its_file(session: Session) -> None:
+    _two_files(session)
+    analyst = _analyst(session)
+    view = _version(session, analyst, entry=("asset", "gold.g"))
+    assert _with_sql_entries(view) == ["gold.g"]
+    assert _asset(view, "gold.g")["sql"] == "SELECT a FROM silver.b"
+    assert _said(view) == _said(_version(session, _analyst(session, "other"), sql=False))
+    [event] = _source_viewed(session)
+    assert (event.securable_table, event.detail["path"]) == ("g", "assets/gold/g.sql")
+
+
+def test_one_checks_source_answers_and_records_only_its_file(session: Session) -> None:
+    _two_files(session)
+    view = _version(session, _analyst(session), entry=("check", "c0"))
+    assert _with_sql_entries(view) == ["c0"]
+    assert view.manifest["checks"][0]["sql"] == "SELECT * FROM gold.f WHERE a IS NULL"
+    assert [e.detail["path"] for e in _source_viewed(session)] == [_CHECK_PATH]
+
+
+def test_a_withheld_asset_asked_for_alone_stays_withheld(session: Session) -> None:
+    _two_files(session)
+    analyst = _analyst(session)
+    _policy(session, "mask", analyst, "silver.b")
+    view = _version(session, analyst, entry=("asset", "gold.g"))
+    assert _with_sql_entries(view) == []
+    assert _content_withheld(_asset(view, "gold.g"), DefinitionReason.RESTRICTED)
+    assert _source_viewed(session) == []
+
+
+def test_a_project_version_not_scanned_asked_for_alone_stays_withheld(session: Session) -> None:
+    _tables(session, "gold.f", "silver.a")
+    version = deploy_files(session, "dev", "analytics", [_rec("gold.f", "silver.a")], scanned=False)
+    version.manifest_json = {
+        **version.manifest_json,
+        "assets": [{**version.manifest_json["assets"][0], "sql": "SELECT 1"}],
+    }
+    session.commit()
+    view = _version(session, _analyst(session), entry=("asset", "gold.f"))
+    assert _with_sql_entries(view) == []
+    assert _asset(view)["content_reason"] == "not_scanned"
+    assert _source_viewed(session) == []
+
+
+def test_one_source_hides_credentials_as_the_whole_version_does(session: Session) -> None:
+    _tables(session, "gold.f", "silver.a")
+    version = deploy_files(session, "dev", "analytics", [_rec("gold.f", "silver.a")])
+    url = "postgres://etl:" + "Tr0ub4dor3@db/x"
+    sql = f"SELECT a FROM silver.a WHERE b = '{url}'"
+    version.manifest_json = {
+        **version.manifest_json,
+        "assets": [{**version.manifest_json["assets"][0], "sql": sql}],
+    }
+    session.commit()
+    _store_manifest_spans(session, version)
+    view = _version(session, _analyst(session), entry=("asset", "gold.f"))
+    entry = _asset(view)
+    assert entry["sql"] == sql.replace(url, "postgres://etl:" + HIDDEN + "@db/x")
+    assert "normalized_sql" not in entry
+    assert entry["hidden_credentials"] == 1 and entry["credential_message"]
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        (("asset", "gold.none"), "No asset 'gold.none' in this project version."),
+        (("check", "c9"), "No check 'c9' in this project version."),
+        # A name the request sent is escaped before it goes into the message.
+        (("asset", "gold.\x00"), "No asset 'gold.\\x00' in this project version."),
+    ],
+)
+def test_asking_for_an_unknown_entry_is_not_found(
+    session: Session, entry: tuple[Literal["asset", "check"], str], message: str
+) -> None:
+    _two_files(session)
+    with pytest.raises(NotFoundError) as caught:
+        _version(session, _analyst(session), entry=entry)
+    assert str(caught.value) == message
+    assert _source_viewed(session) == []
+
+
+def test_asking_for_no_sql_and_one_source_is_refused(session: Session) -> None:
+    _two_files(session)
+    with pytest.raises(ValidationError, match="at most one"):
+        _version(session, _analyst(session), sql=False, entry=("asset", "gold.f"))
+    assert _source_viewed(session) == []
+
+
+def test_one_source_whose_audit_fails_returns_nothing(session: Session) -> None:
+    _two_files(session)
+
+    def broken() -> Session:
+        """Fail to open a session, as a lost database would.
+
+        Raises
+        ------
+        OperationalError
+            Always.
+        """
+        raise OperationalError("x", {}, Exception())
+
+    with pytest.raises(AuditUnavailableError):
+        _version(session, _analyst(session), session_factory=broken, entry=("asset", "gold.f"))
+    # Nothing shown, nothing to record: the failure does not touch a read without SQL.
+    _version(session, _analyst(session, "other"), session_factory=broken, sql=False)
 
 
 # --- which file defines a name --------------------------------------------------------------------

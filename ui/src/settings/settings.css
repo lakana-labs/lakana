@@ -166,7 +166,12 @@
   min-width: 760px;
 }
 
-.list-scroll.status-workers .row-name {
+/* The caches' five columns scroll in a region of their own; a host stays whole beside its state. */
+.list-scroll.status-caches .list {
+  min-width: 640px;
+}
+
+.list-scroll:is(.status-workers, .status-caches) .row-name {
   overflow-wrap: normal;
 }
 
@@ -244,4 +249,10 @@
 
 .audit-scroll .link-button {
   white-space: nowrap;
+}
+
+/* A quiet line under a list. */
+.status-note {
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-muted);
 }

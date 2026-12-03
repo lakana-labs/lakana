@@ -193,7 +193,9 @@ const NAMED_LIMITS = [
   // uses: shared, it would be a chunk of its own that the first load's preload list names.
   // Raised to the measured 4.20 kB (2026-11-26) + 10 %: durations under 10 s take their one
   // decimal from the message's number format for the language (#59), not from toFixed.
-  { name: "Jobs", prefix: "JobsScreen-", limit: "4.62 kB" },
+  // Raised to the measured 4.63 kB (2026-12-03, #832) + 10 %: the route and lazy import of a
+  // project version's page, which a deploy's commit opens, and the words of its skeleton.
+  { name: "Jobs", prefix: "JobsScreen-", limit: "5.09 kB" },
   // Measured 4.75 kB (2026-11-18) + 10 %: the Jobs list at /jobs, loaded on demand: the
   // environment filter (remembered, in the address) and the search, Running now (the first 50
   // queued and running runs with their progress and Cancel), Failed, needs attention (the

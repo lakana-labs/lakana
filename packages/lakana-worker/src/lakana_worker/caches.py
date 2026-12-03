@@ -48,7 +48,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from lakana_core.log_events import LogEvent, log_event
@@ -330,6 +330,17 @@ class PackageCacheTrim:
         self._wall_clock = wall_clock
         self._measure = measure_sizes or (lambda: measure(paths))
 
+    @property
+    def max_bytes(self) -> int:
+        """The size above which the package cache is trimmed.
+
+        Returns
+        -------
+        int
+            `LAKANA_WORKER__PACKAGE_CACHE_MAX_BYTES`.
+        """
+        return self._settings.max_bytes
+
     def trim(self, sizes: CacheSizes, stop: threading.Event | None = None) -> CacheSizes:
         """Trim the package cache if it is above the limit, and say how it went in the log.
 
@@ -535,7 +546,8 @@ class CacheKeeper:
     interval
         Seconds between two runs (`LAKANA_RUN__SWEEP_INTERVAL`); 0 never runs.
     trim
-        The trim of the package cache; `None` measures only (no uv, or the limit is 0).
+        The trim of the package cache; `None` measures only (no uv, or the limit is 0), and the
+        keeper then reports a limit of 0.
     stop
         Set at shutdown; a running trim starts no further uv command.
     monotonic
@@ -603,6 +615,8 @@ class CacheKeeper:
             sizes = self._measure()
             if self._trim is not None:
                 sizes = self._trim.trim(sizes, self._stop)
+            limit = 0 if self._trim is None else self._trim.max_bytes
+            sizes = replace(sizes, packages_limit_bytes=limit)
         except Exception as exc:
             logger.warning(
                 "Measuring the worker's caches failed (%s); they are measured again at the next "

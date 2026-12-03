@@ -1,0 +1,18 @@
+{
+  "intro": "Package indexes belong to the whole instance: a project names one by its URL, and its builds install from it. Each environment keeps its own copy of an index's credential secret.",
+  "count_one": "{{count}} package index",
+  "count_other": "{{count}} package indexes",
+  "countFirst_one": "The first {{count}} package index",
+  "countFirst_other": "The first {{count}} package indexes",
+  "region": "Package indexes",
+  "url": "URL",
+  "secretHead": "Credential secret",
+  "noCredential": "None",
+  "none": "No package index is registered yet.",
+  "noneManager": "Add the first with Add index: projects can then name it by its URL.",
+  "listCommand": "lakana index list",
+  "copyCommand": "Copy the command",
+  "refused": "You may not see the package indexes: that needs reading an environment, or managing package indexes.",
+  "back": "Back to Package indexes",
+  "add": "Add index"
+}

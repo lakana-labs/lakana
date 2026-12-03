@@ -17,6 +17,7 @@ import { AUDIT_STUBBED, stubAudit } from "./audit";
 import { ROUTES, stubConnect } from "./connect";
 import { CONNECTIONS_STUBBED, stubConnections } from "./connections";
 import { ENVIRONMENTS_STUBBED, stubEnvironments } from "./environments";
+import { CORP, CORP_SECRET, PACKAGE_INDEXES_STUBBED, stubPackageIndexes } from "./packageIndexes";
 import { REPOSITORIES_STUBBED, stubRepositories } from "./repositories";
 import {
   apiPaths,
@@ -50,6 +51,9 @@ import {
   TEST_REASON,
   TIMED_OUT,
   TIMEOUT_CAUSE,
+  VERSION_ASSET,
+  VERSION_CHECK,
+  VERSIONS,
 } from "./jobs";
 import { MANAGE_STUBBED, stubGitOwned, stubManagement } from "./manage";
 import { PLACES_STUBBED, stubPlaces } from "./places";
@@ -132,6 +136,7 @@ const LITERAL_CODES: Record<string, string> = {
   OnDemandTriggerOut: "kind",
   OrphanOut: "actions kind",
   OwnerOut: "kind",
+  PackageIndexCredentialOut: "state",
   ProviderTrip: "purpose",
   QueryListItemOut: "origin status",
   QueryRunOut: "origin status",
@@ -805,6 +810,32 @@ walk("Status and Repositories mark hidden characters", async ({ page }) => {
   expectOnlyStubbed(paths, [...STUBBED, ...REPOSITORIES_STUBBED]);
 });
 
+walk("Package indexes, an index and its dialogs mark hidden characters", async ({ page }) => {
+  const paths = apiPaths(page);
+  await signInAsAdmin(poisoned(page));
+  await stubPackageIndexes(poisoned(page));
+  await visit(page, "/settings/package-indexes", [CORP, CORP_SECRET, "public"]);
+  await page.getByRole("link", { name: /^corpU\+202E/ }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(CORP);
+  await expectMarked(page, "an index's page", [
+    CORP,
+    CORP_SECRET,
+    "https://pypi.corp.example/simple",
+    "prod",
+  ]);
+  await page.getByRole("button", { name: /^Edit package index corpU\+202E/ }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expectMarked(page, "Edit", [CORP]);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await page.getByRole("button", { name: /^Remove package index corpU\+202E/ }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expectMarked(page, "Remove", [CORP]);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  expectOnlyStubbed(paths, [...STUBBED, ...PACKAGE_INDEXES_STUBBED, "/api/v1/environments"]);
+});
+
 walk("Environments mark hidden characters", async ({ page }) => {
   const paths = apiPaths(page);
   await signInAsAdmin(poisoned(page));
@@ -1126,6 +1157,20 @@ walk(
     await expect(undeploy).toBeHidden();
     await expect(page.getByText(/^Undeployed /)).toBeVisible();
     await expectMarked(page, "the note after an undeploy", ["analytics", "prod"]);
+
+    // A project version's page: its tables and check, and one asset's SQL in its dialog.
+    await visit(page, `/jobs/${env}/versions/${VERSIONS.current}`, [
+      "analytics",
+      VERSION_ASSET,
+      TIMED_OUT,
+      VERSION_CHECK,
+      "retail-analytics",
+    ]);
+    await page.getByRole("link", { name: new RegExp(`^${VERSION_ASSET}U\\+202E`) }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expectMarked(page, "an asset's SQL", [VERSION_ASSET, "closed_at is null"]);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toBeHidden();
     expectOnlyStubbed(paths, JOBS_STUBBED);
   },
 );

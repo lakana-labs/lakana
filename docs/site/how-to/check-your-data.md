@@ -477,7 +477,10 @@ none of the tables. The SQL of such a check is also left out of `lakana project-
 counts the tables you may not read instead, as it does for an asset. That command is stricter
 still: it shows a check's SQL only under the rules of a table's file, so not while a row filter or
 column mask applies to you on one of its tables ([Who may read the
-file](see-where-a-table-is-defined.md#who-may-read-the-file)).
+file](see-where-a-table-is-defined.md#who-may-read-the-file)). In the web interface, the same rule
+holds on a project version's page (open a deploy's commit in **Jobs** › **Deploys**): a check's
+name opens its SQL when you may read it, and that read is recorded in the audit log as
+`SOURCE_VIEWED`; otherwise its row says why.
 
 The query you get never holds the check's SQL as its text: its `QUERY_COMPLETED` event in your
 audit log shows `-- The rows of check NAME. Its SQL is read by the worker and not shown

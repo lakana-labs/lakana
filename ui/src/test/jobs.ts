@@ -20,6 +20,7 @@ import type {
   TaskLogOut,
   TaskRunOut,
 } from "../api/jobs";
+import type { ProjectVersionOut, VersionAssetOut, VersionCheckOut } from "../api/projectVersions";
 
 /** The id of the run `aJobRun` answers for. */
 export const JOB_RUN_ID = "5d6e7f80-9a1b-4c2d-8e3f-405162738495";
@@ -362,6 +363,77 @@ export function aDelivery(over: Partial<DeliveryOut> = {}): DeliveryOut {
     job: "daily_sales",
     repository: "analytics",
     next_attempt_at: null,
+    ...over,
+  };
+}
+
+/**
+ * The asset `gold.sales.fact_sales` of a project version, its SQL shown (and so left out, as a
+ * read with `sql=false` answers it), owned by `sales-analytics`.
+ *
+ * @param over - The fields that differ.
+ * @returns The asset.
+ */
+export function aVersionAsset(over: Partial<VersionAssetOut> = {}): VersionAssetOut {
+  return {
+    table: "gold.sales.fact_sales",
+    path: "assets/gold/fact_sales.sql",
+    materialize: "incremental",
+    metadata: { owner: "sales-analytics", grain: "one row per sale" },
+    hidden_references: 0,
+    content_reason: null,
+    content_message: null,
+    hidden_credentials: 0,
+    credential_message: null,
+    ...over,
+  };
+}
+
+/**
+ * The check `amount_positive` of `gold.sales.fact_sales`, which blocks the build when it fails,
+ * its SQL shown (and so left out, as a read with `sql=false` answers it).
+ *
+ * @param over - The fields that differ.
+ * @returns The check.
+ */
+export function aVersionCheck(over: Partial<VersionCheckOut> = {}): VersionCheckOut {
+  return {
+    name: "amount_positive",
+    table: "gold.sales.fact_sales",
+    check: "sql",
+    path: "checks/fact_sales/amount_positive.sql",
+    on_failure: "block",
+    description: "Every sale has a positive amount.",
+    hidden_references: 0,
+    content_reason: null,
+    content_message: null,
+    hidden_credentials: 0,
+    credential_message: null,
+    ...over,
+  };
+}
+
+/**
+ * The project version `aDeploy` made: `analytics` at commit `4f9d2a7` in `prod`, deployed by
+ * `ana.nowak`, with one asset, one check and the package index `team-pypi`.
+ *
+ * @param over - The fields that differ.
+ * @returns The version.
+ */
+export function aProjectVersion(over: Partial<ProjectVersionOut> = {}): ProjectVersionOut {
+  return {
+    id: DEPLOY_VERSION,
+    environment: "prod",
+    repository: "analytics",
+    commit_sha: "4f9d2a7c81b3e5f60718293a4b5c6d7e8f901234",
+    deployed_by: "0c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5",
+    deployed_by_name: "ana.nowak",
+    created_at: "2026-11-16T09:00:38Z",
+    manifest: {
+      assets: [aVersionAsset()],
+      checks: [aVersionCheck()],
+      package_indexes: ["team-pypi"],
+    },
     ...over,
   };
 }

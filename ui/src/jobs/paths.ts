@@ -1,6 +1,6 @@
 /**
- * The addresses of the Jobs screen: the list, the Runs and Deploys tabs, a job, a run, and a task
- * of a run.
+ * The addresses of the Jobs screen: the list, the Runs and Deploys tabs, a job, a run, a task
+ * of a run, and the project version a deploy made.
  *
  * @packageDocumentation
  */
@@ -91,6 +91,17 @@ export function jobRunPath(environment: string, runId: string): string {
  */
 export function taskPath(environment: string, runId: string, asset: string): string {
   return `${jobRunPath(environment, runId)}/tasks/${encodeURIComponent(asset)}`;
+}
+
+/**
+ * The address of a project version's page, which a deploy's commit in the Deploys tab opens.
+ *
+ * @param environment - The version's environment.
+ * @param id - The version's id.
+ * @returns The path, each part encoded.
+ */
+export function projectVersionPath(environment: string, id: string): string {
+  return `/jobs/${encodeURIComponent(environment)}/versions/${encodeURIComponent(id)}`;
 }
 
 /**

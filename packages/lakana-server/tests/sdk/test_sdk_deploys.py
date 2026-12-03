@@ -6,11 +6,13 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 import lakana
 from lakana.errors import Conflict, DeployFailed, NotFound
-from lakana_core.models import DeployRun, DeployStatus
+from lakana.resources.deploys import _project_version_from_json
+from lakana_core.models import DeployRun, DeployStatus, JobVersion, Principal
 from tests.server_test_helpers import create_environment
 
 
@@ -51,6 +53,39 @@ def test_read_resources(lakana_client: lakana.Client, client: TestClient) -> Non
     assert lakana_client.orphans.list("dev").orphans == []
     with pytest.raises(NotFound):
         lakana_client.project_versions.get("dev", str(uuid.uuid4()))
+
+
+def test_a_project_version_names_who_deployed_it(
+    lakana_client: lakana.Client, client: TestClient
+) -> None:
+    """`deployed_by_name` reads the deployer's name."""
+    from tests.api.platform.test_deploys import _insert_job_version, _setup
+
+    _setup(client)
+    version_id = _insert_job_version(client, "dev")
+    with Session(client.app.state.engine) as session:
+        admin = session.scalars(select(Principal.id).where(Principal.name == "admin")).one()
+        session.get_one(JobVersion, version_id).deployed_by = admin
+        session.commit()
+    version = lakana_client.project_versions.get("dev", str(version_id))
+    assert (version.deployed_by, version.deployed_by_name) == (str(admin), "admin")
+
+
+def test_an_older_server_without_the_deployers_name_gives_none() -> None:
+    """An answer from a server before `deployed_by_name` reads as no name."""
+    body = {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "environment": "dev",
+        "repository": "analytics",
+        "commit_sha": "a" * 40,
+        "code_uri": "s3://b/x.tar.gz",
+        "code_sha256": "0" * 64,
+        "deployed_by": "00000000-0000-0000-0000-000000000002",
+        "created_at": "2026-12-01T10:00:00+00:00",
+        "manifest": {"assets": []},
+    }
+    version = _project_version_from_json(body)
+    assert (version.deployed_by, version.deployed_by_name) == (body["deployed_by"], None)
 
 
 def test_run_as_and_undeploy(lakana_client: lakana.Client, client: TestClient) -> None:

@@ -6,7 +6,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 import lakana
-from lakana.errors import Conflict, NotFound, PermissionDenied, ValidationError
+from lakana._models import PackageIndexCredential
+from lakana.errors import Conflict, InvalidResponse, NotFound, PermissionDenied, ValidationError
+from lakana.resources.package_indexes import _package_index_from_json
+from tests.server_test_helpers import create_environment
 
 
 def test_package_index_lifecycle(lakana_client: lakana.Client) -> None:
@@ -56,3 +59,39 @@ def test_a_non_admin_gets_permission_denied(
             bob.package_indexes.delete("team")
         with pytest.raises(PermissionDenied):
             bob.package_indexes.list()
+
+
+def test_the_sdk_reads_the_credential_states(
+    lakana_client: lakana.Client, client: TestClient
+) -> None:
+    create_environment(client, "dev")
+    create_environment(client, "prod")
+    lakana_client.secrets.create("dev", "team-index", {"password": "pw"})
+    index = lakana_client.package_indexes.create(
+        "team", "https://pkgs.example.org/simple", credential_secret="team-index"
+    )
+    expected = (
+        PackageIndexCredential(environment="dev", state="set"),
+        PackageIndexCredential(environment="prod", state="missing"),
+    )
+    assert index.credential_environments == expected
+    assert lakana_client.package_indexes.get("team").credential_environments == expected
+    assert lakana_client.package_indexes.list()[0].credential_environments == expected
+    open_index = lakana_client.package_indexes.create("open", "https://o.example.org/simple")
+    assert open_index.credential_environments == ()
+
+
+def test_an_older_server_without_states_gives_none() -> None:
+    """An answer from a server before the field reads as no environment at all."""
+    body = {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "name": "team",
+        "url": "https://pkgs.example.org/simple",
+        "credential_secret": "team-index",
+        "created_by": None,
+        "created_at": "2026-12-01T10:00:00+00:00",
+        "updated_at": "2026-12-01T10:00:00+00:00",
+    }
+    assert _package_index_from_json(body).credential_environments == ()
+    with pytest.raises(InvalidResponse):
+        _package_index_from_json({**body, "credential_environments": [{"environment": "dev"}]})

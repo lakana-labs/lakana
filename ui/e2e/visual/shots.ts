@@ -21,8 +21,11 @@ import {
   stubJobs,
   stubWaitingJob,
   TIMED_OUT,
+  VERSION_ASSET,
+  VERSIONS,
 } from "../jobs";
 import { stubManagement } from "../manage";
+import { CORP, stubPackageIndexes } from "../packageIndexes";
 import { stubPlaces } from "../places";
 import { SALES_SQL, stubQueries, WEEKLY } from "../queries";
 import { stubRepositories } from "../repositories";
@@ -620,6 +623,25 @@ export const SHOTS: readonly Shot[] = [
     ready: text("ana.nowak"),
   },
   {
+    name: "job-project-version",
+    stub: stubJobs,
+    path: `/jobs/prod/versions/${VERSIONS.current}`,
+    ready: text("store_id_unique"),
+    phone: true,
+  },
+  {
+    name: "job-project-version-source",
+    stub: stubJobs,
+    path: `/jobs/prod/versions/${VERSIONS.current}`,
+    ready: text("store_id_unique"),
+    act: async (page) => {
+      await page.getByRole("link", { name: `${VERSION_ASSET} (show its SQL)` }).click();
+      await expect(
+        page.getByRole("dialog", { name: `SQL of ${VERSION_ASSET}` }).getByText("closed_at"),
+      ).toBeVisible();
+    },
+  },
+  {
     name: "jobs-deploys-empty",
     stub: stubJobs,
     path: "/jobs/deploys?environment=dev",
@@ -835,6 +857,27 @@ export const SHOTS: readonly Shot[] = [
     stub: admin(stubConnect),
     path: "/settings/repositories/new",
     ready: (page) => page.getByRole("textbox", { name: "Repository URL" }),
+  },
+  {
+    name: "settings-package-indexes",
+    stub: admin(stubPackageIndexes),
+    path: "/settings/package-indexes",
+    ready: text("corp-pypi"),
+    phone: true,
+  },
+  {
+    name: "settings-package-index",
+    stub: admin(stubPackageIndexes),
+    path: `/settings/package-indexes/${CORP}`,
+    ready: text("Not set"),
+    phone: true,
+  },
+  {
+    name: "settings-package-index-add",
+    stub: admin(stubPackageIndexes),
+    path: "/settings/package-indexes",
+    ready: text("corp-pypi"),
+    act: dialog("Add index"),
   },
   {
     name: "settings-ci-trust",

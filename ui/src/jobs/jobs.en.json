@@ -3,6 +3,7 @@
   "loadingJob": "Loading the job…",
   "loadingRun": "Loading the run…",
   "loadingTask": "Loading the task…",
+  "loadingVersion": "Loading the project version…",
   "toJobs": "Go to Jobs",
   "tabs": {
     "label": "Jobs views",

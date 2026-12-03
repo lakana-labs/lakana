@@ -83,10 +83,15 @@ export class ApiError extends Error {
   readonly type: string;
   /** The server's sentence: what went wrong and what to do next. */
   readonly detail: string;
-  /** Why a session ended (`idle`, `lifetime`, ...), on a 401 for an ended session. */
+  /**
+   * Why a session ended (`idle`, `lifetime`, ...), on a 401 for an ended session; why a secret
+   * may not be named or moved (`url_moves_bound_secret`, ...), on a 403 `SecretBindingRefused`.
+   */
   readonly reason: string | undefined;
   /** Why a link cannot be used (`used`, `expired`, `withdrawn`, `unknown`), on a 410. */
   readonly state: string | undefined;
+  /** The request body's field the refusal concerns (such as `url`), where the server names one. */
+  readonly field: string | undefined;
 
   /**
    * Builds the error.
@@ -94,15 +99,20 @@ export class ApiError extends Error {
    * @param status - The HTTP status, or 0 without an answer.
    * @param type - The server's error type.
    * @param detail - The server's sentence.
-   * @param extra - `reason` and `state` when the server named them.
-   * @param extra.reason - Why a session ended.
+   * @param extra - `reason`, `state` and `field` when the server named them.
+   * @param extra.reason - Why a session ended, or why a secret may not be named.
    * @param extra.state - Why a link cannot be used.
+   * @param extra.field - The request body's field the refusal concerns.
    */
   constructor(
     status: number,
     type: string,
     detail: string,
-    extra: { reason?: string | undefined; state?: string | undefined } = {},
+    extra: {
+      reason?: string | undefined;
+      state?: string | undefined;
+      field?: string | undefined;
+    } = {},
   ) {
     super(detail);
     this.name = "ApiError";
@@ -111,6 +121,7 @@ export class ApiError extends Error {
     this.detail = detail;
     this.reason = extra.reason;
     this.state = extra.state;
+    this.field = extra.field;
   }
 }
 
@@ -288,6 +299,8 @@ interface ErrorBody {
   readonly reason?: unknown;
   /** Why a link cannot be used. */
   readonly state?: unknown;
+  /** The request body's field the refusal concerns. */
+  readonly field?: unknown;
 }
 
 /**
@@ -339,6 +352,7 @@ async function refusal(response: Response): Promise<ApiError> {
   return new ApiError(response.status, text(body.type) ?? fallbackType, detail, {
     reason: text(body.reason),
     state: text(body.state),
+    field: text(body.field),
   });
 }
 

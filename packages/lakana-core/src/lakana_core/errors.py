@@ -8,7 +8,17 @@ from typing import Literal, NamedTuple
 
 
 class LakanaError(Exception):
-    """Base class for every error raised by lakana-core."""
+    """Base class for every error raised by lakana-core.
+
+    Attributes
+    ----------
+    field
+        The field of the request the error concerns (such as ``url``), set by the code that
+        raises it where a form can show the error beside that field; `None` when it concerns
+        the whole request. The server sends it as `field` in the error body.
+    """
+
+    field: str | None = None
 
 
 class NotFoundError(LakanaError):

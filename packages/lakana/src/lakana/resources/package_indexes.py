@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from lakana._http import HttpTransport
-from lakana._models import PackageIndex
+from lakana._models import PackageIndex, PackageIndexCredential
 from lakana._routes import ROUTES
 from lakana.errors import InvalidResponse
 from lakana.resources.artifacts import _ODD_ANSWER, _array, _object
@@ -17,8 +17,9 @@ UPDATABLE = frozenset({"url", "credential_secret"})
 def _package_index_from_json(data: object) -> PackageIndex:
     """Build a `PackageIndex` from a `PackageIndexOut` body.
 
-    A field the server may leave out (`credential_secret`, `created_by`) reads as `None`, and
-    a field this SDK does not know is ignored.
+    A field the server may leave out (`credential_secret`, `created_by`) reads as `None`,
+    `credential_environments` from an older server reads as empty, and a field this SDK does not
+    know is ignored.
 
     Parameters
     ----------
@@ -45,6 +46,10 @@ def _package_index_from_json(data: object) -> PackageIndex:
             created_by=data.get("created_by"),
             created_at=datetime.fromisoformat(data["created_at"]),
             updated_at=datetime.fromisoformat(data["updated_at"]),
+            credential_environments=tuple(
+                PackageIndexCredential(environment=entry["environment"], state=entry["state"])
+                for entry in data.get("credential_environments") or ()
+            ),
         )
     except (AssertionError, KeyError, TypeError, ValueError):
         raise InvalidResponse(_ODD_ANSWER.format(what="a package index")) from None

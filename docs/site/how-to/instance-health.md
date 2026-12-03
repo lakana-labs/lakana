@@ -68,7 +68,7 @@ lost worker by name. An administrator also sees:
   limits added up. A worker reports its memory with its heartbeat once it moved by 1 MiB or
   more. When an alive worker has reported nothing yet (it just started, or runs an earlier
   release) or runs without a limit, the total limit is unknown and the line says so.
-- **The workers,** as `lakana worker list` shows them ([The workers](#the-workers)).
+- **The workers,** as `lakana worker list` shows them ([The workers](#the-workers)), and under them each worker's caches (Python environments, packages and task directories) with the package cache's limit ([Disk use](#disk-use)).
 
 ## The services
 
@@ -195,6 +195,9 @@ Healthy looks like this:
   not reported for much longer than a minute, or no holder, is a problem:
   [When a worker is lost](why-is-it-waiting.md#when-a-worker-is-lost) says what frees it.
 
+In the web interface, **Settings → Status** lists the same workers, and under them each worker's
+caches and the package cache's limit ([Disk use](#disk-use)).
+
 An empty list prints `No worker is registered.` followed by what to do. With the Compose bundle
 that is `docker compose logs worker` first.
 
@@ -297,7 +300,10 @@ nothing names ([Clean up files left by older releases](clean-up-files-left-by-ol
 The second table has one row per worker: its Python environments, uv's package download cache and
 the working directories of running tasks, as the worker measured them in its last sweep, and when.
 `-` means the worker has not measured yet (it does shortly after it starts). `lakana worker
-list` shows the same total in its column `caches`. Workers that share one cache volume, as the
+list` shows the same total in its column `caches`; `lakana worker list --output json` also gives
+each worker's `caches.packages_limit_bytes`, the size above which it trims the package cache
+(`0` when it never trims, `null` from a worker of an earlier release that does not report it),
+and the **Status** page shows that limit beside the package cache's size. Workers that share one cache volume, as the
 replicas of the Compose bundle do, show the same figures: do not add them up. The package cache
 leaves out the files it shares with an environment, so its figure is what trimming it can free at
 most.

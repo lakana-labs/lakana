@@ -35,6 +35,12 @@ export const PLACE_PAGES: Record<PagePlaceId, () => Promise<ComponentType>> = {
    */
   repositories: async () => (await import("./RepositoriesRoutes")).RepositoriesRoutes,
   /**
+   * Package indexes, with an index's page below it.
+   *
+   * @returns The page.
+   */
+  "package-indexes": async () => (await import("./PackageIndexesRoutes")).PackageIndexesRoutes,
+  /**
    * CI trust: the rules that let CI jobs deploy with their ID token, each rule's page, and
    * Explain a CI job's claims.
    *

@@ -2900,6 +2900,23 @@ class DeployKeys:
 
 
 @dataclass(frozen=True)
+class PackageIndexCredential:
+    """Whether a package index's credential secret is set in one environment. Never a value.
+
+    Parameters
+    ----------
+    environment
+        The environment's name.
+    state
+        ``set`` (bound to this index), ``not_bound`` (a secret of that name exists there but is
+        not bound to this index, so builds there cannot use it) or ``missing``.
+    """
+
+    environment: str
+    state: str
+
+
+@dataclass(frozen=True)
 class PackageIndex:
     """A registered package index. Carries a secret's name, never a value.
 
@@ -2919,6 +2936,9 @@ class PackageIndex:
         When.
     updated_at
         Last change.
+    credential_environments
+        Whether the credential secret is set in each environment you may read, by name; empty
+        for an index without one, and empty from an older server.
     """
 
     id: str
@@ -2928,6 +2948,7 @@ class PackageIndex:
     created_by: str | None
     created_at: datetime
     updated_at: datetime
+    credential_environments: tuple[PackageIndexCredential, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -3745,6 +3766,9 @@ class ProjectVersion:
         When.
     manifest
         The (caller-filtered) manifest.
+    deployed_by_name
+        The name of who first deployed it; `None` once that principal is deleted, and from an
+        older server.
     """
 
     id: str
@@ -3756,6 +3780,7 @@ class ProjectVersion:
     deployed_by: str | None
     created_at: datetime
     manifest: dict[str, Any]
+    deployed_by_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -4872,6 +4897,9 @@ class WorkerCaches:
         `False` when the measurement stopped at its time limit: the figures are a floor.
     measured_at
         When the worker stored them.
+    packages_limit_bytes
+        The size above which this worker trims the package cache; 0 when it never trims; `None`
+        from a worker older than the field, or from a server that does not send it.
     """
 
     environments_bytes: int
@@ -4879,6 +4907,7 @@ class WorkerCaches:
     tasks_bytes: int
     complete: bool
     measured_at: datetime
+    packages_limit_bytes: int | None = None
 
     @property
     def total_bytes(self) -> int:

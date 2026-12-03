@@ -70,6 +70,7 @@ describe("SettingsScreen", () => {
       "Status",
       "Environments",
       "Repositories",
+      "Package indexes",
       "CI trust",
       "People",
       "Groups",
@@ -200,7 +201,13 @@ describe("SettingsScreen", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "Repositories" }),
     ).toBeInTheDocument();
-    expect(await placeNames()).toEqual(["Status", "Environments", "Repositories", "What I may do"]);
+    expect(await placeNames()).toEqual([
+      "Status",
+      "Environments",
+      "Repositories",
+      "Package indexes",
+      "What I may do",
+    ]);
   });
 
   it("a failed read hides Repositories", async () => {

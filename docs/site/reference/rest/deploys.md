@@ -255,6 +255,8 @@ Shows the version's manifest, limited to what the caller may see. Needs `READ_EN
 
 An asset's or check's SQL is the text of a project file, so it is shown only under the rule of a table's "Defined in" file: to a reader of every table the file uses, with no row filter or column mask on any of them, for a file that reads no raw path or connection and that Lakana recorded at deploy. Every asset and check carries `content_reason` and `content_message`: both `null` when its SQL is shown, otherwise `restricted`, `not_recorded`, `not_scanned` or `scan_incomplete` and the sentence that says what to do. Each file shown is recorded in the audit log (`SOURCE_VIEWED`); when that fails, the answer is 503 and shows nothing.
 
+To record only the sources someone opens, ask for less: `sql=false` leaves out every asset's and check's SQL and records nothing, and `asset` (a table) or `check` (a check's name) answers only that entry's SQL and records only its file. Every entry still carries `content_reason`, `content_message`, `hidden_credentials` and `credential_message`, as without them. More than one of `sql=false`, `asset` and `check`, or one of them sent twice, is a 422; an asset or check the version does not have is a 404. `deployed_by_name` names who first deployed the version, and is `null` once that principal is deleted.
+
 Every value that looks like a credential, in the SQL, in `config` (from `lakana.yaml`), in an asset's `metadata` and in a check's `description`, is shown as `••••`, as the deploy stored it; an entry's `hidden_credentials` and `credential_message` say how many and why, and `normalized_sql` is left out when its `sql` hides one. Of a version deployed before credentials were scanned, which the worker has not scanned yet, the SQL is `not_scanned` and each of those strings is `null`; when the worker's scan of the version ran out of time, the SQL it did not reach is `scan_incomplete`, which says to deploy the same commit again.
 
 Parameters:
@@ -263,6 +265,9 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `project_version_id` | path | yes | text (uuid) | The project version's id. |
+| `sql` | query | no | true or false | `false` leaves out every asset's and check's SQL and records nothing; each entry still says whether its SQL would be shown. |
+| `asset` | query | no | text or null | Only this asset's SQL (by table) is answered, and only its file is recorded. |
+| `check` | query | no | text or null | Only this check's SQL (by name) is answered, and only its file is recorded. |
 
 Answers:
 
@@ -288,6 +293,7 @@ Answer fields: `ProjectVersionOut`
 | `deployed_by` | text (uuid) or null | yes | Who first deployed it. |
 | `created_at` | text (date-time) | yes | When. |
 | `manifest` | mapping of text to any | yes | Assets, DAG edges, external inputs, resolved config; SQL withheld where the caller cannot read every referenced table. |
+| `deployed_by_name` | text or null | no | The name of who first deployed it; null once that principal is deleted. |
 
 ## `GET /api/v1/environments/{env}/orphans`
 

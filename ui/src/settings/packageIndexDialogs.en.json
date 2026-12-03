@@ -1,0 +1,22 @@
+{
+  "addTitle": "Add a package index",
+  "name": "Name",
+  "nameHelp": "How projects and the command line name it.",
+  "nameMissing": "Enter the index's name.",
+  "url": "URL",
+  "urlHelp": "https://host/path of the index, without a user name or password.",
+  "urlMissing": "Enter the index's URL.",
+  "secret": "Credential secret (optional)",
+  "secretHelp": "The name of a secret that holds username and password, one per environment. Only its name goes here, never its values: those are set in Secrets.",
+  "editSecretHelp": "The name of a secret that holds username and password, one per environment. Only its name goes here, never its values; leave it empty for an index that asks for none.",
+  "addSubmit": "Add index",
+  "editTitle": "Edit {{name}}",
+  "save": "Save",
+  "removeTitle": "Remove {{name}}?",
+  "removeBody": "Projects whose lock names it stop running until it is registered again.",
+  "removeSubmit": "Remove index",
+  "gone": "This index was already removed.",
+  "outage": "Lakana could not finish this: the server did not answer, so nothing was changed. What you typed is kept; try again.",
+  "removeOutage": "Lakana could not finish this: the server did not answer, so the index was not removed. Try again.",
+  "editGone": "This index no longer exists: someone removed it, so nothing was saved. Register it again with Add index if projects still need it."
+}

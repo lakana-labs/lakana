@@ -660,18 +660,36 @@ class ProjectVersions:
             ROUTES["project_versions.get"],
             path_params={"env": environment, "project_version_id": project_version_id},
         )
-        data = response.json()
-        return ProjectVersion(
-            id=data["id"],
-            environment=data["environment"],
-            repository=data["repository"],
-            commit_sha=data["commit_sha"],
-            code_uri=data["code_uri"],
-            code_sha256=data["code_sha256"],
-            deployed_by=data["deployed_by"],
-            created_at=datetime.fromisoformat(data["created_at"]),
-            manifest=data["manifest"],
-        )
+        return _project_version_from_json(response.json())
+
+
+def _project_version_from_json(data: dict[str, Any]) -> ProjectVersion:
+    """Build a `ProjectVersion` from a `ProjectVersionOut` body.
+
+    `deployed_by_name`, which an older server leaves out, reads as `None`.
+
+    Parameters
+    ----------
+    data
+        The decoded body.
+
+    Returns
+    -------
+    ProjectVersion
+        The project version.
+    """
+    return ProjectVersion(
+        id=data["id"],
+        environment=data["environment"],
+        repository=data["repository"],
+        commit_sha=data["commit_sha"],
+        code_uri=data["code_uri"],
+        code_sha256=data["code_sha256"],
+        deployed_by=data["deployed_by"],
+        created_at=datetime.fromisoformat(data["created_at"]),
+        manifest=data["manifest"],
+        deployed_by_name=data.get("deployed_by_name"),
+    )
 
 
 _StoredCredentialList = list[StoredCredential]

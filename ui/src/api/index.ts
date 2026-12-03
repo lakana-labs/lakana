@@ -49,6 +49,18 @@ export { describeLink, redeemLink } from "./links";
 export type { LinkDescriptionOut } from "./links";
 export { changeInterfaceState, getInfo, getInterfaceState, listRecent, recordOpened } from "./me";
 export type { InterfaceStateOut, RecentOut } from "./me";
+export {
+  createPackageIndex,
+  deletePackageIndex,
+  getPackageIndex,
+  listPackageIndexes,
+  updatePackageIndex,
+} from "./packageIndexes";
+export type {
+  PackageIndexChanges,
+  PackageIndexCredentialOut,
+  PackageIndexOut,
+} from "./packageIndexes";
 export { addPasskey, signInWithPasskey } from "./passkeys";
 export {
   PICTURE_MAX_BYTES,
@@ -169,7 +181,12 @@ export type {
   ArtifactVersionOut,
 } from "./artifacts";
 export { getScheduler, getStatus } from "./status";
-export type { InstanceStatusOut, StatusDetailOut, StatusWorkerOut } from "./status";
+export type {
+  InstanceStatusOut,
+  StatusDetailOut,
+  StatusWorkerOut,
+  WorkerCachesOut,
+} from "./status";
 export {
   createConnection,
   deleteConnection,

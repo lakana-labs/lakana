@@ -232,6 +232,41 @@
   color: var(--color-accent-hover);
 }
 
+/* A deploy's commit that opens the project version it made: a link in the accent, underlined,
+   so colour does not stand alone, with a quiet `›` after it. The row has no click layer: a dry
+   run's row opens nothing, and the row's buttons stay. */
+.jobs-version-link {
+  color: var(--color-accent);
+}
+
+.jobs-version-link:hover {
+  color: var(--color-accent-hover);
+}
+
+.jobs-version-mark {
+  color: var(--color-text-muted);
+}
+
+/* A project version's page: the SQL of one asset or check in a dialog as wide as Defined in's;
+   its link to the table in the accent. */
+.dialog.jobs-source-dialog {
+  width: min(960px, 100%);
+}
+
+.jobs-source-dialog a {
+  color: var(--color-accent);
+}
+
+.jobs-source-dialog a:hover {
+  color: var(--color-accent-hover);
+}
+
+/* Why some SQL is not shown: the server's sentences under the lists, at reading width. */
+.jobs-version-notes p {
+  max-width: var(--reading-width);
+  margin: var(--space-2) 0 0;
+}
+
 /* The Deploys tab: why it lists one environment, beside the picker; a commit in monospace; a
    failed deploy's first line under its result, wrapping in its cell; the words of a submitter
    whose account is gone, quieter than a name. */

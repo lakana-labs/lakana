@@ -378,6 +378,16 @@ changes that the question did not name; when it cannot read both lists it says w
 rollback. **Roll back** queues the rollback to that commit, and a line under the list follows it
 until it succeeded or failed; the list then shows the new current version.
 
+A deploy's commit in the **Deploys** tab opens the project version it made (a dry run and a deploy
+that failed before it made one stay plain text): who deployed it and when, the whole commit, the
+environment, the package indexes its builds install from (each opens its page under **Settings**),
+and its assets and checks. The page itself shows no SQL. An asset or check whose SQL you may read
+opens it in a dialog, one source at a time, and that read is recorded in the audit log
+(`SOURCE_VIEWED`) as **Defined in** records a table's file; one you may not read says why in its
+row, and the reasons' next steps stand under the lists. Of two checks with the same name, only the
+first opens on its own. The rules are those of a table's file ([Who may read the
+file](see-where-a-table-is-defined.md#who-may-read-the-file)).
+
 A deploy, dry run or rollback that has to wait for a worker says why. After 3 seconds in the queue,
 `lakana deploy` and `lakana rollback` print a line on standard error, `Waiting: <the sentence>`, and
 print another only when the reason changes (nothing is printed with `--output json`). The reasons

@@ -1,0 +1,24 @@
+/* Settings › Package indexes: the list scrolls in its own region, a name stays whole, and a long
+   URL wraps inside its own cell, down to 320 px. */
+.list-scroll.package-indexes-scroll .list {
+  min-width: 560px;
+}
+
+.list-scroll.package-indexes-scroll .row-name {
+  overflow-wrap: normal;
+}
+
+.package-index-url {
+  overflow-wrap: anywhere;
+}
+
+/* The way to Secrets under the states: a link in the accent, underlined like a link in a
+   sentence (WCAG 1.4.1). */
+.package-index-secrets a {
+  color: var(--color-accent);
+  text-decoration: underline;
+}
+
+.package-index-secrets a:hover {
+  color: var(--color-accent-hover);
+}

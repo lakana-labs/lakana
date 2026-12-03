@@ -90,8 +90,8 @@ UI_CALLERS: dict[tuple[str, str], tuple[tuple[str, str], ...] | str] = {
     ("PATCH", "/api/v1/environments/{environment_name}/connections/{connection_name}"): (
         ("connections.ts", "updateConnection"),
     ),
-    ("POST", "/api/v1/package-indexes"): NOT_SENT,
-    ("PATCH", "/api/v1/package-indexes/{name}"): NOT_SENT,
+    ("POST", "/api/v1/package-indexes"): (("packageIndexes.ts", "createPackageIndex"),),
+    ("PATCH", "/api/v1/package-indexes/{name}"): (("packageIndexes.ts", "updatePackageIndex"),),
     ("POST", "/api/v1/repositories"): (("repositories.ts", "createRepository"),),
     ("PATCH", "/api/v1/repositories/{name}"): (("repositories.ts", "updateRepository"),),
     ("POST", "/api/v1/repositories/{name}/deploy-key"): (

@@ -1,0 +1,26 @@
+{
+  "overview": "Overview",
+  "registered": "Registered",
+  "changed": "Last changed",
+  "edit": "Edit",
+  "editOf": "Edit package index {{name}}",
+  "remove": "Remove",
+  "removeOf": "Remove package index {{name}}",
+  "credentials": {
+    "title": "Credential in each environment",
+    "secret": "Builds read the credential from the secret {{secret}} in each environment.",
+    "meaning": "“Set” means a secret of that name there is bound to this index; it does not check the password.",
+    "environment": "Environment",
+    "state": "State",
+    "region": "Where the secret is set",
+    "states": {
+      "set": "Set",
+      "not_bound": "Set, but not bound to this index",
+      "missing": "Not set"
+    },
+    "todo": "Where it is not set, or not bound to this index, someone who manages secrets in that environment creates the secret {{secret}} bound to this index, or binds the one that exists. Until then, a build there that needs this index fails.",
+    "openSecrets": "Open Secrets",
+    "readsNone": "This page cannot say where the secret is set: you read no environment.",
+    "olderServer": "This page cannot say where the secret is set: the server does not say."
+  }
+}

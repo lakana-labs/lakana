@@ -207,7 +207,7 @@ def _package(paths: CachePaths, name: str, age_days: float, *, index: str | None
     return directory
 
 
-def _sizes(packages: int, *, complete: bool = True) -> CacheSizes:
+def _sizes(packages: int, *, complete: bool = True, limit: int | None = None) -> CacheSizes:
     """Build measured sizes with a given package cache size.
 
     Parameters
@@ -216,6 +216,8 @@ def _sizes(packages: int, *, complete: bool = True) -> CacheSizes:
         The package cache's bytes.
     complete
         Whether the measurement finished.
+    limit
+        The package cache's limit the sizes carry; none before a keeper adds it.
 
     Returns
     -------
@@ -223,7 +225,11 @@ def _sizes(packages: int, *, complete: bool = True) -> CacheSizes:
         With 1 byte of environments and none of tasks.
     """
     return CacheSizes(
-        environments_bytes=1, packages_bytes=packages, tasks_bytes=0, complete=complete
+        environments_bytes=1,
+        packages_bytes=packages,
+        tasks_bytes=0,
+        complete=complete,
+        packages_limit_bytes=limit,
     )
 
 
@@ -583,7 +589,7 @@ def test_the_keeper_runs_at_once_then_once_per_interval(paths: CachePaths) -> No
     first = keeper.maybe_start()
     assert first is not None
     first.join(10)
-    assert keeper.latest() == _sizes(5)
+    assert keeper.latest() == _sizes(5, limit=0)
     now[0] = 3599.0
     assert keeper.maybe_start() is None
     now[0] = 3600.0
@@ -591,8 +597,32 @@ def test_the_keeper_runs_at_once_then_once_per_interval(paths: CachePaths) -> No
     second = keeper.maybe_start()
     assert second is not None
     second.join(10)
-    assert keeper.latest() == _sizes(6)
+    assert keeper.latest() == _sizes(6, limit=0)
     assert CacheKeeper(paths, interval=0).maybe_start() is None
+
+
+def test_the_keeper_reports_the_limit_it_trims_to(paths: CachePaths, uv: FakeUv) -> None:
+    trim = _trim(paths, uv, [1], max_bytes=10 * 1024**3)
+    assert trim.max_bytes == 10 * 1024**3
+    keeper = CacheKeeper(paths, interval=1, trim=trim, measure_sizes=lambda: _sizes(5))
+    keeper.run()
+    latest = keeper.latest()
+    assert latest is not None
+    assert latest.packages_limit_bytes == 10 * 1024**3
+    assert latest.packages_bytes == 5
+
+
+def test_a_keeper_that_never_trims_reports_a_limit_of_zero(paths: CachePaths, uv: FakeUv) -> None:
+    keeper = CacheKeeper(paths, interval=1, measure_sizes=lambda: _sizes(5))
+    keeper.run()
+    latest = keeper.latest()
+    assert latest is not None and latest.packages_limit_bytes == 0
+    zero = CacheKeeper(
+        paths, interval=1, trim=_trim(paths, uv, [1], max_bytes=0), measure_sizes=lambda: _sizes(5)
+    )
+    zero.run()
+    latest = zero.latest()
+    assert latest is not None and latest.packages_limit_bytes == 0
 
 
 def test_the_keeper_starts_no_second_run_while_one_runs(paths: CachePaths) -> None:
@@ -622,6 +652,8 @@ def test_the_keeper_starts_no_second_run_while_one_runs(paths: CachePaths) -> No
 def test_the_keeper_trims_after_measuring(paths: CachePaths) -> None:
     class Trim:
         """Records what it was given."""
+
+        max_bytes = 50
 
         def __init__(self) -> None:
             self.given: list[CacheSizes] = []
@@ -653,7 +685,7 @@ def test_the_keeper_trims_after_measuring(paths: CachePaths) -> None:
     )
     keeper.run()
     assert trim.given == [_sizes(9)]
-    assert keeper.latest() == _sizes(1)
+    assert keeper.latest() == _sizes(1, limit=50)
 
 
 def test_a_failed_or_cut_off_measurement_is_logged(
@@ -677,7 +709,7 @@ def test_a_failed_or_cut_off_measurement_is_logged(
     assert failing.latest() is None
     [failure] = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert getattr(failure, "event", None) == "sweep_failed"
-    assert cut.latest() == _sizes(3, complete=False)
+    assert cut.latest() == _sizes(3, complete=False, limit=0)
     assert "the figures shown are a floor" in caplog.text
 
 

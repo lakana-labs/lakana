@@ -61,6 +61,15 @@ asks for with tokens. Delete the file afterwards.
   the secret goes.
 - Anyone who can read an environment can list the indexes: `lakana index list` shows names and
   URLs, never a password.
+- In the web interface, **Settings › Package indexes** lists them. An index's page shows, for
+  each environment you can read, whether its secret is **Set** (a secret of that name there is
+  bound to the index), **Set, but not bound to this index** (bind it, or a build there is
+  refused) or **Not set** (create it there). "Set" does not check the password itself.
+- An administrator can also register the index there: **Add index** in **Settings › Package
+  indexes** asks for its name, its URL and, optionally, the name of the credential secret (never
+  the user name or password: those stay in the secret). Your passkey is asked for first, as for
+  any change of where code comes from. A refusal, such as a taken name or a secret that is not
+  bound to the index, is shown beside the field it concerns, with the next step.
 
 ### What the URL may look like
 
@@ -212,6 +221,12 @@ index, an administrator clears the secret's name:
 ```bash
 lakana index update team --clear credential_secret
 ```
+
+In the web interface, **Edit** on the index's page (**Settings › Package indexes**, then the
+index) changes its URL or its secret's name; empty the secret's name to take the credential
+off. Your passkey is asked for first. **Remove** on the same page removes the index once you
+confirm: projects whose lock names it stop running until it is registered again. Removing asks
+for no passkey.
 
 A worker keeps the files it downloaded in a cache of its own. When the index marks its files as
 fresh, as real indexes do, a build with a rotated credential, or with none, installs a wheel that

@@ -95,8 +95,10 @@
 "env unprotect": { class: ui, part: 8, done: true }
 "env usage":
   {
-    class: git,
-    reason: "after M7: the workers' caches of `env usage` (each environment's usage is on its page) comes with #832; until then the CLI and REST API do it",
+    class: read,
+    part: 8,
+    done: true,
+    note: "each environment's usage on its page; the workers' caches under Workers in Settings › Status",
   }
 "grant create": { class: ui, part: 7, done: true }
 "grant list": { class: ui, part: 7, done: true }
@@ -124,31 +126,17 @@
 "group list": { class: ui, part: 7, done: true }
 "group members": { class: ui, part: 7, done: true }
 "group remove-member": { class: ui, part: 7, done: true }
-"index add":
-  {
-    class: git,
-    reason: "after M7: the screen for `index add` comes with #832; until then the CLI and REST API do it",
-  }
-"index list":
-  {
-    class: git,
-    reason: "after M7: the screen for `index list` comes with #832; until then the CLI and REST API do it",
-  }
-"index remove":
-  {
-    class: git,
-    reason: "after M7: the screen for `index remove` comes with #832; until then the CLI and REST API do it",
-  }
+"index add": { class: ui, part: 8, done: true, note: "Add index, in Settings › Package indexes" }
+"index list": { class: ui, part: 8, done: true, note: "Settings › Package indexes" }
+"index remove": { class: ui, part: 8, done: true, note: "Remove, on an index's page" }
 "index show":
   {
-    class: git,
-    reason: "after M7: the screen for `index show` comes with #832; until then the CLI and REST API do it",
+    class: ui,
+    part: 8,
+    done: true,
+    note: "an index's page in Settings › Package indexes, with its secret's state per environment",
   }
-"index update":
-  {
-    class: git,
-    reason: "after M7: the screen for `index update` comes with #832; until then the CLI and REST API do it",
-  }
+"index update": { class: ui, part: 8, done: true, note: "Edit, on an index's page" }
 "init": { class: git, reason: "project init" }
 "invite create": { class: ui, part: 1, done: true }
 "invite list": { class: ui, part: 1, done: true }
@@ -210,8 +198,10 @@
 "profile use": { class: git, reason: "local CLI credential file" }
 "project-version show":
   {
-    class: git,
-    reason: "after M7: the screen for `project-version show` comes with #832; until then the CLI and REST API do it",
+    class: read,
+    part: 5,
+    done: true,
+    note: "a project version's page, opened from a row of Jobs › Deploys; its SQL opens one source at a time",
   }
 "query cancel": { class: ui, part: 4, done: true }
 "query list":
@@ -376,10 +366,7 @@
 "DELETE /api/v1/groups/{name}/members/{principal_name}": { class: ui, part: 7, done: true }
 "DELETE /api/v1/invites/{invite_id}": { class: ui, part: 1, done: true }
 "DELETE /api/v1/package-indexes/{name}":
-  {
-    class: git,
-    reason: "after M7: the screen for `index remove` comes with #832; until then the CLI and REST API do it",
-  }
+  { class: ui, part: 8, done: true, note: "Remove, on an index's page" }
 "DELETE /api/v1/principals/{name}": { class: ui, part: 7, done: true }
 "DELETE /api/v1/principals/{name}/oidc-link":
   { class: ui, part: 7, note: "OIDC sign-in (#32): Access › a person, Unlink", done: true }
@@ -536,8 +523,10 @@
 "GET /api/v1/environments/{env}/orphans": { class: ui, part: 3, done: true }
 "GET /api/v1/environments/{env}/project-versions/{project_version_id}":
   {
-    class: git,
-    reason: "after M7: the screen for `project-version show` comes with #832; until then the CLI and REST API do it",
+    class: read,
+    part: 5,
+    done: true,
+    note: "a project version's page, opened from a row of Jobs › Deploys; its SQL opens one source at a time",
   }
 "GET /api/v1/environments/{env}/raw":
   { class: ui, part: 3, done: true, note: "Browse… beside Location in New external table" }
@@ -590,14 +579,13 @@
 "GET /api/v1/info": { class: read, part: 8, done: true }
 "GET /api/v1/invites": { class: ui, part: 1, done: true }
 "GET /api/v1/package-indexes":
-  {
-    class: git,
-    reason: "after M7: the screen for `index list` comes with #832; until then the CLI and REST API do it",
-  }
+  { class: ui, part: 8, done: true, note: "Settings › Package indexes" }
 "GET /api/v1/package-indexes/{name}":
   {
-    class: git,
-    reason: "after M7: the screen for `index show` comes with #832; until then the CLI and REST API do it",
+    class: ui,
+    part: 8,
+    done: true,
+    note: "an index's page in Settings › Package indexes, with its secret's state per environment",
   }
 "GET /api/v1/principals":
   {
@@ -688,10 +676,7 @@
 "PATCH /api/v1/environments/{name}": { class: ui, part: 8, done: true }
 "PATCH /api/v1/environments/{name}/storage": { class: ui, part: 8, done: true }
 "PATCH /api/v1/package-indexes/{name}":
-  {
-    class: git,
-    reason: "after M7: the screen for `index update` comes with #832; until then the CLI and REST API do it",
-  }
+  { class: ui, part: 8, done: true, note: "Edit, on an index's page" }
 "PATCH /api/v1/principals/{name}/interface-state": { class: ui, part: 2, done: true }
 "PATCH /api/v1/repositories/{name}": { class: ui, part: 8, done: true }
 "PATCH /api/v1/settings/sign-in": { class: ui, part: 8, done: true, note: "Settings › Sign-in" }
@@ -802,10 +787,7 @@
 "POST /api/v1/groups": { class: ui, part: 7, done: true }
 "POST /api/v1/invites": { class: ui, part: 1, done: true }
 "POST /api/v1/package-indexes":
-  {
-    class: git,
-    reason: "after M7: the screen for `index add` comes with #832; until then the CLI and REST API do it",
-  }
+  { class: ui, part: 8, done: true, note: "Add index, in Settings › Package indexes" }
 "POST /api/v1/principals":
   {
     class: ui,

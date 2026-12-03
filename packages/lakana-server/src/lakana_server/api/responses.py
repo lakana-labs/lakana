@@ -23,10 +23,16 @@ class ErrorOut(BaseModel):
         The name of the kind of error, for a client that wants to tell them apart.
     reason
         Why a browser session ended (``idle``, ``lifetime``, ``sign_out``, ...), only on the 401
-        of an ended session (`SessionEndedError`); absent otherwise.
+        of an ended session (`SessionEndedError`); why a secret may not be named or moved
+        (``secret_not_bound_to_entry``, ``url_moves_bound_secret``, ...) on the 403 of
+        `SecretBindingRefused`; absent otherwise.
     state
         Why a sign-in link cannot be used (``used``, ``expired``, ``withdrawn``, ``unknown``),
         only on the 410 of `LinkUnusableError`; absent otherwise.
+    field
+        The field of the request body the error concerns (such as ``name``, ``url`` or
+        ``credential_secret``), where the server knows it, so a form can show the message beside
+        that field; absent when the error concerns the whole request.
     """
 
     detail: str = Field(description="What went wrong and, where there is one, what to do next.")
@@ -34,8 +40,10 @@ class ErrorOut(BaseModel):
     reason: str | None = Field(
         default=None,
         description=(
-            "Why a browser session ended (`idle`, `lifetime`, `sign_out`, ...); only with "
-            "`SessionEndedError`."
+            "Why a browser session ended (`idle`, `lifetime`, `sign_out`, ...), with "
+            "`SessionEndedError`; why a secret may not be named or moved "
+            "(`secret_not_bound_to_entry`, `url_moves_bound_secret`, ...), with "
+            "`SecretBindingRefused`."
         ),
     )
     state: str | None = Field(
@@ -43,6 +51,13 @@ class ErrorOut(BaseModel):
         description=(
             "Why a sign-in link cannot be used (`used`, `expired`, `withdrawn`, `unknown`); "
             "only with `LinkUnusableError`."
+        ),
+    )
+    field: str | None = Field(
+        default=None,
+        description=(
+            "The field of the request body the error concerns (such as `name`, `url` or "
+            "`credential_secret`), where the server knows it; absent for the whole request."
         ),
     )
 

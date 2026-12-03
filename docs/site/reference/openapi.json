@@ -17994,7 +17994,7 @@
           "package-indexes"
         ],
         "summary": "Register a package index",
-        "description": "From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.\n\nRegisters an index that projects may install packages from, by name and URL, optionally with a credential secret. Only a registered URL is accepted. Needs `MANAGE_PACKAGE_INDEX` on the instance. Answers 409 when the name or URL is taken and 422 for a name, URL or secret name that is not valid.",
+        "description": "From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.\n\nRegisters an index that projects may install packages from, by name and URL, optionally with a credential secret. Only a registered URL is accepted. Needs `MANAGE_PACKAGE_INDEX` on the instance. Answers 409 when the name or URL is taken and 422 for a name, URL or secret name that is not valid. The answer says, for each environment you may read, whether the credential secret is set there.",
         "operationId": "create_package_index_api_v1_package_indexes_post",
         "parameters": [
           {
@@ -18084,7 +18084,7 @@
           "package-indexes"
         ],
         "summary": "List package indexes",
-        "description": "Needs `MANAGE_PACKAGE_INDEX` on the instance, or `READ_ENVIRONMENT` on any environment.",
+        "description": "Needs `MANAGE_PACKAGE_INDEX` on the instance, or `READ_ENVIRONMENT` on any environment. Each index says, for each environment you may read, whether its credential secret is set there; an environment you may not read is left out.",
         "operationId": "list_package_indexes_api_v1_package_indexes_get",
         "parameters": [
           {
@@ -18160,7 +18160,7 @@
           "package-indexes"
         ],
         "summary": "Show a package index",
-        "description": "Needs `MANAGE_PACKAGE_INDEX` on the instance, or `READ_ENVIRONMENT` on any environment. Answers 404 when no index has that name.",
+        "description": "Needs `MANAGE_PACKAGE_INDEX` on the instance, or `READ_ENVIRONMENT` on any environment. Answers 404 when no index has that name. The answer says, for each environment you may read, whether the credential secret is set there; an environment you may not read is left out.",
         "operationId": "get_package_index_api_v1_package_indexes__name__get",
         "parameters": [
           {
@@ -18250,7 +18250,7 @@
           "package-indexes"
         ],
         "summary": "Change a package index",
-        "description": "From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.\n\nChanges its URL or credential secret. Needs `MANAGE_PACKAGE_INDEX` on the instance. Answers 404 when no index has that name, 409 when the new URL belongs to another index, and 422 when nothing is given or a field cannot be changed.",
+        "description": "From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.\n\nChanges its URL or credential secret. Needs `MANAGE_PACKAGE_INDEX` on the instance. Answers 404 when no index has that name, 409 when the new URL belongs to another index, and 422 when nothing is given or a field cannot be changed. The answer says, for each environment you may read, whether the credential secret is set there.",
         "operationId": "update_package_index_api_v1_package_indexes__name__patch",
         "parameters": [
           {
@@ -19260,7 +19260,7 @@
           "deploys"
         ],
         "summary": "Show a project version",
-        "description": "Shows the version's manifest, limited to what the caller may see. Needs `READ_ENVIRONMENT`. Answers 404 when the environment has no such project version.\n\nAn asset's or check's SQL is the text of a project file, so it is shown only under the rule of a table's \"Defined in\" file: to a reader of every table the file uses, with no row filter or column mask on any of them, for a file that reads no raw path or connection and that Lakana recorded at deploy. Every asset and check carries `content_reason` and `content_message`: both `null` when its SQL is shown, otherwise `restricted`, `not_recorded`, `not_scanned` or `scan_incomplete` and the sentence that says what to do. Each file shown is recorded in the audit log (`SOURCE_VIEWED`); when that fails, the answer is 503 and shows nothing.\n\nEvery value that looks like a credential, in the SQL, in `config` (from `lakana.yaml`), in an asset's `metadata` and in a check's `description`, is shown as `••••`, as the deploy stored it; an entry's `hidden_credentials` and `credential_message` say how many and why, and `normalized_sql` is left out when its `sql` hides one. Of a version deployed before credentials were scanned, which the worker has not scanned yet, the SQL is `not_scanned` and each of those strings is `null`; when the worker's scan of the version ran out of time, the SQL it did not reach is `scan_incomplete`, which says to deploy the same commit again.",
+        "description": "Shows the version's manifest, limited to what the caller may see. Needs `READ_ENVIRONMENT`. Answers 404 when the environment has no such project version.\n\nAn asset's or check's SQL is the text of a project file, so it is shown only under the rule of a table's \"Defined in\" file: to a reader of every table the file uses, with no row filter or column mask on any of them, for a file that reads no raw path or connection and that Lakana recorded at deploy. Every asset and check carries `content_reason` and `content_message`: both `null` when its SQL is shown, otherwise `restricted`, `not_recorded`, `not_scanned` or `scan_incomplete` and the sentence that says what to do. Each file shown is recorded in the audit log (`SOURCE_VIEWED`); when that fails, the answer is 503 and shows nothing.\n\nTo record only the sources someone opens, ask for less: `sql=false` leaves out every asset's and check's SQL and records nothing, and `asset` (a table) or `check` (a check's name) answers only that entry's SQL and records only its file. Every entry still carries `content_reason`, `content_message`, `hidden_credentials` and `credential_message`, as without them. More than one of `sql=false`, `asset` and `check`, or one of them sent twice, is a 422; an asset or check the version does not have is a 404. `deployed_by_name` names who first deployed the version, and is `null` once that principal is deleted.\n\nEvery value that looks like a credential, in the SQL, in `config` (from `lakana.yaml`), in an asset's `metadata` and in a check's `description`, is shown as `••••`, as the deploy stored it; an entry's `hidden_credentials` and `credential_message` say how many and why, and `normalized_sql` is left out when its `sql` hides one. Of a version deployed before credentials were scanned, which the worker has not scanned yet, the SQL is `not_scanned` and each of those strings is `null`; when the worker's scan of the version ran out of time, the SQL it did not reach is `scan_incomplete`, which says to deploy the same commit again.",
         "operationId": "get_project_version_api_v1_environments__env__project_versions__project_version_id__get",
         "parameters": [
           {
@@ -19283,6 +19283,54 @@
               "title": "Project Version Id"
             },
             "description": "The project version's id."
+          },
+          {
+            "name": "sql",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "`false` leaves out every asset's and check's SQL and records nothing; each entry still says whether its SQL would be shown.",
+              "default": true,
+              "title": "Sql"
+            },
+            "description": "`false` leaves out every asset's and check's SQL and records nothing; each entry still says whether its SQL would be shown."
+          },
+          {
+            "name": "asset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this asset's SQL (by table) is answered, and only its file is recorded.",
+              "title": "Asset"
+            },
+            "description": "Only this asset's SQL (by table) is answered, and only its file is recorded."
+          },
+          {
+            "name": "check",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this check's SQL (by name) is answered, and only its file is recorded.",
+              "title": "Check"
+            },
+            "description": "Only this check's SQL (by name) is answered, and only its file is recorded."
           },
           {
             "name": "authorization",
@@ -34190,7 +34238,7 @@
               }
             ],
             "title": "Reason",
-            "description": "Why a browser session ended (`idle`, `lifetime`, `sign_out`, ...); only with `SessionEndedError`."
+            "description": "Why a browser session ended (`idle`, `lifetime`, `sign_out`, ...), with `SessionEndedError`; why a secret may not be named or moved (`secret_not_bound_to_entry`, `url_moves_bound_secret`, ...), with `SecretBindingRefused`."
           },
           "state": {
             "anyOf": [
@@ -34203,6 +34251,18 @@
             ],
             "title": "State",
             "description": "Why a sign-in link cannot be used (`used`, `expired`, `withdrawn`, `unknown`); only with `LinkUnusableError`."
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field",
+            "description": "The field of the request body the error concerns (such as `name`, `url` or `credential_secret`), where the server knows it; absent for the whole request."
           }
         },
         "type": "object",
@@ -37893,6 +37953,32 @@
         "title": "PackageIndexCreate",
         "description": "Request body for registering a package index."
       },
+      "PackageIndexCredentialOut": {
+        "properties": {
+          "environment": {
+            "type": "string",
+            "title": "Environment",
+            "description": "The environment's name."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "set",
+              "not_bound",
+              "missing"
+            ],
+            "title": "State",
+            "description": "``set`` (an active secret of that name there is bound to this index), ``not_bound`` (one exists but is unbound or bound to another use, so builds there cannot use it) or ``missing``."
+          }
+        },
+        "type": "object",
+        "required": [
+          "environment",
+          "state"
+        ],
+        "title": "PackageIndexCredentialOut",
+        "description": "Whether an index's credential secret is set in one environment. Never a value."
+      },
       "PackageIndexOut": {
         "properties": {
           "id": {
@@ -37947,6 +38033,15 @@
             "format": "date-time",
             "title": "Updated At",
             "description": "Last change."
+          },
+          "credential_environments": {
+            "items": {
+              "$ref": "#/components/schemas/PackageIndexCredentialOut"
+            },
+            "type": "array",
+            "title": "Credential Environments",
+            "default": [],
+            "description": "Whether the credential secret is set in each environment you may read, by name: `set` (bound to this index), `not_bound` (a secret of that name exists there but is not bound to this index, so builds there cannot use it), `missing`. Empty for an index without a credential secret. Never a value."
           }
         },
         "type": "object",
@@ -38484,6 +38579,18 @@
             "type": "object",
             "title": "Manifest",
             "description": "Assets, DAG edges, external inputs, resolved config; SQL withheld where the caller cannot read every referenced table."
+          },
+          "deployed_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployed By Name",
+            "description": "The name of who first deployed it; null once that principal is deleted."
           }
         },
         "type": "object",
@@ -45605,6 +45712,18 @@
             "format": "date-time",
             "title": "Measured At",
             "description": "When the worker stored them."
+          },
+          "packages_limit_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packages Limit Bytes",
+            "description": "The size above which this worker trims the package cache; 0 when it never trims; `null` from a worker older than the field."
           }
         },
         "type": "object",

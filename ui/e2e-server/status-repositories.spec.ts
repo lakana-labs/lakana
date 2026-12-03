@@ -8,6 +8,7 @@ import {
   invitedPerson,
   makeAdministrator,
   skipTheWelcome,
+  startWorker,
   uniqueName,
   violations,
 } from "./helpers";
@@ -142,4 +143,38 @@ test("a reader sees Repositories read-only", async ({ browser, browserName, requ
   await expect(page.getByText(`https://gitlab.example.com/data/${repository}.git`)).toBeVisible();
   await expect(page.getByRole("button", { name: /^(Edit|Delete|Test)/ })).toHaveCount(0);
   await page.context().close();
+});
+
+test("Status lists a running worker's caches under its host", async ({
+  browser,
+  browserName,
+  request,
+}) => {
+  test.skip(browserName !== "chromium", "signs in with a virtual authenticator");
+  const admin = await invitedPerson(browser, request, (name) => makeAdministrator(request, name));
+  await skipTheWelcome(admin.page);
+  const errors = consoleErrors(admin.page);
+  const stopWorker = await startWorker(request);
+  try {
+    const answered = admin.page.waitForResponse((response) =>
+      response.url().endsWith("/api/v1/status"),
+    );
+    await admin.page.goto("/settings/status");
+    const status = (await (await answered).json()) as {
+      detail: { workers: { host: string; status: string }[] };
+    };
+    const alive = status.detail.workers.filter((worker) => worker.status === "alive");
+    expect(alive.length).toBeGreaterThan(0);
+    const caches = admin.page.getByRole("region", { name: "Caches of the workers" });
+    await expect(admin.page.getByRole("heading", { level: 3, name: "Caches" })).toBeVisible();
+    for (const worker of alive) {
+      await expect(caches.getByRole("row").filter({ hasText: worker.host }).first()).toBeVisible();
+    }
+    await expect(caches.getByRole("row")).toHaveCount(status.detail.workers.length + 1);
+    await axeInBothThemes(admin.page, "Status with the caches");
+  } finally {
+    await stopWorker();
+  }
+  expect(errors).toEqual([]);
+  await admin.page.context().close();
 });

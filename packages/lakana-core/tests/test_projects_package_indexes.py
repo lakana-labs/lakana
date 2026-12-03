@@ -5,11 +5,12 @@ from __future__ import annotations
 import dataclasses
 import uuid
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from core_test_helpers import _catalog_with
-from sqlalchemy import delete, event, select
+from sqlalchemy import delete, event, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
@@ -17,6 +18,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from lakana_core.auth import (
     Action,
     AllowAllAuthorization,
+    CiScope,
     PrincipalRef,
     SecurableKind,
     TaskScope,
@@ -26,6 +28,7 @@ from lakana_core.db import create_engine
 from lakana_core.errors import (
     AlreadyExistsError,
     ConflictError,
+    LakanaError,
     NotFoundError,
     PermissionDenied,
     ValidationError,
@@ -37,11 +40,20 @@ from lakana_core.models import (
     AuditEvent,
     AuditEventType,
     Base,
+    Environment,
     PackageIndex,
     Principal,
     PrincipalType,
+    Secret,
+    SecretUseKind,
 )
-from lakana_core.projects.package_indexes import PackageIndexService, registered_indexes
+from lakana_core.projects.package_indexes import (
+    CredentialState,
+    IndexCredential,
+    PackageIndexService,
+    _about,
+    registered_indexes,
+)
 from lakana_core.projects.package_sources import RegisteredIndex
 
 _URL = "https://pkgs.example.org/simple"
@@ -155,8 +167,21 @@ def test_a_second_spelling_of_a_registered_url_is_refused_and_names_the_index(
         "The package index 'team' already has this URL. Use that index, or remove it first "
         "(`lakana index remove team`)."
     )
-    with pytest.raises(AlreadyExistsError, match="A package index named 'team' already exists"):
+    assert caught.value.field == "url"
+    with pytest.raises(
+        AlreadyExistsError, match="A package index named 'team' already exists"
+    ) as taken:
         service.create(admin, name="team", url="https://other.example.org/simple")
+    assert taken.value.field == "name"
+
+
+def test_an_error_that_names_its_own_field_keeps_it() -> None:
+    # A check inside the block may know better which field it concerns than the block does.
+    with pytest.raises(ValidationError) as caught, _about("url"):
+        error = ValidationError("credential_secret must be a secret name with no spaces.")
+        error.field = "credential_secret"
+        raise error
+    assert caught.value.field == "credential_secret"
 
 
 @pytest.mark.parametrize(
@@ -165,6 +190,8 @@ def test_a_second_spelling_of_a_registered_url_is_refused_and_names_the_index(
         ({"name": "a.b"}, "Package index name"),
         ({"name": ""}, "Package index name must not be empty."),
         ({"name": "n" * 256}, "longer than 255 characters"),
+        ({"name": "te\u202eam"}, "Package index name"),
+        ({"name": " team"}, "Package index name"),
         ({"url": "https://u:p@pkgs.example.org/simple"}, "must not contain a user name"),
         ({"url": "http://pkgs.example.org/simple"}, "must use https"),
         ({"credential_secret": "two words"}, "credential_secret must be a secret name"),
@@ -181,8 +208,10 @@ def test_create_validates_every_field(
     fields: dict[str, str],
     message: str,
 ) -> None:
-    with pytest.raises(ValidationError, match=message):
+    with pytest.raises(ValidationError, match=message) as caught:
         service.create(admin, **{"name": "team", "url": _URL, **fields})
+    # The refusal names the field it concerns, for a form to show it there.
+    assert caught.value.field == next(iter(fields))
     assert session.execute(select(PackageIndex)).first() is None
     assert _events(session, AuditEventType.PACKAGE_INDEX_CREATED) == []
 
@@ -259,24 +288,35 @@ def test_an_update_audit_event_holds_the_old_and_the_new_value_of_each_changed_f
 
 
 @pytest.mark.parametrize(
-    ("changes", "error", "message"),
+    ("changes", "error", "message", "field"),
     [
-        ({}, ValidationError, "Nothing to change; name at least one field."),
-        ({"name": "x"}, ValidationError, "name cannot be changed."),
-        ({"url": None}, ValidationError, "url cannot be cleared."),
-        ({5: "x"}, ValidationError, "cannot be changed"),
-        ({"url": 5}, ValidationError, "URL must be text"),
-        ({"url": ["https://x.example.org/simple"]}, ValidationError, "URL must be text"),
-        ({"credential_secret": 5}, ValidationError, "credential_secret must be a secret name"),
-        ({"credential_secret": b"x"}, ValidationError, "credential_secret must be a secret name"),
-        ({"url": _URL, "color": "red"}, ValidationError, "color cannot be changed"),
-        ({"url": "http://pkgs.example.org/simple"}, ValidationError, "must use https"),
+        ({}, ValidationError, "Nothing to change; name at least one field.", None),
+        ({"name": "x"}, ValidationError, "name cannot be changed.", None),
+        ({"url": None}, ValidationError, "url cannot be cleared.", "url"),
+        ({5: "x"}, ValidationError, "cannot be changed", None),
+        ({"url": 5}, ValidationError, "URL must be text", "url"),
+        ({"url": ["https://x.example.org/simple"]}, ValidationError, "URL must be text", "url"),
+        (
+            {"credential_secret": 5},
+            ValidationError,
+            "credential_secret must be a secret name",
+            "credential_secret",
+        ),
+        (
+            {"credential_secret": b"x"},
+            ValidationError,
+            "credential_secret must be a secret name",
+            "credential_secret",
+        ),
+        ({"url": _URL, "color": "red"}, ValidationError, "color cannot be changed", None),
+        ({"url": "http://pkgs.example.org/simple"}, ValidationError, "must use https", "url"),
         (
             {"credential_secret": "two words"},
             ValidationError,
             "credential_secret must be a secret name with no spaces.",
+            "credential_secret",
         ),
-        ({"url": "https://OTHER.example.org/simple/"}, AlreadyExistsError, "'other'"),
+        ({"url": "https://OTHER.example.org/simple/"}, AlreadyExistsError, "'other'", "url"),
     ],
 )
 def test_update_refusals_change_nothing(
@@ -284,13 +324,15 @@ def test_update_refusals_change_nothing(
     service: PackageIndexService,
     admin: PrincipalRef,
     changes: dict,
-    error: type[Exception],
+    error: type[LakanaError],
     message: str,
+    field: str | None,
 ) -> None:
     service.create(admin, name="team", url=_URL, credential_secret="team-index")
     service.create(admin, name="other", url="https://other.example.org/simple")
-    with pytest.raises(error, match=message):
+    with pytest.raises(error, match=message) as caught:
         service.update(admin, "team", changes)
+    assert caught.value.field == field
     session.expire_all()
     row = service.get(admin, "team")
     assert (row.url, row.credential_secret) == (_URL, "team-index")
@@ -504,9 +546,11 @@ def test_a_lost_race_on_the_name_or_the_url_is_already_exists(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The loser of two concurrent creates gets the same answer as a late one."""
-    answers = iter([None, "A package index named 'team' already exists."])
+    answers = iter([None, AlreadyExistsError("A package index named 'team' already exists.")])
 
-    def clash(name: str, url: str, *, except_id: uuid.UUID | None = None) -> str | None:
+    def clash(
+        name: str, url: str, *, except_id: uuid.UUID | None = None
+    ) -> AlreadyExistsError | None:
         """Find nothing before the commit and the winner's row after it.
 
         Parameters
@@ -520,7 +564,7 @@ def test_a_lost_race_on_the_name_or_the_url_is_already_exists(
 
         Returns
         -------
-        str or None
+        AlreadyExistsError or None
             The next scripted answer.
         """
         return next(answers)
@@ -590,7 +634,7 @@ def test_an_update_that_fails_to_commit_is_a_conflict_or_already_exists(
     with pytest.raises(ConflictError, match="Could not update package index 'team'"):
         service.update(admin, "team", {"credential_secret": "x"})
     other = "https://third.example.org/simple"
-    answers = iter([None, "The package index 'other' already has this URL."])
+    answers = iter([None, AlreadyExistsError("The package index 'other' already has this URL.")])
     monkeypatch.setattr(service, "_clash", lambda *a, **k: next(answers))
     with pytest.raises(AlreadyExistsError, match="'other' already has this URL"):
         service.update(admin, "team", {"url": other})
@@ -647,7 +691,9 @@ def _win_after_the_check(
     original = service._clash
     calls = []
 
-    def clash(name: str, url: str, *, except_id: uuid.UUID | None = None) -> str | None:
+    def clash(
+        name: str, url: str, *, except_id: uuid.UUID | None = None
+    ) -> AlreadyExistsError | None:
         """Look for a collision, and on the first look let the winner commit.
 
         Parameters
@@ -661,7 +707,7 @@ def _win_after_the_check(
 
         Returns
         -------
-        str or None
+        AlreadyExistsError or None
             What the real check found.
         """
         found = original(name, url, except_id=except_id)
@@ -674,10 +720,15 @@ def _win_after_the_check(
 
 
 @pytest.mark.parametrize(
-    ("name", "url", "message"),
+    ("name", "url", "message", "field"),
     [
-        ("team", "https://other.example.org/simple", "A package index named 'team' already exists"),
-        ("late", _URL, "The package index 'team' already has this URL"),
+        (
+            "team",
+            "https://other.example.org/simple",
+            "A package index named 'team' already exists",
+            "name",
+        ),
+        ("late", _URL, "The package index 'team' already has this URL", "url"),
     ],
 )
 def test_the_loser_of_a_real_create_race_gets_already_exists(
@@ -686,6 +737,7 @@ def test_the_loser_of_a_real_create_race_gets_already_exists(
     name: str,
     url: str,
     message: str,
+    field: str,
 ) -> None:
     """Review I5: the rollback in the commit path turns a unique violation into a clear answer."""
     loser, winner = two_sessions
@@ -699,8 +751,9 @@ def test_the_loser_of_a_real_create_race_gets_already_exists(
             winner.commit(),
         ),
     )
-    with pytest.raises(AlreadyExistsError, match=message):
+    with pytest.raises(AlreadyExistsError, match=message) as caught:
         service.create(admin, name=name, url=url)
+    assert caught.value.field == field
     assert _events(loser, AuditEventType.PACKAGE_INDEX_CREATED) == []
     assert loser.execute(select(PackageIndex.name)).scalars().all() == ["team"]
 
@@ -790,3 +843,323 @@ def test_an_update_whose_flush_finds_the_row_gone_is_not_found(
             service.update(admin, "team", changes)
     finally:
         event.remove(session, "before_flush", _gone)
+
+
+def _environment(session: Session, name: str, *, deleted: bool = False) -> Environment:
+    """Insert an environment.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    name
+        Its name.
+    deleted
+        Whether it is deleted (in the trash).
+
+    Returns
+    -------
+    Environment
+        The row.
+    """
+    row = Environment(
+        id=uuid.uuid4(),
+        name=name,
+        storage_root=f"file:///srv/{name}",
+        deleted_at=datetime.now(UTC) if deleted else None,
+    )
+    session.add(row)
+    session.commit()
+    return row
+
+
+def _secret(
+    session: Session,
+    environment: Environment,
+    principal: PrincipalRef,
+    name: str = "corp-pypi",
+    *,
+    kind: SecretUseKind | None = None,
+    target: uuid.UUID | None = None,
+    revoked: bool = False,
+) -> Secret:
+    """Insert a secret row; its encrypted fields are placeholders nobody decrypts here.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    environment
+        Its environment.
+    principal
+        Its creator.
+    name
+        Its name.
+    kind
+        Its use, or `None` for unbound.
+    target
+        The index it is bound to.
+    revoked
+        Whether it is revoked.
+
+    Returns
+    -------
+    Secret
+        The row.
+    """
+    row = Secret(
+        id=uuid.uuid4(),
+        environment_id=environment.id,
+        name=name,
+        ciphertext=b"x",
+        nonce=b"n" * 12,
+        wrapped_data_key=b"k",
+        format_version=2,
+        key_id="env",
+        created_by=principal.id,
+        created_at=datetime.now(UTC),
+        revoked_at=datetime.now(UTC) if revoked else None,
+        use_kind=kind,
+        use_target_id=target,
+    )
+    session.add(row)
+    session.commit()
+    return row
+
+
+def _named_index(
+    session: Session, name: str = "corp", secret: str | None = "corp-pypi"
+) -> PackageIndex:
+    """Register an index row directly, naming a credential secret.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    name
+        Its name.
+    secret
+        The credential secret's name, or `None`.
+
+    Returns
+    -------
+    PackageIndex
+        The row.
+    """
+    row = PackageIndex(
+        id=uuid.uuid4(),
+        name=name,
+        url=f"https://{name}.example.org/simple",
+        credential_secret=secret,
+    )
+    session.add(row)
+    session.commit()
+    return row
+
+
+def _states(
+    service: PackageIndexService, p: PrincipalRef, index: PackageIndex
+) -> list[tuple[str, CredentialState]]:
+    """Read one index's credential states as plain pairs.
+
+    Parameters
+    ----------
+    service
+        The service.
+    p
+        The reader.
+    index
+        The index.
+
+    Returns
+    -------
+    list of tuple
+        ``(environment, state)``, in the order the service gives them.
+    """
+    found = service.credentials(p, [index])
+    assert set(found) == {index.id}
+    return [(entry.environment, entry.state) for entry in found[index.id]]
+
+
+def test_an_index_says_per_environment_whether_its_secret_is_set(
+    session: Session, service: PackageIndexService, admin: PrincipalRef
+) -> None:
+    # Created out of name order, so the answer's order is the service's own.
+    test, prod, dev = (_environment(session, name) for name in ("test", "prod", "dev"))
+    index = _named_index(session)
+    _secret(session, dev, admin, kind=SecretUseKind.PACKAGE_INDEX, target=index.id)
+    _secret(session, prod, admin)
+    _secret(session, test, admin, "other-secret", kind=SecretUseKind.PACKAGE_INDEX, target=index.id)
+
+    assert _states(service, admin, index) == [
+        ("dev", CredentialState.SET),
+        ("prod", CredentialState.NOT_BOUND),
+        ("test", CredentialState.MISSING),
+    ]
+    assert IndexCredential("dev", CredentialState.SET).state.value == "set"
+    assert [state.value for state in CredentialState] == ["set", "not_bound", "missing"]
+
+
+def test_a_secret_bound_to_another_use_is_not_bound_for_this_index(
+    session: Session, service: PackageIndexService, admin: PrincipalRef
+) -> None:
+    dev, prod = _environment(session, "dev"), _environment(session, "prod")
+    index, other = _named_index(session), _named_index(session, "other")
+    _secret(session, dev, admin, kind=SecretUseKind.PACKAGE_INDEX, target=other.id)
+    _secret(session, prod, admin, kind=SecretUseKind.ENVIRONMENT)
+
+    assert _states(service, admin, index) == [
+        ("dev", CredentialState.NOT_BOUND),
+        ("prod", CredentialState.NOT_BOUND),
+    ]
+    assert _states(service, admin, other) == [
+        ("dev", CredentialState.SET),
+        ("prod", CredentialState.NOT_BOUND),
+    ]
+
+
+def test_a_revoked_secret_counts_as_missing(
+    session: Session, service: PackageIndexService, admin: PrincipalRef
+) -> None:
+    dev = _environment(session, "dev")
+    index = _named_index(session)
+    _secret(session, dev, admin, kind=SecretUseKind.PACKAGE_INDEX, target=index.id, revoked=True)
+
+    assert _states(service, admin, index) == [("dev", CredentialState.MISSING)]
+
+
+def _grant_read(session: Session, admin: PrincipalRef, principal: str, environment: str) -> None:
+    """Grant `READ_ENVIRONMENT` on one environment.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    admin
+        Who grants.
+    principal
+        Who receives it.
+    environment
+        The environment.
+    """
+    GrantService(session, AllowAllAuthorization()).grant(
+        admin,
+        principal=principal,
+        action=Action.READ_ENVIRONMENT,
+        kind=SecurableKind.ENVIRONMENT,
+        environment=environment,
+    )
+
+
+def test_only_environments_the_reader_may_read_are_listed(
+    session: Session, admin: PrincipalRef
+) -> None:
+    """Nothing about an environment the reader may not read: no entry, no count, no denial."""
+    dev, prod, _test = (_environment(session, name) for name in ("dev", "prod", "test"))
+    index = _named_index(session)
+    _secret(session, dev, admin)
+    _secret(session, prod, admin, kind=SecretUseKind.PACKAGE_INDEX, target=index.id)
+    reader, manager = _principal(session, "reader"), _principal(session, "manager")
+    _grant_read(session, admin, "reader", "dev")
+    GrantService(session, AllowAllAuthorization()).grant(
+        admin,
+        principal="manager",
+        action=Action.MANAGE_PACKAGE_INDEX,
+        kind=SecurableKind.INSTANCE,
+    )
+    GrantService(session, AllowAllAuthorization()).grant(
+        admin, principal="admin", role=Role.ADMIN, kind=SecurableKind.INSTANCE
+    )
+    service = PackageIndexService(session, GrantAuthorization(session))
+    before = session.execute(select(func.count()).select_from(AuditEvent)).scalar_one()
+
+    assert _states(service, reader, index) == [("dev", CredentialState.NOT_BOUND)]
+    # A manager of indexes who reads no environment is told nothing about any.
+    assert _states(service, manager, index) == []
+    assert _states(service, admin, index) == [
+        ("dev", CredentialState.NOT_BOUND),
+        ("prod", CredentialState.SET),
+        ("test", CredentialState.MISSING),
+    ]
+    # A CI token narrows its principal to deploying: it reads no environment's state.
+    ci = dataclasses.replace(
+        admin,
+        ci_scope=CiScope(
+            token_id=uuid.uuid4(),
+            rule_id=uuid.uuid4(),
+            environment="prod",
+            environment_id=prod.id,
+            repository="repo",
+            repository_id=uuid.uuid4(),
+            kinds=frozenset({"deploy"}),
+            sha=None,
+        ),
+    )
+    assert _states(service, ci, index) == []
+    assert session.execute(select(func.count()).select_from(AuditEvent)).scalar_one() == before
+
+
+def test_a_deleted_environment_is_not_listed(
+    session: Session, service: PackageIndexService, admin: PrincipalRef
+) -> None:
+    dev = _environment(session, "dev")
+    gone = _environment(session, "gone", deleted=True)
+    index = _named_index(session)
+    _secret(session, gone, admin, kind=SecretUseKind.PACKAGE_INDEX, target=index.id)
+    _secret(session, dev, admin, kind=SecretUseKind.PACKAGE_INDEX, target=index.id)
+
+    assert _states(service, admin, index) == [("dev", CredentialState.SET)]
+
+
+def test_an_index_without_a_credential_lists_no_environment(
+    session: Session, service: PackageIndexService, admin: PrincipalRef
+) -> None:
+    _secret(session, _environment(session, "dev"), admin)
+    index = _named_index(session, secret=None)
+
+    assert service.credentials(admin, [index]) == {index.id: ()}
+    assert service.credentials(admin, []) == {}
+
+
+def test_the_states_of_many_indexes_take_one_read_of_the_secrets(
+    session: Session, service: PackageIndexService, admin: PrincipalRef
+) -> None:
+    dev, prod = _environment(session, "dev"), _environment(session, "prod")
+    rows = [_named_index(session, f"corp{n}", f"secret-{n}") for n in range(3)]
+    open_index = _named_index(session, "open", None)
+    for row in rows:
+        _secret(
+            session,
+            dev,
+            admin,
+            row.credential_secret or "",
+            kind=SecretUseKind.PACKAGE_INDEX,
+            target=row.id,
+        )
+    _secret(session, prod, admin, "secret-1")
+    statements: list[str] = []
+
+    def count(*args: object) -> None:
+        """Record one executed statement.
+
+        Parameters
+        ----------
+        *args
+            The listener's arguments; the third is the statement.
+        """
+        statements.append(str(args[2]))
+
+    engine = session.get_bind()
+    event.listen(engine, "after_cursor_execute", count)
+    try:
+        found = service.credentials(admin, [*rows, open_index])
+    finally:
+        event.remove(engine, "after_cursor_execute", count)
+
+    assert len([s for s in statements if "FROM secrets" in s]) == 1, statements
+    assert {row.name: [(e.environment, e.state) for e in found[row.id]] for row in rows} == {
+        "corp0": [("dev", CredentialState.SET), ("prod", CredentialState.MISSING)],
+        "corp1": [("dev", CredentialState.SET), ("prod", CredentialState.NOT_BOUND)],
+        "corp2": [("dev", CredentialState.SET), ("prod", CredentialState.MISSING)],
+    }
+    assert found[open_index.id] == ()

@@ -1,9 +1,12 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import i18next from "i18next";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { TaskRunOut } from "../api/jobs";
 import { fakeServer } from "../test/server";
+import { definitionFile, TABLE_PATH } from "../test/table";
 import { aFailure, aJobRun, aTask, JOB_RUN_ID } from "../test/jobs";
 import { TaskRow } from "./TaskRow";
 
@@ -153,5 +156,53 @@ describe("TaskRow", () => {
     expect(screen.queryByRole("link", { name: /^Open table/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Show source/ })).toBeNull();
     expect(screen.getByRole("link", { name: "Log orders" })).toBeInTheDocument();
+  });
+
+  it("reads a task's source once while its dialog is open, through re-renders and a language switch", async () => {
+    const filePath = `${TABLE_PATH}/definition/file`;
+    const server = fakeServer({ [`GET ${filePath}`]: { status: 200, body: definitionFile() } });
+    const task = aTask({
+      asset: "gold.sales.fact_sales",
+      status: "failed",
+      failure: aFailure("build_failed"),
+    });
+    const run = aJobRun({ tasks: [task] });
+    const row = (
+      <MemoryRouter>
+        <table>
+          <tbody>
+            <TaskRow environment="prod" run={run} task={task} />
+          </tbody>
+        </table>
+      </MemoryRouter>
+    );
+    const { rerender } = render(row);
+    // jsdom has no scrollIntoView, which the file's marked line asks for.
+    Element.prototype.scrollIntoView = vi.fn();
+    try {
+      await userEvent.click(
+        screen.getByRole("button", { name: "Show source gold.sales.fact_sales" }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      await within(dialog).findByRole("region", { name: "The file's text" });
+
+      rerender(row);
+      try {
+        await act(async () => {
+          await i18next.changeLanguage("en-GB");
+        });
+      } finally {
+        await act(async () => {
+          await i18next.changeLanguage("en");
+        });
+      }
+
+      expect(
+        await within(dialog).findByRole("region", { name: "The file's text" }),
+      ).toBeInTheDocument();
+      expect(server.sent.filter((request) => request.path === filePath)).toHaveLength(1);
+    } finally {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
   });
 });

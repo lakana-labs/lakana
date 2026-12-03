@@ -146,7 +146,10 @@ In the web interface, the **Deploys** tab of the Jobs page lists one environment
 time, newest first, 50 at a time with **Show more**: the result, the kind, the commit (its ID and
 the first line of its message, such as `36a4ec5 · Review 4-6: four jobs`; the ID alone for a
 deploy from before Lakana stored that line), the repository, who asked for it and when, and the
-first line of a failed deploy's message. The newest successful deploy or rollback of each
+first line of a failed deploy's message. A deploy's commit opens the project version it made: who
+deployed it and when, its package indexes, assets and checks, and each source you may read, one at
+a time, recorded in the audit log as **Defined in** is ([Deploy, dry-run, roll
+back](projects.md#deploy-dry-run-roll-back)). The newest successful deploy or rollback of each
 repository's current version says `current`; after a rollback to an earlier version, only the
 rollback does, not the deploy that first made it. Choose the repository under **Repository**, which
 offers each repository deployed there now and each one whose deploys the list has shown, so one

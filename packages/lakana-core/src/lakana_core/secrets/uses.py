@@ -363,6 +363,31 @@ def _bound_to(secret: Secret, use: SecretUse) -> bool:
     return secret.use_kind is use.kind and secret.use_target_id == use.target_id
 
 
+def accepts(secret: Secret, use: SecretUse) -> bool:
+    """Say whether a build or a request may use a secret for `use`.
+
+    The one rule `require_use` enforces (and the worker through it) and
+    `PackageIndexService.credentials` reports. The environment's own use takes an unbound
+    secret too, so storage and webhooks keep working after the upgrade; an index or a
+    repository takes only a secret bound to it.
+
+    Parameters
+    ----------
+    secret
+        The secret.
+    use
+        What it is wanted for.
+
+    Returns
+    -------
+    bool
+        Whether `use` may have it.
+    """
+    if use.kind is SecretUseKind.ENVIRONMENT:
+        return secret.use_kind in (None, SecretUseKind.ENVIRONMENT)
+    return use.target_id is not None and _bound_to(secret, use)
+
+
 def require_use(session: Session, secret: Secret, use: SecretUse, *, environment_name: str) -> None:
     """Refuse a secret for a use it is not bound to.
 
@@ -395,10 +420,7 @@ def require_use(session: Session, secret: Secret, use: SecretUse, *, environment
             f"Secret '{shown(secret.name)}' does not belong to environment "
             f"'{shown(environment_name)}'."
         )
-    if use.kind is SecretUseKind.ENVIRONMENT:
-        if secret.use_kind in (None, SecretUseKind.ENVIRONMENT):
-            return
-    elif use.target_id is not None and _bound_to(secret, use):
+    if accepts(secret, use):
         return
     command = bind_command(environment_name, secret.name, use)
     who = f"Secret '{shown(secret.name)}' of environment '{shown(environment_name)}'"
