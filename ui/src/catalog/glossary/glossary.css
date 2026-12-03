@@ -52,3 +52,14 @@
 .term-uses tbody tr:not(:has(a.row-name)):hover {
   background: none;
 }
+
+/* Related terms are links inside a fact's text: the accent, underlined always, since colour
+   alone does not set a link apart from the text around it (WCAG 1.4.1). */
+.term-inline a {
+  color: var(--color-accent);
+  text-decoration: underline;
+}
+
+.term-inline a:hover {
+  color: var(--color-accent-hover);
+}
