@@ -28,6 +28,8 @@ export interface CatalogSearchProps {
   readonly view: CatalogView;
   /** Called with the text once typing pauses. */
   readonly onSearch: (q: string) => void;
+  /** What the field is named and says it searches; the Catalog's own by default. */
+  readonly label?: string;
 }
 
 /**
@@ -37,10 +39,12 @@ export interface CatalogSearchProps {
  * @param props - The view and the handler.
  * @param props.view - The view whose search text the field shows.
  * @param props.onSearch - Called with the text once typing pauses.
+ * @param props.label - The field's name; "Search tables, columns and descriptions" by default.
  * @returns The field.
  */
-export function CatalogSearch({ view, onSearch }: CatalogSearchProps): JSX.Element {
+export function CatalogSearch({ view, onSearch, label }: CatalogSearchProps): JSX.Element {
   const { t } = useTranslation();
+  const name = label ?? t("catalog.search");
   const [words, setWords] = useState(view.q);
   // What the field last handed on, as the address holds it, so the address catching up with a
   // keystroke never puts older text back.
@@ -69,8 +73,8 @@ export function CatalogSearch({ view, onSearch }: CatalogSearchProps): JSX.Eleme
 
   return (
     <SearchField className="field catalog-search" value={words} onChange={setWords}>
-      <Label className="visually-hidden">{t("catalog.search")}</Label>
-      <Input placeholder={t("catalog.search")} maxLength={Q_MAX} />
+      <Label className="visually-hidden">{name}</Label>
+      <Input placeholder={name} maxLength={Q_MAX} />
     </SearchField>
   );
 }

@@ -120,6 +120,7 @@ class Terms:
         *,
         owner: str | None = None,
         repository: str | None = None,
+        q: str | None = None,
         lang: str | None = None,
         limit: int | None = None,
         cursor: str | None = None,
@@ -134,6 +135,9 @@ class Terms:
             Only terms with exactly this owner.
         repository
             Only terms this repository defines.
+        q
+            Only terms whose key, name, synonym or definition contains this text, ignoring
+            case; 1 to 200 characters. A term's texts in your language count too.
         lang
             Show the texts in this language, such as ``de`` or ``fr-CH``; your profile's
             language by default.
@@ -157,7 +161,12 @@ class Terms:
                 ROUTES["terms.list"],
                 path_params={"env": environment},
                 params=query_params(
-                    owner=owner, repository=repository, lang=lang, limit=limit, cursor=cursor
+                    owner=owner,
+                    repository=repository,
+                    q=q,
+                    lang=lang,
+                    limit=limit,
+                    cursor=cursor,
                 ),
             )
         except NotFound as error:
@@ -171,6 +180,7 @@ class Terms:
         *,
         owner: str | None = None,
         repository: str | None = None,
+        q: str | None = None,
         lang: str | None = None,
         page_size: int = 100,
     ) -> Iterator[Term]:
@@ -184,6 +194,9 @@ class Terms:
             Only terms with exactly this owner.
         repository
             Only terms this repository defines.
+        q
+            Only terms whose key, name, synonym or definition contains this text, ignoring
+            case; 1 to 200 characters. A term's texts in your language count too.
         lang
             Show the texts in this language.
         page_size
@@ -199,6 +212,7 @@ class Terms:
                 environment,
                 owner=owner,
                 repository=repository,
+                q=q,
                 lang=lang,
                 limit=page_size,
                 cursor=cursor,

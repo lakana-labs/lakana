@@ -42,6 +42,20 @@ describe("CatalogSearch", () => {
     expect(box).toHaveAttribute("maxlength", String(Q_MAX));
   });
 
+  it("is named by the label it is given", () => {
+    vi.useFakeTimers();
+    render(
+      <CatalogSearch
+        view={DEFAULT_VIEW}
+        onSearch={vi.fn<(q: string) => void>()}
+        label="Search the glossary"
+      />,
+    );
+
+    const box = screen.getByRole("searchbox", { name: "Search the glossary" });
+    expect(box).toHaveAttribute("placeholder", "Search the glossary");
+  });
+
   it("shows the text of the view", () => {
     field("store_id");
 

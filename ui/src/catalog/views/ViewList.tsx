@@ -27,6 +27,8 @@ export interface ViewListProps {
   readonly rowCount: number;
   /** The sentence for a list with no rows. */
   readonly empty: string;
+  /** What follows the empty sentence, such as the next step; nothing by default. */
+  readonly emptyNext?: ReactNode;
   /** The name of the scrolling region. */
   readonly region: string;
   /** The header row. */
@@ -74,6 +76,7 @@ export interface ViewListProps {
  * @param props.pages - The pages being read.
  * @param props.rowCount - How many rows there are.
  * @param props.empty - The sentence for no rows.
+ * @param props.emptyNext - What follows the empty sentence.
  * @param props.region - The region's name.
  * @param props.head - The header row.
  * @param props.children - The body rows.
@@ -89,6 +92,7 @@ export function ViewList({
   pages,
   rowCount,
   empty,
+  emptyNext,
   region,
   head,
   children,
@@ -151,6 +155,7 @@ export function ViewList({
         // A caller may hand it the focus, as the list's place once it is empty.
         <div className="empty" tabIndex={-1}>
           <p>{empty}</p>
+          {emptyNext}
         </div>
       )}
       {rowCount > 0 && (

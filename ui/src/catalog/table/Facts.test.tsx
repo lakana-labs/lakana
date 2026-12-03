@@ -253,6 +253,35 @@ describe("Facts", () => {
     });
   });
 
+  it("lists the table's glossary terms, each opening its page", async () => {
+    renderShell(PAGE, {
+      routes: {
+        [`GET ${TABLE_PATH}`]: {
+          status: 200,
+          body: table({
+            terms: [
+              { key: "net-revenue", name: "Net revenue" },
+              { key: "sale", name: "Sale" },
+            ],
+          }),
+        },
+      },
+    });
+
+    const answer = fact(await facts(), "Glossary terms");
+    expect(answer).toHaveTextContent("Net revenue, Sale");
+    expect(within(answer).getByRole("link", { name: "Sale" })).toHaveAttribute(
+      "href",
+      "/catalog/glossary/sale?env=prod",
+    );
+  });
+
+  it("shows no Glossary terms fact without terms", async () => {
+    renderShell(PAGE);
+
+    expect(within(await facts()).queryByText("Glossary terms")).not.toBeInTheDocument();
+  });
+
   it("leaves Grain out when the table's header gives none", async () => {
     renderShell(PAGE, {
       routes: {

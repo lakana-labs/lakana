@@ -140,7 +140,7 @@ route with its parameters, its request body and its answers.
 - [Saved queries](rest/saved-queries.md): 6 routes
 - [Tables](rest/tables.md): 27 routes
 - [Search](rest/search.md): 2 routes
-- [Catalog](rest/catalog.md): 2 routes
+- [Catalog](rest/catalog.md): 3 routes
 - [Glossary](rest/glossary.md): 2 routes
 - [Graph](rest/graph.md): 4 routes
 - [Artifacts](rest/artifacts.md): 12 routes

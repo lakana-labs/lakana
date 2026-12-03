@@ -113,6 +113,22 @@ describe("ImpactList", () => {
     );
   });
 
+  it("links a term row with a quiet ›", () => {
+    const term = impactNode(
+      graphNode("term", "net-revenue", 1),
+      "links",
+      "gold.dim_store.store_id",
+    );
+    show(read([START, term]));
+
+    const row = screen.getByRole("row", { name: /net-revenue/ });
+    expect(within(row).getByRole("link", { name: "net-revenue" })).toHaveAttribute(
+      "href",
+      "/catalog/glossary/net-revenue?env=prod",
+    );
+    expect(row).toHaveTextContent("›");
+  });
+
   it("shows only the group that may use it when nothing surely does", () => {
     const daily = impactNode(
       graphNode("table", "gold.sales.daily_sales", 2),

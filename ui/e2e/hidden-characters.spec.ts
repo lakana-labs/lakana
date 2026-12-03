@@ -17,6 +17,7 @@ import { AUDIT_STUBBED, stubAudit } from "./audit";
 import { ROUTES, stubConnect } from "./connect";
 import { CONNECTIONS_STUBBED, stubConnections } from "./connections";
 import { ENVIRONMENTS_STUBBED, stubEnvironments } from "./environments";
+import { GLOSSARY_STUBBED, stubGlossary } from "./glossary";
 import { CORP, CORP_SECRET, PACKAGE_INDEXES_STUBBED, stubPackageIndexes } from "./packageIndexes";
 import { REPOSITORIES_STUBBED, stubRepositories } from "./repositories";
 import {
@@ -163,6 +164,7 @@ const LITERAL_CODES: Record<string, string> = {
   "TableTreeOut.environments": "actions",
   "TableTreeOut.environments.namespaces": "actions",
   TaskRunOut: "kind status",
+  TermLinkOut: "kind",
   TrustedHostKeyOut: "marker",
   ViaOut: "kind role",
 };
@@ -792,6 +794,35 @@ walk("Connect a repository marks hidden characters in every step", async ({ page
   await expectMarked(page, "a refused test", ["then test again."]);
   expectOnlyStubbed(paths, [...STUBBED, ...ROUTES]);
 });
+
+walk(
+  "the Glossary, a term's page and the terms on a table's page mark hidden characters",
+  async ({ page }) => {
+    const paths = apiPaths(page);
+    await signInAsAdmin(poisoned(page));
+    await stubGlossary(poisoned(page));
+    await visit(page, `/catalog?env=${n("prod")}&view=glossary`, [
+      "Net revenue",
+      "Sales after returns and discounts, before tax.",
+      "finance",
+    ]);
+    await visit(page, `/catalog?env=${n("prod")}&view=glossary&q=net`, ["net_revenue"]);
+    await visit(page, `/catalog/glossary/${n("net_revenue")}?env=${n("prod")}`, [
+      "Net revenue",
+      "Net sales",
+      "Sales after returns and discounts, before tax.",
+      "gold.sales.fact_sales",
+      "Gross revenue",
+    ]);
+    await visit(page, `/catalog/glossary/${n("no_such_term")}?env=${n("prod")}`, [
+      "no_such_term",
+      "prod",
+    ]);
+    await visit(page, TABLE, ["Net revenue"]);
+    await visit(page, `${TABLE}/columns`, ["Net revenue"]);
+    expectOnlyStubbed(paths, [...STUBBED, ...GLOSSARY_STUBBED]);
+  },
+);
 
 walk("Status and Repositories mark hidden characters", async ({ page }) => {
   const paths = apiPaths(page);

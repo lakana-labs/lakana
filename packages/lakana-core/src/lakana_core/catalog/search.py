@@ -1795,6 +1795,45 @@ def _term_translations(
     )
 
 
+def term_ids_matching(
+    environment_id: uuid.UUID, q: str, languages: Sequence[str], main_language: str
+) -> Select[uuid.UUID]:
+    """Select the ids of the terms a search text finds, as the environment search finds them.
+
+    A term matches by its key, name, main-language synonym or definition, and, in the reader's
+    languages, by its translated name, synonym or definition: the same arms the search's term
+    kind runs, so a list filtered by this and the search never disagree. Case is ignored, and
+    ``%`` and ``_`` match themselves. The terms come unranked: the caller sorts and pages.
+
+    Parameters
+    ----------
+    environment_id
+        The environment.
+    q
+        The search text as sent; trimmed here.
+    languages
+        The reader's languages, truncation included; empty for the main language only.
+    main_language
+        The instance's main language, for a term whose project declares none.
+
+    Returns
+    -------
+    Select
+        The matching terms' ids, to use in an ``IN`` condition.
+
+    Raises
+    ------
+    ValidationError
+        If `q` is empty after trimming or longer than `MAX_QUERY_LENGTH`.
+    """
+    match = _Match(_normalized_query(q))
+    arms = [_terms(match, environment_id)]
+    if lookup_chain(languages):
+        arms.append(_term_translations(match, environment_id, languages, main_language))
+    ids = [arm.with_only_columns(GlossaryTerm.id).correlate(None) for arm in arms]
+    return select(GlossaryTerm.id).where(or_(*(GlossaryTerm.id.in_(arm) for arm in ids)))
+
+
 @dataclass(frozen=True)
 class _TermWords:
     """A term's name and synonyms, compared, for the tables and columns its links name.

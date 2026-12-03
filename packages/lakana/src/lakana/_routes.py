@@ -267,6 +267,7 @@ ROUTES: dict[str, Route] = {
     "task_tokens.mint": Route("POST", "/api/v1/task-tokens"),
     "task_tokens.revoke": Route("DELETE", "/api/v1/task-tokens/{key_id}"),
     "catalog.list": Route("GET", "/api/v1/tables"),
+    "catalog.languages": Route("GET", "/api/v1/tables/languages"),
     "catalog.tree": Route("GET", "/api/v1/tables/tree"),
     "grants.create": Route("POST", "/api/v1/grants"),
     "grants.list": Route("GET", "/api/v1/grants"),

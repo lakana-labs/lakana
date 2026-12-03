@@ -150,3 +150,38 @@ def test_term_get_keeps_every_other_value_on_its_line(tmp_path: Path) -> None:
     assert len(lines) == 11, lines
     assert not [line for line in lines if line.startswith("Owner:       forged")]
     assert "Owner:       o\\nOwner:       forged" in lines
+
+
+def test_term_list_search_filters(tmp_path: Path) -> None:
+    api = FakeApi()
+    api.on("GET", _BASE, json={"items": [_TERM], "next_cursor": None})
+
+    result = invoke(
+        make_state(tmp_path, api), "term", "list", "--search", "net rev", "--env", "prod"
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "net_revenue" in result.output
+    assert api.requests[0].url.params["q"] == "net rev"
+
+
+def test_term_list_search_names_the_text_when_nothing_matches(tmp_path: Path) -> None:
+    api = FakeApi()
+    api.on("GET", _BASE, json={"items": [], "next_cursor": None})
+
+    result = invoke(
+        make_state(tmp_path, api),
+        "term",
+        "list",
+        "--search",
+        "zz\x1b",
+        "--owner",
+        "o",
+        "--env",
+        "prod",
+    )
+
+    assert result.output.strip() == (
+        "No terms in prod with owner 'o' and search 'zz\\x1b'. "
+        "Drop --owner and --search to see every term."
+    )

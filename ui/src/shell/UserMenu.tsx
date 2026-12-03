@@ -29,6 +29,11 @@ const PictureDialog = lazy(async () => {
   return { default: loaded };
 });
 
+const TextLanguageDialog = lazy(async () => {
+  const { TextLanguageDialog: loaded } = await import("../profile/TextLanguageDialog");
+  return { default: loaded };
+});
+
 const THEMES: readonly Theme[] = ["system", "light", "dark"];
 const LANGUAGES: readonly Language[] = ["en"];
 
@@ -112,6 +117,9 @@ export function UserMenu(): JSX.Element {
   const title = useId();
   const [error, setError] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+  // Where the new language of table and column texts shows, said once it is saved.
+  const [said, setSaid] = useState("");
   const me = useMe();
   const displayName = session.session?.display_name ?? null;
   const name = displayName ?? session.session?.name ?? "";
@@ -167,6 +175,17 @@ export function UserMenu(): JSX.Element {
                 <span className="menu-check" aria-hidden="true" />
                 {t("profile.menuItem")}
               </MenuItem>
+              <MenuItem
+                className="menu-item"
+                id="text-language"
+                onAction={() => {
+                  setSaid("");
+                  setChoosing(true);
+                }}
+              >
+                <span className="menu-check" aria-hidden="true" />
+                {t("shell.textLanguage")}
+              </MenuItem>
               <MenuItem className="menu-item" id="account" href="/account">
                 <span className="menu-check" aria-hidden="true" />
                 {t("account.title")}
@@ -207,6 +226,19 @@ export function UserMenu(): JSX.Element {
           />
         </Suspense>
       )}
+      {choosing && (
+        <Suspense fallback={null}>
+          <TextLanguageDialog
+            onClose={() => {
+              setChoosing(false);
+            }}
+            onSaved={setSaid}
+          />
+        </Suspense>
+      )}
+      <p className="visually-hidden" aria-live="polite">
+        {said}
+      </p>
       {error !== null && (
         <p className="user-menu-error" role="alert">
           {error}

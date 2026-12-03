@@ -66,6 +66,7 @@
     "menu": "Menu",
     "signedInAs": "<hidden>Signed in as</hidden> <name/>",
     "account": "Account",
+    "textLanguage": "Language of table and column texts…",
     "signOut": "Sign out",
     "signOutEverywhere": "Sign out everywhere",
     "signOutFailed": "Signing out did not work: {{detail}}",
@@ -359,6 +360,7 @@
     "view": {
       "label": "Views of the catalog",
       "all": "All tables",
+      "glossary": "Glossary",
       "dropped": "Dropped",
       "expiring": "Expiring",
       "orphans": "Orphans"
@@ -452,6 +454,10 @@
       "not_judged": "Not judged"
     },
     "search": "Search tables, columns and descriptions",
+    "glossary": {
+      "search": "Search the glossary",
+      "separator": ", "
+    },
     "tree": "Environments and namespaces",
     "allTables": "All tables",
     "treeNode_one": "{{label}}, {{count}} table",

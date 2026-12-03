@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
 import { getLineage, getTableHealth } from "../../api";
+import { languageName } from "../../i18n/languageName";
 import { useResource } from "../../shell/useResource";
 import { VisibleText } from "../../shell/VisibleText";
 import { tablePath } from "../paths";
@@ -16,7 +17,6 @@ import { ColumnsTable } from "./ColumnsTab";
 import { ComesFrom } from "./ComesFrom";
 import { Facts } from "./Facts";
 import { HealthBlock } from "./HealthBlock";
-import { languageName } from "./language";
 import { useTableData } from "./TableContext";
 import { BackToGit, TextEditor, useDescribe, useReturnFocus } from "./TextEditor";
 

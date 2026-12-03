@@ -1,4 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
+import i18next from "i18next";
 import { describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "../../api";
@@ -221,5 +222,66 @@ describe("useCursorPages", () => {
 
     expect(result.current.items).toEqual([9]);
     expect(result.current.error).toBeNull();
+  });
+
+  it("says which status the server answered a failed read with", async () => {
+    const { result } = renderHook(() =>
+      useCursorPages("a", () => Promise.reject(new ApiError(422, "ValidationError", "Refused."))),
+    );
+
+    await waitFor(() => {
+      expect(result.current.error).toBe("Refused.");
+    });
+
+    expect(result.current.status).toBe(422);
+  });
+
+  it("has no status for a failure that is not an answer, or for a read that works", async () => {
+    const { result } = renderHook(() =>
+      useCursorPages("a", () => Promise.reject(new Error("offline"))),
+    );
+
+    await waitFor(() => {
+      expect(result.current.error).not.toBeNull();
+    });
+
+    expect(result.current.status).toBeUndefined();
+  });
+
+  it("has no status when the server could not be reached", async () => {
+    const { result } = renderHook(() =>
+      useCursorPages("a", () => Promise.reject(new ApiError(0, "NetworkError", "Offline."))),
+    );
+
+    await waitFor(() => {
+      expect(result.current.error).not.toBeNull();
+    });
+
+    expect(result.current.status).toBeUndefined();
+  });
+
+  it("does not read again when the interface language changes", async () => {
+    let reads = 0;
+    const { result } = renderHook(() =>
+      useCursorPages("a", () => {
+        reads += 1;
+        return Promise.resolve(page([1], null));
+      }),
+    );
+    await waitFor(() => {
+      expect(result.current.items).toEqual([1]);
+    });
+
+    try {
+      await act(async () => {
+        await i18next.changeLanguage("en-GB");
+      });
+    } finally {
+      await act(async () => {
+        await i18next.changeLanguage("en");
+      });
+    }
+
+    expect(reads).toBe(1);
   });
 });

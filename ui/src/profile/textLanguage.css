@@ -1,0 +1,4 @@
+/* The language dialog: a tag follows its language's name quietly. */
+.text-language-tag {
+  color: var(--color-text-muted);
+}

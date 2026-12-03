@@ -57,6 +57,24 @@ Yield every table you may read, fetching pages as needed.
 
 Yields: `TableListItem`. Each table, once.
 
+### `client.catalog.languages`
+
+Signature: `client.catalog.languages(*, environment: str | None = None) -> CatalogLanguages`
+
+List the languages the catalog has texts in.
+
+The languages of the tables and columns you may read, of the glossary terms of the environments you may read, and the instance's main language. Any of them is a value for the language of catalog texts (``lakana me set``).
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str | None` | `None` | Only this environment. |
+
+Returns: `CatalogLanguages`. The main language and the sorted tags.
+
+| Error | When |
+|---|---|
+| `lakana.NotFound` | If ``environment`` does not exist. |
+
 ### `client.catalog.tree`
 
 Signature: `client.catalog.tree() -> TableTree`

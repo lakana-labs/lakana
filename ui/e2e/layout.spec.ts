@@ -5,6 +5,7 @@ import { stubAudit } from "./audit";
 import { PROD_RULE, stubCiTrust } from "./ciTrust";
 import { PROD, stubConnections, WAREHOUSE } from "./connections";
 import { stubEnvironments } from "./environments";
+import { stubGlossary } from "./glossary";
 import { FAILED_ID, stubJobs, TIMED_OUT, VERSION_ASSET, VERSIONS } from "./jobs";
 import { stubProvider } from "./oidc";
 import { CORP, stubPackageIndexes } from "./packageIndexes";
@@ -34,6 +35,15 @@ const SCREENS: readonly Screen[] = [
     stub: signInAsAdmin,
     path: "/catalog?env=prod&ns=gold.sales",
     loaded: (page) => page.getByRole("region", { name: "Tables" }),
+  },
+  {
+    name: "Catalog › Glossary",
+    stub: async (page) => {
+      await signInAsAdmin(page);
+      await stubGlossary(page);
+    },
+    path: "/catalog?env=prod&view=glossary",
+    loaded: (page) => page.getByRole("region", { name: "Glossary terms" }),
   },
   {
     name: "Queries",
@@ -281,6 +291,15 @@ const DETAILS: readonly {
     stub: signInAsAdmin,
     from: "/catalog?env=prod&ns=gold.sales",
     to: "/catalog/prod/gold.sales/fact_sales",
+  },
+  {
+    name: "a glossary term",
+    stub: async (page) => {
+      await signInAsAdmin(page);
+      await stubGlossary(page);
+    },
+    from: "/catalog?env=prod&view=glossary",
+    to: "/catalog/glossary/net_revenue?env=prod",
   },
   { name: "a run", stub: stubJobs, from: "/jobs", to: `/jobs/prod/runs/${FAILED_ID}` },
   {
