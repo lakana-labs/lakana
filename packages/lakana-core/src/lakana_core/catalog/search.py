@@ -1551,7 +1551,7 @@ def _term_translations(
 
 def term_ids_matching(
     environment_id: uuid.UUID, q: str, languages: Sequence[str], main_language: str
-) -> Select[tuple[uuid.UUID]]:
+) -> Select[uuid.UUID]:
     """Select the ids of the terms a search text finds, as the environment search finds them.
 
     A term matches by its key, name, main-language synonym or definition, and, in the reader's
@@ -1585,8 +1585,7 @@ def term_ids_matching(
     if lookup_chain(languages):
         arms.append(_term_translations(match, environment_id, languages, main_language))
     ids = [arm.with_only_columns(GlossaryTerm.id).correlate(None) for arm in arms]
-    found = select(GlossaryTerm.id).where(or_(*(GlossaryTerm.id.in_(arm) for arm in ids)))
-    return type_cast("Select[tuple[uuid.UUID]]", found)
+    return select(GlossaryTerm.id).where(or_(*(GlossaryTerm.id.in_(arm) for arm in ids)))
 
 
 @dataclass(frozen=True)
