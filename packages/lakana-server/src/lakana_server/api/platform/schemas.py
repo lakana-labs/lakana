@@ -6380,6 +6380,9 @@ class WorkerCachesOut(BaseModel):
         `false` when the measurement stopped at its time limit: the figures are a floor.
     measured_at
         When the worker stored them.
+    packages_limit_bytes
+        The size above which this worker trims the package cache; 0 when it never trims; `null`
+        from a worker older than the field.
     """
 
     environments_bytes: int
@@ -6387,6 +6390,7 @@ class WorkerCachesOut(BaseModel):
     tasks_bytes: int
     complete: bool
     measured_at: datetime
+    packages_limit_bytes: int | None = None
 
 
 class WorkerMemoryOut(BaseModel):

@@ -2792,6 +2792,7 @@ The sizes of a worker's caches, as it last measured them (every sweep, hourly).
 | `tasks_bytes` | `int` | The working directories of Python tasks. |
 | `complete` | `bool` | `False` when the measurement stopped at its time limit: the figures are a floor. |
 | `measured_at` | `datetime` | When the worker stored them. |
+| `packages_limit_bytes` | `int | None` | The size above which this worker trims the package cache; 0 when it never trims; `None` from a worker older than the field, or from a server that does not send it. |
 
 ### `WorkerCaches.total_bytes`
 

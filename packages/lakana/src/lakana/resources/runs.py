@@ -1035,6 +1035,7 @@ def _caches(data: object) -> WorkerCaches | None:
         tasks_bytes=data["tasks_bytes"],
         complete=data["complete"],
         measured_at=datetime.fromisoformat(data["measured_at"]),
+        packages_limit_bytes=data.get("packages_limit_bytes"),
     )
 
 

@@ -1708,6 +1708,7 @@ def test_0022_adds_workers_the_worker_ids_and_the_status_index_and_downgrades_cl
             "cache_environments_bytes",
             "cache_packages_bytes",
             "cache_tasks_bytes",
+            "cache_packages_limit_bytes",
             "cache_complete",
             "cache_measured_at",
             "memory_used_bytes",
@@ -7245,5 +7246,51 @@ def test_0093_adds_the_credential_scans(migrated_db: MigratedDb) -> None:
             assert connection.execute(sa.text("SELECT id FROM job_versions")).scalars().all() == [
                 version_id
             ]
+    finally:
+        engine.dispose()
+
+
+_REVISION_0094 = "9e6b1d3f8a72"
+
+
+def test_0094_adds_the_worker_package_cache_limit(migrated_db: MigratedDb) -> None:
+    """Revision `0094`: a nullable limit on each worker, empty for the workers from before.
+
+    A worker row keeps every other value and has no limit (a worker older than the column never
+    reported one; 0 would mean it never trims); the downgrade drops the column and keeps the row.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0093)
+    config = Config(str(ALEMBIC_INI))
+    engine = create_engine(f"sqlite:///{db_path}")
+
+    def columns() -> dict[str, dict[str, Any]]:
+        return {c["name"]: dict(c) for c in inspect(engine).get_columns("workers")}
+
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO workers (id, host, version, started_at, heartbeat_at,"
+                    " cache_packages_bytes) VALUES ('w1', 'h', 'v', :now, :now, 7)"
+                ),
+                {"now": _utc_text()},
+            )
+        assert "cache_packages_limit_bytes" not in columns()
+        command.upgrade(config, _REVISION_0094)
+        assert columns()["cache_packages_limit_bytes"]["nullable"]
+        with engine.connect() as connection:
+            row = connection.execute(
+                sa.text("SELECT cache_packages_bytes, cache_packages_limit_bytes FROM workers")
+            ).one()
+        assert tuple(row) == (7, None)
+        command.downgrade(config, _REVISION_0093)
+        assert "cache_packages_limit_bytes" not in columns()
+        with engine.connect() as connection:
+            assert connection.execute(sa.text("SELECT id FROM workers")).scalars().all() == ["w1"]
     finally:
         engine.dispose()

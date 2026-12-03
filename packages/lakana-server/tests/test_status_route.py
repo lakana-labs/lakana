@@ -26,6 +26,7 @@ def _add_worker(
     used: int | None = None,
     limit: int | None = None,
     host: str = "box",
+    package_limit: int | None = None,
 ) -> None:
     """Insert a worker whose heartbeat is this old, with its memory figures.
 
@@ -43,6 +44,8 @@ def _add_worker(
         Its memory limit.
     host
         Its host; a lost worker beside a newer alive one on the same host counts as replaced.
+    package_limit
+        The package cache's limit it reported; it then has measured caches.
     """
     with Session(client.app.state.engine) as session:
         beat = db_now(session) - timedelta(seconds=age_seconds)
@@ -56,6 +59,10 @@ def _add_worker(
                 memory_used_bytes=used,
                 memory_limit_bytes=limit,
                 memory_measured_at=None if used is None else beat,
+                cache_packages_bytes=None if package_limit is None else 1,
+                cache_packages_limit_bytes=package_limit,
+                cache_complete=None if package_limit is None else True,
+                cache_measured_at=None if package_limit is None else beat,
             )
         )
         session.commit()
@@ -121,6 +128,14 @@ def test_status_gives_admins_slots_memory_and_workers(client: TestClient) -> Non
     }
     assert [w["id"] for w in detail["workers"]] == ["w-1", "w-2"]
     assert detail["workers"][0]["memory"]["used_bytes"] == _GIB
+
+
+def test_status_detail_workers_carry_the_package_cache_limit(client: TestClient) -> None:
+    _readiness(client)
+    _add_worker(client, "w-1", package_limit=5 * _GIB)
+    _add_worker(client, "w-2", package_limit=0)
+    workers = client.get(_STATUS, headers=AUTH_HEADER).json()["detail"]["workers"]
+    assert [w["caches"]["packages_limit_bytes"] for w in workers] == [5 * _GIB, 0]
 
 
 def test_status_names_a_failed_check_to_admins(client: TestClient) -> None:

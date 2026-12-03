@@ -419,6 +419,43 @@ def test_a_beat_with_cache_sizes_stores_them_with_the_databases_time(session: Se
     assert (row.cache_packages_bytes, row.cache_measured_at) == (20, measured)
 
 
+def test_a_beat_stores_the_package_cache_limit(session: Session) -> None:
+    register(session, "w1", host="h", version="v")
+    register(session, "w2", host="h", version="v")
+    session.commit()
+    for worker_id, limit in (("w1", 10 * 1024**3), ("w2", 0)):
+        sizes = workers.CacheSizes(
+            environments_bytes=1,
+            packages_bytes=2,
+            tasks_bytes=3,
+            complete=True,
+            packages_limit_bytes=limit,
+        )
+        assert beat(session, worker_id, caches=sizes)
+    session.commit()
+    session.expire_all()
+    first, second = session.get(Worker, "w1"), session.get(Worker, "w2")
+    assert first is not None and second is not None
+    assert first.cache_packages_limit_bytes == 10 * 1024**3
+    assert second.cache_packages_limit_bytes == 0  # never trims: not the same as unknown
+    stored_first, stored_second = workers.cache_sizes(first), workers.cache_sizes(second)
+    assert stored_first is not None and stored_first.packages_limit_bytes == 10 * 1024**3
+    assert stored_second is not None and stored_second.packages_limit_bytes == 0
+
+
+def test_a_beat_from_an_older_worker_leaves_the_limit_empty(session: Session) -> None:
+    register(session, "w1", host="h", version="v")
+    sizes = workers.CacheSizes(environments_bytes=1, packages_bytes=2, tasks_bytes=3, complete=True)
+    assert sizes.packages_limit_bytes is None
+    assert beat(session, "w1", caches=sizes)
+    session.commit()
+    session.expire_all()
+    row = session.get(Worker, "w1")
+    assert row is not None and row.cache_packages_limit_bytes is None
+    stored = workers.cache_sizes(row)
+    assert stored is not None and stored.packages_limit_bytes is None
+
+
 def test_a_registration_with_cache_sizes_stores_them(session: Session) -> None:
     sizes = workers.CacheSizes(environments_bytes=1, packages_bytes=2, tasks_bytes=0, complete=True)
     register(session, "w1", host="h", version="v", caches=sizes)

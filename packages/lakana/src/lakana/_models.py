@@ -4897,6 +4897,9 @@ class WorkerCaches:
         `False` when the measurement stopped at its time limit: the figures are a floor.
     measured_at
         When the worker stored them.
+    packages_limit_bytes
+        The size above which this worker trims the package cache; 0 when it never trims; `None`
+        from a worker older than the field, or from a server that does not send it.
     """
 
     environments_bytes: int
@@ -4904,6 +4907,7 @@ class WorkerCaches:
     tasks_bytes: int
     complete: bool
     measured_at: datetime
+    packages_limit_bytes: int | None = None
 
     @property
     def total_bytes(self) -> int:

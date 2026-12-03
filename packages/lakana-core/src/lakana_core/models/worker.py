@@ -34,6 +34,9 @@ class Worker(Base):
     """The size of the worker's Python environments of projects, as it last measured them."""
     cache_packages_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     """The size of uv's package download cache, as the worker last measured it."""
+    cache_packages_limit_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    """The size above which the worker trims that cache; 0 when it never does, null when the
+    worker is older than the column and did not report it."""
     cache_tasks_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     """The size of the working directories of the Python tasks, as the worker last measured it."""
     cache_complete: Mapped[bool | None] = mapped_column(Boolean, nullable=True)

@@ -4519,3 +4519,41 @@ def test_0093_on_postgres() -> None:
             kept = conn.execute(sqlalchemy.text("SELECT id FROM deploy_runs")).scalars().all()
             assert kept == [deploy_id]
         engine.dispose()
+
+
+def test_0094_on_postgres() -> None:
+    """0094 adds a nullable `cache_packages_limit_bytes` to workers; the downgrade drops it."""
+    revision_0093 = "9e4a7c2d1b58"
+    revision_0094 = "9e6b1d3f8a72"
+    column = sqlalchemy.text(
+        "SELECT is_nullable, data_type FROM information_schema.columns"
+        " WHERE table_name = 'workers' AND column_name = 'cache_packages_limit_bytes'"
+    )
+    with PostgresContainer("postgres:16", driver="pg8000") as pg:
+        url = pg.get_connection_url()
+        migrate.upgrade(url, revision_0093)
+        engine = sqlalchemy.create_engine(url)
+        with engine.begin() as conn:
+            conn.execute(
+                sqlalchemy.text(
+                    "INSERT INTO workers (id, host, version, started_at, heartbeat_at)"
+                    " VALUES ('w1', 'h', 'v', :now, :now)"
+                ),
+                {"now": datetime(2026, 12, 3, 9, 0, tzinfo=UTC)},
+            )
+        with engine.connect() as conn:
+            assert conn.execute(column).all() == []
+        migrate.upgrade(url, revision_0094)
+        assert _alembic_version(engine) == revision_0094
+        with engine.connect() as conn:
+            assert [tuple(r) for r in conn.execute(column)] == [("YES", "bigint")]
+            limit = conn.execute(
+                sqlalchemy.text("SELECT cache_packages_limit_bytes FROM workers")
+            ).scalar_one()
+            assert limit is None
+        migrate.downgrade(url, revision_0093)
+        assert _alembic_version(engine) == revision_0093
+        with engine.connect() as conn:
+            assert conn.execute(column).all() == []
+            assert conn.execute(sqlalchemy.text("SELECT id FROM workers")).scalars().all() == ["w1"]
+        engine.dispose()

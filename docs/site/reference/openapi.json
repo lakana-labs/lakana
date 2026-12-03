@@ -45700,6 +45700,18 @@
             "format": "date-time",
             "title": "Measured At",
             "description": "When the worker stored them."
+          },
+          "packages_limit_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packages Limit Bytes",
+            "description": "The size above which this worker trims the package cache; 0 when it never trims; `null` from a worker older than the field."
           }
         },
         "type": "object",

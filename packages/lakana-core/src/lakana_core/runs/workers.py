@@ -37,12 +37,16 @@ class CacheSizes:
     complete
         Whether the measurement finished; `False` when its time limit cut it off, and the
         figures are then a floor.
+    packages_limit_bytes
+        The size above which this worker trims the package cache; 0 when it never trims; `None`
+        from a worker older than the field.
     """
 
     environments_bytes: int
     packages_bytes: int
     tasks_bytes: int
     complete: bool
+    packages_limit_bytes: int | None = None
 
 
 def _cache_values(caches: CacheSizes, now: datetime) -> dict[str, object]:
@@ -64,6 +68,7 @@ def _cache_values(caches: CacheSizes, now: datetime) -> dict[str, object]:
         "cache_environments_bytes": caches.environments_bytes,
         "cache_packages_bytes": caches.packages_bytes,
         "cache_tasks_bytes": caches.tasks_bytes,
+        "cache_packages_limit_bytes": caches.packages_limit_bytes,
         "cache_complete": caches.complete,
         "cache_measured_at": now,
     }
@@ -89,6 +94,7 @@ def cache_sizes(row: Worker) -> CacheSizes | None:
         packages_bytes=row.cache_packages_bytes or 0,
         tasks_bytes=row.cache_tasks_bytes or 0,
         complete=bool(row.cache_complete),
+        packages_limit_bytes=row.cache_packages_limit_bytes,
     )
 
 

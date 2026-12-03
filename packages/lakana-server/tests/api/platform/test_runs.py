@@ -239,6 +239,7 @@ def test_the_worker_list_has_the_sizes_of_the_caches(client: TestClient) -> None
                 cache_packages_bytes=20,
                 cache_tasks_bytes=30,
                 cache_complete=False,
+                cache_packages_limit_bytes=40,
                 cache_measured_at=now,
             )
         )
@@ -251,7 +252,40 @@ def test_the_worker_list_has_the_sizes_of_the_caches(client: TestClient) -> None
         "packages_bytes": 20,
         "tasks_bytes": 30,
         "complete": False,
+        "packages_limit_bytes": 40,
     }
+
+
+def test_the_worker_list_tells_no_limit_from_a_limit_of_zero(client: TestClient) -> None:
+    """0 is a worker that never trims; `null` one that did not report (an older worker)."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy.orm import Session
+
+    from lakana_core.models import Worker
+
+    now = datetime.now(UTC)
+    with Session(client.app.state.engine) as session:
+        for worker_id, limit in (("w-0", 0), ("w-old", None)):
+            session.add(
+                Worker(
+                    id=worker_id,
+                    host="box",
+                    version="1.0",
+                    started_at=now,
+                    heartbeat_at=now,
+                    cache_environments_bytes=1,
+                    cache_packages_bytes=2,
+                    cache_tasks_bytes=3,
+                    cache_complete=True,
+                    cache_packages_limit_bytes=limit,
+                    cache_measured_at=now,
+                )
+            )
+        session.commit()
+    rows = {r["id"]: r for r in client.get("/api/v1/workers", headers=AUTH_HEADER).json()}
+    assert rows["w-0"]["caches"]["packages_limit_bytes"] == 0
+    assert rows["w-old"]["caches"]["packages_limit_bytes"] is None
 
 
 def test_list_limit_is_bounded_before_it_reaches_the_database(client: TestClient) -> None:
