@@ -1,18 +1,21 @@
 /**
- * One row of the Deploys tab: a fact, with no page of its own, so it opens nothing; its one
- * control is Roll back to this… on an earlier version, or Undeploy… on the current one.
+ * One row of the Deploys tab: a fact, with no page of its own; the commit of a deploy that made a
+ * project version opens that version's page. Its one control is Roll back to this… on an earlier
+ * version, or Undeploy… on the current one.
  *
  * @packageDocumentation
  */
 import type { JSX, ReactNode } from "react";
 import { Button } from "react-aria-components";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 
 import type { DeployOut } from "../api/jobs";
 import { useWhen } from "../shell/useWhen";
 import { VisibleText } from "../shell/VisibleText";
 import { StatusLabel } from "../status/StatusLabel";
 import "./deployStrings";
+import { projectVersionPath } from "./paths";
 
 /**
  * A deploy's commit as the list writes it: the first seven characters of the commit it
@@ -23,6 +26,46 @@ import "./deployStrings";
  */
 function deployCommit(deploy: DeployOut): string | null {
   return deploy.resolved_sha?.slice(0, 7) ?? deploy.requested_ref;
+}
+
+/** Properties of {@link CommitWords}. */
+interface CommitWordsProps {
+  /** The deploy. */
+  readonly deploy: DeployOut;
+  /** Its commit as the list writes it, or null when none is known yet. */
+  readonly commit: string | null;
+}
+
+/**
+ * A deploy's commit in monospace (or that none is known yet) and its subject after it, cut with
+ * an ellipsis when long.
+ *
+ * @param props - The deploy and its commit.
+ * @param props.deploy - The deploy.
+ * @param props.commit - Its commit, or null.
+ * @returns The words.
+ */
+function CommitWords({ deploy, commit }: CommitWordsProps): JSX.Element {
+  const { t } = useTranslation();
+  return (
+    <>
+      {commit === null ? (
+        t("jobs.deploys.noCommit")
+      ) : (
+        <code className="jobs-commit">
+          <VisibleText text={commit} />
+        </code>
+      )}
+      {deploy.commit_subject !== null && (
+        <>
+          {" · "}
+          <span className="truncate">
+            <VisibleText text={deploy.commit_subject} />
+          </span>
+        </>
+      )}
+    </>
+  );
 }
 
 /** Properties of {@link DeployRow}. */
@@ -82,7 +125,8 @@ function RowButton({ onPress, heldBy, children }: RowButtonProps): JSX.Element {
 /**
  * Renders the row: the result in a glyph and a word (with the first line of a failed deploy's
  * message under it), the kind, the commit in monospace with its subject after it (cut with an
- * ellipsis when long) and "current" in words beside the newest run of the repository's current
+ * ellipsis when long; a link with a quiet `›` to the project version the deploy made, when it
+ * made one) and "current" in words beside the newest run of the repository's current
  * version, the repository, who asked for it and when, and Roll back to
  * this… or Undeploy… where it is offered.
  *
@@ -117,20 +161,18 @@ export function DeployRow({
       </td>
       <td>{t(`jobs.deploys.kinds.${deploy.kind}`)}</td>
       <td className="jobs-commit-cell">
-        {commit === null ? (
-          t("jobs.deploys.noCommit")
+        {deploy.project_version_id === null ? (
+          <CommitWords deploy={deploy} commit={commit} />
         ) : (
-          <code className="jobs-commit">
-            <VisibleText text={commit} />
-          </code>
-        )}
-        {deploy.commit_subject !== null && (
-          <>
-            {" · "}
-            <span className="truncate">
-              <VisibleText text={deploy.commit_subject} />
+          <Link
+            className="jobs-version-link"
+            to={projectVersionPath(deploy.environment, deploy.project_version_id)}
+          >
+            <CommitWords deploy={deploy} commit={commit} />
+            <span className="jobs-version-mark" aria-hidden="true">
+              {" ›"}
             </span>
-          </>
+          </Link>
         )}
         {current && <span className="jobs-current"> · {t("jobs.deploys.current")}</span>}
       </td>

@@ -1,6 +1,7 @@
 /**
- * A dialog the address names (`?usedBy=<column>`, `?check=<name>`): the link that opens it, and
- * the one way it closes, whether that link or a shared address opened it.
+ * A dialog the address names (`?usedBy=<column>`, `?check=<name>`, `?asset=<table>`): the link
+ * that opens it, and the one way it closes, whether that link or a shared address opened it. A
+ * table's Columns and Health tabs and a project version's page use it.
  *
  * @packageDocumentation
  */

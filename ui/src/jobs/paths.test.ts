@@ -5,6 +5,7 @@ import {
   jobPath,
   jobRunPath,
   jobsListPath,
+  projectVersionPath,
   runsTabPath,
   splitJobRef,
   taskPath,
@@ -41,6 +42,7 @@ describe("the Jobs addresses", () => {
     expect(jobRunPath("prod", "a/b")).toBe("/jobs/prod/runs/a%2Fb");
     expect(taskPath("prod", "r1", "silver.sales")).toBe("/jobs/prod/runs/r1/tasks/silver.sales");
     expect(taskPath("prod", "r1", "a b/c")).toBe("/jobs/prod/runs/r1/tasks/a%20b%2Fc");
+    expect(projectVersionPath("my env", "v/1")).toBe("/jobs/my%20env/versions/v%2F1");
   });
 
   it("splits a job ref at its last slash", () => {

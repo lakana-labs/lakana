@@ -1,0 +1,64 @@
+{
+  "name": "Project version",
+  "title": "{{repository}} at {{commit}}",
+  "loading": "Reading the project version…",
+  "loadingList": "Reading the list…",
+  "repository": "Repository",
+  "commit": "Commit",
+  "environment": "Environment",
+  "deployed": "Deployed",
+  "deployedBy": "Deployed by",
+  "packageIndexes": "Package indexes",
+  "noPackageIndexes": "None",
+  "assets_one": "{{count}} asset",
+  "assets_other": "{{count}} assets",
+  "checks_one": "{{count}} check",
+  "checks_other": "{{count}} checks",
+  "noAssets": "This version builds no assets.",
+  "assetsRegion": "Assets of this version",
+  "checksRegion": "Checks of this version",
+  "columns": {
+    "table": "Table",
+    "materialize": "Materialization",
+    "owner": "Owner",
+    "sql": "SQL",
+    "name": "Name",
+    "onFailure": "On failure"
+  },
+  "noOwner": "No owner",
+  "noValue": "Not set",
+  "openSql": "(show its SQL)",
+  "onFailure": {
+    "block": "Blocks publication",
+    "warn": "Warns",
+    "keep": "Fails, keeps the data"
+  },
+  "sql": {
+    "shown": "Shown",
+    "shownHidden_one": "Shown, {{count}} value that looks like a credential hidden",
+    "shownHidden_other": "Shown, {{count}} values that look like credentials hidden",
+    "hiddenReferences_one": "Not shown: it reads {{count}} table you may not read",
+    "hiddenReferences_other": "Not shown: it reads {{count}} tables you may not read",
+    "sameName": "Not shown on its own: an earlier check has the same name, and its name opens that one",
+    "reasons": {
+      "restricted": "Not shown: you may not read every table it uses, or one has a row filter or column mask",
+      "not_recorded": "Not shown: Lakana did not record this file for the version",
+      "not_scanned": "Not shown: Lakana has not checked this file for credentials yet",
+      "scan_incomplete": "Not shown: Lakana's check for credentials did not reach this file"
+    }
+  },
+  "withheldTitle": "Why some SQL is not shown",
+  "missing": "The environment {{environment}} has no such project version. The Deploys tab lists the versions its deploys made.",
+  "refused": "You cannot see this project version: it belongs to the environment {{environment}}, which you may not read. Ask an administrator for read access to {{environment}}.",
+  "toDeploys": "Back to Deploys",
+  "source": {
+    "title": "SQL of {{name}}",
+    "reading": "Reading the SQL…",
+    "path": "Path",
+    "commit": "Commit",
+    "openTable": "Open the table",
+    "close": "Close"
+  },
+  "sourceText": "The SQL",
+  "auditUnavailable": "The view could not be recorded in the audit log, so the SQL is not shown."
+}

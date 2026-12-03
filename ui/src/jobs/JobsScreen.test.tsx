@@ -1,7 +1,9 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
+import { aProjectVersion } from "../test/jobs";
 import { jobsListRoutes } from "../test/jobsList";
+import { VERSION_API, VERSION_PAGE } from "../test/projectVersion";
 import { renderShell } from "../test/render";
 
 describe("the Jobs screen", () => {
@@ -26,6 +28,17 @@ describe("the Jobs screen", () => {
       await screen.findByRole("heading", { level: 1, name: "silver.sales" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Run" })).toHaveAttribute("href", "/jobs/prod/runs/r1");
+  });
+
+  it("routes a project version to its page", async () => {
+    renderShell(VERSION_PAGE, {
+      routes: { [`GET ${VERSION_API}`]: { status: 200, body: aProjectVersion() } },
+    });
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "analytics at 4f9d2a7" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Jobs views" })).toBeNull();
   });
 
   it("shows the tabs Jobs, Runs and Deploys on the tab pages and not on a detail page", async () => {

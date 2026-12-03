@@ -14,7 +14,7 @@ import { markedName, VisibleText } from "../../shell/VisibleText";
 import { Unknown } from "../cells";
 import { splitDotted, tablePath } from "../paths";
 import { editLanguage, languageName } from "./language";
-import { useAddressDialog, useDialogLink } from "./addressDialog";
+import { useAddressDialog, useDialogLink } from "../../shell/addressDialog";
 import { useTableData } from "./TableContext";
 import { type ListSortSpec, sortRows } from "../../shell/listSort";
 import { SortHeader } from "../../shell/SortHeader";

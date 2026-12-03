@@ -1,12 +1,12 @@
 /**
  * The Jobs area's screen, loaded on demand: its three tabs (the list of jobs and runs, every run,
- * an environment's deploys), a job, a run and a task of a run.
+ * an environment's deploys), a job, a run, a task of a run and a project version.
  *
  * @packageDocumentation
  */
 import { type JSX, lazy, type ReactNode, Suspense } from "react";
 import { useTranslation } from "react-i18next";
-import { NavLink, Route, Routes, useSearchParams } from "react-router";
+import { NavLink, Route, Routes, useParams, useSearchParams } from "react-router";
 
 import { NotFound } from "../shell/NotFound";
 import { Page } from "../shell/Page";
@@ -22,6 +22,17 @@ const DeploysTab = lazy(() => import("./DeploysTab").then((m) => ({ default: m.D
 const JobPage = lazy(() => import("./JobPage").then((m) => ({ default: m.JobPage })));
 const RunPage = lazy(() => import("./RunPage").then((m) => ({ default: m.RunPage })));
 const TaskPage = lazy(() => import("./TaskPage").then((m) => ({ default: m.TaskPage })));
+const ProjectVersionPage = lazy(() => import("./ProjectVersionPage"));
+
+/**
+ * The project version the address names, mounted once per version.
+ *
+ * @returns The page.
+ */
+function VersionRoute(): JSX.Element {
+  const { env = "", id = "" } = useParams();
+  return <ProjectVersionPage key={JSON.stringify([env, id])} environment={env} id={id} />;
+}
 
 /** Properties of {@link TabPage}. */
 interface TabPageProps {
@@ -76,9 +87,10 @@ function TabPage({ title, loading, children }: TabPageProps): JSX.Element {
  * The Jobs screen: the list at `/jobs`, every run at `/jobs/runs`, deploys at `/jobs/deploys`, a
  * job at `/jobs/{environment}/job/{repository}/{job}`,
  * a run at `/jobs/{environment}/runs/{id}`, a task at `/jobs/{environment}/runs/{id}/tasks/{asset}`,
- * and the not-found state for every other address. The segment counts keep the area's own tabs
- * (`/jobs/runs`) apart from the detail pages. While the list's, the job's, the run's or the task's
- * chunk loads, its skeleton says what is loading after a second.
+ * a project version at `/jobs/{environment}/versions/{id}`, and the not-found state for every
+ * other address. The segment counts keep the area's own tabs (`/jobs/runs`) apart from the
+ * detail pages. While the list's, the job's, the run's, the task's or the version's chunk loads,
+ * its skeleton says what is loading after a second.
  *
  * @returns The place the address names.
  */
@@ -132,6 +144,14 @@ export function AreaScreen(): JSX.Element {
           element={
             <Suspense fallback={<Reading label={t("jobs.loadingTask")} />}>
               <TaskPage />
+            </Suspense>
+          }
+        />
+        <Route
+          path=":env/versions/:id"
+          element={
+            <Suspense fallback={<Reading label={t("jobs.loadingVersion")} />}>
+              <VersionRoute />
             </Suspense>
           }
         />

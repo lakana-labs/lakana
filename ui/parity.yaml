@@ -196,8 +196,10 @@
 "profile use": { class: git, reason: "local CLI credential file" }
 "project-version show":
   {
-    class: git,
-    reason: "after M7: the screen for `project-version show` comes with #832; until then the CLI and REST API do it",
+    class: read,
+    part: 5,
+    done: true,
+    note: "a project version's page, opened from a row of Jobs › Deploys; its SQL opens one source at a time",
   }
 "query cancel": { class: ui, part: 4, done: true }
 "query list":
@@ -519,8 +521,10 @@
 "GET /api/v1/environments/{env}/orphans": { class: ui, part: 3, done: true }
 "GET /api/v1/environments/{env}/project-versions/{project_version_id}":
   {
-    class: git,
-    reason: "after M7: the screen for `project-version show` comes with #832; until then the CLI and REST API do it",
+    class: read,
+    part: 5,
+    done: true,
+    note: "a project version's page, opened from a row of Jobs › Deploys; its SQL opens one source at a time",
   }
 "GET /api/v1/environments/{env}/raw":
   { class: ui, part: 3, done: true, note: "Browse… beside Location in New external table" }

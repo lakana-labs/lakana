@@ -1,10 +1,11 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18next from "i18next";
+import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 
 import type { DeployOut } from "../api/jobs";
-import { aDeploy } from "../test/jobs";
+import { aDeploy, DEPLOY_VERSION } from "../test/jobs";
 import { DeployRow } from "./DeployRow";
 
 const when = (iso: string): string =>
@@ -26,11 +27,13 @@ function renderRow(
   onRollBack: (() => void) | null = null,
 ): HTMLElement {
   render(
-    <table>
-      <tbody>
-        <DeployRow deploy={deploy} current={current} onRollBack={onRollBack} />
-      </tbody>
-    </table>,
+    <MemoryRouter>
+      <table>
+        <tbody>
+          <DeployRow deploy={deploy} current={current} onRollBack={onRollBack} />
+        </tbody>
+      </table>
+    </MemoryRouter>,
   );
   return screen.getByRole("row");
 }
@@ -68,7 +71,7 @@ describe("DeployRow", () => {
 
   it("writes the commit's subject after its ID, and the ID alone for a deploy without one", () => {
     const row = renderRow(aDeploy({ commit_subject: "Review 4-6: four jobs" }), true);
-    expect(row).toHaveTextContent("4f9d2a7 · Review 4-6: four jobs · current");
+    expect(row).toHaveTextContent("4f9d2a7 · Review 4-6: four jobs › · current");
     expect(within(row).getByText("Review 4-6: four jobs")).toHaveClass("truncate");
     row.remove();
 
@@ -77,11 +80,37 @@ describe("DeployRow", () => {
     expect(marked).toHaveTextContent("U+202E");
     marked.remove();
 
-    expect(renderRow(aDeploy())).toHaveTextContent(/4f9d2a7analytics/u);
+    expect(renderRow(aDeploy({ project_version_id: null }))).toHaveTextContent(/4f9d2a7analytics/u);
   });
 
   it("says current in words on the current version", () => {
-    expect(renderRow(aDeploy(), true)).toHaveTextContent("4f9d2a7 · current");
+    expect(renderRow(aDeploy(), true)).toHaveTextContent("4f9d2a7 › · current");
+  });
+
+  it("opens the version a deploy made from its commit", () => {
+    const row = renderRow(aDeploy({ commit_subject: "Review 4-6: four jobs" }));
+
+    const link = within(row).getByRole("link", { name: "4f9d2a7 · Review 4-6: four jobs" });
+    expect(link).toHaveAttribute("href", `/jobs/prod/versions/${DEPLOY_VERSION}`);
+    expect(link).toHaveClass("jobs-version-link");
+    expect(within(link).getByText("4f9d2a7").closest("code")).toHaveClass("jobs-commit");
+    expect(within(link).getByText("Review 4-6: four jobs")).toHaveClass("truncate");
+    // The quiet mark is for the eye; the link's name is the commit and its subject.
+    expect(within(link).getByText("›")).toHaveAttribute("aria-hidden", "true");
+    expect(within(row).getAllByRole("link")).toHaveLength(1);
+  });
+
+  it("keeps a deploy that made no version as text", () => {
+    for (const deploy of [
+      aDeploy({ status: "failed", project_version_id: null, commit_subject: "Add stores" }),
+      aDeploy({ kind: "dry_run", project_version_id: null }),
+    ]) {
+      const row = renderRow(deploy);
+      expect(within(row).queryByRole("link")).toBeNull();
+      expect(row).not.toHaveTextContent("›");
+      expect(within(row).getByText("4f9d2a7").closest("code")).toHaveClass("jobs-commit");
+      row.remove();
+    }
   });
 
   it("says an account since deleted for a submitter that is gone", () => {
@@ -111,12 +140,13 @@ describe("DeployRow", () => {
     }
   });
 
-  it("has no row link and no chevron", () => {
-    const row = renderRow(aDeploy());
+  it("has no row link and no button where nothing is offered", () => {
+    const row = renderRow(aDeploy({ project_version_id: null }));
 
     expect(within(row).queryByRole("link")).toBeNull();
     expect(row).not.toHaveTextContent("›");
     expect(within(row).queryByRole("button")).toBeNull();
+    expect(row.querySelector("a.row-name")).toBeNull();
   });
 
   it("names a deploy whose commit is not known by its repository alone", () => {
@@ -142,11 +172,13 @@ describe("DeployRow", () => {
   it("offers Undeploy… named by the repository and the environment", async () => {
     const onUndeploy = vi.fn();
     render(
-      <table>
-        <tbody>
-          <DeployRow deploy={aDeploy()} current onRollBack={null} onUndeploy={onUndeploy} />
-        </tbody>
-      </table>,
+      <MemoryRouter>
+        <table>
+          <tbody>
+            <DeployRow deploy={aDeploy()} current onRollBack={null} onUndeploy={onUndeploy} />
+          </tbody>
+        </table>
+      </MemoryRouter>,
     );
 
     const button = screen.getByRole("button", { name: "Undeploy… (analytics from prod)" });
@@ -158,7 +190,7 @@ describe("DeployRow", () => {
   it("holds Undeploy… while something else runs, pointing at the note that says what", async () => {
     const onUndeploy = vi.fn();
     render(
-      <>
+      <MemoryRouter>
         <p id="note">Rolling back analytics in prod to 4f9d2a7…</p>
         <table>
           <tbody>
@@ -171,7 +203,7 @@ describe("DeployRow", () => {
             />
           </tbody>
         </table>
-      </>,
+      </MemoryRouter>,
     );
 
     const button = screen.getByRole("button", { name: "Undeploy… (analytics from prod)" });

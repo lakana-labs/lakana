@@ -33,6 +33,8 @@ it.each([
   ".jobs-list-more a",
   ".jobs-section .empty a",
   ".jobs-run-origin",
+  ".jobs-version-link",
+  ".jobs-source-dialog a",
 ])("colours %s with the accent, not the browser's blue", (selector) => {
   expect(declarations(selector)).toMatch(/color:\s*var\(--color-accent\)/);
   expect(declarations(`${selector}:hover`)).toMatch(/color:\s*var\(--color-accent-hover\)/);
@@ -64,4 +66,9 @@ it("keeps the names in the Jobs list's tables whole", () => {
   ]) {
     expect(declarations(`.list-scroll.${scroll} .row-name`)).toMatch(/overflow-wrap:\s*normal/);
   }
+});
+
+it("keeps a deploy's version link's mark quiet, and sizes the source's dialog", () => {
+  expect(declarations(".jobs-version-mark")).toMatch(/color:\s*var\(--color-text-muted\)/);
+  expect(declarations(".dialog.jobs-source-dialog")).toMatch(/width:\s*min\(960px, 100%\)/);
 });
