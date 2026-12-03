@@ -454,7 +454,8 @@
     },
     "search": "Search tables, columns and descriptions",
     "glossary": {
-      "search": "Search the glossary"
+      "search": "Search the glossary",
+      "separator": ", "
     },
     "tree": "Environments and namespaces",
     "allTables": "All tables",

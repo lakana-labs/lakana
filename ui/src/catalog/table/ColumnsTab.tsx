@@ -11,6 +11,7 @@ import { Link } from "react-router";
 
 import type { ColumnOut, ModelReferenceOut, TableOut } from "../../api";
 import { markedName, VisibleText } from "../../shell/VisibleText";
+import { TermLinks } from "../glossary/TermLinks";
 import { Unknown } from "../cells";
 import { splitDotted, tablePath } from "../paths";
 import { editLanguage, languageName } from "./language";
@@ -151,7 +152,7 @@ interface ColumnRowProps {
  */
 function ColumnRow({ column, full, editing, blocked, onEditing }: ColumnRowProps): JSX.Element {
   const { t } = useTranslation();
-  const { table, mayEdit } = useTableData();
+  const { ref, table, mayEdit } = useTableData();
   const { lang, labelLang, named, saveColumn } = useDescribe(column);
   const { edit, fallback: row, returned } = useReturnFocus<HTMLTableRowElement>();
   const role = columnRole(table, column.name);
@@ -199,7 +200,7 @@ function ColumnRow({ column, full, editing, blocked, onEditing }: ColumnRowProps
         </td>
         {full && (
           <td>
-            <VisibleText text={column.terms.map((term) => term.name).join(", ")} />
+            <TermLinks environment={ref.environment} terms={column.terms} />
           </td>
         )}
         {full && (
@@ -259,7 +260,7 @@ function ColumnRow({ column, full, editing, blocked, onEditing }: ColumnRowProps
 
 /**
  * Renders the columns as a table. The facts a reader needs to join and read the table are
- * there; a glossary term is plain text until the glossary has its page.
+ * there; a glossary term opens its page.
  *
  * @param props - The columns and whether to show every fact.
  * @param props.columns - The columns.

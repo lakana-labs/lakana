@@ -12,7 +12,7 @@ import type { ImpactReasonCode } from "../../api/table";
 import { connectionPath } from "../../connections/paths";
 import { jobPath } from "../../jobs/paths";
 import { markedName } from "../../shell/VisibleText";
-import { splitDotted, tablePath, type TableTab } from "../paths";
+import { splitDotted, tablePath, termPath, type TableTab } from "../paths";
 import "./impactStrings";
 
 /** Every reason code the interface words; another one shows the server's English reason. */
@@ -87,13 +87,14 @@ function tableAt(
 
 /**
  * Where a row of the impact list opens: a table's page; a column's table on its Columns tab; a
- * job's or a connection's page; the Overview of the table an asset builds; and for a check, a
+ * job's, a connection's or a glossary term's
+ * page; the Overview of the table an asset builds; and for a check, a
  * reference, a measure, a row filter or a column mask, the tab of its table that holds it.
  *
  * @param node - The node.
  * @param environment - The environment.
  * @param built - The dotted table each asset builds, by the asset's id ({@link builtTables}).
- * @returns The path; null for a glossary term, an asset whose table the answer does not name, a
+ * @returns The path; null for an asset whose table the answer does not name, a
  *   name that cannot be split into namespace and name, and a kind the interface does not know.
  */
 export function impactTarget(
@@ -112,6 +113,8 @@ export function impactTarget(
         ? null
         : jobPath(environment, repository, node.name.slice(repository.length + 1));
     }
+    case "term":
+      return termPath(environment, node.name);
     case "connection":
       return connectionPath(environment, node.name);
     case "asset":

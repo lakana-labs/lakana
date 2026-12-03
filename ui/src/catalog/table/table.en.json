@@ -85,6 +85,7 @@
     "readers_other": "{{count}} readers in the last 7 days",
     "created": "Created",
     "grain": "Grain",
+    "terms": "Glossary terms",
     "currentVersion": "Current version",
     "version": "{{version}}",
     "noVersion": "None: every version is deleted",

@@ -132,6 +132,10 @@ Choosing a term opens its page: its definition, synonyms, owner and repository, 
 related to and the terms that name it, and the tables and columns it is attached to that you may
 read. A table or column that is gone is named in words, without a link.
 
+The other way round, a table's **Overview** lists the terms that link the table itself under
+**Glossary terms**, the **Columns** tab names each column's terms, and **If this table changes**
+lists the terms that depend on it. Each name opens the term's page.
+
 `lakana term list` lists all terms. A table shows the terms that point to it, and to each of its
 columns, in a `Terms:` section of `table get`:
 

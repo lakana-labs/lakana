@@ -98,9 +98,10 @@ describe("ImpactPanel", () => {
       );
     }
     const term = row(shown, "revenue");
-    expect(within(term).queryByRole("link")).toBeNull();
-    expect(within(term).getByText("revenue")).toHaveClass("row-name");
-    expect(within(term).getByText("revenue").tagName).toBe("SPAN");
+    expect(within(term).getByRole("link", { name: "revenue" })).toHaveAttribute(
+      "href",
+      "/catalog/glossary/revenue?env=prod",
+    );
     expect(cells(term).slice(1, 3)).toEqual(["Glossary term", "Links gold.sales.fact_sales"]);
     // The table itself and its own columns are the subject, not what depends on it.
     expect(within(shown).queryByText("gold.sales.fact_sales")).toBeNull();
@@ -196,7 +197,7 @@ describe("ImpactPanel", () => {
                 status: 200,
                 body: {
                   nodes: [
-                    impactNode(graphNode("term", "margin", 1), "links", "gold.sales.fact_sales"),
+                    impactNode(graphNode("asset", "margin", 1), "reads", "gold.sales.fact_sales"),
                   ],
                   edges: [],
                   next_cursor: null,

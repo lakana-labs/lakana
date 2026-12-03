@@ -15,6 +15,7 @@ import { useWhen } from "../../shell/useWhen";
 import { OwnerName, RowCount, Unknown, When } from "../cells";
 import { formatBytes } from "../format";
 import { tablePath } from "../paths";
+import { TermLinks } from "../glossary/TermLinks";
 import { DefinedIn } from "./DefinedIn";
 import { useTableData } from "./TableContext";
 
@@ -197,6 +198,11 @@ export function Facts(): JSX.Element {
         {grain !== null && (
           <Fact term={t("table.facts.grain")}>
             <VisibleText text={grain} />
+          </Fact>
+        )}
+        {table.terms.length > 0 && (
+          <Fact term={t("table.facts.terms")}>
+            <TermLinks environment={ref.environment} terms={table.terms} />
           </Fact>
         )}
         <DefinedIn place={ref} />

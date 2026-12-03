@@ -97,8 +97,8 @@ function UseRow({ environment, link }: UseRowProps): JSX.Element {
   );
 }
 
-/** Properties of {@link TermLinks}. */
-interface TermLinksProps {
+/** Properties of {@link RelatedTerms}. */
+interface RelatedTermsProps {
   /** The environment. */
   readonly environment: string;
   /** The terms to name, by key; a missing one has no name and no page. */
@@ -113,7 +113,7 @@ interface TermLinksProps {
  * @param props.terms - The terms.
  * @returns The list, or "None" for no term.
  */
-function TermLinks({ environment, terms }: TermLinksProps): JSX.Element {
+function RelatedTerms({ environment, terms }: RelatedTermsProps): JSX.Element {
   const { t } = useTranslation();
   if (terms.length === 0) {
     return <>{t("catalog.glossary.term.none")}</>;
@@ -194,11 +194,11 @@ export default function TermPage({ environment, termKey }: TermPageProps): JSX.E
             </dd>
             <dt>{t("catalog.glossary.term.related")}</dt>
             <dd>
-              <TermLinks environment={environment} terms={term.related} />
+              <RelatedTerms environment={environment} terms={term.related} />
             </dd>
             <dt>{t("catalog.glossary.term.relatedBy")}</dt>
             <dd>
-              <TermLinks
+              <RelatedTerms
                 environment={environment}
                 terms={term.related_by.map((key) => ({ key, name: key, missing: false }))}
               />
