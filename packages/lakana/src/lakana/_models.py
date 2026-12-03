@@ -599,6 +599,11 @@ class Table:
         every reference is readable; `None` otherwise and from an older server.
     content_message
         What `content_reason` means and what to do; `None` when it is `None`.
+    hidden_credentials
+        How many values of a view's `sql` are shown as ``••••`` because they look like
+        credentials; ``0`` when none is.
+    credential_message
+        Why they are hidden and what to do; `None` when nothing is.
     snapshot_id
         The table's current snapshot id; `None` without one, for a view or an
         external table, and from an older server.
@@ -694,6 +699,8 @@ class Table:
     hidden_references: int = 0
     content_reason: str | None = None
     content_message: str | None = None
+    hidden_credentials: int = 0
+    credential_message: str | None = None
     snapshot_id: int | None = None
     state: str = "published"
     state_message: str | None = None
@@ -3537,6 +3544,29 @@ class DeployAccepted:
 
 
 @dataclass(frozen=True)
+class DeployCredential:
+    """A line of a deploy's project files that looked like a credential.
+
+    Parameters
+    ----------
+    path
+        The file's path in the repository.
+    line
+        The line, from 1.
+    rule
+        The id of the gitleaks rule that matched, such as ``aws-access-token``.
+    excused
+        ``inline`` (a ``lakana: not-a-secret`` comment on the line), ``allow`` (a pattern of
+        ``secrets_scan: allow:``) or `None`: not excused, so Lakana shows the value as ``••••``.
+    """
+
+    path: str
+    line: int
+    rule: str
+    excused: str | None = None
+
+
+@dataclass(frozen=True)
 class DeployJobStart:
     """What a deploy did with one job that starts after each deploy (`on_deploy: true`).
 
@@ -3634,6 +3664,9 @@ class Deploy:
         The words of what your rights allow on it: ``rollback`` and ``undeploy`` (its
         repository from the environment). Rights only; offer a control when the word is listed
         and the deploy's state allows it. Empty from a server that predates them.
+    credentials
+        Each line of the deploy's project files that looked like a credential, excused ones
+        included; empty for a rollback and from a server that predates the check.
     """
 
     id: str
@@ -3660,6 +3693,7 @@ class Deploy:
     submitted_by: str | None = None
     jobs: tuple[str, ...] | None = None
     commit_subject: str | None = None
+    credentials: tuple[DeployCredential, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -3722,6 +3756,47 @@ class ProjectVersion:
     deployed_by: str | None
     created_at: datetime
     manifest: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class StoredCredential:
+    """A line of stored project versions that looks like a credential, not marked rotated.
+
+    Lakana found it when it scanned the versions deployed before it checked files for
+    credentials. It shows the value as ``••••`` everywhere; rotate the credential, then mark it
+    rotated with `StoredCredentials.mark_rotated`.
+
+    Parameters
+    ----------
+    id
+        What `StoredCredentials.mark_rotated` takes.
+    repository
+        The repository.
+    path
+        The file's path in the repository.
+    line
+        The line, from 1.
+    rule
+        The id of the gitleaks rule that matched, such as ``aws-access-token``.
+    commit
+        The commit of the newest stored version that holds it.
+    project_version_id
+        That version's id.
+    versions
+        How many stored versions hold it.
+    found_at
+        When the scan found it.
+    """
+
+    id: str
+    repository: str
+    path: str
+    line: int
+    rule: str
+    commit: str
+    project_version_id: str
+    versions: int
+    found_at: datetime
 
 
 @dataclass(frozen=True)
@@ -5903,16 +5978,26 @@ class TableDefinitionFile(TableDefinition):
         The size of the text's UTF-8 encoding, set only with `content`.
     reason
         Why `content` is `None`: ``"restricted"`` (you do not pass the rules for reading the
-        file), ``"not_recorded"`` (the deployed version has no record of the file) or
-        ``"too_large"`` (over 1 MiB); `None` with content and for a table no deployment defines.
+        file), ``"not_recorded"`` (the deployed version has no record of the file),
+        ``"too_large"`` (over 1 MiB), ``"not_scanned"`` (a version deployed before Lakana
+        checked files for credentials, not checked yet) or ``"scan_incomplete"`` (that check ran
+        out of time before this file; deploy the same commit again); `None` with content and for
+        a table no deployment defines.
     message
         The sentence for `reason`, with the next step, or `None`.
+    hidden_credentials
+        How many values of `content` are shown as ``••••`` because they look like credentials;
+        the rest of each line is shown. ``0`` when nothing is hidden.
+    hidden_message
+        Why they are hidden and what to do, or `None` when nothing is.
     """
 
     content: str | None
     bytes: int | None
     reason: str | None
     message: str | None
+    hidden_credentials: int = 0
+    hidden_message: str | None = None
 
 
 # jscpd:ignore-end

@@ -12,7 +12,13 @@ from unittest import mock
 
 import pyarrow as pa
 import pytest
-from core_test_helpers import ActionAllowList, _prepared_catalog, created_by_a_run, python_task_run
+from core_test_helpers import (
+    ActionAllowList,
+    _prepared_catalog,
+    created_by_a_run,
+    python_task_run,
+    scanned_descriptions,
+)
 from pyiceberg.schema import Schema
 from pyiceberg.types import LongType, NestedField, StringType
 from sqlalchemy import event, select, update
@@ -47,6 +53,9 @@ from lakana_core.models import (
     TextTranslation,
     WriteMode,
 )
+from lakana_core.projects.credential_rules import RULE_SET
+from lakana_core.projects.credential_scan import HIDDEN, ScanRecord, excused_span, text_key
+from lakana_core.projects.credential_texts import store_spans, version_spans, version_texts
 from lakana_core.projects.dag import build_graph
 from lakana_core.projects.frontmatter import AssetMetadata
 from lakana_core.projects.manifest import build_manifest
@@ -169,7 +178,7 @@ def test_a_deploy_publishes_the_projects_descriptions(
     session: Session, catalog_with_orders: CatalogService, principal: PrincipalRef
 ) -> None:
     """The asset header's text is the table's and the columns' description, from the project."""
-    sync_project_descriptions(session, _env_id(session), _manifest())
+    scanned_descriptions(session, _env_id(session), _manifest())
     session.commit()
     shown = _described(catalog_with_orders, principal)
     assert (shown.description, shown.description_source) == ("From the project", "project")
@@ -200,11 +209,11 @@ def test_an_edit_is_shown_instead_of_the_projects_text_and_survives_a_redeploy(
 ) -> None:
     """A deploy writes only the project's text; the edit stays on top."""
     catalog = catalog_with_orders
-    sync_project_descriptions(session, _env_id(session), _manifest())
+    scanned_descriptions(session, _env_id(session), _manifest())
     catalog.set_table_description(principal, _ORDERS, "Edited in the API")
     catalog.set_column_description(principal, _ORDERS, "id", "Edited id")
 
-    sync_project_descriptions(
+    scanned_descriptions(
         session, _env_id(session), _manifest(description="Changed in git", columns={"id": "New"})
     )
     session.commit()
@@ -225,7 +234,7 @@ def test_a_reset_goes_back_to_the_projects_text(
 ) -> None:
     """`None` clears the edit; the project's text shows again, then none when it has none."""
     catalog = catalog_with_orders
-    sync_project_descriptions(session, _env_id(session), _manifest())
+    scanned_descriptions(session, _env_id(session), _manifest())
     catalog.set_table_description(principal, _ORDERS, "Mine")
     catalog.set_column_description(principal, _ORDERS, "status", "Mine too")
 
@@ -282,7 +291,7 @@ def test_a_description_of_a_column_that_is_gone_is_kept_but_not_shown(
     session: Session, catalog_with_orders: CatalogService, principal: PrincipalRef
 ) -> None:
     """The row of a dropped column stays; the table does not show it."""
-    sync_project_descriptions(
+    scanned_descriptions(
         session, _env_id(session), _manifest(columns={"id": "Order id", "gone": "Old column"})
     )
     session.commit()
@@ -295,9 +304,9 @@ def test_a_column_removed_from_the_header_loses_its_project_text_only(
     session: Session, catalog_with_orders: CatalogService, principal: PrincipalRef
 ) -> None:
     """A later deploy without the column's text clears the project text and keeps the edit."""
-    sync_project_descriptions(session, _env_id(session), _manifest())
+    scanned_descriptions(session, _env_id(session), _manifest())
     catalog_with_orders.set_column_description(principal, _ORDERS, "id", "Edited")
-    sync_project_descriptions(session, _env_id(session), _manifest(columns={"status": "Stage"}))
+    scanned_descriptions(session, _env_id(session), _manifest(columns={"status": "Stage"}))
     session.commit()
     shown = _described(catalog_with_orders, principal)
     assert shown.column_descriptions["id"].source == "edited"
@@ -311,7 +320,7 @@ def test_a_deploy_leaves_a_table_that_does_not_exist_yet_alone(
     session: Session, catalog_with_orders: CatalogService
 ) -> None:
     """Tables a run has not created yet get their text when they are created."""
-    sync_project_descriptions(session, _env_id(session), _manifest(table="silver.later"))
+    scanned_descriptions(session, _env_id(session), _manifest(table="silver.later"))
     session.commit()
     assert session.scalars(select(Table)).one().description_project is None
 
@@ -343,6 +352,7 @@ def _deploy(session: Session, principal: PrincipalRef, manifest: dict) -> None:
         deployed_by=principal.id,
     )
     session.add(version)
+    store_spans(session, version_spans(version_texts(manifest, []))[0])
     session.commit()
     session.add(
         EnvironmentDeployment(
@@ -350,6 +360,42 @@ def _deploy(session: Session, principal: PrincipalRef, manifest: dict) -> None:
         )
     )
     session.commit()
+
+
+def test_an_excused_description_is_shown_only_for_the_version_that_excuses_it(
+    session: Session, catalog_with_orders: CatalogService, principal: PrincipalRef
+) -> None:
+    """The catalog text follows the version that becomes current, in either order (#561).
+
+    One version's comment excuses a connection string in the description; the next version
+    holds the same text without the excuse (the comment removed, or another repository), and
+    the catalog shows it as ``••••``. Then the other way round.
+    """
+    made_up = "Xk9mQ2vL" + "7pR4wZ8t"
+    text = f"Reads postgresql://etl:{made_up}@db.internal/x"
+    manifest = _manifest(description=text)
+    spans, _ = version_spans(version_texts(manifest, []))
+    store_spans(session, spans)
+    (span,) = spans[text_key(text)]
+    excusing = ScanRecord(rules=RULE_SET, excused_texts=(excused_span(text_key(text), *span[:2]),))
+    plain = ScanRecord(rules=RULE_SET)
+    hidden = text.replace(made_up, HIDDEN)
+    for first, second, shown in ((excusing, plain, hidden), (plain, excusing, text)):
+        sync_project_descriptions(session, _env_id(session), manifest, first)
+        sync_project_descriptions(session, _env_id(session), manifest, second)
+        session.commit()
+        assert _described(catalog_with_orders, principal).description == shown
+
+
+def test_a_deploy_whose_texts_were_not_scanned_publishes_none_of_them(
+    session: Session, catalog_with_orders: CatalogService, principal: PrincipalRef
+) -> None:
+    """A text without a stored scan is withheld, never shown raw."""
+    sync_project_descriptions(session, _env_id(session), _manifest())
+    session.commit()
+    shown = _described(catalog_with_orders, principal)
+    assert (shown.description, shown.description_source) == (None, None)
+    assert shown.column_descriptions == {}
 
 
 def test_a_table_created_after_the_deploy_gets_the_projects_text(
@@ -533,7 +579,7 @@ def test_a_project_description_is_not_written_onto_an_artifact(
     row = session.scalars(select(Table)).one()
     row.table_type = TableType.ARTIFACT
     session.commit()
-    sync_project_descriptions(session, _env_id(session), _manifest())
+    scanned_descriptions(session, _env_id(session), _manifest())
     session.commit()
     assert session.scalars(select(Table)).one().description_project is None
     assert session.scalars(select(ColumnDescription)).all() == []
@@ -545,7 +591,7 @@ def test_a_manifest_name_that_is_not_dotted_is_skipped(
     """A damaged manifest entry does not stop the others from being published."""
     manifest = _manifest()
     manifest["assets"].insert(0, {"table": "nodots", "metadata": {"description": "lost"}})
-    sync_project_descriptions(session, _env_id(session), manifest)
+    scanned_descriptions(session, _env_id(session), manifest)
     session.commit()
     assert _described(catalog_with_orders, principal).description == "From the project"
 
@@ -810,7 +856,7 @@ def test_a_deploy_locks_a_stored_table_before_it_writes_its_texts(
 ) -> None:
     """The deploy's sync takes the same lock, so it cannot remove an edit made meanwhile."""
     seen = _selects(session)
-    sync_project_descriptions(session, _env_id(session), _manifest())
+    scanned_descriptions(session, _env_id(session), _manifest())
     assert _locked_before_texts(seen)
 
 
@@ -1027,10 +1073,10 @@ def test_a_deploy_writes_the_tables_health_effects(
     catalog_with_orders
         The catalog with `silver.orders`.
     """
-    sync_project_descriptions(session, _env_id(session), _with_health({"volume": "block"}))
+    scanned_descriptions(session, _env_id(session), _with_health({"volume": "block"}))
     session.commit()
     assert session.scalars(select(Table)).one().health_effects == {"volume": "block"}
-    sync_project_descriptions(session, _env_id(session), _with_health(None))
+    scanned_descriptions(session, _env_id(session), _with_health(None))
     session.commit()
     assert session.scalars(select(Table)).one().health_effects is None
 
@@ -1048,13 +1094,13 @@ def test_a_deploy_keeps_only_valid_effects_and_none_for_an_external_table(
         The catalog with `silver.orders`.
     """
     garbled = {"volume": "loud", "range.price": "off", "freshness": 3}
-    sync_project_descriptions(session, _env_id(session), _with_health(garbled))
+    scanned_descriptions(session, _env_id(session), _with_health(garbled))
     session.commit()
     row = session.scalars(select(Table)).one()
     assert row.health_effects == {"range.price": "off"}
     row.table_type = TableType.EXTERNAL
     session.commit()
-    sync_project_descriptions(session, _env_id(session), _with_health({"volume": "block"}))
+    scanned_descriptions(session, _env_id(session), _with_health({"volume": "block"}))
     session.commit()
     assert session.scalars(select(Table)).one().health_effects is None
 
@@ -1072,7 +1118,7 @@ def test_a_deploy_that_drops_the_asset_clears_its_effects(
         The catalog with `silver.orders`.
     """
     previous = _with_health({"volume": "block"})
-    sync_project_descriptions(session, _env_id(session), previous)
+    scanned_descriptions(session, _env_id(session), previous)
     session.commit()
     clear_removed_models(session, _env_id(session), previous, {"assets": []})
     session.commit()

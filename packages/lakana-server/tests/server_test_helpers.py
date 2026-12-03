@@ -18,6 +18,7 @@ from testcontainers.core.container import DockerContainer
 from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 
 from lakana_core.auth import AllowAllAuthorization
+from lakana_core.catalog.descriptions import sync_project_descriptions
 from lakana_core.identity.sessions import SessionService, utc_now
 from lakana_core.models import (
     BrowserSession,
@@ -29,6 +30,9 @@ from lakana_core.models import (
     Repository,
     RepositoryKind,
 )
+from lakana_core.projects.credential_rules import RULE_SET
+from lakana_core.projects.credential_scan import ScanRecord
+from lakana_core.projects.credential_texts import store_spans, version_spans, version_texts
 from lakana_core.projects.source_map import ProjectFileRecord, write_source_map
 from lakana_server.browser_session import CSRF_HEADER, cookie_name
 from tests.conftest import AUTH_HEADER
@@ -530,8 +534,8 @@ def deploy_file(
     manifest has the asset `assets/<namespace path>/<name>.sql`, at the commit ``"a" * 40`` for
     the repository's first version in the environment and a new commit for each later one. Then
     it points the environment's deployment at that version and writes the source map with
-    `write_source_map`, as a deploy does (the `_deploy` pattern of
-    `tests/api/platform/test_graph.py`).
+    `write_source_map` and the credential scan's record and spans, as a deploy does (the
+    `_deploy` pattern of `tests/api/platform/test_graph.py`).
 
     Parameters
     ----------
@@ -594,9 +598,14 @@ def deploy_file(
         },
         code_uri="u",
         code_sha256="0" * 64,
+        credential_scan_json=ScanRecord(rules=RULE_SET).to_json(),
     )
     session.add(version)
     session.flush()
+    store_spans(
+        session,
+        version_spans(version_texts(version.manifest_json, [(record.path, record.text)]))[0],
+    )
     pointer = session.get(EnvironmentDeployment, (env_id, repo.id))
     if pointer is None:
         session.add(
@@ -609,3 +618,22 @@ def deploy_file(
     session.flush()
     write_source_map(session, version, [record])
     session.commit()
+
+
+def scanned_descriptions(session: Session, environment_id: uuid.UUID, manifest: dict) -> None:
+    """Publish a deploy's descriptions, its manifest's texts scanned first as a deploy scans them.
+
+    A text without a stored scan is withheld from the catalog (#561), so a test that publishes a
+    manifest's descriptions stores their scan as `record_deploy` does.
+
+    Parameters
+    ----------
+    session
+        Database session; not committed.
+    environment_id
+        The environment.
+    manifest
+        The deployed manifest.
+    """
+    store_spans(session, version_spans(version_texts(manifest, []))[0])
+    sync_project_descriptions(session, environment_id, manifest)

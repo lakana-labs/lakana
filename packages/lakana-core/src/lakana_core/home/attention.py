@@ -4,7 +4,9 @@ Everyone sees the jobs whose newest finished run failed in the environments they
 (`READ_ENVIRONMENT`), by the one rule the failed runs list also uses
 (`lakana_core.runs.failed`), so Home and that list never disagree, and there too the
 repositories whose newest finished deploy or rollback failed (a dry run changes nothing, so it
-counts neither way). A job, a deploy or a check that failed several times in a row is one row:
+counts neither way), and the lines of versions deployed before credentials were scanned that the
+upgrade's scan found to hold one (`credential_sweep`), until a person marks them rotated. A job, a
+deploy or a check that failed several times in a row is one row:
 its newest failure, with how many there were and when the first ended
 (`lakana_core.runs.failed.failure_streaks`). An administrator
 (`holds_instance_admin`), who may read every environment, also sees the late tables, the checks
@@ -71,6 +73,7 @@ from lakana_core.models import (
     TableRead,
     Worker,
 )
+from lakana_core.projects.stored_credentials import unrotated_groups
 from lakana_core.runs.failed import failed_runs, failure_streaks, run_environments
 from lakana_core.runs.hidden_checks import ReferenceCheckFilter
 from lakana_core.runs.instance_status import replaced_by_restart
@@ -93,6 +96,7 @@ AttentionKind = Literal[
     "query_failed",
     "recovery_link_open",
     "worker_lost",
+    "credential_stored",
     "legacy_name",
 ]
 """What a row reports."""
@@ -100,6 +104,40 @@ AttentionKind = Literal[
 _CHECK_FAILED = (CheckOutcome.FAILED, CheckOutcome.ERRORED)
 
 _DEPLOY_FINISHED = (DeployStatus.SUCCEEDED, DeployStatus.FAILED)
+
+
+@dataclass(frozen=True)
+class StoredCredentialItem:
+    """What a ``credential_stored`` row says beyond its title.
+
+    Parameters
+    ----------
+    id
+        The id `StoredCredentialService.mark_rotated` takes.
+    repository
+        The repository's name.
+    path
+        The file's path.
+    line
+        The line.
+    rule
+        The id of the rule that matched.
+    commit
+        The commit of the newest version that holds it.
+    versions
+        How many stored versions hold it (the same file, line and rule).
+    actions
+        ``rotate`` when the caller may manage the environment, so may mark it rotated.
+    """
+
+    id: str
+    repository: str
+    path: str
+    line: int
+    rule: str
+    commit: str
+    versions: int
+    actions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -130,6 +168,8 @@ class AttentionItem:
         everything else.
     since
         When the first of those failures ended; `None` when `count` is 1.
+    stored
+        For a ``credential_stored`` row, the line it is about; `None` for every other kind.
     command
         For a name to rename, the command that renames it; `None` for every other kind.
     """
@@ -141,6 +181,7 @@ class AttentionItem:
     at: datetime
     count: int = 1
     since: datetime | None = None
+    stored: StoredCredentialItem | None = None
     command: str | None = None
 
 
@@ -245,6 +286,7 @@ class AttentionService:
             items = [
                 *self._failed_runs(p, since, environments),
                 *self._failed_deploys(since, environments),
+                *self._stored_credentials(p, environments),
                 *self._late_tables(None),
                 *self._failed_checks(p, since, None),
                 *self._recovery_links(now),
@@ -257,6 +299,7 @@ class AttentionService:
             items = [
                 *self._failed_runs(p, since, environments),
                 *self._failed_deploys(since, environments),
+                *self._stored_credentials(p, environments),
                 *self._late_tables(tables),
                 *self._failed_checks(p, since, tables),
                 *self._failed_queries(p, since),
@@ -613,6 +656,49 @@ class AttentionService:
                 cast("datetime", finished_at),
                 failures,
                 first,
+            )
+
+    def _stored_credentials(
+        self, p: PrincipalRef, environments: dict[uuid.UUID, str]
+    ) -> Iterator[AttentionItem]:
+        """List the lines of earlier versions the upgrade's scan found to hold a credential.
+
+        One row per environment, repository, file, line and rule, for the newest version that
+        holds it, with how many versions do (`stored_credentials.unrotated_groups`), until a
+        person marks it rotated. Only the environments the caller may read count, as a project
+        version needs `READ_ENVIRONMENT`.
+
+        Parameters
+        ----------
+        p
+            The caller, asked whether they may manage each environment (``rotate``).
+        environments
+            The environments the caller may read (`run_environments`), by id.
+
+        Yields
+        ------
+        AttentionItem
+            A ``credential_stored`` row titled with the file's path, its ref the newest
+            version's id.
+        """
+        for group in unrotated_groups(self._session, list(environments)):
+            may_rotate = self._permits(p, Action.MANAGE_ENVIRONMENT, group.environment)
+            yield AttentionItem(
+                "credential_stored",
+                group.environment,
+                group.path,
+                str(group.project_version_id),
+                group.found_at,
+                stored=StoredCredentialItem(
+                    str(group.id),
+                    group.repository,
+                    group.path,
+                    group.line,
+                    group.rule,
+                    group.commit,
+                    group.versions,
+                    ("rotate",) if may_rotate else (),
+                ),
             )
 
     def _failed_queries(self, p: PrincipalRef, since: datetime) -> Iterator[AttentionItem]:

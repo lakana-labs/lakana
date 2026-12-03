@@ -431,10 +431,13 @@ from lakana_core.policy.schema_change import (
     broken_policies,
     changed_columns,
 )
+from lakana_core.projects.credential_scan import Span, hidden_message
+from lakana_core.projects.credential_texts import hide_once, store_spans
 from lakana_core.projects.definition import (
     REASON_MESSAGES,
     DefiningFile,
     DefinitionReason,
+    defining_scan,
     definition_for,
     deployed_definitions,
     owned_by_git,
@@ -903,6 +906,10 @@ class TableDescription:
         may read every reference; `None` otherwise.
     content_message
         The sentence of `content_reason` (`REASON_MESSAGES`); `None` when it is `None`.
+    hidden_credentials
+        How many values of `sql` are shown as ``••••`` because they look like credentials.
+    credential_message
+        Why, and what to do; `None` when nothing is hidden.
     snapshot_id
         The current snapshot of a managed table; `None` without one, and for
         a view or an external table.
@@ -1010,6 +1017,8 @@ class TableDescription:
     hidden_references: int = 0
     content_reason: str | None = None
     content_message: str | None = None
+    hidden_credentials: int = 0
+    credential_message: str | None = None
     snapshot_id: int | None = None
     state: Literal["published", "not_published", "kept"] = "published"
     state_message: str | None = None
@@ -5541,7 +5550,11 @@ class CatalogService:
         Returns
         -------
         TableDescription
-            `described`, with its SQL, or without it and with the reason.
+            `described`, with its SQL, or without it and with the reason. Each value of the SQL
+            that looks like a credential is shown as ``••••`` (`credential_texts.hide_once`: the
+            stored spans, or a scan of this SQL the first time it is shown, stored for the next
+            reads), unless the declaring version's ``secrets_scan: allow:`` names its file. The
+            audit row's digest is of the SQL as shown.
 
         Raises
         ------
@@ -5576,14 +5589,53 @@ class CatalogService:
             bool(sql_file_references(sql, stored)),
         ):
             return self._restricted_view_sql(described)
+        environment_id = self._session.execute(
+            select(Namespace.environment_id).where(Namespace.id == row.namespace_id)
+        ).scalar_one()
+        found = defining_scan(self._session, environment_id, ref)
+        path, record = found if found is not None else (None, None)
+        shown_sql, hidden = hide_once(
+            self._session,
+            self._store_spans,
+            sql,
+            path,
+            () if record is None else record.allow,
+        )
         record_view_sql_view(
             sessions_like(self._session),
             p,
             Securable.table_scope(ref.environment, ref.namespace, ref.name),
-            sql_sha256=hashlib.sha256(sql.encode()).hexdigest(),
+            sql_sha256=hashlib.sha256(shown_sql.encode()).hexdigest(),
             window_minutes=window_minutes,
         )
-        return described
+        return replace(
+            described,
+            sql=shown_sql,
+            hidden_credentials=hidden,
+            credential_message=hidden_message(hidden),
+        )
+
+    def _store_spans(self, key: str, spans: list[Span]) -> None:
+        """Store the spans of a view's SQL scanned on its first read, in a session of its own.
+
+        A failure is logged and does not stop the answer: the SQL is shown hidden all the same,
+        and the next read scans it again.
+
+        Parameters
+        ----------
+        key
+            The SQL's `text_key`.
+        spans
+            What the scan found (empty when nothing).
+        """
+        try:
+            with sessions_like(self._session)() as session:
+                store_spans(session, {key: spans})
+                session.commit()
+        except Exception:
+            logger.warning(
+                "The credential scan of a view's SQL could not be stored.", exc_info=True
+            )
 
     @staticmethod
     def _restricted_view_sql(described: TableDescription) -> TableDescription:

@@ -82,6 +82,32 @@ describe("links", () => {
     },
   );
 
+  it("opens a stored credential's repository on the Deploys tab, and nothing without its line", () => {
+    const item = {
+      kind: "credential_stored" as const,
+      environment: "prod",
+      title: "assets/gold/f.sql",
+      ref: "version-1",
+      at: "2026-11-21T08:00:00Z",
+      count: 1,
+      since: null,
+    };
+    const credential = {
+      id: "c1",
+      actions: [],
+      repository: "analytics",
+      path: "assets/gold/f.sql",
+      line: 3,
+      rule: "aws-access-token",
+      commit: "c".repeat(40),
+      versions: 1,
+    };
+    expect(attentionPath({ ...item, credential })).toBe(
+      "/jobs/deploys?environment=prod&repository=analytics",
+    );
+    expect(attentionPath({ ...item, credential: null })).toBeNull();
+  });
+
   it.each([
     ["0.23.0", true],
     ["10.0.12", true],

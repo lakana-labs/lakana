@@ -37,6 +37,7 @@ from lakana_core.models import (
     AuditEvent,
     AuditEventType,
     Connection,
+    CredentialText,
     DeployKind,
     DeployRun,
     DeployStatus,
@@ -60,6 +61,9 @@ from lakana_core.models import (
 from lakana_core.pagination import encode_key_cursor
 from lakana_core.projects.asset_model import ResolvedReference, TrainingSetDecl
 from lakana_core.projects.checks import ParsedCheck, checks_listing
+from lakana_core.projects.credential_rules import RULE_SET
+from lakana_core.projects.credential_scan import ScanRecord
+from lakana_core.projects.credential_texts import store_spans, version_spans, version_texts
 from lakana_core.projects.dag import build_graph
 from lakana_core.projects.definition import RESTRICTED_MESSAGE
 from lakana_core.projects.deploys import (
@@ -248,6 +252,8 @@ def _deployed(
         diff=DeployDiff(added=tuple(a.table for a in assets)),
         expected_job_version_id=current.id if current else None,
         worker_id="w1",
+        credentials=ScanRecord(rules=RULE_SET),
+        credential_texts=version_spans(version_texts(_manifest(*assets), []))[0],
     )
 
 
@@ -3567,6 +3573,7 @@ def _with_check(session: Session, version: JobVersion, sql: str, references: lis
             }
         ],
     }
+    store_spans(session, version_spans(version_texts(version.manifest_json, []))[0])
     session.commit()
     ensure_table(session, "dev", "silver", "clean")
     ensure_table(session, "dev", "hr", "salaries")
@@ -3599,6 +3606,8 @@ def test_a_checks_sql_is_hidden_from_a_reader_without_access_to_one_of_its_table
         "hidden_references": 1,
         "content_reason": "restricted",
         "content_message": RESTRICTED_MESSAGE,
+        "hidden_credentials": 0,
+        "credential_message": None,
     }
     assert "sql" in version.manifest_json["checks"][0]
 
@@ -5416,6 +5425,102 @@ def test_orphans_sort_by_name_and_kind_one_a_page(
     ]
     with pytest.raises(ValidationError, match="`sort` must be one of: kind, name, repository"):
         service.orphans(principal, "dev", sort="exists")
+
+
+def _deploy_described(
+    session: Session, principal: PrincipalRef, description: str, allow: tuple[str, ...]
+) -> uuid.UUID:
+    """Deploy `silver.clean`, which exists, with a description, as a worker would.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The deployer.
+    description
+        The asset's description.
+    allow
+        The run's patterns of `secrets_scan: allow:`.
+
+    Returns
+    -------
+    uuid.UUID
+        The table's id.
+    """
+    _, table_id = ensure_table(session, "dev", "silver", "clean")
+    repo = _repo(session)
+    asset = make_asset(
+        "silver.clean", metadata=AssetMetadata(materialize="table", description=description)
+    )
+    manifest = _manifest(asset)
+    service = DeployService(session, AllowAllAuthorization())
+    view = service.submit(principal, "dev", repository=repo.name, kind=DeployKind.DEPLOY)
+    run = _claimed(session, session.get(DeployRun, view.id))
+    run.resolved_sha = "c" * 40
+    session.commit()
+    service.record_deploy(
+        principal,
+        run,
+        manifest=manifest,
+        code_uri="file:///dev/x.tar.gz",
+        code_sha256="0" * 64,
+        diff=DeployDiff(added=("silver.clean",)),
+        expected_job_version_id=None,
+        worker_id="w1",
+        credentials=ScanRecord(rules=RULE_SET, allow=allow),
+        credential_texts=version_spans(version_texts(manifest, []))[0],
+    )
+    return table_id
+
+
+@pytest.mark.parametrize(("allow", "hidden"), [((), True), (("assets/silver/",), False)])
+def test_a_deploy_writes_the_catalogs_texts_with_credentials_hidden(
+    session: Session, env: None, principal: PrincipalRef, allow: tuple[str, ...], hidden: bool
+) -> None:
+    """The description lands hidden, unless `secrets_scan: allow:` names the asset's file."""
+    url = "postgresql://etl:" + "Sup3rS3cr3tPw@db/x"
+    table_id = _deploy_described(session, principal, f"Loaded from {url}", allow)
+    table = session.get(Table, table_id)
+    assert table is not None
+    shown = "postgresql://etl:••••@db/x" if hidden else url
+    assert table.description_project == f"Loaded from {shown}"
+
+
+def test_a_rollback_to_a_version_not_scanned_yet_writes_no_text_as_it_is(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """The target's description has no stored row, so the catalog gets none, never the raw text.
+
+    The sweep writes it again, hidden, once it has scanned the version.
+    """
+    url = "postgresql://etl:" + "Sup3rS3cr3tPw@db/x"
+    _, table_id = ensure_table(session, "dev", "silver", "clean")
+    repo = _repo(session)
+    first = _deployed(
+        session,
+        principal,
+        repo,
+        "a" * 40,
+        make_asset(
+            "silver.clean",
+            metadata=AssetMetadata(materialize="table", description=f"From {url}"),
+        ),
+    )
+    _deployed(session, principal, repo, "b" * 40, make_asset("silver.clean"))
+    first.credential_scan_json = None
+    session.execute(delete(CredentialText))
+    session.commit()
+    service = DeployService(session, AllowAllAuthorization())
+    view = service.submit(
+        principal, "dev", repository="analytics", kind=DeployKind.ROLLBACK, to_previous=True
+    )
+    run = _claimed(session, session.get(DeployRun, view.id))
+    assert run is not None
+    service.execute_rollback(principal, run, worker_id="w1")
+    table = session.get(Table, table_id)
+    assert table is not None
+    assert table.description_project is None
 
 
 def _spine_fact(table: str = "gold.s") -> ParsedAsset:

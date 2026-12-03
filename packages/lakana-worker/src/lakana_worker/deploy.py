@@ -53,6 +53,8 @@ from lakana_core.models import (
 )
 from lakana_core.projects.asset_model import deploy_hints, normalized_write
 from lakana_core.projects.checks import check_issues, checks_listing, parse_checks
+from lakana_core.projects.credential_scan import ScanStopped, block_issues, scan_archive
+from lakana_core.projects.credential_texts import excused_texts, version_spans, version_texts
 from lakana_core.projects.dag import build_graph, validate_project
 from lakana_core.projects.deploys import DeclaredConnections, DeployService, connection_issues
 from lakana_core.projects.diff import diff_manifests
@@ -882,6 +884,14 @@ def _deploy(
         checkout = discover(fetched.tree, limits=limits)
         project = parse_project_config(checkout.config_text or "", limits=limits)
         config = project.resolved_for(environment_name)
+        allow = config.secrets_scan.allow
+        try:
+            scanned = scan_archive(
+                fetched.archive, allow=allow, should_stop=lambda: clock() > deadline
+            )
+        except ScanStopped:
+            raise GitError(_TIME_LIMIT_MESSAGE) from None
+        credentials = scanned.record(allow, source="deploy", at=datetime.now(UTC))
         assets = parse_assets(checkout.assets, defaults=config.defaults, limits=limits)
         checks = parse_checks(
             checkout.checks, limits=limits, default_on_failure=config.checks.on_failure
@@ -927,7 +937,8 @@ def _deploy(
         sources = KnownSources(registered_indexes(session), settings.index_url)
         used = used_indexes(checkout.lock, sources) if has_python else ()
         issues = (
-            validate_project(assets, config)
+            (block_issues(scanned) if config.secrets_scan.on_match == "block" else [])
+            + validate_project(assets, config)
             + job_issues(
                 config,
                 assets,
@@ -1018,6 +1029,7 @@ def _deploy(
                 worker_id=worker_id,
                 checks=checks_listing(every_check) or None,
                 manifest=manifest,
+                credentials=credentials,
             )
             return
         existing = session.execute(
@@ -1027,6 +1039,21 @@ def _deploy(
                 JobVersion.commit_sha == fetched.sha,
             )
         ).scalar_one_or_none()
+        # The values of every text Lakana will show of the version, so a read only applies them:
+        # of the version this deploy reuses, its own manifest, which an older release wrote.
+        shown_texts = version_texts(
+            existing.manifest_json if existing is not None else manifest,
+            [(record.path, record.text) for record in files],
+        )
+        shown_spans, complete = version_spans(
+            shown_texts, lambda: clock() > deadline, known=scanned.spans
+        )
+        if not complete:
+            raise GitError(_TIME_LIMIT_MESSAGE)
+        credentials = dataclasses.replace(
+            credentials,
+            excused_texts=excused_texts(shown_texts, shown_spans, scanned.excused),
+        )
         uploaded: _Upload | None = None
         code_bytes: int | None = None
         if existing is not None:
@@ -1067,6 +1094,8 @@ def _deploy(
                 checks=checks_listing(every_check) or None,
                 code_bytes=code_bytes,
                 files=files,
+                credentials=credentials,
+                credential_texts=shown_spans,
             )
             if uploaded is not None:
                 _restore_if_missing(

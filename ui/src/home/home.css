@@ -153,3 +153,18 @@
 .home-attention {
   margin: 0 0 var(--space-5);
 }
+
+/* I rotated it sits above the row's link, which covers the row, so a click reaches it. */
+.attention-rotate {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--control-gap);
+  margin-inline-start: var(--control-gap);
+}
+
+.attention-rotate-error {
+  color: var(--color-bad);
+}

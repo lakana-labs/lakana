@@ -141,6 +141,44 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 ## Notes for the next release
 
+### A deploy warns of a project file that looks like it holds a credential
+
+Migration `0093` adds a column to the deploys and one to the project versions (both empty) and
+the tables `stored_credentials` and `credential_texts`. From this release every deploy and dry run
+checks its project files with gitleaks' rules and warns once per line that looks like a
+credential, naming the file, the line and the rule; nothing is refused unless an environment says
+`secrets_scan: block` in `lakana.yaml`. A file larger than 1 MiB is not checked, and the deploy
+says so. Wherever Lakana shows a stored file or a text from one (Defined in, a project version's
+SQL, `lakana.yaml` values and asset metadata, a table's description, a view's SQL), such a value
+is shown as `••••`; the stored files stay as they were deployed. A line that is no credential is
+excused with a `lakana: not-a-secret` comment or `secrets_scan: allow:`. See
+[Keep credentials out of project files](../how-to/keep-credentials-out-of-project-files.md).
+The patterns run on RE2, a new dependency of `lakana-core` (`google-re2`, BSD-3-Clause, with wheels
+for Python 3.10 to 3.14).
+
+The first start of the workers after the upgrade scans every project version deployed before,
+once, in the background (the worker with the scheduler role, in its hourly sweep, five minutes at
+a time until all are done; the versions environments run first, then the newest; two sweeps
+that overlap split the versions). A version whose scan takes more than two minutes is recorded as
+incomplete and the sweep moves on: what it found is kept and listed, but a credential in a file it
+did not reach is not listed, and those files read `scan_incomplete`. Deploying the same commit
+again scans that version in full; a new commit makes a new version and leaves it as it is.
+Nothing is blocked. **Until a version is scanned, Lakana does not show its files' texts:** Defined in and
+the project version say `not_scanned` ("Lakana has not yet checked this file for credentials"),
+and the version's other texts are left out. Each line the scan finds is hidden from then on,
+logged with the code `credential_stored`, and listed under **Needs your attention** on Home, for
+everyone who may read its environment, with the file, the line and the commit, until someone who
+may manage the environment marks it rotated (**I rotated it** on the row, which asks for a passkey
+touch first, `lakana stored-credential rotated ID`, or the REST API; the audit log records it as
+`CREDENTIAL_ROTATED`).
+**Rotate each of those credentials:** it has been stored since that deploy. A version whose code archive
+is gone from storage or damaged is recorded as unread: its findings are not known, but the texts
+Lakana shows of it are checked all the same, from the database.
+
+`lakana init` now writes `environments:` with `secrets_scan: block` for `prod`. A script that
+appends its own `environments:` section to a `lakana.yaml` that `lakana init` made fails with
+`duplicate key 'environments'`: add the environment's keys to the section that is there.
+
 ### New API tokens expire after 90 days (breaking)
 
 No migration. A personal or service-account token issued from this release on expires: after 90

@@ -880,3 +880,21 @@
 "PUT /api/v1/environments/{name}/retention": { class: ui, part: 8, done: true }
 "PUT /api/v1/groups/{name}/members/{principal_name}": { class: ui, part: 7, done: true }
 "PUT /api/v1/principals/{name}/picture": { class: ui, part: 2, done: true }
+"stored-credential list":
+  {
+    class: read,
+    part: 2,
+    done: true,
+    note: "Home's Needs your attention lists them for readers of the environment",
+  }
+"stored-credential rotated":
+  { class: ui, part: 2, done: true, note: "I rotated it on the row of Needs your attention" }
+"GET /api/v1/environments/{env}/stored-credentials":
+  {
+    class: read,
+    part: 2,
+    done: true,
+    note: "Home's Needs your attention lists them through GET /api/v1/home/attention",
+  }
+"POST /api/v1/environments/{env}/stored-credentials/{credential_id}/rotated":
+  { class: ui, part: 2, done: true }

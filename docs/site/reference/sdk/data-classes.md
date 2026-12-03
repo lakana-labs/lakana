@@ -599,6 +599,7 @@ A deploy, dry run or rollback and its outcome.
 | `submitted_by` | `str | None` | The name of who submitted it; `None` once that principal is deleted, and from a server that predates the field. |
 | `jobs` | `tuple[str, ...] | None` | The sorted names of the jobs the deploy's project version defines; set on the single read only. `None` in a listing, for a run that made no project version and from a server that predates the field. |
 | `commit_subject` | `str | None` | The first line of that commit's message, cut to 200 characters; for a rollback, the one its target was deployed with. `None` before the fetch, for a blank first line, for a deploy from before the server stored it and from a server that predates the field. |
+| `credentials` | `tuple[DeployCredential, ...]` | Each line of the deploy's project files that looked like a credential, excused ones included; empty for a rollback and from a server that predates the check. |
 
 ## `DeployAccepted`
 
@@ -608,6 +609,17 @@ A queued deploy run.
 |---|---|---|
 | `id` | `str` | The run's id. |
 | `status` | `str` | ``queued``. |
+
+## `DeployCredential`
+
+A line of a deploy's project files that looked like a credential.
+
+| Field | Type | Description |
+|---|---|---|
+| `path` | `str` | The file's path in the repository. |
+| `line` | `int` | The line, from 1. |
+| `rule` | `str` | The id of the gitleaks rule that matched, such as ``aws-access-token``. |
+| `excused` | `str | None` | ``inline`` (a ``lakana: not-a-secret`` comment on the line), ``allow`` (a pattern of ``secrets_scan: allow:``) or `None`: not excused, so Lakana shows the value as ``••••``. |
 
 ## `DeployJobStart`
 
@@ -2203,6 +2215,24 @@ What an administrator sees of the instance beyond its state.
 | `memory_limit_bytes` | `int | None` | Their limits, added up; `None` when an alive worker reports no limit or none is alive. |
 | `workers` | `list[WorkerInfo]` | Every registered worker, as `client.workers.list()` lists them. |
 
+## `StoredCredential`
+
+A line of stored project versions that looks like a credential, not marked rotated.
+
+Lakana found it when it scanned the versions deployed before it checked files for credentials. It shows the value as ``••••`` everywhere; rotate the credential, then mark it rotated with `StoredCredentials.mark_rotated`.
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | `str` | What `StoredCredentials.mark_rotated` takes. |
+| `repository` | `str` | The repository. |
+| `path` | `str` | The file's path in the repository. |
+| `line` | `int` | The line, from 1. |
+| `rule` | `str` | The id of the gitleaks rule that matched, such as ``aws-access-token``. |
+| `commit` | `str` | The commit of the newest stored version that holds it. |
+| `project_version_id` | `str` | That version's id. |
+| `versions` | `int` | How many stored versions hold it. |
+| `found_at` | `datetime` | When the scan found it. |
+
 ## `SubjectPrincipal`
 
 The principal a grant, row filter or column mask is for.
@@ -2230,6 +2260,8 @@ A managed (Iceberg) table, an external table, or a view.
 | `hidden_references` | `int` | How many of the view's references the caller may not read; when non-zero, `sql` and `references` are withheld. |
 | `content_reason` | `str | None` | ``restricted`` when a view's `sql` is withheld by the rules of "Defined in" although every reference is readable; `None` otherwise and from an older server. |
 | `content_message` | `str | None` | What `content_reason` means and what to do; `None` when it is `None`. |
+| `hidden_credentials` | `int` | How many values of a view's `sql` are shown as ``••••`` because they look like credentials; ``0`` when none is. |
+| `credential_message` | `str | None` | Why they are hidden and what to do; `None` when nothing is. |
 | `snapshot_id` | `int | None` | The table's current snapshot id; `None` without one, for a view or an external table, and from an older server. |
 | `state` | `str` | ``not_published`` for a table whose first build did not finish, or failed a blocking check, and that no later run has published; ``kept`` for a published table that keeps the data that failed a ``keep`` check; ``published`` otherwise, and from a server older than checks. |
 | `state_message` | `str | None` | Why it is not published or is kept, naming the check and the run; `None` otherwise. |
@@ -2294,8 +2326,10 @@ A table's definition with the file's text, or why it is not shown.
 | `browse_url` | `str | None` | An HTTPS link to the line on the repository's git host, or `None` when none can be built (a host other than github.com, gitlab.com, codeberg.org, gitea.com, bitbucket.org and Azure DevOps, such as a server of your own, or a local repository). |
 | `content` | `str | None` | The file's text (UTF-8, with line-feed line endings), or `None`. It can hold invisible characters such as a bidirectional override, and control characters in a file deployed before deploys refused them: escape them before you print the text to a terminal. |
 | `bytes` | `int | None` | The size of the text's UTF-8 encoding, set only with `content`. |
-| `reason` | `str | None` | Why `content` is `None`: ``"restricted"`` (you do not pass the rules for reading the file), ``"not_recorded"`` (the deployed version has no record of the file) or ``"too_large"`` (over 1 MiB); `None` with content and for a table no deployment defines. |
+| `reason` | `str | None` | Why `content` is `None`: ``"restricted"`` (you do not pass the rules for reading the file), ``"not_recorded"`` (the deployed version has no record of the file), ``"too_large"`` (over 1 MiB), ``"not_scanned"`` (a version deployed before Lakana checked files for credentials, not checked yet) or ``"scan_incomplete"`` (that check ran out of time before this file; deploy the same commit again); `None` with content and for a table no deployment defines. |
 | `message` | `str | None` | The sentence for `reason`, with the next step, or `None`. |
+| `hidden_credentials` | `int` | How many values of `content` are shown as ``••••`` because they look like credentials; the rest of each line is shown. ``0`` when nothing is hidden. |
+| `hidden_message` | `str | None` | Why they are hidden and what to do, or `None` when nothing is. |
 
 ## `TableHealth`
 

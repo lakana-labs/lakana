@@ -74,6 +74,9 @@ UI_CALLERS: dict[tuple[str, str], tuple[tuple[str, str], ...] | str] = {
     ("POST", "/api/v1/environments/{name}/orphaned-locations/delete"): (
         ("environments.ts", "deleteOrphans"),
     ),
+    ("POST", "/api/v1/environments/{env}/stored-credentials/{credential_id}/rotated"): (
+        ("home.ts", "markCredentialRotated"),
+    ),
     ("POST", "/api/v1/environments/{environment_name}/secrets"): (("secrets.ts", "createSecret"),),
     ("PATCH", "/api/v1/environments/{environment_name}/secrets/{secret_name}"): (
         ("secrets.ts", "rotateSecret"),

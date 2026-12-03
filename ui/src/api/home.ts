@@ -4,6 +4,7 @@
  * @packageDocumentation
  */
 import { api } from "./client";
+import { guarded } from "./stepUpFirst";
 
 /** What a row of Needs your attention is about. */
 export type AttentionKind =
@@ -14,7 +15,28 @@ export type AttentionKind =
   | "query_failed"
   | "recovery_link_open"
   | "worker_lost"
+  | "credential_stored"
   | "legacy_name";
+
+/** The line a `credential_stored` row is about. */
+interface StoredCredentialOut {
+  /** What {@link markCredentialRotated} takes. */
+  readonly id: string;
+  /** The repository. */
+  readonly repository: string;
+  /** The file's path in the repository. */
+  readonly path: string;
+  /** The line, from 1. */
+  readonly line: number;
+  /** The id of the gitleaks rule that matched, such as `aws-access-token`. */
+  readonly rule: string;
+  /** The commit of the newest stored version that holds it. */
+  readonly commit: string;
+  /** How many stored versions hold it. */
+  readonly versions: number;
+  /** `rotate` when the person may manage the environment, so may mark it rotated. */
+  readonly actions: readonly string[];
+}
 
 /** One row of Needs your attention. */
 export interface AttentionItemOut {
@@ -38,6 +60,8 @@ export interface AttentionItemOut {
   readonly count: number;
   /** When the first of those failures ended; null when `count` is 1. */
   readonly since: string | null;
+  /** For `credential_stored`, the file, line, rule and commit; null or absent otherwise. */
+  readonly credential?: StoredCredentialOut | null;
   /**
    * For `legacy_name` (a namespace or table name with a dot inside one part, which no query can
    * name), the command that renames it; null or absent for every other kind.
@@ -153,4 +177,31 @@ export async function getWork(): Promise<WorkOut> {
  */
 export async function getGetStarted(): Promise<GetStartedOut> {
   return api.request<GetStartedOut>("GET", "/api/v1/home/get-started");
+}
+
+/** What marking a stored credential rotated did. */
+export interface StoredCredentialRotatedOut {
+  /** How many stored versions' rows were marked; 0 when someone marked them before. */
+  readonly marked: number;
+}
+
+/**
+ * Says that a stored credential was rotated, so Needs your attention no longer lists it. The
+ * server records it in the audit log and asks for a fresh passkey touch first (step-up), which
+ * {@link guarded} asks for before the request.
+ *
+ * @param environment - The environment.
+ * @param id - The row's `credential.id`.
+ * @returns How many rows were marked.
+ * @throws {ApiError} for a refusal: 403 without the right to manage the environment, 404 for a
+ *   row that is gone.
+ */
+export function markCredentialRotated(
+  environment: string,
+  id: string,
+): Promise<StoredCredentialRotatedOut> {
+  return guarded<StoredCredentialRotatedOut>(
+    "POST",
+    `/api/v1/environments/${encodeURIComponent(environment)}/stored-credentials/${encodeURIComponent(id)}/rotated`,
+  );
 }

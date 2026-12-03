@@ -36,6 +36,7 @@ from lakana_core.home.attention import (
     ATTENTION_LIMIT,
     AttentionItem,
     AttentionService,
+    StoredCredentialItem,
 )
 from lakana_core.models import (
     AuditEvent,
@@ -44,10 +45,12 @@ from lakana_core.models import (
     DeployStatus,
     Environment,
     Grant,
+    JobVersion,
     QueryRunStatus,
     RecentOpen,
     RunStatus,
     SignInLink,
+    StoredCredential,
     Table,
     Worker,
 )
@@ -990,6 +993,101 @@ def test_two_jobs_of_one_repository_count_their_own_failures(
         ),
         AttentionItem("run_failed", "dev", "shop", str(runs[None].id), _ago(hours=12)),
     ]
+
+
+def _stored(session: Session, version: JobVersion, found_at: datetime, line: int = 3) -> None:
+    """Record a line the upgrade's credential scan found in a version.
+
+    Parameters
+    ----------
+    session
+        Database session; commits.
+    version
+        The version.
+    found_at
+        When the scan found it.
+    line
+        The line.
+    """
+    session.add(
+        StoredCredential(
+            job_version_id=version.id,
+            environment_id=version.environment_id,
+            path="assets/gold/f.sql",
+            line=line,
+            rule="aws-access-token",
+            found_at=found_at,
+        )
+    )
+    session.commit()
+
+
+def test_a_stored_credential_is_one_row_per_line_with_its_newest_version(
+    svc: AttentionService, admin: PrincipalRef, session: Session
+) -> None:
+    """Versions that hold the same line are one row; a line marked rotated is gone, however old."""
+    repo, older = deployed_job(session, "prod", "analytics", "nightly")
+    older.created_at = _ago(days=1)
+    newer = JobVersion(
+        id=uuid.uuid4(),
+        repository_id=repo.id,
+        environment_id=older.environment_id,
+        commit_sha="c" * 40,
+        manifest_json={},
+        code_uri="file:///c.tar.gz",
+        code_sha256="0" * 64,
+        created_at=_ago(hours=1),
+    )
+    session.add(newer)
+    session.commit()
+    for version in (older, newer):
+        _stored(session, version, _ago(hours=2))
+    _stored(session, older, _ago(days=31), line=9)
+    rotated = session.scalars(select(StoredCredential).where(StoredCredential.line == 9)).one()
+    rotated.rotated_at = _ago(days=1)
+    session.commit()
+    newest = session.scalars(
+        select(StoredCredential).where(StoredCredential.job_version_id == newer.id)
+    ).one()
+    items, _ = svc.for_caller(admin)
+    assert items == [
+        AttentionItem(
+            "credential_stored",
+            "prod",
+            "assets/gold/f.sql",
+            str(newer.id),
+            _ago(hours=2),
+            stored=StoredCredentialItem(
+                str(newest.id),
+                "analytics",
+                "assets/gold/f.sql",
+                3,
+                "aws-access-token",
+                "c" * 40,
+                2,
+                ("rotate",),
+            ),
+        )
+    ]
+
+
+def test_a_reader_sees_stored_credentials_only_where_they_may_read_the_environment(
+    svc: AttentionService, session: Session
+) -> None:
+    reader = person(session, "rita")
+    grant(session, reader, action=Action.READ_ENVIRONMENT, environment_name="dev")
+    _, seen = deployed_job(session, "dev", "shop", "nightly")
+    _, hidden = deployed_job(session, "prod", "analytics", "nightly")
+    _stored(session, seen, _ago(hours=1))
+    _stored(session, hidden, _ago(hours=1))
+    items, _ = svc.for_caller(reader)
+    assert [(item.kind, item.environment, item.ref) for item in items] == [
+        ("credential_stored", "dev", str(seen.id))
+    ]
+    assert items[0].stored is not None
+    assert items[0].stored.actions == ()
+    nobody = person(session, "nora")
+    assert svc.for_caller(nobody) == ([], False)
 
 
 def test_admin_sees_each_name_to_rename_with_its_command(

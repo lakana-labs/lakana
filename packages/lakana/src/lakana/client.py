@@ -43,7 +43,13 @@ from lakana.resources.ci_trust_rules import CiTrustRules, exchange_id_token
 from lakana.resources.column_masks import ColumnMasks
 from lakana.resources.configuration import Configuration
 from lakana.resources.connections import Connections
-from lakana.resources.deploys import Deployments, Deploys, OrphanTables, ProjectVersions
+from lakana.resources.deploys import (
+    Deployments,
+    Deploys,
+    OrphanTables,
+    ProjectVersions,
+    StoredCredentials,
+)
 from lakana.resources.environments import Environments
 from lakana.resources.grants import Grants
 from lakana.resources.graph import MetadataGraph
@@ -153,6 +159,8 @@ class Client:
         self.deployments = Deployments(self._transport)
         self.project_versions = ProjectVersions(self._transport)
         self.orphans = OrphanTables(self._transport)
+        self.stored_credentials = StoredCredentials(self._transport)
+        """The lines of stored project versions that look like a credential, to mark rotated."""
         self.runs = Runs(self._transport)
         self.jobs = Jobs(self._transport)
         self.checks = Checks(self._transport)

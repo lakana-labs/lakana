@@ -7162,3 +7162,88 @@ def test_0092_adds_the_waiting_fills_of_history_tables(migrated_db: MigratedDb) 
         assert "history_waiting_fills" not in inspect(engine).get_table_names()
     finally:
         engine.dispose()
+
+
+_REVISION_0093 = "9e4a7c2d1b58"
+
+
+def test_0093_adds_the_credential_scans(migrated_db: MigratedDb) -> None:
+    """Revision `0093`: the credential scans of runs and versions, null at first, and their table.
+
+    A run and a version from before keep every other value and have no scan (the sweep scans the
+    version later); the downgrade drops both columns and keeps the rows.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0092)
+    config = Config(str(ALEMBIC_INI))
+    engine = create_engine(f"sqlite:///{db_path}")
+    deploy_id, version_id = uuid.uuid4().hex, uuid.uuid4().hex
+
+    def columns(table: str) -> dict[str, dict[str, Any]]:
+        return {c["name"]: dict(c) for c in inspect(engine).get_columns(table)}
+
+    try:
+        with engine.begin() as connection:
+            connection.execute(sa.text("PRAGMA foreign_keys=OFF"))
+            connection.execute(
+                sa.text(
+                    "INSERT INTO deploy_runs (id, environment_id, repository_id, kind, status,"
+                    " resolved_sha, created_at) VALUES (:id, :env, :repo, 'DEPLOY', 'SUCCEEDED',"
+                    " :sha, :now)"
+                ),
+                {
+                    "id": deploy_id,
+                    "env": uuid.uuid4().hex,
+                    "repo": uuid.uuid4().hex,
+                    "sha": "a" * 40,
+                    "now": _utc_text(),
+                },
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_versions (id, repository_id, environment_id, commit_sha,"
+                    " manifest_json, code_uri, code_sha256, created_at) VALUES (:id, :repo, :env,"
+                    " :sha, '{}', 'file:///x', :digest, :now)"
+                ),
+                {
+                    "id": version_id,
+                    "env": uuid.uuid4().hex,
+                    "repo": uuid.uuid4().hex,
+                    "sha": "a" * 40,
+                    "digest": "b" * 64,
+                    "now": _utc_text(),
+                },
+            )
+        assert "credential_scan_json" not in columns("deploy_runs")
+        assert "credential_scan_json" not in columns("job_versions")
+        assert "stored_credentials" not in inspect(engine).get_table_names()
+        command.upgrade(config, _REVISION_0093)
+        assert "stored_credentials" in inspect(engine).get_table_names()
+        assert columns("deploy_runs")["credential_scan_json"]["nullable"]
+        assert columns("job_versions")["credential_scan_json"]["nullable"]
+        with engine.connect() as connection:
+            run = connection.execute(
+                sa.text("SELECT resolved_sha, credential_scan_json FROM deploy_runs")
+            ).one()
+            version = connection.execute(
+                sa.text("SELECT code_sha256, credential_scan_json FROM job_versions")
+            ).one()
+        assert tuple(run) == ("a" * 40, None)
+        assert tuple(version) == ("b" * 64, None)
+        command.downgrade(config, _REVISION_0092)
+        assert "stored_credentials" not in inspect(engine).get_table_names()
+        assert "credential_scan_json" not in columns("deploy_runs")
+        assert "credential_scan_json" not in columns("job_versions")
+        with engine.connect() as connection:
+            assert connection.execute(sa.text("SELECT id FROM deploy_runs")).scalars().all() == [
+                deploy_id
+            ]
+            assert connection.execute(sa.text("SELECT id FROM job_versions")).scalars().all() == [
+                version_id
+            ]
+    finally:
+        engine.dispose()

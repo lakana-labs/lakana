@@ -17,6 +17,7 @@ from lakana_core.projects.project_config import (
     JobOverride,
     ProjectConfig,
     ScheduleOverride,
+    SecretsScan,
     checked_label,
     parse_project_config,
 )
@@ -998,3 +999,52 @@ def test_a_bad_health_in_lakana_yaml_is_refused_with_the_next_step(text: str, me
         parse_project_config(text)
     assert refused.value.issues[0].path == "lakana.yaml"
     assert message in refused.value.issues[0].message
+
+
+def test_a_project_warns_of_a_credential_unless_it_says_block() -> None:
+    """`secrets_scan` defaults to warn; `block` is the short form of `on_match: block`."""
+    assert _config("").resolved_for("dev").secrets_scan == SecretsScan()
+    assert SecretsScan().on_match == "warn"
+    config = _config("secrets_scan: block\n")
+    assert config.resolved_for("dev").secrets_scan == SecretsScan(on_match="block")
+
+
+def test_an_environment_blocks_and_keeps_the_allow_list() -> None:
+    """`prod` blocks; its short form leaves the top level's allow list in place."""
+    config = _config(
+        "secrets_scan:\n  allow: [assets/examples/, 'checks/*.yaml']\n"
+        "environments:\n  prod:\n    secrets_scan: block\n"
+    )
+    dev, prod = config.resolved_for("dev"), config.resolved_for("prod")
+    assert dev.secrets_scan == SecretsScan(allow=("assets/examples/", "checks/*.yaml"))
+    assert prod.secrets_scan == SecretsScan(
+        on_match="block", allow=("assets/examples/", "checks/*.yaml")
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "words"),
+    [
+        ("secrets_scan: refuse\n", "secrets_scan.on_match: "),
+        ("secrets_scan:\n  allow: ['']\n", "a pattern must not be empty"),
+        ("secrets_scan:\n  allow: [/etc/passwd]\n", "without a leading `/` or a `..` part"),
+        ("secrets_scan:\n  allow: [assets/../x]\n", "without a leading `/` or a `..` part"),
+        ("secrets_scan:\n  allow: ['assets\\\\x']\n", "must not contain a backslash"),
+        ('secrets_scan:\n  allow: ["a\\u200bb"]\n', "must not contain a backslash"),
+        (f"secrets_scan:\n  allow: [{'a' * 501}]\n", "at most 500 characters"),
+        (f"secrets_scan:\n  allow: [{', '.join(['a'] * 201)}]\n", "at most 200 items"),
+        ("secrets_scan:\n  mode: block\n", "secrets_scan.mode: "),
+    ],
+)
+def test_a_wrong_secrets_scan_is_refused_with_the_way_to_write_it(value: str, words: str) -> None:
+    """An unknown effect, an empty, absolute, escaping or hidden pattern, too many or too long.
+
+    Parameters
+    ----------
+    value
+        The section.
+    words
+        What the issue says.
+    """
+    (issue,) = _issues(value)
+    assert words in issue.message

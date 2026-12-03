@@ -924,6 +924,8 @@ def get(ctx: typer.Context, name: str, lang: _LANG = None, env: _ENV = None) -> 
             _output.emit(state, f"SQL hidden: {table.content_message or table.content_reason}")
         else:
             _output.emit(state, table.sql or "")
+            if table.credential_message is not None:
+                _output.emit(state, table.credential_message)
         _output.emit(state, table.references)
         _emit_defined_by(state, table)
         _emit_texts(state, table)
@@ -2320,7 +2322,8 @@ def definition(
     github.com, gitlab.com, codeberg.org, gitea.com, bitbucket.org or Azure DevOps.
     With `--show`, the file itself goes to standard output, with every control and invisible
     formatting character written as an escape, and the location to standard error; when the
-    file is not shown to you, a line on standard error says why and what to do.
+    file is not shown to you, a line on standard error says why and what to do. A value that
+    looks like a credential is printed as `••••`, and a line on standard error says so.
 
     Parameters
     ----------
@@ -2357,6 +2360,8 @@ def definition(
         return
     if found.content is not None:
         sys.stdout.write(_output.safe_source(found.content))
+        if found.hidden_message is not None:
+            sys.stderr.write(_output.safe_text(found.hidden_message) + "\n")
     else:
         sys.stderr.write(_output.safe_text(found.message or "") + "\n")
 

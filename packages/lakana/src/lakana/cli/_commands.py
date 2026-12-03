@@ -217,6 +217,8 @@ COMMANDS: dict[str, tuple[str, ...]] = {
     "undeploy": ("deployments.undeploy",),
     "project-version show": ("project_versions.get",),
     "orphans": ("orphans.list", "orphans.iter"),
+    "stored-credential list": ("stored_credentials.list",),
+    "stored-credential rotated": ("stored_credentials.mark_rotated",),
     "run": ("runs.start", "runs.wait"),
     "runs list": (
         "runs.list",

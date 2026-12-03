@@ -6,11 +6,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from lakana_core.catalog.descriptions import sync_project_descriptions
 from lakana_core.models import Environment, Principal
 from lakana_server.deps import get_main_language
 from tests.conftest import AUTH_HEADER
-from tests.server_test_helpers import create_environment
+from tests.server_test_helpers import create_environment, scanned_descriptions
 
 _TABLES = "/api/v1/environments/dev/namespaces/gold/tables"
 _TABLE = f"{_TABLES}/t"
@@ -39,7 +38,7 @@ def _setup(client: TestClient) -> None:
     assert created.status_code == 201, created.text
     with Session(client.app.state.engine) as session:
         env = session.scalars(select(Environment.id).where(Environment.name == "dev")).one()
-        sync_project_descriptions(
+        scanned_descriptions(
             session,
             env,
             {
@@ -164,7 +163,7 @@ def test_a_german_project_on_an_english_server_shows_its_english_texts(client: T
     _setup(client)
     with Session(client.app.state.engine) as session:
         env = session.scalars(select(Environment.id).where(Environment.name == "dev")).one()
-        sync_project_descriptions(
+        scanned_descriptions(
             session,
             env,
             {
@@ -208,7 +207,7 @@ def test_an_undrop_answers_with_the_tables_own_main_language(client: TestClient)
     _setup(client)
     with Session(client.app.state.engine) as session:
         env = session.scalars(select(Environment.id).where(Environment.name == "dev")).one()
-        sync_project_descriptions(
+        scanned_descriptions(
             session,
             env,
             {"version": 11, "main_language": "de", "assets": [{"table": "gold.t", "metadata": {}}]},

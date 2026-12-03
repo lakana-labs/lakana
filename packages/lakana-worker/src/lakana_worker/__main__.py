@@ -46,6 +46,7 @@ from lakana_core.log_setup import configure_logging
 from lakana_core.models import Worker
 from lakana_core.policy.legacy_binding import bind_legacy_policies
 from lakana_core.projects.code_sweep import CODE_SWEEP_MAX_SECONDS, sweep_code_archives
+from lakana_core.projects.credential_sweep import sweep_credentials
 from lakana_core.projects.limits import DeployLimits
 from lakana_core.projects.run_policy import RunCaps
 from lakana_core.projects.source_map import sweep_project_file_texts
@@ -631,7 +632,8 @@ def main() -> None:
         Also removes the temporary files that writes killed before their rename left in local
         storage.
 
-        Also deletes the project file texts that no deployed version references.
+        Also deletes the project file texts that no deployed version references, and scans the
+        project versions deployed before credentials were scanned (`sweep_credentials`).
 
         Also checks the freshness of tables and deletes their health signals past the kept period.
 
@@ -718,6 +720,21 @@ def main() -> None:
         except Exception as exc:
             logger.warning(
                 "The temporary file sweep failed (%s).",
+                type(exc).__name__,
+                exc_info=True,
+                extra=log_event(LogEvent.SWEEP_FAILED),
+            )
+        try:
+            with session_factory() as session:
+                sweep_credentials(
+                    session,
+                    StorageResolver(session, key_provider),
+                    now=now,
+                    should_stop=stop.is_set,
+                )
+        except Exception as exc:
+            logger.warning(
+                "The credential scan of earlier project versions failed (%s).",
                 type(exc).__name__,
                 exc_info=True,
                 extra=log_event(LogEvent.SWEEP_FAILED),

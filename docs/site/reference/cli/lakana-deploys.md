@@ -33,6 +33,8 @@ Usage: `lakana deploys show [OPTIONS] {deploy_id}`
 
 Show deploy DEPLOY_ID.
 
+`credentials` lists each line of its project files that looked like a credential, as `path:line rule`, with `(excused: inline)` or `(excused: allow)` after one a comment or `secrets_scan: allow:` excused.
+
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `DEPLOY_ID` | text | required |  |

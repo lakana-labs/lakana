@@ -868,9 +868,14 @@ export interface TableDefinitionFileOut extends TableDefinitionOut {
   /** The size of the text's UTF-8 encoding, set only with `content`. */
   readonly bytes: number | null;
   /** Why `content` is null; null with content and for a table no deployment defines. */
-  readonly reason: "restricted" | "not_recorded" | "too_large" | null;
+  readonly reason:
+    "restricted" | "not_recorded" | "too_large" | "not_scanned" | "scan_incomplete" | null;
   /** The server's sentence for `reason`, naming no table, or null. */
   readonly message: string | null;
+  /** How many values of `content` the server shows as `••••` because they look like credentials. */
+  readonly hidden_credentials?: number;
+  /** The server's sentence for why they are hidden, or null when none is. */
+  readonly hidden_message?: string | null;
 }
 
 /**

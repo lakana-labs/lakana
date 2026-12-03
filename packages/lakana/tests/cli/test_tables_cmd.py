@@ -1252,6 +1252,33 @@ def test_table_get_on_a_view_whose_sql_the_content_gate_withholds_says_why(
     assert "bronze.sales" in result.stdout
 
 
+def test_table_get_of_a_view_says_why_a_value_of_its_sql_is_hidden(tmp_path: Path) -> None:
+    """The server's sentence follows the SQL, as `table definition --show` prints its note."""
+    api = FakeApi()
+    note = "1 value that looks like a credential is shown as ••••."
+    api.on(
+        "GET",
+        f"{_BASE}/v",
+        json={
+            **_TABLE,
+            "name": "v",
+            "kind": "VIEW",
+            "metadata_location": None,
+            "sql": "SELECT '••••' AS k FROM bronze.sales",
+            "references": [{"id": "1", "name": "bronze.sales"}],
+            "hidden_references": 0,
+            "hidden_credentials": 1,
+            "credential_message": note,
+        },
+    )
+
+    result = invoke(make_state(tmp_path, api), "table", "get", "bronze.v", "--env", "dev")
+
+    assert result.exit_code == 0, result.stderr
+    assert "SELECT '••••' AS k FROM bronze.sales" in result.stdout
+    assert note in result.stdout
+
+
 _LINEAGE = {
     "root_id": "t",
     "direction": "upstream",
