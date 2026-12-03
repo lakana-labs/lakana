@@ -129,7 +129,7 @@ export function SearchSection({ environment, q, group, reload }: SearchSectionPr
           </tbody>
         </table>
       </div>
-      {laterError !== null && (
+      {expanded && laterError !== null && (
         <ReadFailed message={problemText(t, laterError)} onRetry={retryMore} />
       )}
       {hasMore && (

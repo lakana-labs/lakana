@@ -107,4 +107,24 @@ describe("useSearchEnvironment", () => {
       1,
     );
   });
+
+  it("keeps the list once it was needed, as the need comes and goes", async () => {
+    const server = serve("dev");
+    const { result, rerender } = renderHook(({ needed }) => useSearchEnvironment(null, needed), {
+      initialProps: { needed: false },
+    });
+    const listReads = (): number =>
+      server.sent.filter((request) => request.path === "/api/v1/environments").length;
+
+    rerender({ needed: true });
+    await waitFor(() => {
+      expect(result.current.environment).toBe("dev");
+    });
+    rerender({ needed: false });
+    rerender({ needed: true });
+    rerender({ needed: false });
+
+    expect(listReads()).toBe(1);
+    expect(result.current.environment).toBe("dev");
+  });
 });

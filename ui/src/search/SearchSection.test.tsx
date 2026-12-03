@@ -258,6 +258,20 @@ describe("SearchSection", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("hides the error of a failed later page after Show fewer", async () => {
+    const { user } = renderSection(group(), [
+      { status: 503, body: { detail: "down" } },
+      page(hits(5, 7), false),
+    ]);
+    await user.click(screen.getByRole("button", { name: "Show all 12" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Show fewer" }));
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
   it("reads the first later page once when Show all is pressed again while it is on its way", async () => {
     let release: (answer: FakeAnswer) => void = () => undefined;
     const slow = new Promise<FakeAnswer>((resolve) => {
