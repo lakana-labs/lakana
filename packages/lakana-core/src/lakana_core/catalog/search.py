@@ -717,9 +717,11 @@ class CatalogSearch:
         Returns
         -------
         SearchKinds
-            Five groups, in the order tables, columns, runs, principals, terms. For an
-            environment the caller may not read, or that does not exist for a caller who may
-            not read environments, no kind is `searched`.
+            Five groups, in the order tables, columns, runs, principals, terms. `searched`
+            follows the caller's rights alone (tables and columns always; runs and terms with
+            `READ_ENVIRONMENT`; principals with `MANAGE_PRINCIPAL`), so an environment that does
+            not exist, for a caller who may not read environments, reads the same as one that
+            exists where they hold no grant.
 
         Raises
         ------
@@ -733,8 +735,11 @@ class CatalogSearch:
             raise ValidationError(f"per_kind must be between 1 and {MAX_PER_KIND}; got {per_kind}.")
         environment_id = self._environment_id(p, environment)
         selects: list[_Candidates] = []
-        searched: set[SearchKind] = set()
-        if environment_id is not None:
+        if environment_id is None:
+            # No such environment, for a caller who is told no more than for one that exists:
+            # `searched` states the caller's rights alone, as for an environment with no grant.
+            searched = self._searchable(p, environment, set(SearchKind))
+        else:
             selects, searched = self._arms(
                 p, environment, environment_id, needle, set(SearchKind), None, languages
             )
@@ -806,6 +811,38 @@ class CatalogSearch:
                 f"Environment {environment!r} does not exist. List them with 'lakana env list'."
             )
         return environment_id
+
+    def _searchable(
+        self, p: PrincipalRef, environment: str, kinds: set[SearchKind]
+    ) -> set[SearchKind]:
+        """Name the kinds among `kinds` that `p` may search in an environment.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        environment
+            Environment name.
+        kinds
+            The kinds asked for.
+
+        Returns
+        -------
+        set of SearchKind
+            Tables and columns always (their hits are checked one by one); runs and terms
+            with `READ_ENVIRONMENT`; principals with `MANAGE_PRINCIPAL`. It depends on the
+            caller's rights alone, never on whether the environment exists.
+        """
+        searched = kinds & {SearchKind.TABLE, SearchKind.COLUMN}
+        if self._authz.permits(
+            p, Action.READ_ENVIRONMENT, Securable.environment_scope(environment)
+        ):
+            searched |= kinds & {SearchKind.RUN, SearchKind.TERM}
+        if SearchKind.PRINCIPAL in kinds and self._authz.permits(
+            p, Action.MANAGE_PRINCIPAL, Securable.instance_scope()
+        ):
+            searched.add(SearchKind.PRINCIPAL)
+        return searched
 
     def _arms(
         self,
@@ -944,7 +981,8 @@ class CatalogSearch:
         Raises
         ------
         ValidationError
-            If the text is empty after trimming or too long.
+            If the text is empty after trimming, too long, or holds a control, format or
+            surrogate character.
         """
         needle = _normalized_query(q)
         match = _Match(needle)

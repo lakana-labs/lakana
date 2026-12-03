@@ -1990,15 +1990,23 @@ def test_the_text_is_refused_before_per_kind(world: World) -> None:
         world.kinds(world.bob, "a\x00b")
 
 
-def test_an_unknown_environment_is_404_or_an_empty_answer_as_search(
-    session: Session, world: World
+def test_an_unknown_environment_is_404_or_reads_as_one_the_caller_has_no_grant_in(
+    session: Session, world: World, tmp_path: Path
 ) -> None:
     allow = CatalogSearch(session, AllowAllAuthorization())
     with pytest.raises(NotFoundError, match="nope"):
         allow.kinds(world.admin, "nope", "x")
 
-    empty = CatalogSearch(session, GrantAuthorization(session)).kinds(world.alice, "nope", "x")
-
-    assert [g.searched for g in empty.kinds] == [False] * 5
-    assert _counts(empty) == [0] * 5
-    assert [g.results for g in empty.kinds] == [[]] * 5
+    world.catalog.create_environment(world.admin, name="other", storage=_config(tmp_path / "o"))
+    grants = CatalogSearch(session, GrantAuthorization(session))
+    assert grants.kinds(world.alice, "nope", "x") == grants.kinds(world.alice, "other", "x")
+    assert [g.searched for g in grants.kinds(world.alice, "nope", "x").kinds] == [
+        True,
+        True,
+        False,
+        False,
+        False,
+    ]
+    with pytest.raises(NotFoundError, match="nope"):
+        grants.kinds(world.root, "nope", "x")
+    assert _counts(grants.kinds(world.alice, "nope", "x")) == [0] * 5
