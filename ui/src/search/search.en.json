@@ -1,0 +1,46 @@
+{
+  "title": "Search",
+  "field": "Search tables, columns, runs, people and terms",
+  "heading": "{{kind}} · {{count}}",
+  "headingMore": "{{kind}} · {{count}}+",
+  "kinds": {
+    "table": "Tables",
+    "column": "Columns",
+    "run": "Runs",
+    "principal": "People",
+    "term": "Terms"
+  },
+  "kindOne": {
+    "table": "table",
+    "column": "column",
+    "run": "run",
+    "principal": "person",
+    "term": "term"
+  },
+  "columns": {
+    "hit": "Result"
+  },
+  "person": "Person",
+  "service": "Service account",
+  "matched": {
+    "label": "in its label: {{text}}",
+    "description": "in its description: {{text}}",
+    "grain": "in its grain: {{text}}",
+    "measure": "in a measure: {{text}}",
+    "synonym": "synonym: {{text}}",
+    "definition": "in its definition: {{text}}",
+    "term": "by the glossary term {{term}}: {{text}}"
+  },
+  "translated": "{{- text}} ({{language}})",
+  "showAll": "Show all {{count}}",
+  "showAllMore": "Show all {{count}}+",
+  "showFewer": "Show fewer",
+  "showMore": "Show more",
+  "tooShort": "Type two or more characters to search {{environment}}.",
+  "searching": "Searching {{environment}}…",
+  "noneOf": "No matches in {{kinds}}.",
+  "nothing": "No {{kinds}} in {{environment}} matches “{{q}}”.",
+  "nothingToSearch": "You may not search anything in {{environment}}.",
+  "noEnvironment": "There is no environment you may search.",
+  "gone": "{{environment}} does not exist any more."
+}

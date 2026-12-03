@@ -75,7 +75,7 @@ function areaRoute(
 
 /**
  * The route tree: one route per shipped area under the shell (with every path under it when the
- * area has a screen), one's own passkeys and sessions at `/account`, and the not-found state for
+ * area has a screen), one's own passkeys and sessions at `/account`, the search page at `/search`, and the not-found state for
  * every other path. A shipped area outside the user's access answers with the permission
  * state, so a deep link to it says why instead of "not found", and its screen is never loaded.
  *
@@ -110,6 +110,16 @@ export function appRoutes(
           lazy: async () => {
             const { AccountScreen } = await import("../sign-in/AccountScreen");
             return { element: <AccountScreen /> };
+          },
+        },
+        {
+          // The results page of Ctrl/⌘ K: a route of the shell, with no entry of its own in the
+          // sidebar.
+          path: "search",
+          hydrateFallbackElement: <></>,
+          lazy: async () => {
+            const { SearchScreen } = await import("../search/SearchScreen");
+            return { element: <SearchScreen /> };
           },
         },
         {

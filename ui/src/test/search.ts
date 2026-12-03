@@ -85,7 +85,7 @@ export function aRunHit(over: Partial<SearchHitOut> = {}): SearchHitOut {
     run_id: "9d1e5c7a-2b4f-4a86-8e03-6f1a7b9c0d25",
     job: "nightly_ranking",
     repository: "sales-project",
-    status: "SUCCEEDED",
+    status: "succeeded",
     started_at: "2026-12-03T02:00:04Z",
     ...over,
   });

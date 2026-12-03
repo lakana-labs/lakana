@@ -1,0 +1,43 @@
+/* The results page: the field takes the room the picker leaves, and a hit stands in a cell as a
+   title with its quiet second part under it. */
+.search-field {
+  flex: 1 1 auto;
+  max-width: var(--reading-width);
+}
+
+/* The quiet line of kinds without a hit stands apart from the last section. */
+.search-none {
+  margin: var(--space-4) 0 0;
+}
+
+/* Show all and Show more stand side by side on the section's foot. */
+.search-section .panel-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--control-gap);
+}
+
+/* A hit: its title, the start of a run's id beside it, then its second part. */
+.hit-id,
+.hit-key {
+  font-family: var(--font-mono);
+}
+
+.hit-id {
+  margin-left: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--type-dense-size);
+  line-height: var(--type-dense-line);
+}
+
+/* A hit with nothing to add under its title leaves no empty line. */
+.hit .second:empty {
+  display: none;
+}
+
+/* In the palette both parts share one line. */
+.hit-compact .second {
+  display: inline;
+  margin-left: var(--space-2);
+}

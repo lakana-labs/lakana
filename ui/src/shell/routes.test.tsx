@@ -8,6 +8,7 @@ import { aConnection, connectionRoutes } from "../test/connections";
 import { preloadJobsScreen } from "../test/jobs";
 import { queryRoutes } from "../test/queries";
 import { renderShell } from "../test/render";
+import { kindsOf } from "../test/search";
 
 // The area, its address and the heading it opens on: Settings opens on its first place, Status.
 const shippedAreas = [
@@ -166,6 +167,16 @@ describe("appRoutes", () => {
     expect(
       within(host?.shadowRoot as unknown as HTMLElement).getByRole("textbox", { name: "SQL" }),
     ).toBeInTheDocument();
+  });
+
+  it("opens the search page at /search", async () => {
+    const { router } = renderShell("/search?q=ab&env=prod", {
+      routes: { "GET /api/v1/environments/prod/search/kinds": { status: 200, body: kindsOf({}) } },
+    });
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Search" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/search");
+    expect(screen.getByRole("searchbox")).toHaveValue("ab");
   });
 
   it("/jobs lazy-loads its screen", async () => {

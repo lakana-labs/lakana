@@ -246,10 +246,7 @@
 "runs show": { class: ui, part: 5, done: true }
 "scheduler status": { class: ui, part: 8, done: true }
 "search":
-  {
-    class: git,
-    reason: "after M7: the screen for `search` (across tables, columns, runs, people and terms) comes with #832; until then the CLI and REST API do it",
-  }
+  { class: read, part: 1, done: true, note: "Ctrl/⌘ K's top matches and the search page, /search" }
 "secret bind": { class: ui, part: 7, done: true }
 "secret create": { class: ui, part: 7, done: true }
 "secret list": { class: ui, part: 7, done: true }
@@ -536,15 +533,9 @@
   { class: read, part: 5, done: true, note: "a run's checks are on its page" }
 "GET /api/v1/environments/{env}/runs/{run_id}/tasks/{asset}/log": { class: ui, part: 5, done: true }
 "GET /api/v1/environments/{env}/search":
-  {
-    class: git,
-    reason: "after M7: the screen for `search` (across tables, columns, runs, people and terms) comes with #832; until then the CLI and REST API do it",
-  }
+  { class: read, part: 1, done: true, note: "Ctrl/⌘ K's top matches and the search page, /search" }
 "GET /api/v1/environments/{env}/search/kinds":
-  {
-    class: git,
-    reason: "after M7: the screen for `search` (across tables, columns, runs, people and terms) comes with #832; until then the CLI and REST API do it",
-  }
+  { class: read, part: 1, done: true, note: "Ctrl/⌘ K's top matches and the search page, /search" }
 "GET /api/v1/environments/{env}/terms":
   { class: read, part: 3, done: true, note: "the Catalog's Glossary view, with its search field" }
 "GET /api/v1/environments/{env}/terms/{key}":
