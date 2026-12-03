@@ -17,6 +17,7 @@ import {
   FAILED_ID,
   keepRollbackRunning,
   MISSING_ID,
+  NOTIFICATION_REASON,
   stubJobs,
   stubWaitingJob,
   TIMED_OUT,
@@ -648,12 +649,39 @@ export const SHOTS: readonly Shot[] = [
       await expect(page.getByText(/· paused since .+ by admin$/)).toBeVisible();
     },
   },
-  { name: "run", stub: stubJobs, path: RUN, ready: text(TIMED_OUT), phone: true },
+  {
+    name: "job-send-test",
+    stub: stubJobs,
+    path: "/jobs/prod/job/analytics/daily_sales",
+    ready: text("Waits for silver.orders to finish."),
+    // The delivery is pending at its first read and failed at the second, a second later.
+    act: async (page) => {
+      await page.getByRole("button", { name: "Send a test" }).click();
+      await expect(page.getByText(/Check the secret /)).toBeVisible({ timeout: 10_000 });
+    },
+    phone: true,
+  },
+  {
+    name: "run",
+    stub: stubJobs,
+    path: RUN,
+    ready: text(TIMED_OUT),
+    // The notifications load on demand under their heading.
+    act: async (page) => {
+      await expect(page.getByText(NOTIFICATION_REASON)).toBeVisible();
+    },
+    phone: true,
+  },
   {
     name: "run-task",
     stub: stubJobs,
     path: `${RUN}/tasks/${TIMED_OUT}`,
     ready: text("The log is complete."),
+    // The history loads on demand under its heading.
+    act: async (page) => {
+      await expect(page.getByRole("region", { name: `History of ${TIMED_OUT}` })).toBeVisible();
+    },
+    phone: true,
   },
   {
     name: "run-missing",

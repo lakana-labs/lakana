@@ -399,6 +399,7 @@
 .jobs-note a,
 .jobs-fact a,
 .jobs-list-more a,
+.jobs-delivery-why a,
 .jobs-section .empty a {
   color: var(--color-accent);
 }
@@ -408,6 +409,7 @@
 .jobs-note a:hover,
 .jobs-fact a:hover,
 .jobs-list-more a:hover,
+.jobs-delivery-why a:hover,
 .jobs-section .empty a:hover {
   color: var(--color-accent-hover);
 }

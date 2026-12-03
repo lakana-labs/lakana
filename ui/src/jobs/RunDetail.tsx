@@ -27,7 +27,7 @@ import { VisibleText } from "../shell/VisibleText";
 import { StatusLabel } from "../status/StatusLabel";
 import { ControlNote, type ControlNoteValue } from "./ControlNote";
 import { formatDuration, secondsBetween } from "./format";
-import { Fact } from "./JobFacts";
+import { Fact } from "./Fact";
 import "./jobStrings";
 import { jobRunPath, taskPath } from "./paths";
 import { PollProblem } from "./PollProblem";

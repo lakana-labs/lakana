@@ -4,7 +4,7 @@
  *
  * @packageDocumentation
  */
-import { type JSX, type ReactNode, useId } from "react";
+import { type JSX, useId } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -12,36 +12,12 @@ import type { JobOut, NotifyOut } from "../api/jobs";
 import { HostLink } from "../catalog/table/SourceButton";
 import { useWhen } from "../shell/useWhen";
 import { VisibleText } from "../shell/VisibleText";
+import { Fact } from "./Fact";
 import "./jobStrings";
 import { isWaiting, WaitingLabel } from "./JobWaiting";
 import { deploysPath, jobRunPath } from "./paths";
 import { describeSchedule } from "./schedule";
 import { SendTest } from "./SendTest";
-
-/** Properties of {@link Fact}. */
-export interface FactProps {
-  /** The term. */
-  readonly term: string;
-  /** The answer. */
-  readonly children: ReactNode;
-}
-
-/**
- * One term of a description list and its answer, which goes under the term on a narrow screen.
- *
- * @param props - The term and the answer.
- * @param props.term - The term.
- * @param props.children - The answer.
- * @returns The pair.
- */
-export function Fact({ term, children }: FactProps): JSX.Element {
-  return (
-    <div className="jobs-fact">
-      <dt>{term}</dt>
-      <dd>{children}</dd>
-    </div>
-  );
-}
 
 /** The events a job's `notify:` can name, which have words of their own. */
 const EVENTS = ["failed", "recovered", "columns_changed", "health"];

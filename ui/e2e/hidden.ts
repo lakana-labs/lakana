@@ -22,7 +22,8 @@ const API_TYPES = apiTypes();
 /**
  * Fields `src/api` types as `string` but documents as a code the interface translates (`item`,
  * `causes`, `via`, a check's `outcome`, a failure's `code`, a job's notification `events`, an
- * attempt's `outcome`), by type. An override in one sends the screen down a branch the server
+ * attempt's `outcome`, a delivery's `event`, a task history entry's `status` and its
+ * `failure_code`), by type. An override in one sends the screen down a branch the server
  * never takes, which the named values of a step then miss. A code the interface compares is a
  * union of string literals in `src/api`, which the check finds by type. Every other `string`
  * field carries an override, even where the same name is a code in another type.
@@ -30,12 +31,15 @@ const API_TYPES = apiTypes();
 export const STRING_CODES: Readonly<Record<string, readonly string[]>> = {
   BrowserSessionOut: ["via"],
   CheckHealthOut: ["outcome"],
+  DeliveryOut: ["event"],
   FailureOut: ["code"],
   HealthSummaryOut: ["item"],
   InstanceStatusOut: ["causes"],
+  NotificationOut: ["event"],
   NotifyOut: ["events"],
   SessionOut: ["via"],
   TaskAttemptOut: ["outcome"],
+  TaskHistoryEntryOut: ["status", "failure_code"],
 };
 
 /**
@@ -83,8 +87,18 @@ export const READ_AS: Readonly<Record<string, string>> = {
   '["action","allowed","reason","via"]': "PermissionOut",
   '["action","environment","granted_at","granted_by","group","group_id","id","kind","namespace","note","principal","principal_id","role","table"]':
     "GrantOut",
-  '["actions","cancel_requested","commit_sha","created_at","ended_tasks","environment","error_message","failed_tasks","finished_at","id","job","kind","repository","resumed_from_run_id","selection","started_at","status","tasks","total_tasks","trigger","triggered_by"]':
+  '["actions","cancel_requested","commit_sha","created_at","ended_tasks","environment","error_message","failed_tasks","finished_at","id","job","kind","notifications","repository","resumed_from_run_id","selection","started_at","status","tasks","total_tasks","trigger","triggered_by"]':
     "RunOut",
+  '["attempts","created_at","delivered_at","event","id","last_result","max_attempts","state"]':
+    "NotificationOut",
+  '["attempts","created_at","delivered_at","event","id","job","last_result","max_attempts","next_attempt_at","repository","state"]':
+    "DeliveryOut",
+  '["delivery_id"]': "-",
+  // A page of a task's history as the server sends it: its cursor is null, its attempts are
+  // read on their own (TaskHistoryEntryOut).
+  '["attempts","next_cursor"]': "WirePage",
+  '["attempt","bytes_read","cpu_seconds","duration_seconds","failure_code","finished_at","peak_memory_bytes","run_id","started_at","status"]':
+    "TaskHistoryEntryOut",
   '["actions","commit_sha","created_at","created_by","deleted_at","deleted_by","deleted_versions","file_count","files","is_directory","manifest_sha256","project_version_id","run_id","size_bytes","task_run_id","version"]':
     "ArtifactVersionOut",
   '["actions","address","created_at","created_by","declared_by","environment","kind","last_test","name","secret","settings","updated_at"]':

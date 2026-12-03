@@ -260,7 +260,15 @@ const NAMED_LIMITS = [
   // moved into a chunk the job page shares with the Jobs list (JobControls-, on the shared limit).
   // Lowered to the measured 2.29 kB (2026-11-18) + 10 %: the paging of a job's runs moved into a
   // chunk the job page shares with the Runs tab (useRunPages-, on the shared limit).
-  { name: "the job page", prefix: "JobPage-", limit: "2.52 kB" },
+  // #832: raised to the measured 4.36 kB (2026-12-03, from 2.29 kB) + 10 %: the job's facts
+  // (JobFacts, until now in the chunk the job page shared with the run and task pages, useRun-,
+  // which loaded them on those pages too) and Send a test beside where the job notifies (the
+  // button, the 30 reads of its delivery a second apart, and the outcome in place). The run and
+  // task pages now import only Fact, a module of its own. Loading the outcome on demand was
+  // measured at 4.52 kB here: its chunk (0.42 kB) saves less than the list of chunks its import
+  // preloads costs. The states and reasons of a delivery are in a chunk the job page shares with
+  // a run's notifications (delivery-, on the shared limit).
+  { name: "the job page", prefix: "JobPage-", limit: "4.8 kB" },
   // Measured 288 B (2026-11-17) + 10 %: a run's page, for now its heading and breadcrumb.
   // Raised to the measured 403 B (2026-11-17) + 10 %: the record of the run as opened; the run
   // itself is in the chunk it shares with the job page (RunDetail-, below).
@@ -276,7 +284,10 @@ const NAMED_LIMITS = [
   // Lowered to the measured 1.83 kB (2026-11-18) + 10 %: Cancel and Resume moved into a chunk the
   // run shares with the Jobs list (RunControls-, on the shared limit).
   // #856: measured 2.06 kB (2026-11-28) + 10 %, its lists sorting by every column.
-  { name: "a run", prefix: "RunDetail-", limit: "2.26 kB" },
+  // #832: raised to the measured 2.55 kB (2026-12-03, from 2.06 kB) + 10 %, with the run's
+  // Notifications heading, its loading line and the lazy import of the list (RunNotifications-,
+  // on the shared limit): the import's list of chunks to preload is about 0.3 kB of this.
+  { name: "a run", prefix: "RunDetail-", limit: "2.81 kB" },
   // Measured 4.11 kB (2026-11-17) + 10 %: what a run and a task's page share: the run read every
   // 2 s while active, its title and breadcrumb, a task's row, its failure line with the code,
   // cause and next step, and the controls beside it (Log, Show source, Open table, Show rows),
@@ -284,7 +295,10 @@ const NAMED_LIMITS = [
   // Lowered to the measured 2.35 kB (2026-11-18) + 10 %: the failure line with its code, cause and
   // next step, the controls it shares and the screen's states moved into a chunk the run and task
   // pages share with the Jobs list's Failed, needs attention (FailureLine-, on the shared limit).
-  { name: "a run and a task", prefix: "useRun-", limit: "2.59 kB" },
+  // #832: lowered to the measured 1.62 kB (2026-12-03) + 10 %: the job's facts moved into the
+  // job page's chunk, leaving Fact; the run's reads every ten seconds while a notification of an
+  // ended run is pending are in it.
+  { name: "a run and a task", prefix: "useRun-", limit: "1.78 kB" },
   // Measured 324 B (2026-11-17) + 10 %: a task's page, for now its heading and breadcrumb.
   // Raised to the measured 2.7 kB (2026-11-17) + 10 %: the task's facts, its attempts (a table of
   // ten columns with the outcomes in words) and its log, followed every 2 s from the byte offset,

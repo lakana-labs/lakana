@@ -200,10 +200,19 @@ it("leaves no literal 32 px minimum height (a control's) in any stylesheet", () 
 
 it("keeps a list of facts without hover on every page, after the hover of a list that opens", () => {
   const table = readFileSync(resolve(import.meta.dirname, "../catalog/table/table.css"), "utf8");
-  expect(table).not.toMatch(/\.list-static/);
+  expect(table).not.toMatch(/\.list-static tbody tr:hover/);
   const hover = screen.indexOf(".list tbody tr:hover");
   const still = screen.search(/\.list-static tbody tr:hover\s*{[^}]*background:\s*none;/);
   expect(hover).toBeGreaterThan(-1);
   expect(still).toBeGreaterThan(hover);
-  expect(screen).toMatch(/\.list-static td\s*{[^}]*overflow-wrap:\s*anywhere;/);
+});
+
+it("breaks a long value of a list of facts anywhere on the table page only", () => {
+  const table = readFileSync(resolve(import.meta.dirname, "../catalog/table/table.css"), "utf8");
+  // Everywhere, it would let a list squeeze a short column until its words break.
+  expect(screen).not.toMatch(/\.list-static td/);
+  expect(table).toMatch(
+    /:where\(\.table-page\) \.list-static td\s*{[^}]*overflow-wrap:\s*anywhere;/,
+  );
+  expect(table).not.toMatch(/(^|[},]\s*)\.list-static td/m);
 });

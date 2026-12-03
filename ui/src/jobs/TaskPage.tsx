@@ -15,7 +15,7 @@ import { VisibleText } from "../shell/VisibleText";
 import { StatusLabel } from "../status/StatusLabel";
 import { Attempts } from "./Attempts";
 import { FailureLine } from "./FailureLine";
-import { Fact } from "./JobFacts";
+import { Fact } from "./Fact";
 import "./jobStrings";
 import { LogView } from "./LogView";
 import { jobRunPath } from "./paths";

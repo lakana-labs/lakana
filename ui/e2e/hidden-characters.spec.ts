@@ -41,11 +41,13 @@ import {
   JOBS_STUBBED,
   MISSING_ID,
   MISSING_SENTENCE,
+  NOTIFICATION_REASON,
   OLDER_ONLY_JOB,
   RUN_AS,
   SECRET,
   SELECTION_PATTERNS,
   stubJobs,
+  TEST_REASON,
   TIMED_OUT,
   TIMEOUT_CAUSE,
 } from "./jobs";
@@ -102,6 +104,7 @@ const LITERAL_CODES: Record<string, string> = {
   ConnectionOut: "actions kind",
   ConnectionTestOut: "outcome state",
   DeployOut: "actions kind status",
+  DeliveryOut: "state",
   DeployTriggerOut: "kind",
   DroppedTableOut: "actions",
   "EnvironmentCreate.storage": "scheme",
@@ -124,6 +127,7 @@ const LITERAL_CODES: Record<string, string> = {
   LinkDescriptionOut: "kind state",
   ListSortChoice: "order",
   ListTablesQuery: "order sort",
+  NotificationOut: "state",
   NotifyOut: "format",
   OnDemandTriggerOut: "kind",
   OrphanOut: "actions kind",
@@ -997,13 +1001,19 @@ walk("the job, run and task pages mark hidden characters", async ({ page }) => {
   await expectMarked(page, "the Cancel dialog", ["daily_sales"]);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toBeHidden();
+  // Send a test: the delivery fails, naming the job's secret in what to do and the worker's reason.
+  await page.getByRole("button", { name: "Send a test" }).click();
+  await expect(page.getByText(/Check the secret /)).toBeVisible({ timeout: 10_000 });
+  await expectMarked(page, "a test that failed", [SECRET, TEST_REASON]);
 
-  // The failed check's name is the label of its Show rows button.
+  // The failed check's name is the label of its Show rows button; the failed notification's
+  // reason is the worker's.
   await visit(page, `/jobs/${env}/runs/${FAILED_ID}`, [
     TIMED_OUT,
     TIMEOUT_CAUSE,
     "daily_sales",
     FAILED_CHECK,
+    NOTIFICATION_REASON,
   ]);
   await expect(page.getByRole("button", { name: /^Show rows of .*U\+202E$/ })).toBeVisible();
   await page
@@ -1020,6 +1030,11 @@ walk("the job, run and task pages mark hidden characters", async ({ page }) => {
   await expectMarked(page, "a task with its log", [TIMED_OUT, "w-7f3a", TIMEOUT_CAUSE]);
   // Each piece of the log ends in the override, so the log shows three marks.
   await expect(page.getByRole("region", { name: /^Log of / }).locator(".char-mark")).toHaveCount(3);
+  // The history is named after the task, as the address holds it; its rows hold times, figures
+  // and codes only.
+  const history = page.getByRole("region", { name: /^History of silver\.customers.*U\+202E$/ });
+  await expect(history.getByRole("row")).toHaveCount(4);
+  await expectMarked(page, "the task's history", [TIMED_OUT]);
 
   // A run that is not there: the server's sentence.
   await visit(page, `/jobs/${env}/runs/${MISSING_ID}`, [MISSING_SENTENCE]);

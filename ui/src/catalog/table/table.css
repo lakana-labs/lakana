@@ -547,6 +547,13 @@
   margin-bottom: 0;
 }
 
+/* A long value in a list of facts of the table page breaks anywhere; only here, since a list
+   elsewhere would squeeze a short column until its words break. `:where` keeps the weight of
+   `.list-static td`, so the rules below still keep a check's or a signal's words whole. */
+:where(.table-page) .list-static td {
+  overflow-wrap: anywhere;
+}
+
 /* The checks and signals scroll in their own region on a narrow screen rather than break a word
    into pieces: no word breaks inside, an identifier only after "_", "." or "/" (VisibleText's
    breakable), and the headers and the short columns (a signal's kind, its effect and when it last
