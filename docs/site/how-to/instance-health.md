@@ -68,7 +68,7 @@ lost worker by name. An administrator also sees:
   limits added up. A worker reports its memory with its heartbeat once it moved by 1 MiB or
   more. When an alive worker has reported nothing yet (it just started, or runs an earlier
   release) or runs without a limit, the total limit is unknown and the line says so.
-- **The workers,** as `lakana worker list` shows them ([The workers](#the-workers)).
+- **The workers,** as `lakana worker list` shows them ([The workers](#the-workers)), and under them each worker's caches (Python environments, packages and task directories) with the package cache's limit ([Disk use](#disk-use)).
 
 ## The services
 
@@ -194,6 +194,9 @@ Healthy looks like this:
   reported. The role ends what lost workers held and runs the hourly sweep, so a holder that has
   not reported for much longer than a minute, or no holder, is a problem:
   [When a worker is lost](why-is-it-waiting.md#when-a-worker-is-lost) says what frees it.
+
+In the web interface, **Settings → Status** lists the same workers, and under them each worker's
+caches and the package cache's limit ([Disk use](#disk-use)).
 
 An empty list prints `No worker is registered.` followed by what to do. With the Compose bundle
 that is `docker compose logs worker` first.

@@ -174,6 +174,38 @@ describe("StatusPage", () => {
     expect(facts).toHaveTextContent("Running tasks3");
   });
 
+  it("shows the caches under the workers for an administrator", async () => {
+    asManager({
+      ...DETAIL,
+      workers: [
+        {
+          ...WORKER,
+          caches: {
+            environments_bytes: 3_100_000_000,
+            packages_bytes: 2_400_000_000,
+            tasks_bytes: 570_000_000,
+            complete: true,
+            measured_at: "2026-11-18T08:30:00Z",
+            packages_limit_bytes: 10_700_000_000,
+          },
+        },
+      ],
+    });
+
+    const region = await screen.findByRole("region", { name: "Caches of the workers" });
+    expect(within(region).getByText("worker-1.internal")).toBeInTheDocument();
+    expect(within(region).getByText("2.4 GB of 10.7 GB")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 3, name: "Caches" })).toBeInTheDocument();
+  });
+
+  it("shows no caches without the detail", async () => {
+    asReader({});
+
+    await screen.findByText("Healthy");
+    expect(screen.queryByRole("heading", { name: "Caches" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Caches of the workers" })).not.toBeInTheDocument();
+  });
+
   it("sorts the workers by each column", async () => {
     const { user } = asManager({
       ...DETAIL,

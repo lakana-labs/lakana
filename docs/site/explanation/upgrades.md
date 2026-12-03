@@ -179,6 +179,14 @@ Lakana shows of it are checked all the same, from the database.
 appends its own `environments:` section to a `lakana.yaml` that `lakana init` made fails with
 `duplicate key 'environments'`: add the environment's keys to the section that is there.
 
+### The Status page shows the package cache's limit
+
+Migration `0094` adds a nullable column to the workers, for the size above which a worker trims
+uv's package cache; nothing has to be filled. Each worker fills it at its next measurement, until
+then it shows as not reported (`null`). Settings › Status lists each worker's caches under
+**Workers**, and the package cache against that limit. See
+[The workers](../how-to/instance-health.md#the-workers).
+
 ### New API tokens expire after 90 days (breaking)
 
 No migration. A personal or service-account token issued from this release on expires: after 90

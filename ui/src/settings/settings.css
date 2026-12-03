@@ -245,3 +245,9 @@
 .audit-scroll .link-button {
   white-space: nowrap;
 }
+
+/* A quiet line under a list. */
+.status-note {
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-muted);
+}

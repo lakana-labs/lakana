@@ -67,7 +67,7 @@ function memoryText(t: TFunction, worker: StatusWorkerOut): string {
  * @param workers - The workers as the server lists them.
  * @returns A sorted copy.
  */
-function sorted(workers: readonly StatusWorkerOut[]): StatusWorkerOut[] {
+export function sorted(workers: readonly StatusWorkerOut[]): StatusWorkerOut[] {
   return [...workers].sort(
     (a, b) =>
       Number(b.status === "lost") - Number(a.status === "lost") || a.host.localeCompare(b.host),

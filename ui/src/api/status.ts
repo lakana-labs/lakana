@@ -15,6 +15,22 @@ interface WorkerMemoryOut {
   readonly measured_at: string;
 }
 
+/** The sizes of a worker's caches, as it last measured them. */
+export interface WorkerCachesOut {
+  /** The Python environments of projects. */
+  readonly environments_bytes: number;
+  /** uv's package download cache. */
+  readonly packages_bytes: number;
+  /** The working directories of Python tasks. */
+  readonly tasks_bytes: number;
+  /** False when the measurement stopped at its time limit: the figures are a floor. */
+  readonly complete: boolean;
+  /** When the worker stored the figures. */
+  readonly measured_at: string;
+  /** The size above which it trims the package cache; 0 when it never trims; null or absent from an older worker. */
+  readonly packages_limit_bytes?: number | null;
+}
+
 /** A registered worker. */
 export interface StatusWorkerOut {
   /** The worker's id. */
@@ -39,6 +55,8 @@ export interface StatusWorkerOut {
   readonly task_run_id: string | null;
   /** The memory it last reported; null before it reports any. */
   readonly memory?: WorkerMemoryOut | null;
+  /** The sizes of its caches; null before it measures any. */
+  readonly caches?: WorkerCachesOut | null;
   /** True for a lost worker that a restart on its host replaced. */
   readonly replaced: boolean;
 }

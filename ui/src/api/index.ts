@@ -181,7 +181,12 @@ export type {
   ArtifactVersionOut,
 } from "./artifacts";
 export { getScheduler, getStatus } from "./status";
-export type { InstanceStatusOut, StatusDetailOut, StatusWorkerOut } from "./status";
+export type {
+  InstanceStatusOut,
+  StatusDetailOut,
+  StatusWorkerOut,
+  WorkerCachesOut,
+} from "./status";
 export {
   createConnection,
   deleteConnection,

@@ -95,8 +95,10 @@
 "env unprotect": { class: ui, part: 8, done: true }
 "env usage":
   {
-    class: git,
-    reason: "after M7: the workers' caches of `env usage` (each environment's usage is on its page) comes with #832; until then the CLI and REST API do it",
+    class: read,
+    part: 8,
+    done: true,
+    note: "each environment's usage on its page; the workers' caches under Workers in Settings › Status",
   }
 "grant create": { class: ui, part: 7, done: true }
 "grant list": { class: ui, part: 7, done: true }

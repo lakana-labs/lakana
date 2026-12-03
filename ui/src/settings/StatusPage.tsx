@@ -18,6 +18,7 @@ import { markedText, VisibleText } from "../shell/VisibleText";
 import { InstanceState, StatusFigures, statusSentences } from "../status/instanceStatus";
 import { StatusGlyph } from "../status/StatusGlyph";
 import { SettingsFrame } from "./SettingsFrame";
+import { StatusCaches } from "./StatusCaches";
 import { StatusWorkers } from "./StatusWorkers";
 import "./statusStrings";
 
@@ -184,6 +185,7 @@ export function StatusPage(): JSX.Element {
           <section className="flat-panel settings-panel">
             <h2>{t("settings.statusPage.workers")}</h2>
             <StatusWorkers workers={detail.workers} version={version} />
+            <StatusCaches workers={detail.workers} />
           </section>
           <section className="flat-panel settings-panel">
             <h2>{t("settings.statusPage.scheduler")}</h2>
