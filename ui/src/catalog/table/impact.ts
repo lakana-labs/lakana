@@ -87,9 +87,9 @@ function tableAt(
 
 /**
  * Where a row of the impact list opens: a table's page; a column's table on its Columns tab; a
- * job's, a connection's or a glossary term's
- * page; the Overview of the table an asset builds; and for a check, a
- * reference, a measure, a row filter or a column mask, the tab of its table that holds it.
+ * job's, a connection's or a glossary term's page; the Overview of the table an asset builds;
+ * and for a check, a reference, a measure, a row filter or a column mask, the tab of its table
+ * that holds it.
  *
  * @param node - The node.
  * @param environment - The environment.

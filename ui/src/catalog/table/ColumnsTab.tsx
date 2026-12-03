@@ -11,8 +11,8 @@ import { Link } from "react-router";
 
 import type { ColumnOut, ModelReferenceOut, TableOut } from "../../api";
 import { markedName, VisibleText } from "../../shell/VisibleText";
-import { TermLinks } from "../glossary/TermLinks";
 import { Unknown } from "../cells";
+import { TermLinks } from "../glossary/TermLinks";
 import { splitDotted, tablePath } from "../paths";
 import { languageName } from "../../i18n/languageName";
 import { editLanguage } from "./language";

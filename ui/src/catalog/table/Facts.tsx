@@ -14,8 +14,8 @@ import { VisibleText } from "../../shell/VisibleText";
 import { useWhen } from "../../shell/useWhen";
 import { OwnerName, RowCount, Unknown, When } from "../cells";
 import { formatBytes } from "../format";
-import { tablePath } from "../paths";
 import { TermLinks } from "../glossary/TermLinks";
+import { tablePath } from "../paths";
 import { DefinedIn } from "./DefinedIn";
 import { useTableData } from "./TableContext";
 
