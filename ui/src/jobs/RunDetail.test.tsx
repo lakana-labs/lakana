@@ -75,23 +75,24 @@ async function settle(): Promise<void> {
 
 /**
  * Lets the run's answer and the notifications' chunk arrive under fake timers, which
- * `findByRole` would wait on for ever: waits in real time (`vi.waitFor` keeps the real timers),
- * letting the answers in flight arrive between its tries.
+ * `findByRole` would wait on for ever (and `vi.waitFor` would move the fake clock while it
+ * waits): settles again and again, in real time, until the table shows or ten real seconds pass.
+ * Only `setTimeout` and `clearTimeout` are faked, so `setImmediate` and `Date.now` are real.
  *
  * @returns The table of the notifications.
  */
 async function shownTable(): Promise<HTMLElement> {
-  return vi.waitFor(
-    async () => {
-      await settle();
-      const table = screen.queryByRole("table", { name: "Notifications" });
-      if (table === null) {
-        throw new Error("no table of notifications");
-      }
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    await settle();
+    const table = screen.queryByRole("table", { name: "Notifications" });
+    if (table !== null) {
       return table;
-    },
-    { timeout: 10_000, interval: 20 },
-  );
+    }
+    if (Date.now() > deadline) {
+      throw new Error("no table of notifications");
+    }
+  }
 }
 
 /**
