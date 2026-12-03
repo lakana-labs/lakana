@@ -44,6 +44,30 @@ export function ownWords(entry: VersionEntry): boolean {
   return entry.hidden_references > 0 || KNOWN_REASONS.includes(entry.content_reason ?? "");
 }
 
+/**
+ * A reason a newer server sends: its own sentence, or without one, that the SQL is not shown for
+ * a reason this interface does not know, the code after it.
+ *
+ * @param props - The reason and its sentence.
+ * @param props.reason - The reason's code.
+ * @param props.message - The server's sentence, or null.
+ * @returns The words.
+ */
+function UnknownReason({
+  reason,
+  message,
+}: {
+  readonly reason: string;
+  readonly message: string | null;
+}): JSX.Element {
+  const { t } = useTranslation();
+  return message === null ? (
+    <>{t("jobs.version.sql.unknownReason", { reason })}</>
+  ) : (
+    <VisibleText text={message} />
+  );
+}
+
 /** Properties of {@link SqlWords}. */
 export interface SqlWordsProps {
   /** The asset or check. */
@@ -68,7 +92,7 @@ export function SqlWords({ entry }: SqlWordsProps): JSX.Element {
     return KNOWN_REASONS.includes(entry.content_reason) ? (
       <>{t(`jobs.version.sql.reasons.${entry.content_reason}`)}</>
     ) : (
-      <VisibleText text={entry.content_message ?? entry.content_reason} />
+      <UnknownReason reason={entry.content_reason} message={entry.content_message} />
     );
   }
   return (

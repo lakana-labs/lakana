@@ -53,7 +53,7 @@ export interface VersionCheckOut {
   readonly check?: string;
   /** Its file in the repository. */
   readonly path?: string;
-  /** What a failure does: `warn`, `block` or `rollback`. */
+  /** What a failure does: `block` (the default), `warn` or `keep`; a newer one is shown as sent. */
   readonly on_failure?: string;
   /** Its description; null when it has none or it has not been scanned. */
   readonly description?: string | null;

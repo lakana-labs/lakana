@@ -209,7 +209,9 @@ describe("ProjectVersionEntries", () => {
 
     const [row] = rows(await list("Assets of this version"));
     expect(row).toHaveTextContent("Not set");
-    expect(row).toHaveTextContent("quarantined");
+    expect(row).toHaveTextContent(
+      "Not shown, for a reason this version of Lakana does not know (quarantined)",
+    );
     expect(screen.queryByRole("heading", { name: "Why some SQL is not shown" })).toBeNull();
   });
 

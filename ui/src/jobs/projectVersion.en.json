@@ -45,7 +45,8 @@
       "not_recorded": "Not shown: Lakana did not record this file for the version",
       "not_scanned": "Not shown: Lakana has not checked this file for credentials yet",
       "scan_incomplete": "Not shown: Lakana's check for credentials did not reach this file"
-    }
+    },
+    "unknownReason": "Not shown, for a reason this version of Lakana does not know ({{reason}})"
   },
   "withheldTitle": "Why some SQL is not shown",
   "missing": "The environment {{environment}} has no such project version. The Deploys tab lists the versions its deploys made.",

@@ -1,4 +1,5 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import i18next from "i18next";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ProjectVersionOut } from "../api/projectVersions";
@@ -143,6 +144,25 @@ describe("ProjectVersionSource", () => {
     const again = await openAsset(user);
     await within(again.dialog).findByRole("region", { name: "The SQL" });
     expect(sourceReads(server)).toHaveLength(2);
+  });
+
+  it("reads the source once per open, also when the language changes", async () => {
+    const { server, user } = renderSource();
+    const { dialog } = await openAsset(user);
+    await within(dialog).findByRole("region", { name: "The SQL" });
+
+    try {
+      await act(async () => {
+        await i18next.changeLanguage("en-GB");
+      });
+    } finally {
+      await act(async () => {
+        await i18next.changeLanguage("en");
+      });
+    }
+
+    expect(await within(dialog).findByRole("region", { name: "The SQL" })).toBeInTheDocument();
+    expect(sourceReads(server)).toEqual([`${VERSION_API}?asset=gold.sales.fact_sales`]);
   });
 
   it("opens from a shared address", async () => {

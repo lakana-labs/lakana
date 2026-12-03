@@ -18,7 +18,7 @@ import {
 } from "../../api";
 import { DialogClose } from "../../shell/DialogClose";
 import { SourceText } from "../../shell/SourceText";
-import { useResource } from "../../shell/useResource";
+import { useRecordedRead } from "../../shell/useRecordedRead";
 import { markedText, VisibleText } from "../../shell/VisibleText";
 import "./tableStrings";
 import { ReadFailed } from "../ReadFailed";
@@ -107,7 +107,8 @@ interface FileBodyProps {
 }
 
 /**
- * Reads the file when it mounts, that is when the dialog opens, and shows the text, the server's
+ * Reads the file when it mounts, that is when the dialog opens, once for the whole open (the
+ * server records each read; Try again reads anew), and shows the text, the server's
  * sentence for why it is not shown, or why it could not be read with Try again. Above a text whose
  * values that look like credentials the server shows as `••••`, its sentence says so. A 503 means the
  * read could not be recorded in the audit log, so no text came.
@@ -119,7 +120,7 @@ interface FileBodyProps {
 function FileBody({ place }: FileBodyProps): JSX.Element {
   const { t } = useTranslation();
   const load = useCallback(() => getDefinitionFile(place), [place]);
-  const file = useResource<TableDefinitionFileOut>(load);
+  const file = useRecordedRead<TableDefinitionFileOut>(load);
   if (file.error !== null) {
     const message =
       file.failure?.status === 503 ? t("table.definedIn.auditUnavailable") : file.error;

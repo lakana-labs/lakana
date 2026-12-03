@@ -5,7 +5,7 @@
  *
  * @packageDocumentation
  */
-import { type JSX, useCallback, useRef } from "react";
+import { type JSX, useCallback } from "react";
 import { Button, Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -15,7 +15,7 @@ import { ReadFailed } from "../catalog/ReadFailed";
 import { splitDotted, tablePath } from "../catalog/paths";
 import { DialogClose } from "../shell/DialogClose";
 import { SourceText } from "../shell/SourceText";
-import { useResource } from "../shell/useResource";
+import { useRecordedRead } from "../shell/useRecordedRead";
 import { VisibleText } from "../shell/VisibleText";
 import { Fact } from "./Fact";
 import "./projectVersionStrings";
@@ -41,9 +41,8 @@ export interface ProjectVersionSourceProps {
 }
 
 /**
- * Reads the entry's source once per open. The read is kept while it is on its way, so that
- * StrictMode's second mount of the effect waits for the same answer instead of asking (and
- * recording) again; Try again, after it settled, reads anew.
+ * Reads the entry's source once per open (StrictMode's second effect and a language switch get
+ * the same answer, so the server records one view); Try again reads anew.
  *
  * @param environment - The version's environment.
  * @param id - The version's id.
@@ -52,17 +51,11 @@ export interface ProjectVersionSourceProps {
  * @returns The read.
  */
 function useSourceRead(environment: string, id: string, kind: "asset" | "check", name: string) {
-  const reading = useRef<Promise<VersionEntry> | null>(null);
-  const load = useCallback((): Promise<VersionEntry> => {
-    if (reading.current === null) {
-      const read = getVersionSource(environment, id, { kind, name }).finally(() => {
-        reading.current = null;
-      });
-      reading.current = read;
-    }
-    return reading.current;
-  }, [environment, id, kind, name]);
-  return useResource(load);
+  const read = useCallback(
+    () => getVersionSource(environment, id, { kind, name }),
+    [environment, id, kind, name],
+  );
+  return useRecordedRead<VersionEntry>(read);
 }
 
 /** Properties of {@link SourceBody}. */

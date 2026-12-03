@@ -1,5 +1,6 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import i18next from "i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type FakeRoute, fakeServer } from "../../test/server";
@@ -96,6 +97,25 @@ describe("SourceButton", () => {
     expect(server.sent).toHaveLength(0);
     const dialog = await openFile(user);
     expect(await fileText(dialog)).toBeInTheDocument();
+  });
+
+  it("reads the file once per open, also when the language changes", async () => {
+    const { server, user } = renderButton();
+    const dialog = await openFile(user);
+    await fileText(dialog);
+
+    try {
+      await act(async () => {
+        await i18next.changeLanguage("en-GB");
+      });
+    } finally {
+      await act(async () => {
+        await i18next.changeLanguage("en");
+      });
+    }
+
+    expect(await fileText(dialog)).toBeInTheDocument();
+    expect(server.sent.filter((request) => request.path === FILE_PATH)).toHaveLength(1);
   });
 
   it("opens the file in a dialog and marks the defining line", async () => {
