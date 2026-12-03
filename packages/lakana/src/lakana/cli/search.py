@@ -166,10 +166,11 @@ def _was_given(ctx: typer.Context, name: str) -> bool:
     Returns
     -------
     bool
-        ``False`` when the parameter has its default.
+        ``True`` only when the command line or the environment gave it; a default, or a value from
+        a default map, is not given.
     """
     source = ctx.get_parameter_source(name)
-    return source is not None and source.name != "DEFAULT"
+    return source is not None and source.name in ("COMMANDLINE", "ENVIRONMENT")
 
 
 def _by_kind(

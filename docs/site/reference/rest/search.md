@@ -48,7 +48,7 @@ Answer fields: `SearchOut`
 
 Count the hits of each kind and show the first of each
 
-Answers every kind (tables, columns, runs, people, terms, in that order) with the number of hits the caller may read and the first `per_kind` of them, as `GET …/search` would rank them. Counts stop at 100 (`capped`); page one kind with `GET …/search?kind=…&offset=…`. A kind the caller may not search (runs and terms without `READ_ENVIRONMENT`, principals without the right to list them) has `searched: false` and no hits; a count counts only what the caller may read. Needs `READ_ENVIRONMENT`. Answers 404 when the environment does not exist and 422 for a `q` out of range or with a control, format or surrogate character or a line separator (such as NUL), a `per_kind` out of range or an invalid `lang`.
+Answers every kind (tables, columns, runs, people, terms, in that order) with the number of hits the caller may read and the first `per_kind` of them, as `GET …/search` would rank them. Counts stop at 100 (`capped`); page one kind with `GET …/search?kind=…&offset=…`. A kind the caller may not search (runs and terms without `READ_ENVIRONMENT`, principals without the right to list them) has `searched: false` and no hits; a count counts only what the caller may read. Needs no right of its own: each kind is searched for a caller who holds the right it needs (`READ_TABLE` on a table for tables and columns, `READ_ENVIRONMENT` for runs and terms, the right to list principals for principals). Answers 404 when the environment does not exist and 422 for a `q` out of range or with a control, format or surrogate character or a line separator (such as NUL), a `per_kind` out of range or an invalid `lang`.
 
 Parameters:
 

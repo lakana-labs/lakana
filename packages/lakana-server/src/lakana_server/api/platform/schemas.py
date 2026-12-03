@@ -6986,8 +6986,9 @@ class SearchKindOut(BaseModel):
     count
         How many hits of the kind the caller may read, at most 100.
     capped
-        Whether more than 100 matched (or the search stopped at its limit of 5,000
-        candidates), so `count` means "at least".
+        Whether more than 100 you may read matched, or the search stopped at its limit of 5,000
+        candidates after the count had reached 100, so `count` means "at least". A search cut
+        earlier leaves `count` as what was found.
     results
         The first hits of the kind, best first.
     """

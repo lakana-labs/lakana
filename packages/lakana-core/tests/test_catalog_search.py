@@ -1892,17 +1892,40 @@ def test_a_reader_without_the_environment_is_not_searched_for_runs_and_terms(
     assert world.kinds(world.bob, "zq").kinds[2].searched is True
 
 
-def test_a_walk_cut_at_max_scanned_marks_every_searched_kind_capped(world: World) -> None:
+def test_a_cut_walk_caps_only_a_kind_that_had_reached_the_cap(world: World) -> None:
     _zq(world, {"zq_a": 4, "zq_b": 3})
 
-    with mock.patch.object(search_module, "MAX_SCANNED", 5):
+    with (
+        mock.patch.object(search_module, "MAX_SCANNED", 5),
+        mock.patch.object(search_module, "COUNT_CAP", 2),
+    ):
         found = world.kinds(world.root, "zq")
-    complete = world.kinds(world.root, "zq")
+    with mock.patch.object(search_module, "MAX_SCANNED", 5):
+        uncapped = world.kinds(world.root, "zq")
 
-    assert [g.capped for g in found.kinds] == [True] * 5
-    assert [g.searched for g in found.kinds] == [True] * 5
-    assert _counts(found) == [2, 3, 0, 0, 0]
-    assert [g.capped for g in complete.kinds] == [False] * 5
+    assert [(g.count, g.capped) for g in found.kinds] == [
+        (2, True),
+        (2, True),
+        (0, False),
+        (0, False),
+        (0, False),
+    ]
+    assert [(g.count, g.capped) for g in uncapped.kinds[:2]] == [(2, False), (3, False)]
+    assert [g.searched for g in uncapped.kinds] == [True] * 5
+
+
+def test_a_cut_walk_does_not_reveal_hidden_candidates(world: World) -> None:
+    _zq(world, {"zq_a": 4, "zq_b": 4, "zq_c": 4, "zq_d": 4, "zq_z": 2})
+    carol = _tables_only_reader(world, "carol", "zq_z")
+
+    with mock.patch.object(search_module, "MAX_SCANNED", 5):
+        found = world.kinds(carol, "zq")
+    page = world.search(carol, "zq", kind=SearchKind.TABLE)
+
+    assert [(g.count, g.capped) for g in found.kinds[:2]] == [(1, False), (0, False)]
+    assert [h.name for h in found.kinds[0].results] == ["silver.zq_z"]
+    assert [h.name for h in page.results] == ["silver.zq_z"]
+    assert not page.has_more
 
 
 def test_the_walk_stops_once_every_kind_is_past_the_cap(world: World) -> None:
@@ -1950,7 +1973,8 @@ def test_the_walk_stops_once_every_kind_is_past_the_cap(world: World) -> None:
         found = world.kinds(carol, "zq")
 
     assert [(g.count, g.capped) for g in found.kinds[:2]] == [(2, True), (2, True)]
-    assert 0 < len(yielded) < 3 + 120
+    # three tables, then columns until the third column passes the cap, then the stop
+    assert len(yielded) == 6
 
 
 @pytest.mark.parametrize("per_kind", [0, 21])

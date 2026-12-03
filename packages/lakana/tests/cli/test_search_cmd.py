@@ -11,6 +11,8 @@ from typing import Any
 from conftest import FakeApi, invoke, make_state
 from typer.testing import Result
 
+from lakana.cli.search import _was_given as was_given
+
 _ROUTE = "/api/v1/environments/dev/search"
 _KINDS_ROUTE = "/api/v1/environments/dev/search/kinds"
 
@@ -525,3 +527,40 @@ def test_search_by_kind_json_emits_every_kind(tmp_path: Path) -> None:
         ("term", True, 0),
     ]
     assert body["kinds"][0]["results"][0]["name"] == "silver.orders"
+
+
+def test_a_value_from_a_default_map_is_not_a_given_option() -> None:
+    class _Source:
+        def __init__(self, name: str) -> None:
+            """Name a source.
+
+            Parameters
+            ----------
+            name
+                The source's name.
+            """
+            self.name = name
+
+    class _Ctx:
+        def get_parameter_source(self, name: str) -> _Source | None:
+            """Give the source of a parameter.
+
+            Parameters
+            ----------
+            name
+                The parameter.
+
+            Returns
+            -------
+            _Source or None
+                Its source.
+            """
+            return {
+                "a": _Source("COMMANDLINE"),
+                "b": _Source("ENVIRONMENT"),
+                "c": _Source("DEFAULT"),
+                "d": _Source("DEFAULT_MAP"),
+            }.get(name)
+
+    ctx: Any = _Ctx()
+    assert [was_given(ctx, n) for n in "abcde"] == [True, True, False, False, False]

@@ -5322,7 +5322,8 @@ class SearchKindGroup:
     count
         How many hits of the kind you may read, at most 100.
     capped
-        Whether more than 100 matched, so `count` means "at least".
+        Whether more than 100 you may read matched, or the search stopped at its limit of 5,000
+        candidates after the count had reached 100, so `count` means "at least".
     results
         The first hits of the kind, best first.
     """

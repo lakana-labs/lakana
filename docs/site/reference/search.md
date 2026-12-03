@@ -112,8 +112,10 @@ A search that shows one page of mixed results cannot say how many tables, column
 `GET /api/v1/environments/{env}/search/kinds?q=TEXT&per_kind=5&lang=` answers every kind, in the
 order tables, columns, runs, people, terms, with the number of results of that kind you may read and
 the first `per_kind` of them (1 to 20, 5 by default), ranked as the search ranks them. Counts stop at
-100: a kind with more has `capped: true` and a `count` of 100, to be read "100 or more". The same
-holds for every searched kind when the search stopped at its 5,000 candidates (see above). To see more of
+100: a kind with more has `capped: true` and a `count` of 100, to be read "100 or more". When the
+search stops at its 5,000 candidates, a kind is `capped` only if you had already read 100 of it;
+any other kind keeps the count found so far, because the candidates examined include ones you may
+not read and the count says nothing about them. To see more of
 one kind, ask the search itself for that `kind` with an `offset`: its page 2 continues the first results
 exactly where they ended.
 

@@ -277,8 +277,9 @@ class KindGroup:
     count
         How many permitted hits of the kind matched, at most `COUNT_CAP`.
     capped
-        Whether a further permitted hit of the kind exists past `COUNT_CAP`, or the search
-        stopped at `MAX_SCANNED` with candidates left.
+        Whether a further permitted hit of the kind exists past `COUNT_CAP`; also when the walk
+        stopped at `MAX_SCANNED` with candidates left and the kind's permitted count had already
+        reached `COUNT_CAP`. Otherwise a cut leaves `count` as what was found.
     results
         The first hits of the kind, best first, run hits with their start time.
     """
@@ -694,8 +695,10 @@ class CatalogSearch:
         One walk over the arms `search` uses serves every kind: each candidate the caller may
         see is counted under its kind, up to `COUNT_CAP`. Only permitted candidates are counted,
         so a count reveals nothing a page of that kind would not. The walk stops once every
-        searched kind has passed the cap, or at `MAX_SCANNED` candidates, when every searched
-        kind is `capped`. Page one kind with `search`, its `kind` and `offset`: a kind's hits
+        searched kind has passed the cap, or at `MAX_SCANNED` candidates. At that cut a kind is
+        `capped` only if its permitted count had reached `COUNT_CAP`; otherwise its count is
+        what was found, since the candidates scanned include ones the caller may not read and
+        say nothing about them. Page one kind with `search`, its `kind` and `offset`: a kind's hits
         come in the walk's order.
 
         Parameters
@@ -741,7 +744,9 @@ class CatalogSearch:
         order = {number: kind for kind, number in _KIND_ORDER.items()}
 
         def _cut() -> None:
-            capped.update(dict.fromkeys(searched, True))
+            # The scan counts hidden candidates too, so a cut says nothing about them: a kind is
+            # capped only by what the caller may read.
+            capped.update({k: counts[k] >= COUNT_CAP for k in searched})
 
         if selects:
             readable: dict[tuple[str, str], bool] = {}
