@@ -310,3 +310,57 @@ def test_name_gives_no_hint_of_a_table_the_caller_may_not_read(client: TestClien
     rita = _person(client, "rita")
     r = client.get("/api/v1/tables", params={"name": "daily_orders"}, headers=rita)
     assert r.status_code == 200 and r.json() == {"items": [], "next_cursor": None, "capped": False}
+
+
+def _tag(client: TestClient, name: str, **keys: object) -> None:
+    """Set the language columns of a table.
+
+    Parameters
+    ----------
+    client
+        The test client.
+    name
+        The table's name.
+    **keys
+        `text_language` and `text_languages`.
+    """
+    with Session(client.app.state.engine) as session:
+        session.execute(update(Table).where(Table.name == name).values(**keys))
+        session.commit()
+
+
+def test_the_languages_route_answers_the_readers_languages(client: TestClient) -> None:
+    _table(client, "a")
+    _table(client, "b")
+    _tag(client, "a", text_language="en", text_languages=["fr", "de"])
+    rita = _person(client, "rita", "READ_TABLE")
+    assert client.get("/api/v1/tables/languages", headers=AUTH_HEADER).json() == {
+        "main_language": "en",
+        "languages": ["de", "en", "fr"],
+    }
+    assert client.get("/api/v1/tables/languages", headers=rita).json() == {
+        "main_language": "en",
+        "languages": ["de", "en", "fr"],
+    }
+    nobody = _person(client, "nobody")
+    assert client.get("/api/v1/tables/languages", headers=nobody).json() == {
+        "main_language": "en",
+        "languages": ["en"],
+    }
+
+
+def test_the_languages_route_writes_no_audit_event(client: TestClient) -> None:
+    _table(client, "a")
+
+    def events() -> int:
+        with Session(client.app.state.engine) as session:
+            return len(list(session.scalars(select(AuditEvent))))
+
+    before = events()
+    assert client.get("/api/v1/tables/languages", headers=AUTH_HEADER).status_code == 200
+    assert events() == before
+
+
+def test_an_unknown_environment_is_404(client: TestClient) -> None:
+    r = client.get("/api/v1/tables/languages", params={"environment": "nope"}, headers=AUTH_HEADER)
+    assert r.status_code == 404 and "lakana env list" in r.text

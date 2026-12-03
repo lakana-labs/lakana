@@ -1551,6 +1551,22 @@ class TableTreeOut(BaseModel):
     environments: list[TreeEnvironmentOut]
 
 
+class CatalogLanguagesOut(BaseModel):
+    """The languages the catalog has texts in, for the caller.
+
+    Parameters
+    ----------
+    main_language
+        The instance's main language.
+    languages
+        The languages tables, columns and glossary terms you may read have texts in, sorted, the
+        main language among them.
+    """
+
+    main_language: str
+    languages: list[str]
+
+
 class TableOut(BaseModel):
     """Response body for a table, external table or view, read-only.
 

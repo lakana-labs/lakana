@@ -180,6 +180,12 @@ Translations: fr 2 of 5
 `lakana me set --reset` removes it again. A task or CI token cannot set a language; use your
 personal access token.
 
+A script that wants to offer the choice reads the languages the catalog has texts in with
+`GET /api/v1/tables/languages` (`client.catalog.languages()` in the Python SDK): the languages of
+the tables and glossary terms you may read, sorted, with the instance's main language among
+them. `?environment=` narrows it to one environment. The web interface offers the same list in
+the user menu's "Language of table and column texts".
+
 ## Correct a translation by hand
 
 `lakana table describe` with `--lang` sets a text in that language. It wins over the translation

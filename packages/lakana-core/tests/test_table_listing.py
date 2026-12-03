@@ -28,6 +28,7 @@ from lakana_core.catalog.health_summary import HEALTH_ITEMS, HealthSummary
 from lakana_core.catalog.table_listing import (
     DEFAULT_ORDER,
     MAX_LIMIT,
+    CatalogLanguages,
     SortOrder,
     TableListing,
     TableListItem,
@@ -47,8 +48,11 @@ from lakana_core.models import (
     CheckOutcome,
     ColumnDescription,
     Environment,
+    GlossaryTerm,
+    GlossaryTermText,
     Namespace,
     PrincipalType,
+    Repository,
     Table,
     TableColumn,
     TableType,
@@ -1574,3 +1578,154 @@ def test_the_definitions_are_read_once_per_environment_of_the_page(session: Sess
     assert two_environments == three + 1
     page = TableListing(session, GrantAuthorization(session)).list(admin, limit=4)
     assert all(i.defined_by is not None for i in page.items)
+
+
+def _tag_table(world: ListingWorld, env: str, namespace: str, name: str, **keys: object) -> None:
+    """Set the language columns of a table of the world.
+
+    Parameters
+    ----------
+    world
+        The world.
+    env
+        The table's environment.
+    namespace
+        Its namespace, dotted.
+    name
+        Its name.
+    **keys
+        `text_language` and `text_languages`.
+    """
+    row = world.session.execute(
+        select(Table)
+        .join(Namespace, Namespace.id == Table.namespace_id)
+        .join(Environment, Environment.id == Namespace.environment_id)
+        .where(
+            Environment.name == env,
+            Namespace.path == namespace.replace(".", NAMESPACE_SEPARATOR),
+            Table.name == name,
+        )
+    ).scalar_one()
+    for key, value in keys.items():
+        setattr(row, key, value)
+    world.session.commit()
+
+
+def _term(
+    world: ListingWorld, env: str, key: str, languages: Sequence[str], **keys: object
+) -> None:
+    """Persist a glossary term with texts in some languages.
+
+    Parameters
+    ----------
+    world
+        The world.
+    env
+        The term's environment.
+    key
+        Its key.
+    languages
+        The language of each translated name; `""` is a synonym in the main language.
+    **keys
+        More columns of the term (`main_language`).
+    """
+    env_id = world.session.execute(
+        select(Environment.id).where(Environment.name == env)
+    ).scalar_one()
+    repo = world.session.execute(select(Repository).limit(1)).scalar_one()
+    term = GlossaryTerm(
+        id=uuid.uuid4(),
+        environment_id=env_id,
+        repository_id=repo.id,
+        term_key=key,
+        name=key,
+        definition="d",
+        owner="o",
+        **keys,
+    )
+    world.session.add(term)
+    world.session.flush()
+    for language in languages:
+        world.session.add(
+            GlossaryTermText(
+                term_id=term.id,
+                language=language,
+                field="synonym" if language == "" else "name",
+                position=0,
+                text="t",
+            )
+        )
+    world.session.commit()
+
+
+def test_the_languages_hold_the_main_language_and_every_text_language(
+    world: ListingWorld,
+) -> None:
+    _tag_table(world, "dev", "silver", "orders", text_language="en", text_languages=["de", "fr"])
+    _term(world, "dev", "margin", ["sv", ""])
+    assert world.listing.text_languages(world.admin, main_language="en") == CatalogLanguages(
+        "en", ("de", "en", "fr", "sv")
+    )
+
+
+def test_a_table_without_a_main_language_counts_as_the_instances(world: ListingWorld) -> None:
+    _tag_table(world, "dev", "silver", "orders", text_languages=["de"])
+    _term(world, "dev", "margin", [])
+    assert world.listing.text_languages(world.admin, main_language="fr") == CatalogLanguages(
+        "fr", ("de", "fr")
+    )
+
+
+def test_a_tag_the_server_does_not_take_is_left_out(world: ListingWorld) -> None:
+    _tag_table(world, "dev", "silver", "orders", text_language="x-private", text_languages=["DE"])
+    assert world.listing.text_languages(world.admin, main_language="en").languages == (
+        "de",
+        "en",
+    )
+
+
+def test_a_table_the_reader_may_not_read_adds_no_language(world: ListingWorld) -> None:
+    _tag_table(world, "dev", "silver", "secret", text_language="ja", text_languages=["ja"])
+    _tag_table(world, "dev", "silver", "orders", text_languages=["de"])
+    assert world.listing.text_languages(world.alice, main_language="en") == CatalogLanguages(
+        "en", ("de", "en")
+    )
+    assert "ja" in world.listing.text_languages(world.admin, main_language="en").languages
+
+
+def test_a_glossary_counts_only_where_the_reader_reads_the_environment(
+    world: ListingWorld,
+) -> None:
+    _term(world, "dev", "margin", ["sv"])
+    _term(world, "prod", "churn", ["ja"], main_language="nl")
+    assert world.listing.text_languages(world.tim, main_language="en").languages == ("en",)
+    assert world.listing.text_languages(world.admin, main_language="en").languages == (
+        "en",
+        "ja",
+        "nl",
+        "sv",
+    )
+
+
+def test_a_dropped_table_adds_no_language(world: ListingWorld) -> None:
+    _tag_table(world, "dev", "silver", "orders", text_languages=["de"])
+    world.session.execute(delete(Table).where(Table.id == world.orders_id))
+    world.session.commit()
+    assert world.listing.text_languages(world.admin, main_language="en").languages == ("en",)
+
+
+def test_one_environment_only(world: ListingWorld) -> None:
+    _tag_table(world, "dev", "silver", "orders", text_languages=["de"])
+    _tag_table(world, "prod", "gold", "sales", text_languages=["fr"])
+    _term(world, "prod", "churn", ["ja"])
+    assert world.listing.text_languages(
+        world.admin, environment="prod", main_language="en"
+    ).languages == ("en", "fr", "ja")
+
+
+def test_an_unknown_environment_is_not_found(world: ListingWorld) -> None:
+    with pytest.raises(NotFoundError, match="lakana env list"):
+        world.listing.text_languages(world.admin, environment="nope", main_language="en")
+    assert world.listing.text_languages(
+        world.tim, environment="nope", main_language="en"
+    ) == CatalogLanguages("en", ("en",))

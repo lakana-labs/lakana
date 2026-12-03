@@ -255,6 +255,15 @@ One open browser session of a person. Carries no secret.
 | `peer` | `str` | The address it began from, as the server saw it. |
 | `current` | `bool` | Whether it is the session of the request that asked (never, from a token). |
 
+## `CatalogLanguages`
+
+The languages the catalog has texts in.
+
+| Field | Type | Description |
+|---|---|---|
+| `main_language` | `str` | The instance's main language. |
+| `languages` | `tuple[str, ...]` | The languages the tables, columns and glossary terms you may read have texts in, sorted, the main language among them. |
+
 ## `CheckHealth`
 
 The newest result of one check of a table.

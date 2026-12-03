@@ -8724,6 +8724,96 @@
         }
       }
     },
+    "/api/v1/tables/languages": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "List the languages the catalog has texts in, for the language of texts a person picks",
+        "description": "Holds every language that the tables you hold `READ_TABLE` on (and their columns) and the glossary terms of the environments you hold `READ_ENVIRONMENT` on have texts in, and the instance's main language, sorted. Writes no audit event.",
+        "operationId": "catalog_languages_api_v1_tables_languages_get",
+        "parameters": [
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this environment.",
+              "title": "Environment"
+            },
+            "description": "Only this environment."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The main language and the sorted tags.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogLanguagesOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tables/tree": {
       "get": {
         "tags": [
@@ -30913,6 +31003,30 @@
         ],
         "title": "BrowserSessionOut",
         "description": "One open browser session of a person, in `GET /api/v1/principals/{name}/sessions`.\n\nCarries no secret and no part of the cookie."
+      },
+      "CatalogLanguagesOut": {
+        "properties": {
+          "main_language": {
+            "type": "string",
+            "title": "Main Language",
+            "description": "The instance's main language."
+          },
+          "languages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Languages",
+            "description": "The languages tables, columns and glossary terms you may read have texts in, sorted, the main language among them."
+          }
+        },
+        "type": "object",
+        "required": [
+          "main_language",
+          "languages"
+        ],
+        "title": "CatalogLanguagesOut",
+        "description": "The languages the catalog has texts in, for the caller."
       },
       "CheckHealthOut": {
         "properties": {

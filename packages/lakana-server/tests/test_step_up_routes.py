@@ -1036,7 +1036,7 @@ NO_STEP_UP: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/principals/{name}/passkeys"): (
         "answers a registration challenge that only the step-up options route hands out"
     ),
-    ("PATCH", "/api/v1/whoami"): "one's own interface language",
+    ("PATCH", "/api/v1/whoami"): "one's own language for catalog texts, self only",
     ("PATCH", "/api/v1/principals/{name}/interface-state"): (
         "one's own tour, Get started and update note, self only"
     ),
