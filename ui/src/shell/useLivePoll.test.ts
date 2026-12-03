@@ -207,6 +207,27 @@ describe("useLivePoll", () => {
     }
   });
 
+  it("reads again at once when the language changes after an answer", async () => {
+    const load = vi.fn<() => Promise<string>>().mockResolvedValueOnce("a").mockResolvedValue("b");
+    const { result } = renderHook(() => useLivePoll(load, { everyMs: 30_000, active: true }));
+    await tick(0);
+    expect(result.current.data).toBe("a");
+    const language = i18next.language;
+    try {
+      await act(async () => {
+        await i18next.changeLanguage("fr");
+      });
+      await tick(0);
+
+      expect(load).toHaveBeenCalledTimes(2);
+      expect(result.current.data).toBe("b");
+    } finally {
+      await act(async () => {
+        await i18next.changeLanguage(language);
+      });
+    }
+  });
+
   it("reads at once when the interval changes while a read is still out", async () => {
     let answer: (value: string) => void = () => undefined;
     const load = vi
