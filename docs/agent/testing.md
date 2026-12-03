@@ -358,13 +358,14 @@ every missing output of it means "run everything".
 - **Duplication** is measured by the `lint` job: `jscpd`, pinned in `tools/jscpd`, scans
   `packages/*/src` and `ui/src` (not the tests) and `scripts/duplication_ratchet.py` fails when
   the duplicated lines or the clones rise (see "The duplication ratchet" below).
-- **`ui`** is the required check of the web interface: it waits for five jobs that run side by
-  side, `ui (gates)` (every gate but the browser tests and `prove-gates`), `ui (gate proofs)`
-  (`prove-gates`, on a build of its own), `ui (e2e smoke, N/2)` and `ui (e2e server)` (one
-  Playwright suite each, on a build of their own; the smoke suite in two shards,
-  `playwright test --shard=N/2`, since #714 took one job over its 10 minutes) and `ui (visual)`
-  (the screenshots of every screen, in the pinned Playwright image; see "Visual regression"
-  below), and is green only when all five were (see "The `ui/` gates" below; split in #586
+- **`ui`** is the required check of the web interface: it waits for five jobs, seven runs, that run
+  side by side: `ui (gates)` (every gate but the browser tests and `prove-gates`),
+  `ui (gate proofs)` (`prove-gates`, on a build of its own), `ui (e2e smoke, N/2)` and
+  `ui (e2e server, N/2)` (one Playwright suite each, on a build of their own, each in two
+  shards, `playwright test --shard=N/2`: the smoke suite since #714 took one job over its 10
+  minutes, the server suite since #832) and `ui (visual)` (the screenshots of every screen, in
+  the pinned Playwright image; see "Visual regression" below), and is green only when all five
+  jobs, every shard included, were (see "The `ui/` gates" below; split in #586
   because one job ran over its 10 minutes, and the proofs split off `ui (gates)` when the two
   together took up to 10.3 minutes).
 - **`test (macos)`** (job `test-macos`) is the macOS check: Lakana's local mode supports macOS

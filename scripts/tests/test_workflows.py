@@ -721,7 +721,10 @@ UI_GATES = (
     "run size",
 )
 UI_WORK_JOBS = ("ui-gates", "ui-gate-proofs", "ui-e2e-smoke", "ui-e2e-server", "ui-visual")
-"""The jobs that run the interface's gates side by side; ``ui`` waits for the five (#586, #506)."""
+"""The five jobs that run the interface's gates side by side (#586, #506).
+
+``ui`` waits for all five; the two Playwright jobs run in two shards each.
+"""
 UI_E2E = {
     "ui-e2e-smoke": ("run e2e:smoke -- --shard=${{ matrix.shard }}/2",),
     "ui-e2e-server": (
@@ -877,7 +880,7 @@ def test_the_visual_image_is_the_version_of_playwright_the_interface_pins() -> N
 
 @pytest.mark.parametrize("name", UI_WORK_JOBS)
 def test_each_ui_job_waits_only_for_changes_and_has_a_timeout(name: str) -> None:
-    """The five start together, right after ``changes``, under the same condition as ``ui``."""
+    """The five jobs start together, right after ``changes``, under ``ui``'s condition."""
     job = _jobs("ci.yml")[name]
     assert job["needs"] == "changes"
     assert job["timeout-minutes"] == 15
@@ -886,7 +889,7 @@ def test_each_ui_job_waits_only_for_changes_and_has_a_timeout(name: str) -> None
 
 
 def test_the_required_check_ui_is_green_only_when_all_five_ui_jobs_were() -> None:
-    """``ui`` stays the required check: it waits for the five and names a failed one."""
+    """``ui`` stays the required check: it waits for the five jobs and names a failed one."""
     job = _jobs("ci.yml")["ui"]
     assert set(job["needs"]) == {"changes", *UI_WORK_JOBS}
     assert job["timeout-minutes"] == 5
