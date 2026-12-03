@@ -119,7 +119,13 @@ interface FileBodyProps {
  */
 function FileBody({ place }: FileBodyProps): JSX.Element {
   const { t } = useTranslation();
-  const load = useCallback(() => getDefinitionFile(place), [place]);
+  const { environment, namespace, name } = place;
+  // Keyed on the table's fields, not the object: a caller that builds `place` on every render
+  // (a task's controls) must not make each render a new read, which the server would record.
+  const load = useCallback(
+    () => getDefinitionFile({ environment, namespace, name }),
+    [environment, namespace, name],
+  );
   const file = useRecordedRead<TableDefinitionFileOut>(load);
   if (file.error !== null) {
     const message =
