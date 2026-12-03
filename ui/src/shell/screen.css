@@ -185,6 +185,16 @@ th[aria-sort] .sort-head {
   background: var(--color-sunk);
 }
 
+/* A list of facts without a detail page (`.list-static`): its rows open nothing, so no hover and
+   no chevron (something without a detail page is not a row that opens). Here, beside the hover
+   it undoes, so that it holds on every page that has such a list, not only once a table's page
+   has loaded its stylesheet. A long value breaking anywhere is the table page's own rule
+   (table.css): everywhere, it would let a list squeeze a short column until its words break
+   ("Depl oy" in the Deploys tab). */
+.list-static tbody tr:hover {
+  background: none;
+}
+
 /* Only a link is drawn in the accent: a name without a page (a dropped table, an orphan, an
    upload, a version) is plain text and must not look like a link. */
 .row-name {

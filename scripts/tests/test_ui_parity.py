@@ -220,3 +220,20 @@ def test_the_table_page_of_832_leaves_no_entry_waiting() -> None:
     for key in _TABLE_PAGE_832:
         assert entries[key]["class"] in {"ui", "read"}, key
         assert entries[key]["done"] is True, key
+
+
+_JOBS_832 = (
+    "job notify-test",
+    "job notification",
+    "task history",
+    "POST /api/v1/environments/{env}/jobs/{job}/notify-test",
+    "GET /api/v1/environments/{env}/notifications/{delivery_id}",
+    "GET /api/v1/environments/{env}/jobs/{job}/tasks/{task}/attempts",
+)
+
+
+def test_the_jobs_pages_of_832_leave_no_entry_waiting() -> None:
+    entries = load_entries(PARITY_FILE)
+    for key in _JOBS_832:
+        assert entries[key]["class"] in {"ui", "read"}, key
+        assert entries[key]["done"] is True, key

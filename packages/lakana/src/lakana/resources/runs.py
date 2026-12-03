@@ -91,6 +91,7 @@ def notification_from_json(data: dict[str, Any]) -> Notification:
         max_attempts=data["max_attempts"],
         last_result=data["last_result"],
         delivered_at=_when(data["delivered_at"]),
+        created_at=_when(data.get("created_at")),
     )
 
 

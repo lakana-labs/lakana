@@ -1,6 +1,7 @@
 /**
  * A run as the run page and the task page read it: again every two seconds while it is queued or
- * running, with its title and the breadcrumb above it.
+ * running (and, where its notifications show, every ten seconds while one of them is pending),
+ * with its title and the breadcrumb above it.
  *
  * @packageDocumentation
  */
@@ -12,24 +13,47 @@ import type { Crumb } from "../shell/Breadcrumbs";
 import { type LivePoll, useLivePoll } from "../shell/useLivePoll";
 import "./jobStrings";
 import { jobPath, jobsListPath } from "./paths";
-import { LIVE_EVERY_MS } from "./poll";
+import { DELIVERY_EVERY_MS, LIVE_EVERY_MS } from "./poll";
 import { isGone } from "./PollProblem";
 import { isActive } from "./status";
 
 /**
- * Reads a run now and every two seconds while it is queued or running; never again once it has
- * ended, or once it is gone (404 or 403 before anything was read).
+ * How far a run's reads are: it is queued or running, it ended with a notification still
+ * pending, or nothing about it changes any more. It only moves forward.
+ */
+type Phase = "live" | "delivering" | "done";
+
+/** The order of the phases. */
+const PHASES: readonly Phase[] = ["live", "delivering", "done"];
+
+/**
+ * Reads a run now and every two seconds while it is queued or running. Once it has ended, and
+ * when `deliveries` is set, every ten seconds while one of its notifications is pending (they
+ * are queued as the run ends), so their outcome changes in place. Never again after that, or
+ * once the run is gone (404 or 403 before anything was read).
  *
  * @param environment - The run's environment.
  * @param runId - The run's id.
+ * @param deliveries - Whether the page shows the run's notifications; no by default.
  * @returns The poll.
  */
-export function useRun(environment: string, runId: string): LivePoll<RunOut> {
-  const [ended, setEnded] = useState(false);
+export function useRun(environment: string, runId: string, deliveries = false): LivePoll<RunOut> {
+  const [phase, setPhase] = useState<Phase>("live");
   const load = useCallback(() => getRun(environment, runId), [environment, runId]);
-  const poll = useLivePoll(load, { everyMs: LIVE_EVERY_MS, active: !ended });
-  if (!ended && ((poll.data !== undefined && !isActive(poll.data)) || isGone(poll))) {
-    setEnded(true);
+  const poll = useLivePoll(load, {
+    everyMs: phase === "live" ? LIVE_EVERY_MS : DELIVERY_EVERY_MS,
+    active: phase !== "done",
+  });
+  const run = poll.data;
+  let next: Phase = phase;
+  if (isGone(poll)) {
+    next = "done";
+  } else if (run !== undefined && !isActive(run)) {
+    const pending = run.notifications.some((notification) => notification.state === "pending");
+    next = deliveries && pending ? "delivering" : "done";
+  }
+  if (PHASES.indexOf(next) > PHASES.indexOf(phase)) {
+    setPhase(next);
   }
   return poll;
 }

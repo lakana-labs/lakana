@@ -546,6 +546,73 @@ test("an undeploy refused while a run is queued shows the server's sentence and 
   await page.context().close();
 });
 
+test("an administrator sends a test and reads why it failed", async ({ browser, request }) => {
+  test.setTimeout(180_000);
+  const { address } = await deployed(request);
+  const page = await administrator(browser, request);
+  // The job's `notify:` names a secret the environment does not have: the first attempt fails.
+  const stopWorker = await startWorker(request);
+  try {
+    await openJob(page, address);
+    const send = page.getByRole("button", { name: "Send a test" });
+    await send.click();
+    const outcome = page.locator(".jobs-send-test-line[role=status]");
+    await expect(outcome).toContainText("Failed", { timeout: 40_000 });
+    await expect(outcome).toContainText(
+      `Check the secret ${JOB.secret} and the address it holds, then send a test again.`,
+    );
+    await expect(outcome).toContainText(
+      `Last answer: secret \`${JOB.secret}\` does not exist in this environment`,
+    );
+    await expect(send).toBeFocused();
+  } finally {
+    await stopWorker();
+  }
+  await page.context().close();
+});
+
+test("a reader of the environment is not offered Send a test", async ({
+  browser,
+  browserName,
+  request,
+}) => {
+  test.skip(browserName !== "chromium", "signs in with a virtual authenticator");
+  const { environment, address } = await deployed(request);
+  const { page } = await invitedPerson(browser, request, (name) =>
+    grantOn(request, name, "READ_ENVIRONMENT", environment),
+  );
+  await skipTheWelcome(page);
+
+  await openJob(page, address);
+  await expect(page.getByText(/^daily 02:00 Europe\/Berlin · next run /)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send a test" })).toHaveCount(0);
+  await page.context().close();
+});
+
+test("a task's page of a queued run says the task has not run before", async ({
+  browser,
+  request,
+}) => {
+  const { environment, address } = await deployed(request);
+  const page = await administrator(browser, request);
+  try {
+    // The server runs no worker: the run stays queued.
+    await openJob(page, address);
+    await page.getByRole("button", { name: "Run now" }).click();
+    await expect(runFacts(page)).toContainText("Queued");
+    const run = new URL(page.url()).searchParams.get("run") ?? "";
+
+    await page.goto(`/jobs/${environment}/runs/${run}/tasks/${JOB.table}`);
+    await expect(
+      page.getByRole("heading", { level: 2, name: "History of this task" }),
+    ).toBeVisible();
+    await expect(page.getByText("This task has not run before.")).toBeVisible();
+  } finally {
+    await cancelRuns(request, environment);
+  }
+  await page.context().close();
+});
+
 // Last in the file: the rollback it queues stays queued while no worker runs here.
 test("an administrator rolls back to the older version, naming the jobs it changes", async ({
   browser,

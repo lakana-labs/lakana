@@ -246,6 +246,9 @@ def test_notify_test_needs_deploy_and_answers_202_with_the_delivery(client: Test
     delivery_id = queued.json()["delivery_id"]
     shown = client.get(f"{_ENV}/notifications/{delivery_id}", headers=deployer)
     assert shown.status_code == 200, shown.text
+    read_at = datetime.now(UTC)
+    created_at = datetime.fromisoformat(shown.json()["created_at"])
+    assert created_at.tzinfo is not None and created_at <= read_at
     assert shown.json() == {
         "id": delivery_id,
         "job": "alerting",
@@ -256,6 +259,7 @@ def test_notify_test_needs_deploy_and_answers_202_with_the_delivery(client: Test
         "max_attempts": 5,
         "last_result": None,
         "delivered_at": None,
+        "created_at": shown.json()["created_at"],
         "next_attempt_at": shown.json()["next_attempt_at"],
     }
     assert shown.json()["next_attempt_at"] is not None
@@ -316,12 +320,30 @@ def test_a_run_shows_its_notifications_to_whoever_may_read_it(client: TestClient
     run = started.json()["run"]
     assert client.get(f"{_ENV}/runs/{run['id']}", headers=AUTH_HEADER).json()["notifications"] == []
     run_delivery_id = uuid.uuid4()
+    first_queued = datetime(2026, 11, 3, 8, 15, 20, tzinfo=UTC)
+    second_queued = datetime(2026, 11, 3, 9, 41, 7, tzinfo=UTC)
     with Session(client.app.state.engine) as session:
         row = session.get(Run, uuid.UUID(run["id"]))
         assert row is not None
+        other_delivery_id = uuid.uuid4()
+        session.add(
+            NotificationDelivery(
+                id=other_delivery_id,
+                run_id=row.id,
+                environment_id=row.environment_id,
+                repository_id=row.repository_id,
+                job="alerting",
+                event="recovered",
+                format="slack",
+                secret_name="team-alerts",
+                state=NotificationState.PENDING,
+                created_at=second_queued,
+            )
+        )
         session.add(
             NotificationDelivery(
                 id=run_delivery_id,
+                created_at=first_queued,
                 run_id=row.id,
                 environment_id=row.environment_id,
                 repository_id=row.repository_id,
@@ -336,17 +358,19 @@ def test_a_run_shows_its_notifications_to_whoever_may_read_it(client: TestClient
         )
         session.commit()
     shown = client.get(f"{_ENV}/runs/{run['id']}", headers=AUTH_HEADER).json()
-    assert shown["notifications"] == [
-        {
-            "id": str(run_delivery_id),
-            "event": "failed",
-            "state": "pending",
-            "attempts": 2,
-            "max_attempts": 5,
-            "last_result": "the server answered 503",
-            "delivered_at": None,
-        }
-    ]
+    by_id = {n["id"]: n for n in shown["notifications"]}
+    assert len(by_id) == 2
+    assert by_id[str(run_delivery_id)] == {
+        "id": str(run_delivery_id),
+        "event": "failed",
+        "state": "pending",
+        "attempts": 2,
+        "max_attempts": 5,
+        "last_result": "the server answered 503",
+        "delivered_at": None,
+        "created_at": "2026-11-03T08:15:20Z",
+    }
+    assert by_id[str(other_delivery_id)]["created_at"] == "2026-11-03T09:41:07Z"
     outsider = _token_for(client, "outsider")
     stranger = client.get(f"{_ENV}/runs/{run['id']}", headers=outsider)
     assert stranger.status_code == 403 and "notifications" not in stranger.text
@@ -455,12 +479,12 @@ def test_job_actions_follow_the_callers_rights(client: TestClient) -> None:
     """A reader is offered no word, an administrator all three, in a list, a show and a pause."""
     _deploy_jobs(client)
     reader = _reader(client)
-    for header, words in ((AUTH_HEADER, ["run", "pause", "resume"]), (reader, [])):
+    for header, words in ((AUTH_HEADER, ["run", "pause", "resume", "notify_test"]), (reader, [])):
         listed = client.get(f"{_ENV}/jobs", headers=header)
         assert [j["actions"] for j in listed.json()] == [words, words]
         assert client.get(f"{_ENV}/jobs/daily", headers=header).json()["actions"] == words
     paused = client.post(f"{_ENV}/jobs/daily/pause", headers=AUTH_HEADER, json=_BODY)
-    assert paused.json()["actions"] == ["run", "pause", "resume"]
+    assert paused.json()["actions"] == ["run", "pause", "resume", "notify_test"]
     started = client.post(f"{_ENV}/jobs/manual/runs", headers=AUTH_HEADER, json=_BODY)
     assert started.json()["run"]["actions"] == ["cancel", "resume"]
 
@@ -555,6 +579,20 @@ def test_notify_secret_is_absent_not_null_without_deploy(client: TestClient) -> 
         assert in_ci.status_code == 403, in_ci.text
         assert "team-alerts" not in in_ci.text
         assert "hooks.example.test" not in in_ci.text
+    finally:
+        client.app.dependency_overrides.pop(get_principal)
+
+
+def test_a_ci_token_is_never_offered_a_test_of_the_webhook(client: TestClient) -> None:
+    """A CI token holding DEPLOY may not read jobs, so no listing or show carries the word."""
+    _deploy_jobs(client, notifying=True)
+    ci = _ci_deployer(client)
+    try:
+        shown = client.get(f"{_ENV}/jobs/daily", headers=ci)
+        assert shown.status_code == 403, shown.text
+        assert "notify_test" not in shown.text
+        listed = client.get(f"{_ENV}/jobs", headers=ci)
+        assert listed.status_code == 403 and "notify_test" not in listed.text
     finally:
         client.app.dependency_overrides.pop(get_principal)
 

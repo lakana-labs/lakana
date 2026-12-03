@@ -23,7 +23,7 @@ import { useResource } from "../../shell/useResource";
 import { When } from "../cells";
 import { ReadFailed } from "../ReadFailed";
 import { OUTCOME_GLYPHS, wordOr } from "./healthWords";
-import { useLaterPages } from "./useLaterPages";
+import { useLaterPages } from "../../shell/useLaterPages";
 import "./tableStrings";
 
 /** Properties of {@link CheckHistoryDialog}. */

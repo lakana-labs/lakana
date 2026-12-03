@@ -2,13 +2,22 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import i18next from "i18next";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { aFailure, aJobRun, anAttempt, aTask, aTaskLog, JOB_RUN_ID } from "../test/jobs";
+import {
+  aFailure,
+  aHistoryEntry,
+  aJobRun,
+  anAttempt,
+  aTask,
+  aTaskLog,
+  JOB_RUN_ID,
+} from "../test/jobs";
 import { held } from "../test/pending";
-import { renderShell } from "../test/render";
+import { type RenderedShell, renderShell, type ShellOptions } from "../test/render";
 
 const RUN = `/api/v1/environments/prod/runs/${JOB_RUN_ID}`;
 const LOG = `${RUN}/tasks/gold.sales/log`;
 const PAGE = `/jobs/prod/runs/${JOB_RUN_ID}/tasks/gold.sales`;
+const HISTORY = "/api/v1/environments/prod/jobs/nightly_sales/tasks/gold.sales/attempts";
 
 const when = (iso: string): string =>
   new Intl.DateTimeFormat(i18next.language, { dateStyle: "medium", timeStyle: "short" }).format(
@@ -34,6 +43,23 @@ function trail(): (string | null)[] {
     .map((link) => link.getAttribute("href"));
 }
 
+/**
+ * Opens the task page of `gold.sales`, the task's history empty unless the routes say otherwise,
+ * so that a test about something else does not see the history's answer.
+ *
+ * @param options - The routes of the run and the log, and any other.
+ * @returns The rendered shell and the fake server.
+ */
+function openTask(options: ShellOptions): RenderedShell {
+  return renderShell(PAGE, {
+    ...options,
+    routes: {
+      [`GET ${HISTORY}`]: { status: 200, body: { attempts: [], next_cursor: null } },
+      ...options.routes,
+    },
+  });
+}
+
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -42,7 +68,7 @@ describe("TaskPage", () => {
   it("reads the log of an ended run once more and stops when the server cannot finish it", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const run = aJobRun({ status: "failed", tasks: [FAILED] });
-    const { server } = renderShell(PAGE, {
+    const { server } = openTask({
       routes: {
         [`GET ${RUN}`]: { status: 200, body: run },
         // The server answers 200, not complete and empty, when its storage failed.
@@ -71,7 +97,7 @@ describe("TaskPage", () => {
       started_at: null,
       finished_at: null,
     });
-    renderShell(PAGE, {
+    openTask({
       routes: {
         [`GET ${RUN}`]: { status: 200, body: aJobRun({ tasks: [waiting] }) },
         [`GET ${LOG}`]: { status: 200, body: aTaskLog() },
@@ -84,7 +110,7 @@ describe("TaskPage", () => {
 
   it("has the breadcrumb through the job and the run", async () => {
     const run = aJobRun({ status: "failed", tasks: [FAILED] });
-    renderShell(PAGE, {
+    openTask({
       routes: {
         [`GET ${RUN}`]: { status: 200, body: run },
         [`GET ${LOG}`]: {
@@ -136,7 +162,7 @@ describe("TaskPage", () => {
       waiting_for: { code: "upstream", message: "Waits for \u202Esilver.orders." },
     });
     const run = aJobRun({ job: null, trigger: null, status: "failed", tasks: [waiting] });
-    renderShell(PAGE, {
+    openTask({
       routes: {
         [`GET ${RUN}`]: { status: 200, body: run },
         [`GET ${LOG}`]: { status: 200, body: aTaskLog() },
@@ -155,8 +181,54 @@ describe("TaskPage", () => {
     );
   });
 
+  it("shows the history of the task between its attempts and its log", async () => {
+    openTask({
+      routes: {
+        [`GET ${RUN}`]: { status: 200, body: aJobRun({ tasks: [FAILED] }) },
+        [`GET ${LOG}`]: { status: 200, body: aTaskLog({ attempts: [anAttempt()] }) },
+        [`GET ${HISTORY}`]: {
+          status: 200,
+          body: { attempts: [aHistoryEntry()], next_cursor: null },
+        },
+      },
+    });
+
+    expect(
+      await screen.findByRole("region", { name: "History of gold.sales" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent),
+    ).toEqual(["Facts", "Attempts", "History of this task", "Log"]);
+    const heading = screen.getByRole("heading", { level: 2, name: "History of this task" });
+    expect(heading).toHaveAttribute("tabindex", "-1");
+    expect(heading.closest("section")).toContainElement(
+      screen.getByRole("region", { name: "History of gold.sales" }),
+    );
+  });
+
+  it("asks nothing about history for a task of a run of no job", async () => {
+    const run = aJobRun({ job: null, trigger: null, tasks: [FAILED] });
+    const { server } = openTask({
+      routes: {
+        [`GET ${RUN}`]: { status: 200, body: run },
+        [`GET ${LOG}`]: { status: 200, body: aTaskLog() },
+      },
+    });
+
+    expect(
+      await screen.findByText(
+        "This run belongs to no job, so this task has no history across runs.",
+      ),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(server.sent.some((request) => request.path.startsWith(RUN))).toBe(true);
+    });
+    expect(screen.getByRole("heading", { level: 2, name: "History of this task" })).toBeVisible();
+    expect(server.sent.filter((request) => request.path.includes("/attempts"))).toEqual([]);
+  });
+
   it("an unknown task is not found with the servers sentence", async () => {
-    renderShell(PAGE, {
+    openTask({
       routes: {
         [`GET ${RUN}`]: { status: 200, body: aJobRun() },
         [`GET ${LOG}`]: {
@@ -175,7 +247,7 @@ describe("TaskPage", () => {
   });
 
   it("an unknown run says so once, with the servers sentence", async () => {
-    renderShell(PAGE, {
+    openTask({
       routes: {
         [`GET ${RUN}`]: {
           status: 404,
@@ -200,7 +272,7 @@ describe("TaskPage", () => {
 
   it("says it is loading the task after a second", async () => {
     const answer = held();
-    renderShell(PAGE, {
+    openTask({
       routes: { [`GET ${RUN}`]: answer.route, [`GET ${LOG}`]: { status: 200, body: aTaskLog() } },
     });
 
@@ -212,7 +284,7 @@ describe("TaskPage", () => {
   });
 
   it("a run that cannot be read says so with Try again and still follows the log", async () => {
-    renderShell(PAGE, {
+    openTask({
       routes: {
         [`GET ${RUN}`]: {
           status: 500,

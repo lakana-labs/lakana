@@ -7,13 +7,16 @@
  */
 import type { EnvironmentOut } from "../api/environments";
 import type {
+  DeliveryOut,
   DeploymentOut,
   DeployOut,
   FailedRunOut,
   FailureOut,
   JobOut,
+  NotificationOut,
   RunOut,
   TaskAttemptOut,
+  TaskHistoryEntryOut,
   TaskLogOut,
   TaskRunOut,
 } from "../api/jobs";
@@ -130,6 +133,7 @@ export function aJobRun(over: Partial<RunOut> = {}): RunOut {
     tasks: [aTask()],
     job: "nightly_sales",
     trigger: "schedule",
+    notifications: [],
     failed_tasks: 0,
     total_tasks: 1,
     ended_tasks: 1,
@@ -227,6 +231,32 @@ export function anAttempt(over: Partial<TaskAttemptOut> = {}): TaskAttemptOut {
   };
 }
 
+/** The id of an earlier run of `nightly_sales`, which `aHistoryEntry` names. */
+export const EARLIER_RUN_ID = "3b4c5d6e-7f80-4912-a3b4-c5d6e7f80912";
+
+/**
+ * An attempt of a task in an earlier run of its job that succeeded, with everything measured,
+ * as `GET …/jobs/{job}/tasks/{task}/attempts` lists it.
+ *
+ * @param over - The fields that differ.
+ * @returns The entry.
+ */
+export function aHistoryEntry(over: Partial<TaskHistoryEntryOut> = {}): TaskHistoryEntryOut {
+  return {
+    run_id: EARLIER_RUN_ID,
+    attempt: 1,
+    status: "succeeded",
+    started_at: "2026-11-16T01:00:07Z",
+    finished_at: "2026-11-16T01:00:48Z",
+    duration_seconds: 41,
+    peak_memory_bytes: 301_989_888,
+    cpu_seconds: 17,
+    bytes_read: 73_400_320,
+    failure_code: null,
+    ...over,
+  };
+}
+
 /**
  * Loads the Jobs screen's chunk ahead of a file's tests (`beforeAll(preloadJobsScreen)`). `/jobs`
  * loads its screen on demand, and the first load of that chunk transforms the whole Jobs area:
@@ -285,6 +315,53 @@ export function aDeployment(over: Partial<DeploymentOut> = {}): DeploymentOut {
     commit_sha: "9c1e5b3a2d4f6e8a0b1c2d3e4f5a6b7c8d9e0f12",
     updated_at: "2026-11-17T08:00:00Z",
     run_as: null,
+    ...over,
+  };
+}
+
+/** The id of the delivery `aDelivery` answers for. */
+export const DELIVERY_ID = "4d1c2b3a-5e6f-4a7b-9c8d-0e1f2a3b4c5d";
+
+/**
+ * A notification of a run: a `failed` message, delivered at the first attempt.
+ *
+ * @param over - The fields that differ.
+ * @returns The notification.
+ */
+export function aNotification(over: Partial<NotificationOut> = {}): NotificationOut {
+  return {
+    id: "6a7b8c9d-0e1f-4a2b-8c3d-4e5f60718293",
+    event: "failed",
+    state: "delivered",
+    attempts: 1,
+    max_attempts: 5,
+    last_result: "the server answered 200",
+    delivered_at: "2026-11-17T01:02:13Z",
+    created_at: "2026-11-17T01:02:11Z",
+    ...over,
+  };
+}
+
+/**
+ * The test of the webhook of the job `daily_sales` in `analytics`, delivered at the first
+ * attempt.
+ *
+ * @param over - The fields that differ.
+ * @returns The delivery.
+ */
+export function aDelivery(over: Partial<DeliveryOut> = {}): DeliveryOut {
+  return {
+    id: DELIVERY_ID,
+    event: "test",
+    state: "delivered",
+    attempts: 1,
+    max_attempts: 5,
+    last_result: "the server answered 204",
+    delivered_at: "2026-11-18T09:14:27Z",
+    created_at: "2026-11-18T09:14:25Z",
+    job: "daily_sales",
+    repository: "analytics",
+    next_attempt_at: null,
     ...over,
   };
 }

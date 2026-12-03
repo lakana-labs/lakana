@@ -1,0 +1,37 @@
+{
+  "states": {
+    "delivered": "Delivered",
+    "failed": "Failed",
+    "queued": "Queued",
+    "sending": "Sending",
+    "retrying": "Retrying"
+  },
+  "events": {
+    "failed": "Run failed",
+    "recovered": "Run recovered",
+    "columns_changed": "Columns changed",
+    "health": "Health signal",
+    "test": "Test message"
+  },
+  "columns": {
+    "event": "Event",
+    "when": "When",
+    "outcome": "Outcome",
+    "why": "Why"
+  },
+  "queuedAt": "queued {{when}}",
+  "attemptOf": "attempt {{n}} of {{max}}",
+  "whatItMeans": "What this means",
+  "lastAnswer": "Last answer: <reason/>",
+  "test": {
+    "send": "Send a test",
+    "sending": "Sending a test message…",
+    "delivered": "The test message reached the webhook at {{when}}.",
+    "deliveredNoTime": "The test message reached the webhook.",
+    "failedNext": "Check the secret {{secret}} and the address it holds, then send a test again.",
+    "failedNextNoSecret": "Check the secret that holds the job's webhook address, then send a test again.",
+    "stillQueued": "Still queued: no worker has taken it yet. Is a worker running?",
+    "stillTrying": "Still trying: attempt {{n}} of {{max}}.",
+    "lookAgain": "Look again"
+  }
+}

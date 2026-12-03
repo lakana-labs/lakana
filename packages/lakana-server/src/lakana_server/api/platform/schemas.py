@@ -5565,6 +5565,8 @@ class NotificationOut(BaseModel):
         A short text on the last attempt; never the URL.
     delivered_at
         When it was delivered.
+    created_at
+        When the delivery was queued.
     """
 
     id: uuid.UUID
@@ -5574,6 +5576,7 @@ class NotificationOut(BaseModel):
     max_attempts: int
     last_result: str | None
     delivered_at: datetime | None
+    created_at: datetime
 
 
 class DeliveryOut(NotificationOut):
@@ -5953,10 +5956,12 @@ class JobOut(BaseModel):
         in this environment, a ``deploy`` trigger when it starts after each deploy here, and the
         ``on_demand`` trigger every job has, last. Kinds may be added.
     actions
-        The words of what the caller's rights allow on it: ``run``, ``pause``, ``resume``.
-        Rights only, as for a table's `actions`: offer a control only when the word is listed
-        and the job's state allows it (Pause for an unpaused job with a schedule, Resume for a
-        paused one); the server decides every request again.
+        The words of what the caller's rights allow on it: ``run``, ``pause``, ``resume``,
+        ``notify_test``. Rights only, as for a table's `actions`: offer a control only when the
+        word is listed and the job's state allows it (Pause for an unpaused job with a schedule,
+        Resume for a paused one). ``notify_test`` (send a test, for a caller who may deploy,
+        never a CI token) is listed for a job without `notify` too: offer it only for a job with
+        `notify`. The server decides every request again.
     commit_sha
         The commit of the project version deployed in the environment.
     source_url

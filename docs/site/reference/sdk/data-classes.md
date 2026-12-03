@@ -564,6 +564,7 @@ One notification delivery on its own, such as the test of a webhook.
 | `max_attempts` | `int` | Attempts before the delivery counts as failed. |
 | `last_result` | `str | None` | A short text on the last attempt, such as ``the server answered 404``; never the URL. `None` before the first attempt. |
 | `delivered_at` | `datetime | None` | When it was delivered; `None` until then. |
+| `created_at` | `datetime | None` | When the delivery was queued; `None` from an older server. |
 | `job` | `str` | The job. |
 | `repository` | `str` | Repository name. |
 | `next_attempt_at` | `datetime | None` | When the next attempt is due; `None` once the delivery is over. |
@@ -1374,6 +1375,7 @@ One notification of a run: the message to a job's webhook and how its delivery w
 | `max_attempts` | `int` | Attempts before the delivery counts as failed. |
 | `last_result` | `str | None` | A short text on the last attempt, such as ``the server answered 404``; never the URL. `None` before the first attempt. |
 | `delivered_at` | `datetime | None` | When it was delivered; `None` until then. |
+| `created_at` | `datetime | None` | When the delivery was queued; `None` from an older server. |
 
 ## `OidcInfo`
 

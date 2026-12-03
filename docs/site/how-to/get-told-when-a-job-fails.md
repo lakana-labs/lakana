@@ -100,6 +100,23 @@ command prints:
 delivered
 ```
 
+In the web interface, someone who may deploy in the environment finds **Send a test** beside
+**Notifies** on the job's page. It sends the same test message and waits about 30 seconds, then
+shows the outcome under the button:
+
+- **Delivered**, with the time the receiver answered.
+- **Failed**, with what to do next, the reason as above, and a link to
+  [What a delivery can show](#what-a-delivery-can-show).
+- **Queued** ("Still queued: no worker has taken it yet"), **Sending** (the first attempt has no
+  answer yet) or **Retrying** ("Still trying: attempt 2 of 5.", with the last answer under it),
+  with **Look again**, which waits another 30 seconds for the same message without sending a new
+  one.
+
+The reason is the worker's own sentence, in English, after **Last answer:** on a line of its own.
+When the test could not be sent at all (the server could not be reached, or failed), only that
+problem shows: the request may still have queued a message, so nothing is sent again by itself.
+Press **Send a test** to try again.
+
 ## See where a job reports
 
 `lakana job show daily_bronze --env dev` has a line `notify`: the format, the events the job
@@ -275,6 +292,17 @@ While a message is being sent you see `sending (attempt 1 of 5)`; after a failed
 `retrying (attempt 2 of 5); last: the server answered 503`; at the end `delivered` or
 `failed: the server answered 404`. Right after the run, before a worker has taken the message, it
 reads `queued`.
+
+In the web interface, a run's page lists the same messages under **Notifications**, after the
+tasks (on a job's page, under the selected run): the event, when the message was delivered (or
+when it was queued, until then), the outcome (**Delivered**, **Failed**, **Queued**, or
+**Sending** or **Retrying** with the attempt) and, for a failed or retried one, the reason after
+**Last answer:**. A failed one links to [What a delivery can show](#what-a-delivery-can-show),
+which explains each reason. The messages are queued as the run ends, so once it has ended the page
+reads it again every ten seconds while one of them is still pending, and the outcome changes in
+place; it stops as soon as none is pending, and when you leave the page. A run that queued no
+message shows no **Notifications**. The delivery id is not shown there; `lakana runs show` has
+it.
 
 The same list is the `notifications` field of the run in `--output json`, the REST answer and the
 SDK.

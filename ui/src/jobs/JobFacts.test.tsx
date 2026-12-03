@@ -182,6 +182,21 @@ describe("JobFacts", () => {
     expect(fact("Notifies")).not.toHaveTextContent("secret");
   });
 
+  it("puts Send a test beside where the job notifies", () => {
+    renderFacts(
+      aJob({
+        notify: { format: "slack", events: ["failed"], secret: "alerts-webhook" },
+        actions: ["run", "notify_test"],
+      }),
+    );
+
+    const button = within(fact("Notifies")).getByRole("button", { name: "Send a test" });
+    expect(button.closest("dd")).toBe(fact("Notifies"));
+    expect(fact("Notifies")).toHaveTextContent(
+      /^Notifies on failure · Slack · via secret alerts-webhook/u,
+    );
+  });
+
   it("words a single event alone", () => {
     renderFacts(aJob({ notify: { format: "json", events: ["failed"] } }));
     expect(fact("Notifies")).toHaveTextContent("Notifies on failure · JSON");

@@ -26,7 +26,7 @@ from dataclasses import dataclass
 
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable, permits_each
 
-JOB_ACTIONS = ("run", "pause", "resume")
+JOB_ACTIONS = ("run", "pause", "resume", "notify_test")
 """The words a job's `actions` may hold, in this order."""
 
 RUN_ACTIONS = ("cancel", "resume")
@@ -98,7 +98,12 @@ def job_actions(rights: OperatorRights) -> tuple[str, ...]:
     tuple of str
         The words, in `JOB_ACTIONS` order.
     """
-    allowed = {"run": rights.run, "pause": rights.deploy, "resume": rights.deploy}
+    allowed = {
+        "run": rights.run,
+        "pause": rights.deploy,
+        "resume": rights.deploy,
+        "notify_test": rights.deploy,
+    }
     return tuple(word for word in JOB_ACTIONS if allowed[word])
 
 

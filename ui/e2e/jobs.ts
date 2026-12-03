@@ -12,6 +12,9 @@
  * the jobs of each version and the service account its runs write as; and what Run now, Pause,
  * Resume schedule, Cancel, Resume, a rollback and an undeploy answer, the rollback running at its
  * first read and succeeded at the second. What a control changes shows in the reads after it.
+ * The job's webhook: Send a test queues a delivery that is pending at its first read and failed
+ * after, naming the job's secret; the failed run's two notifications (one delivered, one failed
+ * with the server's reason); and the timed-out task's history across the job's runs.
  *
  * @packageDocumentation
  */
@@ -19,12 +22,15 @@ import type { Page, Route } from "@playwright/test";
 
 import type { EnvironmentOut } from "../src/api/environments";
 import type {
+  DeliveryOut,
   DeploymentOut,
   DeployOut,
   FailedRunOut,
   JobOut,
+  NotificationOut,
   RunOut,
   TaskAttemptOut,
+  TaskHistoryEntryOut,
   TaskLogOut,
   TaskRunOut,
 } from "../src/api/jobs";
@@ -91,6 +97,18 @@ export const LOG_PIECES = [
   "joined 1200 customers\nwriting silver.customers\n",
   "stopped: the task ran longer than 30 minutes\n",
 ] as const;
+
+/** The delivery Send a test queues. */
+const TEST_DELIVERY_ID = "1f2e3d4c-5b6a-4798-8a7b-6c5d4e3f2a1b";
+
+/** Why the test failed, as the worker words it: the job's secret does not exist. */
+export const TEST_REASON = `secret \`${SECRET}\` does not exist in this environment (create it with \`lakana secret create\`)`;
+
+/** Why the failed run's notification of changed columns failed, as the worker words it. */
+export const NOTIFICATION_REASON = "the server answered 410";
+
+/** An older run of the job, in which the timed-out task succeeded: the last row of its history. */
+const OLDER_RUN_ID = "2e3f4a5b-6c7d-4e8f-9a0b-1c2d3e4f5a6b";
 
 /** The other environment, which is not protected. */
 export const DEV = "dev";
@@ -225,6 +243,9 @@ export const JOBS_STUBBED = [
   `${JOB_PATH}/runs`,
   `${JOB_PATH}/pause`,
   `${JOB_PATH}/resume`,
+  `${JOB_PATH}/notify-test`,
+  ...ASSETS.map((asset) => `${JOB_PATH}/tasks/${asset}/attempts`),
+  `${AT}/notifications/${TEST_DELIVERY_ID}`,
   RUNS,
   ...RUN_IDS.flatMap((id) => [
     `${RUNS}/${id}`,
@@ -280,7 +301,7 @@ function job(paused: boolean): JobOut {
       events: ["failed", "recovered", "columns_changed", "health"],
       secret: SECRET,
     },
-    actions: ["run", "pause", "resume"],
+    actions: ["run", "pause", "resume", "notify_test"],
   };
 }
 
@@ -396,6 +417,7 @@ function run(id: string, over: Partial<RunOut> = {}): RunOut {
     ],
     job: JOB,
     trigger: "manual",
+    notifications: [],
     failed_tasks: 0,
     total_tasks: 1,
     ended_tasks: 0,
@@ -403,6 +425,30 @@ function run(id: string, over: Partial<RunOut> = {}): RunOut {
     ...over,
   };
 }
+
+/** The failed run's notifications: its failure, delivered, and changed columns, which failed. */
+const FAILED_NOTIFICATIONS: readonly NotificationOut[] = [
+  {
+    id: "3f4a5b6c-7d8e-4f9a-8b1c-2d3e4f5a6b7c",
+    event: "failed",
+    state: "delivered",
+    attempts: 1,
+    max_attempts: 5,
+    last_result: null,
+    delivered_at: "2026-11-17T01:32:14Z",
+    created_at: "2026-11-17T01:32:11Z",
+  },
+  {
+    id: "4a5b6c7d-8e9f-4a0b-9c2d-3e4f5a6b7c8d",
+    event: "columns_changed",
+    state: "failed",
+    attempts: 5,
+    max_attempts: 5,
+    last_result: NOTIFICATION_REASON,
+    delivered_at: null,
+    created_at: "2026-11-17T01:32:12Z",
+  },
+];
 
 /** The failed run: started by the schedule, two tasks failed and one never ran. */
 const FAILED = run(FAILED_ID, {
@@ -413,6 +459,7 @@ const FAILED = run(FAILED_ID, {
   started_at: "2026-11-17T01:00:02Z",
   finished_at: "2026-11-17T01:32:10Z",
   tasks: FAILED_TASKS,
+  notifications: FAILED_NOTIFICATIONS,
   failed_tasks: 2,
   total_tasks: 7,
   ended_tasks: 7,
@@ -470,6 +517,73 @@ const ATTEMPTS: readonly TaskAttemptOut[] = [1, 2].map((attempt) => ({
   cpu_seconds: attempt === 1 ? null : 1_795,
   bytes_read: attempt === 1 ? null : 52_428_800,
 }));
+
+/**
+ * A task's history across the job's runs, newest first: the two attempts of the failed run (the
+ * first measured nothing), then the attempt of an older run, which succeeded.
+ */
+const HISTORY: readonly TaskHistoryEntryOut[] = [
+  {
+    run_id: FAILED_ID,
+    attempt: 2,
+    status: "timed_out",
+    started_at: "2026-11-17T01:00:40Z",
+    finished_at: "2026-11-17T01:31:00Z",
+    duration_seconds: 1_820,
+    peak_memory_bytes: 805_306_368,
+    cpu_seconds: 1_795,
+    bytes_read: 52_428_800,
+    failure_code: "timeout",
+  },
+  {
+    run_id: FAILED_ID,
+    attempt: 1,
+    status: "timed_out",
+    started_at: "2026-11-17T00:30:00Z",
+    finished_at: "2026-11-17T01:00:30Z",
+    duration_seconds: 1_830,
+    peak_memory_bytes: null,
+    cpu_seconds: null,
+    bytes_read: null,
+    failure_code: "timeout",
+  },
+  {
+    run_id: OLDER_RUN_ID,
+    attempt: 1,
+    status: "succeeded",
+    started_at: "2026-11-16T01:00:05Z",
+    finished_at: "2026-11-16T01:00:41Z",
+    duration_seconds: 36,
+    peak_memory_bytes: 402_653_184,
+    cpu_seconds: 21,
+    bytes_read: 26_214_400,
+    failure_code: null,
+  },
+];
+
+/**
+ * The test of the job's webhook: pending (no worker has taken it) at its first read, failed with
+ * the worker's reason from the second on.
+ *
+ * @param reads - How often it was read before.
+ * @returns The delivery.
+ */
+function testDelivery(reads: number): DeliveryOut {
+  const failed = reads > 0;
+  return {
+    id: TEST_DELIVERY_ID,
+    event: "test",
+    state: failed ? "failed" : "pending",
+    attempts: failed ? 1 : 0,
+    max_attempts: 5,
+    last_result: failed ? TEST_REASON : null,
+    delivered_at: null,
+    created_at: "2026-11-17T09:45:00Z",
+    job: JOB,
+    repository: REPOSITORY,
+    next_attempt_at: failed ? null : "2026-11-17T09:45:00Z",
+  };
+}
 
 /**
  * The piece of a task's log that starts at an offset: the timed-out task's log is read in three
@@ -907,11 +1021,12 @@ export async function stubWaitingJob(page: Page): Promise<void> {
 
 /**
  * Signs in as an administrator and answers the job, run and task pages like a server would: the
- * job with its schedule, pause and resume; its runs newest first (the running run, a run Run now
- * or Resume queued, the failed run); each run, its cancel and its resume (the running run reads
- * cancelled once its cancel was asked for); a task's log, the timed-out task's in three pieces;
- * the query of a failed check's rows; a 404 with its sentence for {@link MISSING_ID}; every run,
- * the ended ones on a second page; and the deploys of {@link ENV} with a rollback.
+ * job with its schedule, pause and resume, Send a test and the delivery it queues, and a task's
+ * history (the timed-out task's, for every task); its runs newest first (the running run, a run
+ * Run now or Resume queued, the failed run); each run, its cancel and its resume (the running run
+ * reads cancelled once its cancel was asked for); a task's log, the timed-out task's in three
+ * pieces; the query of a failed check's rows; a 404 with its sentence for {@link MISSING_ID};
+ * every run, the ended ones on a second page; and the deploys of {@link ENV} with a rollback.
  *
  * @param page - The page.
  * @returns The mutating requests that reached the stubs, in order, as `METHOD path`.
@@ -941,7 +1056,22 @@ export async function stubJobs(page: Page): Promise<string[]> {
       if (part === "/pause" || part === "/resume") {
         state.paused = part === "/pause";
       }
+      if (part === "/notify-test") {
+        return route.fulfill({ status: 202, json: { delivery_id: TEST_DELIVERY_ID } });
+      }
+      if (/^\/tasks\/[^/]+\/attempts$/u.test(part)) {
+        return route.fulfill({ json: { attempts: HISTORY, next_cursor: null } });
+      }
       return route.fulfill({ json: job(state.paused) });
+    },
+  );
+  let deliveryReads = 0;
+  await page.route(
+    (url) => url.pathname === `${AT}/notifications/${TEST_DELIVERY_ID}`,
+    (route) => {
+      const answer = testDelivery(deliveryReads);
+      deliveryReads += 1;
+      return route.fulfill({ json: answer });
     },
   );
   await page.route(

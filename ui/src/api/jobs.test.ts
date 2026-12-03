@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   ACTIVE_RUN_STATUSES,
   cancelRun,
+  getDelivery,
   getDeploy,
   getJob,
   getRun,
@@ -13,6 +14,8 @@ import {
   listFailedRuns,
   listJobRuns,
   listJobs,
+  listTaskHistory,
+  notifyTest,
   pauseJob,
   resumeJob,
   resumeRun,
@@ -24,15 +27,19 @@ import {
 import type { TaskAttemptOut, TriggerOut, WaitingOut } from "./jobs";
 
 import {
+  aDelivery,
   aDeploy,
   aDeployment,
+  aHistoryEntry,
   aFailedRun,
   aFailure,
   aJob,
   aJobRun,
   aTask,
   aTaskLog,
+  DELIVERY_ID,
   DEPLOY_ID,
+  EARLIER_RUN_ID,
   JOB_RUN_ID,
 } from "../test/jobs";
 import { fakeServer } from "../test/server";
@@ -110,6 +117,58 @@ describe("the job calls", () => {
     ]);
   });
 
+  it("lists a task's attempts across runs, naming the run's repository, a page at a time", async () => {
+    const older = aHistoryEntry({
+      run_id: JOB_RUN_ID,
+      attempt: 2,
+      status: "failed",
+      started_at: "2026-11-15T01:00:09Z",
+      failure_code: "build_failed",
+    });
+    const server = fakeServer({
+      "GET /api/v1/environments/prod/jobs/daily_sales/tasks/silver.customers/attempts": (
+        request,
+      ) =>
+        request.path.includes("cursor=c2")
+          ? { status: 200, body: { attempts: [older], next_cursor: null } }
+          : { status: 200, body: { attempts: [aHistoryEntry()], next_cursor: "c2" } },
+    });
+
+    const first = await listTaskHistory("prod", "analytics", "daily_sales", "silver.customers");
+    const second = await listTaskHistory(
+      "prod",
+      "analytics",
+      "daily_sales",
+      "silver.customers",
+      first.next_cursor,
+    );
+
+    expect(first).toEqual({ items: [aHistoryEntry()], next_cursor: "c2" });
+    expect(first.items[0]?.run_id).toBe(EARLIER_RUN_ID);
+    expect(second).toEqual({ items: [older], next_cursor: null });
+    expect(server.sent.map((request) => request.path)).toEqual([
+      "/api/v1/environments/prod/jobs/daily_sales/tasks/silver.customers/attempts?repository=analytics&limit=20",
+      "/api/v1/environments/prod/jobs/daily_sales/tasks/silver.customers/attempts?repository=analytics&limit=20&cursor=c2",
+    ]);
+  });
+
+  it("encodes a task name with a slash or a space", async () => {
+    const server = fakeServer({
+      "GET /api/v1/environments/my env/jobs/a/b/tasks/raw/odd name/attempts": {
+        status: 200,
+        body: { attempts: [], next_cursor: null },
+      },
+    });
+
+    expect(await listTaskHistory("my env", "a repo", "a/b", "raw/odd name", null)).toEqual({
+      items: [],
+      next_cursor: null,
+    });
+    expect(server.sent.map((request) => request.path)).toEqual([
+      "/api/v1/environments/my%20env/jobs/a%2Fb/tasks/raw%2Fodd%20name/attempts?repository=a+repo&limit=20",
+    ]);
+  });
+
   it("starts, pauses and resumes a job with the repository in the body", async () => {
     const started = { run: aJobRun(), waiting: null };
     const server = fakeServer({
@@ -126,6 +185,36 @@ describe("the job calls", () => {
       ["POST", { repository: "analytics" }],
       ["POST", { repository: "analytics" }],
     ]);
+  });
+
+  it("queues a test of the job's webhook, naming its repository", async () => {
+    const server = fakeServer({
+      "POST /api/v1/environments/prod/jobs/daily_sales/notify-test": {
+        status: 202,
+        body: { delivery_id: DELIVERY_ID },
+      },
+    });
+
+    expect(await notifyTest("prod", "analytics", "daily_sales")).toBe(DELIVERY_ID);
+    expect(server.sent.map((request) => [request.method, request.path, request.body])).toEqual([
+      [
+        "POST",
+        "/api/v1/environments/prod/jobs/daily_sales/notify-test",
+        { repository: "analytics" },
+      ],
+    ]);
+  });
+
+  it("reads one delivery in the background", async () => {
+    const server = fakeServer({
+      [`GET /api/v1/environments/prod/notifications/${DELIVERY_ID}`]: {
+        status: 200,
+        body: aDelivery(),
+      },
+    });
+
+    expect(await getDelivery("prod", DELIVERY_ID)).toEqual(aDelivery());
+    expect(server.sent.map((request) => request.headers["x-lakana-background"])).toEqual(["1"]);
   });
 
   it("reads a waiting start as the waiting note", async () => {

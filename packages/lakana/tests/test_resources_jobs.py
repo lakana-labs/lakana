@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -153,6 +154,7 @@ def test_a_run_from_an_older_server_has_no_notifications_and_a_newer_one_has_the
                     "max_attempts": 5,
                     "last_result": "the server answered 503",
                     "delivered_at": None,
+                    "created_at": "2026-10-14T12:04:31+00:00",
                 },
                 {
                     "id": "00000000-0000-0000-0000-0000000000a2",
@@ -179,6 +181,9 @@ def test_a_run_from_an_older_server_has_no_notifications_and_a_newer_one_has_the
     )
     assert first.delivered_at is None and second.delivered_at is not None
     assert second.max_attempts == 5
+    assert first.created_at == datetime(2026, 10, 14, 12, 4, 31, tzinfo=UTC)
+    # The second comes as an older server sends it, with no queue time.
+    assert second.created_at is None
 
 
 def test_notify_test_returns_the_delivery_and_delivery_reads_it() -> None:
@@ -201,6 +206,7 @@ def test_notify_test_returns_the_delivery_and_delivery_reads_it() -> None:
         "max_attempts": 5,
         "last_result": "the address is private",
         "delivered_at": None,
+        "created_at": "2026-10-14T12:06:12+00:00",
         "next_attempt_at": None,
     }
     shown = _jobs(200, body, seen).delivery("dev", delivery_id)
@@ -210,6 +216,7 @@ def test_notify_test_returns_the_delivery_and_delivery_reads_it() -> None:
         "the address is private",
     )
     assert shown.next_attempt_at is None
+    assert shown.created_at == datetime(2026, 10, 14, 12, 6, 12, tzinfo=UTC)
     assert (seen[1].method, seen[1].url.path) == (
         "GET",
         f"/api/v1/environments/dev/notifications/{delivery_id}",

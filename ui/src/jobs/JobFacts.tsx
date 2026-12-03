@@ -4,7 +4,7 @@
  *
  * @packageDocumentation
  */
-import { type JSX, type ReactNode, useId } from "react";
+import { type JSX, useId } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -12,35 +12,12 @@ import type { JobOut, NotifyOut } from "../api/jobs";
 import { HostLink } from "../catalog/table/SourceButton";
 import { useWhen } from "../shell/useWhen";
 import { VisibleText } from "../shell/VisibleText";
+import { Fact } from "./Fact";
 import "./jobStrings";
 import { isWaiting, WaitingLabel } from "./JobWaiting";
 import { deploysPath, jobRunPath } from "./paths";
 import { describeSchedule } from "./schedule";
-
-/** Properties of {@link Fact}. */
-export interface FactProps {
-  /** The term. */
-  readonly term: string;
-  /** The answer. */
-  readonly children: ReactNode;
-}
-
-/**
- * One term of a description list and its answer, which goes under the term on a narrow screen.
- *
- * @param props - The term and the answer.
- * @param props.term - The term.
- * @param props.children - The answer.
- * @returns The pair.
- */
-export function Fact({ term, children }: FactProps): JSX.Element {
-  return (
-    <div className="jobs-fact">
-      <dt>{term}</dt>
-      <dd>{children}</dd>
-    </div>
-  );
-}
+import { SendTest } from "./SendTest";
 
 /** The events a job's `notify:` can name, which have words of their own. */
 const EVENTS = ["failed", "recovered", "columns_changed", "health"];
@@ -150,7 +127,7 @@ export interface JobFactsProps {
 /**
  * Renders the facts in a flat panel: why a start waits (with the run it waits for), then the
  * repository with `lakana.yaml` at the deployed commit and the link to its deploys, the schedule, the selection, whether it
- * runs after each deploy, and where it notifies.
+ * runs after each deploy, and where it notifies, with Send a test.
  *
  * @param props - The environment and the job.
  * @param props.environment - The job's environment.
@@ -226,6 +203,7 @@ export function JobFacts({ environment, job }: JobFactsProps): JSX.Element {
         </Fact>
         <Fact term={t("jobs.facts.notifies")}>
           {job.notify === null ? t("jobs.facts.noNotify") : <Notifies notify={job.notify} />}
+          <SendTest environment={environment} job={job} />
         </Fact>
       </dl>
     </section>

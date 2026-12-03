@@ -399,6 +399,7 @@
 .jobs-note a,
 .jobs-fact a,
 .jobs-list-more a,
+.jobs-delivery-why a,
 .jobs-section .empty a {
   color: var(--color-accent);
 }
@@ -408,6 +409,7 @@
 .jobs-note a:hover,
 .jobs-fact a:hover,
 .jobs-list-more a:hover,
+.jobs-delivery-why a:hover,
 .jobs-section .empty a:hover {
   color: var(--color-accent-hover);
 }
@@ -438,4 +440,77 @@
 .jobs-waits:focus-visible {
   outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
+}
+
+/* Send a test under where a job notifies, its outcome beside it; under it on a narrow screen. */
+.jobs-send-test {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--control-gap);
+  margin-top: var(--space-2);
+}
+
+.jobs-send-test-line {
+  flex: 1 1 240px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Empty, the line stays in the accessibility tree (a live region), but takes no room. */
+.jobs-send-test-line:empty {
+  flex: 0 0 0;
+}
+
+.jobs-send-test .read-failed {
+  flex: 1 1 100%;
+}
+
+/* The server's sentence on a delivery's last attempt, on a line of its own after the words
+   around it: lowercase and without a full stop, it would run into them. */
+.jobs-delivery-reason {
+  display: block;
+  color: var(--color-text-muted);
+}
+
+/* A run's notifications under its tasks: a section of the run's page (h2, the section step), or
+   of the run's panel on a job's page (h3, the body step at the heavier weight). */
+.jobs-section-heading {
+  margin: var(--space-5) 0 var(--space-2);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+  font-weight: 500;
+}
+
+h2.jobs-section-heading {
+  font-size: var(--type-section-size);
+  line-height: var(--type-section-line);
+  font-weight: var(--type-section-weight);
+}
+
+.list-scroll.jobs-notifications-scroll .list {
+  min-width: 560px;
+}
+
+/* A delivery's state, and the attempt beside it while it is tried again. */
+.jobs-delivery-outcome {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+
+.jobs-delivery-attempt {
+  color: var(--color-text-muted);
+}
+
+/* Why a delivery failed: the server's sentence wraps in its cell, the link under it. */
+.jobs-delivery-why {
+  overflow-wrap: anywhere;
+}
+
+/* A task's history scrolls in its own region on a narrow screen, as its attempts do. */
+.list-scroll.jobs-history-scroll .list {
+  min-width: 720px;
 }

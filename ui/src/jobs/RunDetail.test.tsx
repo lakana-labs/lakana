@@ -1,11 +1,12 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18next from "i18next";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { RunOut } from "../api/jobs";
-import { aFailure, aJobRun, aTask, JOB_RUN_ID } from "../test/jobs";
+import { aFailure, aJobRun, aNotification, aTask, JOB_RUN_ID } from "../test/jobs";
+import { renderShell } from "../test/render";
 import { type FakeRoute, fakeServer } from "../test/server";
 import { sortBy, sortState } from "../test/sorting";
 import { RunDetail } from "./RunDetail";
@@ -73,6 +74,28 @@ async function settle(): Promise<void> {
 }
 
 /**
+ * Lets the run's answer and the notifications' chunk arrive under fake timers, which
+ * `findByRole` would wait on for ever (and `vi.waitFor` would move the fake clock while it
+ * waits): settles again and again, in real time, until the table shows or ten real seconds pass.
+ * Only `setTimeout` and `clearTimeout` are faked, so `setImmediate` and `Date.now` are real.
+ *
+ * @returns The table of the notifications.
+ */
+async function shownTable(): Promise<HTMLElement> {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    await settle();
+    const table = screen.queryByRole("table", { name: "Notifications" });
+    if (table !== null) {
+      return table;
+    }
+    if (Date.now() > deadline) {
+      throw new Error("no table of notifications");
+    }
+  }
+}
+
+/**
  * The answer beside a term.
  *
  * @param term - The term's words.
@@ -100,6 +123,41 @@ function row(asset: string): HTMLElement {
   }
   return tr;
 }
+
+/** A run that failed and then recovered: two messages, the second being tried again. */
+const NOTIFIED: RunOut = aJobRun({
+  notifications: [
+    aNotification({
+      id: "2a3b4c5d-6e7f-4081-92a3-b4c5d6e7f809",
+      event: "failed",
+      state: "delivered",
+      attempts: 1,
+      created_at: "2026-11-17T01:00:41Z",
+      delivered_at: "2026-11-17T01:00:44Z",
+    }),
+    aNotification({
+      id: "3b4c5d6e-7f80-4192-a3b4-c5d6e7f8091a",
+      event: "recovered",
+      state: "pending",
+      attempts: 2,
+      last_result: "the server answered 502",
+      created_at: "2026-11-17T01:00:42Z",
+      delivered_at: null,
+    }),
+  ],
+});
+
+/** The same run once both messages were delivered. */
+const NOTIFIED_DONE: RunOut = {
+  ...NOTIFIED,
+  notifications: NOTIFIED.notifications.map((notification, index) => ({
+    ...notification,
+    state: "delivered" as const,
+    attempts: index + 1,
+    last_result: "the server answered 204",
+    delivered_at: `2026-11-17T01:0${String(index + 1)}:07Z`,
+  })),
+};
 
 const FAILED: RunOut = aJobRun({
   status: "failed",
@@ -141,6 +199,11 @@ const FAILED: RunOut = aJobRun({
       rows_written: 2_500_000,
     }),
   ],
+});
+
+// The notifications' chunk, loaded before the tests that wait for it under fake timers.
+beforeAll(async () => {
+  await import("./RunNotifications");
 });
 
 afterEach(() => {
@@ -368,6 +431,95 @@ describe("RunDetail", () => {
     expect(reads()).toBe(3);
     expect(vi.getTimerCount()).toBe(0);
     expect(onRunChanged.mock.calls.map(([run]) => run.status)).toEqual(["running", "succeeded"]);
+  });
+
+  it("reads an ended run again every ten seconds while a delivery is pending, the row changing in place", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const queued = aNotification({
+      id: "4c5d6e7f-8091-42a3-b4c5-d6e7f8091a2b",
+      event: "failed",
+      state: "pending",
+      attempts: 0,
+      last_result: null,
+      created_at: "2026-11-17T01:00:41Z",
+      delivered_at: null,
+    });
+    const delivered = {
+      ...queued,
+      state: "delivered" as const,
+      attempts: 1,
+      last_result: "the server answered 204",
+      delivered_at: "2026-11-17T01:00:53Z",
+    };
+    const answers = [
+      aJobRun({ status: "failed", notifications: [queued] }),
+      aJobRun({ status: "failed", notifications: [queued] }),
+      aJobRun({ status: "failed", notifications: [delivered] }),
+    ];
+    const server = renderRun(() => ({
+      status: 200,
+      body: answers.shift() ?? aJobRun({ status: "failed", notifications: [delivered] }),
+    }));
+    const reads = () => server.sent.filter((request) => request.method === "GET").length;
+    const table = await shownTable();
+    expect(within(table).getByText("Queued")).toBeInTheDocument();
+    expect(reads()).toBe(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(9_999);
+    });
+    await settle();
+    expect(reads()).toBe(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    await settle();
+    expect(reads()).toBe(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    await settle();
+    expect(reads()).toBe(3);
+    expect(screen.getByRole("table", { name: "Notifications" })).toBe(table);
+    expect(within(table).getByText("Delivered")).toBeInTheDocument();
+    expect(within(table).queryByText("Queued")).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    await settle();
+    expect(reads()).toBe(3);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not read an ended run again when none of its deliveries is pending", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const server = renderRun({ status: 200, body: NOTIFIED_DONE });
+    await shownTable();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    await settle();
+
+    expect(server.sent).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("reads nothing more once the run is left while a delivery is pending", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const server = renderRun({ status: 200, body: NOTIFIED });
+    await shownTable();
+    expect(server.sent).toHaveLength(1);
+
+    cleanup();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    await settle();
+
+    expect(server.sent).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("Logs opens the first failed task", async () => {
@@ -629,6 +781,45 @@ describe("RunDetail", () => {
     });
 
     expect(logs).toHaveFocus();
+  });
+
+  it("shows the run's notifications under its tasks", async () => {
+    renderShell(`/jobs/prod/runs/${JOB_RUN_ID}`, {
+      routes: { [RUN]: { status: 200, body: NOTIFIED } },
+    });
+
+    const heading = await screen.findByRole("heading", { level: 2, name: "Notifications" });
+    const tasks = screen.getByRole("region", { name: "Tasks of the run" });
+    expect(tasks.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const table = await screen.findByRole("table", { name: "Notifications" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.map((tr) => within(tr).getAllByRole("cell")[0]?.textContent)).toEqual([
+      "Run failed",
+      "Run recovered",
+    ]);
+    expect(within(rows[0] as HTMLElement).getByText("Delivered")).toBeInTheDocument();
+    expect(within(rows[1] as HTMLElement).getByText("Retrying")).toBeInTheDocument();
+  });
+
+  it("puts them one level under the run's heading on the job page", async () => {
+    renderRun({ status: 200, body: NOTIFIED });
+
+    expect(
+      await screen.findByRole("heading", { level: 3, name: "Notifications" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 2, name: "Notifications" })).toBeNull();
+    expect(await screen.findByRole("table", { name: "Notifications" })).toBeInTheDocument();
+  });
+
+  it("shows no Notifications for a run that queued none", async () => {
+    const server = renderRun({ status: 200, body: aJobRun() });
+
+    expect(await screen.findByRole("link", { name: "silver.orders" })).toBeInTheDocument();
+    await settle();
+    expect(server.sent).toHaveLength(1);
+    expect(screen.queryByRole("heading", { name: "Notifications" })).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: "Event" })).toBeNull();
+    expect(screen.queryByText("Loading the notifications…")).toBeNull();
   });
 
   it("says the server's sentence when the run cannot be read", async () => {

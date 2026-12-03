@@ -1406,6 +1406,9 @@ def test_a_delivery_can_be_read_by_whoever_may_test_or_read_the_environment(
         "pending",
     )
     assert (view.attempts, view.max_attempts, view.last_result) == (0, 5, None)
+    row = session.get(NotificationDelivery, delivery_id)
+    assert row is not None
+    assert view.created_at == row.created_at
     for action in (Action.DEPLOY, Action.READ_ENVIRONMENT, Action.RUN):
         assert _service(session, ActionAllowList(action)).delivery(principal, "dev", delivery_id)
     with pytest.raises(PermissionDenied):
@@ -1462,6 +1465,9 @@ def test_a_run_view_lists_its_notifications_and_a_stranger_gets_nothing(
         5,
     )
     assert shown.last_result == "the server answered 503" and shown.delivered_at is None
+    row = session.get(NotificationDelivery, run_delivery_id)
+    assert row is not None
+    assert shown.created_at == row.created_at
     assert runs.list_runs(principal, "dev")[0].notifications == ()
     with pytest.raises(PermissionDenied):
         RunService(session, ActionAllowList(), caps=RunCaps()).get(principal, "dev", run.id)
