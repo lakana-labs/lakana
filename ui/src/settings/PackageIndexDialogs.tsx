@@ -40,7 +40,7 @@ import { PendingButton } from "../shell/PendingButton";
 import { markedText } from "../shell/VisibleText";
 import { type Attempt, AttemptStatus, useAttempt } from "../sign-in/Attempt";
 import { problemText } from "../sign-in/messages";
-import "./packageIndexStrings";
+import "./packageIndexDialogStrings";
 
 const P = "settings.packageIndexes";
 const D = `${P}.dialogs`;

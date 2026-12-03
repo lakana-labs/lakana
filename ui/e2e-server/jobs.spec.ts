@@ -2,6 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 
 import {
   administrator,
+  auditEvents,
   cancelRuns,
   createEnvironment,
   type DeployedJob,
@@ -11,6 +12,7 @@ import {
   jobNames,
   recordDeployedJob,
   recordDeployHistory,
+  recordVersionSources,
   signInLocally,
   skipTheTour,
   skipTheWelcome,
@@ -393,7 +395,7 @@ test("a reader of the environment sees its deploys with no rollback", async ({
   await page.goto(`/jobs/deploys?environment=${environment}`);
   const region = page.getByRole("region", { name: `Deploys of ${environment}` });
   await expect(region.getByRole("row")).toHaveCount(3);
-  await expect(region.getByRole("row").nth(1)).toContainText("9c1e5b3 · current");
+  await expect(region.getByRole("row").nth(1)).toContainText("9c1e5b3 › · current");
   // The column headers sort the list; no row holds a control.
   await expect(region.locator("tbody").getByRole("button")).toHaveCount(0);
   await expect(rollBackButton(page, repository)).toHaveCount(0);
@@ -483,7 +485,7 @@ test("an administrator undeploys a repository, naming its jobs; its deploys stay
 
   await page.goto(`/jobs/deploys?environment=${environment}`);
   const region = page.getByRole("region", { name: `Deploys of ${environment}` });
-  await expect(region.getByRole("row").nth(1)).toContainText("9c1e5b3 · current");
+  await expect(region.getByRole("row").nth(1)).toContainText("9c1e5b3 › · current");
   const button = page.getByRole("button", {
     name: `Undeploy… (${repository} from ${environment})`,
   });
@@ -624,7 +626,7 @@ test("an administrator rolls back to the older version, naming the jobs it chang
   await page.goto(`/jobs/deploys?environment=${environment}`);
   const region = page.getByRole("region", { name: `Deploys of ${environment}` });
   await expect(region.getByRole("row")).toHaveCount(3);
-  await expect(region.getByRole("row").nth(1)).toContainText("9c1e5b3 · current");
+  await expect(region.getByRole("row").nth(1)).toContainText("9c1e5b3 › · current");
   // Roll back to this… on the older deploy, Undeploy… on the current one.
   await expect(region.locator("tbody").getByRole("button")).toHaveCount(2);
   const button = rollBackButton(page, repository);
@@ -645,5 +647,92 @@ test("an administrator rolls back to the older version, naming the jobs it chang
   await expect(
     page.getByText(`Rolling back ${repository} in ${environment} to 4f9d2a7…`),
   ).toBeVisible();
+  await page.context().close();
+});
+
+test("a deploy's commit opens its version, and one source is recorded once", async ({
+  browser,
+  request,
+}) => {
+  const environment = uniqueName("version");
+  const repository = uniqueName("analytics");
+  await createEnvironment(request, environment);
+  await recordDeployHistory(request, environment, repository, [
+    { commit: CURRENT_COMMIT, jobs: [JOB, OLDER_JOB] },
+  ]);
+  recordVersionSources(environment, CURRENT_COMMIT, [
+    {
+      table: JOB.table,
+      path: "assets/gold/daily_sales.sql",
+      sql: "select sale_date, sum(amount) as amount\nfrom silver.sales\ngroup by sale_date",
+    },
+    {
+      table: OLDER_JOB.table,
+      path: "assets/gold/weekly_report.sql",
+      sql: "select date_trunc('week', sale_date) as week\nfrom silver.sales\ngroup by 1",
+    },
+  ]);
+  const viewed = async (): Promise<number> =>
+    (await auditEvents(request, { event_type: "SOURCE_VIEWED", limit: "500" })).filter(
+      (event) => event.detail["repository"] === repository,
+    ).length;
+  const page = await administrator(browser, request);
+  const reads: string[] = [];
+  page.on("request", (sent) => {
+    const url = new URL(sent.url());
+    if (url.pathname.includes("/project-versions/")) reads.push(url.search);
+  });
+  expect(await viewed()).toBe(0);
+
+  await page.goto(`/jobs/deploys?environment=${environment}`);
+  await page
+    .getByRole("region", { name: `Deploys of ${environment}` })
+    .getByRole("link", { name: /^9c1e5b3/ })
+    .click();
+  await expect(
+    page.getByRole("heading", { level: 1, name: `${repository} at 9c1e5b3` }),
+  ).toBeVisible();
+  const assets = page.getByRole("region", { name: "Assets of this version" });
+  await expect(assets.getByRole("row")).toHaveCount(3);
+  // The page reads the version without any SQL: nothing is recorded.
+  expect(reads).toEqual(["?sql=false"]);
+  expect(await viewed()).toBe(0);
+  expect(await violations(page), "a project version's page").toEqual([]);
+
+  // Opening one source records exactly that file.
+  const open = assets.getByRole("link", { name: `${JOB.table} (show its SQL)` });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: `SQL of ${JOB.table}` });
+  await expect(dialog.getByText("group by sale_date")).toBeVisible();
+  expect(await violations(page), "an asset's SQL").toEqual([]);
+  await expect.poll(viewed).toBe(1);
+  const [event] = (await auditEvents(request, { event_type: "SOURCE_VIEWED" })).filter(
+    (one) => one.detail["repository"] === repository,
+  );
+  expect(event?.detail).toEqual({
+    repository,
+    path: "assets/gold/daily_sales.sql",
+    commit: CURRENT_COMMIT,
+  });
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(open).toBeFocused();
+
+  // Reopening reads the source again; the server records a file once per reader and commit
+  // within its window (LAKANA_VIEW_AUDIT__WINDOW_MINUTES), so the count stays.
+  await open.click();
+  await expect(dialog.getByText("group by sale_date")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  // Another source is another file: one more.
+  await assets.getByRole("link", { name: `${OLDER_JOB.table} (show its SQL)` }).click();
+  await expect(page.getByRole("dialog").getByText("group by 1")).toBeVisible();
+  await expect.poll(viewed).toBe(2);
+  expect(reads).toEqual([
+    "?sql=false",
+    `?asset=${JOB.table}`,
+    `?asset=${JOB.table}`,
+    `?asset=${OLDER_JOB.table}`,
+  ]);
   await page.context().close();
 });

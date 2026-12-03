@@ -64,6 +64,7 @@ export const READ_ATTRIBUTES: ReadonlySet<string> = new Set([
   "message",
   "missing",
   "more",
+  "nameHead",
   "never",
   "note",
   "nothing",

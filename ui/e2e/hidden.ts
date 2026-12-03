@@ -23,7 +23,8 @@ const API_TYPES = apiTypes();
  * Fields `src/api` types as `string` but documents as a code the interface translates (`item`,
  * `causes`, `via`, a check's `outcome`, a failure's `code`, a job's notification `events`, an
  * attempt's `outcome`, a delivery's `event`, a task history entry's `status` and its
- * `failure_code`), by type. An override in one sends the screen down a branch the server
+ * `failure_code`, a project version's entry's `content_reason` and a check's `on_failure`), by
+ * type. An override in one sends the screen down a branch the server
  * never takes, which the named values of a step then miss. A code the interface compares is a
  * union of string literals in `src/api`, which the check finds by type. Every other `string`
  * field carries an override, even where the same name is a code in another type.
@@ -40,6 +41,8 @@ export const STRING_CODES: Readonly<Record<string, readonly string[]>> = {
   SessionOut: ["via"],
   TaskAttemptOut: ["outcome"],
   TaskHistoryEntryOut: ["status", "failure_code"],
+  VersionAssetOut: ["content_reason"],
+  VersionCheckOut: ["content_reason", "on_failure"],
 };
 
 /**
@@ -76,6 +79,25 @@ export const READ_AS: Readonly<Record<string, string>> = {
     "RepositoryOut",
   '["deploy_run_id","heartbeat_at","host","id","memory","query_run_id","replaced","started_at","status","takes","task_run_id","version"]':
     "StatusWorkerOut",
+  '["caches","deploy_run_id","heartbeat_at","host","id","memory","query_run_id","replaced","started_at","status","takes","task_run_id","version"]':
+    "StatusWorkerOut",
+  '["complete","environments_bytes","measured_at","packages_bytes","packages_limit_bytes","tasks_bytes"]':
+    "WorkerCachesOut",
+  '["created_at","created_by","credential_environments","credential_secret","id","name","updated_at","url"]':
+    "PackageIndexOut",
+  '["environment","state"]': "PackageIndexCredentialOut",
+  '["code_sha256","code_uri","commit_sha","created_at","deployed_by","deployed_by_name","environment","id","manifest","repository"]':
+    "ProjectVersionOut",
+  '["assets","checks","package_indexes"]': "ProjectVersionOut.manifest",
+  '["content_message","content_reason","credential_message","hidden_credentials","hidden_references","materialize","metadata","path","table"]':
+    "VersionAssetOut",
+  '["content_message","content_reason","credential_message","hidden_credentials","hidden_references","materialize","metadata","path","sql","table"]':
+    "VersionAssetOut",
+  '["check","content_message","content_reason","credential_message","description","hidden_credentials","hidden_references","name","on_failure","path","table"]':
+    "VersionCheckOut",
+  // An asset's metadata, the project's own keys, fits a token's `owner` best; neither has a code
+  // among them, so each value still carries the override.
+  '["grain","owner"]': "TokenOut",
   '["environment","fingerprint","public_key"]': "RepositoryDeployKeyOut",
   '["fingerprint","marker","type"]': "TrustedHostKeyOut",
   '["limit_bytes","measured_at","used_bytes"]': "WorkerMemoryOut",
@@ -256,7 +278,7 @@ export const READ_AS: Readonly<Record<string, string>> = {
   // A rule's claims fit a partial type best; neither type has a code among the claims' names,
   // so every claim still carries the override.
   '["environment","event_name","ref","repository_id"]': "RecentOut",
-  '["environment","repository_id"]': "WorkEnvironmentOut",
+  '["environment","repository_id"]': "PackageIndexCredentialOut",
   '["created_at","credential_secret","credential_username","default_ref","deploy_keys","id","kind","name","ssh_known_hosts","updated_at","url"]':
     "RepositoryOut",
   '["environment","issuer","matching","repository","rules","verdict"]': "CiTrustExplainOut",

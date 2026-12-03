@@ -90,6 +90,18 @@ describe("PackageIndexCredentials", () => {
     expect(pills.every((pill) => pill.querySelector("svg") !== null)).toBe(true);
   });
 
+  it("scrolls the states in their own region, so a narrow window does not scroll the page", async () => {
+    renderIndex(MIXED);
+
+    const credentials = await panel();
+    const region = within(credentials).getByRole("region", {
+      name: "Where the secret is set",
+    });
+    expect(region).toHaveClass("list-scroll");
+    expect(region).toHaveAttribute("tabindex", "0");
+    expect(within(region).getByRole("table")).toBeInTheDocument();
+  });
+
   it("says what to do where it is not set, and links to Secrets for someone who manages them", async () => {
     renderIndex(MIXED);
 
@@ -101,6 +113,10 @@ describe("PackageIndexCredentials", () => {
       "href",
       "/settings/access/secrets?environment=prod",
     );
+    // Drawn in the accent by its paragraph's class, never the browser's own link blue.
+    expect(
+      within(credentials).getByRole("link", { name: "Open Secrets" }).parentElement,
+    ).toHaveClass("package-index-secrets");
   });
 
   it("says nothing to do where it is set everywhere", async () => {

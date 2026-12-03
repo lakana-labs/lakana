@@ -11,3 +11,14 @@
 .package-index-url {
   overflow-wrap: anywhere;
 }
+
+/* The way to Secrets under the states: a link in the accent, underlined like a link in a
+   sentence (WCAG 1.4.1). */
+.package-index-secrets a {
+  color: var(--color-accent);
+  text-decoration: underline;
+}
+
+.package-index-secrets a:hover {
+  color: var(--color-accent-hover);
+}

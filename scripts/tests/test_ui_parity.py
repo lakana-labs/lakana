@@ -237,3 +237,27 @@ def test_the_jobs_pages_of_832_leave_no_entry_waiting() -> None:
     for key in _JOBS_832:
         assert entries[key]["class"] in {"ui", "read"}, key
         assert entries[key]["done"] is True, key
+
+
+_SETTINGS_832 = (
+    "index add",
+    "index list",
+    "index remove",
+    "index show",
+    "index update",
+    "project-version show",
+    "env usage",
+    "POST /api/v1/package-indexes",
+    "GET /api/v1/package-indexes",
+    "GET /api/v1/package-indexes/{name}",
+    "PATCH /api/v1/package-indexes/{name}",
+    "DELETE /api/v1/package-indexes/{name}",
+    "GET /api/v1/environments/{env}/project-versions/{project_version_id}",
+)
+
+
+def test_the_settings_screens_of_832_leave_no_entry_waiting() -> None:
+    entries = load_entries(PARITY_FILE)
+    for key in _SETTINGS_832:
+        assert entries[key]["class"] in {"ui", "read"}, key
+        assert entries[key]["done"] is True, key

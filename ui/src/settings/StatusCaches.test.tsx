@@ -69,7 +69,7 @@ describe("StatusCaches", () => {
     expect(screen.getByRole("heading", { level: 3, name: "Caches" })).toBeInTheDocument();
     expect(screen.getByRole("table")).toHaveClass("list-static");
     expect(rows.map((row) => row.cells[0]?.textContent)).toEqual([
-      "worker-0.internal",
+      "worker-0.internal lost",
       "worker-1.internal",
     ]);
     expect(rows.map((row) => row.cells[1]?.textContent)).toEqual(["4.2 MB", "3.1 GB"]);
@@ -135,6 +135,31 @@ describe("StatusCaches", () => {
       expect(row.cells[3]?.textContent).toBe("—");
       expect(row.cells[4]?.textContent).toBe("Not measured yet");
     }
+  });
+
+  it("tells a lost worker from the one that replaced it on the same host", () => {
+    const rows = rowsOf([
+      { ...WORKER, caches: CACHES },
+      { ...WORKER, id: "w-0", status: "lost", replaced: true, caches: null },
+    ]);
+
+    expect(rows.map((row) => row.cells[0]?.textContent)).toEqual([
+      "worker-1.internal lost, replaced",
+      "worker-1.internal",
+    ]);
+    const host = rows[0]?.cells[0] as HTMLTableCellElement;
+    const state = within(host).getByText("lost, replaced");
+    expect(state).toHaveClass("status-word");
+    expect(state.querySelector("svg")).not.toBeNull();
+    expect(rows[1]?.cells[0]?.querySelector(".status-word")).toBeNull();
+  });
+
+  it("keeps its own scrolling region, not the workers' list's width", () => {
+    rowsOf([{ ...WORKER, caches: CACHES }]);
+
+    const region = screen.getByRole("region", { name: "Caches of the workers" });
+    expect(region).toHaveClass("status-caches");
+    expect(region).not.toHaveClass("status-workers");
   });
 
   it("shows nothing when no worker is registered", () => {

@@ -10,6 +10,7 @@ import type { StatusWorkerOut, WorkerCachesOut } from "../api";
 import { formatBytes } from "../catalog/format";
 import { useWhen } from "../shell/useWhen";
 import { VisibleText } from "../shell/VisibleText";
+import { StatusGlyph } from "../status/StatusGlyph";
 import { sorted } from "./StatusWorkers";
 import "./statusStrings";
 
@@ -22,7 +23,9 @@ export interface StatusCachesProps {
 /**
  * The caches of the workers: Python environments, packages and task directories, as each worker
  * last measured them. A worker has no page, so the rows open nothing. Workers that share a cache
- * volume show the same figures, which the line below the list says.
+ * volume show the same figures, which the line below the list says. A lost worker's host carries
+ * its state word, as in the workers' list, so it is told from the worker that replaced it on the
+ * same host.
  *
  * @param props - The workers.
  * @param props.workers - Every registered worker.
@@ -52,7 +55,7 @@ export function StatusCaches({ workers }: StatusCachesProps): JSX.Element | null
     <>
       <h3>{t("settings.statusPage.caches")}</h3>
       <div
-        className="list-scroll status-workers"
+        className="list-scroll status-caches"
         role="region"
         aria-label={t("settings.statusPage.cachesRegion")}
         // A scrolling region must be reachable by keyboard (WCAG 2.1.1), so it takes a tab stop.
@@ -84,6 +87,19 @@ export function StatusCaches({ workers }: StatusCachesProps): JSX.Element | null
                     <span className="row-name">
                       <VisibleText text={worker.host} />
                     </span>
+                    {worker.status === "lost" && (
+                      <>
+                        {" "}
+                        <span className="status-word">
+                          <StatusGlyph kind="failed" />
+                          {t(
+                            worker.replaced
+                              ? "settings.statusPage.lostReplaced"
+                              : "settings.statusPage.lost",
+                          )}
+                        </span>
+                      </>
+                    )}
                   </td>
                   <td className="number">
                     {caches === null ? dash : size(caches, caches.environments_bytes)}

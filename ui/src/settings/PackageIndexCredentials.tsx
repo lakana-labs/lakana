@@ -16,7 +16,7 @@ import { EnvironmentLabel } from "../shell/EnvironmentLabel";
 import { markedName } from "../shell/VisibleText";
 import { StatusLabel } from "../status/StatusLabel";
 import type { StatusKind } from "../status/status";
-import "./packageIndexStrings";
+import "./packageIndexPageStrings";
 import { useSettingsViewer } from "./viewer";
 
 const P = "settings.packageIndexes.credentials";
@@ -64,33 +64,42 @@ export function PackageIndexCredentials({ index }: PackageIndexCredentialsProps)
         <>
           <p>{t(`${P}.secret`, { secret })}</p>
           <p>{t(`${P}.meaning`)}</p>
-          <table className="list list-static">
-            <thead>
-              <tr>
-                <th scope="col">{t(`${P}.environment`)}</th>
-                <th scope="col">{t(`${P}.state`)}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {states.map((row) => (
-                <tr key={row.environment}>
-                  <td>
-                    <span className="row-name">
-                      <EnvironmentLabel environment={row.environment} />
-                    </span>
-                  </td>
-                  <td>
-                    <StatusLabel kind={KINDS[row.state]} label={t(`${P}.states.${row.state}`)} />
-                  </td>
+          <div
+            className="list-scroll"
+            role="region"
+            aria-label={t(`${P}.region`)}
+            // A scrolling region must be reachable by keyboard (WCAG 2.1.1), so it takes a tab stop.
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+            tabIndex={0}
+          >
+            <table className="list list-static">
+              <thead>
+                <tr>
+                  <th scope="col">{t(`${P}.environment`)}</th>
+                  <th scope="col">{t(`${P}.state`)}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {states.map((row) => (
+                  <tr key={row.environment}>
+                    <td>
+                      <span className="row-name">
+                        <EnvironmentLabel environment={row.environment} />
+                      </span>
+                    </td>
+                    <td>
+                      <StatusLabel kind={KINDS[row.state]} label={t(`${P}.states.${row.state}`)} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           {unset.length > 0 && (
             <>
               <p>{t(`${P}.todo`, { secret })}</p>
               {first !== undefined && (
-                <p>
+                <p className="package-index-secrets">
                   <Link
                     to={`${SECRETS_PATH}?${new URLSearchParams({ environment: first.environment }).toString()}`}
                   >

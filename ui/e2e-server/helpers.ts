@@ -1482,3 +1482,131 @@ export async function createServiceAccount(
 ): Promise<void> {
   await create(request, "/api/v1/principals", { name, type: "SERVICE_ACCOUNT" });
 }
+
+/** The SQL of one asset of a project version, as {@link recordVersionSources} records it. */
+export interface VersionSource {
+  /** The dotted table the asset builds; an asset of the version's manifest. */
+  readonly table: string;
+  /** Its file in the repository. */
+  readonly path: string;
+  /** Its SQL. */
+  readonly sql: string;
+}
+
+/**
+ * Records the SQL of assets of a recorded project version as a deploy that scanned them would:
+ * each asset in the manifest gains its `path` and `sql`, the file is on the version's source map
+ * with the tables it uses (its own only), and its text has a scan row with no finding, so the
+ * content gate of "Defined in" shows it to a reader of the table. A deploy needs a git host and a
+ * worker, which this suite has neither of; like {@link recordDeployHistory}, the rows are written
+ * straight into the server's SQLite file, the columns those of `JobVersion`, `ProjectFileText`,
+ * `ProjectFile` and `CredentialText` (`models/deploy.py`), and the key of a scanned text that of
+ * `credential_scan.text_key`.
+ *
+ * @param environment - The environment.
+ * @param commit - The version's commit, whole.
+ * @param sources - The assets' files.
+ */
+export function recordVersionSources(
+  environment: string,
+  commit: string,
+  sources: readonly VersionSource[],
+): void {
+  const sha256 = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
+  const database = serverDatabase();
+  try {
+    const version = database
+      .prepare(
+        `SELECT job_versions.id AS id, job_versions.manifest_json AS manifest FROM job_versions
+           JOIN environments ON environments.id = job_versions.environment_id
+         WHERE environments.name = ? AND job_versions.commit_sha = ?`,
+      )
+      .get(environment, commit) as { id: string; manifest: string };
+    const manifest = JSON.parse(version.manifest) as { assets: { table: string }[] };
+    manifest.assets = manifest.assets.map((asset) => {
+      const source = sources.find((one) => one.table === asset.table);
+      return source === undefined ? asset : { ...asset, path: source.path, sql: source.sql };
+    });
+    database
+      .prepare("UPDATE job_versions SET manifest_json = ? WHERE id = ?")
+      .run(JSON.stringify(manifest), version.id);
+    for (const source of sources) {
+      const digest = sha256(source.sql);
+      database
+        .prepare("INSERT OR IGNORE INTO project_file_texts (sha256, text) VALUES (?, ?)")
+        .run(digest, source.sql);
+      database
+        .prepare(
+          `INSERT INTO project_files (job_version_id, path_sha256, path, table_sha256, table_name,
+             sha256, line, bytes, gate_tables, gate_raw, gate_version)
+           VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, 0, 1)`,
+        )
+        .run(
+          version.id,
+          sha256(source.path),
+          source.path,
+          sha256(source.table),
+          source.table,
+          digest,
+          Buffer.byteLength(source.sql, "utf8"),
+          JSON.stringify([source.table]),
+        );
+      // The scan's row for the text as the manifest holds it: no value looks like a credential.
+      database
+        .prepare("INSERT OR IGNORE INTO credential_texts (sha256, spans) VALUES (?, '[]')")
+        .run(sha256(`\0${source.sql}`));
+    }
+  } finally {
+    database.close();
+  }
+}
+
+/**
+ * Creates a secret in an environment, bound to its use, as the bootstrap administrator. Its
+ * values are a placeholder no screen ever shows: the interface reads a secret's name and state.
+ *
+ * @param request - The request context.
+ * @param environment - The environment.
+ * @param name - The secret's name.
+ * @param use - What it is bound to, such as `{ kind: "package_index", target: "corp" }`.
+ * @param use.kind - `package_index`, `repository`, `connection` or `environment`.
+ * @param use.target - The index's, repository's or connection's name; none for the environment.
+ * @returns Resolves once the server answered.
+ */
+export function createSecret(
+  request: APIRequestContext,
+  environment: string,
+  name: string,
+  use: { readonly kind: string; readonly target?: string },
+): Promise<void> {
+  return create(request, `/api/v1/environments/${environment}/secrets`, {
+    name,
+    values: { username: "e2e", password: "placeholder" },
+    use,
+  });
+}
+
+/**
+ * Registers a package index, as the bootstrap administrator.
+ *
+ * @param request - The request context.
+ * @param body - The index, as `POST /api/v1/package-indexes` takes it.
+ * @returns Resolves once the server answered.
+ */
+export function createPackageIndex(request: APIRequestContext, body: object): Promise<void> {
+  return create(request, "/api/v1/package-indexes", body);
+}
+
+/**
+ * Removes a package index, as the bootstrap administrator.
+ *
+ * @param request - The request context.
+ * @param name - Its name.
+ */
+export async function deletePackageIndex(request: APIRequestContext, name: string): Promise<void> {
+  const path = `/api/v1/package-indexes/${encodeURIComponent(name)}`;
+  const response = await request.delete(path, {
+    headers: { Authorization: `Bearer ${BOOTSTRAP_TOKEN}` },
+  });
+  await ensureOk(`DELETE ${path}`, response);
+}

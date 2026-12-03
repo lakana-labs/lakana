@@ -8,7 +8,7 @@
  * resume of the failed run on a second page of every run; a task's log in three pieces; the
  * deploys of `analytics` in `prod` (the current one, an older successful deploy by an account
  * since deleted, a dry run, a failed deploy and an older rollback from before commit subjects were
- * stored) with the current version and
+ * stored) with the current version (its page, and the SQL of its one shown asset) and
  * the jobs of each version and the service account its runs write as; and what Run now, Pause,
  * Resume schedule, Cancel, Resume, a rollback and an undeploy answer, the rollback running at its
  * first read and succeeded at the second. What a control changes shows in the reads after it.
@@ -21,6 +21,7 @@
 import type { Page, Route } from "@playwright/test";
 
 import type { EnvironmentOut } from "../src/api/environments";
+import type { ProjectVersionOut } from "../src/api/projectVersions";
 import type {
   DeliveryOut,
   DeploymentOut,
@@ -180,6 +181,19 @@ export const VERSIONS = {
 /** The path of an environment's part. */
 const AT = `/api/v1/environments/${ENV}`;
 
+/** The current version's asset whose SQL is shown. */
+export const VERSION_ASSET = "gold.dim_store";
+
+/** That asset's SQL, as the server answers it for `?asset=`. */
+export const VERSION_SQL =
+  "select store_id, store_name, region\nfrom silver.stores\nwhere closed_at is null";
+
+/** The current version's check. */
+export const VERSION_CHECK = "store_id_unique";
+
+/** The path of the current version, as the Deploys tab's commit opens it. */
+const VERSION_PATH = `${AT}/project-versions/${VERSIONS.current}`;
+
 /** The path of the other environment's part. */
 const DEV_AT = `/api/v1/environments/${DEV}`;
 
@@ -232,6 +246,7 @@ export const JOBS_STUBBED = [
   `${AT}/deployments`,
   `${AT}/deployments/${REPOSITORY}`,
   ...DEPLOY_IDS.map((id) => `${AT}/deploys/${id}`),
+  VERSION_PATH,
   `${DEV_AT}/deploys`,
   `${DEV_AT}/deployments`,
   `${AT}/jobs`,
@@ -906,6 +921,82 @@ async function stubDeploys(page: Page): Promise<void> {
 }
 
 /**
+ * The current version, as `GET …/project-versions/{id}` answers it: without any SQL
+ * (`sql=false`), or with only the SQL of the asset `?asset=` names. Of its three assets one's SQL
+ * is shown, one is withheld from this reader (`restricted`) and one is not scanned yet; its one
+ * check blocks publication.
+ *
+ * @param asset - The asset whose SQL is asked for; null for none.
+ * @returns The version.
+ */
+function currentVersion(asset: string | null): ProjectVersionOut & Record<string, unknown> {
+  const withheld = {
+    hidden_references: 0,
+    hidden_credentials: 0,
+    credential_message: null,
+  };
+  return {
+    id: VERSIONS.current,
+    environment: ENV,
+    repository: REPOSITORY,
+    commit_sha: CURRENT_COMMIT,
+    code_uri: `s3://corp-lake/prod/_lakana/code/${CURRENT_COMMIT}.tar.gz`,
+    code_sha256: "5e0c9f1a2b3d4c5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6",
+    deployed_by: "0c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5",
+    deployed_by_name: "admin",
+    created_at: "2026-11-17T08:00:38Z",
+    manifest: {
+      assets: [
+        {
+          table: VERSION_ASSET,
+          path: "assets/gold/dim_store.sql",
+          materialize: "table",
+          metadata: { owner: "retail-analytics", grain: "one row per store" },
+          ...(asset === VERSION_ASSET ? { sql: VERSION_SQL } : {}),
+          content_reason: null,
+          content_message: null,
+          ...withheld,
+        },
+        {
+          table: TIMED_OUT,
+          path: "assets/silver/customers.sql",
+          materialize: "incremental",
+          metadata: { owner: "crm-team", grain: "one row per customer" },
+          content_reason: "restricted",
+          content_message:
+            "You may not read every table this file uses. Ask for read access to them to see it.",
+          ...withheld,
+        },
+        {
+          table: "bronze.orders_raw",
+          path: "assets/bronze/orders_raw.sql",
+          materialize: "table",
+          metadata: {},
+          content_reason: "not_scanned",
+          content_message:
+            "Lakana has not checked this file for credentials yet; it shows the file once it has.",
+          ...withheld,
+        },
+      ],
+      checks: [
+        {
+          name: VERSION_CHECK,
+          table: VERSION_ASSET,
+          check: "unique",
+          path: "checks/dim_store/store_id_unique.yaml",
+          on_failure: "block",
+          description: "Each store appears once.",
+          content_reason: null,
+          content_message: null,
+          ...withheld,
+        },
+      ],
+      package_indexes: ["corp"],
+    },
+  };
+}
+
+/**
  * The failed runs, newest end first: the job's failed run with its first failed task, and the
  * run of no job.
  *
@@ -1148,6 +1239,13 @@ export async function stubJobs(page: Page): Promise<string[]> {
   await page.route(
     (url) => url.pathname === `${DEV_AT}/runs/${DEV_RUNNING_ID}`,
     (route) => route.fulfill({ json: DEV_RUNNING }),
+  );
+  await page.route(
+    (url) => url.pathname === VERSION_PATH,
+    (route) =>
+      route.fulfill({
+        json: currentVersion(new URL(route.request().url()).searchParams.get("asset")),
+      }),
   );
   await stubDeploys(page);
   return sent;

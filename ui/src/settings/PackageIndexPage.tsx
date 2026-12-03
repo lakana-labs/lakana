@@ -32,7 +32,7 @@ import { PackageIndexCredentials } from "./PackageIndexCredentials";
 import type { IndexDialogProps } from "./PackageIndexDialogs";
 import "./packageIndexes.css";
 import { PACKAGE_INDEXES_PATH } from "./packageIndexPaths";
-import "./packageIndexStrings";
+import "./packageIndexPageStrings";
 import { mayManagePackageIndexes } from "./places";
 import "./settingsStrings";
 import { useSettingsViewer } from "./viewer";

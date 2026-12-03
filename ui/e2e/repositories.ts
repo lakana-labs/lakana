@@ -1,6 +1,6 @@
 /**
  * Stubs for the end-to-end tests of Settings › Status and Settings › Repositories: a status with
- * its detail and the workers, the repositories `analytics` (SSH, keys in dev) and `dbt-models`
+ * its detail and the workers with their caches, the repositories `analytics` (SSH, keys in dev) and `dbt-models`
  * (HTTPS), an access test the git host refuses, and kim, who reads dev and manages nothing.
  *
  * @packageDocumentation
@@ -35,21 +35,61 @@ function worker(id: string, host: string, over: Record<string, unknown> = {}): o
   };
 }
 
-/** The status an administrator sees: one worker lost, one on an older version. */
+/**
+ * The caches a worker measured.
+ *
+ * @param over - What differs from a complete measurement whose package cache is trimmed past
+ *   10 GB.
+ * @returns The caches.
+ */
+function caches(over: Record<string, unknown> = {}): object {
+  return {
+    environments_bytes: 3_100_000_000,
+    packages_bytes: 2_400_000_000,
+    tasks_bytes: 570_000_000,
+    complete: true,
+    measured_at: AT,
+    packages_limit_bytes: 10_737_418_240,
+    ...over,
+  };
+}
+
+/**
+ * The status an administrator sees: one worker lost and replaced by a restart on its host, one on
+ * an older version. Their caches: one trimmed past a limit, one never trimmed, the replacement's
+ * cut short, the lost one's never measured.
+ */
 const STATUS_DETAIL = {
   state: "degraded",
   causes: ["worker_lost"],
-  workers_alive: 2,
-  workers_total: 3,
+  workers_alive: 3,
+  workers_total: 4,
   detail: {
     slots_busy: 1,
     slots_total: 4,
     memory_used_bytes: 2576980377,
     memory_limit_bytes: 8589934592,
     workers: [
-      worker("w-1", "worker-1.internal", { query_run_id: "q-1" }),
-      worker("w-2", "worker-2.internal", { status: "lost", memory: null }),
-      worker("w-3", "worker-3.internal", { version: "0.22.0", takes: "pipeline" }),
+      worker("w-1", "worker-1.internal", { query_run_id: "q-1", caches: caches() }),
+      worker("w-2", "worker-2.internal", { status: "lost", memory: null, replaced: true }),
+      worker("w-3", "worker-3.internal", {
+        version: "0.22.0",
+        takes: "pipeline",
+        caches: caches({
+          environments_bytes: 860_000_000,
+          packages_bytes: 14_200_000_000,
+          tasks_bytes: 42_000_000,
+          packages_limit_bytes: 0,
+        }),
+      }),
+      worker("w-4", "worker-2.internal", {
+        caches: caches({
+          environments_bytes: 1_700_000_000,
+          packages_bytes: 950_000_000,
+          tasks_bytes: 120_000_000,
+          complete: false,
+        }),
+      }),
     ],
   },
 };

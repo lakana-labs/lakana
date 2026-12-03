@@ -27,6 +27,8 @@ import {
   stubWaitingJob,
   TIMED_OUT,
   TIMEOUT_CAUSE,
+  VERSION_ASSET,
+  VERSION_SQL,
   VERSIONS,
   WAITING_JOB,
   WAITING_MESSAGE,
@@ -696,7 +698,7 @@ for (const theme of ["light", "dark"] as const) {
       const rows = page.getByRole("region", { name: `Deploys of ${ENV}` }).getByRole("row");
       // The dry run, the current deploy, the failed one, the older deploy and the rollback.
       await expect(rows).toHaveCount(6);
-      await expect(rows.nth(2)).toContainText("9c1e5b3 · Review 4-6: four jobs · current");
+      await expect(rows.nth(2)).toContainText("9c1e5b3 · Review 4-6: four jobs › · current");
       // A rollback from before subjects were stored shows its commit's ID alone.
       await expect(rows.nth(5)).toContainText("0be1f6a");
       await expect(rows.nth(5)).not.toContainText("·");
@@ -722,7 +724,9 @@ for (const theme of ["light", "dark"] as const) {
       // The list was read again: the rollback heads it, and the older version is current.
       await expect(rows).toHaveCount(7);
       await expect(rows.nth(1)).toContainText("Rollback");
-      await expect(rows.nth(1)).toContainText("4f9d2a7 · Rank stations by daily riders · current");
+      await expect(rows.nth(1)).toContainText(
+        "4f9d2a7 · Rank stations by daily riders › · current",
+      );
       // The older deploy made the same version, but only the newest run of it is current.
       await expect(rows.nth(5)).toContainText("4f9d2a7 · Rank stations by daily riders");
       await expect(rows.nth(5)).not.toContainText("current");
@@ -1046,6 +1050,57 @@ for (const theme of ["light", "dark"] as const) {
       await showAs(page, "visible");
       await expect.poll(() => rollback, { timeout: 2_000 }).toBe(2);
       await expect(page.getByText(`Rolled back ${REPOSITORY} in ${ENV} to 4f9d2a7.`)).toBeVisible();
+    });
+
+    test("a deploy's commit opens its version; an asset's SQL opens by keyboard and Close returns the focus", async ({
+      page,
+    }) => {
+      const errors = consoleErrors(page);
+      const requests: string[] = [];
+      page.on("request", (request) => {
+        const url = new URL(request.url());
+        if (url.pathname.startsWith("/api/")) requests.push(`${url.pathname}${url.search}`);
+      });
+      await openDeploys(page);
+      const commit = page
+        .getByRole("region", { name: `Deploys of ${ENV}` })
+        .getByRole("link", { name: /^9c1e5b3/ });
+      await tabOnto(commit);
+      await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(`/jobs/${ENV}/versions/${VERSIONS.current}`);
+      await expect(
+        page.getByRole("heading", { level: 1, name: `${REPOSITORY} at 9c1e5b3` }),
+      ).toBeVisible();
+      const assets = page.getByRole("region", { name: "Assets of this version" });
+      await expect(assets.getByText("Not shown: you may not read every table")).toBeVisible();
+      await expect(assets.getByText("Not shown: Lakana has not checked this file")).toBeVisible();
+      // The page reads the version without any SQL, so it records no view.
+      expect(requests.filter((one) => one.includes("/project-versions/"))).toEqual([
+        `/api/v1/environments/${ENV}/project-versions/${VERSIONS.current}?sql=false`,
+      ]);
+      expect(await violations(page), "a project version's page").toEqual([]);
+
+      const open = assets.getByRole("link", { name: `${VERSION_ASSET} (show its SQL)` });
+      await tabOnto(open);
+      await page.keyboard.press("Enter");
+      const dialog = page.getByRole("dialog", { name: `SQL of ${VERSION_ASSET}` });
+      await expect(dialog.getByText(VERSION_SQL.split("\n")[0] ?? "")).toBeVisible();
+      await expect(page).toHaveURL(new RegExp(`asset=${VERSION_ASSET}`));
+      expect(await violations(page), "an asset's SQL").toEqual([]);
+      await tabOnto(dialog.getByRole("button", { name: "Close", exact: true }));
+      await page.keyboard.press("Enter");
+      await expect(dialog).toBeHidden();
+      await expect(open).toBeFocused();
+      expect(requests.filter((one) => one.includes("/project-versions/"))).toEqual([
+        `/api/v1/environments/${ENV}/project-versions/${VERSIONS.current}?sql=false`,
+        `/api/v1/environments/${ENV}/project-versions/${VERSIONS.current}?asset=${VERSION_ASSET}`,
+      ]);
+      expect(
+        requests
+          .map((one) => one.split("?")[0] ?? "")
+          .filter((path) => !JOBS_STUBBED.includes(path)),
+      ).toEqual([]);
+      expect(errors).toEqual([]);
     });
 
     test("the tabs ask only for stubbed routes and log no console error", async ({ page }) => {

@@ -51,6 +51,7 @@ from lakana_core.projects.package_indexes import (
     CredentialState,
     IndexCredential,
     PackageIndexService,
+    _about,
     registered_indexes,
 )
 from lakana_core.projects.package_sources import RegisteredIndex
@@ -172,6 +173,15 @@ def test_a_second_spelling_of_a_registered_url_is_refused_and_names_the_index(
     ) as taken:
         service.create(admin, name="team", url="https://other.example.org/simple")
     assert taken.value.field == "name"
+
+
+def test_an_error_that_names_its_own_field_keeps_it() -> None:
+    # A check inside the block may know better which field it concerns than the block does.
+    with pytest.raises(ValidationError) as caught, _about("url"):
+        error = ValidationError("credential_secret must be a secret name with no spaces.")
+        error.field = "credential_secret"
+        raise error
+    assert caught.value.field == "credential_secret"
 
 
 @pytest.mark.parametrize(
