@@ -4,10 +4,12 @@
  *
  * @remarks
  * An answer carries a credential secret's name and, per environment the reader may read, its
- * state; never a value.
+ * state; never a value. A request names a secret only by name, too. Adding and changing an index
+ * ask for the passkey touch first when the last one is old; removing one does not.
  * @packageDocumentation
  */
 import { api } from "./client";
+import { guarded } from "./stepUpFirst";
 
 /** Whether an index's credential secret is set in one environment. Never a value. */
 export interface PackageIndexCredentialOut {
@@ -43,6 +45,24 @@ export interface PackageIndexOut {
   readonly credential_environments?: readonly PackageIndexCredentialOut[];
 }
 
+/** An index to register, as `POST /api/v1/package-indexes` takes it. */
+export interface PackageIndexCreate {
+  /** Its name. */
+  readonly name: string;
+  /** `https://host/path`, without a user name or password. */
+  readonly url: string;
+  /** The name of the secret that holds `username` and `password`; null for none (left out). */
+  readonly credential_secret: string | null;
+}
+
+/** The fields a change may name; a null secret clears it. Only the fields given change. */
+export type PackageIndexChanges = Partial<{
+  /** The new URL. */
+  readonly url: string;
+  /** The new secret's name; null for none. */
+  readonly credential_secret: string | null;
+}>;
+
 /**
  * The path of one index.
  *
@@ -70,4 +90,44 @@ export async function listPackageIndexes(): Promise<readonly PackageIndexOut[]> 
  */
 export async function getPackageIndex(name: string): Promise<PackageIndexOut> {
   return api.request<PackageIndexOut>("GET", indexPath(name));
+}
+
+/**
+ * Registers a package index; the passkey is asked for first when the last touch is old.
+ *
+ * @param body - The index; a null secret is left out of the request.
+ * @returns The index, with its credential's state per environment.
+ */
+export async function createPackageIndex(body: PackageIndexCreate): Promise<PackageIndexOut> {
+  const { credential_secret: secret, ...rest } = body;
+  return guarded<PackageIndexOut>(
+    "POST",
+    "/api/v1/package-indexes",
+    secret === null ? rest : { ...rest, credential_secret: secret },
+  );
+}
+
+/**
+ * Changes a package index; the passkey is asked for first when the last touch is old.
+ *
+ * @param name - Its name.
+ * @param changes - Only the fields that change; a null secret clears it.
+ * @returns The index as changed.
+ */
+export async function updatePackageIndex(
+  name: string,
+  changes: PackageIndexChanges,
+): Promise<PackageIndexOut> {
+  return guarded<PackageIndexOut>("PATCH", indexPath(name), changes);
+}
+
+/**
+ * Removes a package index. Projects whose lock names it stop running until it is registered
+ * again; the server asks for no touch.
+ *
+ * @param name - Its name.
+ * @returns When it is removed.
+ */
+export async function deletePackageIndex(name: string): Promise<void> {
+  await api.request("DELETE", indexPath(name));
 }

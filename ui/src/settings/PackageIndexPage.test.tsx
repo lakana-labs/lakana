@@ -1,8 +1,9 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { anIndex } from "../test/packageIndexes";
 import { renderShell } from "../test/render";
+import { whoami } from "../test/server";
 
 const PATH = "/settings/package-indexes/team";
 
@@ -41,6 +42,32 @@ describe("PackageIndexPage", () => {
     expect(
       screen.getByRole("region", { name: "Credential in each environment" }),
     ).toBeInTheDocument();
+  });
+
+  it("offers Edit and Remove only to a manager of indexes", async () => {
+    renderShell(PATH, {
+      routes: {
+        "GET /api/v1/package-indexes/team": { status: 200, body: anIndex() },
+        "GET /api/v1/whoami": {
+          status: 200,
+          body: whoami("admin", true, true, true, [], true, {
+            instanceActions: ["MANAGE_PACKAGE_INDEX"],
+          }),
+        },
+      },
+    });
+    expect(
+      await screen.findByRole("button", { name: "Edit package index team" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove package index team" })).toBeInTheDocument();
+    cleanup();
+
+    renderShell(PATH, {
+      routes: { "GET /api/v1/package-indexes/team": { status: 200, body: anIndex() } },
+    });
+    expect(await screen.findByRole("region", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Edit package index/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Remove package index/ })).not.toBeInTheDocument();
   });
 
   it("says so for an index that does not exist, with the way back", async () => {

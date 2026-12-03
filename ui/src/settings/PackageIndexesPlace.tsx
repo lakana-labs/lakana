@@ -8,7 +8,8 @@
  * who manage package indexes) goes into the frame's `action`.
  * @packageDocumentation
  */
-import { type JSX, type RefObject, useRef } from "react";
+import { type JSX, lazy, type RefObject, Suspense, useRef, useState } from "react";
+import { Button } from "react-aria-components";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router";
 
@@ -26,10 +27,16 @@ import "./packageIndexStrings";
 import { mayManagePackageIndexes } from "./places";
 import { SettingsFrame } from "./SettingsFrame";
 import "./settingsStrings";
+import { useLeave } from "./useLeave";
 import { useSettingsViewer } from "./viewer";
 import { useWholePages } from "./wholePages";
 
 const P = "settings.packageIndexes";
+
+// Add index loads when it is first opened.
+const AddPackageIndexDialog = lazy(async () => ({
+  default: (await import("./PackageIndexDialogs")).AddPackageIndexDialog,
+}));
 
 /** The columns the indexes sort by, in the browser: the list is read whole. */
 const INDEX_SORT: ListSortSpec<"name" | "url" | "secret"> = {
@@ -70,6 +77,7 @@ function PackageIndexList({ manages, heading }: PackageIndexListProps): JSX.Elem
     return (
       <div className="empty">
         <p>{t(`${P}.none`)}</p>
+        {manages && <p>{t(`${P}.noneManager`)}</p>}
         {!manages && <CopyLine text={t(`${P}.listCommand`)} copyLabel={t(`${P}.copyCommand`)} />}
       </div>
     );
@@ -130,7 +138,8 @@ function PackageIndexList({ manages, heading }: PackageIndexListProps): JSX.Elem
 }
 
 /**
- * Renders the purpose and the list.
+ * Renders the purpose and the list, and for those who manage package indexes Add index, which
+ * goes to the new index's page.
  *
  * @returns The place.
  */
@@ -138,8 +147,38 @@ export function PackageIndexesPlace(): JSX.Element {
   const { t } = useTranslation();
   const manages = mayManagePackageIndexes(useSettingsViewer()) === true;
   const heading = useRef<HTMLHeadingElement>(null);
+  const [adding, setAdding] = useState(false);
+  const closeAdd = (): void => {
+    setAdding(false);
+  };
+  const leave = useLeave(closeAdd);
   return (
-    <SettingsFrame title={t("settings.places.packageIndexes")} headingRef={heading}>
+    <SettingsFrame
+      title={t("settings.places.packageIndexes")}
+      headingRef={heading}
+      action={
+        manages && (
+          <Button
+            className="button button-primary"
+            onPress={() => {
+              setAdding(true);
+            }}
+          >
+            {t(`${P}.add`)}
+          </Button>
+        )
+      }
+    >
+      {adding && (
+        <Suspense fallback={null}>
+          <AddPackageIndexDialog
+            onClose={closeAdd}
+            onDone={(index) => {
+              leave(packageIndexPath(index.name), {});
+            }}
+          />
+        </Suspense>
+      )}
       <p className="page-purpose">{t(`${P}.intro`)}</p>
       <PackageIndexList manages={manages} heading={heading} />
     </SettingsFrame>

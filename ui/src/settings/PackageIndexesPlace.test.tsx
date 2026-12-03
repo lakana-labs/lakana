@@ -164,6 +164,23 @@ describe("PackageIndexesPlace", () => {
     expect(screen.getByText("lakana index list")).toBeInTheDocument();
   });
 
+  it("offers Add index only to a manager of indexes", async () => {
+    renderShell(PATH, asManager(listed([TEAM])));
+    expect(await screen.findByRole("link", { name: "team" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add index" })).toBeInTheDocument();
+    cleanup();
+
+    renderShell(PATH, asReader(listed([TEAM])));
+    expect(await screen.findByRole("link", { name: "team" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add index" })).not.toBeInTheDocument();
+  });
+
+  it("tells a manager of indexes how to add the first", async () => {
+    renderShell(PATH, asManager(listed([])));
+
+    expect(await screen.findByText(/Add the first with Add index/)).toBeInTheDocument();
+  });
+
   it("says why a person without the right cannot see the list", async () => {
     const { server } = renderShell(
       PATH,
