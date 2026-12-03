@@ -724,7 +724,10 @@ UI_WORK_JOBS = ("ui-gates", "ui-gate-proofs", "ui-e2e-smoke", "ui-e2e-server", "
 """The jobs that run the interface's gates side by side; ``ui`` waits for the five (#586, #506)."""
 UI_E2E = {
     "ui-e2e-smoke": ("run e2e:smoke -- --shard=${{ matrix.shard }}/2",),
-    "ui-e2e-server": ("uv sync --all-packages --locked", "run e2e:server -- --project=chromium"),
+    "ui-e2e-server": (
+        "uv sync --all-packages --locked",
+        "run e2e:server -- --project=chromium --shard=${{ matrix.shard }}/2",
+    ),
 }
 """The Playwright command(s) of each end-to-end job, after its install and build."""
 
@@ -825,6 +828,13 @@ def test_the_smoke_suite_runs_in_two_shards() -> None:
     """Each shard is a job of its own, named for the budget, and none stops the other (#714)."""
     job = _jobs("ci.yml")["ui-e2e-smoke"]
     assert job["name"] == "ui (e2e smoke, ${{ matrix.shard }}/2)"
+    assert job["strategy"] == {"fail-fast": False, "matrix": {"shard": [1, 2]}}
+
+
+def test_the_server_suite_runs_in_two_shards() -> None:
+    """Each shard is a job of its own, named for the budget, and none stops the other (#832)."""
+    job = _jobs("ci.yml")["ui-e2e-server"]
+    assert job["name"] == "ui (e2e server, ${{ matrix.shard }}/2)"
     assert job["strategy"] == {"fail-fast": False, "matrix": {"shard": [1, 2]}}
 
 
@@ -2986,7 +2996,8 @@ def test_every_ci_job_has_a_time_budget() -> None:
         "ui (gate proofs)",
         "ui (e2e smoke, 1/2)",
         "ui (e2e smoke, 2/2)",
-        "ui (e2e server)",
+        "ui (e2e server, 1/2)",
+        "ui (e2e server, 2/2)",
         "ui (visual)",
     } <= set(names)
     errors, _ = check_jobs([JobTime(name, 0.0) for name in names], budgets)

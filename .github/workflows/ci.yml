@@ -142,16 +142,16 @@ jobs:
       - name: duplication of ui/ (ratchet)
         run: uv run python scripts/duplication_ratchet.py --report jscpd-report-ui/jscpd-report.json --baseline scripts/duplication-baseline-ui.json
 
-  # The web interface (ui/) in five jobs side by side, so neither the Playwright suites nor the
+  # The web interface (ui/) in six jobs side by side, so neither the Playwright suites nor the
   # gates' proofs add to the gates' time (#586): `ui (gates)` runs every gate of
   # `npm --prefix ui run check` and the coverage ratchet; `ui (gate proofs)` builds the interface
   # again (about a second) and runs `prove-gates`, which shows each gate still fails on a
   # violation (split off because the two together ran over the "ui (*)" budget);
-  # `ui (e2e smoke, N/2)` (two shards) and `ui (e2e server)` each build the interface again and
-  # run one Playwright suite, or a shard of it, on Chromium; `ui (visual)` compares screenshots
-  # inside the pinned Playwright image. The required check `ui` waits for the five. They run on
+  # `ui (e2e smoke, N/2)` and `ui (e2e server, N/2)` (two shards each) build the interface again
+  # and run a shard of one Playwright suite on Chromium; `ui (visual)` compares screenshots
+  # inside the pinned Playwright image. The required check `ui` waits for all of them. They run on
   # drafts too, and only when the interface, a tool its gates run or this workflow changed; the
-  # five scope steps are the same (scripts/tests/test_workflows.py).
+  # scope steps are the same (scripts/tests/test_workflows.py).
   # See docs/agent/testing.md, "The ui/ gates".
   ui-gates:
     name: ui (gates)
@@ -317,13 +317,20 @@ jobs:
         run: npm --prefix ui run e2e:smoke -- --shard=${{ matrix.shard }}/2
 
   # The sign-in end to end: a real lakana-server on a fresh SQLite database serves the build
-  # that was just made (Firefox and WebKit run nightly in canary.yml).
+  # that was just made (Firefox and WebKit run nightly in canary.yml). The suite runs in two
+  # shards side by side (Playwright's --shard splits it by file, and each shard starts its own
+  # server), since it took 10.3 minutes of its 10 on the search's pull request (#832); no
+  # file depends on another having run first.
   ui-e2e-server:
-    name: ui (e2e server)
+    name: ui (e2e server, ${{ matrix.shard }}/2)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' }}
     runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -362,7 +369,7 @@ jobs:
         name: Playwright against lakana-server (Chromium)
         run: |
           uv sync --all-packages --locked
-          npm --prefix ui run e2e:server -- --project=chromium
+          npm --prefix ui run e2e:server -- --project=chromium --shard=${{ matrix.shard }}/2
 
   # Screenshots of every screen in light and dark (and the main places at a phone's width),
   # compared with the baselines committed in ui/e2e/visual/screenshots/. They are drawn inside
@@ -434,7 +441,7 @@ jobs:
           failed=0
           for pair in "gates:$GATES" "gate proofs:$GATE_PROOFS" "e2e smoke:$E2E_SMOKE" "e2e server:$E2E_SERVER" "visual:$VISUAL"; do
             if [ "${pair#*:}" != "success" ]; then
-              echo "::error::The job 'ui (${pair%%:*})' ended with '${pair#*:}' (for e2e smoke, one of its shards 'ui (e2e smoke, N/2)'): its log names the failing step."
+              echo "::error::The job 'ui (${pair%%:*})' ended with '${pair#*:}' (for e2e smoke and e2e server, one of its shards 'ui (e2e smoke, N/2)' or 'ui (e2e server, N/2)'): its log names the failing step."
               failed=1
             fi
           done
