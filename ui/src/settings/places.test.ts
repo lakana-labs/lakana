@@ -9,6 +9,7 @@ import {
   placeAt,
   placePath,
   mayCreateEnvironments,
+  mayManagePackageIndexes,
   mayManageRepositories,
   managesEnvironment,
   placeState,
@@ -74,6 +75,7 @@ describe("places", () => {
       "status",
       "environments",
       "repositories",
+      "package-indexes",
       "ci-trust",
       "access",
       "people",
@@ -150,6 +152,7 @@ describe("places", () => {
       "status",
       "environments",
       "repositories",
+      "package-indexes",
       "access",
       "what-i-may-do",
     ]);
@@ -176,6 +179,40 @@ describe("places", () => {
     expect(mayManageRepositories(ADMIN)).toBe(true);
     expect(mayManageRepositories({ ...KIM, readsEnvironments: true })).toBe(false);
     expect(mayManageRepositories({ ...KIM, instanceActions: null })).toBeNull();
+  });
+
+  it("lists Package indexes after Repositories for a reader of an environment", () => {
+    const ids = listedPlaces({ ...KIM, readsEnvironments: true }).map((place) => place.id);
+    expect(ids.slice(ids.indexOf("repositories"), ids.indexOf("repositories") + 2)).toEqual([
+      "repositories",
+      "package-indexes",
+    ]);
+    expect(placeAt("/settings/package-indexes")?.id).toBe("package-indexes");
+    expect(placeAt("/settings/package-indexes/team")?.id).toBe("package-indexes");
+  });
+
+  it("lists it for a manager of indexes who reads no environment", () => {
+    const manager = { ...KIM, instanceActions: new Set(["MANAGE_PACKAGE_INDEX"]) };
+    expect(mayManagePackageIndexes(manager)).toBe(true);
+    expect(listedPlaces(manager).map((place) => place.id)).toEqual([
+      "status",
+      "package-indexes",
+      "access",
+      "what-i-may-do",
+    ]);
+  });
+
+  it("hides it from someone who does neither", () => {
+    expect(mayManagePackageIndexes(KIM)).toBe(false);
+    expect(placeState(real("package-indexes"), KIM)).toBe("hidden");
+  });
+
+  it("waits while whoami is not read", () => {
+    expect(mayManagePackageIndexes({ ...KIM, instanceActions: null })).toBeNull();
+    expect(placeState(real("package-indexes"), { ...KIM, readsEnvironments: null })).toBe(
+      "pending",
+    );
+    expect(placeState(real("package-indexes"), { ...KIM, instanceActions: null })).toBe("pending");
   });
 
   it("lists Status, Access and What I may do for a person who is not an administrator", () => {

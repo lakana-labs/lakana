@@ -1,0 +1,105 @@
+/**
+ * Whether a package index's credential secret is set in each environment the person reads.
+ *
+ * @remarks
+ * "Set" means a secret of that name there is bound to this index, nothing more: the page never
+ * sees the password, so it never promises that a build will sign in. Environments the person may
+ * not read are left out by the server, and the page says nothing about them.
+ * @packageDocumentation
+ */
+import { type JSX, useId } from "react";
+import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
+
+import type { PackageIndexCredentialOut, PackageIndexOut } from "../api";
+import { EnvironmentLabel } from "../shell/EnvironmentLabel";
+import { StatusLabel } from "../status/StatusLabel";
+import type { StatusKind } from "../status/status";
+import "./packageIndexStrings";
+import { useSettingsViewer } from "./viewer";
+
+const P = "settings.packageIndexes.credentials";
+
+/** Each state's glyph. */
+const KINDS: Readonly<Record<PackageIndexCredentialOut["state"], StatusKind>> = {
+  set: "succeeded",
+  not_bound: "warning",
+  missing: "cancelled",
+};
+
+/** Settings › Access › Secrets. */
+const SECRETS_PATH = "/settings/access/secrets";
+
+/** Properties of {@link PackageIndexCredentials}. */
+export interface PackageIndexCredentialsProps {
+  /** The index; the page shows the panel only for one with a credential secret. */
+  readonly index: PackageIndexOut & { readonly credential_secret: string };
+}
+
+/**
+ * The states in a list of facts (its rows open nothing), what to do where the secret is not
+ * set and, for someone who manages secrets, the way to Secrets.
+ *
+ * @param props - The index.
+ * @param props.index - The index, with a credential secret.
+ * @returns The panel.
+ */
+export function PackageIndexCredentials({ index }: PackageIndexCredentialsProps): JSX.Element {
+  const { t } = useTranslation();
+  const title = useId();
+  const managed = new Set(useSettingsViewer().secretEnvironments);
+  const secret = index.credential_secret;
+  const states = index.credential_environments;
+  const unset = (states ?? []).filter((row) => row.state !== "set");
+  // Secrets opens on the first environment to fix that the person manages, else on its own choice.
+  const first = unset.find((row) => managed.has(row.environment));
+  const secrets =
+    first === undefined
+      ? SECRETS_PATH
+      : `${SECRETS_PATH}?${new URLSearchParams({ environment: first.environment }).toString()}`;
+  return (
+    <section className="flat-panel settings-panel" aria-labelledby={title}>
+      <h2 id={title}>{t(`${P}.title`)}</h2>
+      {states === undefined || states.length === 0 ? (
+        <p>{t(states === undefined ? `${P}.olderServer` : `${P}.readsNone`)}</p>
+      ) : (
+        <>
+          <p>{t(`${P}.secret`, { secret })}</p>
+          <p>{t(`${P}.meaning`)}</p>
+          <table className="list list-static">
+            <thead>
+              <tr>
+                <th scope="col">{t(`${P}.environment`)}</th>
+                <th scope="col">{t(`${P}.state`)}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {states.map((row) => (
+                <tr key={row.environment}>
+                  <td>
+                    <span className="row-name">
+                      <EnvironmentLabel environment={row.environment} />
+                    </span>
+                  </td>
+                  <td>
+                    <StatusLabel kind={KINDS[row.state]} label={t(`${P}.states.${row.state}`)} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {unset.length > 0 && (
+            <>
+              <p>{t(`${P}.todo`, { secret })}</p>
+              {managed.size > 0 && (
+                <p>
+                  <Link to={secrets}>{t(`${P}.openSecrets`)}</Link>
+                </p>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

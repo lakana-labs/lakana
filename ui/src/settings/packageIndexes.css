@@ -1,0 +1,13 @@
+/* Settings › Package indexes: the list scrolls in its own region, a name stays whole, and a long
+   URL wraps inside its own cell, down to 320 px. */
+.list-scroll.package-indexes-scroll .list {
+  min-width: 560px;
+}
+
+.list-scroll.package-indexes-scroll .row-name {
+  overflow-wrap: normal;
+}
+
+.package-index-url {
+  overflow-wrap: anywhere;
+}

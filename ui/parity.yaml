@@ -129,11 +129,7 @@
     class: git,
     reason: "after M7: the screen for `index add` comes with #832; until then the CLI and REST API do it",
   }
-"index list":
-  {
-    class: git,
-    reason: "after M7: the screen for `index list` comes with #832; until then the CLI and REST API do it",
-  }
+"index list": { class: ui, part: 8, done: true, note: "Settings › Package indexes" }
 "index remove":
   {
     class: git,
@@ -141,8 +137,10 @@
   }
 "index show":
   {
-    class: git,
-    reason: "after M7: the screen for `index show` comes with #832; until then the CLI and REST API do it",
+    class: ui,
+    part: 8,
+    done: true,
+    note: "an index's page in Settings › Package indexes, with its secret's state per environment",
   }
 "index update":
   {
@@ -590,14 +588,13 @@
 "GET /api/v1/info": { class: read, part: 8, done: true }
 "GET /api/v1/invites": { class: ui, part: 1, done: true }
 "GET /api/v1/package-indexes":
-  {
-    class: git,
-    reason: "after M7: the screen for `index list` comes with #832; until then the CLI and REST API do it",
-  }
+  { class: ui, part: 8, done: true, note: "Settings › Package indexes" }
 "GET /api/v1/package-indexes/{name}":
   {
-    class: git,
-    reason: "after M7: the screen for `index show` comes with #832; until then the CLI and REST API do it",
+    class: ui,
+    part: 8,
+    done: true,
+    note: "an index's page in Settings › Package indexes, with its secret's state per environment",
   }
 "GET /api/v1/principals":
   {

@@ -15,6 +15,7 @@ export type SettingsPlaceId =
   | "status"
   | "environments"
   | "repositories"
+  | "package-indexes"
   | "ci-trust"
   | "access"
   | "people"
@@ -83,6 +84,19 @@ export function mayManageRepositories(viewer: SettingsViewer): boolean | null {
   return viewer.instanceActions === null ? null : viewer.instanceActions.has("MANAGE_REPOSITORY");
 }
 
+/**
+ * Whether the person may register, change and remove package indexes (`MANAGE_PACKAGE_INDEX` on
+ * the instance).
+ *
+ * @param viewer - What the rules know about the person.
+ * @returns The answer; null while not read yet.
+ */
+export function mayManagePackageIndexes(viewer: SettingsViewer): boolean | null {
+  return viewer.instanceActions === null
+    ? null
+    : viewer.instanceActions.has("MANAGE_PACKAGE_INDEX");
+}
+
 /** Whether a place is listed, hidden, or waits for a rule that is not known yet. */
 export type PlaceState = "listed" | "hidden" | "pending";
 
@@ -108,11 +122,11 @@ export interface SettingsPlace {
  * Every place, in list order.
  *
  * @remarks
- * The spec's full order is: Status, Environments, Repositories, CI trust, Access (People, Groups, Grants,
- * Tokens, Secrets, Row filters & masks, Access file, What I may do), Sign-in (Invites, Recovery
- * links), Configuration, Audit log. A new place is one entry here, at its place in that order, plus its
- * loader in `placePages.ts` (kept literal, `as const`, so that file can tell the pages from the
- * groups and refuse a page without a loader).
+ * The spec's full order is: Status, Environments, Repositories, Package indexes, CI trust, Access
+ * (People, Groups, Grants, Tokens, Secrets, Row filters & masks, Access file, What I may do),
+ * Sign-in (Invites, Recovery links), Configuration, Audit log. A new place is one entry here, at
+ * its place in that order, plus its loader in `placePages.ts` (kept literal, `as const`, so that
+ * file can tell the pages from the groups and refuse a page without a loader).
  */
 export const SETTINGS_PLACES = [
   {
@@ -147,6 +161,20 @@ export const SETTINGS_PLACES = [
     below: true,
     visible: (viewer) => {
       const manages = mayManageRepositories(viewer);
+      return viewer.readsEnvironments === null || manages === null
+        ? null
+        : viewer.readsEnvironments || manages;
+    },
+  },
+  {
+    id: "package-indexes",
+    path: "package-indexes",
+    label: "settings.places.packageIndexes",
+    parent: null,
+    kind: "page",
+    below: true,
+    visible: (viewer) => {
+      const manages = mayManagePackageIndexes(viewer);
       return viewer.readsEnvironments === null || manages === null
         ? null
         : viewer.readsEnvironments || manages;

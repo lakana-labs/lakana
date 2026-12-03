@@ -1,0 +1,35 @@
+{
+  "intro": "Package indexes belong to the whole instance: a project names one by its URL, and its builds install from it. Each environment keeps its own copy of an index's credential secret.",
+  "count_one": "{{count}} package index",
+  "count_other": "{{count}} package indexes",
+  "countFirst_one": "The first {{count}} package index",
+  "countFirst_other": "The first {{count}} package indexes",
+  "region": "Package indexes",
+  "url": "URL",
+  "secretHead": "Credential secret",
+  "noCredential": "None",
+  "none": "No package index is registered yet.",
+  "listCommand": "lakana index list",
+  "copyCommand": "Copy the command",
+  "refused": "You may not see the package indexes: that needs reading an environment, or managing package indexes.",
+  "overview": "Overview",
+  "registered": "Registered",
+  "changed": "Last changed",
+  "back": "Back to Package indexes",
+  "credentials": {
+    "title": "Credential in each environment",
+    "secret": "Builds read the credential from the secret {{secret}} in each environment.",
+    "meaning": "“Set” means a secret of that name there is bound to this index; it does not check the password.",
+    "environment": "Environment",
+    "state": "State",
+    "states": {
+      "set": "Set",
+      "not_bound": "Set, but not bound to this index",
+      "missing": "Not set"
+    },
+    "todo": "Where it is not set, someone who manages secrets in that environment creates the secret {{secret}} bound to this index, or binds the one that exists. Until then, a build there that needs this index fails.",
+    "openSecrets": "Open Secrets",
+    "readsNone": "This page cannot say where the secret is set: you read no environment.",
+    "olderServer": "This page cannot say where the secret is set: the server does not say."
+  }
+}

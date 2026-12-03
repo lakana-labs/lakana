@@ -34,6 +34,7 @@ describe("PlaceFold", () => {
       "Status",
       "Environments",
       "Repositories",
+      "Package indexes",
       "CI trust",
       "People",
       "Groups",

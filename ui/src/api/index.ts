@@ -49,6 +49,8 @@ export { describeLink, redeemLink } from "./links";
 export type { LinkDescriptionOut } from "./links";
 export { changeInterfaceState, getInfo, getInterfaceState, listRecent, recordOpened } from "./me";
 export type { InterfaceStateOut, RecentOut } from "./me";
+export { getPackageIndex, listPackageIndexes } from "./packageIndexes";
+export type { PackageIndexCredentialOut, PackageIndexOut } from "./packageIndexes";
 export { addPasskey, signInWithPasskey } from "./passkeys";
 export {
   PICTURE_MAX_BYTES,

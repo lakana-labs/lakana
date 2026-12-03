@@ -61,6 +61,10 @@ asks for with tokens. Delete the file afterwards.
   the secret goes.
 - Anyone who can read an environment can list the indexes: `lakana index list` shows names and
   URLs, never a password.
+- In the web interface, **Settings › Package indexes** lists them. An index's page shows, for
+  each environment you can read, whether its secret is **Set** (a secret of that name there is
+  bound to the index), **Set, but not bound to this index** (bind it, or a build there is
+  refused) or **Not set** (create it there). "Set" does not check the password itself.
 
 ### What the URL may look like
 
