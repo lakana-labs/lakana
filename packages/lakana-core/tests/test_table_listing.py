@@ -1714,6 +1714,20 @@ def test_a_dropped_table_adds_no_language(world: ListingWorld) -> None:
     assert world.listing.text_languages(world.admin, main_language="en").languages == ("en",)
 
 
+def test_the_languages_read_the_tables_once(world: ListingWorld) -> None:
+    _tag_table(world, "dev", "silver", "orders", text_languages=["de"])
+    engine = world.session.get_bind()
+    assert isinstance(engine, Engine)
+    statements = _statements(
+        engine, lambda: world.listing.text_languages(world.admin, main_language="en")
+    )
+    texts = [s for s in statements if "tables.text_language" in s]
+    # one read, which also names each table for the rights check
+    assert len(texts) == 1
+    assert "environments.name" in texts[0]
+    assert not [s for s in statements if s.startswith("SELECT tables.id, tables.text_language")]
+
+
 def test_one_environment_only(world: ListingWorld) -> None:
     _tag_table(world, "dev", "silver", "orders", text_languages=["de"])
     _tag_table(world, "prod", "gold", "sales", text_languages=["fr"])

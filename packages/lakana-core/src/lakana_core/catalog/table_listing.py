@@ -23,7 +23,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from sqlalchemy import ColumnElement, Row, Select, distinct, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable, permits_each
 from lakana_core.catalog.glossary import MAIN_TEXT_LANGUAGE
@@ -879,15 +879,11 @@ class TableListing:
         """
         ids = self._environments(p, environment)
         found = {main_language}
-        allowed = self._readable(p, [Namespace.environment_id.in_(ids)])
-        for table_id, own, translated in self._session.execute(
-            select(Table.id, Table.text_language, Table.text_languages)
-            .join(Namespace, Namespace.id == Table.namespace_id)
-            .where(Namespace.environment_id.in_(ids))
+        for row in self._readable_rows(
+            p, [Namespace.environment_id.in_(ids)], Table.text_language, Table.text_languages
         ):
-            if table_id in allowed:
-                found.add(own or main_language)
-                found.update(translated or ())
+            found.add(row[-2] or main_language)
+            found.update(row[-1] or ())
         names = self._session.execute(
             select(Environment.id, Environment.name).where(Environment.id.in_(ids))
         ).all()
@@ -967,8 +963,33 @@ class TableListing:
         set of uuid.UUID
             The ids of the tables `p` holds ``READ_TABLE`` on.
         """
+        return {row[0] for row in self._readable_rows(p, filters)}
+
+    def _readable_rows(
+        self,
+        p: PrincipalRef,
+        filters: Sequence[ColumnElement[bool]],
+        *columns: InstrumentedAttribute[Any],
+    ) -> Sequence[Row[*tuple[Any, ...]]]:
+        """Read the filtered tables `p` may read, with more columns, in one read and one batch.
+
+        Parameters
+        ----------
+        p
+            The caller.
+        filters
+            The conditions on the table, its namespace and its environment.
+        *columns
+            Further columns of the same rows.
+
+        Returns
+        -------
+        sequence of Row
+            ``(table id, environment, path, name, *columns)`` of each table `p` holds
+            ``READ_TABLE`` on.
+        """
         rows = self._session.execute(
-            select(Table.id, Environment.name, Namespace.path, Table.name)
+            select(Table.id, Environment.name, Namespace.path, Table.name, *columns)
             .join(Namespace, Namespace.id == Table.namespace_id)
             .join(Environment, Environment.id == Namespace.environment_id)
             .where(*filters)
@@ -976,9 +997,9 @@ class TableListing:
         answers = permits_each(
             self._authz,
             p,
-            [(Action.READ_TABLE, _table_scope(env, path, name)) for _, env, path, name in rows],
+            [(Action.READ_TABLE, _table_scope(env, path, name)) for _, env, path, name, *_ in rows],
         )
-        return {row[0] for row, may_read in zip(rows, answers, strict=True) if may_read}
+        return [row for row, may_read in zip(rows, answers, strict=True) if may_read]
 
     def _scan(
         self,
