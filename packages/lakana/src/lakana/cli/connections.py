@@ -808,6 +808,7 @@ def show(ctx: typer.Context, name: str, env: _ENV = None) -> None:
         f"{_output.inline(connection.created_by or '(unknown)')}",
         f"Updated:     {connection.updated_at.isoformat()}",
     ]
+    # codeql[py/clear-text-logging-sensitive-data] -- `secret` is a secret's name, not a value
     sys.stdout.write(_output.safe_text("\n".join(lines)) + "\n")
     last = connection.last_test
     advice = next_step(last.outcome) if last is not None and last.state == "done" else None

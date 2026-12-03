@@ -36,6 +36,7 @@ def seeds(name: str) -> dict[str, bytes]:
     """
     texts = json.loads((SEEDS / f"{name}.json").read_text(encoding="utf-8"))
     encoded = (text.encode("utf-8", "surrogatepass") for text in texts)
+    # nosemgrep: insecure-hash-algorithm-sha1 -- libFuzzer's file naming, not security
     return {hashlib.sha1(data, usedforsecurity=False).hexdigest(): data for data in encoded}
 
 

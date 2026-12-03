@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, String, Uuid, text
+from sqlalchemy import CheckConstraint, ForeignKey, Index, String, Uuid, and_, column, text
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -40,7 +40,7 @@ def _live_grant_index(kind: SecurableKind) -> Index:
     Index
         `ux_grants_live_<kind>`. Migration `0080` creates the same, written out on its own.
     """
-    condition = text(f"revoked_at IS NULL AND kind = '{kind.name}'")
+    condition = and_(column("revoked_at").is_(None), column("kind") == kind.name)
     return Index(
         f"ux_grants_live_{kind.name.lower()}",
         *(text(e) for e in (*_SUBJECT_AND_ACCESS, *LIVE_GRANT_TARGETS[kind])),
