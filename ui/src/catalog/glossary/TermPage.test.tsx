@@ -163,7 +163,7 @@ describe("TermPage", () => {
     expect(within(tableRow as HTMLElement).queryByText("›")).not.toBeInTheDocument();
     expect(within(columnRow as HTMLElement).queryByRole("link")).not.toBeInTheDocument();
     expect(columnRow).toHaveTextContent("gold.sales.fact_sales");
-    expect(columnRow).toHaveTextContent("The table no longer has this column");
+    expect(columnRow).toHaveTextContent("No longer in prod");
     expect(columnRow?.querySelector(".second")).toHaveTextContent("gone");
     expect(within(columnRow as HTMLElement).queryByText("›")).not.toBeInTheDocument();
   });
