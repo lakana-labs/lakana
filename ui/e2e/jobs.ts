@@ -1022,11 +1022,11 @@ export async function stubWaitingJob(page: Page): Promise<void> {
 /**
  * Signs in as an administrator and answers the job, run and task pages like a server would: the
  * job with its schedule, pause and resume, Send a test and the delivery it queues, and a task's
- * history (the timed-out task's, for every task); its runs newest first (the running run, a run Run now
- * or Resume queued, the failed run); each run, its cancel and its resume (the running run reads
- * cancelled once its cancel was asked for); a task's log, the timed-out task's in three pieces;
- * the query of a failed check's rows; a 404 with its sentence for {@link MISSING_ID}; every run,
- * the ended ones on a second page; and the deploys of {@link ENV} with a rollback.
+ * history (the timed-out task's, for every task); its runs newest first (the running run, a run
+ * Run now or Resume queued, the failed run); each run, its cancel and its resume (the running run
+ * reads cancelled once its cancel was asked for); a task's log, the timed-out task's in three
+ * pieces; the query of a failed check's rows; a 404 with its sentence for {@link MISSING_ID};
+ * every run, the ended ones on a second page; and the deploys of {@link ENV} with a rollback.
  *
  * @param page - The page.
  * @returns The mutating requests that reached the stubs, in order, as `METHOD path`.

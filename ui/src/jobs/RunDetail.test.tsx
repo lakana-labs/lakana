@@ -2,7 +2,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import i18next from "i18next";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { RunOut } from "../api/jobs";
 import { aFailure, aJobRun, aNotification, aTask, JOB_RUN_ID } from "../test/jobs";
@@ -75,19 +75,23 @@ async function settle(): Promise<void> {
 
 /**
  * Lets the run's answer and the notifications' chunk arrive under fake timers, which
- * `findByRole` would wait on for ever.
+ * `findByRole` would wait on for ever: waits in real time (`vi.waitFor` keeps the real timers),
+ * letting the answers in flight arrive between its tries.
  *
  * @returns The table of the notifications.
  */
 async function shownTable(): Promise<HTMLElement> {
-  for (let turn = 0; turn < 20; turn += 1) {
-    await settle();
-    const table = screen.queryByRole("table", { name: "Notifications" });
-    if (table !== null) {
+  return vi.waitFor(
+    async () => {
+      await settle();
+      const table = screen.queryByRole("table", { name: "Notifications" });
+      if (table === null) {
+        throw new Error("no table of notifications");
+      }
       return table;
-    }
-  }
-  throw new Error("no table of notifications");
+    },
+    { timeout: 10_000, interval: 20 },
+  );
 }
 
 /**
@@ -194,6 +198,11 @@ const FAILED: RunOut = aJobRun({
       rows_written: 2_500_000,
     }),
   ],
+});
+
+// The notifications' chunk, loaded before the tests that wait for it under fake timers.
+beforeAll(async () => {
+  await import("./RunNotifications");
 });
 
 afterEach(() => {
