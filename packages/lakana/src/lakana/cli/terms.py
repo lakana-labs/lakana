@@ -27,6 +27,14 @@ _OWNER = Annotated[str | None, typer.Option("--owner", help="Only terms with exa
 _REPOSITORY = Annotated[
     str | None, typer.Option("--repository", help="Only terms this repository defines.")
 ]
+_SEARCH = Annotated[
+    str | None,
+    typer.Option(
+        "--search",
+        metavar="TEXT",
+        help="Only terms whose key, name, synonym or definition contains TEXT.",
+    ),
+]
 
 
 @term_app.command("list")
@@ -34,6 +42,7 @@ def list_terms(
     ctx: typer.Context,
     owner: _OWNER = None,
     repository: _REPOSITORY = None,
+    search: _SEARCH = None,
     lang: _LANG = None,
     env: _ENV = None,
 ) -> None:
@@ -47,6 +56,8 @@ def list_terms(
         Only terms with this owner.
     repository
         Only terms of this repository.
+    search
+        Only terms whose text contains this.
     lang
         The language of the texts.
     env
@@ -55,17 +66,21 @@ def list_terms(
     state = state_of(ctx)
     environment = resolve_environment(state, env)
     terms = list(
-        state.client().terms.iter(environment, owner=owner, repository=repository, lang=lang)
+        state.client().terms.iter(
+            environment, owner=owner, repository=repository, q=search, lang=lang
+        )
     )
     if not terms and state.output != "json":
-        _output.emit(state, _no_terms(environment, owner, repository))
+        _output.emit(state, _no_terms(environment, owner, repository, search))
         return
     _output.emit(
         state, terms, columns=["key", "name", "owner", "repository"], droppable=["repository"]
     )
 
 
-def _no_terms(environment: str, owner: str | None, repository: str | None) -> str:
+def _no_terms(
+    environment: str, owner: str | None, repository: str | None, search: str | None
+) -> str:
     """Say why `term list` found nothing: the filters, or a glossary without terms.
 
     Parameters
@@ -76,6 +91,8 @@ def _no_terms(environment: str, owner: str | None, repository: str | None) -> st
         The `--owner` filter, if given.
     repository
         The `--repository` filter, if given.
+    search
+        The `--search` text, if given.
 
     Returns
     -------
@@ -83,7 +100,7 @@ def _no_terms(environment: str, owner: str | None, repository: str | None) -> st
         The message, safe to print.
     """
     where = _output.inline(environment)
-    filters = {"owner": owner, "repository": repository}
+    filters = {"owner": owner, "repository": repository, "search": search}
     given = {name: value for name, value in filters.items() if value is not None}
     if not given:
         return f"No terms in {where}. A repository defines them in glossary/*.yaml: {_GLOSSARY_URL}"

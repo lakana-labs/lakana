@@ -67,6 +67,14 @@ def list_terms(
     env: str,
     owner: str | None = Query(default=None, description="Only terms with exactly this owner."),
     repository: str | None = Query(default=None, description="Only terms this repository defines."),
+    q: str | None = Query(
+        default=None,
+        description=(
+            "Only terms whose key, name, synonym or definition contains this text, in the main "
+            "language or yours, ignoring case; 1 to 200 characters. Send the same q with each "
+            "cursor."
+        ),
+    ),
     lang: str | None = Query(default=None, description=LANG_DESCRIPTION),
     limit: int = Query(default=100, ge=1, le=200),
     cursor: str | None = Query(default=None, max_length=512),
@@ -82,8 +90,9 @@ def list_terms(
     does not exist. A link appears only when you may read its table, or when its table does not
     exist (`missing: true`). Answers 404 when the environment does not exist and you may read
     environments, and 422 for a `lang` that is not a language tag, a cursor this list did
-    not issue, a `repository` over 255 characters, or an `owner` or `repository` with a
-    control, format or surrogate character or a line separator (such as NUL).
+    not issue, a `repository` over 255 characters, an `owner` or `repository` with a
+    control, format or surrogate character or a line separator (such as NUL), or a `q` that is
+    empty, over 200 characters or holds a control, format or surrogate character.
 
     Parameters
     ----------
@@ -95,6 +104,8 @@ def list_terms(
         Only terms with this owner.
     repository
         Only terms of this repository.
+    q
+        Only terms whose text contains this.
     lang
         The language of the texts.
     limit
@@ -119,6 +130,7 @@ def list_terms(
             env,
             owner=owner,
             repository=repository,
+            q=q,
             languages=reader_languages(request, lang, principal, main_language),
             limit=limit,
             cursor=cursor,

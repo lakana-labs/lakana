@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable
 from lakana_core.catalog.glossary import MAIN_TEXT_LANGUAGE
+from lakana_core.catalog.search import term_ids_matching
 from lakana_core.errors import NotFoundError, ValidationError
 from lakana_core.identifiers import TableRef
 from lakana_core.languages import DEFAULT_MAIN_LANGUAGE, lookup_chain
@@ -543,11 +544,17 @@ class GlossaryService:
         *,
         owner: str | None = None,
         repository: str | None = None,
+        q: str | None = None,
         languages: Sequence[str] = (),
         limit: int = 100,
         cursor: str | None = None,
     ) -> Page[TermView]:
         """List an environment's terms, sorted by id.
+
+        A search text `q` narrows the list to the terms the environment search finds by their key,
+        name, synonym or definition, in the main language and the reader's languages; the list
+        stays sorted by key and paged, not ranked. A cursor is valid only with the same `q` the
+        page was asked with: it carries the key only.
 
         Parameters
         ----------
@@ -559,6 +566,9 @@ class GlossaryService:
             Only the terms of this owner.
         repository
             Only the terms this repository deployed.
+        q
+            Only the terms whose text contains this, ignoring case; 1 to 200 characters after
+            trimming.
         languages
             The reader's canonical languages, most wanted first.
         limit
@@ -579,10 +589,11 @@ class GlossaryService:
             If it does not exist.
         ValidationError
             If `limit` is below 1, `cursor` is not one of this list, or a filter is longer than
-            any stored value or has a control character.
+            any stored value or has a control character, or `q` is empty, too long or has one.
         """
         _check_lookup("owner filter", owner, None, environment)
         _check_lookup("repository filter", repository, _MAX_REPOSITORY, environment)
+        _check_lookup("search text", q, None, environment)
         env = self._read_environment(p, environment)
         query = select(GlossaryTerm).where(GlossaryTerm.environment_id == env.id)
         if owner is not None:
@@ -591,6 +602,9 @@ class GlossaryService:
             query = query.join(Repository, Repository.id == GlossaryTerm.repository_id).where(
                 Repository.name == repository
             )
+        if q is not None:
+            matching = term_ids_matching(env.id, q, languages, self._main_language)
+            query = query.where(GlossaryTerm.id.in_(matching))
         page = by_key(
             self._session,
             query,

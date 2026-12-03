@@ -143,3 +143,25 @@ def test_iter_stops_on_a_cursor_the_server_repeats() -> None:
     terms = _terms({"items": [_TERM], "next_cursor": "c1"}, [])
     with pytest.raises(InvalidResponse, match="same page cursor twice"):
         list(terms.iter("dev"))
+
+
+def test_list_sends_q() -> None:
+    sent: list[httpx.Request] = []
+    _terms({"items": [], "next_cursor": None}, sent).list("dev", q="net 50%")
+    assert dict(sent[0].url.params) == {"q": "net 50%"}
+
+
+def test_iter_keeps_q_across_pages() -> None:
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        cursor = None if request.url.params.get("cursor") else "c1"
+        return httpx.Response(200, json={"items": [_TERM], "next_cursor": cursor})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler), base_url=_CONFIG.url)
+    terms = Terms(HttpTransport(_CONFIG, http_client=client))
+
+    assert [t.key for t in terms.iter("dev", q="net")] == ["net_revenue", "net_revenue"]
+    assert [r.url.params.get("q") for r in sent] == ["net", "net"]
+    assert sent[1].url.params.get("cursor") == "c1"
