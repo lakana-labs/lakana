@@ -8,6 +8,7 @@ import {
   readView,
   sortedBy,
   viewQuery,
+  VIEW_KINDS,
   viewSearch,
   type CatalogView,
 } from "./view";
@@ -167,6 +168,14 @@ describe("catalog view", () => {
     expect(viewSearch({ ...view, view: "all" })).toBe("?env=prod&ns=gold.sales");
     expect(read("view=expiring").view).toBe("expiring");
     expect(read("view=orphans").view).toBe("orphans");
+  });
+
+  it("reads and writes the glossary view", () => {
+    const view = read("env=prod&view=glossary&q=revenue");
+
+    expect(view).toMatchObject({ view: "glossary", environment: "prod", q: "revenue" });
+    expect(viewSearch(view)).toBe("?env=prod&view=glossary&q=revenue");
+    expect(VIEW_KINDS).toEqual(["all", "glossary", "dropped", "expiring", "orphans"]);
   });
 
   it("reads an unknown view as all", () => {

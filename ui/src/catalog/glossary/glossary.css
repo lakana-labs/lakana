@@ -1,0 +1,18 @@
+/* A term's definition in the list: two lines at most; the whole text is in the term's page. */
+.glossary-definition {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* A term's key under its name, as a table's namespace is under its name. */
+.glossary-view .second {
+  font-family: var(--font-mono);
+}
+
+/* Five columns of text need room before the region scrolls sideways. */
+.list-scroll.glossary-scroll .list {
+  min-width: 560px;
+}

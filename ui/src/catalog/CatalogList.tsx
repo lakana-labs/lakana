@@ -426,7 +426,13 @@ export function CatalogList(): JSX.Element {
             {notice === null && (
               <>
                 <ViewSwitch view={view} />
-                {onAll && <CatalogSearch view={view} onSearch={search} />}
+                {(onAll || view.view === "glossary") && (
+                  <CatalogSearch
+                    view={view}
+                    onSearch={search}
+                    {...(onAll ? {} : { label: t("catalog.glossary.search") })}
+                  />
+                )}
                 <div className="catalog-bar">
                   <div className="catalog-result-line">
                     <p className="catalog-result" role="status" tabIndex={-1} ref={resultLine}>

@@ -6,11 +6,17 @@
 import { TABLE_SORTS } from "../api/catalog";
 import type { ListTablesQuery, SortOrder, TableSort } from "../api/catalog";
 
-/** What the Catalog shows: every table, or one of the lists that need an environment. */
-export type CatalogViewKind = "all" | "dropped" | "expiring" | "orphans";
+/** What the Catalog shows: every table, or the glossary or one of the lists that need an environment. */
+export type CatalogViewKind = "all" | "glossary" | "dropped" | "expiring" | "orphans";
 
 /** Every view, in the order the switch shows them. */
-export const VIEW_KINDS: readonly CatalogViewKind[] = ["all", "dropped", "expiring", "orphans"];
+export const VIEW_KINDS: readonly CatalogViewKind[] = [
+  "all",
+  "glossary",
+  "dropped",
+  "expiring",
+  "orphans",
+];
 
 /** The place, the view, the search and the sort of the list. */
 export interface CatalogView {
@@ -18,7 +24,7 @@ export interface CatalogView {
   readonly environment: string | null;
   /** The dotted namespace shown; null for all, and always null without an environment. */
   readonly namespace: string | null;
-  /** Which list is shown; the search and the sort belong to `all`. */
+  /** Which list is shown; the sort belongs to `all`, the search to `all` and `glossary`. */
   readonly view: CatalogViewKind;
   /** The search text; empty for none. */
   readonly q: string;

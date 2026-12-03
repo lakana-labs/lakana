@@ -7,6 +7,7 @@ import type { JSX } from "react";
 
 import type { CatalogNode } from "../tree";
 import type { CatalogView } from "../view";
+import { GlossaryView } from "../glossary/GlossaryView";
 import { ChooseEnvironment } from "./ChooseEnvironment";
 import { DroppedView } from "./DroppedView";
 import { ExpiringView } from "./ExpiringView";
@@ -24,7 +25,7 @@ export interface ViewBodyProps {
 
 /**
  * Renders the list of the view: the choice of an environment while there is none, else the
- * list of that environment, or of its namespace.
+ * list of that environment (the glossary: always the whole environment's), or of its namespace.
  *
  * @param props - The view and the tree.
  * @param props.view - The view.
@@ -35,6 +36,9 @@ export interface ViewBodyProps {
 export default function ViewBody({ view, root, onChanged }: ViewBodyProps): JSX.Element {
   if (view.environment === null) {
     return <ChooseEnvironment view={view} root={root} />;
+  }
+  if (view.view === "glossary") {
+    return <GlossaryView key={view.environment} environment={view.environment} q={view.q} />;
   }
   if (view.view === "expiring") {
     return <ExpiringView environment={view.environment} namespace={view.namespace} />;

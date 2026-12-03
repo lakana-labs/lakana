@@ -122,6 +122,12 @@ Related:     gross_revenue — Gross revenue
 Named by:    (none)
 ```
 
+In the web interface, **Catalog → Glossary** lists an environment's terms with their keys,
+definitions and owners; choose the environment first. The search field above the list searches the
+terms by key, name, synonym or definition, and the same text stays in the field when you switch
+back to **All tables**. A term shows in your language where it has a text in it, else in the main
+language.
+
 `lakana term list` lists all terms. A table shows the terms that point to it, and to each of its
 columns, in a `Terms:` section of `table get`:
 
