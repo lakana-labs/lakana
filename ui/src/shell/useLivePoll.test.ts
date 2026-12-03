@@ -1,4 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
+import i18next from "i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "../api";
@@ -161,6 +162,77 @@ describe("useLivePoll", () => {
     expect(load).toHaveBeenCalledTimes(2);
     await tick(5000);
     expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it("reads at once and shows the answer under StrictMode's second mount", async () => {
+    const load = vi.fn(() => Promise.resolve("a"));
+    const { result } = renderHook(() => useLivePoll(load, { everyMs: 30_000, active: true }), {
+      reactStrictMode: true,
+    });
+    await tick(0);
+
+    expect(result.current.data).toBe("a");
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads again at once when the language changes before the first answer", async () => {
+    let answer: (value: string) => void = () => undefined;
+    const load = vi
+      .fn<() => Promise<string>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      )
+      .mockResolvedValue("b");
+    const { result } = renderHook(() => useLivePoll(load, { everyMs: 30_000, active: true }));
+    await tick(0);
+    expect(load).toHaveBeenCalledTimes(1);
+    const language = i18next.language;
+    try {
+      await act(async () => {
+        await i18next.changeLanguage("fr");
+      });
+      await tick(0);
+      answer("a");
+      await tick(0);
+
+      expect(load).toHaveBeenCalledTimes(2);
+      expect(result.current.data).toBe("b");
+    } finally {
+      await act(async () => {
+        await i18next.changeLanguage(language);
+      });
+    }
+  });
+
+  it("reads at once when the interval changes while a read is still out", async () => {
+    let answer: (value: string) => void = () => undefined;
+    const load = vi
+      .fn<() => Promise<string>>()
+      .mockResolvedValueOnce("a")
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      )
+      .mockResolvedValue("c");
+    const { result, rerender } = renderHook(
+      ({ everyMs }) => useLivePoll(load, { everyMs, active: true }),
+      { initialProps: { everyMs: 1000 } },
+    );
+    await tick(1000);
+    expect(load).toHaveBeenCalledTimes(2);
+
+    rerender({ everyMs: 5000 });
+    await tick(0);
+    answer("b");
+    await tick(0);
+
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(result.current.data).toBe("c");
   });
 
   it("doubles the wait after each failure up to a minute and keeps the last data as stale", async () => {

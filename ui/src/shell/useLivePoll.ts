@@ -65,8 +65,10 @@ export function useLivePoll<T>(
     round: -1,
   });
   const [round, setRound] = useState(0);
-  // The chain the last reads belong to: the same `load` and `reload` round, still active. A new
-  // interval alone goes on with it, after a wait; anything else starts with a read.
+  // The chain whose last read settled while it was current, with no read of it still out: the same
+  // `load` and `reload` round, still active. A new interval alone goes on with it, after a wait;
+  // anything else (the first mount, StrictMode's second one, a language switch or an interval
+  // change before an answer) starts with a read.
   const chain = useRef<{ readonly load: () => Promise<T>; readonly round: number } | null>(null);
   useEffect(() => {
     if (!active) {
@@ -74,7 +76,6 @@ export function useLivePoll<T>(
       return undefined;
     }
     const goingOn = chain.current?.load === load && chain.current.round === round;
-    chain.current = { load, round };
     let latest = true;
     let reading = false;
     let failed = 0;
@@ -92,10 +93,12 @@ export function useLivePoll<T>(
     function read(): void {
       clearTimeout(timer);
       reading = true;
+      chain.current = null;
       load().then(
         (data) => {
           reading = false;
           if (latest) {
+            chain.current = { load, round };
             failed = 0;
             setState({ data, error: null, failure: null, failures: 0, round });
             schedule();
@@ -104,6 +107,7 @@ export function useLivePoll<T>(
         (cause: unknown) => {
           reading = false;
           if (latest) {
+            chain.current = { load, round };
             failed += 1;
             setState((previous) => ({
               data: previous.data,
