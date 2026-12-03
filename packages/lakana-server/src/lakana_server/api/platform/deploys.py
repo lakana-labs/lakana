@@ -8,6 +8,7 @@ from __future__ import annotations
 import dataclasses
 import uuid
 from collections.abc import Iterable, Sequence
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
@@ -449,6 +450,19 @@ def get_project_version(
     env: str,
     project_version_id: uuid.UUID,
     request: Request,
+    sql: bool = Query(
+        default=True,
+        description="`false` leaves out every asset's and check's SQL and records nothing; "
+        "each entry still says whether its SQL would be shown.",
+    ),
+    asset: str | None = Query(
+        default=None,
+        description="Only this asset's SQL (by table) is answered, and only its file is recorded.",
+    ),
+    check: str | None = Query(
+        default=None,
+        description="Only this check's SQL (by name) is answered, and only its file is recorded.",
+    ),
     principal: PrincipalRef = Depends(get_principal),
     service: DeployService = Depends(get_deploy_service),
 ) -> ProjectVersionOut:
@@ -466,6 +480,14 @@ def get_project_version(
     Each file shown is recorded in the audit log (`SOURCE_VIEWED`); when that fails, the answer
     is 503 and shows nothing.
 
+    To record only the sources someone opens, ask for less: `sql=false` leaves out every asset's
+    and check's SQL and records nothing, and `asset` (a table) or `check` (a check's name) answers
+    only that entry's SQL and records only its file. Every entry still carries `content_reason`,
+    `content_message`, `hidden_credentials` and `credential_message`, as without them. More than
+    one of `sql=false`, `asset` and `check`, or one of them sent twice, is a 422; an asset or
+    check the version does not have is a 404. `deployed_by_name` names who first deployed the
+    version, and is `null` once that principal is deleted.
+
     Every value that looks like a credential, in the SQL, in `config` (from `lakana.yaml`), in an
     asset's `metadata` and in a check's `description`, is shown as `••••`, as the deploy stored
     it; an entry's `hidden_credentials` and `credential_message` say how many and why, and
@@ -482,6 +504,12 @@ def get_project_version(
         The project version's id.
     request
         The request; its app holds the audit window.
+    sql
+        `False` asks for no SQL.
+    asset
+        The one asset, by table, whose SQL is asked for.
+    check
+        The one check, by name, whose SQL is asked for.
     principal
         The authenticated caller.
     service
@@ -491,12 +519,28 @@ def get_project_version(
     -------
     ProjectVersionOut
         The project version.
+
+    Raises
+    ------
+    ValidationError
+        If more than one of `sql=false`, `asset` and `check` is sent, or one of them twice.
     """
+    if any(len(request.query_params.getlist(name)) > 1 for name in ("sql", "asset", "check")):
+        raise ValidationError("Send each of sql, asset and check at most once.")
+    if (not sql) + (asset is not None) + (check is not None) > 1:
+        raise ValidationError("Ask for at most one of sql=false, asset and check.")
+    entry: tuple[Literal["asset", "check"], str] | None = None
+    if asset is not None:
+        entry = ("asset", asset)
+    elif check is not None:
+        entry = ("check", check)
     view = service.job_version(
         principal,
         env,
         project_version_id,
         window_minutes=request.app.state.settings.view_audit.window_minutes,
+        sql=sql,
+        entry=entry,
     )
     return ProjectVersionOut(
         id=view.id,
@@ -508,6 +552,7 @@ def get_project_version(
         deployed_by=view.deployed_by,
         created_at=view.created_at,
         manifest=view.manifest,
+        deployed_by_name=view.deployed_by_name,
     )
 
 

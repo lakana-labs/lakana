@@ -18,7 +18,7 @@ import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from sqlalchemy import (
     Integer,
@@ -83,6 +83,7 @@ from lakana_core.connections.service import missing_connections
 from lakana_core.db import db_now
 from lakana_core.errors import ConflictError, GraphBusyError, NotFoundError, ValidationError
 from lakana_core.identifiers import NamespacePath, TableRef, check_new_name, shown
+from lakana_core.identity.named import principal_name
 from lakana_core.identity.sessions import require_step_up
 from lakana_core.jobs.audit import start_detail
 from lakana_core.jobs.cron import next_fire_after
@@ -607,6 +608,48 @@ def _gate_content(
     entry["credential_message"] = hidden_message(hidden)
     entry["content_reason"] = None if reason is None else reason.value
     entry["content_message"] = None if reason is None else REASON_MESSAGES[reason]
+
+
+def _keep_asked_content(
+    manifest: dict[str, Any], entry: tuple[Literal["asset", "check"], str] | None
+) -> set[tuple[str, str]]:
+    """Keep the SQL of the one entry asked for, or of none, and say which file is then shown.
+
+    Parameters
+    ----------
+    manifest
+        The version's filtered manifest, after the content gate (`_gate_content`); its entries
+        are changed in place.
+    entry
+        The asset (by its table) or check (by its name) whose SQL is asked for; `None` asks for
+        no SQL at all.
+
+    Returns
+    -------
+    set of tuple of str
+        The `(table, path)` of the file still shown: the asked entry's when the gate shows it,
+        else none.
+
+    Raises
+    ------
+    NotFoundError
+        If `entry` names no asset or check of the filtered manifest.
+    """
+    asked: dict[str, Any] | None = None
+    if entry is not None:
+        kind, name = entry
+        key, listed = ("table", "assets") if kind == "asset" else ("name", "checks")
+        asked = next((item for item in manifest.get(listed, []) if item.get(key) == name), None)
+        if asked is None:
+            raise NotFoundError(f"No {kind} '{shown(name)}' in this project version.")
+    for item in (*manifest["assets"], *manifest.get("checks", [])):
+        if item is not asked:
+            for key in _CONTENT_KEYS:
+                item.pop(key, None)
+    if asked is None or asked["content_reason"] is not None:
+        return set()
+    # The gate shows only an entry whose table and path are strings (`_gate_content`).
+    return {(asked["table"], asked["path"])}
 
 
 class _ReadableNames:
@@ -1144,6 +1187,8 @@ class JobVersionView:
         When it was first recorded.
     manifest
         The manifest, with withheld parts removed (see `DeployService`).
+    deployed_by_name
+        The name of who first deployed it; `None` when unset or once that principal is deleted.
     """
 
     id: uuid.UUID
@@ -1155,6 +1200,7 @@ class JobVersionView:
     deployed_by: uuid.UUID | None
     created_at: datetime
     manifest: dict[str, Any]
+    deployed_by_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -3400,6 +3446,8 @@ class DeployService:
         *,
         window_minutes: int,
         session_factory: Callable[[], Session] | None = None,
+        sql: bool = True,
+        entry: tuple[Literal["asset", "check"], str] | None = None,
     ) -> JobVersionView:
         """Show a project version's manifest, withholding what the reader may not see.
 
@@ -3428,6 +3476,13 @@ class DeployService:
         is recorded as `SOURCE_VIEWED` first, once per reader, table, commit and path within the
         window, and nothing is returned when that fails.
 
+        A reader may ask for less SQL, so that only the source someone opens is recorded: with
+        `sql=False` no entry keeps `sql` or `normalized_sql` and nothing is recorded; with
+        `entry`, only that asset or check keeps them, and only its file is recorded (nothing when
+        it is withheld). The gate, the hiding and every count run as without them, so each entry
+        keeps `content_reason`, `content_message`, `hidden_credentials` and
+        `credential_message`.
+
         Parameters
         ----------
         p
@@ -3441,6 +3496,11 @@ class DeployService:
         session_factory
             Opens the session the audit rows are written on; `sessions_like` of this service's
             session when `None`.
+        sql
+            `False` leaves out every asset's and check's SQL and records nothing.
+        entry
+            ``("asset", table)`` or ``("check", name)``: only that entry's SQL is answered, and
+            only its file is recorded.
 
         Returns
         -------
@@ -3449,13 +3509,18 @@ class DeployService:
 
         Raises
         ------
+        ValidationError
+            If both `sql=False` and `entry` are given.
         PermissionDenied
             Without READ_ENVIRONMENT.
         NotFoundError
-            If no such project version exists in this environment.
+            If no such project version exists in this environment, or `entry` names no asset
+            or check of the filtered manifest.
         AuditUnavailableError
             If a `SOURCE_VIEWED` row could not be written; nothing is returned.
         """
+        if not sql and entry is not None:
+            raise ValidationError("Ask for at most one of no SQL, one asset and one check.")
         env = self._authorize_read(p, environment)
         row = self._session.execute(
             select(JobVersion, Repository.name)
@@ -3502,21 +3567,21 @@ class DeployService:
         )
         assets = []
         hidden_assets: set[str] = set()
-        for entry in manifest.get("assets", []):
-            entry = dict(entry)
-            unreadable = [r for r in entry.get("references", []) if not may_read(r)]
+        for item in manifest.get("assets", []):
+            item = dict(item)
+            unreadable = [r for r in item.get("references", []) if not may_read(r)]
             if unreadable:
                 for key in _HIDDEN_KEYS:
-                    entry.pop(key, None)
-                entry["hidden_references"] = len(unreadable)
-                hidden_assets.add(entry["table"])
+                    item.pop(key, None)
+                item["hidden_references"] = len(unreadable)
+                hidden_assets.add(item["table"])
             else:
-                entry["hidden_references"] = 0
-            if isinstance(entry.get("model"), Mapping):
-                entry["model"], entry["hidden_model_references"] = _visible_model(
-                    may_read, entry["model"]
+                item["hidden_references"] = 0
+            if isinstance(item.get("model"), Mapping):
+                item["model"], item["hidden_model_references"] = _visible_model(
+                    may_read, item["model"]
                 )
-            table, path = entry.get("table"), entry.get("path")
+            table, path = item.get("table"), item.get("path")
             file = (
                 files.get((table, path))
                 if isinstance(table, str) and isinstance(path, str)
@@ -3528,8 +3593,8 @@ class DeployService:
                 reason = DefinitionReason.RESTRICTED
             else:
                 reason = None
-            _gate_content(entry, reason, shown_files, hider, ("metadata",))
-            assets.append(entry)
+            _gate_content(item, reason, shown_files, hider, ("metadata",))
+            assets.append(item)
         manifest["assets"] = assets
         if "checks" in manifest:
             manifest["checks"] = _visible_checks(
@@ -3547,6 +3612,8 @@ class DeployService:
         visible = [name for name in inputs if may_read(name)]
         manifest["external_inputs"] = visible
         manifest["hidden_external_inputs"] = len(inputs) - len(visible)
+        if not sql or entry is not None:
+            shown_files = _keep_asked_content(manifest, entry)
         factory = session_factory if session_factory is not None else sessions_like(self._session)
         shown = []
         for table, path in sorted(shown_files):
@@ -3570,6 +3637,7 @@ class DeployService:
             deployed_by=version.deployed_by,
             created_at=version.created_at,
             manifest=manifest,
+            deployed_by_name=principal_name(self._session, version.deployed_by),
         )
 
     def orphans(

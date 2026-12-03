@@ -1589,6 +1589,7 @@ An immutable, validated commit for one environment.
 | `deployed_by` | `str | None` | Who first deployed it. |
 | `created_at` | `datetime` | When. |
 | `manifest` | `dict[str, Any]` | The (caller-filtered) manifest. |
+| `deployed_by_name` | `str | None` | The name of who first deployed it; `None` once that principal is deleted, and from an older server. |
 
 ## `ProviderLink`
 

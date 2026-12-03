@@ -3766,6 +3766,9 @@ class ProjectVersion:
         When.
     manifest
         The (caller-filtered) manifest.
+    deployed_by_name
+        The name of who first deployed it; `None` once that principal is deleted, and from an
+        older server.
     """
 
     id: str
@@ -3777,6 +3780,7 @@ class ProjectVersion:
     deployed_by: str | None
     created_at: datetime
     manifest: dict[str, Any]
+    deployed_by_name: str | None = None
 
 
 @dataclass(frozen=True)

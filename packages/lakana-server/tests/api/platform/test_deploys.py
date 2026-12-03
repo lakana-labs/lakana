@@ -20,6 +20,7 @@ from lakana_core.models import (
     Environment,
     JobVersion,
     Namespace,
+    Principal,
     Repository,
     Table,
     TableType,
@@ -389,11 +390,15 @@ def test_a_project_versions_sql_is_shown_only_for_a_recorded_file_and_audited(
     assert len(_source_viewed(client)) == 1
 
 
+@pytest.mark.parametrize("query", ["", "?asset=silver.clean"])
 @pytest.mark.parametrize("failing", ["write", "commit"])
 def test_a_project_version_whose_audit_fails_after_the_lookup_is_503_without_sql(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, failing: str
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, failing: str, query: str
 ) -> None:
-    """A SOURCE_VIEWED write or commit that fails is a 503 that holds no SQL, and no row lands."""
+    """A SOURCE_VIEWED write or commit that fails is a 503 that holds no SQL, and no row lands.
+
+    So is it when one source is asked for.
+    """
     _setup(client)
     version_id = _insert_job_version(client, "dev")
     record = ProjectFileRecord(
@@ -434,12 +439,249 @@ def test_a_project_version_whose_audit_fails_after_the_lookup_is_503_without_sql
         monkeypatch.setattr(AuditService, "record", record_then_fail_commit)
 
     answer = client.get(
-        f"/api/v1/environments/dev/project-versions/{version_id}", headers=AUTH_HEADER
+        f"/api/v1/environments/dev/project-versions/{version_id}{query}", headers=AUTH_HEADER
     )
 
     assert answer.status_code == 503, answer.text
     assert "SELECT" not in answer.text and "always recorded" in answer.text
     monkeypatch.undo()
+    assert _source_viewed(client) == []
+
+
+_SALES = "gold.sales.fact_sales"
+"""An asset whose file every test below records and shows."""
+
+_LEAKED_URL = "postgres://etl:" + "Tr0ub4dor3@db/x"
+"""A value that looks like a credential, in the SQL of `silver.clean`."""
+
+
+def _sourced_version(client: TestClient) -> tuple[str, list[ProjectFileRecord]]:
+    """Insert a project version with four recorded asset files and one check.
+
+    `gold.sales.fact_sales` and the check are shown to an administrator, `silver.clean` is shown
+    with a credential hidden, `silver.raw` reads a raw path (`restricted`) and the SQL of
+    `silver.late` was changed after the scan (`not_scanned`).
+
+    Parameters
+    ----------
+    client
+        The test client.
+
+    Returns
+    -------
+    tuple
+        The version's address and the asset files recorded.
+    """
+    _setup(client)
+    records = [
+        ProjectFileRecord(
+            path=f"assets/{table.replace('.', '/')}.sql",
+            table=table,
+            text=f"{sql}\n",
+            normalized_sql=sql,
+            gate_tables=(table,),
+            gate_raw=table == "silver.raw",
+        )
+        for table, sql in (
+            (_SALES, "SELECT 1"),
+            ("silver.clean", f"SELECT * FROM x WHERE u = '{_LEAKED_URL}'"),
+            ("silver.raw", "SELECT 3"),
+            ("silver.late", "SELECT 4"),
+        )
+    ]
+    manifest = {
+        "version": 4,
+        "assets": [
+            {
+                "table": record.table,
+                "path": record.path,
+                "sql": record.normalized_sql,
+                "normalized_sql": record.normalized_sql,
+                "references": [],
+            }
+            for record in records
+        ],
+        "checks": [
+            {
+                "name": "silver.clean/no_null",
+                "table": "silver.clean",
+                "check": "no_null",
+                "path": "checks/silver/clean/no_null.sql",
+                "on_failure": "block",
+                "sql": "SELECT * FROM silver.clean WHERE id IS NULL",
+            }
+        ],
+        "edges": [],
+        "external_inputs": [],
+    }
+    version_id = _insert_job_version(client, "dev", manifest)
+    with Session(client.app.state.engine) as session:
+        version = session.get_one(JobVersion, version_id)
+        write_source_map(session, version, records)
+        assets = [dict(entry) for entry in version.manifest_json["assets"]]
+        # Changed after the scan: no stored row holds this text.
+        assets[3]["sql"] = "SELECT 44"
+        version.manifest_json = {**version.manifest_json, "assets": assets}
+        session.commit()
+    return f"/api/v1/environments/dev/project-versions/{version_id}", records
+
+
+def _entries(body: dict) -> dict[str, dict]:
+    """Index a project version's assets by table and checks by name.
+
+    Parameters
+    ----------
+    body
+        The answer.
+
+    Returns
+    -------
+    dict
+        Each entry by its table or name.
+    """
+    manifest = body["manifest"]
+    return {
+        **{entry["table"]: entry for entry in manifest["assets"]},
+        **{entry["name"]: entry for entry in manifest["checks"]},
+    }
+
+
+def test_a_project_version_names_who_deployed_it(client: TestClient) -> None:
+    """`deployed_by_name` is the deployer's name, and null once that principal is deleted."""
+    _setup(client)
+    version_id = _insert_job_version(client, "dev")
+    _token_for(client, "deployer")
+    with Session(client.app.state.engine) as session:
+        deployer = session.scalars(select(Principal.id).where(Principal.name == "deployer")).one()
+        session.get_one(JobVersion, version_id).deployed_by = deployer
+        session.commit()
+    path = f"/api/v1/environments/dev/project-versions/{version_id}"
+    body = client.get(path, headers=AUTH_HEADER).json()
+    assert (body["deployed_by"], body["deployed_by_name"]) == (str(deployer), "deployer")
+    # A reader of the environment alone sees the name too, as a run's `started_by` shows it.
+    assert client.get(path, headers=_reader(client)).json()["deployed_by_name"] == "deployer"
+    # Deactivated, the principal keeps its record and its name, as a run's `started_by` does.
+    assert client.delete("/api/v1/principals/deployer", headers=AUTH_HEADER).status_code == 204
+    assert client.get(path, headers=AUTH_HEADER).json()["deployed_by_name"] == "deployer"
+    with Session(client.app.state.engine) as session:
+        session.delete(session.get_one(Principal, deployer))
+        session.commit()
+    assert client.get(path, headers=AUTH_HEADER).json()["deployed_by_name"] is None
+
+
+def test_a_project_version_without_sql_records_no_source_view(client: TestClient) -> None:
+    """`sql=false` leaves out every SQL, keeps each entry's reason and counts, records nothing."""
+    path, _ = _sourced_version(client)
+    bare = client.get(f"{path}?sql=false", headers=AUTH_HEADER)
+    assert bare.status_code == 200, bare.text
+    assert _source_viewed(client) == []
+    full = _entries(client.get(path, headers=AUTH_HEADER).json())
+    kept = ("content_reason", "content_message", "hidden_credentials", "credential_message")
+    for name, entry in _entries(bare.json()).items():
+        assert "sql" not in entry and "normalized_sql" not in entry, name
+        assert {key: entry[key] for key in kept} == {key: full[name][key] for key in kept}
+    assert [full[name]["content_reason"] for name in ("silver.raw", "silver.late")] == [
+        "restricted",
+        "not_scanned",
+    ]
+    assert full["silver.clean"]["hidden_credentials"] == 1
+
+
+def test_one_assets_source_answers_and_records_only_its_file(client: TestClient) -> None:
+    """`asset=` answers that asset's SQL alone and records exactly its file."""
+    path, records = _sourced_version(client)
+    answer = client.get(f"{path}?asset={_SALES}", headers=AUTH_HEADER)
+    assert answer.status_code == 200, answer.text
+    entries = _entries(answer.json())
+    assert (entries[_SALES]["sql"], entries[_SALES]["normalized_sql"]) == ("SELECT 1", "SELECT 1")
+    assert [name for name, entry in entries.items() if "sql" in entry] == [_SALES]
+    assert entries["silver.clean"]["hidden_credentials"] == 1
+    [event] = _source_viewed(client)
+    assert event.detail == {"repository": "analytics", "path": records[0].path, "commit": "a" * 40}
+
+
+def test_one_checks_source_answers_and_records_only_its_file(client: TestClient) -> None:
+    """`check=` answers that check's SQL alone and records exactly its file."""
+    path, _ = _sourced_version(client)
+    answer = client.get(f"{path}?check=silver.clean/no_null", headers=AUTH_HEADER)
+    assert answer.status_code == 200, answer.text
+    entries = _entries(answer.json())
+    assert [name for name, entry in entries.items() if "sql" in entry] == ["silver.clean/no_null"]
+    assert entries["silver.clean/no_null"]["sql"] == "SELECT * FROM silver.clean WHERE id IS NULL"
+    [event] = _source_viewed(client)
+    assert event.detail == {
+        "repository": "analytics",
+        "path": "checks/silver/clean/no_null.sql",
+        "commit": "a" * 40,
+    }
+
+
+@pytest.mark.parametrize(
+    ("table", "reason"), [("silver.raw", "restricted"), ("silver.late", "not_scanned")]
+)
+def test_a_withheld_asset_asked_for_alone_stays_withheld(
+    client: TestClient, table: str, reason: str
+) -> None:
+    """Asking for a withheld asset's source shows none and records nothing."""
+    path, _ = _sourced_version(client)
+    answer = client.get(f"{path}?asset={table}", headers=AUTH_HEADER)
+    assert answer.status_code == 200, answer.text
+    entries = _entries(answer.json())
+    assert [name for name, entry in entries.items() if "sql" in entry] == []
+    assert entries[table]["content_reason"] == reason
+    assert entries[table]["content_message"]
+    assert _source_viewed(client) == []
+
+
+def test_one_source_hides_credentials_as_the_whole_version_does(client: TestClient) -> None:
+    """A credential in the one source asked for is shown as `••••` and counted."""
+    path, records = _sourced_version(client)
+    [entry] = [
+        entry
+        for entry in client.get(f"{path}?asset=silver.clean", headers=AUTH_HEADER).json()[
+            "manifest"
+        ]["assets"]
+        if entry["table"] == "silver.clean"
+    ]
+    assert entry["sql"] == "SELECT * FROM x WHERE u = 'postgres://etl:••••@db/x'"
+    assert "Tr0ub4dor3" not in entry["sql"] and "normalized_sql" not in entry
+    assert entry["hidden_credentials"] == 1
+    assert entry["credential_message"]
+    assert [event.detail["path"] for event in _source_viewed(client)] == [records[1].path]
+
+
+@pytest.mark.parametrize(
+    ("query", "message"),
+    [
+        ("asset=silver.none", "No asset 'silver.none' in this project version."),
+        ("check=silver.clean/none", "No check 'silver.clean/none' in this project version."),
+    ],
+)
+def test_asking_for_an_unknown_entry_is_404(client: TestClient, query: str, message: str) -> None:
+    """An asset or check the version does not have is a 404 that records nothing."""
+    path, _ = _sourced_version(client)
+    answer = client.get(f"{path}?{query}", headers=AUTH_HEADER)
+    assert answer.status_code == 404, answer.text
+    assert message in answer.text
+    assert _source_viewed(client) == []
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "asset=silver.clean&check=silver.clean/no_null",
+        "sql=false&asset=silver.clean",
+        "sql=false&check=silver.clean/no_null",
+        "asset=silver.clean&asset=silver.raw",
+        "sql=false&sql=true",
+    ],
+)
+def test_asking_for_more_than_one_source_choice_is_422(client: TestClient, query: str) -> None:
+    """At most one of `sql=false`, `asset` and `check`, each sent once."""
+    path, _ = _sourced_version(client)
+    answer = client.get(f"{path}?{query}", headers=AUTH_HEADER)
+    assert answer.status_code == 422, answer.text
+    assert "SELECT" not in answer.text
     assert _source_viewed(client) == []
 
 

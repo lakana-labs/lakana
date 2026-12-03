@@ -134,6 +134,13 @@ rules sit on the tables beneath it. For any other asset, the `sql` column says
 under the table. The text output lists only assets; a check's reason is in `--output json`,
 where a hidden entry has no `sql` and carries `content_reason` and `content_message`.
 
+A program that shows a project version can ask for less, so that only the files someone opens are
+recorded: `GET …/project-versions/{id}?sql=false` leaves out every asset's and check's SQL and
+records nothing, and `?asset=<table>` or `?check=<name>` answers only that entry's SQL and records
+only its file. Each entry still says whether its SQL would be shown (`content_reason`) and how many
+values look like credentials (`hidden_credentials`). Without these parameters the answer is as
+above.
+
 ## The same rules for a view's SQL
 
 A view's SQL is the text of the asset that defines it (`materialize: view`), so `lakana table get`

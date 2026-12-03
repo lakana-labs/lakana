@@ -787,6 +787,24 @@ def test_reads_are_scoped_to_their_environment(
         service.history(principal, "nope")
 
 
+def test_a_project_version_names_who_deployed_it(session: Session, env: None) -> None:
+    """`deployed_by_name` is the deployer's name; `None` once the principal is gone or unset."""
+    deployer = _principal(session, "deployer")
+    version = _deployed(session, deployer, _repo(session), "a" * 40)
+    service = DeployService(session, AllowAllAuthorization())
+    view = service.job_version(deployer, "dev", version.id, window_minutes=60)
+    assert (view.deployed_by, view.deployed_by_name) == (deployer.id, "deployer")
+    session.delete(session.get_one(Principal, deployer.id))
+    session.commit()
+    view = service.job_version(deployer, "dev", version.id, window_minutes=60)
+    assert view.deployed_by_name is None
+    version.deployed_by = None
+    session.commit()
+    assert (
+        service.job_version(deployer, "dev", version.id, window_minutes=60).deployed_by_name is None
+    )
+
+
 def test_deployments_list_current_versions(
     session: Session, env: None, principal: PrincipalRef
 ) -> None:

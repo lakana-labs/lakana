@@ -5154,6 +5154,8 @@ class ProjectVersionOut(BaseModel):
     manifest
         Assets, DAG edges, external inputs, resolved config; SQL withheld
         where the caller cannot read every referenced table.
+    deployed_by_name
+        The name of who first deployed it; null once that principal is deleted.
     """
 
     id: uuid.UUID
@@ -5165,6 +5167,7 @@ class ProjectVersionOut(BaseModel):
     deployed_by: uuid.UUID | None
     created_at: datetime
     manifest: dict
+    deployed_by_name: str | None = None
 
 
 class OrphanOut(BaseModel):
