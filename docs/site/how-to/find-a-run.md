@@ -62,10 +62,10 @@ with how far each has come, and **Cancel** asks a run to stop.
 
 A failed run under **Needs your attention** on Home opens the run's page. A
 job's page, opened from **Your work** on Home, lists the job's runs under **Runs** and shows the
-one you choose below the list; in a window at least 1280 pixels wide it shows the run beside the
-list instead, and keeps it in view while you scroll through the runs (the list then leaves out
-**Trigger** and **Tasks**, which the run beside it shows). A run lists its tasks with their state, duration and rows; a task
-that failed or never ran has a second line with its code, the cause and the next step. **Logs**
+one you choose below the list; in a window at least 1600 pixels wide, where both fit whole, it
+shows the run beside the list instead and keeps it in view while you scroll through the runs. A
+run lists its tasks with their state, duration and rows; a task that failed or never ran has a
+second line with its code, the cause and the next step. **Logs**
 opens the task that failed first, and a task's name opens its page: its attempts with the rows,
 memory, processor time and bytes each used, and its log, which the page follows while the task
 runs and offers as **Save log** once it is complete. A dash in an attempt's table, with "Not

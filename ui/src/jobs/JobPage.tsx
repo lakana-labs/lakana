@@ -1,6 +1,6 @@
 /**
  * The job's page: its controls beside its name, its facts, its runs and the selected run; from
- * 1280 px wide the selected run sits beside the runs and stays in view while the page scrolls.
+ * 1600 px wide the selected run sits beside the runs and stays in view while the page scrolls.
  *
  * @packageDocumentation
  */
