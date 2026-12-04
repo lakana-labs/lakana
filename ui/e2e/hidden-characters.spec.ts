@@ -20,6 +20,7 @@ import { ENVIRONMENTS_STUBBED, stubEnvironments } from "./environments";
 import { GLOSSARY_STUBBED, stubGlossary } from "./glossary";
 import { CORP, CORP_SECRET, PACKAGE_INDEXES_STUBBED, stubPackageIndexes } from "./packageIndexes";
 import { REPOSITORIES_STUBBED, stubRepositories } from "./repositories";
+import { SEARCH_STUBBED, stubSearch } from "./search";
 import {
   apiPaths,
   expectMarked,
@@ -152,6 +153,8 @@ const LITERAL_CODES: Record<string, string> = {
   SavedQueryOut: "actions visibility",
   ScheduleTriggerOut: "kind",
   ScopeOut: "kind",
+  SearchHitOut: "kind matched",
+  SearchKindOut: "kind",
   SecretOut: "use",
   SecretUseIn: "kind",
   StatusWorkerOut: "status takes",
@@ -823,6 +826,27 @@ walk(
     expectOnlyStubbed(paths, [...STUBBED, ...GLOSSARY_STUBBED]);
   },
 );
+
+walk("the search page and the palette's matches mark hidden characters", async ({ page }) => {
+  const paths = apiPaths(page);
+  await signInAsAdmin(poisoned(page));
+  await stubSearch(poisoned(page));
+  await visit(page, `/search?q=sta&env=${n("prod")}`, [
+    "station_ranking",
+    "Schlüssel der Station, an der verkauft wurde",
+    "stan.berg",
+    "station-loader",
+    "station_ranking_daily",
+  ]);
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("sta");
+  await expectMarked(page, "the palette's matches", [
+    "station_ranking",
+    "station_status",
+    "stan.berg",
+  ]);
+  expectOnlyStubbed(paths, [...STUBBED, ...SEARCH_STUBBED]);
+});
 
 walk("Status and Repositories mark hidden characters", async ({ page }) => {
   const paths = apiPaths(page);

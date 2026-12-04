@@ -22,6 +22,7 @@ const SCREENS = [
   "home",
   "home-no-access",
   "catalog",
+  "search-results",
   "table-overview",
   "table-health",
   "table-lineage",
@@ -65,7 +66,12 @@ function ringsOverText(page: Page): Promise<{ checked: number; touches: Touch[] 
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
         const text = node.textContent?.trim() ?? "";
-        if (text === "" || heading.contains(node)) {
+        // A line kept for screen readers only (a status line) is clipped to nothing on screen.
+        if (
+          text === "" ||
+          heading.contains(node) ||
+          node.parentElement?.closest(".visually-hidden")
+        ) {
           continue;
         }
         const range = document.createRange();

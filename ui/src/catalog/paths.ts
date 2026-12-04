@@ -102,3 +102,21 @@ export function splitDotted(dotted: string): { namespace: string; name: string }
   }
   return { namespace: dotted.slice(0, dot), name: dotted.slice(dot + 1) };
 }
+
+/**
+ * The address of one column: its table's Columns tab, with the column marked.
+ *
+ * @param environment - The environment's name.
+ * @param namespace - The dotted namespace.
+ * @param name - The table's name.
+ * @param column - The column's name.
+ * @returns The path with its query, each part encoded.
+ */
+export function columnPath(
+  environment: string,
+  namespace: string,
+  name: string,
+  column: string,
+): string {
+  return `${tablePath(environment, namespace, name, "columns")}?column=${encodeURIComponent(column)}`;
+}

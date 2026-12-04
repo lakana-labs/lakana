@@ -11,6 +11,7 @@ import { stubProvider } from "./oidc";
 import { CORP, stubPackageIndexes } from "./packageIndexes";
 import { SALES_SQL, stubQueries } from "./queries";
 import { stubRepositories } from "./repositories";
+import { stubSearch } from "./search";
 import { signInAsAdmin, SUB_PIXEL } from "./session";
 import { SHOTS } from "./visual/shots";
 
@@ -44,6 +45,15 @@ const SCREENS: readonly Screen[] = [
     },
     path: "/catalog?env=prod&view=glossary",
     loaded: (page) => page.getByRole("region", { name: "Glossary terms" }),
+  },
+  {
+    name: "Search",
+    stub: async (page) => {
+      await signInAsAdmin(page);
+      await stubSearch(page);
+    },
+    path: "/search?q=sta&env=prod",
+    loaded: (page) => page.getByRole("region", { name: "Columns · 100+" }),
   },
   {
     name: "Queries",
@@ -639,6 +649,12 @@ const NARROW: readonly {
     stub: admin(stubRepositories),
     path: "/settings/status",
     loaded: (page) => page.getByRole("region", { name: "Caches of the workers" }),
+  },
+  {
+    name: "Search",
+    stub: admin(stubSearch),
+    path: "/search?q=sta&env=prod",
+    loaded: (page) => page.getByRole("region", { name: "Columns · 100+" }),
   },
   {
     name: "Package indexes",

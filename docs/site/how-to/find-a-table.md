@@ -196,6 +196,33 @@ translated text adds its language. When nothing matches, the page says so; while
 **Search all namespaces**, and on All tables it suggests a shorter text. A search that reaches 5,000 tables stops and says so; use a longer text or
 choose a namespace.
 
+### Search everything
+
+Press **Ctrl K** (**⌘ K** on a Mac) anywhere in the interface to search tables, columns, runs,
+people and terms at once; **See all results** under the top matches opens the results page
+(`/search?q=…&env=…`), which you can also bookmark and share. It searches one environment, the one
+of the page you came from; the **Environment** picker beside the field changes it, and with none
+in the address the page takes the environment you last searched, else the first one you may read.
+Type two or more characters; the page follows about a quarter of a second after you stop typing, and
+**Enter** searches at once.
+
+The page has a section per kind, in the order Tables, Columns, Runs, People and Terms, headed by
+the kind and how many hits you may read (`Tables · 12`). Each section shows its five best hits;
+a row opens its object: a table, a column (its table's Columns tab, with the column marked), a run,
+a person or service account in Settings › Access, or a glossary term. The second line of a row says
+where the hit is (the environment, the table, a run's state and age, a person or service account)
+and, when the match is not the name, what matched, with the matching part marked: `in its
+description: One row per store visit`, `synonym: …`, or `by the glossary term net_revenue: …`. A
+translated text adds its language. When a section has more hits, **Show all 12** reads the others
+in place, 20 at a time with **Show more**, and **Show fewer** hides them again. A kind that
+reaches 100 hits says `100+` and **Show all 100+**; the section goes on until the server has no
+more. Kinds without a hit are named once in a quiet line at the end, and when nothing matches the
+page says what it searched, such as "No table, column, run, or term in prod matches “station”."
+
+You see only what you may read: a hit never shows a table, run, person or term you may not read,
+the counts count only those, and a kind you may not search is not shown at all, not even with
+`0`.
+
 ### Share a view, and come back to it
 
 The place, the view, the search and the sort are in the address, so a link shows the same list and Back

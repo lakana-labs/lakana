@@ -8309,7 +8309,7 @@
           "search"
         ],
         "summary": "Search an environment",
-        "description": "Finds tables, columns, runs, jobs, repositories, principals and glossary terms whose names, labels or descriptions, a table's declared grain, the label or description of a column's declared measure, or a term's synonyms or definition contain `q` (1 to 200 characters, case-insensitive; run ids need four characters or more), one page at a time. Texts in a table's main language always match; translated texts match in your languages (`lang`, else your profile's language, else `Accept-Language`, else the instance's main language), and each hit says which language matched. A table or column a term links is also found by the term's name and synonyms, with `matched: term` and the term's key in `term`. A table, column or term is one hit, however many of its texts match. What the caller may not read is left out of the hits, not refused: tables and columns need `READ_TABLE`, runs `READ_ENVIRONMENT`, principals the right to list them. Glossary terms need `READ_ENVIRONMENT`. A table or column found by a term's name or synonym (`matched: term`) needs `READ_ENVIRONMENT` and the table's `READ_TABLE`. Needs `READ_ENVIRONMENT`. Answers 404 when the environment does not exist and 422 for a `q`, `model_kind`, `lang` or paging value out of range.",
+        "description": "Finds tables, columns, runs, jobs, repositories, principals and glossary terms whose names, labels or descriptions, a table's declared grain, the label or description of a column's declared measure, or a term's synonyms or definition contain `q` (1 to 200 characters, case-insensitive; run ids need four characters or more), one page at a time. Texts in a table's main language always match; translated texts match in your languages (`lang`, else your profile's language, else `Accept-Language`, else the instance's main language), and each hit says which language matched. A table or column a term links is also found by the term's name and synonyms, with `matched: term` and the term's key in `term`. A table, column or term is one hit, however many of its texts match. What the caller may not read is left out of the hits, not refused: tables and columns need `READ_TABLE`, runs `READ_ENVIRONMENT`, principals the right to list them. Glossary terms need `READ_ENVIRONMENT`. A table or column found by a term's name or synonym (`matched: term`) needs `READ_ENVIRONMENT` and the table's `READ_TABLE`. Needs `READ_ENVIRONMENT`. Answers 404 when the environment does not exist and 422 for a `q`, `model_kind`, `lang` or paging value out of range, and for a `q` with a control, format or surrogate character or a line separator (such as NUL).",
         "operationId": "search_api_v1_environments__env__search_get",
         "parameters": [
           {
@@ -8484,13 +8484,146 @@
         }
       }
     },
+    "/api/v1/environments/{env}/search/kinds": {
+      "get": {
+        "tags": [
+          "search"
+        ],
+        "summary": "Count the hits of each kind and show the first of each",
+        "description": "Answers every kind (tables, columns, runs, people, terms, in that order) with the number of hits the caller may read and the first `per_kind` of them, as `GET …/search` would rank them. Counts stop at 100 (`capped`); page one kind with `GET …/search?kind=…&offset=…`. A kind the caller may not search (runs and terms without `READ_ENVIRONMENT`, principals without the right to list them) has `searched: false` and no hits; a count counts only what the caller may read. Needs no right of its own: each kind is searched for a caller who holds the right it needs (`READ_TABLE` on a table for tables and columns, `READ_ENVIRONMENT` for runs and terms, the right to list principals for principals). Answers 404 when the environment does not exist and 422 for a `q` out of range or with a control, format or surrogate character or a line separator (such as NUL), a `per_kind` out of range or an invalid `lang`.",
+        "operationId": "search_kinds_api_v1_environments__env__search_kinds_get",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The text to find; 1 to 200 characters, case-insensitive.",
+              "title": "Q"
+            },
+            "description": "The text to find; 1 to 200 characters, case-insensitive."
+          },
+          {
+            "name": "per_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "description": "Hits per kind, 1 to 20.",
+              "default": 5,
+              "title": "Per Kind"
+            },
+            "description": "Hits per kind, 1 to 20."
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language.",
+              "title": "Lang"
+            },
+            "description": "The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The five kinds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchKindsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tables": {
       "get": {
         "tags": [
           "catalog"
         ],
         "summary": "List the tables you may read, across environments and namespaces",
-        "description": "Filtered by environment, namespace, model kind and a search text, sorted and paged by a cursor. What you may not read is left out, not refused: each table needs `READ_TABLE` on it, a list writes no `AUTHORIZATION_DENIED`, and no count of hidden tables is given. Every table shows its owner's name and kind, when it was last read and by how many principals in the last 7 UTC days (never who), and its health in one word. A table with no known value for the sort key comes last. A search text matches the same texts as the environment search, only in tables you may read; `capped` says it stopped early, at 5,000 readable candidates, so narrow it. `name` matches a table's own name alone, ignoring the case of A to Z (a name picker, such as the table of a row filter, asks with it), under the same rights. Answers 404 when `environment` does not exist (to someone who may read environments; anyone else gets an empty page, as for one that exists), and 422 for a `sort`, `order`, `limit`, `q`, `name`, `model_kind`, `lang` or `cursor` that is not valid.",
+        "description": "Filtered by environment, namespace, model kind and a search text, sorted and paged by a cursor. What you may not read is left out, not refused: each table needs `READ_TABLE` on it, a list writes no `AUTHORIZATION_DENIED`, and no count of hidden tables is given. Every table shows its owner's name and kind, when it was last read and by how many principals in the last 7 UTC days (never who), and its health in one word. A table with no known value for the sort key comes last. A search text matches the same texts as the environment search, only in tables you may read; `capped` says it stopped early, at 5,000 readable candidates, so narrow it. `name` matches a table's own name alone, ignoring the case of A to Z (a name picker, such as the table of a row filter, asks with it), under the same rights. Answers 404 when `environment` does not exist (to someone who may read environments; anyone else gets an empty page, as for one that exists), and 422 for a `sort`, `order`, `limit`, `q`, `name`, `model_kind`, `lang` or `cursor` that is not valid. A `q` that is empty, over 200 characters or holds a control, format or surrogate character (such as NUL) is refused with 422.",
         "operationId": "list_tables_api_v1_tables_get",
         "parameters": [
           {
@@ -41402,6 +41535,19 @@
             ],
             "title": "Term",
             "description": "For a term, its key; for a table or column with `matched` ``term``, the key of the term whose name or synonym matched."
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At",
+            "description": "For a run, when it started; ``null`` before it starts and for other kinds."
           }
         },
         "type": "object",
@@ -41437,6 +41583,73 @@
         ],
         "title": "SearchKind",
         "description": "What a hit is."
+      },
+      "SearchKindOut": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "table",
+              "column",
+              "run",
+              "principal",
+              "term"
+            ],
+            "title": "Kind",
+            "description": "The kind: ``table``, ``column``, ``run``, ``principal`` or ``term``."
+          },
+          "searched": {
+            "type": "boolean",
+            "title": "Searched",
+            "description": "Whether the caller may find this kind here: runs and terms need `READ_ENVIRONMENT`, principals the right to list them. It states the caller's own rights and nothing else."
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "How many hits of the kind the caller may read, at most 100."
+          },
+          "capped": {
+            "type": "boolean",
+            "title": "Capped",
+            "description": "Whether more than 100 you may read matched, or the search stopped at its limit of 5,000 candidates after the count had reached 100, so `count` means \"at least\". A search cut earlier leaves `count` as what was found."
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/SearchHitOut"
+            },
+            "type": "array",
+            "title": "Results",
+            "description": "The first hits of the kind, best first."
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "searched",
+          "count",
+          "capped",
+          "results"
+        ],
+        "title": "SearchKindOut",
+        "description": "The hits of one kind in a search."
+      },
+      "SearchKindsOut": {
+        "properties": {
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/SearchKindOut"
+            },
+            "type": "array",
+            "title": "Kinds",
+            "description": "Every kind, in the order Tables, Columns, Runs, People, Terms."
+          }
+        },
+        "type": "object",
+        "required": [
+          "kinds"
+        ],
+        "title": "SearchKindsOut",
+        "description": "Counts and the first hits of every kind in a search."
       },
       "SearchOut": {
         "properties": {

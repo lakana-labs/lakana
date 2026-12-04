@@ -144,7 +144,9 @@ def list_tables(
     picker, such as the table of a row filter, asks with it), under the same rights. Answers
     404 when `environment` does not exist (to someone who may read environments; anyone else
     gets an empty page, as for one that exists), and 422 for a `sort`, `order`, `limit`, `q`,
-    `name`, `model_kind`, `lang` or `cursor` that is not valid.
+    `name`, `model_kind`, `lang` or `cursor` that is not valid. A `q` that is empty, over 200
+    characters or holds a control, format or surrogate character (such as NUL) is refused with
+    422.
 
     Parameters
     ----------

@@ -40,7 +40,9 @@ starts it whenever you like.
   help.
 
 The search (**Ctrl K**, or **⌘ K** on a Mac) has **Take the tour again** and **Keyboard
-shortcuts** too: type a few letters of either.
+shortcuts** too: type a few letters of either. From two characters on, it also shows the first
+matches of each kind (tables, columns, runs, people and terms) in the environment you are in, or
+in the one you searched last; **See all results** opens the search page.
 
 ## Your profile picture
 
@@ -70,7 +72,7 @@ person → **Remove picture**. The person can set a new one whenever they like.
 
 | Keys | What they do |
 |---|---|
-| **Ctrl K** (**⌘ K** on a Mac) | Open the search: go to a place or run a command. Works anywhere, a text field included. |
+| **Ctrl K** (**⌘ K** on a Mac) | Open the search: find a table, column, run, person or term, go to a place or run a command. Works anywhere, a text field included. |
 | **Esc** | Close a menu, a window or the tour. |
 | **Tab**, **Shift Tab** | Move to the next or the previous control. |
 | **Enter** | Open the row that has focus. |

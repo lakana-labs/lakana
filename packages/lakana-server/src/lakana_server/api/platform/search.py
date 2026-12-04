@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from lakana_core.auth import PrincipalRef
 from lakana_core.catalog.search import CatalogSearch, SearchKind
 from lakana_server.api.platform.languages import LANG_DESCRIPTION, reader_languages
-from lakana_server.api.platform.schemas import SearchOut
+from lakana_server.api.platform.schemas import SearchKindsOut, SearchOut
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
 from lakana_server.deps import get_catalog_search, get_main_language, get_principal
@@ -53,7 +53,8 @@ def search(
     list them. Glossary terms need `READ_ENVIRONMENT`. A table or column found by a term's name or
     synonym (`matched: term`) needs `READ_ENVIRONMENT` and the table's `READ_TABLE`. Needs
     `READ_ENVIRONMENT`. Answers 404 when the environment does not exist and 422 for a `q`,
-    `model_kind`, `lang` or paging value out of range.
+    `model_kind`, `lang` or paging value out of range, and for a `q` with a control, format or
+    surrogate character or a line separator (such as NUL).
 
     Parameters
     ----------
@@ -107,3 +108,68 @@ def search(
         languages=reader_languages(request, lang, principal, main_language),
     )
     return SearchOut.model_validate(page)
+
+
+@router.get("/search/kinds", response_model=SearchKindsOut, responses=errors(403, 404))
+def search_kinds(
+    request: Request,
+    env: str,
+    q: str = Query(description="The text to find; 1 to 200 characters, case-insensitive."),
+    per_kind: int = Query(default=5, description="Hits per kind, 1 to 20."),
+    lang: str | None = Query(default=None, description=LANG_DESCRIPTION),
+    principal: PrincipalRef = Depends(get_principal),
+    service: CatalogSearch = Depends(get_catalog_search),
+    main_language: str = Depends(get_main_language),
+) -> SearchKindsOut:
+    """Count the hits of each kind and show the first of each.
+
+    Answers every kind (tables, columns, runs, people, terms, in that order) with the number of
+    hits the caller may read and the first `per_kind` of them, as `GET …/search` would rank them.
+    Counts stop at 100 (`capped`); page one kind with `GET …/search?kind=…&offset=…`. A kind the
+    caller may not search (runs and terms without `READ_ENVIRONMENT`, principals without the
+    right to list them) has `searched: false` and no hits; a count counts only what the caller
+    may read. Needs no right of its own: each kind is searched for a caller who holds the right
+    it needs (`READ_TABLE` on a table for tables and columns, `READ_ENVIRONMENT` for runs and
+    terms, the right to list principals for principals). Answers 404 when the environment does
+    not exist and 422 for a `q` out of range or with a control, format or surrogate character or a
+    line separator (such as NUL), a `per_kind` out of range or an invalid `lang`.
+
+    Parameters
+    ----------
+    request
+        The request, for `Accept-Language`.
+    env
+        Environment name.
+    q
+        The text to find; trimmed, 1 to 200 characters.
+    per_kind
+        Hits of each kind to show, 1 to 20.
+    lang
+        The language to match translated texts in, any case; see `reader_languages`.
+    principal
+        The authenticated caller.
+    service
+        The search service for this request.
+    main_language
+        The instance's main language, the last language a reader falls back to.
+
+    Returns
+    -------
+    SearchKindsOut
+        The five kinds.
+
+    Raises
+    ------
+    lakana_core.errors.ValidationError
+        Mapped to 422 by `install_exception_handlers`.
+    lakana_core.errors.NotFoundError
+        Mapped to 404 by `install_exception_handlers`.
+    """
+    found = service.kinds(
+        principal,
+        env,
+        q,
+        per_kind=per_kind,
+        languages=reader_languages(request, lang, principal, main_language),
+    )
+    return SearchKindsOut.model_validate(found)

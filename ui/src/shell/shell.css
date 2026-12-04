@@ -373,6 +373,23 @@ button.button:not([data-rac]):hover {
   overflow-y: auto;
 }
 
+/* The palette's section headers (Tables, Columns, Places and commands) are label-step and quiet. */
+.palette-menu .menu-header {
+  color: var(--color-text-muted);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+}
+
+/* One quiet line above the list: the search is under way, was refused or failed. */
+.palette-note {
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--color-line);
+  color: var(--color-text-muted);
+  font-size: var(--type-dense-size);
+  line-height: var(--type-dense-line);
+}
+
 .palette-empty {
   margin: 0;
   padding: var(--space-3);

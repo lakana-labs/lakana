@@ -1,0 +1,20 @@
+@import "../shell/environment.css";
+
+/* The results page: the field takes the room the picker leaves, and the sections stand apart. */
+.search-field {
+  flex: 1 1 auto;
+  max-width: var(--reading-width);
+}
+
+/* The quiet line of kinds without a hit stands apart from the last section. */
+.search-none {
+  margin: var(--space-4) 0 0;
+}
+
+/* Show all and Show more stand side by side on the section's foot. */
+.search-section .panel-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--control-gap);
+}

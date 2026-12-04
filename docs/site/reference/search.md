@@ -71,7 +71,8 @@ Physical names are never translated.
 
 Matching ignores case and finds the text anywhere. Case is ignored for ASCII letters on SQLite (local
 mode) and for all letters on Postgres. `%`, `_` and `\` in the text match themselves. The
-text is trimmed and must be 1 to 200 characters.
+text is trimmed and must be 1 to 200 characters. A text with a control, format or surrogate character or
+a line separator (such as NUL) is refused with `422`: no name or text holds one.
 
 ## Ranking and paging
 
@@ -105,6 +106,29 @@ a table or column found through terms one more, however many terms link it and h
 their words match. So a short, common text can miss results, also for a caller who
 may read everything; a longer or more exact text finds them.
 
+## Counts per kind
+
+A search that shows one page of mixed results cannot say how many tables, columns or runs matched.
+`GET /api/v1/environments/{env}/search/kinds?q=TEXT&per_kind=5&lang=` answers every kind, in the
+order tables, columns, runs, people, terms, with the number of results of that kind you may read and
+the first `per_kind` of them (1 to 20, 5 by default), ranked as the search ranks them. Counts stop at
+100: a kind with more has `capped: true` and a `count` of 100, to be read "100 or more". When the
+search stops at its 5,000 candidates, a kind is `capped` only if you had already read 100 of it;
+any other kind keeps the count found so far, because the candidates examined include ones you may
+not read and the count says nothing about them. To see more of
+one kind, ask the search itself for that `kind` with an `offset`: its page 2 continues the first results
+exactly where they ended.
+
+Each kind comes with `searched`, which says whether you may find that kind here at all: runs and terms
+need `READ_ENVIRONMENT`, people the right to list principals. A kind that was not searched has no
+results and a count of 0, which says nothing about whether any exist; a screen leaves it out instead of
+writing "0". A count counts only what you may read, so it tells you nothing a page of that kind would
+not. A text with a hidden character, or a `per_kind` out of range, is `422`; an environment that does
+not exist is `404` for a caller who may read environments.
+
+The answer is `{"kinds": [{"kind": "table", "searched": true, "count": 2, "capped": false, "results": [...]}, ...]}`,
+and each result has the fields of a search result.
+
 ## REST
 
 `GET /api/v1/environments/{env}/search?q=TEXT&kind=&model_kind=&lang=&limit=&offset=`
@@ -126,21 +150,25 @@ The answer is `{"results": [...], "limit": N, "offset": N, "has_more": true|fals
 |---|---|
 | `table` | `namespace`, `table`, `table_kind`, `model_kind` (the declared kind, else `null`) |
 | `column` | `namespace`, `table`, `column`, `column_type` |
-| `run` | `run_id`, `job`, `repository`, `status` |
+| `run` | `run_id`, `job`, `repository`, `status`, `started_at` (when it started, ISO 8601 in UTC; `null` for a run that has not started) |
 | `principal` | `principal`, `principal_type` |
 | `term` | `term` (the key), `repository`, `language`, `translated` |
 
 `snippet` is set when `matched` is `label`, `description`, `grain` or `measure`, and for every term and every `matched: term` hit: at most 160 characters of that text around
-the first hit. `language` is set on a table or column result that a text matched, and `translated` is `true` when that text is a translation rather than a header text (see [Languages](#languages)). A bad `q`,
+the first hit. `language` is set on a table or column result that a text matched, and `translated` is `true` when that text is a translation rather than a header text (see [Languages](#languages)). A bad `q` (empty, too long, or with a hidden character),
 `limit`, `offset` or `kind` is `422` and says the range. `matched` may gain values in a later release; a client should treat
 one it does not know as a match in a text.
 
 ## Command and SDK
 
-`lakana search TEXT [--kind KIND] [--model-kind MODEL_KIND] [--lang LANG] [--limit N] [--offset N] [--env ENV]` shows one page and, when more follow, the command for the next; a table that declares a kind shows it as `name [kind]`; a translated text shows its language after the field, `label [fr]`, while a text in the table's main language shows the field alone, `grain`; with `--output json`
+`lakana search TEXT --by-kind [--lang LANG] [--env ENV]` counts the results of each kind (`100+` when more
+than 100) and shows the first of each kind that has one, then names the command that lists one kind; it
+does not take `--kind`, `--model-kind`, `--limit` or `--offset`. `lakana search TEXT [--kind KIND] [--model-kind MODEL_KIND] [--lang LANG] [--limit N] [--offset N] [--env ENV]` shows one page and, when more follow, the command for the next; a table that declares a kind shows it as `name [kind]`; a translated text shows its language after the field, `label [fr]`, while a text in the table's main language shows the field alone, `grain`; with `--output json`
 it prints the whole answer. `client.search(environment, q, kind=None, model_kind=None, limit=20, offset=0, lang=None)` returns a
 `SearchPage` with `results` (`SearchHit` objects with the fields above), `limit`, `offset` and
-`has_more`.
+`has_more`. `client.search_kinds(environment, q, per_kind=5, lang=None)` returns `SearchKinds`, whose `kinds` are
+`SearchKindGroup` objects with `kind`, `searched`, `count`, `capped` and `results`; against a server older than
+this route it raises `lakana.errors.NotFound`.
 
 ## Where the columns come from
 

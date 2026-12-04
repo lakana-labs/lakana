@@ -1170,6 +1170,9 @@ const CONNECTION_ENVIRONMENTS = "/api/v1/connections/environments";
 /** The environments the person may read; none here (`jobs.ts` lists two). */
 const ENVIRONMENTS = "/api/v1/environments";
 
+/** What the search of `prod` answers by default: every kind searched, nothing found (`search.ts` finds some). */
+const SEARCH_KINDS_PATH = "/api/v1/environments/prod/search/kinds";
+
 /** The paths the stubs answer; any other request to the API is a test failure. */
 export const STUBBED = [
   "/api/v1/sign-in/session",
@@ -1208,6 +1211,7 @@ export const STUBBED = [
   QUERY_ENVIRONMENTS,
   CONNECTION_ENVIRONMENTS,
   ENVIRONMENTS,
+  SEARCH_KINDS_PATH,
 ];
 
 /**
@@ -1374,6 +1378,21 @@ export async function signInAsAdmin(page: Page): Promise<void> {
   await page.route(
     (url) => url.pathname === ENVIRONMENTS,
     (route) => route.fulfill({ json: [] }),
+  );
+  await page.route(
+    (url) => url.pathname === SEARCH_KINDS_PATH,
+    (route) =>
+      route.fulfill({
+        json: {
+          kinds: ["table", "column", "run", "principal", "term"].map((kind) => ({
+            kind,
+            searched: true,
+            count: 0,
+            capped: false,
+            results: [],
+          })),
+        },
+      }),
   );
 }
 

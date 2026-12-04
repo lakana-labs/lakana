@@ -10,3 +10,10 @@ it("lets every tab of a table's page take the full width: no reading width of it
   expect(css).not.toMatch(/--table-reading-width|1040px/);
   expect(css).not.toMatch(/\.page\s*\{[^}]*max-width/);
 });
+
+it("marks the column a link names without moving a row: a shadow inside its cell, no border", () => {
+  expect(css).not.toMatch(/\.columns-table tbody tr > :first-child\s*\{[^}]*border/);
+  expect(css).toMatch(
+    /\.columns-table tbody tr\[aria-current="true"\] > :first-child\s*\{[^}]*box-shadow: inset 3px 0 0 var\(--color-accent\)/,
+  );
+});

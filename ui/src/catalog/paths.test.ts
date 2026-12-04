@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   ARTIFACT_TABS,
   catalogPath,
+  columnPath,
   glossaryPath,
   splitDotted,
   TABLE_TABS,
@@ -36,6 +37,15 @@ describe("catalog paths", () => {
   it("encodes what a path segment cannot hold", () => {
     expect(tablePath("prod", "gold", "a/b")).toBe("/catalog/prod/gold/a%2Fb");
     expect(tablePath("prod", "gold", "50%")).toBe("/catalog/prod/gold/50%25");
+  });
+
+  it("builds a column's address on the Columns tab, encoded", () => {
+    expect(columnPath("prod", "gold", "station_ranking", "station_id")).toBe(
+      "/catalog/prod/gold/station_ranking/columns?column=station_id",
+    );
+    expect(columnPath("my env", "gold.sales", "a/b", 'net / gross & "eur"')).toBe(
+      "/catalog/my%20env/gold.sales/a%2Fb/columns?column=net%20%2F%20gross%20%26%20%22eur%22",
+    );
   });
 
   it("links each tab of a table", () => {

@@ -264,7 +264,7 @@ not reach it (a target's own `artifacts` would replace the shared one;
   report. The three in one job outgrew 30 minutes at 0.23.0. Chromium and Firefox have 30
   minutes each; WebKit has 45, as it alone takes 20 to 26 and gives each test 60 s instead of 30
   (`ui/playwright.config.ts`). `approve` needs the job, so it waits for all three legs. A pull request runs Chromium
-  only (the `ui (e2e smoke, N/2)` and `ui (e2e server)` jobs of `ci.yml`); the daily canary
+  only (the `ui (e2e smoke, N/2)` and `ui (e2e server, N/2)` jobs of `ci.yml`); the daily canary
   (`canary.yml`, job `ui-browsers`) runs the same suite in Firefox and WebKit, so a test that
   fails in one browser alone shows up within a day rather than here. A failure there stops the
   release before anything is published: fix it on `main` and release the next patch version.

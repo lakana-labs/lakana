@@ -50,6 +50,7 @@
     "region": "Table columns",
     "all": "All columns ›",
     "none": "This table has no columns.",
+    "notAColumn": "This table has no column {{column}} now.",
     "noDescription": "No description",
     "name": "Name",
     "type": "Type",

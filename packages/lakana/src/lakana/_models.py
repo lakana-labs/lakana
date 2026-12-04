@@ -5258,6 +5258,9 @@ class SearchHit:
     term
         For a term, its key; for a table or column with ``matched`` ``term``, the key of the term
         whose name or synonym matched.
+    started_at
+        For a run, when it started, ISO 8601; `None` before it starts, for every other kind and
+        from an older server.
     """
 
     kind: str
@@ -5279,6 +5282,7 @@ class SearchHit:
     language: str | None = None
     translated: bool = False
     term: str | None = None
+    started_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -5301,6 +5305,47 @@ class SearchPage:
     limit: int
     offset: int
     has_more: bool
+
+
+@dataclass(frozen=True)
+class SearchKindGroup:
+    """The hits of one kind in a search.
+
+    Parameters
+    ----------
+    kind
+        The kind: ``table``, ``column``, ``run``, ``principal`` or ``term``.
+    searched
+        Whether you may find this kind here: runs and terms need ``READ_ENVIRONMENT``,
+        principals the right to list them. A kind that was not searched has no hits, which says
+        nothing about whether any exist.
+    count
+        How many hits of the kind you may read, at most 100.
+    capped
+        Whether more than 100 you may read matched, or the search stopped at its limit of 5,000
+        candidates after the count had reached 100, so `count` means "at least".
+    results
+        The first hits of the kind, best first.
+    """
+
+    kind: str
+    searched: bool
+    count: int
+    capped: bool
+    results: list[SearchHit]
+
+
+@dataclass(frozen=True)
+class SearchKinds:
+    """Counts and the first hits of every kind in a search.
+
+    Parameters
+    ----------
+    kinds
+        Every kind, in the order tables, columns, runs, principals, terms.
+    """
+
+    kinds: list[SearchKindGroup]
 
 
 # jscpd:ignore-end

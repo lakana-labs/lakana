@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
@@ -12,16 +13,21 @@ from lakana_core.catalog.glossary import write_glossary
 from lakana_core.models import (
     DeclaredMeasure,
     Environment,
+    JobVersion,
     Namespace,
     Principal,
     Repository,
     RepositoryKind,
+    Run,
+    RunKind,
+    RunStatus,
     Table,
 )
 from tests.conftest import AUTH_HEADER
 from tests.server_test_helpers import create_environment, scanned_descriptions
 
 _SEARCH = "/api/v1/environments/dev/search"
+_KINDS = "/api/v1/environments/dev/search/kinds"
 
 
 def _table(client: TestClient, namespace: str, name: str, *columns: str) -> None:
@@ -437,6 +443,63 @@ def _glossary(client: TestClient) -> None:
         session.commit()
 
 
+def test_a_nul_in_q_is_422_not_500(client: TestClient) -> None:
+    _setup(client)
+
+    for char in ("\x00", "\u202e", "\u2028"):
+        response = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": f"ord{char}ers"})
+        assert response.status_code == 422, (char, response.text)
+        assert "control, format or surrogate" in response.text, (char, response.text)
+
+
+def test_a_run_hit_through_rest_carries_started_at(client: TestClient) -> None:
+    _setup(client)
+    with Session(client.app.state.engine) as session:
+        env = session.scalars(select(Environment.id).where(Environment.name == "dev")).one()
+        repo = Repository(id=uuid.uuid4(), name="shop", kind=RepositoryKind.LOCAL, url="/shop")
+        session.add(repo)
+        session.flush()
+        version = JobVersion(
+            id=uuid.uuid4(),
+            repository_id=repo.id,
+            environment_id=env,
+            commit_sha="a" * 40,
+            manifest_json={"version": 5, "assets": [], "edges": []},
+            code_uri="file:///x",
+            code_sha256="0" * 64,
+        )
+        session.add(version)
+        session.flush()
+        for job, started in (
+            ("nightly-a", datetime(2026, 11, 3, 4, 5, 6, tzinfo=UTC)),
+            ("nightly-b", None),
+        ):
+            session.add(
+                Run(
+                    id=uuid.uuid4(),
+                    environment_id=env,
+                    repository_id=repo.id,
+                    job_version_id=version.id,
+                    kind=RunKind.FULL,
+                    status=RunStatus.SUCCEEDED,
+                    selection_json={},
+                    job=job,
+                    started_at=started,
+                )
+            )
+        session.commit()
+
+    response = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": "nightly", "kind": "run"})
+
+    assert response.status_code == 200, response.text
+    assert {h["job"]: h["started_at"] for h in response.json()["results"]} == {
+        "nightly-a": "2026-11-03T04:05:06Z",
+        "nightly-b": None,
+    }
+    tables = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": "orders", "kind": "table"})
+    assert tables.json()["results"][0]["started_at"] is None
+
+
 def _environment_reader(client: TestClient, name: str) -> dict[str, str]:
     """Create a user who may read `dev` itself and no table, and return its headers.
 
@@ -575,3 +638,64 @@ def test_a_word_only_a_translated_definition_holds_finds_the_term(client: TestCl
         "de",
         True,
     )
+
+
+def test_search_kinds_returns_the_documented_shape(client: TestClient) -> None:
+    _setup(client)
+
+    response = client.get(_KINDS, headers=AUTH_HEADER, params={"q": "order", "per_kind": 3})
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert list(body) == ["kinds"]
+    assert [(g["kind"], g["searched"], g["count"], g["capped"]) for g in body["kinds"]] == [
+        ("table", True, 1, False),
+        ("column", True, 1, False),
+        ("run", True, 0, False),
+        ("principal", True, 0, False),
+        ("term", True, 0, False),
+    ]
+    assert [h["name"] for h in body["kinds"][0]["results"]] == ["silver.orders"]
+    assert body["kinds"][1]["results"][0]["column"] == "order_id"
+    assert body["kinds"][1]["results"][0]["started_at"] is None
+    assert body["kinds"][0]["results"][0].keys() == body["kinds"][1]["results"][0].keys()
+
+
+def test_search_kinds_counts_only_what_the_caller_may_read(client: TestClient) -> None:
+    _setup(client)
+    alice = _person(client, "alice", table="orders")
+
+    body = client.get(_KINDS, headers=alice, params={"q": "o"}).json()
+    admin = client.get(_KINDS, headers=AUTH_HEADER, params={"q": "o"}).json()
+
+    assert [(g["kind"], g["count"]) for g in body["kinds"][:2]] == [("table", 1), ("column", 1)]
+    assert [(g["kind"], g["count"]) for g in admin["kinds"][:2]] == [("table", 2), ("column", 2)]
+    assert [g["searched"] for g in body["kinds"]] == [True, True, False, False, False]
+    assert "payroll" not in str(body)
+
+
+def test_search_kinds_bad_values_are_422(client: TestClient) -> None:
+    _setup(client)
+
+    for params, words in (
+        ({"q": "o", "per_kind": 0}, "per_kind must be between 1 and 20"),
+        ({"q": "o", "per_kind": 21}, "per_kind must be between 1 and 20"),
+        ({"q": ""}, "between 1 and 200 characters"),
+        ({"q": "a\x00b"}, "control, format or surrogate"),
+        ({}, "q"),
+    ):
+        response = client.get(_KINDS, headers=AUTH_HEADER, params=params)
+        assert response.status_code == 422, (params, response.text)
+        assert words in response.text, (params, response.text)
+
+
+def test_search_kinds_unknown_environment_is_404(client: TestClient) -> None:
+    _setup(client)
+
+    missing = client.get(
+        "/api/v1/environments/nope/search/kinds", headers=AUTH_HEADER, params={"q": "o"}
+    )
+
+    assert missing.status_code == 404, missing.text
+    assert "nope" in missing.text
+    assert client.get(_KINDS, params={"q": "o"}).status_code == 401

@@ -19,7 +19,7 @@ COMMANDS: dict[str, tuple[str, ...]] = {
         "sign_in.poll_device",
     ),
     "me set": ("client.set_language",),
-    "search": ("client.search",),
+    "search": ("client.search", "client.search_kinds"),
     "env create": ("environments.create",),
     "env list": ("environments.list",),
     "env get": ("environments.get",),

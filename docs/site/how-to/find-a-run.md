@@ -19,6 +19,15 @@ schedule` for the runs the scheduler started, and `--repo analytics` for one rep
 `--status failed,cancelled` shows both. Take the id of a run from the list and open it with
 `lakana runs show RUN_ID --env dev`; a failed task shows its code and what to do about it ([Why did it fail?](../reference/why-did-it-fail.md)).
 
+## Find a run by its id, job or repository
+
+In the web interface, press **Ctrl K** (**⌘ K** on a Mac) and type a job's or a repository's
+name, or four or more characters of a run's id: the **Runs** section of the results page lists the
+runs it finds in the environment you search, each with its job (else its repository), the start of
+its id, its state and how long ago it started (a run that has not started shows its state only).
+A row opens the run. The same search finds tables, columns, people and terms; see
+[Search everything](find-a-table.md#search-everything).
+
 ## Find what failed, in every environment
 
 `lakana runs failed` lists the jobs whose newest finished run failed, in every environment you may

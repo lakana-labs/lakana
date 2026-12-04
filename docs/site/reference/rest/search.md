@@ -11,7 +11,7 @@ Every route on this page takes the `authorization` header, which the parameter t
 
 Search an environment
 
-Finds tables, columns, runs, jobs, repositories, principals and glossary terms whose names, labels or descriptions, a table's declared grain, the label or description of a column's declared measure, or a term's synonyms or definition contain `q` (1 to 200 characters, case-insensitive; run ids need four characters or more), one page at a time. Texts in a table's main language always match; translated texts match in your languages (`lang`, else your profile's language, else `Accept-Language`, else the instance's main language), and each hit says which language matched. A table or column a term links is also found by the term's name and synonyms, with `matched: term` and the term's key in `term`. A table, column or term is one hit, however many of its texts match. What the caller may not read is left out of the hits, not refused: tables and columns need `READ_TABLE`, runs `READ_ENVIRONMENT`, principals the right to list them. Glossary terms need `READ_ENVIRONMENT`. A table or column found by a term's name or synonym (`matched: term`) needs `READ_ENVIRONMENT` and the table's `READ_TABLE`. Needs `READ_ENVIRONMENT`. Answers 404 when the environment does not exist and 422 for a `q`, `model_kind`, `lang` or paging value out of range.
+Finds tables, columns, runs, jobs, repositories, principals and glossary terms whose names, labels or descriptions, a table's declared grain, the label or description of a column's declared measure, or a term's synonyms or definition contain `q` (1 to 200 characters, case-insensitive; run ids need four characters or more), one page at a time. Texts in a table's main language always match; translated texts match in your languages (`lang`, else your profile's language, else `Accept-Language`, else the instance's main language), and each hit says which language matched. A table or column a term links is also found by the term's name and synonyms, with `matched: term` and the term's key in `term`. A table, column or term is one hit, however many of its texts match. What the caller may not read is left out of the hits, not refused: tables and columns need `READ_TABLE`, runs `READ_ENVIRONMENT`, principals the right to list them. Glossary terms need `READ_ENVIRONMENT`. A table or column found by a term's name or synonym (`matched: term`) needs `READ_ENVIRONMENT` and the table's `READ_TABLE`. Needs `READ_ENVIRONMENT`. Answers 404 when the environment does not exist and 422 for a `q`, `model_kind`, `lang` or paging value out of range, and for a `q` with a control, format or surrogate character or a line separator (such as NUL).
 
 Parameters:
 
@@ -43,3 +43,34 @@ Answer fields: `SearchOut`
 | `limit` | whole number | yes | The page size asked for. |
 | `offset` | whole number | yes | How many hits were skipped. |
 | `has_more` | true or false | yes | Whether a hit follows this page. |
+
+## `GET /api/v1/environments/{env}/search/kinds`
+
+Count the hits of each kind and show the first of each
+
+Answers every kind (tables, columns, runs, people, terms, in that order) with the number of hits the caller may read and the first `per_kind` of them, as `GET …/search` would rank them. Counts stop at 100 (`capped`); page one kind with `GET …/search?kind=…&offset=…`. A kind the caller may not search (runs and terms without `READ_ENVIRONMENT`, principals without the right to list them) has `searched: false` and no hits; a count counts only what the caller may read. Needs no right of its own: each kind is searched for a caller who holds the right it needs (`READ_TABLE` on a table for tables and columns, `READ_ENVIRONMENT` for runs and terms, the right to list principals for principals). Answers 404 when the environment does not exist and 422 for a `q` out of range or with a control, format or surrogate character or a line separator (such as NUL), a `per_kind` out of range or an invalid `lang`.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | Environment name. |
+| `q` | query | yes | text | The text to find; 1 to 200 characters, case-insensitive. |
+| `per_kind` | query | no | whole number | Hits per kind, 1 to 20. |
+| `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `200` | The five kinds. | `SearchKindsOut` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+
+Answer fields: `SearchKindsOut`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `kinds` | list of `SearchKindOut` | yes | Every kind, in the order Tables, Columns, Runs, People, Terms. |

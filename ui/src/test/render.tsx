@@ -88,6 +88,13 @@ export function renderShell(path = "/", options: ShellOptions = {}): RenderedShe
     ...homeRoutes(me.name),
     ...catalogRoutes(),
     ...tableRoutes(me.name),
+    // The palette's search of a typed text: no match, so tests that type there stay quiet.
+    ...Object.fromEntries(
+      ["dev", "prod"].map((environment) => [
+        `GET /api/v1/environments/${environment}/search/kinds`,
+        { status: 200, body: { kinds: [] } },
+      ]),
+    ),
     ...options.routes,
   });
   const router = createMemoryRouter(appRoutes(options.access ?? ALL_SHIPPED, options.pages, me), {

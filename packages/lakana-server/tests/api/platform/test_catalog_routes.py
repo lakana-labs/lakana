@@ -62,6 +62,13 @@ def _principal_id(client: TestClient, name: str) -> uuid.UUID:
         return session.scalars(select(Principal.id).where(Principal.name == name)).one()
 
 
+def test_a_search_text_with_a_hidden_character_is_422(client: TestClient) -> None:
+    _table(client, "a")
+    for text in ("a%00b", "a%E2%80%8Bb", "%20%20"):
+        answer = client.get(f"/api/v1/tables?q={text}", headers=AUTH_HEADER)
+        assert answer.status_code == 422, (text, answer.text)
+
+
 def test_the_list_pages_with_next_cursor_and_capped(client: TestClient) -> None:
     _table(client, "a")
     _table(client, "b")

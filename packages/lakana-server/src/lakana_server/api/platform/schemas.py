@@ -6907,6 +6907,8 @@ class SearchHitOut(BaseModel):
     term
         For a term, its key; for a table or column with `matched` ``term``, the key of the term
         whose name or synonym matched.
+    started_at
+        For a run, when it started; ``null`` before it starts and for other kinds.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -6942,6 +6944,7 @@ class SearchHitOut(BaseModel):
     language: str | None = None
     translated: bool = False
     term: str | None = None
+    started_at: datetime | None = None
 
 
 class SearchOut(BaseModel):
@@ -6968,6 +6971,49 @@ class SearchOut(BaseModel):
     limit: int
     offset: int
     has_more: bool
+
+
+class SearchKindOut(BaseModel):
+    """The hits of one kind in a search.
+
+    Parameters
+    ----------
+    kind
+        The kind: ``table``, ``column``, ``run``, ``principal`` or ``term``.
+    searched
+        Whether the caller may find this kind here: runs and terms need `READ_ENVIRONMENT`,
+        principals the right to list them. It states the caller's own rights and nothing else.
+    count
+        How many hits of the kind the caller may read, at most 100.
+    capped
+        Whether more than 100 you may read matched, or the search stopped at its limit of 5,000
+        candidates after the count had reached 100, so `count` means "at least". A search cut
+        earlier leaves `count` as what was found.
+    results
+        The first hits of the kind, best first.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    kind: Literal["table", "column", "run", "principal", "term"]
+    searched: bool
+    count: int
+    capped: bool
+    results: list[SearchHitOut]
+
+
+class SearchKindsOut(BaseModel):
+    """Counts and the first hits of every kind in a search.
+
+    Parameters
+    ----------
+    kinds
+        Every kind, in the order Tables, Columns, Runs, People, Terms.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    kinds: list[SearchKindOut]
 
 
 class CiTrustRuleCreate(BaseModel):

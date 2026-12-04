@@ -24,7 +24,8 @@ import re
 import uuid
 from collections.abc import Callable, Collection, Generator, Sequence
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime
 from functools import partial
 from itertools import islice
 from typing import Any, Protocol
@@ -77,6 +78,7 @@ from lakana_core.models import (
 from lakana_core.models.table import table_kind
 from lakana_core.pagination import escape_like
 from lakana_core.projects.asset_model import require_model_kind
+from lakana_core.projects.project_config import unsafe_identifier
 
 MAX_QUERY_LENGTH = 200
 """The most characters a query may have."""
@@ -93,6 +95,12 @@ CHUNK = 200
 MAX_SCANNED = 5000
 """The most candidates one search examines. A caller who may read few of many matches gets what
 the first `MAX_SCANNED` matches hold; a narrower query finds the rest."""
+
+COUNT_CAP = 100
+"""The most hits of one kind counted; past it the count says 'at least'."""
+
+MAX_PER_KIND = 20
+"""The most hits of each kind `CatalogSearch.kinds` shows."""
 
 MIN_RUN_ID_CHARACTERS = 4
 """The fewest hex characters of a run id that match it."""
@@ -203,6 +211,9 @@ class SearchHit:
     term
         For a term hit, its key; for a table or column hit with `matched` ``term``, the key of the
         term whose name or synonym matched.
+    started_at
+        For a run, when it started; `None` for one that has not started, and for every other
+        kind.
     """
 
     kind: SearchKind
@@ -224,6 +235,7 @@ class SearchHit:
     language: str | None = None
     translated: bool = False
     term: str | None = None
+    started_at: datetime | None = None
 
 
 # jscpd:ignore-end
@@ -249,6 +261,47 @@ class SearchPage:
     limit: int
     offset: int
     has_more: bool
+
+
+@dataclass(frozen=True)
+class KindGroup:
+    """The hits of one kind.
+
+    Parameters
+    ----------
+    kind
+        The kind.
+    searched
+        Whether the caller may find this kind here at all; a kind that was never searched has
+        no hits, which is not the same as none matching.
+    count
+        How many permitted hits of the kind matched, at most `COUNT_CAP`.
+    capped
+        Whether a further permitted hit of the kind exists past `COUNT_CAP`; also when the walk
+        stopped at `MAX_SCANNED` with candidates left and the kind's permitted count had already
+        reached `COUNT_CAP`. Otherwise a cut leaves `count` as what was found.
+    results
+        The first hits of the kind, best first, run hits with their start time.
+    """
+
+    kind: SearchKind
+    searched: bool
+    count: int
+    capped: bool
+    results: list[SearchHit]
+
+
+@dataclass(frozen=True)
+class SearchKinds:
+    """Counts and first hits for every kind.
+
+    Parameters
+    ----------
+    kinds
+        One group per kind, in the order tables, columns, runs, principals, terms.
+    """
+
+    kinds: list[KindGroup]
 
 
 @dataclass(frozen=True)
@@ -471,7 +524,8 @@ def _normalized_query(q: str) -> str:
     Raises
     ------
     ValidationError
-        If it is empty after trimming or longer than `MAX_QUERY_LENGTH`.
+        If it is empty after trimming or longer than `MAX_QUERY_LENGTH`, or holds a control,
+        format or surrogate character or a line separator.
     """
     needle = q.strip()
     if not 1 <= len(needle) <= MAX_QUERY_LENGTH:
@@ -479,7 +533,39 @@ def _normalized_query(q: str) -> str:
             f"The search text must be between 1 and {MAX_QUERY_LENGTH} characters after "
             "trimming; give a name, a part of one or a run id."
         )
+    if unsafe_identifier(needle):
+        raise ValidationError(
+            "The search text contains a control, format or surrogate character or a line "
+            "separator (such as NUL), which no name or text has. Send it without one."
+        )
     return needle
+
+
+def _with_run_times(session: Session, hits: list[SearchHit]) -> list[SearchHit]:
+    """Add the start time to the run hits of a page.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    hits
+        The page's hits.
+
+    Returns
+    -------
+    list of SearchHit
+        The hits, each run hit with its run's `started_at`; no statement is issued when the page
+        holds no run.
+    """
+    ids = [hit.run_id for hit in hits if hit.kind is SearchKind.RUN and hit.run_id is not None]
+    if not ids:
+        return hits
+    rows = session.execute(select(Run.id, Run.started_at).where(Run.id.in_(ids)))
+    started = {run_id: at for run_id, at in rows}
+    return [
+        replace(hit, started_at=started.get(hit.run_id)) if hit.run_id in started else hit
+        for hit in hits
+    ]
 
 
 class CatalogSearch:
@@ -580,47 +666,250 @@ class CatalogSearch:
             raise ValidationError(f"limit must be between 1 and {MAX_LIMIT}; got {limit}.")
         if offset < 0:
             raise ValidationError(f"offset must be 0 or more; got {offset}.")
-        environment_id = self._session.scalar(
-            select(Environment.id).where(Environment.name == environment, LIVE_ENVIRONMENT)
-        )
-        may_read_environment = self._authz.permits(
-            p, Action.READ_ENVIRONMENT, Securable.environment_scope(environment)
-        )
-        if environment_id is None:
-            if may_read_environment:
-                raise NotFoundError(
-                    f"Environment {environment!r} does not exist. List them with 'lakana env list'."
-                )
-            return SearchPage([], limit, offset, False)
-        match = _Match(needle)
+        environment_id = self._environment_id(p, environment)
         wanted = {kind} if kind is not None else set(SearchKind)
         if model_kind is not None:
             wanted &= {SearchKind.TABLE}
+        if environment_id is None:
+            # No such environment, for a caller who is told no more than for one that exists:
+            # only the instance-wide people arm answers, as it does for an environment that exists.
+            wanted &= {SearchKind.PRINCIPAL}
+        selects, _ = self._arms(
+            p, environment, environment_id, needle, wanted, model_kind, languages
+        )
+        if not selects:
+            return SearchPage([], limit, offset, False)
+        hits = self._permitted(p, environment, needle, selects, offset + limit + 1, offset)
+        page = _with_run_times(self._session, hits[:limit])
+        return SearchPage(page, limit, offset, len(hits) > limit)
+
+    def kinds(
+        self,
+        p: PrincipalRef,
+        environment: str,
+        q: str,
+        *,
+        per_kind: int = 5,
+        languages: Sequence[str] = (),
+    ) -> SearchKinds:
+        """Count the hits of each kind and give the first of each.
+
+        One walk over the arms `search` uses serves every kind: each candidate the caller may
+        see is counted under its kind, up to `COUNT_CAP`. Only permitted candidates are counted,
+        so a count reveals nothing a page of that kind would not. The walk stops once every
+        searched kind has passed the cap, or at `MAX_SCANNED` candidates. At that cut a kind is
+        `capped` only if its permitted count had reached `COUNT_CAP`; otherwise its count is
+        what was found, since the candidates scanned include ones the caller may not read and
+        say nothing about them. Page one kind with `search`, its `kind` and `offset`: a kind's hits
+        come in the walk's order.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        environment
+            Environment name.
+        q
+            The text, case-insensitive; trimmed, 1 to 200 characters.
+        per_kind
+            How many hits of each kind to give, 1 to `MAX_PER_KIND`.
+        languages
+            The reader's canonical languages, most wanted first.
+
+        Returns
+        -------
+        SearchKinds
+            Five groups, in the order tables, columns, runs, principals, terms. `searched`
+            follows the caller's rights alone (tables and columns always; runs and terms with
+            `READ_ENVIRONMENT`; principals with `MANAGE_PRINCIPAL`), so an environment that does
+            not exist, for a caller who may not read environments, reads the same as one that
+            exists where they hold no grant, people included (`MANAGE_PRINCIPAL` is instance-wide,
+            so they are counted and listed whether or not the environment exists).
+
+        Raises
+        ------
+        ValidationError
+            If the text or `per_kind` is out of range.
+        NotFoundError
+            If the environment does not exist and `p` may read environments.
+        """
+        needle = _normalized_query(q)
+        if not 1 <= per_kind <= MAX_PER_KIND:
+            raise ValidationError(f"per_kind must be between 1 and {MAX_PER_KIND}; got {per_kind}.")
+        environment_id = self._environment_id(p, environment)
+        # No such environment, for a caller who is told no more than for one that exists: the
+        # people arm (instance-wide) still answers, every environment's arm is absent, and
+        # `searched` states the caller's rights alone, as for an environment with no grant.
+        searched = self._searchable(p, environment, set(SearchKind))
+        selects, _ = self._arms(
+            p, environment, environment_id, needle, set(SearchKind), None, languages
+        )
+        counts = dict.fromkeys(SearchKind, 0)
+        capped = dict.fromkeys(SearchKind, False)
+        kept: dict[SearchKind, list[SearchHit]] = {kind: [] for kind in SearchKind}
+        order = {number: kind for kind, number in _KIND_ORDER.items()}
+
+        def _cut() -> None:
+            # The scan counts hidden candidates too, so a cut says nothing about them: a kind is
+            # capped only by what the caller may read.
+            capped.update({k: counts[k] >= COUNT_CAP for k in searched})
+
+        if selects:
+            readable: dict[tuple[str, str], bool] = {}
+            may_see = partial(self._may_see, p, environment, readable=readable)
+            with closing(
+                _walk(self._session, selects, may_see, max_scanned=MAX_SCANNED, on_cut=_cut)
+            ) as walk:
+                for row in walk:
+                    kind = order[row.kind_order]
+                    if counts[kind] >= COUNT_CAP:
+                        capped[kind] = True
+                        if all(capped[k] for k in searched):
+                            break
+                        continue
+                    counts[kind] += 1
+                    if len(kept[kind]) < per_kind:
+                        kept[kind].append(_hit(row, needle))
+        flat = _with_run_times(self._session, [hit for kind in SearchKind for hit in kept[kind]])
+        by_kind: dict[SearchKind, list[SearchHit]] = {kind: [] for kind in SearchKind}
+        for hit in flat:
+            by_kind[hit.kind].append(hit)
+        return SearchKinds(
+            [
+                KindGroup(kind, kind in searched, counts[kind], capped[kind], by_kind[kind])
+                for kind in sorted(SearchKind, key=_KIND_ORDER.__getitem__)
+            ]
+        )
+
+    def _environment_id(self, p: PrincipalRef, environment: str) -> uuid.UUID | None:
+        """Find a live environment's id for a search.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        environment
+            Environment name.
+
+        Returns
+        -------
+        uuid.UUID or None
+            The id, or `None` when there is no such environment and `p` may not read
+            environments, who is told no more than for one that exists.
+
+        Raises
+        ------
+        NotFoundError
+            If the environment does not exist and `p` may read environments.
+        """
+        environment_id = self._session.scalar(
+            select(Environment.id).where(Environment.name == environment, LIVE_ENVIRONMENT)
+        )
+        if environment_id is None and self._authz.permits(
+            p, Action.READ_ENVIRONMENT, Securable.environment_scope(environment)
+        ):
+            raise NotFoundError(
+                f"Environment {environment!r} does not exist. List them with 'lakana env list'."
+            )
+        return environment_id
+
+    def _searchable(
+        self, p: PrincipalRef, environment: str, kinds: set[SearchKind]
+    ) -> set[SearchKind]:
+        """Name the kinds among `kinds` that `p` may search in an environment.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        environment
+            Environment name.
+        kinds
+            The kinds asked for.
+
+        Returns
+        -------
+        set of SearchKind
+            Tables and columns always (their hits are checked one by one); runs and terms
+            with `READ_ENVIRONMENT`; principals with `MANAGE_PRINCIPAL`. It depends on the
+            caller's rights alone, never on whether the environment exists.
+        """
+        searched = kinds & {SearchKind.TABLE, SearchKind.COLUMN}
+        if self._authz.permits(
+            p, Action.READ_ENVIRONMENT, Securable.environment_scope(environment)
+        ):
+            searched |= kinds & {SearchKind.RUN, SearchKind.TERM}
+        if SearchKind.PRINCIPAL in kinds and self._authz.permits(
+            p, Action.MANAGE_PRINCIPAL, Securable.instance_scope()
+        ):
+            searched.add(SearchKind.PRINCIPAL)
+        return searched
+
+    def _arms(
+        self,
+        p: PrincipalRef,
+        environment: str,
+        environment_id: uuid.UUID | None,
+        needle: str,
+        kinds: set[SearchKind],
+        model_kind: str | None,
+        languages: Sequence[str],
+    ) -> tuple[list[_Candidates], set[SearchKind]]:
+        """Build the candidate selects of the kinds `p` may search for.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        environment
+            Environment name.
+        environment_id
+            The environment's id, or `None` when there is none: then only the people arm is
+            built, since people belong to the instance.
+        needle
+            The trimmed query.
+        kinds
+            The kinds asked for.
+        model_kind
+            Keep only tables that declare this kind, or `None`.
+        languages
+            The reader's canonical languages, most wanted first.
+
+        Returns
+        -------
+        tuple of (list of Select, set of SearchKind)
+            The selects, and the kinds among `kinds` the caller may find here: runs and terms
+            need `READ_ENVIRONMENT`, principals `MANAGE_PRINCIPAL`.
+        """
+        match = _Match(needle)
         chain = lookup_chain(languages)
         main = self._main_language
+        may_read_environment = self._authz.permits(
+            p, Action.READ_ENVIRONMENT, Securable.environment_scope(environment)
+        )
         selects: list[_Candidates] = []
-        if SearchKind.TABLE in wanted:
+        searched = self._searchable(p, environment, kinds)
+        if environment_id is None:
+            if SearchKind.PRINCIPAL in searched:
+                selects.append(_principals(match))
+            return selects, searched
+        if SearchKind.TABLE in kinds:
             selects.append(_tables(match, [environment_id], model_kind, main))
             if chain:
                 selects.append(
                     _table_translations(match, [environment_id], model_kind, chain, main)
                 )
-        if SearchKind.COLUMN in wanted:
+        if SearchKind.COLUMN in kinds:
             selects.append(_columns(match, [environment_id], main))
             if chain:
                 selects.append(_column_translations(match, [environment_id], chain, main))
-        if SearchKind.RUN in wanted and may_read_environment:
+        if SearchKind.RUN in searched:
             selects.append(_runs(match, needle, environment_id))
         if may_read_environment:
-            selects.extend(_glossary_arms(match, environment_id, wanted, model_kind, chain, main))
-        if SearchKind.PRINCIPAL in wanted and self._authz.permits(
-            p, Action.MANAGE_PRINCIPAL, Securable.instance_scope()
-        ):
+            selects.extend(_glossary_arms(match, environment_id, kinds, model_kind, chain, main))
+        if SearchKind.PRINCIPAL in searched:
             selects.append(_principals(match))
-        if not selects:
-            return SearchPage([], limit, offset, False)
-        hits = self._permitted(p, environment, needle, selects, offset + limit + 1, offset)
-        return SearchPage(hits[:limit], limit, offset, len(hits) > limit)
+        return selects, searched
 
     def _permitted(
         self,
@@ -693,7 +982,8 @@ class CatalogSearch:
         Raises
         ------
         ValidationError
-            If the text is empty after trimming or too long.
+            If the text is empty after trimming, too long, or holds a control, format or
+            surrogate character.
         """
         needle = _normalized_query(q)
         match = _Match(needle)

@@ -183,7 +183,7 @@ Usage: `lakana search [OPTIONS] {TEXT}`
 
 Find tables, columns, labels, descriptions, runs, people and glossary terms that match TEXT.
 
-Matching ignores case and finds TEXT anywhere in a name, label or description. Exact matches come first, then names and labels that start with TEXT, then those that contain it, then descriptions. Texts in a table's main language always match; translated ones in your language (--lang, else your profile's, else the instance's main language), and the matched column shows a translation's language in brackets. A table or column is listed once. Runs are found by the first four or more characters of their id, their job or their repository. A table is also found by the grain its asset header declares, and shows its kind in brackets after its name; a column by the label or description of its declared measure. Glossary terms are found by their name, synonyms and definition; a table or column a term links is found by the term's name and synonyms, and shows `term` and that term's key in the matched column. You see only what you may read. Use --output json for every field.
+Matching ignores case and finds TEXT anywhere in a name, label or description. Exact matches come first, then names and labels that start with TEXT, then those that contain it, then descriptions. Texts in a table's main language always match; translated ones in your language (--lang, else your profile's, else the instance's main language), and the matched column shows a translation's language in brackets. A table or column is listed once. Runs are found by the first four or more characters of their id, their job or their repository. A table is also found by the grain its asset header declares, and shows its kind in brackets after its name; a column by the label or description of its declared measure. Glossary terms are found by their name, synonyms and definition; a table or column a term links is found by the term's name and synonyms, and shows `term` and that term's key in the matched column. You see only what you may read. Use --output json for every field. With --by-kind each kind is counted (up to 100, written `100+`) and its first result shown; --kind then lists one kind.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -193,6 +193,7 @@ Matching ignores case and finds TEXT anywhere in a name, label or description. E
 | `--limit` | whole number, 1 to 100 | `20` | Most results to show (1 to 100). |
 | `--offset` | whole number, 0 or more | `0` | Results to skip, to show the next page. |
 | `--lang` | text | none | Match translated labels and descriptions in this language, such as de or fr-CH. |
+| `--by-kind` | flag | off | Count the results of each kind and show the first of each; then use --kind to list one. |
 | `--env` | text | none | Environment (default: the profile's). |
 
 ## `lakana init`

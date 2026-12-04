@@ -708,7 +708,8 @@ class TableListing:
         Raises
         ------
         ValidationError
-            If `limit`, `q`, `name`, `model_kind` or `cursor` is not valid.
+            If `limit`, `q`, `name`, `model_kind` or `cursor` is not valid; a `q` is not valid
+            when it is empty, too long or holds a control, format or surrogate character.
         NotFoundError
             If `environment` does not exist and `p` may read environments; anyone else gets an
             empty page, as for an environment that exists.

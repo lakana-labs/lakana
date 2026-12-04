@@ -49,6 +49,17 @@ module.exports = {
       to: { pathNot: ["^src/api/", "^node_modules/"] },
     },
     {
+      name: "palette-search-stays-lazy",
+      severity: "error",
+      comment:
+        "The palette's search code loads with import() on the first text of two characters; the shell may only import its types, so the first load holds none of it.",
+      from: { path: "^src/shell/", pathNot: [TEST] },
+      to: {
+        path: ["^src/search/paletteSearch\\.tsx$", "^src/api/search\\.ts$"],
+        dependencyTypesNot: ["type-only", "type-import", "dynamic-import"],
+      },
+    },
+    {
       name: "no-test-from-src",
       severity: "error",
       comment: "Code that ships may not import a test or the test setup.",
