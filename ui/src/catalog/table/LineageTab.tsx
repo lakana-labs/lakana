@@ -196,6 +196,7 @@ function Drawn({ up, down, depths, writes }: DrawnProps): JSX.Element {
       >
         <LineageGraph layout={drawn} environment={ref.environment} measure={measure} />
       </div>
+      <p className="second">{t("table.lineage.reach", { count: depths.up, down: depths.down })}</p>
       <section className="lineage-list-section flat-panel">
         <h2 className="block-heading">{t("table.lineage.listHeading")}</h2>
         <LineageList

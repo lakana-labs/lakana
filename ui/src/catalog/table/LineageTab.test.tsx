@@ -188,12 +188,12 @@ describe("LineageTab", () => {
     });
     await region();
 
-    await user.click(screen.getByRole("button", { name: "One step up" }));
+    await user.click(screen.getByRole("button", { name: "Show more upstream" }));
 
     expect(router.state.location.search).toBe("?up=2");
     expect(await boxLink("/catalog/prod/bronze/sales_raw")).toBeTruthy();
     // Something is two steps up, so there may be more.
-    expect(screen.getByRole("button", { name: "One step up" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Show more upstream" })).toHaveFocus();
     expect(depths(server, "up")).toEqual(["1", "2"]);
 
     await act(async () => {
@@ -209,6 +209,19 @@ describe("LineageTab", () => {
     });
   });
 
+  it("says under the drawing how far it reaches each way", async () => {
+    const { user } = renderShell(TAB, {
+      routes: { [ROUTE]: answering({ up2: UP2 }) },
+    });
+    const drawing = await region();
+    const reach = await screen.findByText("Showing 1 step upstream and 1 downstream.");
+    expect(drawing.compareDocumentPosition(reach) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Show more upstream" }));
+
+    expect(await screen.findByText("Showing 2 steps upstream and 1 downstream.")).toBeVisible();
+  });
+
   it("waits on the pressed button while the next step is read", async () => {
     const slow = held();
     const { user } = renderShell(TAB, {
@@ -219,50 +232,52 @@ describe("LineageTab", () => {
     });
     await region();
 
-    await user.click(screen.getByRole("button", { name: "One step down" }));
+    await user.click(screen.getByRole("button", { name: "Show more downstream" }));
 
-    expectPending(screen.getByRole("button", { name: /One step down/ }));
+    expectPending(screen.getByRole("button", { name: /Show more downstream/ }));
     await act(async () => {
       slow.release({ status: 200, body: DOWN });
       await Promise.resolve();
     });
     await waitFor(() => {
-      expect(screen.queryByRole("button", { name: /One step down/ })).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Show more downstream/ }),
+      ).not.toBeInTheDocument();
     });
   });
 
-  it("hides One step up when no table is at that depth and moves focus to the graph", async () => {
+  it("hides Show more upstream when no table is at that depth and moves focus to the graph", async () => {
     const { user } = renderShell(TAB, { routes: { [ROUTE]: answering({ up2: UP }) } });
     await region();
 
-    await user.click(screen.getByRole("button", { name: "One step up" }));
+    await user.click(screen.getByRole("button", { name: "Show more upstream" }));
 
     await waitFor(() => {
-      expect(screen.queryByRole("button", { name: /One step up/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Show more upstream/ })).not.toBeInTheDocument();
     });
     expect(await region()).toHaveFocus();
-    expect(screen.getByRole("button", { name: "One step down" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Show more downstream" })).toBeVisible();
   });
 
-  it("hides One step down the same way", async () => {
+  it("hides Show more downstream the same way", async () => {
     const { user, router } = renderShell(TAB, { routes: { [ROUTE]: answering({ down2: DOWN }) } });
     await region();
 
-    await user.click(screen.getByRole("button", { name: "One step down" }));
+    await user.click(screen.getByRole("button", { name: "Show more downstream" }));
 
     expect(router.state.location.search).toBe("?down=2");
     await waitFor(async () => {
       expect(await region()).toHaveFocus();
     });
-    expect(screen.queryByRole("button", { name: /One step down/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Show more downstream/ })).not.toBeInTheDocument();
   });
 
   it("offers no step up when nothing is upstream", async () => {
     renderShell(TAB, { routes: { [ROUTE]: answering({ up1: lineage([]) }) } });
     await region();
 
-    expect(screen.queryByRole("button", { name: "One step up" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "One step down" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Show more upstream" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show more downstream" })).toBeVisible();
   });
 
   it("reads bad depths in the address as one step and caps at ten", async () => {
@@ -276,8 +291,8 @@ describe("LineageTab", () => {
     expect(depths(server, "up")).toEqual(["1"]);
     expect(depths(server, "down")).toEqual(["10"]);
     // Ten steps is the most the server walks, so there is no further step.
-    expect(screen.queryByRole("button", { name: "One step down" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "One step up" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Show more downstream" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show more upstream" })).toBeVisible();
   });
 
   it("opens the full-screen view and returns focus to its button", async () => {
@@ -389,7 +404,7 @@ describe("LineageTab", () => {
       expect(document.querySelectorAll(".lineage-list > li")).toHaveLength(152);
     });
     expect(counted.layouts).toBe(1);
-    const step = screen.getByText("One step up").closest("button") as HTMLButtonElement;
+    const step = screen.getByText("Show more upstream").closest("button") as HTMLButtonElement;
 
     await user.click(step);
 
@@ -409,7 +424,9 @@ describe("LineageTab", () => {
     await region();
 
     const tab = screen.getByRole("region", { name: "Lineage" });
-    expect(tab.textContent).not.toMatch(/hidden|not shown|more/i);
+    // The step buttons say "Show more upstream"; no count of what is left out.
+    const text = tab.textContent.replace(/Show more (up|down)stream/g, "");
+    expect(text).not.toMatch(/hidden|not shown|more/i);
   });
 
   it("says nothing is there for a reader who sees no builder", async () => {

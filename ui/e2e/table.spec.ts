@@ -923,10 +923,10 @@ test.describe("the table page", () => {
     await expect(region).toBeVisible();
 
     // The step button goes when nothing is further up: the focus goes to the drawing's region.
-    await tabTo(page, page.getByRole("button", { name: "One step up" }));
+    await tabTo(page, page.getByRole("button", { name: "Show more upstream" }));
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/lineage\?up=2$/);
-    await expect(page.getByRole("button", { name: "One step up" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Show more upstream" })).toHaveCount(0);
     await expect(region).toBeFocused();
     // The list names a table the drawing's links skip, and Tab reaches it.
     const list = page.getByRole("list", { name: "Lineage as a list" });
@@ -1109,9 +1109,9 @@ test.describe("the table page", () => {
 
   test("Back and Forward move between tabs and lineage depths", async ({ page }) => {
     await openNewTab(page, NEW_TABS[0]);
-    await page.getByRole("button", { name: "One step up" }).click();
+    await page.getByRole("button", { name: "Show more upstream" }).click();
     await expect(page).toHaveURL(/\/lineage\?up=2$/);
-    await expect(page.getByRole("button", { name: "One step up" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Show more upstream" })).toHaveCount(0);
     await page.getByRole("link", { name: "Health", exact: true }).click();
     await expect(page).toHaveURL(/\/fact_sales\/health$/);
     await expect(page.getByRole("heading", { level: 2, name: "Checks" })).toBeVisible();
@@ -1119,10 +1119,10 @@ test.describe("the table page", () => {
     await page.goBack();
     await expect(page).toHaveURL(/\/lineage\?up=2$/);
     await expect(page.getByRole("region", { name: "Lineage of fact_sales" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "One step up" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Show more upstream" })).toHaveCount(0);
     await page.goBack();
     await expect(page).toHaveURL(/\/lineage$/);
-    await expect(page.getByRole("button", { name: "One step up" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Show more upstream" })).toBeVisible();
     await page.goForward();
     await expect(page).toHaveURL(/\/lineage\?up=2$/);
     await page.goForward();
