@@ -4,7 +4,16 @@
  *
  * @packageDocumentation
  */
-import { type JSX, lazy, type RefObject, Suspense, useCallback, useEffect, useRef } from "react";
+import {
+  type JSX,
+  lazy,
+  type RefObject,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate } from "react-router";
 
@@ -160,8 +169,15 @@ export function TablePage({
     () => readTable({ environment, namespace, name }),
     [environment, namespace, name],
   );
-  const resource = useResource(load);
+  // The table's texts follow a newly saved language, but not while the page shows a view's SQL:
+  // each read of that SQL is recorded in the audit log (SOURCE_VIEWED).
+  const [showsSql, setShowsSql] = useState(false);
+  const resource = useResource(load, { followsTextLanguage: !showsSql });
   const read = resource.data;
+  const withSql = typeof read?.table.sql === "string";
+  if (withSql !== showsSql) {
+    setShowsSql(withSql);
+  }
   const loaded = read?.table;
   const waiting = loaded === undefined && resource.error === null;
   useEffect(() => {

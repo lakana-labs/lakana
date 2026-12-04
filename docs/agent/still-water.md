@@ -46,7 +46,9 @@ Literal values the merged stylesheets use, and which stay allowed:
 - border widths: 1 px hairlines and control edges, 2–3 px indicator bars (tab underline,
   current-area bar, notice bar);
 - layout bounds: `min-height`/`max-height`, `min-width` (a table inside its own scrolling region), `width`/`max-width` (also inside `min(…px, 100%)`),
-  `flex-basis`, and the `max-width: 639.98px` breakpoint; a pill's 20 px minimum height
+  `flex-basis`, the `max-width: 639.98px` breakpoint, and `min-width: 1600px` for a job's page,
+  where the Runs list and the chosen run stand side by side only from the width at which both
+  tables fit whole (measured with the stubs; `ui/src/jobs/jobs.css`); a pill's 20 px minimum height
   (a control's height is `--control-height`; touch targets stay ≥ 24 px);
 - icon and glyph sizes (16 px, 12 px smallest) and small optical nudges (`vertical-align`,
   a negative `outline-offset`, the 2 px gap between sidebar links);
@@ -102,6 +104,11 @@ copied into both of its schemes in the same change, or `scripts/tests/test_docs_
   The tour and the command
   palette are not dialogs of this kind: the tour ends with its own buttons, the palette is a
   search field.
+- **Something that cannot be taken back asks for the name typed** (`TypedName`,
+  `ui/src/settings/TypedName.tsx`): deleting an environment or its files and removing a package
+  index; deleting a repository asks the same way. The field's label names what to type ("Type corp-pypi to remove
+  it"), and the confirming button stays disabled until the text is the name exactly. A new action
+  of that kind uses the same field, never a checkbox or a second question of its own.
 - **Breadcrumbs on every detail page:** pass `trail` to `Page`; never a breadcrumb on an area's
   own list or tab. Alt+Left goes back from any page (the shell's, global as in the browser); it
   does nothing while a dialog, a menu or a popover is shown, from a text field inside it too, and
@@ -178,7 +185,10 @@ Every screen, every time (the end-to-end test `ui/e2e/layout.spec.ts` measures m
   rows in place (`aria-expanded`, `aria-controls` on the table) and moves the focus to the first
   of them; **Show fewer** hides them again, and the subtitle drops "· top 5" while all are shown.
   When the server cut the list, a muted `.panel-note` under the rows says how many are shown and
-  links on to the full list (Home's Needs your attention, #785).
+  links on to the full list (Home's Needs your attention, #785). A drawing that shows part of something
+  says under it, in a muted line (`.second`), how far it reaches (the Lineage tab's "Showing 1
+  step upstream and 1 downstream."), and a list whose texts could not be read again in a newly
+  saved language keeps its rows with a quiet `.panel-note` saying so.
 - **Tokens, not pixels.** A new spacing or size need is a token or a shared class in
   `ui/src/shell/screen.css`, never a one-off value in an area's stylesheet.
 

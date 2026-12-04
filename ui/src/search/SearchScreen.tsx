@@ -124,7 +124,15 @@ function Results({ environment, q, announce }: ResultsProps): JSX.Element {
     rememberSearchEnvironment(environment);
     return searchKinds(environment, q, PER_KIND, controller.signal);
   }, [environment, q]);
-  const answer = useRecordedRead(read);
+  const answer = useRecordedRead(read, { followsTextLanguage: true });
+  // The search whose answer is shown. A read in a newly saved text language is the same search:
+  // its results stay on screen until the new answer replaces them, and nothing is said again.
+  const searchKey = `${environment}\u0000${q}`;
+  const [answeredFor, setAnsweredFor] = useState<string | null>(null);
+  if (!answer.busy && answer.data !== undefined && answeredFor !== searchKey) {
+    setAnsweredFor(searchKey);
+  }
+  const rereading = answer.busy && answer.data !== undefined && answeredFor === searchKey;
   const named = markedName(environment);
   const language = i18n.language;
   const { status, node } = present();
@@ -146,7 +154,7 @@ function Results({ environment, q, announce }: ResultsProps): JSX.Element {
    * @returns The line a screen reader hears and the page's content.
    */
   function present(): { readonly status: string; readonly node: JSX.Element } {
-    if (answer.busy) {
+    if (answer.busy && !rereading) {
       const line = t("search.searching", { environment: named });
       return { status: line, node: <p className="step-status">{line}</p> };
     }

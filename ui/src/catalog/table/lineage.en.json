@@ -1,8 +1,10 @@
 {
   "reading": "Reading the lineage…",
   "region": "Lineage of {{name}}",
-  "stepUp": "One step up",
-  "stepDown": "One step down",
+  "stepUp": "Show more upstream",
+  "stepDown": "Show more downstream",
+  "reach_one": "Showing {{count}} step upstream and {{down}} downstream.",
+  "reach_other": "Showing {{count}} steps upstream and {{down}} downstream.",
   "fullScreen": "Full screen",
   "close": "Close",
   "nothing": "Nothing upstream or downstream.",
