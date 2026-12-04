@@ -128,10 +128,12 @@ one form, and the lists show enough rows to compare without scrolling.
 
 Every screen takes the whole width of the window beside the sidebar, its tables too, so a list
 of connections or environments shows all its columns from a 1280 px window on without scrolling
-sideways. Only running text, such as a paragraph that explains a page, keeps a narrower width
-that is easier on the eye. A name in a list never wraps: a long one ends with an ellipsis, and
-pointing at it or moving the focus to it shows the whole name in a small tooltip. A screen
-reader always reads the whole name.
+sideways. Two panels stand side by side only where both fit whole: a job's page shows the chosen
+run beside its list of runs from a 1600 px window on, and stacks them below that, rather than
+hide a column or let a table scroll sideways. Only running text, such as a paragraph that
+explains a page, keeps a narrower width that is easier on the eye. A name in a list never wraps:
+a long one ends with an ellipsis, and pointing at it or moving the focus to it shows the whole
+name in a small tooltip. A screen reader always reads the whole name.
 
 Rows of data, such as a table's Preview or a query's result, are scanned rather than read, so
 they get a denser grid of their own: 24 px rows, less space in each cell, numbers aligned right
@@ -185,6 +187,11 @@ The suggestions are help: what you type is still sent, and the server checks it.
 title, which does what its Cancel (or Close) does, so a long form never has to be scrolled to its
 foot to leave it. Escape does the same. The × comes last when you move with Tab, after the
 dialog's own fields and buttons.
+
+**What cannot be taken back asks for the name.** Deleting an environment or a repository, or
+removing a package index, asks you to type its name first, and the button that does it waits
+until the name is right. Typing the name makes sure the change is meant for this one, not for its
+neighbour in the list.
 
 **Breadcrumbs.** Every detail page shows where it sits above its heading, for example
 Settings › Access › People › test1. Every part but the last is a link. A list or a tab of an area has no

@@ -3,6 +3,7 @@ import i18next from "i18next";
 import { describe, expect, it } from "vitest";
 
 import { aRelatedTerm, aTerm, aTermLink } from "../../test/glossary";
+import { textLanguageSaved } from "../../shell/textLanguage";
 import { renderShell } from "../../test/render";
 import type { FakeAnswer } from "../../test/server";
 
@@ -74,6 +75,26 @@ describe("GlossaryView", () => {
 
     expect(router.state.location.pathname).toBe("/catalog/glossary/gross-revenue");
     expect(router.state.location.search).toBe("?env=prod");
+  });
+
+  it("keeps the terms with a quiet note when they cannot be read in a newly saved language", async () => {
+    const { server } = renderShell("/catalog?env=prod&view=glossary", {
+      routes: { [TERMS]: page() },
+    });
+    await screen.findByRole("link", { name: NET.name });
+    server.route({ [TERMS]: { status: 502, body: { detail: "Bad Gateway" } } });
+
+    act(() => {
+      textLanguageSaved();
+    });
+
+    expect(
+      await screen.findByText(
+        "Some texts are still in the language shown before: they could not be read again. Reload the page to try again.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: NET.name })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("asks for an environment first", async () => {

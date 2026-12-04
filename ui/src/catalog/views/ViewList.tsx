@@ -174,6 +174,11 @@ export function ViewList({
           </table>
         </div>
       )}
+      {pages.textsStale === true && (
+        <p className="panel-note" role="status">
+          {t("common.textsStale")}
+        </p>
+      )}
       {pages.items !== undefined && pages.error !== null && (
         <p className="step-error" role="alert">
           {pages.error}

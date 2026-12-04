@@ -8,7 +8,9 @@ import { useTranslation } from "react-i18next";
 
 import { listTables } from "../api";
 import type { TableListItemOut } from "../api";
+import { useTextLanguageSaves } from "../shell/textLanguage";
 import { problemText } from "../sign-in/messages";
+import { usePagesAgain } from "./readPagesAgain";
 import { type CatalogView, viewQuery } from "./view";
 
 /** What {@link useTablePages} hands back. */
@@ -27,6 +29,11 @@ export interface TablePages {
   readonly loadMore: () => Promise<void>;
   /** Reads the view again from its first page. */
   readonly reload: () => void;
+  /**
+   * Whether the read in a newly saved language of table and column texts failed: the rows stay,
+   * some of their texts in the language before.
+   */
+  readonly textsStale: boolean;
 }
 
 interface State {
@@ -35,6 +42,10 @@ interface State {
   readonly capped: boolean;
   readonly error: string | null;
   readonly loading: "first" | "more" | null;
+  /** How many pages are shown. */
+  readonly pages: number;
+  /** Whether the read in a newly saved text language failed. */
+  readonly textsStale: boolean;
 }
 
 /**
@@ -64,20 +75,38 @@ export function useTablePages(view: CatalogView): TablePages {
     capped: false,
     error: null,
     loading: view.view === "all" ? "first" : null,
+    pages: 0,
+    textsStale: false,
   });
   const [round, setRound] = useState(0);
+  // The list shows catalog texts: a saved language of them reads every shown page again.
+  const language = useTextLanguageSaves();
   const generation = useRef(0);
   const { environment, namespace, view: kind, q, sort, order } = view;
+  const shown = useRef(state);
+  const query = useRef(view);
+  useEffect(() => {
+    shown.current = state;
+    query.current = view;
+  });
 
   useEffect(() => {
     generation.current += 1;
     const mine = generation.current;
     if (kind !== "all") {
       // Another view lists something else; no table list is read for it.
-      setState({ items: undefined, next: null, capped: false, error: null, loading: null });
+      setState({
+        items: undefined,
+        next: null,
+        capped: false,
+        error: null,
+        loading: null,
+        pages: 0,
+        textsStale: false,
+      });
       return;
     }
-    setState((previous) => ({ ...previous, error: null, loading: "first" }));
+    setState((previous) => ({ ...previous, error: null, loading: "first", textsStale: false }));
     listTables(viewQuery({ environment, namespace, view: kind, q, sort, order }, null)).then(
       (page) => {
         if (mine === generation.current) {
@@ -87,6 +116,8 @@ export function useTablePages(view: CatalogView): TablePages {
             capped: page.capped,
             error: null,
             loading: null,
+            pages: 1,
+            textsStale: false,
           });
         }
       },
@@ -98,11 +129,48 @@ export function useTablePages(view: CatalogView): TablePages {
             capped: false,
             error: problemText(t, failure),
             loading: null,
+            pages: 0,
+            textsStale: false,
           });
         }
       },
     );
   }, [environment, namespace, kind, q, sort, order, round, t]);
+
+  // A newly saved text language reads every page shown again and swaps the rows in at once, so
+  // the list keeps its length and the scroll; a failure keeps the rows and says so quietly.
+  usePagesAgain({
+    language,
+    generation,
+    shownPages: () => (shown.current.items === undefined ? null : shown.current.pages),
+    read: (cursor) => listTables(viewQuery(query.current, cursor)),
+    cursorOf: (page) => page.next_cursor,
+    onRead: (pages, last) => {
+      const rows: TableListItemOut[] = [];
+      const seen = new Set<string>();
+      for (const row of pages.flatMap((page) => page.items)) {
+        if (!seen.has(keyOf(row))) {
+          seen.add(keyOf(row));
+          rows.push(row);
+        }
+      }
+      setState({
+        items: rows,
+        next: last.next_cursor,
+        capped: last.capped,
+        error: null,
+        loading: null,
+        pages: pages.length,
+        textsStale: false,
+      });
+    },
+    onFailed: () => {
+      setState((previous) => ({ ...previous, loading: null, textsStale: true }));
+    },
+    onNothingShown: () => {
+      setRound((previous) => previous + 1);
+    },
+  });
 
   const { next, items } = state;
   const loadMore = useCallback(async () => {
@@ -117,13 +185,15 @@ export function useTablePages(view: CatalogView): TablePages {
       );
       if (mine === generation.current) {
         const seen = new Set(items.map(keyOf));
-        setState({
+        setState((previous) => ({
           items: [...items, ...page.items.filter((row) => !seen.has(keyOf(row)))],
           next: page.next_cursor,
           capped: page.capped,
           error: null,
           loading: null,
-        });
+          pages: previous.pages + 1,
+          textsStale: previous.textsStale,
+        }));
       }
     } catch (failure: unknown) {
       if (mine === generation.current) {
@@ -144,5 +214,6 @@ export function useTablePages(view: CatalogView): TablePages {
     hasMore: state.next !== null && state.loading !== "first",
     loadMore,
     reload,
+    textsStale: state.textsStale,
   };
 }
