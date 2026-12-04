@@ -152,6 +152,7 @@ export default function TermPage({ environment, termKey }: TermPageProps): JSX.E
   const { t } = useTranslation();
   const resource = useRecordedRead(
     useCallback(() => getTerm(environment, termKey), [environment, termKey]),
+    { followsTextLanguage: true },
   );
   const term = resource.data;
   const trail = [

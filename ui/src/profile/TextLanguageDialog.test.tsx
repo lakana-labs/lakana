@@ -132,13 +132,9 @@ describe("TextLanguageDialog", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
     expect(patches(server)).toEqual([{ language: "fr" }]);
+    expect(screen.getByText("Table and column texts now show in French.")).toBeInTheDocument();
     expect(
-      screen.getByText("Table and column texts now show in French on the pages you open."),
-    ).toBeInTheDocument();
-    expect(
-      screen
-        .getByText("Table and column texts now show in French on the pages you open.")
-        .closest("[aria-live=polite]"),
+      screen.getByText("Table and column texts now show in French.").closest("[aria-live=polite]"),
     ).not.toBeNull();
   });
 
@@ -156,9 +152,7 @@ describe("TextLanguageDialog", () => {
     });
     expect(patches(server)).toEqual([{ language: null }]);
     expect(
-      screen.getByText(
-        "Table and column texts now follow your browser's language on the pages you open.",
-      ),
+      screen.getByText("Table and column texts now follow your browser's language."),
     ).toBeInTheDocument();
   });
 

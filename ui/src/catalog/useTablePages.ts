@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 
 import { listTables } from "../api";
 import type { TableListItemOut } from "../api";
+import { useTextLanguageSaves } from "../shell/textLanguage";
 import { problemText } from "../sign-in/messages";
 import { type CatalogView, viewQuery } from "./view";
 
@@ -66,6 +67,8 @@ export function useTablePages(view: CatalogView): TablePages {
     loading: view.view === "all" ? "first" : null,
   });
   const [round, setRound] = useState(0);
+  // A saved language of table and column texts reads the first page again, as Try again does.
+  const language = useTextLanguageSaves();
   const generation = useRef(0);
   const { environment, namespace, view: kind, q, sort, order } = view;
 
@@ -102,7 +105,7 @@ export function useTablePages(view: CatalogView): TablePages {
         }
       },
     );
-  }, [environment, namespace, kind, q, sort, order, round, t]);
+  }, [environment, namespace, kind, q, sort, order, round, language, t]);
 
   const { next, items } = state;
   const loadMore = useCallback(async () => {

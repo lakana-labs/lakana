@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
 import type { CursorPage } from "../../api/manage";
 import { problemText } from "../../sign-in/messages";
+import { useTextLanguageSaves } from "../../shell/textLanguage";
 
 /** What {@link useCursorPages} hands back. */
 export interface CursorPages<T> {
@@ -102,6 +103,8 @@ export function useCursorPages<T>(
     loading: "first",
   });
   const [round, setRound] = useState(0);
+  // A saved language of table and column texts reads the first page again, as Try again does.
+  const language = useTextLanguageSaves();
   const generation = useRef(0);
   const reader = useRef(load);
   // The words of a failure are made when it happens: a change of the interface language must
@@ -149,7 +152,7 @@ export function useCursorPages<T>(
         }
       },
     );
-  }, [key, order, round]);
+  }, [key, order, round, language]);
 
   const current = state.key === key;
   const { next, items } = state;

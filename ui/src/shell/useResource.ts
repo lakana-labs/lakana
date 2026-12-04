@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 
 import { ApiError } from "../api";
 import { problemText } from "../sign-in/messages";
+import { useTextLanguageSaves } from "./textLanguage";
 
 /** What a screen read, or why it could not. */
 export interface Resource<T> {
@@ -24,8 +25,10 @@ export interface Resource<T> {
 }
 
 /**
- * Reads with `load` now, whenever `load` changes, and on `reload()`. An answer that arrives after
- * a newer read started is dropped, so a slow answer never replaces a newer one.
+ * Reads with `load` now, whenever `load` changes, on `reload()`, and once more after a new language
+ * of table and column texts is saved (`textLanguage.ts`), keeping the answer it has meanwhile. An
+ * answer that arrives after a newer read started is dropped, so a slow answer never replaces a
+ * newer one.
  *
  * @template T - What is read.
  * @param load - Reads it; keep it stable (`useCallback`) so that it is not read on every render.
@@ -34,6 +37,8 @@ export interface Resource<T> {
 export function useResource<T>(load: () => Promise<T>): Resource<T> {
   const { t } = useTranslation();
   const [round, setRound] = useState(0);
+  // A saved language of table and column texts reads again, as Try again does.
+  const language = useTextLanguageSaves();
   // Which read the answer belongs to: a newer round or `load` means one is on its way.
   const [state, setState] = useState<{
     data: T | undefined;
@@ -65,7 +70,7 @@ export function useResource<T>(load: () => Promise<T>): Resource<T> {
     return () => {
       latest = false;
     };
-  }, [load, round, t]);
+  }, [load, round, language, t]);
   const reload = useCallback(() => {
     setRound((previous) => previous + 1);
   }, []);

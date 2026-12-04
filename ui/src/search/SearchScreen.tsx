@@ -124,7 +124,7 @@ function Results({ environment, q, announce }: ResultsProps): JSX.Element {
     rememberSearchEnvironment(environment);
     return searchKinds(environment, q, PER_KIND, controller.signal);
   }, [environment, q]);
-  const answer = useRecordedRead(read);
+  const answer = useRecordedRead(read, { followsTextLanguage: true });
   const named = markedName(environment);
   const language = i18n.language;
   const { status, node } = present();
