@@ -443,7 +443,7 @@ def send(url: str, headers: dict[str, str], method: str) -> Response:
     for name, value in headers.items():
         request.add_unredirected_header(name, value)
     try:
-        with urllib.request.urlopen(request, timeout=REQUEST_SECONDS) as answer:  # nosec B310 -- https only
+        with urllib.request.urlopen(request, timeout=REQUEST_SECONDS) as answer:  # nosec B310 # nosemgrep: dynamic-urllib-use-detected -- https only, checked above
             return Response(
                 answer.status, {k.lower(): v for k, v in answer.headers.items()}, answer.read()
             )

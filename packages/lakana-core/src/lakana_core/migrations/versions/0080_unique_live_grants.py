@@ -126,7 +126,7 @@ def upgrade() -> None:
     """
     _revoke_twins(op.get_bind())
     for kind, columns in _TARGETS.items():
-        where = sa.text(f"revoked_at IS NULL AND kind = '{kind}'")
+        where = sa.and_(sa.column("revoked_at").is_(None), sa.column("kind") == kind)
         op.create_index(
             f"ux_grants_live_{kind.lower()}",
             "grants",

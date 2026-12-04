@@ -8364,6 +8364,14 @@ to `main` and weekly; both upload SARIF to code scanning. OpenSSF Scorecard (`sc
 on every push to `main`, weekly and on a branch-protection change, and publishes its score for the
 README badge; read the results at <https://scorecard.dev/viewer/?uri=github.com/lakana-labs/lakana>.
 
+**GitHub secret scanning skips one file, the vendored gitleaks rules.**
+`packages/lakana-core/src/lakana_core/projects/gitleaks/gitleaks.toml` is gitleaks' default
+configuration of one release, unchanged (`GITLEAKS_SHA256` pins it; see "Credentials in project
+files"). The allowlist of its `gcp-api-key` rule lists sixteen public example keys, and GitHub
+read them as live `google_api_key` secrets (alerts 1 to 16, false positives).
+`.github/secret_scanning.yml` lists the file under `paths-ignore` so that a refresh of the file does
+not raise them again. Ignore nothing else: a path in that file is not scanned for any secret.
+
 **An npm advisory may be let through only for a dev dependency, until a date, tracked by an
 issue.** The `npm audit` job runs `scripts/npm_audit.py ui tools/jscpd`, which runs
 `npm audit --json` in each directory and fails on every advisory (severity `low` and above) except
