@@ -63,10 +63,14 @@ RUN python -m pip uninstall -y --disable-pip-version-check --root-user-action=ig
 # trixie-security, newer than the base digest above (checked 2026-11-08). Only the named package
 # is upgraded, and the build fails below the fixed version; the line goes once a digest bump
 # carries the fix (docs/agent/security.md, "Image scan"). Dockerfile.task does the same.
+# libzstd1: CVE-2026-124851 is fixed in 1.5.7+dfsg-1+deb13u1 from trixie-security, likewise newer
+# than the base digest above (checked 2026-12-04).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git openssh-client \
  && apt-get install -y --no-install-recommends --only-upgrade zlib1g \
+ && apt-get install -y --no-install-recommends --only-upgrade libzstd1 \
  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" ge 1:1.3.dfsg+really1.3.1-1+deb13u1 \
+ && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libzstd1)" ge 1.5.7+dfsg-1+deb13u1 \
  && rm -rf /var/lib/apt/lists/*
 # uv builds the venvs of Python assets: copied from the `uv` stage above. The worker's venv
 # cache is private to uid 10001 (the worker refuses one that is not); a named volume mounted over

@@ -447,7 +447,10 @@ def test_the_task_image_drops_every_setuid_and_setgid_bit() -> None:
 # version. Each image upgrades exactly these packages and refuses to build below that version.
 # An entry goes once Dependabot's digest bump carries the fix (docs/agent/security.md,
 # "Image scan").
-_DEBIAN_FIXES = {"zlib1g": "1:1.3.dfsg+really1.3.1-1+deb13u1"}
+_DEBIAN_FIXES = {
+    "zlib1g": "1:1.3.dfsg+really1.3.1-1+deb13u1",
+    "libzstd1": "1.5.7+dfsg-1+deb13u1",
+}
 
 
 @pytest.mark.parametrize("dockerfile", ["Dockerfile", "Dockerfile.task"])
