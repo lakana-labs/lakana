@@ -185,8 +185,8 @@ keeps the width of the other tabs.
 - **One step at a time.** The tab opens one step each way: a step crosses one asset. **Show
   more upstream** and **Show more downstream** add a step, up to ten; a button goes when nothing
   is further that way. A line under the drawing says how far it reaches, such as "Showing 2
-  steps upstream and 1 downstream." The steps are kept in the address, such as `/lineage?up=2`, so **Back** returns to fewer
-  steps and a link opens the same view.
+  steps upstream and 1 downstream." The steps are kept in the address, such as
+  `/lineage?up=2`, so **Back** returns to fewer steps and a link opens the same view.
 - **Opening a table.** Press a table's box to open its page, or a table's link in the list
   below. Jobs and connections are not links yet. A box grows to fit its longest line, up to
   about 320 px; a longer line ends in "…". Hold the pointer over the box to read its names
