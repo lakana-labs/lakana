@@ -28,7 +28,10 @@ export const DEFAULT_PREFERENCES: Preferences = {
 export const PREFERENCES_KEY = "lakana.preferences";
 
 const THEMES: readonly Theme[] = ["system", "light", "dark"];
-const LANGUAGES: readonly Language[] = ["en"];
+/**
+ * The interface's languages. The user menu offers the choice only once there are two or more.
+ */
+export const INTERFACE_LANGUAGES: readonly Language[] = ["en"];
 
 /**
  * Picks a stored field when it is one of the allowed values.
@@ -75,7 +78,7 @@ export function readPreferences(storage: Storage | null): Preferences {
     typeof stored === "object" && stored !== null ? (stored as Record<string, unknown>) : {};
   return {
     theme: pick(THEMES, fields["theme"], DEFAULT_PREFERENCES.theme),
-    language: pick(LANGUAGES, fields["language"], DEFAULT_PREFERENCES.language),
+    language: pick(INTERFACE_LANGUAGES, fields["language"], DEFAULT_PREFERENCES.language),
   };
 }
 

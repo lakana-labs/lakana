@@ -39,7 +39,7 @@ it("ships no lineage string in the first load, and the Lineage tab registers its
 
   await import("../catalog/table/LineageTab");
 
-  expect(i18n.t("table.lineage.stepUp")).toBe("One step up");
+  expect(i18n.t("table.lineage.stepUp")).toBe("Show more upstream");
 });
 
 it("ships no string of the views or the actions in the first load, and importing ViewBody registers them", async () => {

@@ -225,8 +225,8 @@ lakana index update team --clear credential_secret
 In the web interface, **Edit** on the index's page (**Settings › Package indexes**, then the
 index) changes its URL or its secret's name; empty the secret's name to take the credential
 off. Your passkey is asked for first. **Remove** on the same page removes the index once you
-confirm: projects whose lock names it stop running until it is registered again. Removing asks
-for no passkey.
+type its name, as deleting a repository or an environment asks: projects whose lock names it
+stop running until it is registered again. Removing asks for no passkey.
 
 A worker keeps the files it downloaded in a cache of its own. When the index marks its files as
 fresh, as real indexes do, a build with a rotated credential, or with none, installs a wheel that

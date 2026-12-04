@@ -1,5 +1,6 @@
 /**
- * The job's page: its controls beside its name, its facts, its runs and the selected run.
+ * The job's page: its controls beside its name, its facts, its runs and the selected run; from
+ * 1600 px wide the selected run sits beside the runs and stays in view while the page scrolls.
  *
  * @packageDocumentation
  */
@@ -147,18 +148,20 @@ function JobView({ env, repository, job }: JobViewProps): JSX.Element {
       ) : (
         <div className="panel-stack">
           <JobFacts environment={env} job={shown} />
-          <JobRuns
-            environment={env}
-            repository={repository}
-            job={job}
-            selected={selected}
-            revision={revision}
-            current={current}
-            onRows={setRows}
-          />
-          {selected !== null && (
-            <RunDetail environment={env} runId={selected} level={2} onRunChanged={onRunChanged} />
-          )}
+          <div className={selected === null ? "panel-stack" : "panel-stack jobs-split"}>
+            <JobRuns
+              environment={env}
+              repository={repository}
+              job={job}
+              selected={selected}
+              revision={revision}
+              current={current}
+              onRows={setRows}
+            />
+            {selected !== null && (
+              <RunDetail environment={env} runId={selected} level={2} onRunChanged={onRunChanged} />
+            )}
+          </div>
         </div>
       )}
     </Page>

@@ -14,6 +14,7 @@
   "save": "Save",
   "removeTitle": "Remove {{name}}?",
   "removeBody": "Projects whose lock names it stop running until it is registered again.",
+  "removeType": "Type {{name}} to remove it",
   "removeSubmit": "Remove index",
   "gone": "This index was already removed.",
   "outage": "Lakana could not finish this: the server did not answer, so nothing was changed. What you typed is kept; try again.",

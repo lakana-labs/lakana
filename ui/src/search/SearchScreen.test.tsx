@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SearchKindsOut } from "../api/search";
 import { readRemembered, writeRemembered } from "../shell/remembered";
 import { ENVIRONMENTS } from "../test/jobs";
+import { textLanguageSaved } from "../shell/textLanguage";
+import { held } from "../test/pending";
 import { renderShell } from "../test/render";
 import { aColumnHit, aPersonHit, aRunHit, aTableHit, aTermHit, kindsOf } from "../test/search";
 import type { FakeAnswer, FakeRoute, FakeServer } from "../test/server";
@@ -97,6 +99,33 @@ describe("SearchScreen", () => {
     ).toHaveValue("station");
     expect(screen.getByRole("searchbox")).toHaveAttribute("maxlength", "200");
     expect(readRemembered("lakana.search.environment")).toBe("prod");
+  });
+
+  it("keeps the results on screen while they are read in a newly saved language", async () => {
+    const { server } = renderShell(ADDRESS, { routes: routes() });
+    const tables = await screen.findByRole("heading", { level: 2, name: "Tables · 12" });
+    const live = document.querySelector(".search-results")?.previousElementSibling;
+    const said = live?.textContent;
+    expect(said).toMatch(/^Found /);
+    const slow = held();
+    server.route({ [KINDS]: () => slow.route() });
+
+    act(() => {
+      textLanguageSaved();
+    });
+    await waitFor(() => {
+      expect(reads(server)).toHaveLength(2);
+    });
+
+    expect(tables).toBeInTheDocument();
+    expect(screen.queryByText("Searching prod…")).toBeNull();
+    expect(live?.textContent).toBe(said);
+    await act(async () => {
+      slow.release({ status: 200, body: SOME });
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("heading", { level: 2, name: "Tables · 12" })).toBe(tables);
+    expect(live?.textContent).toBe(said);
   });
 
   it("shows the sections in the order Tables, Columns, Runs, People, Terms", async () => {

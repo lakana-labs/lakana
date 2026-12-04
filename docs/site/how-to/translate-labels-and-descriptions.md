@@ -182,8 +182,9 @@ personal access token.
 
 In the web interface you choose the same language in the user menu, under **Language of table
 and column texts**. **Automatic** follows your browser's language and, where no table or term has
-texts in it, the instance's main language. Choosing a language there is what `lakana me set` does,
-so the command line and the web interface always agree.
+texts in it, the instance's main language. The page you are on shows the new language as soon
+as you save it, without a reload. Choosing a language there is what `lakana me set` does, so the
+command line and the web interface always agree.
 
 A script that wants to offer the choice reads the languages the catalog has texts in with
 `GET /api/v1/tables/languages` (`client.catalog.languages()` in the Python SDK): the languages of
