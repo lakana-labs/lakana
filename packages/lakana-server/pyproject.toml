@@ -63,6 +63,11 @@ dependencies = [
     # LGPL), so the lower bound matters.
     "authlib>=1.6,<2",
     "fastapi>=0.141,<1",
+    # FastAPI 0.150 and later bring opentelemetry-api, and their telemetry middleware calls
+    # `_logs.get_logger(name, version, provider, schema_url=...)`. opentelemetry-api 1.46.0
+    # (4 Dec 2026) takes only the name positionally, so every request of a fresh install failed
+    # with a TypeError. Drop the bound once FastAPI calls it the new way. Apache-2.0.
+    "opentelemetry-api<1.46",
     # Decodes a caller-submitted Arrow IPC stream for the governed append
     # route (lakana_server.api.platform.tables.append_table_data). Already
     # arrives transitively through lakana-core's own pyiceberg/pyarrow

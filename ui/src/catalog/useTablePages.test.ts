@@ -1,6 +1,8 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
+import { textLanguageSaved } from "../shell/textLanguage";
+
 import { item } from "../test/catalog";
 import { held } from "../test/pending";
 import { fakeServer } from "../test/server";
@@ -263,5 +265,73 @@ describe("useTablePages", () => {
       expect(names(result.current.items)).toEqual(["a", "b"]);
     });
     expect(server.sent).toHaveLength(1);
+  });
+
+  it("reads every page shown again after a saved language, keeping the rows meanwhile", async () => {
+    let language = "en";
+    const server = fakeServer({
+      "GET /api/v1/tables": (request) => {
+        const page = request.path.includes("cursor=c2") ? SECOND : FIRST;
+        return {
+          status: 200,
+          body: {
+            ...page,
+            // The rows as the server words them in the stored language.
+            items: page.items.map((row) =>
+              language === "en" ? row : { ...row, name: `${row.name}-${language}` },
+            ),
+          },
+        };
+      },
+    });
+    const { result } = render();
+    await waitFor(() => {
+      expect(result.current.hasMore).toBe(true);
+    });
+    await act(() => result.current.loadMore());
+    expect(names(result.current.items)).toEqual(["a", "b", "c"]);
+    const counts: number[] = [];
+
+    language = "de";
+    act(() => {
+      textLanguageSaved();
+    });
+    await waitFor(() => {
+      expect(names(result.current.items)).toEqual(["a-de", "b-de", "c-de"]);
+    });
+    counts.push(result.current.items?.length ?? 0);
+
+    expect(counts).toEqual([3]);
+    expect(result.current.hasMore).toBe(false);
+    expect(result.current.textsStale).toBe(false);
+    const reads = server.sent.map((request) => request.path.includes("cursor=c2"));
+    expect(reads).toEqual([false, true, false, true]);
+  });
+
+  it("keeps the rows with a quiet note when the read in the new language fails", async () => {
+    let failing = false;
+    fakeServer({
+      "GET /api/v1/tables": (request) =>
+        failing
+          ? { status: 502, body: { detail: "Bad Gateway" } }
+          : { status: 200, body: request.path.includes("cursor=c2") ? SECOND : FIRST },
+    });
+    const { result } = render();
+    await waitFor(() => {
+      expect(result.current.hasMore).toBe(true);
+    });
+    await act(() => result.current.loadMore());
+
+    failing = true;
+    act(() => {
+      textLanguageSaved();
+    });
+
+    await waitFor(() => {
+      expect(result.current.textsStale).toBe(true);
+    });
+    expect(names(result.current.items)).toEqual(["a", "b", "c"]);
+    expect(result.current.error).toBeNull();
+    expect(result.current.busy).toBe(false);
   });
 });

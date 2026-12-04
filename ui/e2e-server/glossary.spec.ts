@@ -137,13 +137,14 @@ test("the text language chosen in the menu is the one the CLI sees", async ({
   await expect(page.getByText("Every sale, one row each.")).toBeVisible();
   expect(await storedLanguageOf(page)).toBeNull();
 
+  // The open page reads its texts again once the language is saved: no reload.
   await choose("German");
-  await page.goto(address);
   await expect(page.getByText("Jeder Verkauf, eine Zeile je Verkauf.")).toBeVisible();
   expect(await storedLanguageOf(page)).toBe("de");
+  await page.goto(address);
+  await expect(page.getByText("Jeder Verkauf, eine Zeile je Verkauf.")).toBeVisible();
 
   await choose("Automatic");
-  await page.goto(address);
   await expect(page.getByText("Every sale, one row each.")).toBeVisible();
   expect(await storedLanguageOf(page)).toBeNull();
   await page.context().close();

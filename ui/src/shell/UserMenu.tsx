@@ -1,6 +1,6 @@
 /**
- * The menu under the signed-in person's name: theme, language, the profile picture,
- * passkeys and sessions, and signing out.
+ * The menu under the signed-in person's name: theme, the interface language once there are two,
+ * the profile picture, passkeys and sessions, and signing out.
  *
  * @packageDocumentation
  */
@@ -18,7 +18,7 @@ import { Trans, useTranslation } from "react-i18next";
 
 import { usePreferences } from "../preferences/PreferencesProvider";
 import { Avatar } from "../profile/Avatar";
-import type { Language, Preferences, Theme } from "../preferences/preferences";
+import { INTERFACE_LANGUAGES, type Preferences, type Theme } from "../preferences/preferences";
 import { problemText } from "../sign-in/messages";
 import { useSession } from "../sign-in/SessionProvider";
 import { useMe } from "./me";
@@ -35,7 +35,6 @@ const TextLanguageDialog = lazy(async () => {
 });
 
 const THEMES: readonly Theme[] = ["system", "light", "dark"];
-const LANGUAGES: readonly Language[] = ["en"];
 
 /**
  * The i18n key of a value's name.
@@ -157,12 +156,15 @@ export function UserMenu(): JSX.Element {
               options={THEMES}
               names="shell.themes"
             />
-            <ChoiceSection
-              field="language"
-              label={t("shell.language")}
-              options={LANGUAGES}
-              names="shell.languages"
-            />
+            {/* A choice of one is no choice: the group comes with a second interface language. */}
+            {INTERFACE_LANGUAGES.length > 1 && (
+              <ChoiceSection
+                field="language"
+                label={t("shell.language")}
+                options={INTERFACE_LANGUAGES}
+                names="shell.languages"
+              />
+            )}
             <MenuSection className="menu-section">
               <Header className="menu-header">{t("shell.account")}</Header>
               <MenuItem
