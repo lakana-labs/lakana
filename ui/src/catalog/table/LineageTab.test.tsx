@@ -222,6 +222,13 @@ describe("LineageTab", () => {
     expect(await screen.findByText("Showing 2 steps upstream and 1 downstream.")).toBeVisible();
   });
 
+  it("says how far the drawing reaches, not how far the address asked", async () => {
+    renderShell(`${TAB}?up=10`, { routes: { [ROUTE]: answering({}) } });
+    await region();
+
+    expect(await screen.findByText("Showing 1 step upstream and 1 downstream.")).toBeVisible();
+  });
+
   it("waits on the pressed button while the next step is read", async () => {
     const slow = held();
     const { user } = renderShell(TAB, {

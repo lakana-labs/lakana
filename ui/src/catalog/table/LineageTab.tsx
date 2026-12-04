@@ -65,6 +65,17 @@ function stepOf(answer: Answer, depth: number): Step {
   return { shown: further, pending: false };
 }
 
+/**
+ * How many steps one way the drawing reaches: the farthest node of the answer drawn, which is
+ * fewer than the address asks when the lineage ends sooner.
+ *
+ * @param answer - The answer drawn one way.
+ * @returns The steps, 0 when nothing is that way.
+ */
+function reach(answer: Answer): number {
+  return Math.max(0, ...answer.graph.nodes.map((node) => node.distance));
+}
+
 /** Properties of {@link Drawn}. */
 interface DrawnProps {
   /** What feeds the table. */
@@ -196,7 +207,7 @@ function Drawn({ up, down, depths, writes }: DrawnProps): JSX.Element {
       >
         <LineageGraph layout={drawn} environment={ref.environment} measure={measure} />
       </div>
-      <p className="second">{t("table.lineage.reach", { count: depths.up, down: depths.down })}</p>
+      <p className="second">{t("table.lineage.reach", { count: reach(up), down: reach(down) })}</p>
       <section className="lineage-list-section flat-panel">
         <h2 className="block-heading">{t("table.lineage.listHeading")}</h2>
         <LineageList
