@@ -549,3 +549,35 @@ h2.jobs-section-heading {
 .list-scroll.jobs-history-scroll .list {
   min-width: 720px;
 }
+
+/* A job's page from 1280 px wide: the Runs list on the left (two fifths), the selected run on the
+   right, staying in view while the page scrolls past a long list; a run taller than the window
+   scrolls in its panel. Narrower, and without a selected run, the panels stack. The two tables
+   give up their minimum width here and fit their columns to the panel. */
+@media (min-width: 1280px) {
+  .jobs-split {
+    display: grid;
+    grid-template-columns: minmax(0, 9fr) minmax(0, 11fr);
+    align-items: start;
+  }
+
+  .jobs-split > .jobs-run {
+    position: sticky;
+    top: var(--page-gutter);
+    max-height: calc(100vh - 2 * var(--page-gutter));
+    overflow-y: auto;
+  }
+
+  .jobs-split .jobs-runs-more {
+    display: none;
+  }
+
+  .jobs-split .jobs-runs-scroll td.number {
+    white-space: nowrap;
+  }
+
+  .jobs-split .list-scroll.jobs-runs-scroll .list,
+  .jobs-split .list-scroll.jobs-tasks-scroll .list {
+    min-width: 0;
+  }
+}

@@ -72,3 +72,11 @@ it("keeps a deploy's version link's mark quiet, and sizes the source's dialog", 
   expect(declarations(".jobs-version-mark")).toMatch(/color:\s*var\(--color-text-muted\)/);
   expect(declarations(".dialog.jobs-source-dialog")).toMatch(/width:\s*min\(960px, 100%\)/);
 });
+
+it("from 1280 px puts the runs beside the selected run, which stays in view", () => {
+  const wide = css.slice(css.indexOf("@media (min-width: 1280px)"));
+  expect(wide).not.toBe(css);
+  expect(wide).toMatch(/\.jobs-split\s*{[^}]*display:\s*grid/);
+  expect(wide).toMatch(/\.jobs-split > \.jobs-run\s*{[^}]*position:\s*sticky/);
+  expect(wide).toMatch(/\.jobs-split \.jobs-runs-more\s*{[^}]*display:\s*none/);
+});

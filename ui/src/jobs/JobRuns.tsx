@@ -178,8 +178,12 @@ export function JobRuns({
             <SortHeader {...sorting.header("duration")} className="number">
               {t("jobs.runs.columns.duration")}
             </SortHeader>
-            <SortHeader {...sorting.header("trigger")}>{t("jobs.runs.columns.trigger")}</SortHeader>
-            <SortHeader {...sorting.header("tasks")}>{t("jobs.runs.columns.tasks")}</SortHeader>
+            <SortHeader {...sorting.header("trigger")} className="jobs-runs-more">
+              {t("jobs.runs.columns.trigger")}
+            </SortHeader>
+            <SortHeader {...sorting.header("tasks")} className="jobs-runs-more">
+              {t("jobs.runs.columns.tasks")}
+            </SortHeader>
             <th scope="col">
               <span className="visually-hidden">{t("list.open")}</span>
             </th>
@@ -203,8 +207,8 @@ export function JobRuns({
             <td className="number">
               <RunDuration run={run} />
             </td>
-            <td>{t(`jobs.trigger.${run.trigger ?? "none"}`)}</td>
-            <td>
+            <td className="jobs-runs-more">{t(`jobs.trigger.${run.trigger ?? "none"}`)}</td>
+            <td className="jobs-runs-more">
               {run.failed_tasks > 0 &&
                 t("jobs.runs.failedOf", { failed: run.failed_tasks, total: run.total_tasks })}
             </td>
