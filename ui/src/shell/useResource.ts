@@ -24,21 +24,33 @@ export interface Resource<T> {
   readonly busy: boolean;
 }
 
+/** Options of {@link useResource}. */
+export interface ResourceOptions {
+  /**
+   * Whether what is read shows catalog texts (a table's description and labels), so a saved
+   * language of table and column texts reads it again. Off by default: a read the server records
+   * in the audit log, or a history list, is never read again for it.
+   */
+  readonly followsTextLanguage?: boolean;
+}
+
 /**
- * Reads with `load` now, whenever `load` changes, on `reload()`, and once more after a new language
- * of table and column texts is saved (`textLanguage.ts`), keeping the answer it has meanwhile. An
- * answer that arrives after a newer read started is dropped, so a slow answer never replaces a
- * newer one.
+ * Reads with `load` now, whenever `load` changes, on `reload()`, and, with `followsTextLanguage`,
+ * once more after a new language of table and column texts is saved (`textLanguage.ts`), keeping
+ * the answer it has meanwhile. An answer that arrives after a newer read started is dropped, so a
+ * slow answer never replaces a newer one.
  *
  * @template T - What is read.
  * @param load - Reads it; keep it stable (`useCallback`) so that it is not read on every render.
+ * @param options - Whether a saved language of table and column texts reads it again.
  * @returns The answer, the error, the typed failure, `reload` and whether a read is on its way.
  */
-export function useResource<T>(load: () => Promise<T>): Resource<T> {
+export function useResource<T>(load: () => Promise<T>, options: ResourceOptions = {}): Resource<T> {
   const { t } = useTranslation();
   const [round, setRound] = useState(0);
-  // A saved language of table and column texts reads again, as Try again does.
-  const language = useTextLanguageSaves();
+  // A saved language of table and column texts reads again, as Try again does, where asked.
+  const saves = useTextLanguageSaves();
+  const language = options.followsTextLanguage === true ? saves : 0;
   // Which read the answer belongs to: a newer round or `load` means one is on its way.
   const [state, setState] = useState<{
     data: T | undefined;

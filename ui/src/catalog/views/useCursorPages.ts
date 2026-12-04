@@ -32,6 +32,16 @@ export interface CursorPages<T> {
   readonly reload: () => void;
 }
 
+/** Options of {@link useCursorPages}. */
+export interface CursorPagesOptions {
+  /**
+   * Whether the list shows catalog texts (the Glossary, the Catalog's views), so a saved language
+   * of table and column texts reads it again. Off by default: an audited list (the audit log, the
+   * raw files) is never read again for it.
+   */
+  readonly followsTextLanguage?: boolean;
+}
+
 interface State<T> {
   readonly key: string;
   readonly items: readonly T[] | undefined;
@@ -85,6 +95,7 @@ function newRows<T>(
  * @param idOf - A row's identity. With it, a row a later page repeats is shown once: in an
  *   order by a value that changes (a state, a time of change), a row can move from one page to
  *   the next while the list is paged.
+ * @param options - Whether a saved language of table and column texts reads the list again.
  * @returns The rows, the state of the read and the two ways to read on.
  */
 export function useCursorPages<T>(
@@ -92,6 +103,7 @@ export function useCursorPages<T>(
   load: (cursor: string | null) => Promise<CursorPage<T>>,
   order = "",
   idOf?: (item: T) => string,
+  options: CursorPagesOptions = {},
 ): CursorPages<T> {
   const { t } = useTranslation();
   const [state, setState] = useState<State<T>>({
@@ -103,8 +115,9 @@ export function useCursorPages<T>(
     loading: "first",
   });
   const [round, setRound] = useState(0);
-  // A saved language of table and column texts reads the first page again, as Try again does.
-  const language = useTextLanguageSaves();
+  // A saved language of table and column texts reads the first page again, where asked.
+  const saves = useTextLanguageSaves();
+  const language = options.followsTextLanguage === true ? saves : 0;
   const generation = useRef(0);
   const reader = useRef(load);
   // The words of a failure are made when it happens: a change of the interface language must

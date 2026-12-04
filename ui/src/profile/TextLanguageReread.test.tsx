@@ -55,9 +55,49 @@ describe("a saved language of table and column texts", () => {
     });
   });
 
-  it("reads a resource again once a language is saved", async () => {
+  it("does not read a view's page again while it shows the view's SQL, whose read is audited", async () => {
+    const view = table({ kind: "VIEW", sql: "SELECT * FROM gold.sales.fact_sales" });
+    const { user, server } = renderShell(PAGE, {
+      routes: {
+        ...tableRoutes(),
+        [`GET ${TABLE_PATH}`]: { status: 200, body: view },
+        "GET /api/v1/tables/languages": {
+          status: 200,
+          body: { main_language: "en", languages: ["de", "en"] },
+        },
+        "PATCH /api/v1/whoami": { status: 200, body: whoami("admin", true) },
+      },
+    });
+    expect(await screen.findByText("Every sale in every store, one row per sale.")).toBeVisible();
+    const reads = (): number =>
+      server.sent.filter((request) => request.method === "GET" && request.path === TABLE_PATH)
+        .length;
+    const before = reads();
+
+    await user.click(screen.getByRole("button", { name: "Signed in as admin" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Language of table and column texts…" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Language of table and column texts",
+    });
+    await user.click(await within(dialog).findByRole("radio", { name: /German/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Table and column texts now show in German.")).toBeInTheDocument();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(reads()).toBe(before);
+  });
+
+  it("reads a resource that shows catalog texts again once a language is saved", async () => {
     const load = vi.fn(() => Promise.resolve("text"));
-    const { result } = renderHook(() => useResource(load), { wrapper: LanguageProvider });
+    const { result } = renderHook(() => useResource(load, { followsTextLanguage: true }), {
+      wrapper: LanguageProvider,
+    });
     await waitFor(() => {
       expect(result.current.data).toBe("text");
     });
@@ -69,6 +109,23 @@ describe("a saved language of table and column texts", () => {
     await waitFor(() => {
       expect(load).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it("leaves any other resource alone, so an audited read is not read again", async () => {
+    const load = vi.fn(() => Promise.resolve("audit events"));
+    const { result } = renderHook(() => useResource(load), { wrapper: LanguageProvider });
+    await waitFor(() => {
+      expect(result.current.data).toBe("audit events");
+    });
+
+    act(() => {
+      textLanguageSaved();
+    });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(load).toHaveBeenCalledTimes(1);
   });
 
   it("never reads an audited read again for it, so the server records one read", async () => {
@@ -108,9 +165,10 @@ describe("a saved language of table and column texts", () => {
 
   it("reads a list's first page again once a language is saved", async () => {
     const load = vi.fn(() => Promise.resolve({ items: ["revenue"], nextCursor: null }));
-    const { result } = renderHook(() => useCursorPages("glossary", load), {
-      wrapper: LanguageProvider,
-    });
+    const { result } = renderHook(
+      () => useCursorPages("glossary", load, "", undefined, { followsTextLanguage: true }),
+      { wrapper: LanguageProvider },
+    );
     await waitFor(() => {
       expect(result.current.items).toEqual(["revenue"]);
     });
@@ -123,5 +181,24 @@ describe("a saved language of table and column texts", () => {
       expect(load).toHaveBeenCalledTimes(2);
     });
     expect(result.current.items).toEqual(["revenue"]);
+  });
+
+  it("leaves a list that shows no catalog texts alone", async () => {
+    const load = vi.fn(() => Promise.resolve({ items: ["event"], nextCursor: null }));
+    const { result } = renderHook(() => useCursorPages("audit", load), {
+      wrapper: LanguageProvider,
+    });
+    await waitFor(() => {
+      expect(result.current.items).toEqual(["event"]);
+    });
+
+    act(() => {
+      textLanguageSaved();
+    });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(load).toHaveBeenCalledTimes(1);
   });
 });

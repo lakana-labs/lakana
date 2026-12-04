@@ -3,9 +3,13 @@
  * open page that show catalog texts read again, so the new language shows without a reload.
  *
  * @remarks
- * The server answers in the stored language, so a read again is the same request. A read the
- * server records in the audit log (a project file's text) does not follow it: `useRecordedRead`
- * reads anew only when asked to (`followsTextLanguage`).
+ * The server answers in the stored language, so a read again is the same request. Only readers
+ * that show catalog texts opt in (`followsTextLanguage` on `useResource`, `useCursorPages` and
+ * `useRecordedRead`; `useTablePages` always): the table page while it shows no view's SQL, the
+ * Catalog's list, the Glossary and a term, and the search's results. Every other read, the audited
+ * ones (a view's SQL and a project file's text, `SOURCE_VIEWED`; the audit log and the raw files,
+ * `ACTIVITY_VIEWED`) and the history lists among them, is never read again for a save, so a save
+ * records nothing in the audit log.
  * @packageDocumentation
  */
 import { useSyncExternalStore } from "react";
