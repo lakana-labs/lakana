@@ -44,6 +44,15 @@ shortcuts** too: type a few letters of either. From two characters on, it also s
 matches of each kind (tables, columns, runs, people and terms) in the environment you are in, or
 in the one you searched last; **See all results** opens the search page.
 
+## Your menu
+
+Your name at the bottom of the menu on the left opens your own menu: **Theme** (System, Light or
+Dark), then **Profile picture…**, **Language of table and column texts…** (see
+[Translate labels and descriptions](translate-labels-and-descriptions.md)), **Passkeys and
+sessions**, **Sign out** and **Sign out everywhere**. The interface itself is in English only, so
+the menu offers no choice of its language; that choice appears there once a second interface
+language ships.
+
 ## Your profile picture
 
 Without a picture, a circle with your initials stands beside your name: at the bottom of the

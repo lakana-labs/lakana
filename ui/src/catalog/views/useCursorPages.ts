@@ -9,6 +9,8 @@ import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
 import type { CursorPage } from "../../api/manage";
 import { problemText } from "../../sign-in/messages";
+import { useTextLanguageSaves } from "../../shell/textLanguage";
+import { usePagesAgain } from "../readPagesAgain";
 
 /** What {@link useCursorPages} hands back. */
 export interface CursorPages<T> {
@@ -29,6 +31,21 @@ export interface CursorPages<T> {
   readonly loadMore: () => Promise<void>;
   /** Reads the list again from its first page. */
   readonly reload: () => void;
+  /**
+   * Whether the read in a newly saved language of table and column texts failed: the rows stay,
+   * some of their texts in the language before. Left out by lists that never follow it.
+   */
+  readonly textsStale?: boolean;
+}
+
+/** Options of {@link useCursorPages}. */
+export interface CursorPagesOptions {
+  /**
+   * Whether the list shows catalog texts (the Glossary, the Catalog's views), so a saved language
+   * of table and column texts reads it again. Off by default: an audited list (the audit log, the
+   * raw files) is never read again for it.
+   */
+  readonly followsTextLanguage?: boolean;
 }
 
 interface State<T> {
@@ -38,6 +55,10 @@ interface State<T> {
   readonly error: string | null;
   readonly status: number | undefined;
   readonly loading: "first" | "more" | null;
+  /** How many pages are shown. */
+  readonly pages: number;
+  /** Whether the read in a newly saved text language failed. */
+  readonly textsStale: boolean;
 }
 
 /**
@@ -84,6 +105,7 @@ function newRows<T>(
  * @param idOf - A row's identity. With it, a row a later page repeats is shown once: in an
  *   order by a value that changes (a state, a time of change), a row can move from one page to
  *   the next while the list is paged.
+ * @param options - Whether a saved language of table and column texts reads the list again.
  * @returns The rows, the state of the read and the two ways to read on.
  */
 export function useCursorPages<T>(
@@ -91,6 +113,7 @@ export function useCursorPages<T>(
   load: (cursor: string | null) => Promise<CursorPage<T>>,
   order = "",
   idOf?: (item: T) => string,
+  options: CursorPagesOptions = {},
 ): CursorPages<T> {
   const { t } = useTranslation();
   const [state, setState] = useState<State<T>>({
@@ -100,16 +123,25 @@ export function useCursorPages<T>(
     error: null,
     status: undefined,
     loading: "first",
+    pages: 0,
+    textsStale: false,
   });
   const [round, setRound] = useState(0);
+  // A saved language of table and column texts reads every shown page again, where asked.
+  const saves = useTextLanguageSaves();
+  const language = options.followsTextLanguage === true ? saves : 0;
   const generation = useRef(0);
   const reader = useRef(load);
+  const identity = useRef(idOf);
+  const shown = useRef(state);
   // The words of a failure are made when it happens: a change of the interface language must
   // not read the list again.
   const words = useRef(t);
   useEffect(() => {
     reader.current = load;
     words.current = t;
+    identity.current = idOf;
+    shown.current = state;
   });
 
   useEffect(() => {
@@ -122,6 +154,8 @@ export function useCursorPages<T>(
       error: null,
       status: undefined,
       loading: "first",
+      pages: previous.key === key ? previous.pages : 0,
+      textsStale: false,
     }));
     reader.current(null).then(
       (first) => {
@@ -133,6 +167,8 @@ export function useCursorPages<T>(
             error: null,
             status: undefined,
             loading: null,
+            pages: 1,
+            textsStale: false,
           });
         }
       },
@@ -145,11 +181,45 @@ export function useCursorPages<T>(
             error: problemText(words.current, failure),
             status: answeredWith(failure),
             loading: null,
+            pages: 0,
+            textsStale: false,
           });
         }
       },
     );
   }, [key, order, round]);
+
+  // A newly saved text language reads every page shown again and swaps the rows in at once, so
+  // the list keeps its length and the scroll; a failure keeps the rows and says so quietly.
+  usePagesAgain({
+    language,
+    generation,
+    shownPages: () => (shown.current.items === undefined ? null : shown.current.pages),
+    read: (cursor) => reader.current(cursor),
+    cursorOf: (page) => page.nextCursor,
+    onRead: (read, last) => {
+      const rows = read.reduce<readonly T[]>(
+        (shownRows, page) => [...shownRows, ...newRows(shownRows, page.items, identity.current)],
+        [],
+      );
+      setState((previous) => ({
+        ...previous,
+        items: rows,
+        next: last.nextCursor,
+        error: null,
+        status: undefined,
+        loading: null,
+        pages: read.length,
+        textsStale: false,
+      }));
+    },
+    onFailed: () => {
+      setState((previous) => ({ ...previous, loading: null, textsStale: true }));
+    },
+    onNothingShown: () => {
+      setRound((previous) => previous + 1);
+    },
+  });
 
   const current = state.key === key;
   const { next, items } = state;
@@ -162,14 +232,16 @@ export function useCursorPages<T>(
     try {
       const more = await reader.current(next);
       if (mine === generation.current) {
-        setState({
+        setState((previous) => ({
           key,
           items: [...items, ...newRows(items, more.items, idOf)],
           next: more.nextCursor,
           error: null,
           status: undefined,
           loading: null,
-        });
+          pages: previous.pages + 1,
+          textsStale: previous.textsStale,
+        }));
       }
     } catch (failure: unknown) {
       if (mine === generation.current) {
@@ -195,5 +267,6 @@ export function useCursorPages<T>(
     hasMore: current && state.next !== null && state.loading !== "first",
     loadMore,
     reload,
+    textsStale: current && state.textsStale,
   };
 }

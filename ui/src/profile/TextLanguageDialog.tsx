@@ -21,6 +21,7 @@ import { ReadFailed } from "../catalog/ReadFailed";
 import { languageName } from "../i18n/languageName";
 import { ActionDialog } from "../shell/ActionDialog";
 import { PendingButton } from "../shell/PendingButton";
+import { textLanguageSaved } from "../shell/textLanguage";
 import { useRecordedRead } from "../shell/useRecordedRead";
 import { markedText } from "../shell/VisibleText";
 import { AttemptStatus, useAttempt } from "../sign-in/Attempt";
@@ -83,6 +84,8 @@ function Form({ read, onClose, onSaved }: FormProps): JSX.Element {
     }
     attempt.run(async () => {
       await setTextLanguage(language);
+      // The open page reads its catalog texts again, in the language just saved.
+      textLanguageSaved();
       onSaved(
         language === null
           ? t("textLanguage.savedAutomatic")

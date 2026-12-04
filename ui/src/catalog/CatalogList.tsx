@@ -143,7 +143,7 @@ export function CatalogList(): JSX.Element {
     readonly path: string;
     readonly before: TableTreeOut | undefined;
   } | null>(null);
-  const { items, busy, error, capped, hasMore, loadMore, reload } = useTablePages(view);
+  const { items, busy, error, capped, hasMore, loadMore, reload, textsStale } = useTablePages(view);
   const main = useRef<HTMLElement>(null);
   const focusFrom = useRef<number | null>(null);
   const retry = useRef<HTMLButtonElement>(null);
@@ -508,6 +508,11 @@ export function CatalogList(): JSX.Element {
                     {capped && (
                       <p className="page-purpose">
                         {t("catalog.result.capped", { count: SEARCH_CAP })}
+                      </p>
+                    )}
+                    {textsStale && (
+                      <p className="panel-note" role="status">
+                        {t("common.textsStale")}
                       </p>
                     )}
                     {error !== null && (

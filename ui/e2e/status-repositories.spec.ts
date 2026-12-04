@@ -230,7 +230,10 @@ for (const theme of ["light", "dark"] as const) {
       ).toBeFocused();
 
       await press(page, page.getByRole("button", { name: `Remove package index ${NEW_INDEX}` }));
-      await press(page, page.getByRole("dialog").getByRole("button", { name: "Remove index" }));
+      const remove = page.getByRole("dialog");
+      await tabTo(page, remove.getByRole("textbox", { name: `Type ${NEW_INDEX} to remove it` }));
+      await page.keyboard.type(NEW_INDEX);
+      await press(page, remove.getByRole("button", { name: "Remove index" }));
       await expect(page).toHaveURL(/\/settings\/package-indexes$/);
       await expect(page.getByRole("link", { name: NEW_INDEX })).toHaveCount(0);
       await expectFocusKept(page, "Remove");

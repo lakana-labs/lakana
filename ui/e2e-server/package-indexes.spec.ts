@@ -77,7 +77,9 @@ test("an administrator adds an index and sees where its secret is set", async ({
   await expect(page.getByText("https://pypi.corp.example/simple/v2")).toBeVisible();
 
   await page.getByRole("button", { name: `Remove package index ${CORP}` }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Remove index" }).click();
+  const remove = page.getByRole("dialog");
+  await remove.getByRole("textbox", { name: `Type ${CORP} to remove it` }).fill(CORP);
+  await remove.getByRole("button", { name: "Remove index" }).click();
   await expect(page).toHaveURL(/\/settings\/package-indexes$/);
   await expect(page.getByText("No package index is registered yet.")).toBeVisible();
   await page.context().close();

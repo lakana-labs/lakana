@@ -5,6 +5,7 @@ import type { TableMatchOut, TableTreeOut } from "../api";
 import { item, PAGE, TREE } from "../test/catalog";
 import { manageRoutes } from "../test/manage";
 import { held } from "../test/pending";
+import { textLanguageSaved } from "../shell/textLanguage";
 import { renderShell } from "../test/render";
 
 const EMPTY = { items: [], next_cursor: null, capped: false };
@@ -84,6 +85,24 @@ describe("CatalogList", () => {
     await screen.findByRole("link", { name: "fact_sales" });
     expect(rows()).toHaveLength(3);
     expect(screen.getByRole("status")).toHaveTextContent("3 tables");
+  });
+
+  it("keeps the tables with a quiet note when they cannot be read in a newly saved language", async () => {
+    const { server } = renderShell("/catalog");
+    await screen.findByRole("link", { name: "fact_sales" });
+    server.route({ "GET /api/v1/tables": { status: 502, body: { detail: "Bad Gateway" } } });
+
+    act(() => {
+      textLanguageSaved();
+    });
+
+    expect(
+      await screen.findByText(
+        "Some texts are still in the language shown before: they could not be read again. Reload the page to try again.",
+      ),
+    ).toBeVisible();
+    expect(rows()).toHaveLength(3);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("sorts by name ascending by default", async () => {

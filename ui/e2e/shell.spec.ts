@@ -90,7 +90,7 @@ for (const theme of ["light", "dark"] as const) {
       await dialog.getByRole("button", { name: "Save" }).click();
       await expect(dialog).toBeHidden();
       await expect(page.locator(".user-menu [aria-live=polite]")).toHaveText(
-        "Table and column texts now show in German on the pages you open.",
+        "Table and column texts now show in German.",
       );
       expect(saved).toEqual(["de"]);
       await expect(button).toBeFocused();

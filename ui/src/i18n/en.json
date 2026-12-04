@@ -363,7 +363,8 @@
     "select": "Select the line and copy it."
   },
   "common": {
-    "working": "Working…"
+    "working": "Working…",
+    "textsStale": "Some texts are still in the language shown before: they could not be read again. Reload the page to try again."
   },
   "catalog": {
     "view": {

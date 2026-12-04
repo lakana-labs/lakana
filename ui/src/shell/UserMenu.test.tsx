@@ -122,16 +122,14 @@ describe("UserMenu", () => {
     expect(screen.queryByRole("menuitemradio", { name: "Roomy" })).toBeNull();
   });
 
-  it("offers English as the only language", async () => {
-    const { user } = await openMenu();
+  it("leaves out the Language group while English is the only interface language", async () => {
+    await openMenu();
 
-    const language = screen.getByRole("group", { name: "Language" });
-    const options = within(language).getAllByRole("menuitemradio");
-    expect(options.map((option) => option.textContent)).toEqual(["English"]);
-    expect(options[0]).toHaveAttribute("aria-checked", "true");
-
-    await user.click(screen.getByRole("menuitemradio", { name: "English" }));
-    expect(root.lang).toBe("en");
+    expect(screen.queryByRole("group", { name: "Language" })).toBeNull();
+    expect(screen.queryByRole("menuitemradio", { name: "English" })).toBeNull();
+    expect(
+      screen.getByRole("menuitem", { name: "Language of table and column texts…" }),
+    ).toBeInTheDocument();
   });
 
   it("starts from stored preferences", async () => {
