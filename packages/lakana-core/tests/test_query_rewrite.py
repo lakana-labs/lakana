@@ -2820,6 +2820,21 @@ def test_a_clause_duckdb_does_not_take_on_a_bare_values_list_is_refused(
         assert str(caught.value) == message
 
 
+def test_a_values_list_joined_inside_parentheses_is_refused() -> None:
+    """A `VALUES` list joined inside parentheses, which sqlglot 30.36 parses, is refused.
+
+    sqlglot 30.36 reads it as a table of the list with a join, earlier versions did not parse it,
+    and DuckDB refuses it. Left alone, `extract_table_refs` would return the table of the list
+    as a table with an empty name.
+    """
+    sql = "SELECT * FROM (VALUES (1) JOIN bronze.x ON TRUE) AS s"
+    message = _SELECT_FORM.format(c="JOIN")
+    for check in (check_blacklist, extract_table_refs, lambda text: rewrite_query(text, {})):
+        with pytest.raises(ValidationError) as caught:
+            check(sql)
+        assert str(caught.value) == message
+
+
 @pytest.mark.parametrize(
     "sql",
     [
