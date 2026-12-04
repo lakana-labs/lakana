@@ -6,6 +6,6 @@
   "noTexts": "No table or term has texts in it yet.",
   "save": "Save",
   "cancel": "Cancel",
-  "saved": "Table and column texts now show in {{language}} on the pages you open.",
-  "savedAutomatic": "Table and column texts now follow your browser's language on the pages you open."
+  "saved": "Table and column texts now show in {{language}}.",
+  "savedAutomatic": "Table and column texts now follow your browser's language."
 }
