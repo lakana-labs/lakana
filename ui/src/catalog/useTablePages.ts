@@ -10,7 +10,7 @@ import { listTables } from "../api";
 import type { TableListItemOut } from "../api";
 import { useTextLanguageSaves } from "../shell/textLanguage";
 import { problemText } from "../sign-in/messages";
-import { readPagesAgain } from "./readPagesAgain";
+import { usePagesAgain } from "./readPagesAgain";
 import { type CatalogView, viewQuery } from "./view";
 
 /** What {@link useTablePages} hands back. */
@@ -139,51 +139,38 @@ export function useTablePages(view: CatalogView): TablePages {
 
   // A newly saved text language reads every page shown again and swaps the rows in at once, so
   // the list keeps its length and the scroll; a failure keeps the rows and says so quietly.
-  const heard = useRef(language);
-  useEffect(() => {
-    if (heard.current === language) {
-      return;
-    }
-    heard.current = language;
-    const before = shown.current;
-    if (before.items === undefined) {
+  usePagesAgain({
+    language,
+    generation,
+    shownPages: () => (shown.current.items === undefined ? null : shown.current.pages),
+    read: (cursor) => listTables(viewQuery(query.current, cursor)),
+    cursorOf: (page) => page.next_cursor,
+    onRead: (pages, last) => {
+      const rows: TableListItemOut[] = [];
+      const seen = new Set<string>();
+      for (const row of pages.flatMap((page) => page.items)) {
+        if (!seen.has(keyOf(row))) {
+          seen.add(keyOf(row));
+          rows.push(row);
+        }
+      }
+      setState({
+        items: rows,
+        next: last.next_cursor,
+        capped: last.capped,
+        error: null,
+        loading: null,
+        pages: pages.length,
+        textsStale: false,
+      });
+    },
+    onFailed: () => {
+      setState((previous) => ({ ...previous, loading: null, textsStale: true }));
+    },
+    onNothingShown: () => {
       setRound((previous) => previous + 1);
-      return;
-    }
-    generation.current += 1;
-    const mine = generation.current;
-    const read = (cursor: string | null): ReturnType<typeof listTables> =>
-      listTables(viewQuery(query.current, cursor));
-    readPagesAgain(read, (page) => page.next_cursor, before.pages).then(
-      (pages) => {
-        if (mine === generation.current) {
-          const rows: TableListItemOut[] = [];
-          const seen = new Set<string>();
-          for (const row of pages.flatMap((page) => page.items)) {
-            if (!seen.has(keyOf(row))) {
-              seen.add(keyOf(row));
-              rows.push(row);
-            }
-          }
-          const last = pages.at(-1);
-          setState({
-            items: rows,
-            next: last?.next_cursor ?? null,
-            capped: last?.capped ?? false,
-            error: null,
-            loading: null,
-            pages: pages.length,
-            textsStale: false,
-          });
-        }
-      },
-      () => {
-        if (mine === generation.current) {
-          setState((previous) => ({ ...previous, loading: null, textsStale: true }));
-        }
-      },
-    );
-  }, [language]);
+    },
+  });
 
   const { next, items } = state;
   const loadMore = useCallback(async () => {

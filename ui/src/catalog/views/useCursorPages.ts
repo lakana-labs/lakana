@@ -10,7 +10,7 @@ import { ApiError } from "../../api/client";
 import type { CursorPage } from "../../api/manage";
 import { problemText } from "../../sign-in/messages";
 import { useTextLanguageSaves } from "../../shell/textLanguage";
-import { readPagesAgain } from "../readPagesAgain";
+import { usePagesAgain } from "../readPagesAgain";
 
 /** What {@link useCursorPages} hands back. */
 export interface CursorPages<T> {
@@ -191,48 +191,35 @@ export function useCursorPages<T>(
 
   // A newly saved text language reads every page shown again and swaps the rows in at once, so
   // the list keeps its length and the scroll; a failure keeps the rows and says so quietly.
-  const heard = useRef(language);
-  useEffect(() => {
-    if (heard.current === language) {
-      return;
-    }
-    heard.current = language;
-    const before = shown.current;
-    if (before.items === undefined) {
+  usePagesAgain({
+    language,
+    generation,
+    shownPages: () => (shown.current.items === undefined ? null : shown.current.pages),
+    read: (cursor) => reader.current(cursor),
+    cursorOf: (page) => page.nextCursor,
+    onRead: (read, last) => {
+      const rows = read.reduce<readonly T[]>(
+        (shownRows, page) => [...shownRows, ...newRows(shownRows, page.items, identity.current)],
+        [],
+      );
+      setState((previous) => ({
+        ...previous,
+        items: rows,
+        next: last.nextCursor,
+        error: null,
+        status: undefined,
+        loading: null,
+        pages: read.length,
+        textsStale: false,
+      }));
+    },
+    onFailed: () => {
+      setState((previous) => ({ ...previous, loading: null, textsStale: true }));
+    },
+    onNothingShown: () => {
       setRound((previous) => previous + 1);
-      return;
-    }
-    generation.current += 1;
-    const mine = generation.current;
-    readPagesAgain(reader.current, (page) => page.nextCursor, before.pages).then(
-      (read) => {
-        if (mine === generation.current) {
-          const rows = read.reduce<readonly T[]>(
-            (shownRows, page) => [
-              ...shownRows,
-              ...newRows(shownRows, page.items, identity.current),
-            ],
-            [],
-          );
-          setState((previous) => ({
-            ...previous,
-            items: rows,
-            next: read.at(-1)?.nextCursor ?? null,
-            error: null,
-            status: undefined,
-            loading: null,
-            pages: read.length,
-            textsStale: false,
-          }));
-        }
-      },
-      () => {
-        if (mine === generation.current) {
-          setState((previous) => ({ ...previous, loading: null, textsStale: true }));
-        }
-      },
-    );
-  }, [language]);
+    },
+  });
 
   const current = state.key === key;
   const { next, items } = state;

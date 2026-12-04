@@ -348,4 +348,31 @@ describe("useCursorPages", () => {
     expect(result.current.error).toBeNull();
     expect(result.current.busy).toBe(false);
   });
+
+  it("reads from the start when a language is saved before the first page arrived", async () => {
+    let answer: (page: CursorPage<number>) => void = () => undefined;
+    const load = vi.fn(
+      (): Promise<CursorPage<number>> =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const { result } = renderHook(() =>
+      useCursorPages("glossary", load, "", undefined, { followsTextLanguage: true }),
+    );
+    expect(load).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      textLanguageSaved();
+    });
+
+    await waitFor(() => {
+      expect(load).toHaveBeenCalledTimes(2);
+    });
+    await act(async () => {
+      answer(page([1], null));
+      await Promise.resolve();
+    });
+    expect(result.current.items).toEqual([1]);
+  });
 });
