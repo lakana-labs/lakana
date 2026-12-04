@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "../../api";
 import type { CursorPage } from "../../api/manage";
+import { textLanguageSaved } from "../../shell/textLanguage";
 import { useCursorPages } from "./useCursorPages";
 
 /**
@@ -283,5 +284,95 @@ describe("useCursorPages", () => {
     }
 
     expect(reads).toBe(1);
+  });
+
+  it("reads every page shown again after a saved language, never showing fewer rows", async () => {
+    let offset = 0;
+    const load = vi.fn((cursor: string | null) =>
+      Promise.resolve(
+        cursor === null
+          ? page([1 + offset, 2 + offset], "c1")
+          : page([3 + offset, 4 + offset], null),
+      ),
+    );
+    const lengths: number[] = [];
+    const { result } = renderHook(() => {
+      const pages = useCursorPages("glossary", load, "", undefined, { followsTextLanguage: true });
+      lengths.push(pages.items?.length ?? 0);
+      return pages;
+    });
+    await waitFor(() => {
+      expect(result.current.items).toEqual([1, 2]);
+    });
+    await act(() => result.current.loadMore());
+    expect(result.current.items).toEqual([1, 2, 3, 4]);
+    lengths.length = 0;
+
+    offset = 10;
+    act(() => {
+      textLanguageSaved();
+    });
+
+    await waitFor(() => {
+      expect(result.current.items).toEqual([11, 12, 13, 14]);
+    });
+    expect(Math.min(...lengths)).toBe(4);
+    expect(load.mock.calls.map(([cursor]) => cursor)).toEqual([null, "c1", null, "c1"]);
+    expect(result.current.hasMore).toBe(false);
+    expect(result.current.textsStale).toBe(false);
+  });
+
+  it("keeps the rows with a quiet note when the read in the new language fails", async () => {
+    let failing = false;
+    const load = (cursor: string | null): Promise<CursorPage<number>> =>
+      failing
+        ? Promise.reject(new ApiError(502, "BadGateway", "Bad Gateway"))
+        : Promise.resolve(cursor === null ? page([1, 2], "c1") : page([3], null));
+    const { result } = renderHook(() =>
+      useCursorPages("glossary", load, "", undefined, { followsTextLanguage: true }),
+    );
+    await waitFor(() => {
+      expect(result.current.items).toEqual([1, 2]);
+    });
+    await act(() => result.current.loadMore());
+
+    failing = true;
+    act(() => {
+      textLanguageSaved();
+    });
+
+    await waitFor(() => {
+      expect(result.current.textsStale).toBe(true);
+    });
+    expect(result.current.items).toEqual([1, 2, 3]);
+    expect(result.current.error).toBeNull();
+    expect(result.current.busy).toBe(false);
+  });
+
+  it("reads from the start when a language is saved before the first page arrived", async () => {
+    let answer: (page: CursorPage<number>) => void = () => undefined;
+    const load = vi.fn(
+      (): Promise<CursorPage<number>> =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const { result } = renderHook(() =>
+      useCursorPages("glossary", load, "", undefined, { followsTextLanguage: true }),
+    );
+    expect(load).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      textLanguageSaved();
+    });
+
+    await waitFor(() => {
+      expect(load).toHaveBeenCalledTimes(2);
+    });
+    await act(async () => {
+      answer(page([1], null));
+      await Promise.resolve();
+    });
+    expect(result.current.items).toEqual([1]);
   });
 });

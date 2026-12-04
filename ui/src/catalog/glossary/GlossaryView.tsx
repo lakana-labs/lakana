@@ -45,6 +45,7 @@ export function GlossaryView({ environment, q }: GlossaryViewProps): JSX.Element
     (cursor) => listTerms(environment, q, cursor),
     "",
     (term) => term.key,
+    { followsTextLanguage: true },
   );
   const rows = pages.items ?? [];
   const named = markedName(environment);

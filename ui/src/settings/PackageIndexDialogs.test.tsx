@@ -587,7 +587,7 @@ describe("PackageIndexDialogs", () => {
     expect(writes(server)).toEqual([]);
   });
 
-  it("removes the index after the confirmation and goes back to the list", async () => {
+  it("removes the index once its name is typed and goes back to the list", async () => {
     const { server, user } = renderAsManager(PAGE, {
       "GET /api/v1/sign-in/session": STALE_SESSION,
       "DELETE /api/v1/package-indexes/team": { status: 204 },
@@ -597,9 +597,16 @@ describe("PackageIndexDialogs", () => {
     expect(dialog).toHaveTextContent(
       "Projects whose lock names it stop running until it is registered again.",
     );
+    const submit = within(dialog).getByRole("button", { name: "Remove index" });
+    expect(submit).toBeDisabled();
+    const typed = within(dialog).getByRole("textbox", { name: "Type team to remove it" });
+    await user.type(typed, "tea");
+    expect(submit).toBeDisabled();
+    await user.click(submit);
     expect(writes(server)).toEqual([]);
 
-    await user.click(within(dialog).getByRole("button", { name: "Remove index" }));
+    await user.type(typed, "m");
+    await user.click(submit);
 
     expect(
       await screen.findByRole("heading", { level: 1, name: "Package indexes" }),
@@ -620,6 +627,10 @@ describe("PackageIndexDialogs", () => {
     });
     await user.click(await screen.findByRole("button", { name: "Remove package index team" }));
     const dialog = await screen.findByRole("dialog", { name: "Remove team?" });
+    await user.type(
+      within(dialog).getByRole("textbox", { name: "Type team to remove it" }),
+      "team",
+    );
 
     await user.click(within(dialog).getByRole("button", { name: "Remove index" }));
 
@@ -641,6 +652,10 @@ describe("PackageIndexDialogs", () => {
     });
     await user.click(await screen.findByRole("button", { name: "Remove package index team" }));
     const dialog = await screen.findByRole("dialog", { name: "Remove team?" });
+    await user.type(
+      within(dialog).getByRole("textbox", { name: "Type team to remove it" }),
+      "team",
+    );
 
     await user.click(within(dialog).getByRole("button", { name: "Remove index" }));
 

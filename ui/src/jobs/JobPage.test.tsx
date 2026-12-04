@@ -334,4 +334,24 @@ describe("JobPage", () => {
     expect(document.querySelector(".jobs-head-actions")).not.toBeNull();
     expect(document.querySelectorAll(".panel-stack .list-scroll")).toHaveLength(2);
   });
+
+  it("puts the runs and the selected run side by side, and the runs alone without one", async () => {
+    renderShell(PAGE, { routes: jobRoutes() });
+
+    await screen.findByRole("heading", { level: 2, name: `Run of ${when(NEWEST.created_at)}` });
+    const split = document.querySelector(".jobs-split");
+    expect(split).not.toBeNull();
+    expect(split?.querySelector(":scope > .jobs-runs")).not.toBeNull();
+    expect(split?.querySelector(":scope > .jobs-run")).not.toBeNull();
+  });
+
+  it("keeps the runs full width while there is no run to show", async () => {
+    renderShell(PAGE, {
+      routes: jobRoutes({ [`GET ${ENV}/runs`]: { status: 200, body: [] } }),
+    });
+
+    expect(await screen.findByText("No run of this job in this period.")).toBeInTheDocument();
+    expect(document.querySelector(".jobs-split")).toBeNull();
+    expect(document.querySelector(".jobs-run")).toBeNull();
+  });
 });

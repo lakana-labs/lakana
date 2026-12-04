@@ -5,7 +5,8 @@
  * @remarks
  * Add and Edit ask for the passkey touch first when the last one is old (`guarded` in
  * `src/api`); a cancelled touch sends nothing and leaves the dialog open with its sentence.
- * Remove asks for no touch, only for the confirmation. The credential secret is named here,
+ * Remove asks for no touch, only for the index's name typed, as deleting a repository or an
+ * environment does. The credential secret is named here,
  * never its values. A refusal the server words (a name or URL taken, a URL with a user name, a
  * secret it will not bind) stays in the dialog beside the field it concerns, with everything
  * typed kept; a server that does not answer gets the error state with Try again, never a
@@ -41,6 +42,7 @@ import { markedText } from "../shell/VisibleText";
 import { type Attempt, AttemptStatus, useAttempt } from "../sign-in/Attempt";
 import { problemText } from "../sign-in/messages";
 import "./packageIndexDialogStrings";
+import { TypedName } from "./TypedName";
 
 const P = "settings.packageIndexes";
 const D = `${P}.dialogs`;
@@ -461,7 +463,8 @@ export function EditPackageIndexDialog({ index, onDone, onClose }: IndexDialogPr
 }
 
 /**
- * Remove: names the index and says what stops, then removes it once confirmed, without a touch.
+ * Remove: names the index and says what stops, then removes it once its name is typed, without a
+ * touch.
  * An index already gone says so, and Done goes on as if it were removed here.
  *
  * @param props - The index and what to call.
@@ -477,9 +480,10 @@ export function RemovePackageIndexDialog({
 }: IndexDialogProps): JSX.Element {
   const { t } = useTranslation();
   const write = useIndexWrite([], { goneOn404: true });
+  const [typed, setTyped] = useState("");
   const confirm = useConfirm({
     busy: write.busy,
-    disabled: false,
+    disabled: typed !== index.name,
     onConfirm: () => {
       write.run(async () => {
         await deletePackageIndex(index.name);
@@ -507,6 +511,11 @@ export function RemovePackageIndexDialog({
         </>
       ) : (
         <>
+          <TypedName
+            label={t(`${D}.removeType`, { name: markedText(index.name) })}
+            value={typed}
+            onChange={setTyped}
+          />
           <ConfirmRow
             attempt={write.shown}
             label={t(`${D}.removeSubmit`)}

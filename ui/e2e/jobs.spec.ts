@@ -1349,6 +1349,62 @@ for (const theme of ["light", "dark"] as const) {
       expect(await violations(page), "a task at 320 px").toEqual([]);
     });
 
+    test("from 1600 px the chosen run sits beside the whole runs list and stays in view; narrower they stack", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1600, height: 720 });
+      await openJob(page, `?run=${FAILED_ID}`);
+      await expect(page.getByText(TIMEOUT_CAUSE)).toBeVisible();
+      const runs = page.locator("section.jobs-runs");
+      const run = page.locator("section.jobs-run");
+      const [list, chosen] = [await runs.boundingBox(), await run.boundingBox()];
+      if (list === null || chosen === null) throw new Error("a panel is not shown");
+      expect(chosen.x, "the run on the right").toBeGreaterThan(list.x + list.width);
+      expect(chosen.y, "on one line").toBe(list.y);
+      const share = list.width / (list.width + chosen.width);
+      expect(share).toBeGreaterThan(0.35);
+      expect(share).toBeLessThan(0.5);
+      expect(await sidewaysOverflow(page), "the job page").toBeLessThanOrEqual(0);
+      // Side by side only where both tables fit whole: every column, no sideways scroll.
+      const region = page.getByRole("region", { name: `Runs of ${JOB}` });
+      const tasks = page.getByRole("region", { name: "Tasks of the run" });
+      for (const [table, name] of [
+        [region, "the runs"],
+        [tasks, "the run's tasks"],
+      ] as const) {
+        expect(
+          await table.evaluate((node) => node.scrollWidth <= node.clientWidth),
+          `${name} fit their panel`,
+        ).toBe(true);
+      }
+      for (const column of ["State", "Created", "Duration", "Trigger", "Tasks"]) {
+        await expect(region.getByRole("columnheader", { name: column })).toBeVisible();
+      }
+
+      // A list of many runs, longer than the window, so that the page scrolls past it.
+      await runs.evaluate((node) => {
+        node.style.minHeight = "3000px";
+      });
+      await page.mouse.wheel(0, 1500);
+      await expect.poll(async () => (await runs.boundingBox())?.y ?? 0).toBeLessThan(0);
+      const kept = await run.boundingBox();
+      expect(kept?.y, "the run stays at the top of the window").toBeGreaterThanOrEqual(0);
+      expect(kept?.y).toBeLessThanOrEqual(24);
+      expect(await violations(page), "the job page side by side").toEqual([]);
+
+      await page.setViewportSize({ width: 1599, height: 720 });
+      await page.evaluate(() => {
+        window.scrollTo(0, 0);
+      });
+      const [narrow, below] = [await runs.boundingBox(), await run.boundingBox()];
+      if (narrow === null || below === null) throw new Error("a panel is not shown");
+      expect(below.y, "the run under the runs").toBeGreaterThan(narrow.y + narrow.height);
+      expect(below.width).toBe(narrow.width);
+      for (const table of [region, tasks]) {
+        expect(await table.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      }
+    });
+
     test("the log grows over three polls, then is complete and read no more", async ({ page }) => {
       const offsets: string[] = [];
       page.on("request", (request) => {
