@@ -8404,7 +8404,8 @@ layer fails the run. Fix it at the root, strictest first:
   upgrade`) and the build checks the version with `dpkg --compare-versions`, so a stale mirror fails
   the build rather than the scan. `_DEBIAN_FIXES` in `packages/lakana/tests/test_dockerfile.py`
   lists them; drop an entry, its two lines and their comments once a digest bump carries the fix.
-  Since 2026-11-08: `zlib1g` (CVE-2026-85091, CVE-2026-76844).
+  Since 2026-11-08: `zlib1g` (CVE-2026-85091, CVE-2026-76844); since 2026-12-04: `libzstd1`
+  (CVE-2026-124851).
 - **A stale digest, before any CVE:** the same weekly run's `base-digests` job
   (`scripts/check_base_digests.py`) asks Docker Hub and ghcr.io where each tag pinned in
   `Dockerfile` and `Dockerfile.task` points today. A pin on the tag's current digest passes however

@@ -23,9 +23,12 @@ FROM py${PYTHON}
 ARG PYTHON
 # zlib1g: the security fix (CVE-2026-85091, CVE-2026-76844) is newer than the base digests
 # above, as in Dockerfile; only the named package, and the build fails below the fixed version.
+# libzstd1 likewise (CVE-2026-124851, fixed in 1.5.7+dfsg-1+deb13u1).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends --only-upgrade zlib1g \
+ && apt-get install -y --no-install-recommends --only-upgrade libzstd1 \
  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" ge 1:1.3.dfsg+really1.3.1-1+deb13u1 \
+ && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libzstd1)" ge 1.5.7+dfsg-1+deb13u1 \
  && rm -rf /var/lib/apt/lists/*
 # uid 10001 runs tasks (the worker's uid: the harness must own its work directory) in group
 # 10003, which is not the worker's group 10001; uid 10002 builds environments, so a task cannot
