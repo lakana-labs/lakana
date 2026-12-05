@@ -794,6 +794,7 @@ def test_a_conflict_on_the_write_is_recorded_as_a_conflict(world: _World) -> Non
         "retryable": True,
         "phase": "upload",
         "conflict": True,
+        "permission_denied": False,
     }
 
 
