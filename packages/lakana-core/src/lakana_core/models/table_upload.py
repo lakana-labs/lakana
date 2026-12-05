@@ -38,6 +38,8 @@ class TableUpload(Base):
     commit finds the name gone, or a new table the precondition refuses). `table_name` is the
     dotted name the caller gave, and is what the commit writes to. `schema_ipc` is the first
     part's Arrow schema, serialised; every later part must have exactly that schema.
+    `commit_unknown` is set when a commit was interrupted without knowing whether it landed: its
+    mark (`committed_at` without a result) then stays until the upload expires.
     """
 
     __tablename__ = "table_uploads"
@@ -75,3 +77,4 @@ class TableUpload(Base):
     committed_files: Mapped[int | None] = mapped_column(Integer, nullable=True)
     committed_schema_diff: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     committed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    commit_unknown: Mapped[bool] = mapped_column(Boolean, default=False)

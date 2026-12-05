@@ -25,10 +25,12 @@ from lakana_core.catalog import table_uploads
 from lakana_core.catalog.service import CatalogService
 from lakana_core.catalog.table_uploads import (
     MAX_OPEN_TABLE_UPLOADS,
+    UPLOAD_CLOSED,
     UPLOAD_COMMITTED,
     UPLOAD_COMMITTING,
     UPLOAD_EMPTY,
     UPLOAD_NOT_FOUND,
+    UPLOAD_OUTCOME_UNKNOWN,
     UPLOAD_PART_ORDER,
     UPLOAD_PARTS_CHANGED,
     UPLOAD_TOO_MANY_PARTS,
@@ -36,6 +38,8 @@ from lakana_core.catalog.table_uploads import (
     UPLOAD_WRITE_MODE,
     UPLOADS_OPEN,
     TableUploadService,
+    UploadCommitRunning,
+    UploadOutcomeUnknown,
     sweep_table_uploads,
     upload_part_path,
 )
@@ -394,6 +398,7 @@ def test_a_commit_in_progress_is_not_run_twice(
     session.commit()
     with pytest.raises(ConflictError) as caught:
         service.commit(principal, "dev", upload.table_name, upload.id, now=NOW)
+    assert isinstance(caught.value, UploadCommitRunning)
     assert str(caught.value) == UPLOAD_COMMITTING.format(upload_id=upload.id, table="gold.t")
 
 
@@ -741,8 +746,9 @@ def test_a_committed_upload_cannot_be_aborted(
     with pytest.raises(ConflictError) as caught:
         service.abort(principal, "dev", upload.table_name, upload.id, now=NOW)
     assert str(caught.value) == UPLOAD_COMMITTED.format(upload_id=upload.id)
-    with pytest.raises(NotFoundError):
+    with pytest.raises(ConflictError) as closed:
         service.add_part(principal, "dev", upload.table_name, upload.id, 1, _ids(0, 2), now=NOW)
+    assert str(closed.value) == UPLOAD_CLOSED.format(upload_id=upload.id)
 
 
 def test_an_empty_upload_cannot_commit(
@@ -910,6 +916,7 @@ def test_two_commits_at_once_write_once(
     monkeypatch.setattr(catalog, "resolve_lineage_sources", other_commit_starts)
     with pytest.raises(ConflictError) as caught:
         service.commit(principal, "dev", upload.table_name, upload.id, now=NOW)
+    assert isinstance(caught.value, UploadCommitRunning)
     assert str(caught.value) == UPLOAD_COMMITTING.format(upload_id=upload.id, table="gold.t")
     assert _snapshot(catalog, principal, "gold.t") == before
 
@@ -1052,8 +1059,8 @@ def test_the_sweep_does_not_stick_on_what_a_store_lists_besides_the_parts(
 
 @pytest.mark.parametrize(
     "failure",
-    [WriteOutcomeUnknownError("the database did not answer"), RuntimeError("the process broke")],
-    ids=["outcome-unknown", "not-a-lakana-error"],
+    [WriteOutcomeUnknownError("the database did not answer"), KeyboardInterrupt()],
+    ids=["outcome-unknown", "interrupted"],
 )
 def test_a_commit_whose_outcome_is_unknown_is_never_sent_again(
     session: Session,
@@ -1061,7 +1068,7 @@ def test_a_commit_whose_outcome_is_unknown_is_never_sent_again(
     catalog: CatalogService,
     service: TableUploadService,
     monkeypatch: pytest.MonkeyPatch,
-    failure: Exception,
+    failure: BaseException,
 ) -> None:
     """The write may have landed: a repeat is told to look at the table, never writes again."""
     upload = _begin(service, principal, write="append")
@@ -1076,8 +1083,30 @@ def test_a_commit_whose_outcome_is_unknown_is_never_sent_again(
     monkeypatch.undo()
     with pytest.raises(ConflictError) as caught:
         service.commit(principal, "dev", "gold.t", upload.id, now=NOW)
-    assert str(caught.value) == UPLOAD_COMMITTING.format(upload_id=upload.id, table="gold.t")
+    assert isinstance(caught.value, UploadOutcomeUnknown)
+    assert str(caught.value) == UPLOAD_OUTCOME_UNKNOWN.format(upload_id=upload.id, table="gold.t")
     assert _rows(catalog, principal, "gold.t") == [0]
+
+
+def test_a_commit_that_failed_before_it_landed_can_be_sent_again(
+    principal: PrincipalRef,
+    catalog: CatalogService,
+    service: TableUploadService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`write_batches` lets an ordinary error out only once nothing landed: the mark goes."""
+    upload = _begin(service, principal, write="append")
+    service.add_part(principal, "dev", "gold.t", upload.id, 0, _ids(5, 1), now=NOW)
+
+    def storage_broke(*args: object, **kwargs: object) -> None:
+        raise OSError("the store reset the connection")
+
+    monkeypatch.setattr(catalog, "write_or_create", storage_broke)
+    with pytest.raises(OSError):
+        service.commit(principal, "dev", "gold.t", upload.id, now=NOW)
+    monkeypatch.undo()
+    assert service.commit(principal, "dev", "gold.t", upload.id, now=NOW).rows == 1
+    assert _rows(catalog, principal, "gold.t") == [0, 5]
 
 
 def test_a_part_that_lands_while_the_commit_begins_is_refused_not_dropped(

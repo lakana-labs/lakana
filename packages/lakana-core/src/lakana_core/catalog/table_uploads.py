@@ -118,10 +118,33 @@ UPLOAD_PARTS_CHANGED = (
     "every part is answered."
 )
 UPLOAD_COMMITTING = (
-    "The commit of upload {upload_id} has started already and has not finished, or was "
-    "interrupted. Look at {table}'s latest snapshot before you send the rows again: if it holds "
-    "them, the commit landed."
+    "The commit of upload {upload_id} has started already and is still writing {table}; send "
+    "the commit again once it has finished to get its result."
 )
+UPLOAD_OUTCOME_UNKNOWN = (
+    "The commit of upload {upload_id} was interrupted, and whether it wrote {table} is not known. "
+    "Look at {table}'s latest snapshot before you send the rows again: if it holds them, the "
+    "commit landed."
+)
+UPLOAD_CLOSED = (
+    "Upload {upload_id} is being committed, or was committed; it takes no more parts. Begin a new "
+    "upload for more rows."
+)
+
+
+class UploadCommitRunning(ConflictError):
+    """A commit of the upload still runs (`UPLOAD_COMMITTING`); asking again later gets its result.
+
+    Its own type, so a client that sent a commit again after a lost answer can tell it from
+    `UploadOutcomeUnknown` by the error's type and wait.
+    """
+
+
+class UploadOutcomeUnknown(ConflictError):
+    """A commit of the upload was interrupted and may have landed (`UPLOAD_OUTCOME_UNKNOWN`).
+
+    The upload stays marked until it expires; asking again never changes the answer.
+    """
 
 
 def upload_prefix(upload_id: uuid.UUID) -> str:
@@ -424,6 +447,7 @@ class TableUploadService:
                 parts=0,
                 rows=0,
                 last_part_rows=0,
+                commit_unknown=False,
                 created_at=now,
                 expires_at=now + self._ttl,
             )
@@ -538,9 +562,11 @@ class TableUploadService:
         Raises
         ------
         NotFoundError
-            With one text for every reason: no such upload, another environment's, another
-            principal's, another task attempt's, an expired one, or one being committed when
-            `committed` is false.
+            With one text for every reason: no such upload, another environment's or table's,
+            another principal's, another task attempt's, or an expired one.
+        ConflictError
+            `UPLOAD_CLOSED`, for an upload whose commit has started when `committed` is false: the
+            caller has passed every identity check, so this tells it nothing new.
         """
         found = self._session.execute(
             select(TableUpload, Environment.name)
@@ -557,10 +583,12 @@ class TableUploadService:
             or found[0].principal_id != p.id
             or found[0].expires_at <= now
             or (found[0].task_run_id, found[0].claim) != attempt
-            or (found[0].committed_at is not None and not committed)
         ):
             self._session.rollback()
             raise NotFoundError(UPLOAD_NOT_FOUND.format(upload_id=upload_id))
+        if found[0].committed_at is not None and not committed:
+            self._session.rollback()
+            raise ConflictError(UPLOAD_CLOSED.format(upload_id=upload_id))
         return found[0]
 
     def _with_reason(self, p: PrincipalRef, upload: TableUpload) -> PrincipalRef:
@@ -614,7 +642,7 @@ class TableUploadService:
         NotFoundError
             `UPLOAD_NOT_FOUND`.
         ConflictError
-            `UPLOAD_PART_ORDER`.
+            `UPLOAD_PART_ORDER`, or `UPLOAD_CLOSED` once the commit has started.
         """
         upload = self._open(p, environment, table, upload_id, now)
         expected = upload.parts
@@ -672,7 +700,8 @@ class TableUploadService:
         NotFoundError
             `UPLOAD_NOT_FOUND`, for every upload the caller may not use.
         ConflictError
-            `UPLOAD_PART_ORDER` for a part out of order.
+            `UPLOAD_PART_ORDER` for a part out of order, `UPLOAD_CLOSED` once the commit has
+            started.
         ValidationError
             `UPLOAD_SCHEMA_CHANGED`, `UPLOAD_TOO_MANY_ROWS` or `UPLOAD_TOO_MANY_PARTS`.
         PermissionDenied
@@ -760,10 +789,12 @@ class TableUploadService:
         rules) and records the audit event and lineage with the snapshot. The upload is marked
         as committing first, in its own transaction and only while it still has the parts read
         here, so a second commit request never writes the rows twice and a part that lands
-        meanwhile is refused (`UPLOAD_PARTS_CHANGED`), never dropped. A commit refused or failed
-        before anything landed clears the mark and can be sent again; one whose outcome is not
-        known (`WriteOutcomeUnknownError`, or an error that is no `LakanaError`) keeps it, so a
-        repeat is answered `UPLOAD_COMMITTING`, which names the table to look at. Once committed,
+        meanwhile is refused (`UPLOAD_PARTS_CHANGED`), never dropped. A commit that failed with an
+        ordinary error (which `write_batches` lets out only once nothing landed) clears the mark
+        and can be sent again. One whose outcome is not known (`WriteOutcomeUnknownError`) keeps
+        it and records `commit_unknown`, so a repeat is answered `UploadOutcomeUnknown`, which
+        names the table to look at; a cancellation or an exit keeps it too. While the mark is
+        there without either, a repeat is answered `UploadCommitRunning`. Once committed,
         the result is recorded, the parts are deleted, and a repeated commit returns the same
         result for `ttl_seconds` after the commit finished.
 
@@ -792,11 +823,13 @@ class TableUploadService:
         ValidationError
             `UPLOAD_EMPTY`, or what the write refuses (the schema, the row limit).
         ConflictError
-            `UPLOAD_COMMITTING` while another commit of it runs or after one whose outcome is not
-            known, `UPLOAD_PARTS_CHANGED`, or the write's conflict.
+            `UploadCommitRunning` while another commit of it runs, `UploadOutcomeUnknown` after
+            one whose outcome is not known, `UPLOAD_PARTS_CHANGED`, or the write's conflict.
+        WriteOutcomeUnknownError
+            When the write's outcome is not known; the upload stays marked, and a repeat gets
+            `UploadOutcomeUnknown`.
         LakanaError
-            Whatever else the write raises, such as `WriteOutcomeUnknownError` when its outcome
-            is not known.
+            Whatever else the write raises.
         PermissionDenied
             If the write is refused (grants, the guard, a superseded attempt).
         """
@@ -804,9 +837,7 @@ class TableUploadService:
         if upload.committed_at is not None:
             self._session.rollback()
             if upload.committed_rows is None or upload.table_id is None:
-                raise ConflictError(
-                    UPLOAD_COMMITTING.format(upload_id=upload_id, table=upload.table_name)
-                )
+                raise self._marked(upload_id, upload.table_name, upload.commit_unknown)
             return WriteResult(
                 table_id=upload.table_id,
                 rows=upload.committed_rows,
@@ -846,13 +877,11 @@ class TableUploadService:
         self._session.commit()
         if rowcount(started) != 1:
             current = self._session.get(TableUpload, upload_id, populate_existing=True)
-            committing = current is None or current.committed_at is not None
             self._session.rollback()
-            raise ConflictError(
-                (UPLOAD_COMMITTING if committing else UPLOAD_PARTS_CHANGED).format(
-                    upload_id=upload_id, table=ref.dotted()
-                )
-            )
+            if current is None or current.committed_at is not None:
+                unknown = current is not None and current.commit_unknown
+                raise self._marked(upload_id, ref.dotted(), unknown)
+            raise ConflictError(UPLOAD_PARTS_CHANGED.format(upload_id=upload_id))
         try:
             result = self._catalog.write_or_create(
                 writer,
@@ -865,21 +894,37 @@ class TableUploadService:
                 expected_snapshot_id=expected,
                 max_rows=self._max_rows,
             )
-        except LakanaError as exc:
+        except WriteOutcomeUnknownError:
+            # Whether the write landed is not known: the mark stays, so a repeat is answered
+            # `UPLOAD_OUTCOME_UNKNOWN` (look at the table) and never writes the rows again.
             self._session.rollback()
-            if not isinstance(exc, WriteOutcomeUnknownError):
-                # Refused or failed before anything landed: the commit can be sent again.
+            self._session.execute(
+                update(TableUpload).where(TableUpload.id == upload_id).values(commit_unknown=True)
+            )
+            self._session.commit()
+            raise
+        except Exception:
+            # `write_batches` lets any other error out only once it knows nothing landed
+            # (`_settle_failed_write`): the commit can be sent again.
+            self._session.rollback()
+            self._session.execute(
+                update(TableUpload)
+                .where(TableUpload.id == upload_id)
+                .values(committed_at=None, expires_at=now + self._ttl)
+            )
+            self._session.commit()
+            raise
+        except BaseException:
+            # A cancellation or an exit in the middle of the write: the mark stays, and it is
+            # told apart from a running commit where that can still be recorded.
+            self._session.rollback()
+            with contextlib.suppress(Exception):
                 self._session.execute(
                     update(TableUpload)
                     .where(TableUpload.id == upload_id)
-                    .values(committed_at=None, expires_at=now + self._ttl)
+                    .values(commit_unknown=True)
                 )
                 self._session.commit()
-            raise
-        except BaseException:
-            # Whether the write landed is not known: the mark stays, so a repeat is answered
-            # `UPLOAD_COMMITTING` (look at the table) and never writes the rows a second time.
-            self._session.rollback()
             raise
         self._session.execute(
             update(TableUpload)
@@ -903,6 +948,30 @@ class TableUploadService:
                 type(exc).__name__,
             )
         return result
+
+    @staticmethod
+    def _marked(upload_id: uuid.UUID, table: str, unknown: bool) -> ConflictError:
+        """Build the answer for an upload whose commit has started and has no result.
+
+        Parameters
+        ----------
+        upload_id
+            The upload.
+        table
+            Its table's dotted name.
+        unknown
+            Whether the commit was interrupted, rather than still running.
+
+        Returns
+        -------
+        ConflictError
+            `UploadOutcomeUnknown` or `UploadCommitRunning`.
+        """
+        if unknown:
+            return UploadOutcomeUnknown(
+                UPLOAD_OUTCOME_UNKNOWN.format(upload_id=upload_id, table=table)
+            )
+        return UploadCommitRunning(UPLOAD_COMMITTING.format(upload_id=upload_id, table=table))
 
     def _stored_batches(
         self, environment: str, upload_id: uuid.UUID, parts: int

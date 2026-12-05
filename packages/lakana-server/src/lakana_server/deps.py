@@ -1195,6 +1195,7 @@ def get_table_upload_service(
         authz,
         ttl_seconds=settings.tables.upload_ttl_seconds,
         max_rows=settings.query_limits.max_write_rows,
+        clock=get_clock(request),
     )
 
 
