@@ -4586,3 +4586,36 @@ def test_0095_on_postgres() -> None:
         with engine.connect() as conn:
             assert conn.execute(column).all() == []
         engine.dispose()
+
+
+def test_0097_on_postgres() -> None:
+    """0097 adds nullable JSON `read_snapshots` and `restricted_tables` to query runs.
+
+    A downgrade drops them.
+    """
+    revision_0096 = "5c1f8e2a7d64"
+    revision_0097 = "7a2d4f9c1e85"
+    column = sqlalchemy.text(
+        "SELECT column_name, is_nullable, data_type FROM information_schema.columns"
+        " WHERE table_name = 'query_runs'"
+        " AND column_name IN ('read_snapshots', 'restricted_tables')"
+        " ORDER BY column_name"
+    )
+    with PostgresContainer("postgres:16", driver="pg8000") as pg:
+        url = pg.get_connection_url()
+        migrate.upgrade(url, revision_0096)
+        engine = sqlalchemy.create_engine(url)
+        with engine.connect() as conn:
+            assert conn.execute(column).all() == []
+        migrate.upgrade(url, revision_0097)
+        assert _alembic_version(engine) == revision_0097
+        with engine.connect() as conn:
+            assert [tuple(r) for r in conn.execute(column)] == [
+                ("read_snapshots", "YES", "json"),
+                ("restricted_tables", "YES", "json"),
+            ]
+        migrate.downgrade(url, revision_0096)
+        assert _alembic_version(engine) == revision_0096
+        with engine.connect() as conn:
+            assert conn.execute(column).all() == []
+        engine.dispose()

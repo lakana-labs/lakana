@@ -209,6 +209,15 @@ back to the release before, the parts of uploads open at that moment stay in sto
 `_artifacts/table-uploads/`, which it neither reads nor deletes: delete that directory. See
 [More rows than one request](../reference/load.md#more-rows-than-one-request).
 
+### A task's read keeps the snapshots it read
+
+Migration `0097` adds two nullable columns to the query runs: for a task's read that succeeded,
+the snapshot of every table it read (directly or through a view), and the tables a row filter or
+column mask applied to. Every run from before, and every query a person runs, keeps both empty;
+nothing has to be filled, and nothing you see changes. They are what a trained model will record
+as the data it learned from. Going back drops both columns and what the task reads since the
+upgrade kept in them.
+
 ### Python assets can read and write in batches
 
 A Python asset can read an input in batches (`lakana.batched`) and yield its result in batches,

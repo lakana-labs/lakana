@@ -3119,7 +3119,29 @@ def _run_read_in_parts(
     run.result_rows = rows
     run.result_bytes = stored
     run.masked_columns = [{"table": table, "column": column} for table, column in prepared.masked]
+    _record_task_read(run, prepared)
     return rows
+
+
+def _record_task_read(run: QueryRun, prepared: _Prepared) -> None:
+    """Record on a task's read what it read: each table's snapshot, and where a policy applied.
+
+    Called once the read's result is stored. The snapshots are the ones the read was pinned to
+    before it ran (`_Prepared.pins`), so a write to a table during or after the read changes
+    nothing here. Any other run (a person's query, a preview, the rows of a check) keeps both
+    fields `None`.
+
+    Parameters
+    ----------
+    run
+        The read run; `read_snapshots` and `restricted_tables` are set on it for origin `TASK`.
+    prepared
+        The rewritten query it ran.
+    """
+    if run.origin != QueryOrigin.TASK:
+        return
+    run.read_snapshots = {ref.dotted(): pin.snapshot_id for ref, pin in prepared.pins.items()}
+    run.restricted_tables = sorted(prepared.restricted)
 
 
 def _run_one(
@@ -3343,6 +3365,7 @@ def _run_one(
                     run.masked_columns = [
                         {"table": table, "column": column} for table, column in prepared.masked
                     ]
+                    _record_task_read(run, prepared)
                 row_count = result.num_rows
             elif run.write_mode == WriteMode.VIEW:
                 _create_view(

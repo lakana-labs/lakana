@@ -259,3 +259,15 @@ class QueryRun(Base, TimestampMixin):
     run from before the column, or one without a stored result) and ``[]`` means no mask
     applied. Never the expression, the policy or its subject.
     """
+    read_snapshots: Mapped[dict[str, int | None] | None] = mapped_column(JSON, nullable=True)
+    """For a task's read that succeeded: every Iceberg table it read, directly or through a view,
+    by dotted name, with the snapshot it was read at (`None` for a table without one).
+
+    Written by the worker with the run's outcome, from the snapshots it pinned before the read, so
+    a later write to a table leaves it as it was. `None` for every other run (a person's query, a
+    write, a failed or stopped read) and for one from before the column. Raw-zone tables have no
+    snapshot and are not named. What a model version records as the data it was trained on."""
+    restricted_tables: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    """For a task's read that succeeded: the dotted base tables on which a row filter or a column
+    mask of the reader applied, sorted; ``[]`` when none did. Set and left `None` with
+    `read_snapshots`."""
