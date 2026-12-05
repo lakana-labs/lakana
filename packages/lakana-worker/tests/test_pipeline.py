@@ -593,6 +593,38 @@ def test_a_row_filter_marks_the_table_restricted(
     }
 
 
+@pytest.mark.parametrize("table", ["a", "b"])
+def test_a_column_mask_alone_marks_the_table_restricted(
+    session: Session, principal: PrincipalRef, tmp_path: Path, table: str
+) -> None:
+    """A mask with no row filter counts too: on a table read directly, and on one behind a view."""
+    catalog, a, b = _a_and_a_view_over_b(session, principal, tmp_path)
+    ColumnMaskService(session, AllowAllAuthorization(), catalog).create(
+        principal,
+        principal="admin",
+        environment="dev",
+        namespace="gold",
+        table=table,
+        column="id",
+        expression="NULL",
+    )
+    run = QueryService(session, AllowAllAuthorization()).submit_query(
+        _task_principal(session, principal), "dev", _A_JOIN_V
+    )
+
+    run_one(session, run.id, AllowAllAuthorization())
+
+    session.refresh(run)
+    assert run.status == QueryRunStatus.SUCCEEDED, run.error_message
+    # The masked side joins on NULL, so nothing matches: the mask applied.
+    assert _read_result(tmp_path, run).column("id").to_pylist() == []
+    assert run.restricted_tables == [f"gold.{table}"]
+    assert run.read_snapshots == {
+        "gold.a": a.metadata.current_snapshot_id,
+        "gold.b": b.metadata.current_snapshot_id,
+    }
+
+
 def test_a_persons_read_records_nothing(
     session: Session, principal: PrincipalRef, tmp_path: Path
 ) -> None:
