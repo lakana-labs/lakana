@@ -974,6 +974,13 @@ def _plain_reads(asset: ParsedAsset) -> tuple[str, ...]:
     return tuple(table for _, table in asset.inputs)
 
 
+_BATCHED_ARTIFACT = (
+    "input {p!r}: {source} is an artifact; only a table, a view or a training set can arrive in "
+    "batches"
+)
+"""Why a batched input that names an artifact is refused: an artifact is downloaded whole."""
+
+
 def _artifact_parameter_issues(
     asset: ParsedAsset, artifacts: set[str], own: frozenset[str] | set[str] = frozenset()
 ) -> list[tuple[str, tuple[str, ...]]]:
@@ -4578,6 +4585,14 @@ class DeployService:
                 f"an artifact asset cannot read its own artifact ({asset.table}); "
                 "remove it from inputs"
             )
+        if asset.kind == "python" and asset.batched is not None:
+            source = dict(asset.inputs).get(asset.batched.parameter)
+            if source in artifacts:
+                issue(
+                    _BATCHED_ARTIFACT.format(p=asset.batched.parameter, source=source),
+                    () if source in own else (source,),
+                    f"table {source!r} not found",
+                )
         if asset.kind == "python":
             for message, targets in _artifact_parameter_issues(asset, artifacts, own):
                 single = len(targets) == 1 and message.startswith("parameter ")

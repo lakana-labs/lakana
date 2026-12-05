@@ -13,6 +13,7 @@ import pytest
 import lakana_core.projects.python_assets as python_assets_module
 from lakana_core.projects.asset_model import (
     MAX_FEATURE_NAMES,
+    BatchedDecl,
     ParsedAsset,
     TrainingSetDecl,
 )
@@ -1632,3 +1633,251 @@ def test_an_alias_given_up_reads_as_another_call() -> None:
         "argument 'inputs' must be a literal",
         "parameter 'train' has no entry in inputs",
     ]
+
+
+def _with_batched(call: str, imports: str = "import lakana\n", tail: str = "") -> str:
+    """Write a table asset whose input `rows` is the given expression.
+
+    Parameters
+    ----------
+    call
+        The expression of input `rows`, as the file writes it.
+    imports
+        The lines above the decorator; the decorator is the line after them.
+    tail
+        More decorator arguments, each followed by a comma.
+
+    Returns
+    -------
+    str
+        The file's content.
+    """
+    return (
+        f"{imports}@lakana.asset(inputs={{'rows': {call}}}, {tail})\n"
+        "def m(rows):\n    return rows\n"
+    )
+
+
+_BATCHED_FORM = (
+    "input 'rows': batches are written `lakana.batched(\"<table>\", rows=<n>)` or "
+    "`lakana.batched(lakana.training_set(...))` with `import lakana`, or `batched(...)` with "
+    "`from lakana import batched`; aliases, variables and positional rows are not resolved"
+)
+
+
+def test_a_batched_input_is_read() -> None:
+    parsed = _parsed("""
+import lakana
+@lakana.asset(inputs={"rows": lakana.batched("gold.c", rows=5000), "small": "gold.s"})
+def score(rows, small):
+    for frame in rows:
+        yield frame
+""")
+    assert parsed.batched == BatchedDecl("rows", 5000)
+    assert parsed.yields
+    assert parsed.inputs == (("rows", "gold.c"), ("small", "gold.s"))
+    assert parsed.references == ("gold.c", "gold.s")
+
+
+def test_a_batched_input_takes_the_default_rows_and_the_imported_name() -> None:
+    parsed = _parsed("""
+from lakana import asset, batched
+@asset(inputs={"rows": batched("gold.c")})
+def score(rows):
+    return rows
+""")
+    assert parsed.batched == BatchedDecl("rows", 100_000)
+    assert not parsed.yields
+    assert parsed.inputs == (("rows", "gold.c"),)
+
+
+def test_an_asset_without_batches_has_none() -> None:
+    parsed = _parsed(_GOOD)
+    assert parsed.batched is None
+    assert parsed.yields is False
+
+
+def test_a_batched_training_set_is_read() -> None:
+    parsed = _parsed("""
+import lakana
+@lakana.asset(
+    inputs={
+        "train": lakana.batched(
+            lakana.training_set(spine="gold.s", features=["gold.f"]), rows=2000
+        ),
+    },
+    output="artifact",
+)
+def m(train): ...
+""")
+    assert parsed.batched == BatchedDecl("train", 2000)
+    assert parsed.training_sets == (("train", TrainingSetDecl("gold.s", ("gold.f",), None)),)
+    assert parsed.inputs == ()
+    assert parsed.references == ("gold.s",)
+
+
+def test_a_batched_training_set_is_checked_as_a_training_set() -> None:
+    issues = _issues(
+        _with_batched('lakana.batched(lakana.training_set(spine="s", features=["gold.f"]))')
+    )
+    assert [(i.line, i.message) for i in issues] == [(2, "Training set `rows`: " + _TS_SPINE)]
+    issues = _issues(_with_batched('lakana.batched(lakana.training_set("gold.s", ["gold.f"]))'))
+    assert [i.message for i in issues] == [_TS_FORM.replace("`train`", "`rows`")]
+
+
+def test_yield_in_a_nested_function_does_not_count() -> None:
+    parsed = _parsed("""
+import lakana
+@lakana.asset(inputs={"rows": lakana.batched("gold.c")})
+def score(rows):
+    def inner():
+        yield 1
+    class Inner:
+        def method(self):
+            yield 2
+    double = lambda: (yield 3)
+    def keywords(*, a=1, b):
+        yield a
+    class K(Base, metaclass=M):
+        x = yield
+    f = lambda a=1, *, b=2, c: (yield a)
+    return rows
+""")
+    assert parsed.yields is False
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "    yield rows\n",
+        "    yield from rows\n",
+        "    if rows is None:\n        return\n    for f in rows:\n        x = yield f\n",
+        "    def inner(a=(yield rows)):\n        pass\n",
+        "    @(yield rows)\n    def inner():\n        pass\n",
+        "    class K(metaclass=(yield rows)):\n        pass\n",
+        "    class K((yield rows)):\n        pass\n",
+        "    f = lambda *, a=(yield rows): a\n",
+        "    f = lambda a=(yield rows): a\n",
+        "    async def inner(*, b, a=(yield rows)):\n        pass\n",
+    ],
+)
+def test_yield_in_the_functions_own_scope_counts(body: str) -> None:
+    text = "import lakana\n@lakana.asset(inputs={'rows': 'gold.c'})\ndef m(rows):\n" + body
+    assert _parsed(text).yields is True
+
+
+@pytest.mark.parametrize(
+    ("imports", "call"),
+    [
+        ("import lakana\nfrom lakana import batched as b\n", 'b("gold.c")'),
+        ("import lakana\n", 'lakana.batched("gold.c", 5000)'),
+        ("import lakana\n", 'lakana.batched("gold.c", rows=ROWS)'),
+        ("import lakana\n", "lakana.batched(SOURCE)"),
+        ("import lakana\n", "lakana.batched()"),
+        ("import lakana\n", 'lakana.batched(source="gold.c")'),
+        ("import lakana\n", 'lakana.batched("gold.c", other=1)'),
+        ("import lakana\n", 'lakana.batched("gold.c", **KW)'),
+        ("import lakana\nimport other\n", 'other.batched("gold.c")'),
+        ("import lakana\n", 'batched("gold.c")'),
+        ("import lakana\nfrom lakana import batched\nbatched = len\n", 'batched("gold.c")'),
+        ("import lakana\n", 'lakana.batched(lakana.other("gold.c"))'),
+    ],
+)
+def test_a_batched_input_the_deploy_cannot_read_is_refused_in_words(
+    imports: str, call: str
+) -> None:
+    issues = _issues(_with_batched(call, imports))
+    assert [(i.line, i.message) for i in issues] == [(imports.count("\n") + 1, _BATCHED_FORM)]
+
+
+_SOURCE = (
+    'batched() takes a table or view name, such as "gold.customers", or lakana.training_set(...)'
+)
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ('"customers"', _SOURCE),
+        ('"gold."', _SOURCE),
+        ('"gold/x.c"', _SOURCE),
+        ("3", _SOURCE),
+        ('["gold.c"]', _SOURCE),
+        ('"gold.c", rows=999', "rows= must be from 1000 to 1000000, not 999"),
+        ('"gold.c", rows=1000001', "rows= must be from 1000 to 1000000, not 1000001"),
+        ('"gold.c", rows=-5', "rows= must be from 1000 to 1000000, not -5"),
+        ('"gold.c", rows="5000"', "rows= must be from 1000 to 1000000, not '5000'"),
+        ('"gold.c", rows=5000.0', "rows= must be from 1000 to 1000000, not 5000.0"),
+        ('"gold.c", rows=True', "rows= must be from 1000 to 1000000, not True"),
+        ('"gold.c", rows=None', "rows= must be from 1000 to 1000000, not None"),
+        (
+            '"gold.c", rows=' + "9" * 30,
+            "rows= must be from 1000 to 1000000, not a number too large to show",
+        ),
+    ],
+)
+def test_a_batched_input_refuses_what_the_sdk_refuses(arguments: str, message: str) -> None:
+    issues = _issues(_with_batched(f"lakana.batched({arguments})"))
+    assert [(i.line, i.message) for i in issues] == [(2, "input 'rows': " + message)]
+
+
+def test_a_batched_table_name_is_checked_as_an_input() -> None:
+    issues = _issues(_with_batched('lakana.batched("gold. c")'))
+    assert [i.message for i in issues] == [
+        "input 'rows': a table name part must not have surrounding whitespace"
+    ]
+
+
+def test_two_batched_inputs_are_refused() -> None:
+    issues = _issues("""
+import lakana
+@lakana.asset(inputs={"a": lakana.batched("gold.a"), "b": lakana.batched("gold.b")})
+def m(a, b):
+    return a
+""")
+    assert [(i.line, i.message) for i in issues] == [
+        (
+            3,
+            "inputs 'a' and 'b' are both batched; only one input can arrive in batches, read the "
+            "others whole",
+        )
+    ]
+
+
+_YIELDS_WRITE = (
+    'a function that yields batches writes with write="replace" or write="append"; '
+    'write="{write}" needs every row at once: return one DataFrame instead'
+)
+
+
+@pytest.mark.parametrize(
+    ("tail", "message"),
+    [
+        ("write='merge', key=['id'], ", _YIELDS_WRITE.format(write="merge")),
+        (
+            "write='history', key=['id'], kind='dimension', grain='one customer', ",
+            _YIELDS_WRITE.format(write="history"),
+        ),
+        (
+            "output='artifact', ",
+            "an artifact asset returns one path; it cannot yield. Return the path, or write a "
+            "table",
+        ),
+        (
+            "connections=['files'], ",
+            "an asset that declares connections returns one DataFrame (the files it read are "
+            "recorded with it); it cannot yield",
+        ),
+    ],
+)
+def test_a_generator_with_merge_is_refused(tail: str, message: str) -> None:
+    text = _with_batched('"gold.c"', tail=tail).replace("return rows", "yield rows")
+    issues = _issues(text)
+    assert [(i.line, i.message) for i in issues] == [(2, message)]
+
+
+def test_a_generator_may_append() -> None:
+    text = _with_batched('"gold.c"', tail="write='append', watermark='at', ").replace(
+        "return rows", "yield rows"
+    )
+    assert _parsed(text).yields is True

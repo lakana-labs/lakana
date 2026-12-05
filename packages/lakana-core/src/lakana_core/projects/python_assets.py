@@ -11,11 +11,12 @@ import ast
 import hashlib
 import threading
 import warnings
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 import pydantic
 
 from lakana_core.artifacts.manifest import shown
+from lakana_core.batches import DEFAULT_BATCH_ROWS, MAX_BATCH_ROWS, MIN_BATCH_ROWS
 from lakana_core.connections.kinds import NAME
 from lakana_core.errors import ValidationError
 from lakana_core.identifiers import TableRef
@@ -29,6 +30,7 @@ from lakana_core.projects.asset_model import (
     MAX_KEEP_VERSIONS,
     WATERMARK_MESSAGE,
     WRITE_CHOICES,
+    BatchedDecl,
     ParsedAsset,
     TrainingSetDecl,
     key_issues,
@@ -160,6 +162,32 @@ _TRAINING_TIME_EMPTY = (
     "out to use the time the spine's asset declares"
 )
 _TRAINING_SET_KEYWORDS = frozenset({"spine", "features", "time"})
+_BATCHED_FORM = (
+    'input {p!r}: batches are written `lakana.batched("<table>", rows=<n>)` or '
+    "`lakana.batched(lakana.training_set(...))` with `import lakana`, or `batched(...)` with "
+    "`from lakana import batched`; aliases, variables and positional rows are not resolved"
+)
+_BATCHED_PREFIX = "input {p!r}: "
+"""Put before each text `lakana.batched` raises, so the deploy says which input it is."""
+# `lakana.batched`'s and `lakana.asset`'s texts, word for word (a parity test runs both sides).
+_BATCHED_SOURCE = (
+    'batched() takes a table or view name, such as "gold.customers", or lakana.training_set(...)'
+)
+_TWO_BATCHED = (
+    "inputs {first!r} and {second!r} are both batched; only one input can arrive in batches, "
+    "read the others whole"
+)
+_YIELDS_WRITE = (
+    'a function that yields batches writes with write="replace" or write="append"; '
+    'write="{write}" needs every row at once: return one DataFrame instead'
+)
+_YIELDS_ARTIFACT = (
+    "an artifact asset returns one path; it cannot yield. Return the path, or write a table"
+)
+_YIELDS_CONNECTIONS = (
+    "an asset that declares connections returns one DataFrame (the files it read are recorded "
+    "with it); it cannot yield"
+)
 
 
 class _Bound(NamedTuple):
@@ -177,12 +205,19 @@ class _Bound(NamedTuple):
     aliases
         The names ``from lakana import training_set as <name>`` binds: never read as a
         training set, but refused with words that say how to write one.
+    batched
+        Whether ``from lakana import batched`` binds `batched` to `lakana.batched`.
+    batched_aliases
+        The names ``from lakana import batched as <name>`` binds: never read as batches, but
+        refused with words that say how to write them.
     """
 
     asset: bool = False
     module: bool = False
     training_set: bool = False
     aliases: frozenset[str] = frozenset()
+    batched: bool = False
+    batched_aliases: frozenset[str] = frozenset()
 
 
 class _RawTrainingSet(NamedTuple):
@@ -203,11 +238,29 @@ class _RawTrainingSet(NamedTuple):
     time: object = None
 
 
+class _RawBatched(NamedTuple):
+    """A `batched` call, as literals, before the SDK's checks.
+
+    Parameters
+    ----------
+    source
+        The source's literal value, or `_training_set_call`'s result for a training set.
+    rows
+        The value of ``rows=``; `DEFAULT_BATCH_ROWS` when not given.
+    """
+
+    source: object
+    rows: object = DEFAULT_BATCH_ROWS
+
+
 _UNBOUND = _Bound()
 """Neither `lakana`, `asset` nor `training_set` bound: what a module starts with."""
 
 _UNREADABLE_TRAINING_SET = object()
 """An input whose value is a call the deploy cannot read as `lakana.training_set(...)`."""
+
+_UNREADABLE_BATCHED = object()
+"""An input whose value is a call the deploy cannot read as `lakana.batched(...)`."""
 
 _Function = ast.FunctionDef | ast.AsyncFunctionDef
 
@@ -301,8 +354,32 @@ def _imports_from_lakana(node: ast.stmt, name: str) -> bool:
     )
 
 
+def _aliases_of(node: ast.ImportFrom, name: str) -> set[str]:
+    """Find the names ``from lakana import <name> as <alias>`` binds.
+
+    Parameters
+    ----------
+    node
+        A ``from ... import`` statement.
+    name
+        The name imported.
+
+    Returns
+    -------
+    set of str
+        The aliases other than `name` itself; empty for another module.
+    """
+    if node.module != "lakana" or node.level != 0:
+        return set()
+    return {
+        alias.asname
+        for alias in node.names
+        if alias.name == name and alias.asname not in (None, name)
+    }
+
+
 def _bindings(node: ast.stmt, bound: _Bound) -> _Bound:
-    """Update how the module imports the decorator and `training_set` after one statement.
+    """Update how the module imports `asset`, `training_set` and `batched` after one statement.
 
     Parameters
     ----------
@@ -323,20 +400,26 @@ def _bindings(node: ast.stmt, bound: _Bound) -> _Bound:
     module = bound.module and "lakana" not in rebound
     training_set = bound.training_set and "training_set" not in rebound
     aliases = bound.aliases - rebound
+    batched = bound.batched and "batched" not in rebound
+    batched_aliases = bound.batched_aliases - rebound
     if isinstance(node, ast.ImportFrom):
         asset = asset or _imports_from_lakana(node, "asset")
         training_set = training_set or _imports_from_lakana(node, "training_set")
-        if node.module == "lakana" and node.level == 0:
-            aliases |= {
-                alias.asname
-                for alias in node.names
-                if alias.name == "training_set" and alias.asname not in (None, "training_set")
-            }
+        batched = batched or _imports_from_lakana(node, "batched")
+        aliases |= _aliases_of(node, "training_set")
+        batched_aliases |= _aliases_of(node, "batched")
     elif isinstance(node, ast.Import):
         module = module or any(
             alias.name == "lakana" and alias.asname in (None, "lakana") for alias in node.names
         )
-    return _Bound(asset=asset, module=module, training_set=training_set, aliases=aliases)
+    return _Bound(
+        asset=asset,
+        module=module,
+        training_set=training_set,
+        aliases=aliases,
+        batched=batched,
+        batched_aliases=batched_aliases,
+    )
 
 
 def _classify(decorator: ast.expr, bound: _Bound) -> str:
@@ -450,6 +533,100 @@ def _names_training_set(call: ast.Call, bound: _Bound) -> bool:
     return isinstance(function, ast.Attribute) and function.attr == "training_set"
 
 
+def _names_batched(call: ast.Call, bound: _Bound) -> bool:
+    """Say whether a call is meant as batches: its callee is spelled `batched`.
+
+    Parameters
+    ----------
+    call
+        An input's value, a call.
+    bound
+        How the module binds `lakana` and `batched` where the decorator stands.
+
+    Returns
+    -------
+    bool
+        True for ``batched(...)``, ``<anything>.batched(...)`` and a call through a name
+        ``from lakana import batched as <name>`` binds, whether or not the deploy can read it.
+    """
+    function = call.func
+    if isinstance(function, ast.Name):
+        return function.id == "batched" or function.id in bound.batched_aliases
+    return isinstance(function, ast.Attribute) and function.attr == "batched"
+
+
+def _is_lakana_call(call: ast.Call, name: str, bound_name: bool, bound: _Bound) -> bool:
+    """Say whether a call is ``lakana.<name>(...)`` or ``<name>(...)`` bound to it.
+
+    Parameters
+    ----------
+    call
+        The call.
+    name
+        The SDK function's name.
+    bound_name
+        Whether ``from lakana import <name>`` binds the bare name where the decorator stands.
+    bound
+        How the module binds `lakana` there.
+
+    Returns
+    -------
+    bool
+        True when the callee resolves to `lakana.<name>` without an alias.
+    """
+    function = call.func
+    if isinstance(function, ast.Name):
+        return function.id == name and bound_name
+    return (
+        isinstance(function, ast.Attribute)
+        and function.attr == name
+        and isinstance(function.value, ast.Name)
+        and function.value.id == "lakana"
+        and bound.module
+    )
+
+
+def _batched_call(call: ast.Call, bound: _Bound) -> object:
+    """Read an input's call as `lakana.batched(...)`, without evaluating code.
+
+    Parameters
+    ----------
+    call
+        The input's value, a call `_names_batched` accepts.
+    bound
+        How the module binds `lakana`, `batched` and `training_set` where the decorator stands.
+
+    Returns
+    -------
+    object
+        A `_RawBatched` of the source and ``rows=``, which the SDK's checks have yet to judge;
+        `_UNREADABLE_BATCHED` for any other call: an alias or another function, anything but
+        one positional source and an optional ``rows=``, or a value that is not a literal (a
+        source that is a call other than `training_set` counts as one).
+    """
+    if not _is_lakana_call(call, "batched", bound.batched, bound) or len(call.args) != 1:
+        return _UNREADABLE_BATCHED
+    given: dict[str, object] = {}
+    for keyword in call.keywords:
+        if keyword.arg != "rows":
+            return _UNREADABLE_BATCHED
+        try:
+            given["rows"] = ast.literal_eval(keyword.value)
+        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+            return _UNREADABLE_BATCHED
+    (node,) = call.args
+    if isinstance(node, ast.Call):
+        if not _names_training_set(node, bound):
+            return _UNREADABLE_BATCHED
+        source = _training_set_call(node, bound)
+    else:
+        try:
+            source = ast.literal_eval(node)
+        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+            return _UNREADABLE_BATCHED
+    return _RawBatched(source, given.get("rows", DEFAULT_BATCH_ROWS))
+
+
 def _training_set_call(call: ast.Call, bound: _Bound) -> object:
     """Read an input's call as `lakana.training_set(...)`, without evaluating code.
 
@@ -468,16 +645,7 @@ def _training_set_call(call: ast.Call, bound: _Bound) -> object:
         a positional or unpacked argument, a missing or unknown keyword, or a value that is not
         a literal (a variable, a comprehension).
     """
-    function = call.func
-    named = isinstance(function, ast.Name) and function.id == "training_set" and bound.training_set
-    attribute = (
-        isinstance(function, ast.Attribute)
-        and function.attr == "training_set"
-        and isinstance(function.value, ast.Name)
-        and function.value.id == "lakana"
-        and bound.module
-    )
-    if not (named or attribute) or call.args:
+    if not _is_lakana_call(call, "training_set", bound.training_set, bound) or call.args:
         return _UNREADABLE_TRAINING_SET
     given: dict[str, object] = {}
     for keyword in call.keywords:
@@ -507,9 +675,10 @@ def _inputs_literal(node: ast.expr, bound: _Bound) -> object:
     -------
     object
         A dict of parameter → table name, `_RawTrainingSet` or `_UNREADABLE_TRAINING_SET`
-        (a call `_names_training_set` accepts); `_literal`'s result for anything that is not a
-        dict display; `_DUPLICATE_KEYS` for a repeated key; `_NOT_LITERAL` for a key that is not
-        a string or a value that is neither a string nor such a call.
+        (a call `_names_training_set` accepts), `_RawBatched` or `_UNREADABLE_BATCHED` (a call
+        `_names_batched` accepts); `_literal`'s result for anything that is not a dict display;
+        `_DUPLICATE_KEYS` for a repeated key; `_NOT_LITERAL` for a key that is not a string or a
+        value that is neither a string nor such a call.
     """
     if not isinstance(node, ast.Dict):
         return _literal(node)
@@ -518,7 +687,9 @@ def _inputs_literal(node: ast.expr, bound: _Bound) -> object:
         return keys
     values: list[object] = []
     for value in node.values:
-        if isinstance(value, ast.Call) and _names_training_set(value, bound):
+        if isinstance(value, ast.Call) and _names_batched(value, bound):
+            values.append(_batched_call(value, bound))
+        elif isinstance(value, ast.Call) and _names_training_set(value, bound):
             values.append(_training_set_call(value, bound))
         elif isinstance(value, ast.Constant) and isinstance(value.value, str):
             values.append(value.value)
@@ -1169,6 +1340,53 @@ def _training_set(name: str, value: object, path: str, line: int) -> TrainingSet
     return checked
 
 
+def _rows_shown(rows: object) -> str:
+    """Show a refused ``rows=`` as `lakana.batched` does, without failing on a huge number.
+
+    Parameters
+    ----------
+    rows
+        The literal given.
+
+    Returns
+    -------
+    str
+        Its `repr`, or "a number too large to show" for an integer of more than 64 bits.
+    """
+    if isinstance(rows, int) and rows.bit_length() > 64:
+        return "a number too large to show"
+    return repr(rows)
+
+
+def _batched_problem(raw: _RawBatched) -> str | None:
+    """Apply the checks of `lakana.batched` to a plain source, in its order and with its words.
+
+    Parameters
+    ----------
+    raw
+        The call's literals; a training set's source is checked by `_training_set` instead.
+
+    Returns
+    -------
+    str or None
+        The first text `lakana.batched` would raise, or `None`.
+    """
+    if not isinstance(raw.source, (_RawTrainingSet, str)) and raw.source is not (
+        _UNREADABLE_TRAINING_SET
+    ):
+        return _BATCHED_SOURCE
+    if isinstance(raw.source, str) and not _dotted(raw.source):
+        return _BATCHED_SOURCE
+    rows = raw.rows
+    if (
+        isinstance(rows, bool)
+        or not isinstance(rows, int)
+        or not MIN_BATCH_ROWS <= rows <= (MAX_BATCH_ROWS)
+    ):
+        return f"rows= must be from {MIN_BATCH_ROWS} to {MAX_BATCH_ROWS}, not {_rows_shown(rows)}"
+    return None
+
+
 def _inputs(
     values: dict[str, object],
     parameters: list[str],
@@ -1176,7 +1394,7 @@ def _inputs(
     path: str,
     line: int,
     issues: list[ProjectIssue],
-) -> tuple[dict[str, str], dict[str, TrainingSetDecl]]:
+) -> tuple[dict[str, str], dict[str, TrainingSetDecl], BatchedDecl | None]:
     """Check `inputs` against the parameters and validate each table name and training set.
 
     Parameters
@@ -1196,8 +1414,10 @@ def _inputs(
 
     Returns
     -------
-    tuple of dict
-        Parameter → table, and parameter → training set; an input with an issue is in neither.
+    tuple
+        Parameter → table, and parameter → training set (an input with an issue is in neither),
+        and the input that arrives in batches, unwrapped into one of those two (`None` when
+        there is none, or it has an issue).
     """
     declared = values.get("inputs", {})
     inputs: dict[str, object] = declared if isinstance(declared, dict) else {}
@@ -1210,6 +1430,16 @@ def _inputs(
             )
     tables: dict[str, str] = {}
     training_sets: dict[str, TrainingSetDecl] = {}
+    wrapped = [
+        name
+        for name, value in inputs.items()
+        if isinstance(value, _RawBatched) or value is _UNREADABLE_BATCHED
+    ]
+    if len(wrapped) > 1:
+        issues.append(
+            ProjectIssue(path, line, _TWO_BATCHED.format(first=wrapped[0], second=wrapped[1]))
+        )
+    batched: BatchedDecl | None = None
     for name, value in inputs.items():
         if name == CONTEXT_PARAMETER:
             issues.append(ProjectIssue(path, line, _CONTEXT_IS_NOT_AN_INPUT))
@@ -1218,6 +1448,17 @@ def _inputs(
             issues.append(
                 ProjectIssue(path, line, f"inputs names {name!r}, which is not a parameter")
             )
+        if value is _UNREADABLE_BATCHED:
+            issues.append(ProjectIssue(path, line, _BATCHED_FORM.format(p=name)))
+            continue
+        if isinstance(value, _RawBatched):
+            problem = _batched_problem(value)
+            if problem is not None:
+                issues.append(ProjectIssue(path, line, _BATCHED_PREFIX.format(p=name) + problem))
+                continue
+            # `_batched_problem` accepted only an int `rows` and a string or training set.
+            batched = BatchedDecl(name, cast("int", value.rows))
+            value = value.source
         if not isinstance(value, str):
             checked = _training_set(name, value, path, line)
             if isinstance(checked, ProjectIssue):
@@ -1230,7 +1471,96 @@ def _inputs(
             issues.append(ProjectIssue(path, line, f"input {name!r}: {problem}"))
         else:
             tables[name] = value
-    return tables, training_sets
+    if batched is not None and batched.parameter not in {*tables, *training_sets}:
+        batched = None
+    return tables, training_sets, batched
+
+
+def _yields_in(nodes: list[ast.AST]) -> bool:
+    """Say whether a ``yield`` belongs to the scope these nodes are evaluated in.
+
+    Parameters
+    ----------
+    nodes
+        Statements or expressions of one scope.
+
+    Returns
+    -------
+    bool
+        True for a ``yield`` or ``yield from`` among them. A nested function, lambda or class
+        body is a scope of its own and is not searched; what such a definition evaluates in the
+        enclosing scope (decorators, defaults, a class's bases and keywords) is.
+    """
+    pending = list(nodes)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.Yield, ast.YieldFrom)):
+            return True
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            pending.extend(node.decorator_list)
+            pending.extend(node.args.defaults)
+            pending.extend(d for d in node.args.kw_defaults if d is not None)
+        elif isinstance(node, ast.Lambda):
+            pending.extend(node.args.defaults)
+            pending.extend(d for d in node.args.kw_defaults if d is not None)
+        elif isinstance(node, ast.ClassDef):
+            pending.extend(node.decorator_list)
+            pending.extend(node.bases)
+            pending.extend(keyword.value for keyword in node.keywords)
+        else:
+            pending.extend(ast.iter_child_nodes(node))
+    return False
+
+
+def _function_yields(function: _Function) -> bool:
+    """Say whether the asset function is a generator: it yields in its own body.
+
+    Parameters
+    ----------
+    function
+        The asset function.
+
+    Returns
+    -------
+    bool
+        What `inspect.isgeneratorfunction` says of the loaded function (a parity test pins
+        both): a ``yield`` in a nested function, lambda or class does not count.
+    """
+    return _yields_in(list(function.body))
+
+
+def _yield_issues(
+    output: str, write: str | None, connections: tuple[str, ...], path: str, line: int
+) -> list[ProjectIssue]:
+    """Refuse a generator function the asset's other arguments do not allow.
+
+    Parameters
+    ----------
+    output
+        ``table`` or ``artifact``.
+    write
+        The asset's own `write`; `None` when not given (a replace).
+    connections
+        The connections it declares.
+    path
+        Repository-relative path, for issues.
+    line
+        The decorator's line.
+
+    Returns
+    -------
+    list of ProjectIssue
+        For an artifact asset that one issue; otherwise one for a write other than replace or
+        append, and one for declared connections.
+    """
+    if output == "artifact":
+        return [ProjectIssue(path, line, _YIELDS_ARTIFACT)]
+    messages = []
+    if (write or "replace") not in ("replace", "append"):
+        messages.append(_YIELDS_WRITE.format(write=write))
+    if connections:
+        messages.append(_YIELDS_CONNECTIONS)
+    return [ProjectIssue(path, line, message) for message in messages]
 
 
 def _find(tree: ast.Module, path: str) -> tuple[_Function, ast.expr, _Bound] | list[ProjectIssue]:
@@ -1342,12 +1672,20 @@ def parse_python_asset(
         issues.append(ProjectIssue(path, function.lineno, "an asset function must not be async"))
     values, dropped = _arguments(decorator, path, issues, bound)
     parameters = _parameters(function, path, issues)
-    inputs, training_sets = _inputs(values, parameters, function, path, line, issues)
+    inputs, training_sets, batched = _inputs(values, parameters, function, path, line, issues)
     output, keep = _output(values, dropped, path, line, issues)
     decimals = _decimals(values, path, line, issues)
     connections = _connections(values, path, line, issues)
     artifact = output == "artifact"
     write_model = (None, (), None) if artifact else _write_model(values, path, line, issues)
+    yields = _function_yields(function)
+    if yields:
+        given = values.get("write")
+        issues.extend(
+            _yield_issues(
+                output, given if isinstance(given, str) else None, connections, path, line
+            )
+        )
     own = _metadata(
         values,
         ast.get_docstring(function),
@@ -1395,4 +1733,6 @@ def parse_python_asset(
         training_sets=tuple(
             (name, training_sets[name]) for name in parameters if name in training_sets
         ),
+        batched=batched,
+        yields=yields,
     )
