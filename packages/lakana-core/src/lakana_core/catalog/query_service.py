@@ -21,6 +21,7 @@ from lakana_core.audit.authorization import AuditingAuthorization
 from lakana_core.audit.service import AuditService
 from lakana_core.audit.views import View, ViewDetail, record_view, sessions_like
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable, permits_each
+from lakana_core.batches import MAX_BATCH_ROWS, MIN_BATCH_ROWS
 from lakana_core.catalog.identity import artifact_refusal, namespace_exists, resolve_table_id
 from lakana_core.catalog.maintenance import (
     DEFAULT_KEEP_DAYS,
@@ -82,6 +83,19 @@ from lakana_core.runs.workers import without_alive_worker
 
 QUERY_CANCELLED_MESSAGE = "The query was cancelled."
 """`error_message` of a cancelled query run; the worker's `CANCELLED_MESSAGE` is the same text."""
+
+BATCH_ROWS_TASK_ONLY = (
+    "batch_rows is for a Python asset's task: a query run by a person or a service account "
+    "returns one result. Leave batch_rows out, or download the result with `lakana query "
+    "--download`."
+)
+"""Why a query from anyone but a token bound to a task attempt may not ask for parts."""
+
+BATCH_ROWS_RANGE = "batch_rows must be from 1000 to 1000000, not {value}."
+"""Why a part size outside `MIN_BATCH_ROWS` to `MAX_BATCH_ROWS` is refused."""
+
+BATCH_ROWS_READ_ONLY = "batch_rows is for a read; a write run stores no result. Leave it out."
+"""Why a write run may not ask for parts: it stores no result to divide."""
 
 QUERY_LIST_ENDED_SECONDS = 86_400
 """How long a run stays in `list_queries(include_ended=True)` after it ended: 24 hours, unless the
@@ -481,7 +495,9 @@ class QueryService:
         self._view_audit = view_audit or ViewAuditConfig()
         self._guard = ProtectedWriteGuard(session, authz)
 
-    def submit_query(self, p: PrincipalRef, environment: str, sql: str) -> QueryRun:
+    def submit_query(
+        self, p: PrincipalRef, environment: str, sql: str, *, batch_rows: int | None = None
+    ) -> QueryRun:
         """Enqueue a query for execution.
 
         Parameters
@@ -492,6 +508,11 @@ class QueryService:
             Environment to run the query against.
         sql
             The SQL text, unmodified.
+        batch_rows
+            Ask for the result in parts of at most this many rows (`MIN_BATCH_ROWS` to
+            `MAX_BATCH_ROWS`), stored by the worker and read one at a time. Only a token bound to
+            a task attempt may ask: a Python asset's batched input. `None` (the default) stores
+            the result whole.
 
         Returns
         -------
@@ -511,8 +532,16 @@ class QueryService:
             If the environment does not exist.
         PermissionDenied
             If the principal may not submit queries in this environment.
+        ValidationError
+            If `batch_rows` is given by anyone but a token bound to a task attempt
+            (`BATCH_ROWS_TASK_ONLY`), or is outside its range (`BATCH_ROWS_RANGE`).
         """
         self._authz.authorize(p, Action.SUBMIT_QUERY, Securable.environment_scope(environment))
+        if batch_rows is not None:
+            if _bound_task_run_id(p) is None:
+                raise ValidationError(BATCH_ROWS_TASK_ONLY)
+            if not MIN_BATCH_ROWS <= batch_rows <= MAX_BATCH_ROWS:
+                raise ValidationError(BATCH_ROWS_RANGE.format(value=batch_rows))
         env = self._session.execute(
             select(Environment).where(Environment.name == environment, LIVE_ENVIRONMENT)
         ).scalar_one_or_none()
@@ -527,6 +556,7 @@ class QueryService:
             task_token_id=p.task_scope.token_id if p.task_scope is not None else None,
             task_run_id=_bound_task_run_id(p),
             origin=QueryOrigin.WRITTEN if p.task_scope is None else QueryOrigin.TASK,
+            batch_rows=batch_rows,
         )
         self._session.add(run)
         self._session.commit()

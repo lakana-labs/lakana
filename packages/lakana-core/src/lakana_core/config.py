@@ -1205,6 +1205,10 @@ class QueryLimitsConfig(BaseModel):
     max_write_rows
         Most rows one write run may write. A run that passes it fails and removes every file it
         wrote.
+    max_batched_result_bytes
+        Most bytes a result stored in parts may take in all, for a Python asset that reads its
+        input in batches. The parts are stored, not held in memory; `max_write_rows` bounds their
+        rows. A result over the limit fails the read and removes the parts it stored.
     timeout_seconds
         Longest one query may run, in seconds. For a write it includes the time to store the
         result, so a slow object store can fail a write with the time-limit message. At the limit
@@ -1247,6 +1251,7 @@ class QueryLimitsConfig(BaseModel):
     max_result_bytes: int = Field(default=256 * 1024 * 1024, gt=0)
     memory_limit: str = "1GB"
     max_write_rows: int = Field(default=100_000_000, gt=0)
+    max_batched_result_bytes: int = Field(default=64 * 1024**3, gt=0)
     timeout_seconds: float = Field(default=900, gt=0)
     kill_grace_seconds: float = Field(default=10, ge=0, allow_inf_nan=False)
     threads: int = Field(default=4, gt=0)

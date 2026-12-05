@@ -4557,3 +4557,32 @@ def test_0094_on_postgres() -> None:
             assert conn.execute(column).all() == []
             assert conn.execute(sqlalchemy.text("SELECT id FROM workers")).scalars().all() == ["w1"]
         engine.dispose()
+
+
+def test_0095_on_postgres() -> None:
+    """0095 adds nullable `batch_rows` and `result_parts` to query runs; a downgrade drops them."""
+    revision_0094 = "9e6b1d3f8a72"
+    revision_0095 = "3c5e8a1f0d27"
+    column = sqlalchemy.text(
+        "SELECT column_name, is_nullable, data_type FROM information_schema.columns"
+        " WHERE table_name = 'query_runs' AND column_name IN ('batch_rows', 'result_parts')"
+        " ORDER BY column_name"
+    )
+    with PostgresContainer("postgres:16", driver="pg8000") as pg:
+        url = pg.get_connection_url()
+        migrate.upgrade(url, revision_0094)
+        engine = sqlalchemy.create_engine(url)
+        with engine.connect() as conn:
+            assert conn.execute(column).all() == []
+        migrate.upgrade(url, revision_0095)
+        assert _alembic_version(engine) == revision_0095
+        with engine.connect() as conn:
+            assert [tuple(r) for r in conn.execute(column)] == [
+                ("batch_rows", "YES", "integer"),
+                ("result_parts", "YES", "integer"),
+            ]
+        migrate.downgrade(url, revision_0094)
+        assert _alembic_version(engine) == revision_0094
+        with engine.connect() as conn:
+            assert conn.execute(column).all() == []
+        engine.dispose()
