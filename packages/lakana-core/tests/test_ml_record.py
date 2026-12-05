@@ -282,6 +282,22 @@ def test_a_malformed_record_is_refused_in_words(document: object, message: str) 
     assert str(caught.value).startswith(message)
 
 
+def test_too_many_key_columns_or_columns_are_refused() -> None:
+    def training(key: list[str], columns: list[str]) -> dict[str, object]:
+        table = {"table": "g.u", "key": key, "time": None, "columns": columns}
+        return {
+            "format": "skops",
+            "training_sets": [{"parameter": "p", "spine": "s.a", "time": "t", "tables": [table]}],
+        }
+
+    with pytest.raises(ValidationError, match="records 33 key columns of a feature table"):
+        parse_model_record(training([f"k{i}" for i in range(33)], []))
+    with pytest.raises(ValidationError, match="records 2001 columns of a feature table"):
+        parse_model_record(training(["id"], [f"c{i}" for i in range(2001)]))
+    with pytest.raises(ValidationError, match="Each table of a training set is"):
+        parse_model_record(training(["id"], ["a\nb"]))
+
+
 def test_too_many_training_sets_or_tables_are_refused() -> None:
     table = {"table": "g.u", "key": ["id"], "time": None, "columns": ["a"]}
     many_sets = [

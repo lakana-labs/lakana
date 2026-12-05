@@ -7,6 +7,7 @@ so it imports nothing of `lakana_core.artifacts` or `lakana_core.ml.service`.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -15,7 +16,7 @@ from lakana_core.auth import BoundTask, PrincipalRef
 from lakana_core.catalog.identity import resolve_environment_id
 from lakana_core.identifiers import TableRef
 from lakana_core.models import MlModelVersion
-from lakana_core.projects.definition import deployed_entries
+from lakana_core.projects.definition import DefiningFile, deployed_entries
 from lakana_core.projects.manifest import entry_output
 
 IS_A_MODEL = (
@@ -58,7 +59,11 @@ def model_task(p: PrincipalRef, ref: TableRef) -> BoundTask | None:
     return bound if bound.asset == ref.dotted() else None
 
 
-def declared_models(session: Session, environment_id: uuid.UUID) -> set[str]:
+def declared_models(
+    session: Session,
+    environment_id: uuid.UUID,
+    entries: Mapping[str, tuple[DefiningFile, Mapping[str, object]]] | None = None,
+) -> set[str]:
     """Name every artifact a current deployment of the environment declares as a model.
 
     Parameters
@@ -67,17 +72,17 @@ def declared_models(session: Session, environment_id: uuid.UUID) -> set[str]:
         Database session.
     environment_id
         The environment.
+    entries
+        `deployed_entries` of the environment when the caller has read them already; read here
+        when `None`.
 
     Returns
     -------
     set of str
         Dotted names of the assets declared with ``output="model"``.
     """
-    return {
-        dotted
-        for dotted, (_, entry) in deployed_entries(session, environment_id).items()
-        if entry_output(entry) == "model"
-    }
+    found = deployed_entries(session, environment_id) if entries is None else entries
+    return {dotted for dotted, (_, entry) in found.items() if entry_output(entry) == "model"}
 
 
 def has_model_versions(session: Session, artifact_id: uuid.UUID) -> bool:
@@ -101,6 +106,31 @@ def has_model_versions(session: Session, artifact_id: uuid.UUID) -> bool:
     return found is not None
 
 
+def is_declared_model(session: Session, ref: TableRef) -> bool:
+    """Say whether a current deployment declares exactly this name with ``output="model"``.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    ref
+        The name.
+
+    Returns
+    -------
+    bool
+        The answer; `False` for an environment that does not exist.
+    """
+    environment_id = resolve_environment_id(session, ref.environment)
+    if environment_id is None:
+        return False
+    dotted = ref.dotted()
+    return (
+        dotted in declared_models(session, environment_id)
+        and TableRef.from_dotted(ref.environment, dotted) == ref
+    )
+
+
 def is_model(session: Session, ref: TableRef, artifact_id: uuid.UUID | None) -> bool:
     """Say whether a name is a model: one with recorded model versions, or declared as one.
 
@@ -116,16 +146,9 @@ def is_model(session: Session, ref: TableRef, artifact_id: uuid.UUID | None) -> 
     Returns
     -------
     bool
-        `True` when the artifact has a model version, or a current deployment declares the name
-        (exactly this name, `TableRef.from_dotted` of its dotted form) with ``output="model"``.
+        `True` when the artifact has a model version (one query, asked first), or a current
+        deployment declares the name with ``output="model"`` (`is_declared_model`).
     """
     if artifact_id is not None and has_model_versions(session, artifact_id):
         return True
-    environment_id = resolve_environment_id(session, ref.environment)
-    if environment_id is None:
-        return False
-    dotted = ref.dotted()
-    return (
-        dotted in declared_models(session, environment_id)
-        and TableRef.from_dotted(ref.environment, dotted) == ref
-    )
+    return is_declared_model(session, ref)

@@ -55,6 +55,7 @@ from lakana_core.auth import (
 from lakana_core.catalog.identity import resolve_environment_id
 from lakana_core.errors import NotFoundError, PermissionDenied, ValidationError
 from lakana_core.identifiers import NamespacePath, TableRef, shown
+from lakana_core.identity.task_tokens import tables_behind
 from lakana_core.ml.formats import RUNS_CODE_FORMATS
 from lakana_core.ml.identity import declared_models, is_model, model_task
 from lakana_core.ml.record import FeatureColumn, ModelRecord, TrainingRecord, TrainingTable
@@ -91,6 +92,10 @@ MODEL_READ_NOT_YOURS = (
 MODEL_READ_NOT_AN_INPUT = (
     "Parameter `{parameter}` is not an input or a training set the deployed asset declares; a "
     "model records only the reads of its own inputs."
+)
+MODEL_READ_OUTSIDE_INPUT = (
+    "Query run {run_id} read {table}, which input `{parameter}` does not read; record each read "
+    "under the input it read."
 )
 MODEL_TRAINING_SET_CHANGED = (
     "Training set `{parameter}` names other tables than the deployed project version records "
@@ -390,64 +395,136 @@ class MlModelService:
         assert version is not None  # nosec B101 -- a foreign key holds the project version
         return python_entry(version.manifest_json, task.asset) or {}
 
-    def _verified_reads(
-        self, p: PrincipalRef, record: ModelRecord, declared: Iterable[str]
-    ) -> dict[str, list[QueryRun]]:
-        """Check that every query run the record names is a read of this attempt.
+    def _attempt_reads(self, p: PrincipalRef) -> list[QueryRun]:
+        """Find every read of the committing attempt, whatever the record names.
 
         Parameters
         ----------
         p
             The model task.
+
+        Returns
+        -------
+        list of QueryRun
+            The succeeded, non-writing `TASK` query runs this principal submitted with a token of
+            this attempt (its task run and claim), oldest first.
+        """
+        context = p.run_context
+        assert context is not None  # nosec B101 -- `model_task` checked the attempt
+        return list(
+            self._session.scalars(
+                select(QueryRun)
+                .join(TaskToken, TaskToken.id == QueryRun.task_token_id)
+                .where(
+                    TaskToken.task_run_id == context.task_run_id,
+                    TaskToken.claim == context.claim,
+                    QueryRun.principal_id == p.id,
+                    QueryRun.origin == QueryOrigin.TASK,
+                    QueryRun.status == QueryRunStatus.SUCCEEDED,
+                    QueryRun.write_mode.is_(None),
+                )
+                .order_by(QueryRun.created_at, QueryRun.id)
+            )
+        )
+
+    @staticmethod
+    def _filed_reads(
+        record: ModelRecord,
+        attempt: Sequence[QueryRun],
+        reach: Mapping[str, frozenset[str]],
+    ) -> dict[str, list[QueryRun]]:
+        """File each read of the attempt under the input it read.
+
+        A run the record names must be one of the attempt's reads, filed under a declared
+        parameter whose reach holds every table it read. A read the record leaves out is filed
+        under the one parameter whose reach holds every table it read, when exactly one does.
+
+        Parameters
+        ----------
         record
             The record.
-        declared
-            The parameters the deployed asset declares (inputs and training sets).
+        attempt
+            Every read of the attempt (`_attempt_reads`).
+        reach
+            Each declared parameter to the tables its reads may reach: a table input and the
+            tables behind it, or a training set's spine and feature tables and those behind
+            them; nothing for an artifact input.
 
         Returns
         -------
         dict
-            Parameter to its query runs, in the record's order.
+            Parameter to its query runs.
 
         Raises
         ------
         ValidationError
             `MODEL_READ_NOT_AN_INPUT` for a parameter the asset does not declare;
-            `MODEL_READ_NOT_YOURS` for a run that does not exist, is not a task's read that
-            succeeded, or was not submitted by this principal with a token of this attempt.
+            `MODEL_READ_NOT_YOURS` for a run that is not a read of this attempt;
+            `MODEL_READ_OUTSIDE_INPUT` for a run that read a table outside its parameter's reach.
         """
-        context = p.run_context
-        assert context is not None  # nosec B101 -- `model_task` checked the attempt
-        known = set(declared)
-        wanted = {run_id for ids in record.reads.values() for run_id in ids}
-        runs = {
-            run.id: run
-            for run in self._session.scalars(select(QueryRun).where(QueryRun.id.in_(wanted)))
-        }
-        token_ids = {run.task_token_id for run in runs.values() if run.task_token_id is not None}
-        tokens = {
-            token.id: (token.task_run_id, token.claim)
-            for token in self._session.scalars(select(TaskToken).where(TaskToken.id.in_(token_ids)))
-        }
-        attempt = (context.task_run_id, context.claim)
-        verified: dict[str, list[QueryRun]] = {}
+        runs = {run.id: run for run in attempt}
+        filed: dict[str, list[QueryRun]] = {}
+        named: set[uuid.UUID] = set()
         for parameter, ids in record.reads.items():
-            if parameter not in known:
+            if parameter not in reach:
                 raise ValidationError(MODEL_READ_NOT_AN_INPUT.format(parameter=shown(parameter)))
             for run_id in ids:
                 run = runs.get(run_id)
-                if (
-                    run is None
-                    or run.origin != QueryOrigin.TASK
-                    or run.status is not QueryRunStatus.SUCCEEDED
-                    or run.write_mode is not None
-                    or run.principal_id != p.id
-                    or run.task_token_id is None
-                    or tokens.get(run.task_token_id) != attempt
-                ):
+                if run is None:
                     raise ValidationError(MODEL_READ_NOT_YOURS.format(run_id=run_id))
-                verified.setdefault(parameter, []).append(run)
-        return verified
+                outside = sorted(set(run.read_snapshots or {}) - reach[parameter])
+                if outside:
+                    raise ValidationError(
+                        MODEL_READ_OUTSIDE_INPUT.format(
+                            run_id=run_id, table=shown(outside[0]), parameter=shown(parameter)
+                        )
+                    )
+                filed.setdefault(parameter, []).append(run)
+                named.add(run_id)
+        for run in attempt:
+            tables = set(run.read_snapshots or {})
+            if run.id in named or not tables:
+                continue
+            fits = [parameter for parameter, reached in reach.items() if tables <= reached]
+            if len(fits) == 1:
+                filed.setdefault(fits[0], []).append(run)
+        return filed
+
+    def _reach(
+        self,
+        environment: str,
+        entry: Mapping[str, object],
+        deployed: Mapping[str, ResolvedTrainingSet],
+    ) -> dict[str, frozenset[str]]:
+        """Name the tables each declared parameter's reads may reach.
+
+        Parameters
+        ----------
+        environment
+            The environment.
+        entry
+            The asset's manifest entry.
+        deployed
+            Its training sets.
+
+        Returns
+        -------
+        dict
+            A table input: itself and the tables behind it; an artifact input: nothing; a
+            training set: its spine and feature tables and the tables behind them.
+        """
+        kinds = entry_input_kinds(entry)
+        reach = {
+            parameter: (
+                frozenset()
+                if kinds[parameter] == "artifact"
+                else tables_behind(self._session, environment, (table,))
+            )
+            for parameter, table in entry_inputs(entry).items()
+        }
+        for parameter, training in deployed.items():
+            reach[parameter] = tables_behind(self._session, environment, training.tables())
+        return reach
 
     @staticmethod
     def _check_training_sets(
@@ -466,16 +543,21 @@ class MlModelService:
         ------
         ValidationError
             `MODEL_TRAINING_SET_CHANGED` when a recorded training set's parameter is not a
-            deployed training set, or its spine, time or feature tables differ.
+            deployed training set, or its spine, its time, its feature tables or a feature
+            table's key or time column differ.
         """
         for training in record.training_sets:
             found = deployed.get(training.parameter)
+            joins = (
+                sorted((f.table, f.key, f.time) for f in found.features)
+                if found is not None
+                else None
+            )
             if (
                 found is None
                 or found.spine != training.spine
                 or found.time != training.time
-                or sorted(f.table for f in found.features)
-                != sorted(t.table for t in training.tables)
+                or joins != sorted((t.table, t.key, t.time) for t in training.tables)
             ):
                 raise ValidationError(
                     MODEL_TRAINING_SET_CHANGED.format(parameter=shown(training.parameter))
@@ -486,6 +568,7 @@ class MlModelService:
         entry: Mapping[str, object],
         deployed: Mapping[str, ResolvedTrainingSet],
         reads: Mapping[str, Sequence[QueryRun]],
+        attempt: Sequence[QueryRun],
         sources: Sequence[ArtifactSource],
     ) -> tuple[dict[str, dict[str, object]], list[str], dict[str, int | None]]:
         """Build the inputs, the restricted tables and the read snapshots of a version.
@@ -497,7 +580,10 @@ class MlModelService:
         deployed
             Its training sets.
         reads
-            Its verified reads, by parameter.
+            Its reads, filed by parameter (`_filed_reads`).
+        attempt
+            Every read of the attempt: what a policy applied to, and the snapshots for the
+            lineage, come from all of them, whatever the record names.
         sources
             The commit's sources, for the version of an artifact input.
 
@@ -518,13 +604,15 @@ class MlModelService:
         inputs: dict[str, dict[str, object]] = {}
         restricted: set[str] = set()
         every: dict[str, int | None] = {}
+        for run in attempt:
+            for table, snapshot in (run.read_snapshots or {}).items():
+                every.setdefault(table, snapshot)
+            restricted.update(run.restricted_tables or ())
         for parameter, (name, kind) in sorted(named.items()):
             snapshots: dict[str, int | None] = {}
             for run in reads.get(parameter, ()):
                 for table, snapshot in (run.read_snapshots or {}).items():
                     snapshots.setdefault(table, snapshot)
-                    every.setdefault(table, snapshot)
-                restricted.update(run.restricted_tables or ())
             inputs[parameter] = {
                 "name": name,
                 "kind": kind,
@@ -577,7 +665,8 @@ class MlModelService:
             If the artifact or a source does not exist.
         ValidationError
             If a source is malformed, a read is not this attempt's (`MODEL_READ_NOT_YOURS`,
-            `MODEL_READ_NOT_AN_INPUT`), or a training set differs from the deployed one
+            `MODEL_READ_NOT_AN_INPUT`), is filed under an input whose tables it did not read
+            (`MODEL_READ_OUTSIDE_INPUT`), or a training set differs from the deployed one
             (`MODEL_TRAINING_SET_CHANGED`).
         ConflictError
             As `ArtifactService.commit_upload`.
@@ -588,9 +677,10 @@ class MlModelService:
             raise PermissionDenied(MODEL_COMMIT_TASK_ONLY)
         entry = self._entry(p)
         deployed = entry_training_sets(entry) or {}
-        reads = self._verified_reads(p, record, [*entry_inputs(entry), *deployed])
+        attempt = self._attempt_reads(p)
+        reads = self._filed_reads(record, attempt, self._reach(ref.environment, entry, deployed))
         self._check_training_sets(record, deployed)
-        inputs, restricted, snapshots = self._inputs(entry, deployed, reads, sources)
+        inputs, restricted, snapshots = self._inputs(entry, deployed, reads, attempt, sources)
 
         def add_record(version: ArtifactVersion, now: datetime) -> None:
             self._add_record(p, ref, bound, version, record, inputs, restricted, now)
@@ -866,7 +956,8 @@ class MlModelService:
         environment_id, candidates = environment_artifacts(
             self._session, self._authz, p, environment, namespace
         )
-        declared = declared_models(self._session, environment_id)
+        entries = deployed_entries(self._session, environment_id)
+        declared = declared_models(self._session, environment_id, entries)
         recorded = select(MlModelVersion.artifact_id).distinct()
         with_records = set(
             self._session.scalars(
@@ -898,7 +989,6 @@ class MlModelService:
             limit=limit,
             cursor=cursor,
         )
-        entries = deployed_entries(self._session, environment_id)
         return Page([self._info(ref, row, entries) for ref, row in page.items], page.next_cursor)
 
     def get_model(self, p: PrincipalRef, ref: TableRef) -> ModelInfo:

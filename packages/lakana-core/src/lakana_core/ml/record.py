@@ -23,6 +23,7 @@ from lakana_core.errors import ValidationError
 from lakana_core.identifiers import shown
 from lakana_core.ml.formats import (
     MAX_FEATURES,
+    MAX_KEY_COLUMNS,
     MAX_METRICS,
     MAX_PARAM_TEXT,
     MAX_PARAMS,
@@ -382,6 +383,10 @@ def _training_table(value: object) -> TrainingTable:
     table, time = value["table"], value["time"]
     key = _columns(value["key"], empty=False)
     columns = _columns(value["columns"], empty=True)
+    if key is not None:
+        _bounded(len(key), MAX_KEY_COLUMNS, "key columns of a feature table")
+    if columns is not None:
+        _bounded(len(columns), MAX_FEATURES, "columns of a feature table")
     if (
         not _text(table, MAX_SOURCE_NAME)
         or key is None

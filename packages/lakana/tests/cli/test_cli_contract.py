@@ -157,10 +157,10 @@ _NOT_YET = frozenset(
         "models.version",
     }
 )
-"""SDK methods whose command comes later in the same work (#13): the model registry's reads land
-before any asset can train a model, so a `lakana model` command group would list nothing yet. A
-model's file and its versions' numbers are already shown by `lakana artifact`. Remove each entry
-when its command lands."""
+"""SDK methods without a command until M8 slice 3 PR E (#13), which adds the `lakana model`
+commands: the model registry's reads land before any asset can train a model, so the group would
+list nothing yet. A model's file and its versions' numbers are already shown by `lakana artifact`.
+Remove each entry when its command lands; this set is no general exemption."""
 
 
 def test_every_public_sdk_method_has_a_command() -> None:

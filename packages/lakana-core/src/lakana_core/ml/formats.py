@@ -32,6 +32,8 @@ MAX_TRAINING_SETS: Final = 16
 """Most training sets one version records."""
 MAX_TRAINING_TABLES: Final = 64
 """Most feature tables one training set records."""
+MAX_KEY_COLUMNS: Final = 32
+"""Most key columns one feature table of a training set records."""
 MAX_READS: Final = 1_000
 """Most query runs one version names as the reads it was trained on."""
 NAME_PATTERN: Final = r"\A[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,127}\Z"

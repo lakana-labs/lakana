@@ -1475,7 +1475,7 @@ def entry_yields(entry: object) -> bool | None:
     if not isinstance(yields, bool):
         return None
     if yields and (
-        entry.get("output") in ("artifact", "model")
+        (isinstance(entry.get("output"), str) and entry["output"] in VERSIONED_OUTPUTS)
         or entry_write(entry)[0] not in ("replace", "append")
     ):
         return None

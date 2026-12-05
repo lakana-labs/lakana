@@ -7409,7 +7409,7 @@ _REVISION_0098 = "9e4b2c7a1f30"
 def test_0098_creates_and_drops_the_model_versions_table(migrated_db: MigratedDb) -> None:
     """Revision `0098`: the model versions table, empty; the downgrade drops it.
 
-    One record per artifact version: a second row for the same version is refused.
+    One record per artifact version: the table is unique on its artifact version.
 
     Parameters
     ----------

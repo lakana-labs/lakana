@@ -2871,16 +2871,25 @@ artifact store (M5c2b)" holds for a model's files: a model is an artifact whose 
    `MAX_FEATURES`, `MAX_TRAINING_SETS`, `MAX_TRAINING_TABLES`, `MAX_READS`); names of params and
    metrics match `NAME_PATTERN`; a metric is finite and not a boolean; an XGBoost `model_class` is
    one of `XGBOOST_CLASSES`. No message echoes a value except through `shown`.
-4. The reads (`_verified_reads`): each parameter is a declared input or training set of the
-   attempt's manifest entry (`MODEL_READ_NOT_AN_INPUT`); each query run is `origin == TASK`,
-   `SUCCEEDED`, `write_mode is None`, `principal_id == p.id`, and its `task_token_id` names a token
-   whose `(task_run_id, claim)` is the caller's run context (`MODEL_READ_NOT_YOURS`, one text for a
-   missing run and a foreign one). Only these runs' own `read_snapshots` and `restricted_tables`
-   (written by the worker, PR A) reach `inputs_json`, `restricted_json` and, as `snapshots=`, the
-   lineage edges' `source_snapshot_id` (`CatalogService.resolve_lineage_sources`); nothing the
-   record says about snapshots is read.
-5. The training sets: each recorded one must have the deployed spine, time and feature tables
-   (`MODEL_TRAINING_SET_CHANGED`).
+4. The reads. `_attempt_reads` reads every succeeded, non-writing `TASK` query run of this
+   principal whose token's `(task_run_id, claim)` is the caller's run context, whatever the
+   record names. `restricted_json` is the union of all of their `restricted_tables`, and the
+   lineage edges' `source_snapshot_id` (`snapshots=` of `CatalogService.resolve_lineage_sources`)
+   comes from all of their `read_snapshots`, so leaving a read out of the record hides neither a
+   policy nor a snapshot. `_filed_reads` then files reads under parameters: a parameter must be a
+   declared input or training set (`MODEL_READ_NOT_AN_INPUT`); a named run must be one of the
+   attempt's reads (`MODEL_READ_NOT_YOURS`, one text for a missing run and a foreign one) and may
+   have read only tables within its parameter's reach (`_reach`: a table input and the tables
+   behind it, a training set's spine and feature tables and those behind them, via
+   `identity.task_tokens.tables_behind`, the bound token's own `readable` rule), else
+   `MODEL_READ_OUTSIDE_INPUT`; a read the record leaves out is filed under the one parameter
+   whose reach holds every table it read, and under none when zero or several do. Those filed
+   reads' snapshots become `inputs_json[parameter]["snapshots"]`. Nothing the record says about
+   snapshots or policies is read.
+5. The training sets: each recorded one must have the deployed spine, time and feature tables,
+   each feature table with the deployed key and time (`MODEL_TRAINING_SET_CHANGED`). Its
+   `columns` are bounded (`MAX_FEATURES`, keys `MAX_KEY_COLUMNS`) but compared only once the
+   deploy resolves whole tables.
 6. `ArtifactService._commit_version`: the guard, the lock, numbering, the manifest write,
    `ARTIFACT_VERSION_ADDED`, then `on_commit` adds the `MlModelVersion` row and
    `MODEL_VERSION_ADDED` in the same transaction, then `keep_versions` pruning. A repeated commit

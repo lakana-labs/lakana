@@ -33,7 +33,8 @@ _TRAINING = {
         "spine": "silver.customers",
         "time": "as_of",
         "features": [
-            {"table": "gold.usage", "key": ["customer_id"], "time": "day", "columns": None}
+            {"table": "gold.usage", "key": ["customer_id"], "time": "day", "columns": None},
+            {"table": "gold.base", "key": ["customer_id"], "time": None, "columns": None},
         ],
     }
 }
@@ -188,7 +189,13 @@ def _record(client: TestClient, trainer: BoundTaskToken) -> dict[str, Any]:
                         "key": ["customer_id"],
                         "time": "day",
                         "columns": ["minutes"],
-                    }
+                    },
+                    {
+                        "table": "gold.base",
+                        "key": ["customer_id"],
+                        "time": None,
+                        "columns": ["plan"],
+                    },
                 ],
             }
         ],
@@ -287,7 +294,8 @@ def test_a_model_version_is_shown_with_its_record(trained: TestClient) -> None:
                     "key": ["customer_id"],
                     "time": "day",
                     "columns": ["minutes"],
-                }
+                },
+                {"table": "gold.base", "key": ["customer_id"], "time": None, "columns": ["plan"]},
             ],
         }
     ]
@@ -359,7 +367,7 @@ def test_a_reader_sees_only_the_tables_it_may_read(trained: TestClient) -> None:
         ("rows", {"silver.rows": 44}),
         ("train", {"gold.base": 33, "silver.customers": 11}),
     ]
-    assert [t["tables"] for t in body["training_sets"]] == [[]]
+    assert [[t["table"] for t in s["tables"]] for s in body["training_sets"]] == [["gold.base"]]
     # It may read `gold.base` but may not see policies: nothing says a filter or mask applied.
     assert body["restricted"] == []
     listed = trained.get(f"{_MODELS}/versions", headers=wide).json()

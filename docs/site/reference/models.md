@@ -60,21 +60,26 @@ the record. Everyone else is refused:
 So "who may store a model version" is exactly "who may deploy the asset that trains it". To bring
 a model file you already have, write an asset that loads it and returns it as a model.
 
-The server checks the record before it stores anything. What the record says about the data is
-only which query runs of the attempt read each input; the server checks that each one is a read
-of this very attempt, that succeeded, and takes the snapshots and the restricted tables from the
-runs themselves. A training set must name the tables the deployed project version records for it.
+The server checks the record before it stores anything. It reads every query that the training
+run's task read itself, whatever the record names: `restricted` lists every table a row filter or
+column mask applied to in any of them, and the lineage takes their snapshots. What the record says
+about the data is only which of those reads belongs to which input; each must be a read of this
+very run, and may have read only that input's tables (for a view, the tables behind it; for a
+training set, its spine and feature tables). A read the record leaves out is counted under the one
+input whose tables it read. A training set must name the tables, and each feature table the key
+and time column, that the deployed project version records for it.
 The refusals:
 
 | Refusal | When |
 |---|---|
 | `Query run <id> is not a read of this task attempt; a model records only what its own task read.` | A query run that does not exist, failed, wrote, or was submitted by another attempt or by a person. |
 | ``Parameter `<name>` is not an input or a training set the deployed asset declares; a model records only the reads of its own inputs.`` | The record names reads of a parameter the asset does not declare. |
-| ``Training set `<parameter>` names other tables than the deployed project version records for it; deploy again and rerun.`` | The spine, the time column or the feature tables differ from the deployed ones. |
+| ``Query run <id> read <table>, which input `<parameter>` does not read; record each read under the input it read.`` | A read is recorded under an input whose tables it did not read. |
+| ``Training set `<parameter>` names other tables than the deployed project version records for it; deploy again and rerun.`` | The spine, the time column, the feature tables, or a feature table's key or time column differ from the deployed ones. |
 | ``Task '<asset>' trains a model and stores its versions with their training record; this task's lakana package is older than the server. Lock the project with the lakana of the server's release and deploy again.`` | A model task used the plain artifact commit. |
 | `format must be one of skops, lightgbm, xgboost or pickle, not <value>.` | An unknown format. |
 | `model_class <value> is not one Lakana restores for format xgboost; it restores xgboost.Booster, xgboost.XGBClassifier, xgboost.XGBRegressor and xgboost.XGBRanker.` | An XGBoost class outside that list. |
-| `The version records <count> <what>; at most <limit> can be stored with one version.` | Too many params, metrics, features, training sets, feature tables or reads. |
+| `The version records <count> <what>; at most <limit> can be stored with one version.` | Too many params, metrics, features, training sets, feature tables, key columns (32) or columns (2,000) of a feature table, or reads. |
 | `<param or metric> name <name> must be 1 to 128 letters, digits or _ . : / -, starting with a letter, digit or _.` | A name outside the pattern. |
 | `metric <name> is <value>; a metric must be a finite number.` | A metric that is `nan`, infinite, a text or true/false. |
 | `param <name> must be a text of at most 1000 characters, a whole number, a finite number or true/false.` | A param value outside those. |

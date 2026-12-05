@@ -41,6 +41,7 @@ from lakana_core.ml.service import (
     MODEL_COMMIT_TASK_ONLY,
     MODEL_READ_NOT_AN_INPUT,
     MODEL_READ_NOT_YOURS,
+    MODEL_READ_OUTSIDE_INPUT,
     MODEL_TRAINING_SET_CHANGED,
     NO_MODEL_VERSION_YET,
     NO_RECORD,
@@ -67,7 +68,8 @@ _TRAINING = {
         "spine": "silver.customers",
         "time": "as_of",
         "features": [
-            {"table": "gold.usage", "key": ["customer_id"], "time": "day", "columns": None}
+            {"table": "gold.usage", "key": ["customer_id"], "time": "day", "columns": None},
+            {"table": "gold.base", "key": ["customer_id"], "time": None, "columns": None},
         ],
     }
 }
@@ -319,7 +321,13 @@ def _record(trainer: _Trainer, **fields: object) -> ModelRecord:
                             "key": ["customer_id"],
                             "time": "day",
                             "columns": ["minutes"],
-                        }
+                        },
+                        {
+                            "table": "gold.base",
+                            "key": ["customer_id"],
+                            "time": None,
+                            "columns": ["plan"],
+                        },
                     ],
                 }
             ],
@@ -751,7 +759,7 @@ def test_a_version_is_shown_only_with_what_its_reader_may_see(
         ("rows", {"silver.rows": 44}),
         ("train", {"gold.base": 33, "gold.usage": 22, "silver.customers": 11}),
     ]
-    assert [t.table for t in shown.training_sets[0].tables] == ["gold.usage"]
+    assert [t.table for t in shown.training_sets[0].tables] == ["gold.usage", "gold.base"]
     assert [f.name for f in shown.features] == ["minutes"]
 
     # A reader of every table who may not see policies never learns that one applied.
@@ -896,13 +904,71 @@ def test_a_model_without_a_version_or_a_record_says_so(
     assert models.get_model(principal, old).current_version is None
 
 
-def test_a_snapshot_name_that_is_no_table_name_is_never_shown(
+def test_a_restricted_name_that_is_no_table_name_is_never_shown(
     session: Session, tmp_path: Path, principal: PrincipalRef
 ) -> None:
     artifacts, models = _services(session, tmp_path)
     trainer = _trainer(session, principal)
-    odd = _read(session, principal, trainer.token, {"loose": 1, "silver.rows": 44})
-    record = _record(trainer, reads={"rows": [str(odd)]})
+    _read(session, principal, trainer.token, {}, ["loose", "silver.rows"])
+    # A read of no declared input's tables is filed under none, and still counts for policies.
+    _read(session, principal, trainer.token, {"other.t": 5}, [])
+    models.commit_model(
+        trainer.actor, ARTIFACT_REF, _upload(artifacts, trainer.actor), _record(trainer)
+    )
+    row = session.scalars(select(MlModelVersion)).one()
+    assert row.restricted_json == ["gold.base", "loose", "silver.rows"]
+    everything = {"silver.rows", "silver.customers", "gold.usage", "gold.base"}
+    shown = _reading(session, artifacts, _Reader(everything, policies=True))
+    assert shown.get_version(principal, ARTIFACT_REF).restricted == ("gold.base", "silver.rows")
+
+
+def test_a_read_the_record_leaves_out_still_counts(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """What a policy applied to, and the snapshots, come from every read of the attempt."""
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    record = _record(trainer, reads={"rows": [str(trainer.reads["rows"][0])]})
     models.commit_model(trainer.actor, ARTIFACT_REF, _upload(artifacts, trainer.actor), record)
-    (rows, _) = models.get_version(principal, ARTIFACT_REF).inputs
-    assert dict(rows.snapshots) == {"silver.rows": 44}
+    row = session.scalars(select(MlModelVersion)).one()
+    assert row.restricted_json == ["gold.base"]
+    # The unnamed training read is filed under the one input whose tables it read.
+    assert row.inputs_json["train"]["snapshots"] == {
+        "silver.customers": 11,
+        "gold.usage": 22,
+        "gold.base": 33,
+    }
+
+
+def test_a_read_filed_under_another_input_is_refused(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    rows_read = trainer.reads["rows"][0]
+    record = _record(trainer, reads={"train": [str(rows_read)]})
+    with pytest.raises(ValidationError) as caught:
+        models.commit_model(trainer.actor, ARTIFACT_REF, _upload(artifacts, trainer.actor), record)
+    assert str(caught.value) == MODEL_READ_OUTSIDE_INPUT.format(
+        run_id=rows_read, table="silver.rows", parameter="train"
+    )
+    assert session.scalars(select(MlModelVersion)).all() == []
+
+
+def test_a_feature_tables_key_or_time_other_than_the_manifests_is_refused(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    upload_id = _upload(artifacts, trainer.actor)
+    base = _record(trainer).training_sets[0]
+    usage, rest = base.tables[0], base.tables[1:]
+    for changed in (
+        dataclasses.replace(usage, key=("other",)),
+        dataclasses.replace(usage, time=None),
+    ):
+        training = dataclasses.replace(base, tables=(changed, *rest))
+        record = dataclasses.replace(_record(trainer), training_sets=(training,))
+        with pytest.raises(ValidationError) as caught:
+            models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, record)
+        assert str(caught.value) == MODEL_TRAINING_SET_CHANGED.format(parameter="train")
