@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.25.0](https://github.com/lakana-labs/lakana/compare/v0.24.0...v0.25.0) (2026-12-05)
+
+
+### Features
+
+* **core:** write a table in parts and commit once ([#941](https://github.com/lakana-labs/lakana/issues/941)) ([83c0fd4](https://github.com/lakana-labs/lakana/commit/83c0fd4a3433cd9c8dabe13ea5f819f5645ca61a))
+* **query:** read a task's query result in parts ([#940](https://github.com/lakana-labs/lakana/issues/940)) ([1d0b34a](https://github.com/lakana-labs/lakana/commit/1d0b34a05975e1194eac876493a6d456945b689d))
+
 ## [0.24.0](https://github.com/lakana-labs/lakana/compare/v0.23.1...v0.24.0) (2026-12-05)
 
 
