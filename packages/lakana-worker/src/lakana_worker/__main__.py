@@ -29,6 +29,7 @@ from lakana_core.catalog.location_sweep import (
     DEFAULT_MAX_SECONDS as LOCATION_SWEEP_MAX_SECONDS,
 )
 from lakana_core.catalog.location_sweep import sweep_table_locations
+from lakana_core.catalog.result_parts_sweep import sweep_task_result_parts
 from lakana_core.catalog.usage import MEASURE_MAX_SECONDS as SIZE_MEASURE_MAX_SECONDS
 from lakana_core.catalog.usage import measure_table_sizes
 from lakana_core.config import (
@@ -664,6 +665,21 @@ def main() -> None:
         except Exception as exc:
             logger.warning(
                 "The artifact sweep failed (%s).",
+                type(exc).__name__,
+                exc_info=True,
+                extra=log_event(LogEvent.SWEEP_FAILED),
+            )
+        try:
+            with session_factory() as session:
+                sweep_task_result_parts(
+                    session,
+                    StorageResolver(session, key_provider),
+                    rotation=rotation,
+                    should_stop=stop.is_set,
+                )
+        except Exception as exc:
+            logger.warning(
+                "The task result parts sweep failed (%s).",
                 type(exc).__name__,
                 exc_info=True,
                 extra=log_event(LogEvent.SWEEP_FAILED),

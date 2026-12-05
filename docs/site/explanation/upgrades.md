@@ -179,6 +179,15 @@ Lakana shows of it are checked all the same, from the database.
 appends its own `environments:` section to a `lakana.yaml` that `lakana init` made fails with
 `duplicate key 'environments'`: add the environment's keys to the section that is there.
 
+### A Python task's read can be stored in parts
+
+Migration `0095` adds two nullable columns to the query runs: the rows of one part a task asked
+for, and how many parts the worker stored. Every run from before stored its result whole and keeps
+both empty; nothing has to be filled. One setting is new,
+`LAKANA_QUERY_LIMITS__MAX_BATCHED_RESULT_BYTES` (64 GiB by default), the most a result stored in
+parts may take in all (a task's read with `batch_rows`, the first piece of batched Python assets).
+See [Settings](../reference/settings.md).
+
 ### The Status page shows the package cache's limit
 
 Migration `0094` adds a nullable column to the workers, for the size above which a worker trims

@@ -500,6 +500,12 @@ leaves a directory with such a name alone. A storage root on S3 has no such file
 removed something, the worker logs `Temporary file sweep: <n> leftover temporary file(s) removed
 (<bytes> bytes); …`.
 
+**Results a task read in parts.** A Python asset that reads its input in batches has its query's
+result stored in parts under `_artifacts/queries/` while its task runs, up to 64 GiB for each read
+(`LAKANA_QUERY_LIMITS__MAX_BATCHED_RESULT_BYTES`). The first sweep after the task has ended (or is
+retried, or was taken over by another worker) removes those parts, also those of a read that
+failed or whose worker stopped midway, up to 100 queries a pass. Until that sweep they stay.
+
 **Tables whose create never finished.** Every managed table's directory under `managed/` has a
 location record in the catalog, written before the first file of the table. When a create fails,
 it removes its own files at once if it knows that nothing was committed. When it cannot know (the

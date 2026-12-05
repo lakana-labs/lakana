@@ -26,6 +26,8 @@ from lakana_core.auth import (
 )
 from lakana_core.catalog.identity import resolve_environment_id
 from lakana_core.catalog.query_service import (
+    BATCH_ROWS_RANGE,
+    BATCH_ROWS_TASK_ONLY,
     QUERY_LIST_ENDED_SECONDS,
     QueryEnvironment,
     QueryListItem,
@@ -2804,3 +2806,89 @@ def test_only_an_arrow_export_by_a_token_bound_to_a_task_attempt_goes_unrecorded
     unbound = dataclasses.replace(principal, task_scope=dataclasses.replace(scope, bound=None))
     service.record_export(unbound, "dev", run, "arrow", rows=1, size_bytes=10)
     assert [e.detail["format"] for e in _exports(session)] == ["csv", "xlsx", "arrow"]
+
+
+def _bound_principal(session: Session, principal: PrincipalRef, tmp_path: Path) -> PrincipalRef:
+    """Create `dev` with `bronze.events` and return `principal` with a token bound to a task.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The acting principal.
+    tmp_path
+        The environment's storage root.
+
+    Returns
+    -------
+    PrincipalRef
+        `principal`, scoped to a token bound to one attempt of a Python task run.
+    """
+    _prepared_catalog(
+        session,
+        tmp_path,
+        AllowAllAuthorization(),
+        namespaces=[NamespacePath.from_parts(["bronze"])],
+        tables=[TableRef("dev", NamespacePath.from_parts(["bronze"]), "events")],
+    )
+    task = python_task_run(session, principal.id)
+    scope = TaskScope(
+        environment="dev",
+        asset_scope=[],
+        token_id=uuid.uuid4(),
+        bound=BoundTask(task.id, 1, "gold.scores", ("bronze.events",), ("bronze.events",)),
+    )
+    return dataclasses.replace(principal, task_scope=scope)
+
+
+def test_a_task_query_records_its_batch_rows(
+    session: Session, principal: PrincipalRef, tmp_path: Path
+) -> None:
+    bound = _bound_principal(session, principal, tmp_path)
+    service = QueryService(session, AllowAllAuthorization())
+    run = service.submit_query(bound, "dev", "SELECT * FROM bronze.events", batch_rows=5_000)
+    session.expire_all()
+    assert run.batch_rows == 5_000
+    assert run.result_parts is None
+    assert service.submit_query(bound, "dev", "SELECT 1").batch_rows is None
+
+
+def test_batch_rows_from_anyone_but_a_task_attempt_is_refused(
+    session: Session, principal: PrincipalRef, tmp_path: Path
+) -> None:
+    """A person, and a task token not bound to an attempt, get one result; nothing is queued."""
+    bound = _bound_principal(session, principal, tmp_path)
+    assert bound.task_scope is not None
+    unbound = dataclasses.replace(
+        principal, task_scope=dataclasses.replace(bound.task_scope, bound=None)
+    )
+    service = QueryService(session, AllowAllAuthorization())
+    for p in (principal, unbound):
+        with pytest.raises(ValidationError) as refused:
+            service.submit_query(p, "dev", "SELECT 1", batch_rows=5_000)
+        assert str(refused.value) == BATCH_ROWS_TASK_ONLY
+    assert session.execute(select(QueryRun)).scalars().all() == []
+
+
+@pytest.mark.parametrize("value", [0, 999, 1_000_001])
+def test_batch_rows_out_of_range_is_refused(
+    session: Session, principal: PrincipalRef, tmp_path: Path, value: int
+) -> None:
+    bound = _bound_principal(session, principal, tmp_path)
+    service = QueryService(session, AllowAllAuthorization())
+    with pytest.raises(ValidationError) as refused:
+        service.submit_query(bound, "dev", "SELECT 1", batch_rows=value)
+    assert str(refused.value) == BATCH_ROWS_RANGE.format(value=value)
+    assert BATCH_ROWS_RANGE.format(value=value) == (
+        f"batch_rows must be from 1000 to 1000000, not {value}."
+    )
+
+
+@pytest.mark.parametrize("value", [1_000, 1_000_000])
+def test_batch_rows_at_either_end_is_taken(
+    session: Session, principal: PrincipalRef, tmp_path: Path, value: int
+) -> None:
+    bound = _bound_principal(session, principal, tmp_path)
+    service = QueryService(session, AllowAllAuthorization())
+    assert service.submit_query(bound, "dev", "SELECT 1", batch_rows=value).batch_rows == value

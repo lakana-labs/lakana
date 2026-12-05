@@ -1566,7 +1566,8 @@ class QueryStatus:
     result_rows
         Rows of the stored result, set once a read succeeded; `None` otherwise.
     result_bytes
-        Size in bytes of the stored Arrow file, set with `result_rows`.
+        Size in bytes of the stored Arrow file, set with `result_rows`; for a result in parts,
+        the size of all its parts.
     error_line
         Line, from 1, of the submitted SQL where an `invalid_query` failure of a `written` or
         `write` run points; `None` when unknown.
@@ -1580,6 +1581,9 @@ class QueryStatus:
     bytes_read
         Bytes DuckDB read for the query (its `io.total_bytes_read` metric); `None` if unknown,
         such as when DuckDB answered from file metadata.
+    result_parts
+        How many parts a task's read stored its result in (`batch_rows`), numbered from 0 and
+        read with `QueryRun.result_part`; `None` for a result stored whole.
     """
 
     id: str
@@ -1607,6 +1611,7 @@ class QueryStatus:
     peak_memory_bytes: int | None = None
     cpu_seconds: float | None = None
     bytes_read: int | None = None
+    result_parts: int | None = None
 
 
 @dataclass(frozen=True)

@@ -45,6 +45,7 @@ from typing import cast
 
 import pyarrow as pa
 
+from lakana_core.batches import PART_MAX_BYTES
 from lakana_core.config import QueryLimitsConfig
 from lakana_core.errors import ValidationError
 from lakana_worker import query_process
@@ -752,24 +753,164 @@ def execute_query(
         limits=limits,
         batch_rows=_FETCH_BATCH_ROWS,
     ) as (schema, batches):
-        kept: list[pa.RecordBatch] = []
-        rows = 0
-        size = 0
-        for batch in batches:
-            rows += batch.num_rows
-            size += batch.nbytes
-            if rows > limits.max_result_rows:
-                raise ResultTooLarge(
-                    f"Query result exceeds max_result_rows ({limits.max_result_rows}). "
-                    "Aggregate the result or add a LIMIT."
-                )
-            if size > limits.max_result_bytes:
-                raise ResultTooLarge(
-                    f"Query result exceeds max_result_bytes ({limits.max_result_bytes}). "
-                    "Aggregate the result or add a LIMIT."
-                )
-            kept.append(batch)
+        kept = list(
+            _within(
+                batches,
+                rows=("max_result_rows", limits.max_result_rows),
+                size=("max_result_bytes", limits.max_result_bytes),
+                message=_WHOLE_TOO_LARGE,
+            )
+        )
         return pa.Table.from_batches(kept, schema=schema)
+
+
+_WHOLE_TOO_LARGE = "Query result exceeds {setting} ({value}). Aggregate the result or add a LIMIT."
+"""`ResultTooLarge`'s message for a result returned whole."""
+
+PARTS_TOO_LARGE = (
+    "Query result in parts exceeds {setting} ({value}). Narrow the input in an upstream SQL "
+    "asset, or ask the operator to raise LAKANA_QUERY_LIMITS__{upper}."
+)
+"""`ResultTooLarge`'s message for a result stored in parts."""
+
+
+def _within(
+    batches: Iterator[pa.RecordBatch],
+    *,
+    rows: tuple[str, int],
+    size: tuple[str, int],
+    message: str,
+) -> Iterator[pa.RecordBatch]:
+    """Pass a result's batches on while its totals stay within two limits.
+
+    Parameters
+    ----------
+    batches
+        The child's batches.
+    rows
+        The setting that bounds the rows, and its value.
+    size
+        The setting that bounds the bytes of the batches in memory, and its value.
+    message
+        The refusal, with ``{setting}``, ``{value}`` and ``{upper}`` (the setting in capitals).
+
+    Yields
+    ------
+    pa.RecordBatch
+        Each batch, once the totals with it are within both limits.
+
+    Raises
+    ------
+    ResultTooLarge
+        At the first batch that takes a total over its limit; the batch is not passed on.
+    """
+    counted = [0, 0]
+    for batch in batches:
+        counted[0] += batch.num_rows
+        counted[1] += batch.nbytes
+        for (setting, value), total in zip((rows, size), counted, strict=True):
+            if total > value:
+                raise ResultTooLarge(
+                    message.format(setting=setting, value=value, upper=setting.upper())
+                )
+        yield batch
+
+
+def execute_query_parts(
+    sql: str,
+    parameters: Mapping[str, object] | None = None,
+    *,
+    read_prefixes: Sequence[str] = (),
+    spill: bool = False,
+    limits: QueryLimitsConfig | None = None,
+    part_rows: int,
+    store_part: Callable[[int, pa.Table], int],
+) -> tuple[int, int, int]:
+    """Run one rewritten query in a query child and hand its result over in parts.
+
+    The child is the one `execute_query` uses. A part is closed when it holds `part_rows` rows
+    (exactly: a batch is split between two parts) or reaches `PART_MAX_BYTES` in memory (it may
+    pass it by one batch), and handed to `store_part` at once; only the open part is held. A
+    result without rows is one empty part with the result's columns. The totals are bounded by
+    `limits.max_write_rows` rows and `limits.max_batched_result_bytes` bytes, not by the
+    limits of a whole result: the parts are stored, not held.
+
+    The parts are handed over before the child's stream is proven complete. A caller keeps them
+    only once this returns, and removes what it stored when this raises.
+
+    Parameters
+    ----------
+    sql
+        Rewritten SQL, as for `execute_query`.
+    parameters
+        Values set as variables for `sql`, as for `execute_query`.
+    read_prefixes
+        As for `execute_query`.
+    spill
+        As for `execute_query`.
+    limits
+        As for `execute_query`, but for the totals named above. `None` uses the defaults.
+    part_rows
+        The most rows of one part, 1 or more.
+    store_part
+        Called with each part's number (from 0) and its rows; returns the bytes it stored.
+
+    Returns
+    -------
+    tuple of (int, int, int)
+        The parts stored, the rows in all, and the bytes `store_part` reported in all.
+
+    Raises
+    ------
+    ResultTooLarge
+        The result passes `max_write_rows` or `max_batched_result_bytes`; the message names
+        the setting and what to do.
+    ValidationError
+        Any failure of the query, as for `execute_query`, and whatever `store_part` raises.
+    TypeError
+        If `parameters` is not a mapping — see `_named`.
+    """
+    named = _named(parameters)
+    limits = limits or QueryLimitsConfig()
+    with _child(
+        READ,
+        sql,
+        named,
+        read_prefixes=read_prefixes,
+        spill=spill,
+        limits=limits,
+        batch_rows=_FETCH_BATCH_ROWS,
+    ) as (schema, batches):
+        parts = rows = stored = 0
+        open_part: list[pa.RecordBatch] = []
+        open_rows = open_bytes = 0
+
+        def close() -> None:
+            nonlocal parts, stored, open_rows, open_bytes
+            stored += store_part(parts, pa.Table.from_batches(open_part, schema=schema))
+            parts += 1
+            open_part.clear()
+            open_rows = open_bytes = 0
+
+        for batch in _within(
+            batches,
+            rows=("max_write_rows", limits.max_write_rows),
+            size=("max_batched_result_bytes", limits.max_batched_result_bytes),
+            message=PARTS_TOO_LARGE,
+        ):
+            rows += batch.num_rows
+            start = 0
+            while start < batch.num_rows:
+                piece = batch.slice(start, part_rows - open_rows)
+                start += piece.num_rows
+                open_part.append(piece)
+                open_rows += piece.num_rows
+                open_bytes += piece.nbytes
+                if open_rows >= part_rows or open_bytes >= PART_MAX_BYTES:
+                    close()
+        if open_part or parts == 0:
+            close()
+        return parts, rows, stored
 
 
 @contextmanager

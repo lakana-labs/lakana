@@ -250,6 +250,13 @@ class LinkUnusableError(LakanaError):
         super().__init__(_LINK_UNUSABLE[state])
 
 
+class ResultGoneError(LakanaError):
+    """A stored result was removed for good: the parts of a task's read, once the task ended.
+
+    The server answers 410; asking again does not bring it back, running the task again does.
+    """
+
+
 class OidcOff(ConflictError):
     """OIDC sign-in was asked for while it is off (no `LAKANA_OIDC__ISSUER`); mapped to 409."""
 
