@@ -1003,8 +1003,8 @@ def entry_output(entry: object) -> str:
         by an older release.
     """
     output = entry.get("output") if isinstance(entry, Mapping) else None
-    if asset_kind(entry) == "python" and output in VERSIONED_OUTPUTS:
-        return str(output)
+    if asset_kind(entry) == "python" and isinstance(output, str) and output in VERSIONED_OUTPUTS:
+        return output
     return "table"
 
 
@@ -1475,7 +1475,7 @@ def entry_yields(entry: object) -> bool | None:
     if not isinstance(yields, bool):
         return None
     if yields and (
-        entry.get("output") in VERSIONED_OUTPUTS
+        entry.get("output") in ("artifact", "model")
         or entry_write(entry)[0] not in ("replace", "append")
     ):
         return None
