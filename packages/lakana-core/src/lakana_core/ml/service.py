@@ -37,7 +37,12 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from lakana_core.artifacts.service import ArtifactService, ArtifactSource, VersionView
+from lakana_core.artifacts.service import (
+    ArtifactService,
+    ArtifactSource,
+    VersionView,
+    environment_artifacts,
+)
 from lakana_core.audit.service import AuditService
 from lakana_core.auth import (
     Action,
@@ -58,11 +63,9 @@ from lakana_core.models import (
     AuditEventType,
     JobVersion,
     MlModelVersion,
-    Namespace,
     QueryRun,
     Run,
     Table,
-    TableType,
     TaskRun,
     TaskToken,
 )
@@ -859,24 +862,11 @@ class MlModelService:
         ValidationError
             If `limit` is out of range, or `cursor` is not one this list issued.
         """
-        self._authz.authorize(p, Action.READ_ENVIRONMENT, Securable.environment_scope(environment))
-        environment_id = resolve_environment_id(self._session, environment)
-        if environment_id is None:
-            raise NotFoundError(f"No environment named {environment!r}.")
+        environment_id, candidates = environment_artifacts(
+            self._session, self._authz, p, environment, namespace
+        )
         declared = declared_models(self._session, environment_id)
         recorded = select(MlModelVersion.artifact_id).distinct()
-        query = (
-            select(Table, Namespace.path)
-            .join(Namespace, Table.namespace_id == Namespace.id)
-            .where(Namespace.environment_id == environment_id)
-            .where(Table.table_type == TableType.ARTIFACT)
-        )
-        if namespace is not None:
-            query = query.where(Namespace.path == namespace.joined())
-        candidates: list[tuple[TableRef, Table]] = []
-        for row, path in self._session.execute(query).all():
-            ref = TableRef(environment, NamespacePath.parse(path), row.name)
-            candidates.append((ref, row))
         with_records = set(
             self._session.scalars(
                 recorded.where(MlModelVersion.artifact_id.in_([row.id for _, row in candidates]))

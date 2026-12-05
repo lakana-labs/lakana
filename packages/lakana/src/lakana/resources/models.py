@@ -35,7 +35,7 @@ from lakana.resources.artifacts import (
     _require_version,
     version_from_json,
 )
-from lakana.resources.tables import _split_namespace_table, defined_by_from_json
+from lakana.resources.tables import defined_by_from_json
 
 _ODD = "The server's answer is not {what} as a Lakana server sends it."
 
@@ -169,30 +169,9 @@ class Models:
         self._transport = transport
         self._artifacts = artifacts
 
-    @staticmethod
-    def _path_params(environment: str, qualified_name: str) -> dict[str, str]:
-        """Build the path parameters that name a model.
-
-        Parameters
-        ----------
-        environment
-            The environment name.
-        qualified_name
-            Dot-joined ``"namespace.name"``.
-
-        Returns
-        -------
-        dict
-            `env`, `path` and `name`.
-
-        Raises
-        ------
-        lakana.errors.ValidationError
-            If the name is not dotted.
-        """
-        namespace, name = _split_namespace_table(qualified_name)
-        return {"env": environment, "path": namespace, "name": name}
-
+    # jscpd:ignore-start
+    # The listing's published docstrings: each SDK method documents its own parameters and errors
+    # in the reference, the same words as the artifact listing's; the code differs (a page body).
     def list(
         self,
         environment: str,
@@ -309,6 +288,8 @@ class Models:
             lambda cursor: self.list_page(environment, namespace, limit=page_size, cursor=cursor)
         )
 
+    # jscpd:ignore-end
+
     def get(self, environment: str, qualified_name: str) -> ModelInfo:
         """Show one model.
 
@@ -336,7 +317,8 @@ class Models:
             If the server's answer is not what a Lakana server sends.
         """
         response = self._transport.request(
-            ROUTES["models.get"], path_params=self._path_params(environment, qualified_name)
+            ROUTES["models.get"],
+            path_params=self._artifacts._path_params(environment, qualified_name),
         )
         return model_from_json(_object(response, "a model"))
 
@@ -367,7 +349,7 @@ class Models:
         """
         response = self._transport.request(
             ROUTES["models.versions"],
-            path_params=self._path_params(environment, qualified_name),
+            path_params=self._artifacts._path_params(environment, qualified_name),
         )
         return [
             model_version_from_json(item) for item in _array(response, "the list of model versions")
@@ -408,7 +390,7 @@ class Models:
         response = self._transport.request(
             ROUTES["models.version"],
             path_params={
-                **self._path_params(environment, qualified_name),
+                **self._artifacts._path_params(environment, qualified_name),
                 "version": "current" if version is None else str(version),
             },
         )

@@ -227,6 +227,9 @@ def commit_model(
     )
 
 
+# jscpd:ignore-start
+# The route's published description: the same parameters and answers as the artifact listing's,
+# written out because each route documents its own in the REST reference.
 @environment_router.get("", response_model=ModelPage, responses=errors(403, 404))
 def list_models(
     env: str,
@@ -275,6 +278,9 @@ def list_models(
     parsed = None if namespace is None else NamespacePath.from_parts(namespace.split("."))
     page = service.list_models(principal, env, parsed, limit=limit, cursor=cursor)
     return ModelPage(items=[model_out(info) for info in page.items], next_cursor=page.next_cursor)
+
+
+# jscpd:ignore-end
 
 
 @router.get("/{name}", response_model=ModelOut, responses=errors(403, 404))

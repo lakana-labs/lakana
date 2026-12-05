@@ -785,6 +785,62 @@ def _recorded_files(row: ArtifactVersion) -> tuple[int, int]:
     return len(sizes), sum(sizes.values())
 
 
+def environment_artifacts(
+    session: Session,
+    authz: AuthorizationService,
+    p: PrincipalRef,
+    environment: str,
+    namespace: NamespacePath | None = None,
+) -> tuple[uuid.UUID, list[tuple[TableRef, Table]]]:
+    """Find every artifact of an environment, after the environment's read check.
+
+    The start of the artifact and model listings; the caller still decides, per artifact,
+    what the reader may see.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    authz
+        Authorization.
+    p
+        The reader.
+    environment
+        The environment.
+    namespace
+        Only this namespace; every namespace when `None`.
+
+    Returns
+    -------
+    tuple
+        The environment's id, and each artifact's name and row, whether or not `p` may read it.
+
+    Raises
+    ------
+    PermissionDenied
+        If the reader may not read the environment.
+    NotFoundError
+        If the environment does not exist.
+    """
+    authz.authorize(p, Action.READ_ENVIRONMENT, Securable.environment_scope(environment))
+    environment_id = resolve_environment_id(session, environment)
+    if environment_id is None:
+        raise NotFoundError(f"No environment named {environment!r}.")
+    query = (
+        select(Table, Namespace.path)
+        .join(Namespace, Table.namespace_id == Namespace.id)
+        .where(Namespace.environment_id == environment_id)
+        .where(Table.table_type == TableType.ARTIFACT)
+        .order_by(Namespace.path, Table.name)
+    )
+    if namespace is not None:
+        query = query.where(Namespace.path == namespace.joined())
+    return environment_id, [
+        (TableRef(environment, NamespacePath.parse(path), row.name), row)
+        for row, path in session.execute(query).all()
+    ]
+
+
 class ArtifactService:
     """Upload, commit, read and download artifact versions.
 
@@ -1181,24 +1237,14 @@ class ArtifactService:
         ValidationError
             If `limit` is out of range, or `cursor` is not one this list issued.
         """
-        self._authz.authorize(p, Action.READ_ENVIRONMENT, Securable.environment_scope(environment))
-        environment_id = resolve_environment_id(self._session, environment)
-        if environment_id is None:
-            raise NotFoundError(f"No environment named {environment!r}.")
-        query = (
-            select(Table, Namespace.path)
-            .join(Namespace, Table.namespace_id == Namespace.id)
-            .where(Namespace.environment_id == environment_id)
-            .where(Table.table_type == TableType.ARTIFACT)
-            .order_by(Namespace.path, Table.name)
+        environment_id, found = environment_artifacts(
+            self._session, self._authz, p, environment, namespace
         )
-        if namespace is not None:
-            query = query.where(Namespace.path == namespace.joined())
-        readable: list[tuple[TableRef, Table]] = []
-        for row, path in self._session.execute(query).all():
-            ref = TableRef(environment, NamespacePath.parse(path), row.name)
-            if self._authz.permits(p, Action.READ_TABLE, self._securable(ref)):
-                readable.append((ref, row))
+        readable = [
+            (ref, row)
+            for ref, row in found
+            if self._authz.permits(p, Action.READ_TABLE, self._securable(ref))
+        ]
         page = page_in_order(
             readable,
             kind="artifacts",
