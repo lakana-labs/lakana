@@ -1030,3 +1030,19 @@ def test_a_part_is_checked_before_its_body_is_read(
     assert str(caught.value) == UPLOAD_PART_ORDER.format(upload_id=upload.id, expected=1, number=3)
     with pytest.raises(NotFoundError):
         service.check_part(principal, "dev", "gold.t", uuid.uuid4(), 0, now=NOW)
+
+
+def test_the_sweep_does_not_stick_on_what_a_store_lists_besides_the_parts(
+    session: Session, principal: PrincipalRef, service: TableUploadService, tmp_path: Path
+) -> None:
+    """An object store may list the emptied directory; only part files are deleted."""
+    upload = _begin(service, principal)
+    service.add_part(principal, "dev", "gold.t", upload.id, 0, _ids(0, 1), now=NOW)
+    leftover = tmp_path / "_artifacts" / "table-uploads" / str(upload.id) / "marker"
+    leftover.write_bytes(b"")
+    swept = sweep_table_uploads(
+        session, StorageResolver(session), now=NOW + timedelta(seconds=TTL + 1)
+    )
+    assert swept == 1
+    assert leftover.exists()
+    assert [p for p in _part_files(tmp_path) if p.name.startswith("part-")] == []

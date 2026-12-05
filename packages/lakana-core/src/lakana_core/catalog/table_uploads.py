@@ -21,6 +21,7 @@ the earlier claims' open uploads of the same task run.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import logging
 import uuid
@@ -242,8 +243,12 @@ def _delete_parts(resolver: StorageResolver, environment: str, upload_id: uuid.U
         The upload.
     """
     storage = resolver.for_environment(environment).storage
+    # An object store may list the emptied directory itself (SeaweedFS does); only part files are
+    # deleted, and one already gone is no error, so a sweep never sticks on what is left.
     for path in list(storage.list(f"{upload_prefix(upload_id)}/")):
-        storage.delete(path)
+        if path.rsplit("/", 1)[-1].startswith("part-"):
+            with contextlib.suppress(NotFoundError):
+                storage.delete(path)
 
 
 class TableUploadService:

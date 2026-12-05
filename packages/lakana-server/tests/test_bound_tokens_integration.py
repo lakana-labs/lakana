@@ -429,11 +429,13 @@ def _parts_stored(db: Engine, environment: str, upload_id: str) -> list[str]:
     Returns
     -------
     list of str
-        The root-relative paths of its parts.
+        The root-relative paths of its parts (an object store may also list the emptied
+        directory, which is no part).
     """
     with Session(db) as session:
         storage = StorageResolver(session).for_environment(environment).storage
-        return list(storage.list(f"{upload_prefix(uuid.UUID(upload_id))}/"))
+        listed = storage.list(f"{upload_prefix(uuid.UUID(upload_id))}/")
+        return [path for path in listed if path.rsplit("/", 1)[-1].startswith("part-")]
 
 
 def test_a_reclaimed_attempts_upload_never_commits(stack: _Stack) -> None:
