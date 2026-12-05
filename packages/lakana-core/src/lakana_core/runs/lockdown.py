@@ -64,7 +64,7 @@ from lakana_core.models import (
     TaskStatus,
 )
 from lakana_core.policy.schema_change import merge_schema_change
-from lakana_core.projects.manifest import entry_output, python_entry
+from lakana_core.projects.manifest import VERSIONED_OUTPUTS, entry_output, python_entry
 
 PROTECTED_MESSAGE = (
     "Environment '{environment}' is protected: only runs of the deployed project version may "
@@ -1040,7 +1040,7 @@ class ProtectedWriteGuard:
         if operation in _MATERIALIZING and target == asset:
             version = self._session.get(JobVersion, run.job_version_id)
             entry = None if version is None else python_entry(version.manifest_json, task.asset)
-            produces_artifact = entry is not None and entry_output(entry) == "artifact"
+            produces_artifact = entry is not None and entry_output(entry) in VERSIONED_OUTPUTS
             if operation is WriteOperation.ARTIFACT_VERSION:
                 if not produces_artifact:
                     return _KindRefusal(TABLE_TASK_MESSAGE.format(asset=task.asset))

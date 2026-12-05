@@ -3092,3 +3092,18 @@ def test_the_rows_of_an_added_snapshot_come_from_its_summary(
 
     assert _added_records(snapshot) == rows
     assert _added_records(None) == 0
+
+
+def test_a_model_task_adds_a_version_and_writes_no_table(
+    session: Session, principal: PrincipalRef
+) -> None:
+    """A model asset is judged as an artifact asset: its own versions, never a table write."""
+    p = _artifact_task(session, principal, protected=True, extra={"output": "model"})
+    guard = ProtectedWriteGuard(session, AllowAllAuthorization())
+    guard.check(p, "dev", WriteOperation.ARTIFACT_VERSION, ("models", "churn"))
+    guard.record_pending()
+    with pytest.raises(PermissionDenied) as info:
+        guard.check(p, "dev", WriteOperation.APPEND, ("models", "churn"))
+    assert str(info.value) == _ARTIFACT_REFUSAL
+    with pytest.raises(PermissionDenied, match="is protected"):
+        guard.check(p, "dev", WriteOperation.ARTIFACT_VERSION, ("models", "other"))

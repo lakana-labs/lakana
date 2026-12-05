@@ -911,7 +911,7 @@ def manifest_artifacts(manifest: object) -> set[str]:
     return {
         table
         for table, entry in manifest_assets(manifest).items()
-        if entry_output(entry) == "artifact"
+        if entry_output(entry) in VERSIONED_OUTPUTS
     }
 
 
@@ -982,6 +982,11 @@ def python_entry(manifest: object, asset: str) -> Mapping[str, object] | None:
     return None
 
 
+VERSIONED_OUTPUTS = frozenset({"artifact", "model"})
+"""What an asset produces when it adds versions to an artifact: a model is an artifact whose
+versions carry a training record, and every rule of an artifact asset holds for it."""
+
+
 def entry_output(entry: object) -> str:
     """Read what an asset produces from a stored manifest entry.
 
@@ -993,15 +998,14 @@ def entry_output(entry: object) -> str:
     Returns
     -------
     str
-        ``artifact`` for a Python asset declared with ``output="artifact"``;
-        ``table`` otherwise, including for an entry deployed by an older release.
+        ``artifact`` for a Python asset declared with ``output="artifact"``, ``model`` for one
+        declared with ``output="model"``; ``table`` otherwise, including for an entry deployed
+        by an older release.
     """
-    is_artifact = (
-        asset_kind(entry) == "python"
-        and isinstance(entry, Mapping)
-        and entry.get("output") == "artifact"
-    )
-    return "artifact" if is_artifact else "table"
+    output = entry.get("output") if isinstance(entry, Mapping) else None
+    if asset_kind(entry) == "python" and output in VERSIONED_OUTPUTS:
+        return str(output)
+    return "table"
 
 
 def entry_keep_versions(entry: object) -> int | None:
@@ -1021,7 +1025,11 @@ def entry_keep_versions(entry: object) -> int | None:
         malformed one, reads as "keep all".
     """
     value = entry.get("keep_versions") if isinstance(entry, Mapping) else None
-    if entry_output(entry) != "artifact" or isinstance(value, bool) or not isinstance(value, int):
+    if (
+        entry_output(entry) not in VERSIONED_OUTPUTS
+        or isinstance(value, bool)
+        or not isinstance(value, int)
+    ):
         return None
     return value if 1 <= value <= MAX_KEEP_VERSIONS else None
 
@@ -1467,7 +1475,8 @@ def entry_yields(entry: object) -> bool | None:
     if not isinstance(yields, bool):
         return None
     if yields and (
-        entry.get("output") == "artifact" or entry_write(entry)[0] not in ("replace", "append")
+        entry.get("output") in VERSIONED_OUTPUTS
+        or entry_write(entry)[0] not in ("replace", "append")
     ):
         return None
     return yields

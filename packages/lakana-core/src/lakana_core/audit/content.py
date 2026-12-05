@@ -103,6 +103,8 @@ SHOWN_FIELDS: frozenset[str] = frozenset(
         "column",
         # the deployed commit of a file read (`SOURCE_VIEWED`)
         "commit",
+        # the commit of the project version whose run stored a model version
+        "commit_sha",
         # a CI trust rule's claim conditions: claim names and the texts an administrator set
         # (a repository id, a ref, an environment name); configuration, never data.
         "conditions",
@@ -145,6 +147,8 @@ SHOWN_FIELDS: frozenset[str] = frozenset(
         "label_language",
         # the language a description or label edit was made in: a tag, never the text
         "language",
+        # the library that made a model version (``scikit-learn``), never the model
+        "library",
         # the line of a file a stored credential was found on (#561)
         "line",
         # the sign-in link a browser session began with (`lakana_core.identity.sessions`)
@@ -196,6 +200,8 @@ SHOWN_FIELDS: frozenset[str] = frozenset(
         "rule_ids",
         "run_as",
         "run_id",
+        # whether loading a model version runs code the file carries (format ``pickle``)
+        "runs_code",
         # the scope an override changed, and the scopes an access file manages
         "scope",
         "scopes",

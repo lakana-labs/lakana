@@ -1,0 +1,1070 @@
+"""The model registry: model versions in the artifact store, with their training record.
+
+A model is an artifact whose versions each carry an `MlModelVersion` row: what it was trained on
+(the snapshots of the tables its training reads saw, its training sets and features), how it is
+stored (the format, and whether loading it runs code) and its params and metrics. There is no
+separate store: the version is an artifact version, added by the artifact service's own commit
+(`ArtifactService._commit_version`), and the row is written in the same transaction.
+
+**Who may store a version.** Only the bound task token of a running attempt of the asset that
+declares ``output="model"`` for this name (`lakana_core.ml.identity.model_task`), and only through
+`commit_model`. Everyone else is refused after the artifact's own authorization, so a caller who
+may not write the name learns nothing more; the plain artifact upload and commit refuse a model
+(`ArtifactService._refuse_model`).
+
+**The record is untrusted.** The task's code made it. `parse_model_record` bounds it; the query
+runs it names must each be a read of this very attempt (`MODEL_READ_NOT_YOURS`), and only their
+own stored `read_snapshots` and `restricted_tables` reach the row and the lineage; a training set
+must name the tables the deployed project version records for it. `runs_code` is the server's
+word, from the format.
+
+**What a reader sees.** A version's record names tables (the training sets, the inputs and the
+base tables behind a view an input read) and says where a row filter or column mask applied to
+the trainer. Every read filters it for its reader (`_Shown`): a table is named only to a reader
+with `READ_TABLE` on it, without a placeholder or a count, and `restricted` lists a table only to
+a reader who may see policies (`MANAGE_POLICY`) and may read that table, the rule of the metadata
+graph's policy nodes. Anyone else gets an empty `restricted`, the same answer as when no policy
+applied, so a reader never learns that a filter or mask exists.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from lakana_core.artifacts.service import ArtifactService, ArtifactSource, VersionView
+from lakana_core.audit.service import AuditService
+from lakana_core.auth import (
+    Action,
+    AuthorizationService,
+    BoundTask,
+    PrincipalRef,
+    Securable,
+    permits_each,
+)
+from lakana_core.catalog.identity import resolve_environment_id
+from lakana_core.errors import NotFoundError, PermissionDenied, ValidationError
+from lakana_core.identifiers import NamespacePath, TableRef, shown
+from lakana_core.ml.formats import RUNS_CODE_FORMATS
+from lakana_core.ml.identity import declared_models, is_model, model_task
+from lakana_core.ml.record import FeatureColumn, ModelRecord, TrainingRecord, TrainingTable
+from lakana_core.models import (
+    ArtifactVersion,
+    AuditEventType,
+    JobVersion,
+    MlModelVersion,
+    Namespace,
+    QueryRun,
+    Run,
+    Table,
+    TableType,
+    TaskRun,
+    TaskToken,
+)
+from lakana_core.models.query_run import QueryOrigin, QueryRunStatus
+from lakana_core.pagination import LIST_LIMIT_DEFAULT, Page, page_in_order
+from lakana_core.projects.definition import DefiningFile, deployed_entries, owned_by_git
+from lakana_core.projects.manifest import (
+    entry_input_kinds,
+    entry_inputs,
+    entry_training_sets,
+    python_entry,
+)
+from lakana_core.projects.training_sets import ResolvedTrainingSet
+
+MODEL_COMMIT_TASK_ONLY = (
+    'A model version is stored by a run of the asset that trains it (@asset(output="model")), '
+    "which records what it was trained on; it cannot be stored by hand."
+)
+MODEL_READ_NOT_YOURS = (
+    "Query run {run_id} is not a read of this task attempt; a model records only what its own "
+    "task read."
+)
+MODEL_READ_NOT_AN_INPUT = (
+    "Parameter `{parameter}` is not an input or a training set the deployed asset declares; a "
+    "model records only the reads of its own inputs."
+)
+MODEL_TRAINING_SET_CHANGED = (
+    "Training set `{parameter}` names other tables than the deployed project version records "
+    "for it; deploy again and rerun."
+)
+NOT_A_MODEL = "{name} is an artifact, not a model; see lakana artifact versions list."
+NO_MODEL_VERSION_YET = "{name} has no model version yet; run the asset that trains it."
+NO_RECORD = (
+    "Version {version} of {name} was stored before {name} became a model and has no training "
+    "record; `lakana artifact versions list {name}` shows it."
+)
+
+
+@dataclass(frozen=True)
+class ModelCommitResult:
+    """A committed model version.
+
+    Parameters
+    ----------
+    version
+        The artifact version, with its files.
+    model
+        Its record's row.
+    deleted_versions
+        The numbers of the versions the commit pruned (`keep_versions`); their records stay.
+    """
+
+    version: VersionView
+    model: MlModelVersion
+    deleted_versions: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class ModelInfo:
+    """One model as a listing shows it.
+
+    Parameters
+    ----------
+    ref
+        Its name.
+    id
+        Its artifact's id.
+    current_version
+        The highest live model version; `None` when it has none.
+    versions
+        How many model versions it has had, deleted ones included.
+    latest_format
+        The format of its newest model version, deleted or not; `None` before the first.
+    runs_code_versions
+        How many of its live versions run code when loaded (format ``pickle``).
+    defined_by
+        The deployed project file that declares it; `None` when none does.
+    """
+
+    ref: TableRef
+    id: uuid.UUID
+    current_version: int | None
+    versions: int
+    latest_format: str | None
+    runs_code_versions: int
+    defined_by: DefiningFile | None = None
+
+
+@dataclass(frozen=True)
+class ModelInput:
+    """What one input of the training asset was, as its reader may see it.
+
+    Parameters
+    ----------
+    parameter
+        The function parameter.
+    name
+        The input's dotted name: a table, an artifact, or a training set's spine.
+    kind
+        ``table``, ``artifact`` or ``training_set``.
+    snapshots
+        Each Iceberg table its reads saw, directly or behind a view, to its snapshot; only the
+        tables the reader may read.
+    version
+        The artifact version read, for an artifact input that named one.
+    """
+
+    parameter: str
+    name: str
+    kind: str
+    snapshots: Mapping[str, int | None]
+    version: int | None = None
+
+
+@dataclass(frozen=True)
+class ModelVersionView:
+    """One model version with its training record, filtered for its reader.
+
+    Parameters
+    ----------
+    version
+        The artifact version.
+    format
+        How the file is stored.
+    runs_code
+        Whether loading it runs code the file carries.
+    library
+        The library that made it.
+    library_version
+        That library's version.
+    model_class
+        The model's class.
+    features
+        The columns it takes, in order; empty in a listing.
+    training_sets
+        Its training sets, without those whose spine the reader may not read, and without the
+        feature tables the reader may not read.
+    inputs
+        The asset's inputs, without those the reader may not read.
+    restricted
+        The tables on which a row filter or column mask applied to a training read; empty
+        unless the reader may see policies and read the table.
+    params
+        Its params.
+    metrics
+        Its metrics.
+    """
+
+    version: VersionView
+    format: str
+    runs_code: bool
+    library: str | None
+    library_version: str | None
+    model_class: str | None
+    features: tuple[FeatureColumn, ...]
+    training_sets: tuple[TrainingRecord, ...]
+    inputs: tuple[ModelInput, ...]
+    restricted: tuple[str, ...]
+    params: Mapping[str, str | int | float | bool]
+    metrics: Mapping[str, float]
+
+
+def _table_names(row: MlModelVersion) -> set[str]:
+    """Collect every table a stored record names.
+
+    Parameters
+    ----------
+    row
+        The record.
+
+    Returns
+    -------
+    set of str
+        Dotted names, unchecked.
+    """
+    names: set[str] = set()
+    for training in row.training_json:
+        names.add(training["spine"])
+        names.update(table["table"] for table in training["tables"])
+    for value in row.inputs_json.values():
+        names.add(value["name"])
+        names.update(value["snapshots"])
+    names.update(row.restricted_json)
+    return {name for name in names if isinstance(name, str)}
+
+
+class _Shown:
+    """What one reader may see of the tables records name, decided in one batch.
+
+    Parameters
+    ----------
+    readable
+        The dotted names the reader may read.
+    sees_policies
+        Whether the reader may see policies at all (`MANAGE_POLICY`).
+    """
+
+    def __init__(self, readable: set[str], sees_policies: bool) -> None:
+        self._readable = readable
+        self._sees_policies = sees_policies
+
+    def training_sets(self, row: MlModelVersion) -> tuple[TrainingRecord, ...]:
+        """Show the training sets of a record.
+
+        Parameters
+        ----------
+        row
+            The record.
+
+        Returns
+        -------
+        tuple of TrainingRecord
+            Those whose spine the reader may read, each with only the feature tables the reader
+            may read.
+        """
+        return tuple(
+            TrainingRecord(
+                parameter=training["parameter"],
+                spine=training["spine"],
+                time=training["time"],
+                tables=tuple(
+                    TrainingTable(
+                        table["table"], tuple(table["key"]), table["time"], tuple(table["columns"])
+                    )
+                    for table in training["tables"]
+                    if table["table"] in self._readable
+                ),
+            )
+            for training in row.training_json
+            if training["spine"] in self._readable
+        )
+
+    def inputs(self, row: MlModelVersion) -> tuple[ModelInput, ...]:
+        """Show the inputs of a record.
+
+        Parameters
+        ----------
+        row
+            The record.
+
+        Returns
+        -------
+        tuple of ModelInput
+            Those the reader may read, ordered by parameter, each with only the snapshots of
+            tables the reader may read.
+        """
+        return tuple(
+            ModelInput(
+                parameter=parameter,
+                name=value["name"],
+                kind=value["kind"],
+                snapshots={
+                    table: snapshot
+                    for table, snapshot in sorted(value["snapshots"].items())
+                    if table in self._readable
+                },
+                version=value["version"],
+            )
+            for parameter, value in sorted(row.inputs_json.items())
+            if value["name"] in self._readable
+        )
+
+    def restricted(self, row: MlModelVersion) -> tuple[str, ...]:
+        """Show where a policy applied to the training reads.
+
+        Parameters
+        ----------
+        row
+            The record.
+
+        Returns
+        -------
+        tuple of str
+            The tables, sorted; empty unless the reader may see policies, and then only the
+            tables the reader may read.
+        """
+        if not self._sees_policies:
+            return ()
+        return tuple(sorted(name for name in row.restricted_json if name in self._readable))
+
+
+class MlModelService:
+    """Store and read model versions.
+
+    Parameters
+    ----------
+    session
+        Database session; every method commits on it or reads only.
+    artifacts
+        The artifact service on the same session, which stores the version itself.
+    authz
+        Authorization.
+    """
+
+    def __init__(
+        self, session: Session, artifacts: ArtifactService, authz: AuthorizationService
+    ) -> None:
+        self._session = session
+        self._artifacts = artifacts
+        self._authz = authz
+
+    def _entry(self, p: PrincipalRef) -> Mapping[str, object]:
+        """Read the manifest entry of the asset the committing attempt runs.
+
+        Parameters
+        ----------
+        p
+            The model task; its run context names the attempt.
+
+        Returns
+        -------
+        Mapping
+            The entry; empty when the project version or its entry is gone.
+        """
+        context = p.run_context
+        assert context is not None  # nosec B101 -- `model_task` checked the attempt
+        task = self._session.get(TaskRun, context.task_run_id)
+        run = None if task is None else self._session.get(Run, task.run_id)
+        version = None if run is None else self._session.get(JobVersion, run.job_version_id)
+        if task is None or version is None:
+            return {}
+        return python_entry(version.manifest_json, task.asset) or {}
+
+    def _verified_reads(
+        self, p: PrincipalRef, record: ModelRecord, declared: Iterable[str]
+    ) -> dict[str, list[QueryRun]]:
+        """Check that every query run the record names is a read of this attempt.
+
+        Parameters
+        ----------
+        p
+            The model task.
+        record
+            The record.
+        declared
+            The parameters the deployed asset declares (inputs and training sets).
+
+        Returns
+        -------
+        dict
+            Parameter to its query runs, in the record's order.
+
+        Raises
+        ------
+        ValidationError
+            `MODEL_READ_NOT_AN_INPUT` for a parameter the asset does not declare;
+            `MODEL_READ_NOT_YOURS` for a run that does not exist, is not a task's read that
+            succeeded, or was not submitted by this principal with a token of this attempt.
+        """
+        context = p.run_context
+        assert context is not None  # nosec B101 -- `model_task` checked the attempt
+        known = set(declared)
+        wanted = {run_id for ids in record.reads.values() for run_id in ids}
+        runs = {
+            run.id: run
+            for run in self._session.scalars(select(QueryRun).where(QueryRun.id.in_(wanted)))
+        }
+        token_ids = {run.task_token_id for run in runs.values() if run.task_token_id is not None}
+        tokens = {
+            token.id: (token.task_run_id, token.claim)
+            for token in self._session.scalars(select(TaskToken).where(TaskToken.id.in_(token_ids)))
+        }
+        attempt = (context.task_run_id, context.claim)
+        verified: dict[str, list[QueryRun]] = {}
+        for parameter, ids in record.reads.items():
+            if parameter not in known:
+                raise ValidationError(MODEL_READ_NOT_AN_INPUT.format(parameter=shown(parameter)))
+            for run_id in ids:
+                run = runs.get(run_id)
+                if (
+                    run is None
+                    or run.origin != QueryOrigin.TASK
+                    or run.status is not QueryRunStatus.SUCCEEDED
+                    or run.write_mode is not None
+                    or run.principal_id != p.id
+                    or run.task_token_id is None
+                    or tokens.get(run.task_token_id) != attempt
+                ):
+                    raise ValidationError(MODEL_READ_NOT_YOURS.format(run_id=run_id))
+                verified.setdefault(parameter, []).append(run)
+        return verified
+
+    @staticmethod
+    def _check_training_sets(
+        record: ModelRecord, deployed: Mapping[str, ResolvedTrainingSet]
+    ) -> None:
+        """Refuse a training set that names other tables than the deployed manifest.
+
+        Parameters
+        ----------
+        record
+            The record.
+        deployed
+            The asset's training sets, as the attempt's project version resolved them.
+
+        Raises
+        ------
+        ValidationError
+            `MODEL_TRAINING_SET_CHANGED` when a recorded training set's parameter is not a
+            deployed training set, or its spine, time or feature tables differ.
+        """
+        for training in record.training_sets:
+            found = deployed.get(training.parameter)
+            if (
+                found is None
+                or found.spine != training.spine
+                or found.time != training.time
+                or sorted(f.table for f in found.features)
+                != sorted(t.table for t in training.tables)
+            ):
+                raise ValidationError(
+                    MODEL_TRAINING_SET_CHANGED.format(parameter=shown(training.parameter))
+                )
+
+    @staticmethod
+    def _inputs(
+        entry: Mapping[str, object],
+        deployed: Mapping[str, ResolvedTrainingSet],
+        reads: Mapping[str, Sequence[QueryRun]],
+        sources: Sequence[ArtifactSource],
+    ) -> tuple[dict[str, dict[str, object]], list[str], dict[str, int | None]]:
+        """Build the inputs, the restricted tables and the read snapshots of a version.
+
+        Parameters
+        ----------
+        entry
+            The asset's manifest entry.
+        deployed
+            Its training sets.
+        reads
+            Its verified reads, by parameter.
+        sources
+            The commit's sources, for the version of an artifact input.
+
+        Returns
+        -------
+        tuple
+            ``inputs_json``, ``restricted_json`` and every table's snapshot (the first read of a
+            table wins), for the lineage.
+        """
+        versions = {source.name: source.version for source in sources}
+        named = {
+            **{
+                parameter: (table, entry_input_kinds(entry)[parameter])
+                for parameter, table in entry_inputs(entry).items()
+            },
+            **{parameter: (t.spine, "training_set") for parameter, t in deployed.items()},
+        }
+        inputs: dict[str, dict[str, object]] = {}
+        restricted: set[str] = set()
+        every: dict[str, int | None] = {}
+        for parameter, (name, kind) in sorted(named.items()):
+            snapshots: dict[str, int | None] = {}
+            for run in reads.get(parameter, ()):
+                for table, snapshot in (run.read_snapshots or {}).items():
+                    snapshots.setdefault(table, snapshot)
+                    every.setdefault(table, snapshot)
+                restricted.update(run.restricted_tables or ())
+            inputs[parameter] = {
+                "name": name,
+                "kind": kind,
+                "snapshots": snapshots,
+                "version": versions.get(name) if kind == "artifact" else None,
+            }
+        return inputs, sorted(restricted), every
+
+    def commit_model(
+        self,
+        p: PrincipalRef,
+        ref: TableRef,
+        upload_id: uuid.UUID,
+        record: ModelRecord,
+        *,
+        sources: Sequence[ArtifactSource] = (),
+    ) -> ModelCommitResult:
+        """Store a complete upload as the model's next version, with its training record.
+
+        One transaction: the artifact version (every rule of an artifact commit: the lock, the
+        numbering, the guard, `keep_versions`, `ARTIFACT_VERSION_ADDED`), the `MlModelVersion`
+        row and `MODEL_VERSION_ADDED`.
+
+        Parameters
+        ----------
+        p
+            The bound task token of a running attempt of the asset that trains `ref`.
+        ref
+            The model.
+        upload_id
+            The upload, begun with the artifact routes.
+        record
+            The record, already parsed (`parse_model_record`).
+        sources
+            What the version was made from, for lineage; a table the attempt's reads saw gets
+            the snapshot they saw.
+
+        Returns
+        -------
+        ModelCommitResult
+            The version, its record and the versions it pruned. A repeated commit of the same
+            upload returns the stored version and record and writes nothing.
+
+        Raises
+        ------
+        PermissionDenied
+            If the caller may not write the name; with `MODEL_COMMIT_TASK_ONLY` if it is not
+            the task that trains this model; if a source may not be read, or the guard refuses.
+        NotFoundError
+            If the artifact or a source does not exist.
+        ValidationError
+            If a source is malformed, a read is not this attempt's (`MODEL_READ_NOT_YOURS`,
+            `MODEL_READ_NOT_AN_INPUT`), or a training set differs from the deployed one
+            (`MODEL_TRAINING_SET_CHANGED`).
+        ConflictError
+            As `ArtifactService.commit_upload`.
+        """
+        artifact = self._artifacts.authorize_commit(p, ref, sources)
+        bound = model_task(p, ref)
+        if bound is None:
+            raise PermissionDenied(MODEL_COMMIT_TASK_ONLY)
+        entry = self._entry(p)
+        deployed = entry_training_sets(entry) or {}
+        reads = self._verified_reads(p, record, [*entry_inputs(entry), *deployed])
+        self._check_training_sets(record, deployed)
+        inputs, restricted, snapshots = self._inputs(entry, deployed, reads, sources)
+
+        def add_record(version: ArtifactVersion, now: datetime) -> None:
+            self._add_record(p, ref, bound, version, record, inputs, restricted, now)
+
+        result = self._artifacts._commit_version(
+            p,
+            ref,
+            artifact.id,
+            upload_id,
+            sources=sources,
+            snapshots=snapshots,
+            on_commit=add_record,
+        )
+        model = self._session.scalars(
+            select(MlModelVersion).where(
+                MlModelVersion.artifact_id == artifact.id,
+                MlModelVersion.version == result.version.version,
+            )
+        ).one()
+        return ModelCommitResult(
+            version=result.version, model=model, deleted_versions=result.deleted_versions
+        )
+
+    def _add_record(
+        self,
+        p: PrincipalRef,
+        ref: TableRef,
+        bound: BoundTask,
+        version: ArtifactVersion,
+        record: ModelRecord,
+        inputs: Mapping[str, object],
+        restricted: Sequence[str],
+        now: datetime,
+    ) -> None:
+        """Add a version's record and its audit event, inside the commit's transaction.
+
+        Parameters
+        ----------
+        p
+            The model task.
+        ref
+            The model.
+        bound
+            Its bound task.
+        version
+            The new artifact version's row.
+        record
+            The checked record.
+        inputs
+            The inputs, from the verified reads.
+        restricted
+            The tables a policy applied to, from the verified reads.
+        now
+            The commit's time.
+        """
+        runs_code = record.format in RUNS_CODE_FORMATS
+        self._session.add(
+            MlModelVersion(
+                id=uuid.uuid4(),
+                artifact_version_id=version.id,
+                artifact_id=version.artifact_id,
+                version=version.version,
+                format=record.format,
+                runs_code=runs_code,
+                library=record.library,
+                library_version=record.library_version,
+                model_class=record.model_class,
+                features_json=[{"name": f.name, "type": f.type} for f in record.features],
+                training_json=[
+                    {
+                        "parameter": t.parameter,
+                        "spine": t.spine,
+                        "time": t.time,
+                        "tables": [
+                            {
+                                "table": table.table,
+                                "key": list(table.key),
+                                "time": table.time,
+                                "columns": list(table.columns),
+                            }
+                            for table in t.tables
+                        ],
+                    }
+                    for t in record.training_sets
+                ],
+                inputs_json=dict(inputs),
+                restricted_json=list(restricted),
+                params_json=dict(record.params),
+                metrics_json=dict(record.metrics),
+                created_at=now,
+            )
+        )
+        AuditService(self._session).record(
+            p.id,
+            AuditEventType.MODEL_VERSION_ADDED,
+            securable=Securable.table_scope(ref.environment, ref.namespace, ref.name),
+            detail={
+                "artifact": ref.dotted(),
+                "version": version.version,
+                "format": record.format,
+                "runs_code": runs_code,
+                "library": record.library,
+                "task_run_id": str(bound.task_run_id),
+                "commit_sha": version.commit_sha,
+                "principal": p.name,
+            },
+        )
+
+    def _shown(self, p: PrincipalRef, environment: str, rows: Iterable[MlModelVersion]) -> _Shown:
+        """Decide in one batch which tables the records name the reader may see.
+
+        Parameters
+        ----------
+        p
+            The reader.
+        environment
+            The environment the records are in.
+        rows
+            The records to show.
+
+        Returns
+        -------
+        _Shown
+            The filter.
+        """
+        names = sorted(set().union(*(_table_names(row) for row in rows)))
+        refs: list[str] = []
+        questions: list[tuple[Action, Securable]] = [
+            (Action.MANAGE_POLICY, Securable.instance_scope())
+        ]
+        for name in names:
+            try:
+                ref = TableRef.from_dotted(environment, name)
+            except ValidationError:
+                continue
+            refs.append(name)
+            questions.append(
+                (Action.READ_TABLE, Securable.table_scope(environment, ref.namespace, ref.name))
+            )
+        answers = permits_each(self._authz, p, questions)
+        readable = {name for name, ok in zip(refs, answers[1:], strict=True) if ok}
+        return _Shown(readable, answers[0])
+
+    def _model_row(self, p: PrincipalRef, ref: TableRef) -> Table:
+        """Find a model's artifact row, for a reader.
+
+        Parameters
+        ----------
+        p
+            The reader.
+        ref
+            The model.
+
+        Returns
+        -------
+        Table
+            The artifact's row.
+
+        Raises
+        ------
+        PermissionDenied
+            If the reader may not read the name.
+        NotFoundError
+            If no artifact has the name, or it is an artifact but not a model (`NOT_A_MODEL`).
+        ValidationError
+            If the name belongs to a table or a view.
+        """
+        row = self._artifacts.readable_artifact(p, ref)
+        if not is_model(self._session, ref, row.id):
+            raise NotFoundError(NOT_A_MODEL.format(name=ref.dotted()))
+        return row
+
+    def _info(
+        self,
+        ref: TableRef,
+        row: Table,
+        entries: Mapping[str, tuple[DefiningFile, Mapping[str, object]]],
+    ) -> ModelInfo:
+        """Present a model.
+
+        Parameters
+        ----------
+        ref
+            Its name.
+        row
+            Its artifact's row.
+        entries
+            `deployed_entries` of the environment.
+
+        Returns
+        -------
+        ModelInfo
+            The model.
+        """
+        live = ArtifactVersion.deleted_at.is_(None)
+        mine = MlModelVersion.artifact_id == row.id
+        joined = select(MlModelVersion).join(
+            ArtifactVersion, ArtifactVersion.id == MlModelVersion.artifact_version_id
+        )
+        current = self._session.scalar(
+            select(func.max(MlModelVersion.version))
+            .join(ArtifactVersion, ArtifactVersion.id == MlModelVersion.artifact_version_id)
+            .where(mine, live)
+        )
+        count = self._session.scalar(select(func.count(MlModelVersion.id)).where(mine)) or 0
+        latest = self._session.scalars(
+            joined.where(mine).order_by(MlModelVersion.version.desc()).limit(1)
+        ).first()
+        runs_code = (
+            self._session.scalar(
+                select(func.count(MlModelVersion.id))
+                .join(ArtifactVersion, ArtifactVersion.id == MlModelVersion.artifact_version_id)
+                .where(mine, live, MlModelVersion.runs_code.is_(True))
+            )
+            or 0
+        )
+        declared = entries.get(ref.dotted())
+        found = (
+            declared[0]
+            if declared and TableRef.from_dotted(ref.environment, ref.dotted()) == ref
+            else None
+        )
+        return ModelInfo(
+            ref=ref,
+            id=row.id,
+            current_version=current,
+            versions=int(count),
+            latest_format=None if latest is None else latest.format,
+            runs_code_versions=int(runs_code),
+            defined_by=found if owned_by_git(found, "ARTIFACT") else None,
+        )
+
+    def list_models(
+        self,
+        p: PrincipalRef,
+        environment: str,
+        namespace: NamespacePath | None = None,
+        *,
+        limit: int = LIST_LIMIT_DEFAULT,
+        cursor: str | None = None,
+    ) -> Page[ModelInfo]:
+        """List the models of an environment that the caller may read.
+
+        Parameters
+        ----------
+        p
+            The reader.
+        environment
+            The environment.
+        namespace
+            Only this namespace; every namespace when `None`.
+        limit
+            Most models returned (1 to `LIST_LIMIT_MAX`).
+        cursor
+            The `next_cursor` of the previous page.
+
+        Returns
+        -------
+        Page of ModelInfo
+            One page, ordered by namespace parts and name. A model the caller may not read is
+            left out, as if it did not exist, before the cursor applies; an artifact that is
+            not a model is never listed.
+
+        Raises
+        ------
+        PermissionDenied
+            If the caller may not read the environment.
+        NotFoundError
+            If the environment does not exist.
+        ValidationError
+            If `limit` is out of range, or `cursor` is not one this list issued.
+        """
+        self._authz.authorize(p, Action.READ_ENVIRONMENT, Securable.environment_scope(environment))
+        environment_id = resolve_environment_id(self._session, environment)
+        if environment_id is None:
+            raise NotFoundError(f"No environment named {environment!r}.")
+        declared = declared_models(self._session, environment_id)
+        recorded = select(MlModelVersion.artifact_id).distinct()
+        query = (
+            select(Table, Namespace.path)
+            .join(Namespace, Table.namespace_id == Namespace.id)
+            .where(Namespace.environment_id == environment_id)
+            .where(Table.table_type == TableType.ARTIFACT)
+        )
+        if namespace is not None:
+            query = query.where(Namespace.path == namespace.joined())
+        candidates: list[tuple[TableRef, Table]] = []
+        for row, path in self._session.execute(query).all():
+            ref = TableRef(environment, NamespacePath.parse(path), row.name)
+            candidates.append((ref, row))
+        with_records = set(
+            self._session.scalars(
+                recorded.where(MlModelVersion.artifact_id.in_([row.id for _, row in candidates]))
+            )
+        )
+        models = [
+            (ref, row)
+            for ref, row in candidates
+            if row.id in with_records
+            or (ref.dotted() in declared and TableRef.from_dotted(environment, ref.dotted()) == ref)
+        ]
+        answers = permits_each(
+            self._authz,
+            p,
+            [
+                (
+                    Action.READ_TABLE,
+                    Securable.table_scope(environment, ref.namespace, ref.name),
+                )
+                for ref, _ in models
+            ],
+        )
+        readable = [item for item, ok in zip(models, answers, strict=True) if ok]
+        page = page_in_order(
+            readable,
+            kind="models",
+            key_of=lambda item: (*item[0].namespace.parts, "", item[0].name),
+            limit=limit,
+            cursor=cursor,
+        )
+        entries = deployed_entries(self._session, environment_id)
+        return Page([self._info(ref, row, entries) for ref, row in page.items], page.next_cursor)
+
+    def get_model(self, p: PrincipalRef, ref: TableRef) -> ModelInfo:
+        """Show one model.
+
+        Parameters
+        ----------
+        p
+            The reader.
+        ref
+            The model.
+
+        Returns
+        -------
+        ModelInfo
+            The model.
+
+        Raises
+        ------
+        PermissionDenied
+            If the reader may not read the name.
+        NotFoundError
+            If no artifact has the name, or it is not a model (`NOT_A_MODEL`).
+        ValidationError
+            If the name belongs to a table or a view.
+        """
+        row = self._model_row(p, ref)
+        environment_id = resolve_environment_id(self._session, ref.environment)
+        entries = deployed_entries(self._session, environment_id) if environment_id else {}
+        return self._info(ref, row, entries)
+
+    @staticmethod
+    def _view(
+        version: VersionView, row: MlModelVersion, shown_to: _Shown, *, with_features: bool
+    ) -> ModelVersionView:
+        """Present a version with its record, filtered.
+
+        Parameters
+        ----------
+        version
+            The artifact version.
+        row
+            Its record.
+        shown_to
+            The reader's filter.
+        with_features
+            Include the features (not in a listing).
+
+        Returns
+        -------
+        ModelVersionView
+            The view.
+        """
+        return ModelVersionView(
+            version=version,
+            format=row.format,
+            runs_code=row.runs_code,
+            library=row.library,
+            library_version=row.library_version,
+            model_class=row.model_class,
+            features=(
+                tuple(FeatureColumn(f["name"], f["type"]) for f in row.features_json)
+                if with_features
+                else ()
+            ),
+            training_sets=shown_to.training_sets(row),
+            inputs=shown_to.inputs(row),
+            restricted=shown_to.restricted(row),
+            params=dict(row.params_json),
+            metrics=dict(row.metrics_json),
+        )
+
+    def list_versions(self, p: PrincipalRef, ref: TableRef) -> list[ModelVersionView]:
+        """List a model's versions, newest first, deleted ones included, without features.
+
+        Parameters
+        ----------
+        p
+            The reader.
+        ref
+            The model.
+
+        Returns
+        -------
+        list of ModelVersionView
+            Every version with a training record, filtered for the reader.
+
+        Raises
+        ------
+        PermissionDenied
+            If the reader may not read the name.
+        NotFoundError
+            If no artifact has the name, or it is not a model.
+        ValidationError
+            If the name belongs to a table or a view.
+        """
+        row = self._model_row(p, ref)
+        records = {
+            record.version: record
+            for record in self._session.scalars(
+                select(MlModelVersion).where(MlModelVersion.artifact_id == row.id)
+            )
+        }
+        shown_to = self._shown(p, ref.environment, records.values())
+        return [
+            self._view(version, records[version.version], shown_to, with_features=False)
+            for version in self._artifacts.list_versions(p, ref)
+            if version.version in records
+        ]
+
+    def get_version(
+        self, p: PrincipalRef, ref: TableRef, version: int | None = None
+    ) -> ModelVersionView:
+        """Show one model version with its files and its whole record, filtered.
+
+        Parameters
+        ----------
+        p
+            The reader.
+        ref
+            The model.
+        version
+            The number; the current model version when `None`.
+
+        Returns
+        -------
+        ModelVersionView
+            The version.
+
+        Raises
+        ------
+        PermissionDenied
+            If the reader may not read the name.
+        NotFoundError
+            If no artifact has the name, it is not a model, it has no model version yet, the
+            version does not exist, or it has no training record (`NO_RECORD`).
+        ValidationError
+            If the name belongs to a table or a view, or the stored manifest is damaged.
+        """
+        row = self._model_row(p, ref)
+        number = version
+        if number is None:
+            number = self._session.scalar(
+                select(func.max(MlModelVersion.version))
+                .join(ArtifactVersion, ArtifactVersion.id == MlModelVersion.artifact_version_id)
+                .where(MlModelVersion.artifact_id == row.id, ArtifactVersion.deleted_at.is_(None))
+            )
+            if number is None:
+                raise NotFoundError(NO_MODEL_VERSION_YET.format(name=ref.dotted()))
+        found = self._artifacts.get_version(p, ref, number)
+        record = self._session.scalars(
+            select(MlModelVersion).where(
+                MlModelVersion.artifact_id == row.id, MlModelVersion.version == number
+            )
+        ).first()
+        if record is None:
+            raise NotFoundError(NO_RECORD.format(version=number, name=ref.dotted()))
+        return self._view(
+            found, record, self._shown(p, ref.environment, [record]), with_features=True
+        )

@@ -9459,6 +9459,7 @@ class CatalogService:
         dotted_names: Sequence[str],
         *,
         versions: Mapping[str, int] | None = None,
+        snapshots: Mapping[str, int | None] | None = None,
     ) -> list[LineageSource]:
         """Resolve the tables a write read from into lineage sources.
 
@@ -9488,6 +9489,11 @@ class CatalogService:
         versions
             The version of each artifact among `dotted_names` that the caller
             read, by dotted name (see `parse_source_versions`).
+        snapshots
+            The snapshot each Iceberg table among `dotted_names` was read at, by dotted name, as
+            the server recorded it for the reads of a task attempt (never a request's value): a
+            table named here gets this snapshot instead of its current one. A name that is not
+            an Iceberg table among `dotted_names` is ignored.
 
         Returns
         -------
@@ -9532,6 +9538,8 @@ class CatalogService:
                     snapshot_id = version
             elif version is not None:
                 raise ValidationError(_not_an_artifact_source(ref.dotted()))
+            elif row.table_type is TableType.ICEBERG and ref.dotted() in (snapshots or {}):
+                snapshot_id = (snapshots or {})[ref.dotted()]
             elif row.table_type is TableType.ICEBERG and row.metadata_location is not None:
                 file_io = self._storage.for_environment(environment).file_io
                 snapshot_id = read_metadata(file_io, row.metadata_location).current_snapshot_id
