@@ -26,7 +26,7 @@ import dataclasses
 import logging
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pyarrow as pa
 import pyarrow.ipc
@@ -55,6 +55,7 @@ from lakana_core.errors import (
     NotFoundError,
     PermissionDenied,
     ValidationError,
+    WriteOutcomeUnknownError,
 )
 from lakana_core.identifiers import TableRef
 from lakana_core.models import Environment, TableUpload, WriteMode
@@ -112,6 +113,10 @@ UPLOAD_WRITE_MODE = (
     "write compares every row with the table at once. Send it in one request instead."
 )
 UPLOAD_COMMITTED = "Upload {upload_id} was committed already; there is nothing to abort."
+UPLOAD_PARTS_CHANGED = (
+    "Upload {upload_id} received a part while its commit began; send the commit again once "
+    "every part is answered."
+)
 UPLOAD_COMMITTING = (
     "The commit of upload {upload_id} has started already and has not finished, or was "
     "interrupted. Look at {table}'s latest snapshot before you send the rows again: if it holds "
@@ -268,6 +273,8 @@ class TableUploadService:
         `LAKANA_TABLES__UPLOAD_TTL_SECONDS`: how long an upload stays open after its last part.
     max_rows
         `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS`: the most rows one upload may hold.
+    clock
+        The time a commit finishes, from which its result can be repeated for `ttl_seconds`.
     """
 
     def __init__(
@@ -279,6 +286,7 @@ class TableUploadService:
         *,
         ttl_seconds: int,
         max_rows: int,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._session = session
         self._catalog = catalog
@@ -286,6 +294,7 @@ class TableUploadService:
         self._guard = ProtectedWriteGuard(session, authz)
         self._ttl = timedelta(seconds=ttl_seconds)
         self._ttl_seconds = ttl_seconds
+        self._clock = clock
         self._max_rows = max_rows
 
     def _precheck(
@@ -730,6 +739,14 @@ class TableUploadService:
         )
         self._session.commit()
         if rowcount(moved) != 1:
+            if self._session.get(TableUpload, upload_id, populate_existing=True) is None:
+                # Deleted while the part was written (an abort, a new claim, the sweep): no row
+                # names the file any more, so no sweep would find it.
+                with contextlib.suppress(LakanaError):
+                    storage.delete(upload_part_path(upload_id, number))
+                self._session.rollback()
+                raise NotFoundError(UPLOAD_NOT_FOUND.format(upload_id=upload_id))
+            self._session.rollback()
             return self.add_part(p, environment, table, upload_id, number, data, now=now)
         return self._open(p, environment, table, upload_id, now)
 
@@ -741,10 +758,14 @@ class TableUploadService:
         The parts are read one at a time and streamed into the write, which runs the write's
         own checks again (authorization, the guard, the precondition as a pin, the schema
         rules) and records the audit event and lineage with the snapshot. The upload is marked
-        as committing first, in its own transaction, so a second commit request never writes
-        the rows twice; a commit that fails clears the mark and can be sent again. Once
-        committed, the result is recorded, the parts are deleted, and a repeated commit returns
-        the same result until the upload expires (`ttl_seconds` later).
+        as committing first, in its own transaction and only while it still has the parts read
+        here, so a second commit request never writes the rows twice and a part that lands
+        meanwhile is refused (`UPLOAD_PARTS_CHANGED`), never dropped. A commit refused or failed
+        before anything landed clears the mark and can be sent again; one whose outcome is not
+        known (`WriteOutcomeUnknownError`, or an error that is no `LakanaError`) keeps it, so a
+        repeat is answered `UPLOAD_COMMITTING`, which names the table to look at. Once committed,
+        the result is recorded, the parts are deleted, and a repeated commit returns the same
+        result for `ttl_seconds` after the commit finished.
 
         Parameters
         ----------
@@ -771,7 +792,11 @@ class TableUploadService:
         ValidationError
             `UPLOAD_EMPTY`, or what the write refuses (the schema, the row limit).
         ConflictError
-            `UPLOAD_COMMITTING` while another commit of it runs, or the write's conflict.
+            `UPLOAD_COMMITTING` while another commit of it runs or after one whose outcome is not
+            known, `UPLOAD_PARTS_CHANGED`, or the write's conflict.
+        LakanaError
+            Whatever else the write raises, such as `WriteOutcomeUnknownError` when its outcome
+            is not known.
         PermissionDenied
             If the write is refused (grants, the guard, a superseded attempt).
         """
@@ -795,6 +820,7 @@ class TableUploadService:
         writer = self._with_reason(p, upload)
         ref = TableRef.from_dotted(environment, upload.table_name)
         expected = parse_expected_snapshot(upload.expected_snapshot_id)
+        parts, schema = upload.parts, pyarrow.ipc.read_schema(pa.py_buffer(upload.schema_ipc))
         try:
             self._precheck(writer, ref, upload.write, expected)
             lineage = self._catalog.resolve_lineage_sources(
@@ -806,17 +832,27 @@ class TableUploadService:
         except BaseException:
             self._session.rollback()
             raise
-        parts, schema = upload.parts, pyarrow.ipc.read_schema(pa.py_buffer(upload.schema_ipc))
         mode = WriteMode.REPLACE if upload.write == "replace" else WriteMode.APPEND
         evolve = upload.evolve_schema
         started = self._session.execute(
             update(TableUpload)
-            .where(TableUpload.id == upload_id, TableUpload.committed_at.is_(None))
+            .where(
+                TableUpload.id == upload_id,
+                TableUpload.committed_at.is_(None),
+                TableUpload.parts == parts,
+            )
             .values(committed_at=now, expires_at=now + max(self._ttl, COMMIT_HOLD))
         )
         self._session.commit()
         if rowcount(started) != 1:
-            raise ConflictError(UPLOAD_COMMITTING.format(upload_id=upload_id, table=ref.dotted()))
+            current = self._session.get(TableUpload, upload_id, populate_existing=True)
+            committing = current is None or current.committed_at is not None
+            self._session.rollback()
+            raise ConflictError(
+                (UPLOAD_COMMITTING if committing else UPLOAD_PARTS_CHANGED).format(
+                    upload_id=upload_id, table=ref.dotted()
+                )
+            )
         try:
             result = self._catalog.write_or_create(
                 writer,
@@ -829,14 +865,21 @@ class TableUploadService:
                 expected_snapshot_id=expected,
                 max_rows=self._max_rows,
             )
-        except BaseException:
+        except LakanaError as exc:
             self._session.rollback()
-            self._session.execute(
-                update(TableUpload)
-                .where(TableUpload.id == upload_id)
-                .values(committed_at=None, expires_at=now + self._ttl)
-            )
-            self._session.commit()
+            if not isinstance(exc, WriteOutcomeUnknownError):
+                # Refused or failed before anything landed: the commit can be sent again.
+                self._session.execute(
+                    update(TableUpload)
+                    .where(TableUpload.id == upload_id)
+                    .values(committed_at=None, expires_at=now + self._ttl)
+                )
+                self._session.commit()
+            raise
+        except BaseException:
+            # Whether the write landed is not known: the mark stays, so a repeat is answered
+            # `UPLOAD_COMMITTING` (look at the table) and never writes the rows a second time.
+            self._session.rollback()
             raise
         self._session.execute(
             update(TableUpload)
@@ -847,7 +890,7 @@ class TableUploadService:
                 committed_rows=result.rows,
                 committed_files=result.files,
                 committed_schema_diff=result.schema_diff.to_json(),
-                expires_at=now + self._ttl,
+                expires_at=max(now, self._clock()) + self._ttl,
             )
         )
         self._session.commit()

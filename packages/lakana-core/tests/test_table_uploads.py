@@ -10,7 +10,7 @@ from pathlib import Path
 import pyarrow as pa
 import pytest
 from core_test_helpers import ActionAllowList, python_task_run
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import (
@@ -30,6 +30,7 @@ from lakana_core.catalog.table_uploads import (
     UPLOAD_EMPTY,
     UPLOAD_NOT_FOUND,
     UPLOAD_PART_ORDER,
+    UPLOAD_PARTS_CHANGED,
     UPLOAD_TOO_MANY_PARTS,
     UPLOAD_TOO_MANY_ROWS,
     UPLOAD_WRITE_MODE,
@@ -45,6 +46,7 @@ from lakana_core.errors import (
     PermissionDenied,
     StorageUnavailableError,
     ValidationError,
+    WriteOutcomeUnknownError,
 )
 from lakana_core.identifiers import TableRef
 from lakana_core.models import (
@@ -1046,3 +1048,99 @@ def test_the_sweep_does_not_stick_on_what_a_store_lists_besides_the_parts(
     assert swept == 1
     assert leftover.exists()
     assert [p for p in _part_files(tmp_path) if p.name.startswith("part-")] == []
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [WriteOutcomeUnknownError("the database did not answer"), RuntimeError("the process broke")],
+    ids=["outcome-unknown", "not-a-lakana-error"],
+)
+def test_a_commit_whose_outcome_is_unknown_is_never_sent_again(
+    session: Session,
+    principal: PrincipalRef,
+    catalog: CatalogService,
+    service: TableUploadService,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
+) -> None:
+    """The write may have landed: a repeat is told to look at the table, never writes again."""
+    upload = _begin(service, principal, write="append")
+    service.add_part(principal, "dev", "gold.t", upload.id, 0, _ids(5, 1), now=NOW)
+
+    def unknown(*args: object, **kwargs: object) -> None:
+        raise failure
+
+    monkeypatch.setattr(catalog, "write_or_create", unknown)
+    with pytest.raises(type(failure)):
+        service.commit(principal, "dev", "gold.t", upload.id, now=NOW)
+    monkeypatch.undo()
+    with pytest.raises(ConflictError) as caught:
+        service.commit(principal, "dev", "gold.t", upload.id, now=NOW)
+    assert str(caught.value) == UPLOAD_COMMITTING.format(upload_id=upload.id, table="gold.t")
+    assert _rows(catalog, principal, "gold.t") == [0]
+
+
+def test_a_part_that_lands_while_the_commit_begins_is_refused_not_dropped(
+    session: Session,
+    principal: PrincipalRef,
+    catalog: CatalogService,
+    service: TableUploadService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    upload = _begin(service, principal)
+    service.add_part(principal, "dev", "gold.t", upload.id, 0, _ids(5, 1), now=NOW)
+    real = catalog.resolve_lineage_sources
+
+    def a_part_lands(*args: object, **kwargs: object) -> object:
+        session.execute(update(TableUpload).values(parts=2))
+        return real(*args, **kwargs)  # ty: ignore[invalid-argument-type]
+
+    monkeypatch.setattr(catalog, "resolve_lineage_sources", a_part_lands)
+    with pytest.raises(ConflictError) as caught:
+        service.commit(principal, "dev", "gold.t", upload.id, now=NOW)
+    assert str(caught.value) == UPLOAD_PARTS_CHANGED.format(upload_id=upload.id)
+    row = session.get(TableUpload, upload.id)
+    assert row is not None and row.committed_at is None
+    assert _rows(catalog, principal, "gold.t") == [0]
+
+
+def test_a_long_commit_can_be_repeated_for_the_lifetime_after_it_finished(
+    session: Session, principal: PrincipalRef, catalog: CatalogService
+) -> None:
+    finished = NOW + timedelta(seconds=2 * TTL)
+    service = TableUploadService(
+        session,
+        catalog,
+        StorageResolver(session),
+        AllowAllAuthorization(),
+        ttl_seconds=TTL,
+        max_rows=100,
+        clock=lambda: finished,
+    )
+    upload = _begin(service, principal)
+    service.add_part(principal, "dev", "gold.t", upload.id, 0, _ids(5, 1), now=NOW)
+    first = service.commit(principal, "dev", "gold.t", upload.id, now=NOW)
+    later = finished + timedelta(seconds=TTL - 1)
+    assert service.commit(principal, "dev", "gold.t", upload.id, now=later) == first
+
+
+def test_a_part_whose_upload_was_deleted_meanwhile_leaves_no_file(
+    session: Session,
+    principal: PrincipalRef,
+    service: TableUploadService,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    upload = _begin(service, principal)
+    real = table_uploads._ipc_file
+
+    def withdrawn_meanwhile(data: pa.Table) -> bytes:
+        session.execute(delete(TableUpload).where(TableUpload.id == upload.id))
+        session.commit()
+        return real(data)
+
+    monkeypatch.setattr(table_uploads, "_ipc_file", withdrawn_meanwhile)
+    with pytest.raises(NotFoundError) as caught:
+        service.add_part(principal, "dev", "gold.t", upload.id, 0, _ids(0, 1), now=NOW)
+    assert str(caught.value) == UPLOAD_NOT_FOUND.format(upload_id=upload.id)
+    assert _part_files(tmp_path) == []
