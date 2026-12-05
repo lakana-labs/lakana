@@ -1,5 +1,53 @@
 # Changelog
 
+## [0.24.0](https://github.com/lakana-labs/lakana/compare/v0.23.1...v0.24.0) (2026-12-05)
+
+
+### ⚠ BREAKING CHANGES
+
+* **security:** New personal and service-account tokens expire after 90 days unless the request asks for fewer days, or for more up to the instance's maximum (90 days by default). An administrator may raise the maximum, up to 365 days and separately for people and service accounts, and may allow tokens that never expire, only in the web interface (Settings → Sign-in, API tokens) after a passkey touch; a token, the command line's included, may only narrow these rules (`lakana sign-in settings --token-max-days DAYS --service-account-token-max-days DAYS --no-tokens-without-expiry`) and gets 403 for a widening. A token that never expires (`lakana token issue NAME LABEL --expires-in never`, `no_expiry`) is refused unless an administrator allowed it. Tokens issued before this release keep working without expiry; the token lists mark them `exceeds_policy`. Replace them with `lakana token issue` and revoke the old ones. Scripts and CI secrets must now be renewed before their token expires.
+
+### Features
+
+* a glossary in the Catalog, and the language of catalog texts in the user menu ([#832](https://github.com/lakana-labs/lakana/issues/832)) ([#912](https://github.com/lakana-labs/lakana/issues/912)) ([1b11126](https://github.com/lakana-labs/lakana/commit/1b111264b9bf3dd07ff28af55324e3f675c1fe7c))
+* **catalog:** let a SQL table asset change its columns with evolve_schema ([#889](https://github.com/lakana-labs/lakana/issues/889)) ([1915f97](https://github.com/lakana-labs/lakana/commit/1915f971c10f8eb917cf98f8f0f05a11407bb6bd)), closes [#405](https://github.com/lakana-labs/lakana/issues/405)
+* **core:** kind: feature, with an entity key and a time ([#888](https://github.com/lakana-labs/lakana/issues/888)) ([79880b0](https://github.com/lakana-labs/lakana/commit/79880b0ec7f720e0cbcb9e50b686c11570159f73))
+* **core:** let a history table take a new column, filled in place in its current versions ([#890](https://github.com/lakana-labs/lakana/issues/890)) ([06b63f7](https://github.com/lakana-labs/lakana/commit/06b63f719f198befab27d663aa287abfb11e6a39)), closes [#426](https://github.com/lakana-labs/lakana/issues/426)
+* **policy:** compare a timestamptz column with a moment written with its offset ([#887](https://github.com/lakana-labs/lakana/issues/887)) ([15c5dbb](https://github.com/lakana-labs/lakana/commit/15c5dbb07799b5a55478960491bf85937c859ae9)), closes [#175](https://github.com/lakana-labs/lakana/issues/175)
+* **policy:** show the reader's own SQL errors on a table with a row filter or column mask ([#882](https://github.com/lakana-labs/lakana/issues/882)) ([c3f8d52](https://github.com/lakana-labs/lakana/commit/c3f8d529b47d1cb3cdf4dc222060d906000d75a2)), closes [#176](https://github.com/lakana-labs/lakana/issues/176)
+* search from Ctrl K and a results page, with counts per kind ([#832](https://github.com/lakana-labs/lakana/issues/832)) ([#914](https://github.com/lakana-labs/lakana/issues/914)) ([b0079f4](https://github.com/lakana-labs/lakana/commit/b0079f4ce953770a91c3f9ce02d6ce7a8c642cf7))
+* **security:** expire new API tokens after 90 days, with an instance-wide maximum ([db6323c](https://github.com/lakana-labs/lakana/commit/db6323c631f6b4ce1a6e96e7b8fcb4cb9835125c))
+* **security:** warn at deploy when a project file looks like it holds a credential ([#898](https://github.com/lakana-labs/lakana/issues/898)) ([9547b07](https://github.com/lakana-labs/lakana/commit/9547b07750996e92746cb642086cf2ec69932a6c)), closes [#561](https://github.com/lakana-labs/lakana/issues/561)
+* **ui:** follow-ups from the [#832](https://github.com/lakana-labs/lakana/issues/832) look-and-use review ([#931](https://github.com/lakana-labs/lakana/issues/931)) ([8cb3783](https://github.com/lakana-labs/lakana/commit/8cb37838c48aa932f0c8f4d25e03bd4cc05c1456)), closes [#930](https://github.com/lakana-labs/lakana/issues/930)
+* **ui:** impact, used by, join paths, check and signal history on the table page ([#832](https://github.com/lakana-labs/lakana/issues/832)) ([#903](https://github.com/lakana-labs/lakana/issues/903)) ([9df8315](https://github.com/lakana-labs/lakana/commit/9df8315cfac219548e28cbc27e59cff2ab53f658))
+* **ui:** package indexes, project versions and worker caches in Settings and Jobs ([#832](https://github.com/lakana-labs/lakana/issues/832)) ([#910](https://github.com/lakana-labs/lakana/issues/910)) ([ef0fb02](https://github.com/lakana-labs/lakana/commit/ef0fb02e8f9ea7fc9573ec8c55b1b85efbade795))
+* **ui:** send a test, a run's notifications and a task's history on the Jobs pages ([#832](https://github.com/lakana-labs/lakana/issues/832)) ([#907](https://github.com/lakana-labs/lakana/issues/907)) ([4372546](https://github.com/lakana-labs/lakana/commit/4372546f31e95c9ac5c564130277086b62593bd5))
+
+
+### Bug Fixes
+
+* clear the open code-scanning alerts and stop secret scanning on the vendored gitleaks rules ([#916](https://github.com/lakana-labs/lakana/issues/916)) ([08c8786](https://github.com/lakana-labs/lakana/commit/08c87866e4a1c9a9ebbc3b2edd21c02758dfbee5))
+* keep opentelemetry-api below 1.46, which breaks FastAPI's request telemetry ([#933](https://github.com/lakana-labs/lakana/issues/933)) ([0d08f93](https://github.com/lakana-labs/lakana/commit/0d08f9392387c4dc9895ec4b388e37ae2482c770))
+* **query:** rename names with a dot inside one part; refuse queries of their tables until then ([#900](https://github.com/lakana-labs/lakana/issues/900)) ([16c761a](https://github.com/lakana-labs/lakana/commit/16c761aac9ac3968ed1dcbfe79790deffde2c5a4)), closes [#563](https://github.com/lakana-labs/lakana/issues/563)
+* refuse a VALUES list with a JOIN the way sqlglot 30.36 reads it ([#937](https://github.com/lakana-labs/lakana/issues/937)) ([c0ae3c4](https://github.com/lakana-labs/lakana/commit/c0ae3c48dd1784f4e499d93362cfc2b9d00b9b10))
+* **security:** upgrade libzstd1 in the server and task images ([#917](https://github.com/lakana-labs/lakana/issues/917)) ([c5896df](https://github.com/lakana-labs/lakana/commit/c5896df3db651fb1ff50802bbff9806b59bd4544))
+* **ui:** take cross-spawn 7.1.2 for GHSA-ghv9-86vm-4v8m ([#896](https://github.com/lakana-labs/lakana/issues/896)) ([3aad2c1](https://github.com/lakana-labs/lakana/commit/3aad2c16bb6a8357458d40b6e130689f3778e288))
+
+
+### Documentation
+
+* the API reference follow-ups: field texts, data classes, lists, one credential note ([#883](https://github.com/lakana-labs/lakana/issues/883)) ([1fb2cf8](https://github.com/lakana-labs/lakana/commit/1fb2cf8c1c374983e2ac31958cb726b4ae89f478)), closes [#654](https://github.com/lakana-labs/lakana/issues/654)
+* the roadmap adds M11, ease of use, before M10 ([#885](https://github.com/lakana-labs/lakana/issues/885)) ([97d87b7](https://github.com/lakana-labs/lakana/commit/97d87b73791ee9a9aa1a446509c59f99b9749bda))
+* the roadmap says M7 shipped in 0.23.1 and puts spatial data first after v1.0.0 ([#879](https://github.com/lakana-labs/lakana/issues/879)) ([b9717c0](https://github.com/lakana-labs/lakana/commit/b9717c0e0c7f01691d7c40685147467b095958ef))
+
+
+### Dependencies
+
+* bump the images group with 2 updates ([#919](https://github.com/lakana-labs/lakana/issues/919)) ([062d2f3](https://github.com/lakana-labs/lakana/commit/062d2f3cfdcc59331c09a39155fb1aa428981013))
+* bump the python group across 1 directory with 10 updates ([#939](https://github.com/lakana-labs/lakana/issues/939)) ([950ba72](https://github.com/lakana-labs/lakana/commit/950ba72beaadfcac464854d028027613460cebb8))
+* bump the ui-runtime group across 1 directory with 4 updates ([#920](https://github.com/lakana-labs/lakana/issues/920)) ([7e7d445](https://github.com/lakana-labs/lakana/commit/7e7d445a3fa1395c00ebc863cb1e65dbca4e6050))
+* bump ty from 0.0.109 to 1.0.0 ([#928](https://github.com/lakana-labs/lakana/issues/928)) ([7e42bd9](https://github.com/lakana-labs/lakana/commit/7e42bd9b67290594731296687aa8b3b8a83a2eeb))
+
 ## [0.23.1](https://github.com/lakana-labs/lakana/compare/v0.23.0...v0.23.1) (2026-11-29)
 
 
