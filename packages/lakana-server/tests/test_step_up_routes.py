@@ -1230,6 +1230,10 @@ NO_STEP_UP: dict[tuple[str, str], str] = {
         "DELETE",
         "/api/v1/environments/{env}/namespaces/{path}/artifacts/{name}/uploads/{upload_id}",
     ): "data operation under existing rights",
+    (
+        "POST",
+        "/api/v1/environments/{env}/namespaces/{path}/models/{name}/uploads/{upload_id}/commit",
+    ): "data operation under existing rights: only a model's own task token may send it",
 }
 """Every other write of `/api/v1` and why it needs no step-up: it removes access, operates or
 writes existing work under the caller's own rights, or reads."""
