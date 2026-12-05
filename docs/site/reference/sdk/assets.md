@@ -7,7 +7,7 @@ Part of the [Python SDK reference](index.md). The classes its methods return are
 
 ## `lakana.asset`
 
-Signature: `lakana.asset(function: object = None, /, *, inputs: Mapping[str, str | TrainingSet] | None = None, description: str | None = None, label: str | None = None, owner: str | None = None, tags: Iterable[str] = (), materialize: str | None = None, columns: Mapping[str, str | Mapping[str, str]] | None = None, retries: int | None = None, retry_delay: int | str | None = None, timeout: int | str | None = None, output: str = 'table', keep_versions: int | None = None, decimals: str = 'float', connections: Iterable[str] = (), write: str = 'replace', key: Iterable[str] | str = (), watermark: str | None = None, evolve_schema: bool | None = False, valid_from: str | None = None, close_missing: bool | None = None, kind: str | None = None, grain: str | None = None, time: str | None = None, references: Mapping[str, str | Mapping[str, str]] | None = None, checks: Mapping[str, str] | None = None, measures: Mapping[str, Mapping[str, object]] | None = None, health: str | bool | Mapping[str, object] | None = None) -> Callable[[F], F]`
+Signature: `lakana.asset(function: object = None, /, *, inputs: Mapping[str, str | TrainingSet | Batched] | None = None, description: str | None = None, label: str | None = None, owner: str | None = None, tags: Iterable[str] = (), materialize: str | None = None, columns: Mapping[str, str | Mapping[str, str]] | None = None, retries: int | None = None, retry_delay: int | str | None = None, timeout: int | str | None = None, output: str = 'table', keep_versions: int | None = None, decimals: str = 'float', connections: Iterable[str] = (), write: str = 'replace', key: Iterable[str] | str = (), watermark: str | None = None, evolve_schema: bool | None = False, valid_from: str | None = None, close_missing: bool | None = None, kind: str | None = None, grain: str | None = None, time: str | None = None, references: Mapping[str, str | Mapping[str, str]] | None = None, checks: Mapping[str, str] | None = None, measures: Mapping[str, Mapping[str, object]] | None = None, health: str | bool | Mapping[str, object] | None = None) -> Callable[[F], F]`
 
 Declare a Python asset; returns the function unchanged with its metadata attached.
 
@@ -16,7 +16,7 @@ Every argument must be a literal in the source file: deploy reads the decorator 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `function` | `object` | `None` | Never pass this. It only catches a bare ``@asset``. |
-| `inputs` | `Mapping[str, str | TrainingSet] | None` | `None` | Parameter name → dotted table name, or a `training_set` joined point in time. |
+| `inputs` | `Mapping[str, str | TrainingSet | Batched] | None` | `None` | Parameter name → dotted table name, or a `training_set` joined point in time; either may be wrapped in `batched` to arrive in batches (one input at most). |
 | `description` | `str | None` | `None` | Human description. |
 | `label` | `str | None` | `None` | A short name for the table in the project's main language: one line, at most 100 characters. |
 | `owner` | `str | None` | `None` | Owning team or person. |
@@ -49,7 +49,28 @@ Returns: `callable`. A decorator that sets `ASSET_ATTRIBUTE` on the function.
 | Error | When |
 |---|---|
 | `TypeError` | For ``@asset`` without parentheses. |
-| `ValueError` | For an `output` other than ``table`` or ``artifact``, a `materialize` other than ``table``, `materialize` or `columns` on an artifact asset, and a `keep_versions` that is not an integer from 1 to 2147483647 or that is given without ``output="artifact"``, a `decimals` other than ``float`` or ``exact``, a `connections` that is not a list of valid, distinct names or holds more than 16, a `write`, `key` or `watermark` deploy would refuse (also any of them on an artifact asset), an `evolve_schema` that is not a boolean, or is ``True`` on an artifact asset or with an append, a merge or a history write, ``write="history"`` without ``kind="dimension"`` or ``kind="feature"``, a `valid_from` or `close_missing` that deploy would refuse, and a `kind`, `grain`, `time`, `references`, `checks`, `measures` or `health` deploy would refuse (also any of them on an artifact asset). |
+| `ValueError` | For an `output` other than ``table`` or ``artifact``, a `materialize` other than ``table``, `materialize` or `columns` on an artifact asset, and a `keep_versions` that is not an integer from 1 to 2147483647 or that is given without ``output="artifact"``, a `decimals` other than ``float`` or ``exact``, a `connections` that is not a list of valid, distinct names or holds more than 16, a `write`, `key` or `watermark` deploy would refuse (also any of them on an artifact asset), an `evolve_schema` that is not a boolean, or is ``True`` on an artifact asset or with an append, a merge or a history write, ``write="history"`` without ``kind="dimension"`` or ``kind="feature"``, a `valid_from` or `close_missing` that deploy would refuse, and a `kind`, `grain`, `time`, `references`, `checks`, `measures` or `health` deploy would refuse (also any of them on an artifact asset), and two `batched` inputs. The decorator it returns raises it for a generator function (one that yields) with ``output="artifact"``, a write other than ``replace`` or ``append``, or `connections`. |
+
+## `lakana.batched`
+
+Signature: `lakana.batched(source: str | TrainingSet, *, rows: int = 100000) -> Batched`
+
+Declare an input that arrives in batches: for an input larger than the task's memory.
+
+By default an input arrives whole, as one ``polars.DataFrame``. Wrapped in `batched`, the function's parameter is an iterable instead: a ``for`` loop over it gets one DataFrame of at most `rows` rows per batch, read from the server only when the loop asks for it, so memory holds one batch at a time. It can be read once. Only one input of an asset can be batched; the others arrive whole.
+
+Write it as the value of an input of `asset`, with literals only, since deploy reads it without running the file. With ``inputs={"rows": lakana.batched("silver.customers", rows=50_000)}`` the body ``for frame in rows: yield frame.select("customer_id", score=...)`` scores a table larger than memory: a function that yields writes its table in batches, committed as one new version of the table.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `source` | `str | TrainingSet` | required | The table or view, such as ``"gold.customers"``, or a `training_set`. |
+| `rows` | `int` | `100000` | The most rows of one batch: from 1,000 to 1,000,000, 100,000 by default. A batch of wide rows may hold fewer, so that it stays at most 64 MiB. |
+
+Returns: `Batched`. What was given.
+
+| Error | When |
+|---|---|
+| `ValueError` | For a `source` that is neither a dotted name of two or more parts nor a `TrainingSet`, and for `rows` that is not an integer from 1,000 to 1,000,000. |
 
 ## `lakana.output_dir`
 

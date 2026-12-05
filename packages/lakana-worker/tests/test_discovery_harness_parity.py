@@ -30,6 +30,7 @@ import pytest
 from lakana import assets as sdk_assets
 from lakana import runner
 from lakana.assets import ASSET_ATTRIBUTE
+from lakana_core.batches import DEFAULT_BATCH_ROWS, MAX_BATCH_ROWS, MIN_BATCH_ROWS
 from lakana_core.connections.kinds import NAME
 from lakana_core.projects.asset_model import (
     EVOLVE_NEEDS_REPLACE,
@@ -49,6 +50,7 @@ from lakana_core.projects.asset_model import (
     TIME_NEEDS_KIND,
     TIME_WITH_HISTORY,
     WRITE_CHOICES,
+    BatchedDecl,
     ParsedAsset,
     TrainingSetDecl,
     key_issues,
@@ -1100,3 +1102,149 @@ def test_the_most_names_are_accepted_by_both() -> None:
     parsed = _discovered(source)
     assert parsed is not None
     assert len(parsed.training_sets[0][1].features) == MAX_FEATURE_NAMES
+
+
+def test_the_batch_limits_are_the_same_in_core_and_the_sdk() -> None:
+    assert (sdk_assets.MIN_BATCH_ROWS, sdk_assets.MAX_BATCH_ROWS) == (
+        MIN_BATCH_ROWS,
+        MAX_BATCH_ROWS,
+    )
+    assert sdk_assets.DEFAULT_BATCH_ROWS == DEFAULT_BATCH_ROWS == 100_000
+    assert sdk_assets.Batched.__dataclass_fields__["rows"].default == DEFAULT_BATCH_ROWS
+
+
+_BATCHED = """\
+import lakana
+
+
+@lakana.asset(inputs={"rows": lakana.batched(ARGS), "other": "gold.o"}, output="artifact")
+def scores(rows, other):
+    return None
+"""
+
+
+@pytest.mark.parametrize(
+    ("args", "decl"),
+    [
+        ('"gold.c"', BatchedDecl("rows", DEFAULT_BATCH_ROWS)),
+        ('"gold.c", rows=1000', BatchedDecl("rows", 1000)),
+        ('lakana.training_set(spine="gold.s", features=["gold.f"]), rows=1000000', None),
+    ],
+)
+def test_a_batched_input_is_read_alike_by_deploy_and_the_decorator(
+    args: str, decl: BatchedDecl | None
+) -> None:
+    source = _BATCHED.replace("ARGS", args)
+    parsed = _discovered(source)
+    assert parsed is not None
+    namespace: dict[str, object] = {"__name__": "parity"}
+    exec(compile(source, _PATH, "exec"), namespace)  # nosec B102 -- the test's own literal
+    declared = getattr(namespace["scores"], ASSET_ATTRIBUTE).inputs["rows"]
+    assert parsed.batched == BatchedDecl("rows", declared.rows)
+    if decl is not None:
+        assert parsed.batched == decl
+        assert parsed.inputs == (("rows", declared.source), ("other", "gold.o"))
+    else:
+        assert parsed.training_sets == (
+            ("rows", TrainingSetDecl(declared.source.spine, declared.source.features, None)),
+        )
+
+
+_BATCHED_REFUSALS = {
+    "source-one-part": '"customers"',
+    "source-empty-part": '"gold."',
+    "source-slash": '"gold/x.c"',
+    "source-format-character": '"gold.c\\u200b"',
+    "source-number": "3",
+    "source-none": "None",
+    "source-list": '["gold.c"]',
+    "rows-too-few": '"gold.c", rows=999',
+    "rows-too-many": '"gold.c", rows=1000001',
+    "rows-negative": '"gold.c", rows=-1',
+    "rows-text": '"gold.c", rows="5000"',
+    "rows-float": '"gold.c", rows=5000.0',
+    "rows-bool": '"gold.c", rows=True',
+    "rows-none": '"gold.c", rows=None',
+    "rows-huge": '"gold.c", rows=' + "9" * 30,
+}
+"""Every refusal of `batched`, as its arguments; deploy refuses each with the SDK's text."""
+
+
+@pytest.mark.parametrize("name", sorted(_BATCHED_REFUSALS))
+def test_deploy_refuses_a_batched_input_with_the_sdk_s_words(name: str) -> None:
+    source = _BATCHED.replace("ARGS", _BATCHED_REFUSALS[name])
+    refusal = _call(source)
+    assert refusal is not None
+    assert _deploy_messages(source) == [f"input 'rows': {refusal}"]
+
+
+def test_deploy_refuses_two_batched_inputs_with_the_sdk_s_words() -> None:
+    source = _BATCHED.replace('"other": "gold.o"', '"other": lakana.batched("gold.o")').replace(
+        "ARGS", '"gold.c"'
+    )
+    refusal = _call(source)
+    assert refusal is not None
+    assert _deploy_messages(source) == [refusal]
+
+
+_GENERATORS = {
+    "yields": ("    yield rows\n", True),
+    "yields-from": ("    yield from [rows]\n", True),
+    "yields-in-a-loop": ("    for frame in rows:\n        yield frame\n", True),
+    "yields-after-return": ("    return rows\n    yield rows\n", True),
+    "yields-in-a-default": (
+        "    def inner(a=(yield rows)):\n        pass\n    return inner\n",
+        True,
+    ),
+    "yields-in-a-decorator": (
+        "    @(yield rows)\n    def inner():\n        pass\n",
+        True,
+    ),
+    "yields-in-a-class-keyword": (
+        "    class K(metaclass=(yield rows)):\n        pass\n",
+        True,
+    ),
+    "yields-in-a-lambda-default": ("    f = lambda a=(yield rows): a\n", True),
+    "returns": ("    return rows\n", False),
+    "nested-function": ("    def inner():\n        yield rows\n    return inner\n", False),
+    "nested-lambda": ("    f = lambda: (yield rows)\n    return f\n", False),
+    "nested-class": (
+        "    class K:\n        def m(self):\n            yield rows\n    return K\n",
+        False,
+    ),
+    "generator-expression": ("    return list(x for x in rows)\n", False),
+}
+"""Function bodies, and whether the function is a generator."""
+
+
+@pytest.mark.parametrize("name", sorted(_GENERATORS))
+def test_deploy_and_the_harness_agree_on_what_yields(name: str) -> None:
+    body, expected = _GENERATORS[name]
+    source = "import lakana\n\n\n@lakana.asset(inputs={'rows': 'gold.c'})\ndef scores(rows):\n"
+    source += body
+    parsed = _discovered(source)
+    assert parsed is not None
+    namespace: dict[str, object] = {"__name__": "parity"}
+    exec(compile(source, _PATH, "exec"), namespace)  # nosec B102 -- the test's own literal
+    function = namespace["scores"]
+    assert inspect.isgeneratorfunction(function) is parsed.yields is expected
+
+
+_GENERATOR_REFUSALS = {
+    "merge": 'write="merge", key=["id"]',
+    "history": 'write="history", key=["id"], kind="dimension", grain="g"',
+    "artifact": 'output="artifact"',
+    "connections": 'connections=["files"]',
+}
+
+
+@pytest.mark.parametrize("name", sorted(_GENERATOR_REFUSALS))
+def test_deploy_refuses_a_generator_with_the_sdk_s_words(name: str) -> None:
+    source = (
+        "import lakana\n\n\n"
+        f"@lakana.asset(inputs={{'rows': 'gold.c'}}, {_GENERATOR_REFUSALS[name]})\n"
+        "def scores(rows):\n    yield rows\n"
+    )
+    refusal = _call(source)
+    assert refusal is not None
+    assert _deploy_messages(source) == [refusal]

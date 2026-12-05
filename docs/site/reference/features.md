@@ -276,7 +276,10 @@ set's name, such as
 - At most 100 names in `features` and 16 distinct feature tables (each is one join).
 - A training set is read whole into the task's memory, so its size is bounded by the query
   result limit. Over it, or when the worker runs out of memory, the run says to use a smaller
-  spine (fewer rows or a narrower time range) or fewer features or columns.
+  spine (fewer rows or a narrower time range) or fewer features or columns. A training set larger
+  than that can be read in batches instead: wrap it in `lakana.batched(...)`, as in
+  `inputs={"train": lakana.batched(lakana.training_set(spine=..., features=[...]), rows=50_000)}`,
+  and train one batch at a time ([Batches](python-assets.md#batches)).
 - The resolution is frozen at deploy: the key and time of another repository's feature table are
   read from its current deploy. After a change there, deploy this project again.
 
@@ -320,5 +323,6 @@ A project in which an asset declares `kind: feature`, `time:` or a training set 
 version 15, which needs workers of the release that introduced it or later; every other project
 keeps its version. A task with a training set gets task description version 5, which a project
 locked with an earlier `lakana` refuses, naming the field: lock it with the `lakana` of this
-release. Upgrade the server and every worker first
+release. A training set read in batches (`lakana.batched`) makes it version 16 and description
+version 6 ([Batches](python-assets.md#batches)). Upgrade the server and every worker first
 ([Notes for the next release](../explanation/upgrades.md#notes-for-the-next-release)).

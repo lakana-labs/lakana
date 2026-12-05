@@ -11,7 +11,7 @@ import pytest
 
 import lakana
 import lakana.assets
-from lakana.assets import ASSET_ATTRIBUTE, AssetSpec, TrainingSet, asset
+from lakana.assets import ASSET_ATTRIBUTE, AssetSpec, Batched, TrainingSet, asset
 
 
 def test_decorator_returns_the_function_with_metadata() -> None:
@@ -1082,3 +1082,137 @@ def test_a_training_set_refuses_what_deploy_refuses(kwargs: dict[str, Any], mess
 def test_training_set_takes_keywords_only() -> None:
     with pytest.raises(TypeError, match="positional"):
         cast("Any", lakana.training_set)("gold.s", ["gold.f"])
+
+
+_BATCHED_SOURCE = (
+    'batched() takes a table or view name, such as "gold.customers", or lakana.training_set(...)'
+)
+
+
+def test_batched_keeps_what_it_was_given() -> None:
+    assert lakana.batched("gold.customers") == Batched("gold.customers", 100_000)
+    assert lakana.batched("gold.customers", rows=5_000) == Batched("gold.customers", 5_000)
+    assert (lakana.assets.MIN_BATCH_ROWS, lakana.assets.MAX_BATCH_ROWS) == (1_000, 1_000_000)
+    assert lakana.assets.DEFAULT_BATCH_ROWS == 100_000
+    assert lakana.batched("gold.c", rows=1_000).rows == 1_000
+    assert lakana.batched("gold.c", rows=1_000_000).rows == 1_000_000
+
+
+def test_batched_wraps_a_training_set() -> None:
+    ts = lakana.training_set(spine="gold.s", features=["gold.f"])
+    wrapped = lakana.batched(ts, rows=2_000)
+    assert wrapped == Batched(ts, 2_000)
+
+    @lakana.asset(inputs={"train": wrapped, "other": "gold.o"}, output="artifact")
+    def model(train: object, other: object) -> None:
+        return None
+
+    assert getattr(model, ASSET_ATTRIBUTE).inputs == {"train": wrapped, "other": "gold.o"}
+
+
+def test_batched_is_exported() -> None:
+    assert "batched" in lakana.__all__
+    assert lakana.batched is lakana.assets.batched
+
+
+@pytest.mark.parametrize(
+    ("source", "rows", "message"),
+    [
+        ("customers", 1_000, _BATCHED_SOURCE),
+        ("gold.", 1_000, _BATCHED_SOURCE),
+        ("gold/x.c", 1_000, _BATCHED_SOURCE),
+        (3, 1_000, _BATCHED_SOURCE),
+        (None, 1_000, _BATCHED_SOURCE),
+        (["gold.c"], 1_000, _BATCHED_SOURCE),
+        ("gold.c", 999, "rows= must be from 1000 to 1000000, not 999"),
+        ("gold.c", 1_000_001, "rows= must be from 1000 to 1000000, not 1000001"),
+        ("gold.c", 0, "rows= must be from 1000 to 1000000, not 0"),
+        ("gold.c", "5000", "rows= must be from 1000 to 1000000, not '5000'"),
+        ("gold.c", 5000.0, "rows= must be from 1000 to 1000000, not 5000.0"),
+        ("gold.c", True, "rows= must be from 1000 to 1000000, not True"),
+        ("gold.c", 2**70, "rows= must be from 1000 to 1000000, not a number too large to show"),
+    ],
+)
+def test_batched_refuses_what_deploy_refuses(source: object, rows: object, message: str) -> None:
+    with pytest.raises(ValueError, match=re.escape(message)) as caught:
+        lakana.batched(cast("Any", source), rows=cast("Any", rows))
+    assert str(caught.value) == message
+
+
+def test_batched_takes_rows_by_keyword_only() -> None:
+    with pytest.raises(TypeError, match="positional"):
+        cast("Any", lakana.batched)("gold.c", 5_000)
+
+
+def test_two_batched_inputs_are_refused() -> None:
+    with pytest.raises(ValueError, match="both batched") as caught:
+        lakana.asset(
+            inputs={
+                "a": lakana.batched("gold.a"),
+                "plain": "gold.p",
+                "b": lakana.batched("gold.b"),
+            }
+        )
+    assert str(caught.value) == (
+        "inputs 'a' and 'b' are both batched; only one input can arrive in batches, read the "
+        "others whole"
+    )
+
+
+_YIELDS_WRITE = (
+    'a function that yields batches writes with write="replace" or write="append"; '
+    'write="{write}" needs every row at once: return one DataFrame instead'
+)
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"write": "merge", "key": ["id"]}, _YIELDS_WRITE.format(write="merge")),
+        (
+            {"write": "history", "key": ["id"], "kind": "dimension", "grain": "one customer"},
+            _YIELDS_WRITE.format(write="history"),
+        ),
+        (
+            {"output": "artifact"},
+            "an artifact asset returns one path; it cannot yield. Return the path, or write a "
+            "table",
+        ),
+        (
+            {"connections": ["files"]},
+            "an asset that declares connections returns one DataFrame (the files it read are "
+            "recorded with it); it cannot yield",
+        ),
+    ],
+)
+def test_a_generator_may_not_merge(options: dict[str, Any], message: str) -> None:
+    """A generator writes by replace or append only; an artifact or a connection cannot yield."""
+    decorate = lakana.asset(inputs={"rows": "gold.c"}, **options)
+
+    def score(rows: object) -> Iterator[object]:
+        yield rows
+
+    with pytest.raises(ValueError, match=re.escape(message)) as caught:
+        decorate(score)
+    assert str(caught.value) == message
+
+
+@pytest.mark.parametrize("write", ["replace", "append"])
+def test_a_generator_may_replace_or_append(write: str) -> None:
+    options: dict[str, Any] = {"write": write}
+    if write == "append":
+        options["watermark"] = "at"
+
+    @lakana.asset(inputs={"rows": lakana.batched("gold.c")}, **options)
+    def score(rows: object) -> Iterator[object]:
+        yield rows
+
+    assert getattr(score, ASSET_ATTRIBUTE).write == write
+
+
+def test_a_function_that_returns_may_take_a_batched_input_and_write_anything() -> None:
+    @lakana.asset(inputs={"rows": lakana.batched("gold.c")}, write="merge", key=["id"])
+    def score(rows: object) -> object:
+        return rows
+
+    assert getattr(score, ASSET_ATTRIBUTE).write == "merge"

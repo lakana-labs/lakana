@@ -143,7 +143,11 @@ def catalog(session: Session, principal: PrincipalRef, tmp_path: Path) -> Catalo
 def _service(
     session: Session, catalog: CatalogService, *, max_rows: int = 1_000_000
 ) -> TableUploadService:
-    """Build the upload service over `catalog`, allowing everything.
+    """Build the upload service over `catalog`, allowing everything, on a clock fixed at `NOW`.
+
+    The service's own clock bounds a committed upload's lifetime (`max(now, clock)`), so a clock
+    left on the wall time would make every test that sweeps after a commit depend on the day it
+    runs: after `NOW`, the commit outlives the sweep's `now`.
 
     Parameters
     ----------
@@ -166,6 +170,7 @@ def _service(
         AllowAllAuthorization(),
         ttl_seconds=TTL,
         max_rows=max_rows,
+        clock=lambda: NOW,
     )
 
 
