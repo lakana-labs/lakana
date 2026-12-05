@@ -137,6 +137,10 @@ directory, the parameter is a directory.
 The parameter name of an artifact input (`model` here) must be letters, digits and underscores, at
 most 128 characters. The deploy refuses any other name and tells you to rename it.
 
+A table of customers too large for the task's memory can be scored in batches: read it with
+`lakana.batched(...)` and yield the scores batch by batch
+([Score a large table in batches](score-a-large-table.md)).
+
 ## 4. Deploy and run
 
 Commit both files and the new `uv.lock`, and deploy, as in "Deploy, dry-run, roll back" in

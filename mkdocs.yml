@@ -125,6 +125,7 @@ nav:
       - Models and artifacts:
           - how-to/models-with-scikit-learn.md
           - how-to/build-a-training-set.md
+          - how-to/score-a-large-table.md
           - how-to/inspect-and-download-artifact-versions.md
           - how-to/limit-artifact-versions.md
           - how-to/delete-an-artifact-version.md

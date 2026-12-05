@@ -209,6 +209,15 @@ back to the release before, the parts of uploads open at that moment stay in sto
 `_artifacts/table-uploads/`, which it neither reads nor deletes: delete that directory. See
 [More rows than one request](../reference/load.md#more-rows-than-one-request).
 
+### Python assets can read and write in batches
+
+A Python asset can read an input in batches (`lakana.batched`) and yield its result in batches,
+for a table larger than the task's memory. Its project deploys manifest version 16 and its tasks
+get task description version 6: upgrade the server and every worker first, and lock the project
+with the `lakana` of this release (an earlier `lakana` refuses the description and says which
+field). Every other project keeps its versions. See [Batches](../reference/python-assets.md#batches)
+and [Score a large table in batches](../how-to/score-a-large-table.md).
+
 ### New API tokens expire after 90 days (breaking)
 
 No migration. A personal or service-account token issued from this release on expires: after 90

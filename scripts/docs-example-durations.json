@@ -1,6 +1,7 @@
 {
  "access-file": 20.2,
  "audit-export": 21.6,
+ "batched-scoring": 47,
  "bind-a-secret": 14,
  "check-your-data": 129.2,
  "connect-a-repository": 16.4,

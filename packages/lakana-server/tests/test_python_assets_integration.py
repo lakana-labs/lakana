@@ -31,11 +31,14 @@ import uuid
 import zipfile
 from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, replace
+from datetime import timedelta
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pyarrow as pa
 import pytest
+from pyiceberg.catalog.rest import RestCatalog
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -47,7 +50,9 @@ from lakana._models import Run as SdkRun
 from lakana.cli.app import build_app
 from lakana.errors import DeployFailed, NotFound, QueryFailed
 from lakana.errors import PermissionDenied as SdkPermissionDenied
+from lakana_core.catalog.result_parts_sweep import sweep_task_result_parts
 from lakana_core.catalog.service import Rollback
+from lakana_core.catalog.table_uploads import sweep_table_uploads
 from lakana_core.db import create_engine, db_now
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.models import (
@@ -73,6 +78,7 @@ from lakana_core.runs.checks import ROLLBACK_SENTENCES, results_of_task, verdict
 from lakana_core.runs.checks import failure_message as check_failure_message
 from lakana_core.runs.store import scheduler_tick
 from lakana_core.secrets.keys import EnvKeyProvider
+from lakana_core.storage.resolver import StorageResolver
 from lakana_server.app import create_app
 from lakana_worker.deploy import DeploySettings
 from lakana_worker.index_credentials import resolve_index_access
@@ -2839,3 +2845,265 @@ def test_a_training_set_reads_as_the_run_principal(stack: _Stack, training: _Pro
     assert task.failure is not None and task.failure.error_type == "InputError", task.failure
     assert len(_attempts(stack, run.id, "gold.churn_training_frame")) == 1
     assert admin.tables.get(env, "gold.churn_training_frame").snapshot_id == snapshot
+
+
+_CUSTOMERS = """\
+/* lakana
+description: Twelve thousand customers, generated.
+*/
+SELECT
+  range AS customer_id,
+  range % 7 AS segment,
+  'c' || CAST(range AS VARCHAR) AS email
+FROM range(12000)
+"""
+
+_BATCHED_SCORES = '''\
+"""Score each customer, one batch at a time; fail on batch 1 while the gate file exists."""
+
+from pathlib import Path
+
+import polars as pl
+
+import lakana
+
+
+@lakana.asset(inputs={"rows": lakana.batched("silver.customers", rows=5_000)}, retries=1)
+def scores(rows):
+    gate = Path(GATE)
+    for number, frame in enumerate(rows):
+        print("batch rows:", frame.height)
+        if number == 1 and gate.exists():
+            gate.unlink()
+            raise RuntimeError("the model failed on batch 1")
+        yield frame.select("customer_id", "segment", "email", score=pl.col("segment") * 2)
+'''
+
+
+@dataclass(frozen=True)
+class _Batched:
+    """The deployed project of the batched tests, with its gate.
+
+    Parameters
+    ----------
+    project
+        The deployed project.
+    gate
+        While this file exists, the next attempt of `gold.scores` fails on its batch 1 and
+        removes it.
+    """
+
+    project: _Project
+    gate: Path
+
+
+@pytest.fixture
+def batched(stack: _Stack, wheelhouse: Path, tmp_path: Path) -> _Batched:
+    """Deploy a project whose Python asset reads 12,000 rows in batches of 5,000 and yields.
+
+    Parameters
+    ----------
+    stack
+        The stack.
+    wheelhouse
+        The offline wheel directory.
+    tmp_path
+        Holds the gate file.
+
+    Returns
+    -------
+    _Batched
+        The project, deployed in an environment of its own, and its gate (closed).
+    """
+    gate = tmp_path / "fail-batch-1"
+    files = {
+        "assets/silver/customers.sql": _CUSTOMERS,
+        "assets/gold/scores.py": _BATCHED_SCORES.replace("GATE", repr(str(gate))),
+    }
+    return _Batched(_deploy(stack, wheelhouse, files), gate)
+
+
+def _snapshots(stack: _Stack, env: str, table: str) -> list[int]:
+    """List a table's snapshots, oldest first, through the Iceberg REST catalog.
+
+    Parameters
+    ----------
+    stack
+        The stack.
+    env
+        The environment.
+    table
+        The dotted table name.
+
+    Returns
+    -------
+    list of int
+        The snapshot ids.
+    """
+    options: dict[str, Any] = stack.services.storage["options"]  # ty: ignore[invalid-assignment]
+    catalog = RestCatalog(name="lakana", uri=stack.url, prefix=env, token=TOKEN, **options)
+    return [snapshot.snapshot_id for snapshot in catalog.load_table(table).metadata.snapshots]
+
+
+def _staged(stack: _Stack, env: str) -> list[str]:
+    """Sweep what a run's batches left, as the worker's housekeeping does, then list the rest.
+
+    Parameters
+    ----------
+    stack
+        The stack.
+    env
+        The environment.
+
+    Returns
+    -------
+    list of str
+        The result parts and staged upload parts still in the environment's storage (a whole
+        query result, `result.arrow`, is another matter and is not listed).
+    """
+    with Session(stack.db) as session:
+        resolver = StorageResolver(session, stack.engine.key_provider)
+        sweep_task_result_parts(session, resolver)
+        sweep_table_uploads(session, resolver, now=db_now(session) + timedelta(days=30))
+        storage = resolver.for_environment(env).storage
+        return [
+            stored.path
+            for prefix in ("_artifacts/queries/", "_artifacts/table-uploads/")
+            for stored in storage.list_objects(prefix)
+            if stored.path.rsplit("/", 1)[-1].startswith("part-")
+        ]
+
+
+def _batch_sizes(stack: _Stack, env: str, run_id: str) -> list[int]:
+    """Read the batch sizes the function printed, in the order it got them.
+
+    Parameters
+    ----------
+    stack
+        The stack.
+    env
+        The environment.
+    run_id
+        The run.
+
+    Returns
+    -------
+    list of int
+        The rows of each batch, over every attempt.
+    """
+    log = stack.admin.runs.log(env, run_id, "gold.scores").text
+    return [int(line.split("batch rows:")[1]) for line in log.splitlines() if "batch rows:" in line]
+
+
+@pytest.mark.integration
+def test_a_table_is_scored_in_batches(stack: _Stack, batched: _Batched) -> None:
+    """12,000 rows arrive as 5,000, 5,000 and 2,000; the table gets them in one snapshot."""
+    admin, env, repo = stack.admin, batched.project.environment, batched.project.repository
+    stack.succeed(env, admin.runs.start(env, repo, select=["silver.customers"]).id)
+    run = admin.runs.start(env, repo, select=["gold.scores"])
+    stack.succeed(env, run.id)
+    assert _batch_sizes(stack, env, run.id) == [5_000, 5_000, 2_000]
+    assert stack.sql("SELECT count(*) AS n, sum(score) AS s FROM gold.scores", env) == [
+        {"n": 12_000, "s": sum(2 * (i % 7) for i in range(12_000))}
+    ]
+    first = _snapshots(stack, env, "gold.scores")
+    assert len(first) == 1
+    again = admin.runs.start(env, repo, select=["gold.scores"])
+    stack.succeed(env, again.id)
+    second = _snapshots(stack, env, "gold.scores")
+    assert len(second) == 2 and second[0] == first[0]
+    lineage = admin.tables.lineage(env, "gold.scores")
+    by_id = {node.id: node.name for node in lineage.nodes}
+    assert {by_id[e.source_id] for e in lineage.edges if e.target_id == lineage.root_id} == {
+        "silver.customers"
+    }
+    assert _staged(stack, env) == []
+
+
+@pytest.mark.integration
+def test_a_generator_that_fails_midway_leaves_the_table_as_it_was(
+    stack: _Stack, batched: _Batched
+) -> None:
+    """The first attempt dies on batch 1 after sending batch 0; the retry writes all of it."""
+    admin, env, repo = stack.admin, batched.project.environment, batched.project.repository
+    stack.succeed(env, admin.runs.start(env, repo).id)
+    before = _snapshots(stack, env, "gold.scores")
+    batched.gate.touch()
+    run = admin.runs.start(env, repo, select=["gold.scores"])
+    stack.succeed(env, run.id)
+    attempts = _attempts(stack, run.id, "gold.scores")
+    assert [attempt.outcome for attempt in attempts] == [
+        AttemptOutcome.FAILED,
+        AttemptOutcome.SUCCEEDED,
+    ]
+    assert attempts[0].error_message == "RuntimeError: the model failed on batch 1"
+    assert _batch_sizes(stack, env, run.id) == [5_000, 5_000, 5_000, 5_000, 2_000]
+    after = _snapshots(stack, env, "gold.scores")
+    assert after[: len(before)] == before and len(after) == len(before) + 1
+    assert stack.sql("SELECT count(*) AS n FROM gold.scores", env) == [{"n": 12_000}]
+    assert _staged(stack, env) == []
+
+
+@pytest.mark.integration
+def test_a_batched_input_reads_as_the_run_principal(stack: _Stack, batched: _Batched) -> None:
+    """A row filter and a mask apply to every batch; without read on the input, phase inputs."""
+    admin, env, repo = stack.admin, batched.project.environment, batched.project.repository
+    stack.succeed(env, admin.runs.start(env, repo).id)  # a policy needs its table to exist
+    account = "etl-" + env
+    admin.principals.create(account, "SERVICE_ACCOUNT")
+    everything = admin.grants.grant(
+        principal=account, role="DATA_ENGINEER", kind="ENVIRONMENT", environment=env
+    )
+    admin.row_filters.create(
+        principal=account,
+        environment=env,
+        namespace="silver",
+        table="customers",
+        expression="segment <> 3",
+    )
+    admin.column_masks.create(
+        principal=account,
+        environment=env,
+        namespace="silver",
+        table="customers",
+        column="email",
+        expression="'***'",
+    )
+    admin.deployments.set_run_as(env, repo, account)
+    try:
+        run = admin.runs.start(env, repo, select=["gold.scores"])
+        stack.succeed(env, run.id)
+        expected = sum(1 for i in range(12_000) if i % 7 != 3)
+        assert sum(_batch_sizes(stack, env, run.id)) == expected
+        assert stack.sql(
+            "SELECT count(*) AS n, count(*) FILTER (WHERE segment = 3) AS filtered, "
+            "count(*) FILTER (WHERE email <> '***') AS unmasked FROM gold.scores",
+            env,
+        ) == [{"n": expected, "filtered": 0, "unmasked": 0}]
+        snapshot = admin.tables.get(env, "gold.scores").snapshot_id
+
+        admin.grants.revoke(everything.id)
+        admin.grants.grant(
+            principal=account, action="SUBMIT_QUERY", kind="ENVIRONMENT", environment=env
+        )
+        admin.grants.grant(
+            principal=account,
+            role="DATA_ENGINEER",
+            kind="TABLE",
+            environment=env,
+            namespace="gold",
+            table="scores",
+        )
+        refused = admin.runs.start(env, repo, select=["gold.scores"])
+        finished = stack.finish(env, refused.id)
+    finally:
+        admin.deployments.clear_run_as(env, repo)
+    assert finished.status == "failed"
+    (task,) = finished.tasks
+    assert task.failure is not None and task.failure.error_type == "InputError", task.failure
+    assert (task.error_message or "").startswith(
+        "reading input 'rows' (silver.customers) failed: "
+    ), task.error_message
+    assert len(_attempts(stack, refused.id, "gold.scores")) == 1
+    assert admin.tables.get(env, "gold.scores").snapshot_id == snapshot
+    assert _staged(stack, env) == []
