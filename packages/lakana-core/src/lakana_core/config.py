@@ -1207,8 +1207,9 @@ class QueryLimitsConfig(BaseModel):
         wrote.
     max_batched_result_bytes
         Most bytes a result stored in parts may take in all, for a Python asset that reads its
-        input in batches. The parts are stored, not held in memory; `max_write_rows` bounds their
-        rows. A result over the limit fails the read and removes the parts it stored.
+        input in batches. The parts are stored, not held in memory;
+        `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS` bounds their rows. A result over the limit fails
+        the read and removes the parts it stored.
     timeout_seconds
         Longest one query may run, in seconds. For a write it includes the time to store the
         result, so a slow object store can fail a write with the time-limit message. At the limit

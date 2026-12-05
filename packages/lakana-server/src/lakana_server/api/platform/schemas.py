@@ -575,11 +575,16 @@ class QuerySubmit(BaseModel):
     break_glass_reason
         Write to a protected environment outside a run; needs `MANAGE_ENVIRONMENT`,
         audited.
+    batch_rows
+        Store the result in parts of at most this many rows (1,000 to 1,000,000), read one at a
+        time with `part`. Only a token bound to a task attempt may ask (a Python asset's batched
+        input), and only for a read; the parts are removed once the task is over.
     """
 
     sql: str
     target: WriteTargetIn | None = None
     break_glass_reason: str | None = Field(default=None, max_length=500)
+    batch_rows: int | None = None
 
 
 class CheckRowsRequest(BaseModel):
@@ -709,7 +714,11 @@ class QueryStatusOut(BaseModel):
         Rows of the stored result, set once a read succeeded; `null` otherwise and for a run
         from before the field existed.
     result_bytes
-        Size in bytes of the stored Arrow file, set with `result_rows`.
+        Size in bytes of the stored Arrow file, set with `result_rows`; for a result in parts,
+        the size of all its parts.
+    result_parts
+        How many parts a task's read stored its result in (`batch_rows`), numbered from 0;
+        `null` for a result stored whole.
     error_line
         Line, from 1, of the submitted SQL where an `invalid_query` failure of a `written` or
         `write` run points; `null` when unknown.
@@ -750,6 +759,7 @@ class QueryStatusOut(BaseModel):
     finished_at: datetime | None = None
     result_rows: int | None = None
     result_bytes: int | None = None
+    result_parts: int | None = None
     error_line: int | None = None
     error_column: int | None = None
     peak_memory_bytes: int | None = Field(

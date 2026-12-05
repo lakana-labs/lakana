@@ -1,8 +1,9 @@
 """Tests for the query submission API."""
 
+import contextlib
 import json
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import IO, Any
@@ -12,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from lakana_core.catalog.query_service import BATCH_ROWS_TASK_ONLY
 from lakana_core.errors import LakanaError
 from lakana_core.models import QueryOrigin, QueryRun, QueryRunStatus, WriteMode
 from lakana_core.storage.resolver import StorageResolver
@@ -1478,7 +1480,8 @@ def test_the_result_route_documents_every_format(openapi_schema: dict[str, Any])
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     }
     assert content["application/json"]["schema"] == {"$ref": "#/components/schemas/ResultPageOut"}
-    assert {code for code in op["responses"]} == {"200", "401", "403", "404", "409", "422", "503"}
+    codes = {"200", "401", "403", "404", "409", "410", "422", "503"}
+    assert {code for code in op["responses"]} == codes
     limit = next(p for p in op["parameters"] if p["name"] == "limit")
     assert (limit["schema"]["anyOf"][0]["minimum"], limit["schema"]["anyOf"][0]["maximum"]) == (
         1,
@@ -2411,3 +2414,258 @@ def test_a_column_no_file_holds_is_422_before_any_export_or_byte(
         assert f"--format arrow --out query-{qid}.arrow" in refused.json()["detail"]
     assert len(_exports(client)) == exported
     assert client.app.state.result_file_limiter.try_acquire(admin) is None
+
+
+# --- A task's result in parts (#22) --------------------------------------------------------------
+
+_PARTS = [
+    pa.table({"n": pa.array(range(start, start + rows), pa.int64())})
+    for start, rows in ((0, 1_000), (1_000, 1_000), (2_000, 500))
+]
+"""A result of 2,500 rows, stored as the worker stores it with `batch_rows=1000`."""
+
+
+def _arrow_file(table: pa.Table) -> bytes:
+    """Write a table as an Arrow IPC file.
+
+    Parameters
+    ----------
+    table
+        The rows.
+
+    Returns
+    -------
+    bytes
+        The file.
+    """
+    sink = pa.BufferOutputStream()
+    with pa.ipc.new_file(sink, table.schema) as writer:
+        writer.write_table(table)
+    return sink.getvalue().to_pybytes()
+
+
+def _parts_result(client: TestClient, token_id: uuid.UUID) -> str:
+    """Store `_PARTS` in `dev` for a run the administrator submitted with a task token.
+
+    Parameters
+    ----------
+    client
+        Test client for the API.
+    token_id
+        The task token the run was submitted with.
+
+    Returns
+    -------
+    str
+        The query's id.
+    """
+    submitted = client.post(
+        "/api/v1/environments/dev/queries", json={"sql": "SELECT 1"}, headers=AUTH_HEADER
+    )
+    qid = submitted.json()["query_id"]
+    directory = f"_artifacts/queries/{qid}"
+    with Session(client.app.state.engine) as session:
+        storage = StorageResolver(session).for_environment("dev").storage
+        for number, table in enumerate(_PARTS):
+            storage.write(f"{directory}/part-{number:06d}.arrow", _arrow_file(table))
+        run = session.get(QueryRun, uuid.UUID(qid))
+        assert run is not None
+        run.status = QueryRunStatus.SUCCEEDED
+        run.task_token_id = token_id
+        run.batch_rows = 1_000
+        run.result_location = directory
+        run.result_parts = len(_PARTS)
+        run.result_rows = 2_500
+        run.lineage_json = {}
+        session.commit()
+    return qid
+
+
+@contextlib.contextmanager
+def _as_task(
+    client: TestClient, token_id: uuid.UUID, *, bound: bool = True
+) -> Generator[None, None, None]:
+    """Act as the administrator through a task token, bound to an attempt or not.
+
+    Parameters
+    ----------
+    client
+        Test client for the API.
+    token_id
+        The token's id.
+    bound
+        Whether the token is bound to a task attempt.
+
+    Yields
+    ------
+    None
+        While the requests are made with that principal.
+    """
+    from lakana_core.auth import BoundTask, PrincipalRef, TaskScope
+    from lakana_core.models import PersonalAccessToken, PrincipalType
+    from lakana_server.deps import get_principal
+
+    with Session(client.app.state.engine) as session:
+        admin = session.query(PersonalAccessToken).filter_by(key_id="testkey").one().principal_id
+    scope = TaskScope(
+        environment="dev",
+        asset_scope=[],
+        token_id=token_id,
+        bound=(
+            BoundTask(uuid.uuid4(), 1, "gold.scores", ("bronze.events",), ("bronze.events",))
+            if bound
+            else None
+        ),
+    )
+    principal = PrincipalRef(id=admin, name="admin", type=PrincipalType.USER, task_scope=scope)
+    client.app.dependency_overrides[get_principal] = lambda: principal
+    try:
+        yield
+    finally:
+        del client.app.dependency_overrides[get_principal]
+
+
+def test_a_part_is_served_only_to_the_submitter(client: TestClient) -> None:
+    """The task's own bound token reads a part; nobody else learns the run exists."""
+    _environment(client)
+    token_id = uuid.uuid4()
+    qid = _parts_result(client, token_id)
+    with _as_task(client, token_id):
+        got = client.get(result_url(qid, "part=0"), headers=AUTH_HEADER)
+        assert got.status_code == 200, got.text
+        assert got.headers["content-type"] == "application/vnd.apache.arrow.file"
+        assert got.headers["content-disposition"] == (
+            f'attachment; filename="query-{qid}-part-000000.arrow"'
+        )
+        assert pa.ipc.open_file(pa.BufferReader(got.content)).read_all().equals(_PARTS[0])
+        last = client.get(result_url(qid, "part=2"), headers=AUTH_HEADER)
+        assert pa.ipc.open_file(pa.BufferReader(last.content)).read_all().equals(_PARTS[2])
+    unknown = client.get(result_url(str(uuid.uuid4()), "part=0"), headers=AUTH_HEADER)
+    assert unknown.status_code == 404
+    bob = person(client, "bob", "ADMIN")
+    others: list[tuple[str, dict[str, str] | None]] = [("own PAT", AUTH_HEADER), ("bob", bob)]
+    for who, headers in others:
+        refused = client.get(result_url(qid, "part=0"), headers=headers)
+        assert refused.status_code == 404, who
+        assert refused.json()["detail"] == f"No query run {qid} in 'dev'.", who
+    with _as_task(client, uuid.uuid4()):
+        assert client.get(result_url(qid, "part=0"), headers=AUTH_HEADER).status_code == 404
+    with _as_task(client, token_id, bound=False):
+        refused = client.get(result_url(qid, "part=0"), headers=AUTH_HEADER)
+        assert refused.status_code == 404
+        assert refused.json()["detail"] == f"No query run {qid} in 'dev'."
+    assert _exports(client) == []
+
+
+def test_a_part_out_of_range_is_refused_in_words(client: TestClient) -> None:
+    _environment(client)
+    token_id = uuid.uuid4()
+    qid = _parts_result(client, token_id)
+    with _as_task(client, token_id):
+        refused = client.get(result_url(qid, "part=3"), headers=AUTH_HEADER)
+        negative = client.get(result_url(qid, "part=-1"), headers=AUTH_HEADER)
+    assert refused.status_code == 404
+    assert refused.json()["detail"] == (
+        "This result has 3 parts, numbered 0 to 2; part 3 does not exist."
+    )
+    assert negative.status_code == 422
+
+
+@pytest.mark.parametrize("result_format", ["arrow", "json", "csv", "xlsx"])
+def test_a_parts_result_is_not_served_whole(client: TestClient, result_format: str) -> None:
+    _environment(client)
+    token_id = uuid.uuid4()
+    qid = _parts_result(client, token_id)
+    with _as_task(client, token_id):
+        refused = client.get(result_url(qid, f"format={result_format}"), headers=AUTH_HEADER)
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == (
+        "This result is stored in 3 parts; read each with part=0 to part=2 "
+        "(`QueryRun.result_part`)."
+    )
+
+
+@pytest.mark.parametrize("query", ["part=0&format=csv", "part=0&format=json", "part=0&limit=5"])
+def test_a_part_is_an_arrow_file_only(client: TestClient, query: str) -> None:
+    _environment(client)
+    token_id = uuid.uuid4()
+    qid = _parts_result(client, token_id)
+    with _as_task(client, token_id):
+        refused = client.get(result_url(qid, query), headers=AUTH_HEADER)
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == (
+        "A part is read whole as an Arrow file; leave format, limit and offset out."
+    )
+
+
+def test_part_on_a_whole_result_is_refused(client: TestClient) -> None:
+    _environment(client)
+    token_id = uuid.uuid4()
+    qid = stored_result(client, "dev", THREE_ROWS, task_token_id=token_id)
+    with _as_task(client, token_id):
+        refused = client.get(result_url(qid, "part=0"), headers=AUTH_HEADER)
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "This result is one file; read it without part."
+
+
+def test_parts_removed_after_the_task_are_gone(client: TestClient) -> None:
+    """Once the sweep removed the parts, a part and the whole answer 410 in words."""
+    _environment(client)
+    token_id = uuid.uuid4()
+    qid = _parts_result(client, token_id)
+    with Session(client.app.state.engine) as session:
+        run = session.get(QueryRun, uuid.UUID(qid))
+        assert run is not None
+        run.result_location = None
+        session.commit()
+    with _as_task(client, token_id):
+        for query in ("part=0", ""):
+            gone = client.get(result_url(qid, query), headers=AUTH_HEADER)
+            assert gone.status_code == 410, query
+            assert gone.json()["detail"] == (
+                "The parts of this result were removed when its task ended; run the task again "
+                "to read them."
+            )
+
+
+def test_batch_rows_with_a_write_target_is_refused(client: TestClient) -> None:
+    _environment(client)
+    token_id = uuid.uuid4()
+    with _as_task(client, token_id):
+        refused = client.post(
+            "/api/v1/environments/dev/queries",
+            json={
+                "sql": "SELECT 1 AS x",
+                "batch_rows": 1_000,
+                "target": {"table": "gold.t", "mode": "create"},
+            },
+            headers=AUTH_HEADER,
+        )
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == (
+        "batch_rows is for a read; a write run stores no result. Leave it out."
+    )
+
+
+def test_batch_rows_from_a_personal_token_is_refused(client: TestClient) -> None:
+    """The service's rule reaches the caller as a 422 in its words (taken: core's tests)."""
+    _environment(client)
+    refused = client.post(
+        "/api/v1/environments/dev/queries",
+        json={"sql": "SELECT 1", "batch_rows": 1_000},
+        headers=AUTH_HEADER,
+    )
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == BATCH_ROWS_TASK_ONLY
+
+
+def test_the_status_says_how_many_parts(client: TestClient) -> None:
+    _environment(client)
+    token_id = uuid.uuid4()
+    qid = _parts_result(client, token_id)
+    with _as_task(client, token_id):
+        status = client.get(f"/api/v1/environments/dev/queries/{qid}", headers=AUTH_HEADER)
+    assert status.json()["result_parts"] == 3
+    whole = stored_result(client, "dev", THREE_ROWS)
+    status = client.get(f"/api/v1/environments/dev/queries/{whole}", headers=AUTH_HEADER)
+    assert status.json()["result_parts"] is None

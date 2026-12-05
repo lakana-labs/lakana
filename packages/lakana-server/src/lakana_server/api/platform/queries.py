@@ -13,14 +13,16 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import PrincipalRef
+from lakana_core.batches import result_part_location
 from lakana_core.catalog.preview import PREVIEW_ROW_LIMIT, previewed_table
 from lakana_core.catalog.query_service import (
+    BATCH_ROWS_READ_ONLY,
     QUERY_LIST_MAX,
     QueryListItem,
     QueryService,
     WriteTarget,
 )
-from lakana_core.errors import ConflictError, ValidationError
+from lakana_core.errors import ConflictError, NotFoundError, ResultGoneError, ValidationError
 from lakana_core.models import QueryOrigin, QueryRun, QueryRunStatus, WriteMode
 from lakana_core.runs.waiting import WaitReason
 from lakana_core.secrets.keys import KeyProvider
@@ -41,7 +43,7 @@ from lakana_server.api.platform.schemas import (
     QuerySubmitOut,
     ResultPageOut,
 )
-from lakana_server.api.responses import errors
+from lakana_server.api.responses import ErrorOut, errors
 from lakana_server.api.routing import AuthenticateFirstRoute
 from lakana_server.concurrency import OPEN_RESULT_FILES_PER_PRINCIPAL, ThreadSafeConcurrencyLimiter
 from lakana_server.deps import (
@@ -126,6 +128,7 @@ def _status_out(
         finished_at=run.finished_at,
         result_rows=run.result_rows,
         result_bytes=run.result_bytes,
+        result_parts=run.result_parts,
         error_line=run.error_line,
         error_column=run.error_column,
         waiting_for=None if waiting is None else waiting.to_json(),
@@ -394,7 +397,8 @@ def submit_query(
     Queues SQL for a worker to run and answers 202 with the query's id; poll its status,
     then fetch its result. Needs `SUBMIT_QUERY` on the environment. Answers 404 when the
     environment does not exist and 422 when the SQL is longer than the server's statement
-    limit.
+    limit. A token bound to a task attempt may set `batch_rows` on a read to have the result
+    stored in parts; from anyone else, or with a `target`, it is refused with 422.
 
     Parameters
     ----------
@@ -420,11 +424,15 @@ def submit_query(
     lakana_core.errors.NotFoundError
         Mapped to 404 by `install_exception_handlers`.
     lakana_core.errors.ValidationError
-        Mapped to 422: the SQL is longer than `LAKANA_QUERY_LIMITS__MAX_STATEMENT_CHARS`.
+        Mapped to 422: the SQL is longer than `LAKANA_QUERY_LIMITS__MAX_STATEMENT_CHARS`, or
+        `batch_rows` comes from anyone but a token bound to a task attempt, is outside 1,000 to
+        1,000,000, or comes with a `target`.
     """
     check_statement(request, body.sql)
     if body.target is None:
-        run = queries.submit_query(principal, env, body.sql)
+        run = queries.submit_query(principal, env, body.sql, batch_rows=body.batch_rows)
+    elif body.batch_rows is not None:
+        raise ValidationError(BATCH_ROWS_READ_ONLY)
     else:
         run = queries.submit_write(
             with_break_glass(principal, body.break_glass_reason),
@@ -584,6 +592,80 @@ _OPEN_FILES_HELD = (
     f"You already have {OPEN_RESULT_FILES_PER_PRINCIPAL} result files being downloaded; finish "
     "or cancel one, then try again."
 )
+
+
+RESULT_IN_PARTS = (
+    "This result is stored in {parts} parts; read each with part=0 to part={last} "
+    "(`QueryRun.result_part`)."
+)
+"""The 409 for a whole result, a JSON page, CSV or xlsx of a result stored in parts."""
+
+NOT_IN_PARTS = "This result is one file; read it without part."
+"""The 409 for `part` on a result stored whole."""
+
+PART_OUT_OF_RANGE = (
+    "This result has {parts} parts, numbered 0 to {last}; part {part} does not exist."
+)
+"""The 404 for a part number past the last part."""
+
+PART_IS_ARROW = "A part is read whole as an Arrow file; leave format, limit and offset out."
+"""The 422 for `part` with another format than Arrow, or with paging."""
+
+PARTS_REMOVED = (
+    "The parts of this result were removed when its task ended; run the task again to read them."
+)
+"""The 410 for a result in parts after `sweep_task_result_parts` removed it."""
+
+_PARTS_GONE: dict[int | str, dict[str, Any]] = {
+    410: {
+        "model": ErrorOut,
+        "description": "The parts of a task's result were removed when the task ended.",
+    }
+}
+"""The 410 of the result route, for the OpenAPI document."""
+
+
+def _part(
+    run: QueryRun,
+    part: int,
+    *,
+    storage: Storage,
+) -> ResultFileResponse:
+    """Stream one part of a result stored in parts, as it is stored.
+
+    Parameters
+    ----------
+    run
+        The succeeded read with `result_parts`, which the caller may read in parts.
+    part
+        The part's number, from 0.
+    storage
+        The environment's storage.
+
+    Returns
+    -------
+    ResultFileResponse
+        The part's Arrow IPC file, named ``query-ID-part-NNNNNN.arrow``. It takes no file slot
+        and is not recorded as an export: only the task's own token reads it.
+
+    Raises
+    ------
+    NotFoundError
+        If `part` is past the last part (`PART_OUT_OF_RANGE`).
+    """
+    parts = run.result_parts
+    location = run.result_location
+    assert parts is not None and location is not None  # nosec B101 -- checked by the route
+    if part >= parts:
+        raise NotFoundError(PART_OUT_OF_RANGE.format(parts=parts, last=parts - 1, part=part))
+    return ResultFileResponse(
+        storage.read_chunks(result_part_location(location, part)),
+        media_type=ARROW_MEDIA_TYPE,
+        file_name=f"query-{run.id}-part-{part:06d}.arrow",
+        rows=None,
+        arrow_bytes=None,
+        close=_nothing,
+    )
 
 
 def _duration_ms(run: QueryRun) -> int | None:
@@ -802,7 +884,10 @@ def _whole_result(
     )
 
 
-@router.get("/{query_id}/result", responses={**_RESULT_CONTENT, **errors(403, 404, 409, 503)})
+@router.get(
+    "/{query_id}/result",
+    responses={**_RESULT_CONTENT, **errors(403, 404, 409, 503), **_PARTS_GONE},
+)
 def get_query_result(
     env: str,
     query_id: uuid.UUID,
@@ -829,6 +914,14 @@ def get_query_result(
         ge=0,
         description="The first row of a JSON page, 0 or more; 0 when left out. Only with "
         "`format=json`.",
+    ),
+    part: int | None = Query(
+        None,
+        ge=0,
+        description=(
+            "One part, from 0, of a result a task's read stored in parts (`batch_rows`), as an "
+            "Arrow IPC file. Only for such a result, and only for the task's own token."
+        ),
     ),
     principal: PrincipalRef = Depends(get_principal),
     queries: QueryService = Depends(get_query_service),
@@ -857,7 +950,11 @@ def get_query_result(
     preview's page longer than 100 rows, and for a spreadsheet of more than 1,048,575 rows or
     16,384 columns or with a value longer than 32,767 characters, naming the CSV download
     instead, and for a CSV or spreadsheet of a column whose type no file holds, naming the
-    Arrow download. Answers 503 with `Retry-After: 1` while you already have a JSON page or a CSV or
+    Arrow download. A result a task's read stored in parts (`batch_rows`) is read one part at a
+    time with `part` (from 0), each an Arrow IPC file, only by the task's own token bound to its
+    attempt (anyone else gets 404); without `part` it answers 409 naming the parts, a part past
+    the last 404, and once the task ended and its parts were removed, 410. A part is not audited
+    as an export. Answers 503 with `Retry-After: 1` while you already have a JSON page or a CSV or
     spreadsheet file being prepared, while 2 of your CSV or spreadsheet files are still being
     downloaded, or while the server is preparing as many as it allows at once.
 
@@ -876,6 +973,8 @@ def get_query_result(
         The rows of a JSON page; `DEFAULT_PAGE_ROWS` when not given.
     offset
         The first row of a JSON page; 0 when not given.
+    part
+        One part of a result stored in parts, from 0; `None` for a result stored whole.
     principal
         The authenticated caller.
     queries
@@ -902,16 +1001,23 @@ def get_query_result(
     ------
     lakana_core.errors.NotFoundError
         Mapped to 404 by `install_exception_handlers`, if the query does not
-        exist or was submitted by another principal; nothing is audited as an export.
+        exist or was submitted by another principal; nothing is audited as an export. Also
+        for a result in parts read by anything but a token bound to a task attempt, and for a
+        part past the last (`PART_OUT_OF_RANGE`).
     lakana_core.errors.ConflictError
         Mapped to 409, if the query has not finished yet, or if it succeeded but is not a
         read (it wrote to a table, created a view or was a maintenance run): only a read has
         result rows, and the message names ``lakana query status ID --env ENV`` to see what
-        it did.
+        it did. Also for a result in parts read without `part` (`RESULT_IN_PARTS`), and for
+        `part` on a result stored whole (`NOT_IN_PARTS`).
+    lakana_core.errors.ResultGoneError
+        Mapped to 410: the parts of the result were removed when its task ended
+        (`PARTS_REMOVED`).
     lakana_core.errors.ValidationError
         Mapped to 422: `limit` or `offset` with a whole-result format
-        (`WHOLE_RESULT_TAKES_NO_PAGING`), or a preview's page longer than its rows
-        (`PREVIEW_PAGE_TOO_LONG`).
+        (`WHOLE_RESULT_TAKES_NO_PAGING`), a preview's page longer than its rows
+        (`PREVIEW_PAGE_TOO_LONG`), or `part` with another format than Arrow or with paging
+        (`PART_IS_ARROW`).
     lakana_server.result_files.XlsxRefused
         Mapped to 422, before the first byte and with no export recorded: the result has more
         rows or columns than one sheet holds, or a value longer than a cell. The message names
@@ -932,8 +1038,28 @@ def get_query_result(
         downloaded, or not yet started), which bounds the temporary files one person keeps.
     """
     run = queries.get_query_run(principal, env, query_id)
+    if run.result_parts is not None and (
+        principal.task_scope is None or principal.task_scope.bound is None
+    ):
+        # Parts are for the task attempt that asked for them; to anyone else, even the same
+        # person with another token, the run is not there.
+        raise NotFoundError(f"No query run {query_id} in {env!r}.")
     if run.status != QueryRunStatus.SUCCEEDED:
         raise ConflictError(f"Query {query_id} has not succeeded yet (status: {run.status.value}).")
+    if run.result_parts is not None:
+        if run.result_location is None:
+            raise ResultGoneError(PARTS_REMOVED)
+        if part is None:
+            raise ConflictError(
+                RESULT_IN_PARTS.format(parts=run.result_parts, last=run.result_parts - 1)
+            )
+        if result_format != "arrow" or limit is not None or offset is not None:
+            raise ValidationError(PART_IS_ARROW)
+        return _part(
+            run, part, storage=StorageResolver(session, key_provider).for_environment(env).storage
+        )
+    if part is not None:
+        raise ConflictError(NOT_IN_PARTS)
     if run.result_location is None:
         # Only a read stores a result; a succeeded write, view or maintenance run (also one
         # the scheduler's sweep ended) never has one.
