@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pydantic
 
 from lakana_core import bounds
+from lakana_core.batches import MAX_BATCH_ROWS, MIN_BATCH_ROWS
 from lakana_core.connections.kinds import NAME
 from lakana_core.identifiers import NOTIFY_FORMATS
 from lakana_core.languages import canonical_language
@@ -43,7 +44,7 @@ if TYPE_CHECKING:
     from lakana_core.projects.checks import ParsedCheck
     from lakana_core.projects.frontmatter import AssetMetadata
 
-MANIFEST_VERSION = 15
+MANIFEST_VERSION = 16
 """Bumped when the manifest's shape changes. Version 2 adds `kind` per asset and
 `lock_sha256`; a version-1 manifest is read as all-SQL. Version 3 adds `output`,
 `keep_versions` and `input_kinds` per Python asset; versions 1 and 2 are read as all-table.
@@ -91,6 +92,10 @@ declares a training set (`FEATURES_VERSION`); such an entry's `model` carries `t
 (read with `entry_model`), its generated key checks carry `generated.time`, a Python entry with a
 training set carries `training_sets` (read with `entry_training_sets`), and the manifest has a
 `checks` list.
+Version 16 is written only when a Python asset reads an input in batches (`lakana.batched`) or its
+function yields its result in batches (`BATCHES_VERSION`); such an entry carries `batched`
+(``{"<parameter>": {"rows": int}}``, read with `entry_batched`) and `yields` (``true``, read with
+`entry_yields`), each only when used, and the manifest has a `checks` list.
 """
 
 VERSION_WITHOUT_CHECKS = 3
@@ -150,7 +155,13 @@ feature table's key checks without its time, or a Python asset without its train
 project that declares a feature table, a `time:` or a training set needs the workers upgraded
 first."""
 
-LISTS_CHECKS = (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
+BATCHES_VERSION = 16
+"""The version of a manifest in which a Python asset reads an input in batches or yields its result
+in batches; a worker of an earlier release refuses it, because it would hand the function a whole
+DataFrame, or upload a generator. Only a project that uses batches needs the workers upgraded
+first."""
+
+LISTS_CHECKS = (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)
 """The versions whose manifest always carries a `checks` list (version 4 a non-empty one). A
 tuple, not a set: a stored version may be any JSON value, a list too, and must not raise."""
 
@@ -338,6 +349,10 @@ def _entry(
             entry["materialize"] = entry["write_mode"] = entry["first_write_mode"] = "artifact"
         if training_sets:
             entry["training_sets"] = {t.parameter: _training_set_entry(t) for t in training_sets}
+        if asset.batched is not None:
+            entry["batched"] = {asset.batched.parameter: {"rows": asset.batched.rows}}
+        if asset.yields:
+            entry["yields"] = True
     if health:
         entry["health"] = dict(health)
     if declares_model(asset.metadata):
@@ -445,6 +460,7 @@ def _version(
     uses_glossary: bool = False,
     uses_health: bool = False,
     uses_features: bool = False,
+    uses_batches: bool = False,
 ) -> int:
     """Pick the lowest manifest version that carries everything the project declares.
 
@@ -472,10 +488,13 @@ def _version(
         Whether a table asset's resolved `health:` is not empty.
     uses_features
         Whether an asset declares `kind: feature` or `time:`, or a training set.
+    uses_batches
+        Whether a Python asset reads an input in batches or yields its result.
 
     Returns
     -------
     int
+        `BATCHES_VERSION` when a Python asset uses batches, else
         `FEATURES_VERSION` when an asset declares `kind: feature`, `time:` or a training set,
         else
         `HEALTH_VERSION` when a table's `health:` is not empty, else
@@ -489,6 +508,8 @@ def _version(
         `JOBS_VERSION` with jobs, `CHECKS_VERSION` with checks, `VERSION_WITHOUT_CHECKS`
         otherwise.
     """
+    if uses_batches:
+        return BATCHES_VERSION
     if uses_features:
         return FEATURES_VERSION
     if uses_health:
@@ -661,6 +682,10 @@ def build_manifest(
             asset.metadata.kind == "feature" or asset.metadata.time is not None for asset in assets
         )
         or any(trained.values()),
+        uses_batches=any(
+            asset.kind == "python" and (asset.batched is not None or asset.yields)
+            for asset in assets
+        ),
     )
     manifest: dict[str, Any] = {
         "version": version,
@@ -708,6 +733,7 @@ def build_manifest(
         GLOSSARY_VERSION,
         HEALTH_VERSION,
         FEATURES_VERSION,
+        BATCHES_VERSION,
     )
     if checks or config.jobs or version in lists_empty:
         manifest["checks"] = [_check_entry(check) for check in sorted(checks, key=lambda c: c.name)]
@@ -1384,6 +1410,67 @@ def entry_training_sets(entry: object) -> dict[str, ResolvedTrainingSet] | None:
             return None
         read[training_set.parameter] = training_set
     return read
+
+
+def entry_batched(entry: object) -> dict[str, int] | None:
+    """Read the input a Python asset reads in batches from a stored manifest entry.
+
+    Parameters
+    ----------
+    entry
+        One element of `manifest_json["assets"]`; untrusted.
+
+    Returns
+    -------
+    dict or None
+        The parameter to the rows of one batch; `{}` for an entry without the key (and for
+        anything that is not a mapping); `None` when the key is there but is not exactly one
+        parameter that is an input or a training set of the entry, to ``{"rows": int}`` from
+        `MIN_BATCH_ROWS` to `MAX_BATCH_ROWS`.
+    """
+    if not isinstance(entry, Mapping) or "batched" not in entry:
+        return {}
+    raw = entry["batched"]
+    training_sets = entry_training_sets(entry)
+    if not isinstance(raw, dict) or len(raw) != 1 or training_sets is None:
+        return None
+    ((parameter, stored),) = raw.items()
+    rows = stored.get("rows") if isinstance(stored, dict) and stored.keys() == {"rows"} else None
+    if (
+        parameter not in {*entry_inputs(entry), *training_sets}
+        or isinstance(rows, bool)
+        or not isinstance(rows, int)
+        or not MIN_BATCH_ROWS <= rows <= MAX_BATCH_ROWS
+    ):
+        return None
+    return {parameter: rows}
+
+
+def entry_yields(entry: object) -> bool | None:
+    """Read whether a Python asset's function yields its result in batches.
+
+    Parameters
+    ----------
+    entry
+        One element of `manifest_json["assets"]`; untrusted.
+
+    Returns
+    -------
+    bool or None
+        `False` for an entry without the key (and for anything that is not a mapping); `None`
+        when the key is not a boolean, or is true on an artifact asset or with a write other
+        than ``replace`` or ``append``, which only a damaged entry can say.
+    """
+    if not isinstance(entry, Mapping) or "yields" not in entry:
+        return False
+    yields = entry["yields"]
+    if not isinstance(yields, bool):
+        return None
+    if yields and (
+        entry.get("output") == "artifact" or entry_write(entry)[0] not in ("replace", "append")
+    ):
+        return None
+    return yields
 
 
 def manifest_lock_sha256(manifest: Mapping[str, object]) -> str | None:

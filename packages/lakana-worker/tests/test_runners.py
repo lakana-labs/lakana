@@ -927,6 +927,55 @@ def test_a_task_without_a_training_set_keeps_its_version(
     assert "training_sets" not in description
 
 
+def test_a_batched_task_gets_description_version_6(harness: Harness) -> None:
+    """Version 5's keys (a training set only when there is one), plus `batched` and `yields`."""
+    description = _description(harness, batched={"obs": 5000}, yields=True)
+    assert description["version"] == 6
+    assert (description["batched"], description["yields"]) == ({"obs": 5000}, True)
+    assert "training_sets" not in description and "history" not in description
+    assert {k: description[k] for k in ("write", "key", "watermark", "connections")} == {
+        "write": "replace",
+        "key": [],
+        "watermark": None,
+        "connections": {},
+    }
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({"batched": {"train": 1000}, "training_sets": _TRAIN}, ({"train": 1000}, False)),
+        ({"yields": True, "write": "append", "watermark_column": "ts"}, ({}, True)),
+    ],
+    ids=["batched-training-set", "yields-alone"],
+)
+def test_a_batched_input_or_a_yield_alone_gets_version_6(
+    harness: Harness, fields: dict[str, object], expected: tuple[object, object]
+) -> None:
+    description = _description(harness, **fields)
+    assert description["version"] == 6
+    assert (description["batched"], description["yields"]) == expected
+    assert ("training_sets" in description) is ("training_sets" in fields)
+
+
+@pytest.mark.parametrize(
+    ("fields", "version"),
+    [
+        ({}, 2),
+        ({"write": "merge", "key": ("id",)}, 3),
+        ({"write": "history", "key": ("id",), "history": HistorySpec(("id",), None, False)}, 4),
+        ({"training_sets": _TRAIN}, 5),
+    ],
+    ids=["replace", "merge", "history", "training-set"],
+)
+def test_a_task_without_batches_keeps_its_version(
+    harness: Harness, fields: dict[str, object], version: int
+) -> None:
+    description = _description(harness, **fields)
+    assert description["version"] == version
+    assert "batched" not in description and "yields" not in description
+
+
 def test_the_sdk_parses_a_version_4_description(harness: Harness) -> None:
     harness.fields = {
         "write": "history",

@@ -115,6 +115,11 @@ _TRAINING_SET_DESCRIPTION_VERSION = 5
 for a history asset, the write keys always) and ``training_sets``. A harness of an earlier
 release refuses it, so a project that pins an older `lakana` fails with the harness's own
 message instead of running without its training set."""
+_BATCHES_DESCRIPTION_VERSION = 6
+"""The description version of an asset that reads an input in batches or yields its result: version
+5's keys (``training_sets`` only for an asset with one) and ``batched`` and ``yields``. A harness of
+an earlier release refuses it, so a project that pins an older `lakana` fails with the harness's
+own message instead of handing the function a whole DataFrame or uploading a generator."""
 _DESCRIPTION_REFUSED = 2
 """The exit status with which the harness refuses a task description it cannot use."""
 _DESCRIPTION_MESSAGE = (
@@ -288,6 +293,11 @@ class PythonTask:
     training_sets
         Parameter → the point-in-time read of each training set the asset declares; empty for
         an asset without one.
+    batched
+        The parameter of the input read in batches to the rows of one batch; empty when every
+        input is read whole.
+    yields
+        Whether the asset's function yields its result in batches.
     """
 
     code_dir: Path
@@ -325,6 +335,8 @@ class PythonTask:
     files_read_horizon: str | None = None
     files_read_connections: tuple[str, ...] | None = None
     training_sets: Mapping[str, TrainingSetRead] = field(default_factory=dict)
+    batched: Mapping[str, int] = field(default_factory=dict)
+    yields: bool = False
 
 
 @dataclass(frozen=True)
@@ -909,9 +921,10 @@ def task_description(
     Returns
     -------
     bytes
-        The JSON document: version `_TRAINING_SET_DESCRIPTION_VERSION` for an asset with a
-        training set, else version `_HISTORY_DESCRIPTION_VERSION` for a history asset, version
-        `_WRITES_DESCRIPTION_VERSION` for an asset that appends, merges or declares a
+        The JSON document: version `_BATCHES_DESCRIPTION_VERSION` for an asset that reads an
+        input in batches or yields, else version `_TRAINING_SET_DESCRIPTION_VERSION` for an
+        asset with a training set, else version `_HISTORY_DESCRIPTION_VERSION` for a history
+        asset, version `_WRITES_DESCRIPTION_VERSION` for an asset that appends, merges or declares a
         connection, else version `_DESCRIPTION_VERSION`, unchanged, so a harness of the previous
         release still runs every other asset. ``evolve_schema`` is
         sent only when it is on, in either version. A harness without the option never gets
@@ -939,7 +952,8 @@ def task_description(
     }
     if task.evolve_schema:
         document["evolve_schema"] = True
-    if task.write != "replace" or task.connections or task.training_sets:
+    batches = bool(task.batched) or task.yields
+    if task.write != "replace" or task.connections or task.training_sets or batches:
         document["version"] = _WRITES_DESCRIPTION_VERSION
         document["write"] = task.write
         # A model's key on an append or a replace only identifies a row; the harness of the
@@ -968,6 +982,10 @@ def task_description(
             parameter: {"sql": read.sql, "tables": list(read.tables)}
             for parameter, read in task.training_sets.items()
         }
+    if batches:
+        document["version"] = _BATCHES_DESCRIPTION_VERSION
+        document["batched"] = dict(task.batched)
+        document["yields"] = task.yields
     return json.dumps(document).encode("utf-8")
 
 

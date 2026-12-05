@@ -104,12 +104,14 @@ from lakana_core.projects.lockfile import (
 )
 from lakana_core.projects.manifest import (
     asset_kind,
+    entry_batched,
     entry_connections,
     entry_decimals,
     entry_history,
     entry_input_kinds,
     entry_output,
     entry_training_sets,
+    entry_yields,
     manifest_lock_sha256,
     manifest_python,
 )
@@ -781,6 +783,10 @@ class _Prepared:
         How a history asset writes (``write: history``); `None` for every other asset.
     training_sets
         Parameter → the point-in-time read of each training set (`_training_set_reads`).
+    batched
+        The input read in batches to the rows of one batch (`entry_batched`).
+    yields
+        Whether the function yields its result in batches (`entry_yields`).
     """
 
     environment: str
@@ -806,6 +812,8 @@ class _Prepared:
     evolve_schema: bool = False
     history: HistorySpec | None = None
     training_sets: dict[str, TrainingSetRead] = field(default_factory=dict)
+    batched: dict[str, int] = field(default_factory=dict)
+    yields: bool = False
 
     @property
     def connections(self) -> dict[str, dict[str, object]]:
@@ -1639,6 +1647,8 @@ class PythonRuntime:
                     else record.horizon.isoformat(),
                     files_read_connections=None if record is None else tuple(record.connections),
                     training_sets=prepared.training_sets,
+                    batched=prepared.batched,
+                    yields=prepared.yields,
                 ),
                 sink,
                 stop,
@@ -2042,6 +2052,11 @@ class PythonRuntime:
             raise TaskFailure(
                 FailureKind.PERMANENT, self._bad_inputs(claimed.asset), FailureCode.CODE_CHANGED
             )
+        batched, yields = entry_batched(entry), entry_yields(entry)
+        if batched is None or yields is None:
+            raise TaskFailure(
+                FailureKind.PERMANENT, self._bad_inputs(claimed.asset), FailureCode.CODE_CHANGED
+            )
         output = self._output_of(entry, claimed.asset)
         write, key, watermark_column = (
             checked_write(entry, claimed.asset) if output == "table" else ("replace", (), None)
@@ -2170,6 +2185,8 @@ class PythonRuntime:
             and entry.get("evolve_schema") is True,
             history=entry_history(entry) if write == "history" else None,
             training_sets=reads,
+            batched=batched,
+            yields=yields,
         )
         return prepared, tarball
 
