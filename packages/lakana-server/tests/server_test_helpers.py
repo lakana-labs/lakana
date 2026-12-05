@@ -5,6 +5,7 @@ import json
 import tempfile
 import uuid
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
@@ -20,6 +21,7 @@ from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 from lakana_core.auth import AllowAllAuthorization
 from lakana_core.catalog.descriptions import sync_project_descriptions
 from lakana_core.identity.sessions import SessionService, utc_now
+from lakana_core.identity.task_tokens import TaskTokenService
 from lakana_core.models import (
     BrowserSession,
     Environment,
@@ -29,6 +31,12 @@ from lakana_core.models import (
     QueryRun,
     Repository,
     RepositoryKind,
+    Run,
+    RunKind,
+    RunStatus,
+    TaskRun,
+    TaskStatus,
+    TaskToken,
 )
 from lakana_core.projects.credential_rules import RULE_SET
 from lakana_core.projects.credential_scan import ScanRecord
@@ -637,3 +645,131 @@ def scanned_descriptions(session: Session, environment_id: uuid.UUID, manifest: 
     """
     store_spans(session, version_spans(version_texts(manifest, []))[0])
     sync_project_descriptions(session, environment_id, manifest)
+
+
+@dataclass(frozen=True)
+class BoundTaskToken:
+    """A running attempt of one Python asset and the bound token the worker minted for it.
+
+    Parameters
+    ----------
+    headers
+        The token's `Authorization` header.
+    token_id
+        Its row's id.
+    principal_id
+        The run principal.
+    task_run_id
+        The attempt's task run.
+    """
+
+    headers: dict[str, str]
+    token_id: uuid.UUID
+    principal_id: uuid.UUID
+    task_run_id: uuid.UUID
+
+
+def bound_task_token(
+    client: TestClient, asset: str, entry: Mapping[str, object], *, claim: int = 1
+) -> BoundTaskToken:
+    """Run an attempt of a Python asset in `dev` and mint its bound token, as the worker does.
+
+    The run principal is a new service account with `DATA_ENGINEER` on `dev`.
+
+    Parameters
+    ----------
+    client
+        The test client; `dev` must exist.
+    asset
+        The task's own asset.
+    entry
+        Manifest entry keys besides ``table``, ``kind`` and ``path`` (``inputs``, ``output``,
+        ``training_sets``).
+    claim
+        The attempt's claim.
+
+    Returns
+    -------
+    BoundTaskToken
+        The token and the ids around it.
+    """
+    suffix = uuid.uuid4().hex[:8]
+    name = f"etl-{suffix}"
+    client.post(
+        "/api/v1/principals", headers=AUTH_HEADER, json={"name": name, "type": "SERVICE_ACCOUNT"}
+    )
+    granted = client.post(
+        "/api/v1/grants",
+        headers=AUTH_HEADER,
+        json={
+            "principal": name,
+            "role": "DATA_ENGINEER",
+            "kind": "ENVIRONMENT",
+            "environment": "dev",
+        },
+    )
+    assert granted.status_code < 300, granted.text
+    app = cast("FastAPI", client.app)
+    with Session(app.state.engine) as session:
+        env = session.execute(select(Environment).where(Environment.name == "dev")).scalar_one()
+        principal = session.execute(select(Principal).where(Principal.name == name)).scalar_one()
+        repo = Repository(
+            id=uuid.uuid4(), name=f"repo-{suffix}", kind=RepositoryKind.HTTPS, url="https://h/a.git"
+        )
+        session.add(repo)
+        session.flush()
+        version = JobVersion(
+            id=uuid.uuid4(),
+            repository_id=repo.id,
+            environment_id=env.id,
+            commit_sha="a" * 40,
+            manifest_json={
+                "version": 3,
+                "assets": [
+                    {"table": asset, "kind": "python", "path": "assets/x.py", "sql": "", **entry}
+                ],
+                "edges": [],
+            },
+            code_uri="file:///x",
+            code_sha256="0" * 64,
+        )
+        session.add(version)
+        session.flush()
+        run = Run(
+            id=uuid.uuid4(),
+            environment_id=env.id,
+            repository_id=repo.id,
+            job_version_id=version.id,
+            run_as_principal_id=principal.id,
+            kind=RunKind.FULL,
+            status=RunStatus.RUNNING,
+            selection_json={},
+        )
+        session.add(run)
+        session.flush()
+        task = TaskRun(
+            id=uuid.uuid4(),
+            run_id=run.id,
+            asset=asset,
+            status=TaskStatus.RUNNING,
+            claim_count=claim,
+            attempt=1,
+            lease_owner="w1",
+            max_attempts=3,
+            timeout_seconds=60,
+            retry_delay_seconds=0,
+            upstream_json=[],
+        )
+        session.add(task)
+        session.commit()
+        task_id, principal_id = task.id, principal.id
+    with Session(app.state.engine) as session:
+        minted = TaskTokenService(session, AllowAllAuthorization()).mint_for_task(
+            task_id, claim, ttl_seconds=300
+        )
+        token_id = session.execute(
+            select(TaskToken.id).where(TaskToken.key_id == minted.key_id)
+        ).scalar_one()
+    return BoundTaskToken(
+        {"Authorization": f"Bearer {minted.token}"}, token_id, principal_id, task_id
+    )

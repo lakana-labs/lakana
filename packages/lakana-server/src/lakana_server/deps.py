@@ -51,6 +51,7 @@ from lakana_core.identity.sessions import SessionService, utc_now
 from lakana_core.identity.task_tokens import TaskTokenService
 from lakana_core.identity.tokens import parse_token
 from lakana_core.jobs.service import JobService
+from lakana_core.ml.service import MlModelService
 from lakana_core.models import AuditEventType
 from lakana_core.policy.column_masks import ColumnMaskService
 from lakana_core.policy.row_filters import RowFilterService
@@ -1229,6 +1230,30 @@ def get_artifact_service(
         authz,
         request.app.state.settings.artifacts,
     )
+
+
+def get_model_service(
+    session: Session = Depends(get_session),
+    authz: AuthorizationService = Depends(get_grant_authorization),
+    artifacts: ArtifactService = Depends(get_artifact_service),
+) -> MlModelService:
+    """Build the model service for the current request.
+
+    Parameters
+    ----------
+    session
+        The request's session.
+    authz
+        The request's authorization service.
+    artifacts
+        The request's artifact service, which stores the version itself.
+
+    Returns
+    -------
+    MlModelService
+        The service.
+    """
+    return MlModelService(session, artifacts, authz)
 
 
 def get_principal_service(

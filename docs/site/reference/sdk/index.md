@@ -43,6 +43,7 @@ Every name the `lakana` package exports and every resource of its client, with t
 | `client.tables` | [Tables](tables.md) | The `tables` resource of the platform API. |
 | `client.catalog` | [Catalog](catalog.md) | Every table you may read, across environments and namespaces. |
 | `client.artifacts` | [Artifacts](artifacts.md) | Versioned files and directories, stored in the catalog next to tables. |
+| `client.models` | [Models](models.md) | Trained models and their versions, stored in the artifact store. |
 | `client.queries` | [Queries](queries.md) | The `queries` resource of the platform API. |
 | `client.saved_queries` | [Saved queries](saved-queries.md) | Saved queries: SQL kept under a name, private or shared with the environment. |
 | `client.principals` | [Principals](principals.md) | The `principals` resource of the platform API. |
@@ -83,4 +84,4 @@ Every name the `lakana` package exports and every resource of its client, with t
 
 ## Data classes
 
-[Data classes](data-classes.md): the 207 classes the methods return or take besides plain values, with their fields.
+[Data classes](data-classes.md): the 214 classes the methods return or take besides plain values, with their fields.

@@ -65,6 +65,8 @@ from lakana_server.api.platform.info import router as info_router
 from lakana_server.api.platform.interface_state import router as interface_state_router
 from lakana_server.api.platform.invites import router as invites_router
 from lakana_server.api.platform.jobs import router as jobs_router
+from lakana_server.api.platform.models import environment_router as models_environment_router
+from lakana_server.api.platform.models import router as models_router
 from lakana_server.api.platform.namespaces import router as namespaces_router
 from lakana_server.api.platform.oidc_sign_in import open_router as oidc_sign_in_open_router
 from lakana_server.api.platform.oidc_sign_in import router as oidc_sign_in_router
@@ -147,6 +149,8 @@ ROUTERS = (
     graph_router,
     artifacts_router,
     artifacts_environment_router,
+    models_router,
+    models_environment_router,
     iceberg_router,
     principals_router,
     groups_router,

@@ -12277,6 +12277,640 @@
         }
       }
     },
+    "/api/v1/environments/{env}/namespaces/{path}/models/{name}/uploads/{upload_id}/commit": {
+      "post": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Commit a model upload with its training record",
+        "description": "Turns an upload begun with the artifact routes into the model's next version, with its training record, in one transaction. Only the bound task token of a running attempt of the asset that trains the model (`@asset(output=\"model\")`) may call it; anyone else is refused with 403 after the artifact's own write authorization. Answers 409 when the upload expired, does not exist or files of it are not stored yet; 422 when the record is malformed or over a limit, names a query run that is not a read of this attempt, or a training set that is not the deployed one. A repeated commit of the same upload returns the stored version.",
+        "operationId": "commit_model_api_v1_environments__env__namespaces__path__models__name__uploads__upload_id__commit_post",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            },
+            "description": "Dot-joined namespace path."
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            },
+            "description": "Model name."
+          },
+          {
+            "name": "upload_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Upload Id"
+            },
+            "description": "The upload's id, as the artifact upload route returned it."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelCommitIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The version with its record, and the numbers of the versions it pruned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelVersionOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state; the message says what to change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/environments/{env}/namespaces/{path}/models/{name}": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Show a model",
+        "description": "Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model exists, 404 when the caller may read the name and no model has it (an artifact that is not a model says so), and 422 when the name belongs to a table or a view.",
+        "operationId": "get_model_api_v1_environments__env__namespaces__path__models__name__get",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            },
+            "description": "Dot-joined namespace path."
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            },
+            "description": "Model name."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The model.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/environments/{env}/namespaces/{path}/models/{name}/versions": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "List the versions of a model",
+        "description": "Lists the versions that carry a training record, newest first, deleted ones included, with their record but without files and features. A task token sees no run identifiers. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model exists and 404 when the caller may read the name and no model has it.",
+        "operationId": "list_model_versions_api_v1_environments__env__namespaces__path__models__name__versions_get",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            },
+            "description": "Dot-joined namespace path."
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            },
+            "description": "Model name."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The versions, each record filtered for the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ModelVersionOut"
+                  },
+                  "title": "Response List Model Versions Api V1 Environments  Env  Namespaces  Path  Models  Name  Versions Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/environments/{env}/namespaces/{path}/models/{name}/versions/{version}": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Show one version of a model with its training record",
+        "description": "Shows the version with its files, features and the whole record, filtered for the caller. `version` is a positive number or `current` (the highest live model version). Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model or version exists, 404 when the caller may read the name and the model or version is absent, and 422 for a version that is not a bounded positive number or `current`.",
+        "operationId": "get_model_version_api_v1_environments__env__namespaces__path__models__name__versions__version__get",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            },
+            "description": "Dot-joined namespace path."
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            },
+            "description": "Model name."
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Version"
+            },
+            "description": "A positive number, or ``current``."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The version; a task token gets no run identifiers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelVersionOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/environments/{env}/models": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "List the models of an environment, one page at a time",
+        "description": "Lists the models of the environment that the caller may read; an artifact that is not a model is not listed. A caller who may read the environment but no model gets an empty page. Needs `READ_ENVIRONMENT`. Answers 404 when the environment does not exist and 422 when the namespace path is malformed or the cursor is not one this list issued.",
+        "operationId": "list_models_api_v1_environments__env__models_get",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "namespace",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 1024
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Namespace"
+            },
+            "description": "Only this dot-joined namespace path."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            },
+            "description": "Most models returned (1 to 200)."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 12964
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            },
+            "description": "The `next_cursor` of the previous page; send the same `namespace`."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "This page, ordered by namespace and name, and the cursor of the next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/principals": {
       "post": {
         "tags": [
@@ -31316,6 +31950,7 @@
           "ARTIFACT_VERSION_DELETED",
           "ARTIFACT_DROPPED",
           "ARTIFACT_UPLOAD_ABORTED",
+          "MODEL_VERSION_ADDED",
           "CHECK_FAILED",
           "TABLE_ROLLED_BACK",
           "TABLE_KEPT",
@@ -31601,6 +32236,7 @@
           "ARTIFACT_VERSION_DELETED",
           "ARTIFACT_DROPPED",
           "ARTIFACT_UPLOAD_ABORTED",
+          "MODEL_VERSION_ADDED",
           "CHECK_FAILED",
           "TABLE_ROLLED_BACK",
           "TABLE_KEPT",
@@ -37976,6 +38612,223 @@
         "title": "MergeOut",
         "description": "Response body for a governed Arrow merge."
       },
+      "ModelCommitIn": {
+        "properties": {
+          "record": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Record",
+            "description": "What the version was trained on and how it is stored: ``format`` (``skops``, ``lightgbm``, ``xgboost`` or ``pickle``), ``library``, ``library_version``, ``model_class``, ``features``, ``training_sets``, ``reads`` (each parameter to the query runs of this attempt that read it), ``params`` and ``metrics``. Checked whole by the server; whether the version runs code when loaded is the server's word, never the record's."
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactSourceIn"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "title": "Sources",
+            "description": "What the version was made from, for lineage, as an artifact commit names them."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "record"
+        ],
+        "title": "ModelCommitIn",
+        "description": "Body of a model task's commit: the upload's training record and its sources."
+      },
+      "ModelFeatureOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "The column's name."
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type",
+            "description": "Its type in the training data; `None` when not known."
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "type"
+        ],
+        "title": "ModelFeatureOut",
+        "description": "One feature of a model."
+      },
+      "ModelInputOut": {
+        "properties": {
+          "parameter": {
+            "type": "string",
+            "title": "Parameter",
+            "description": "The function parameter."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "The input's dotted name: a table, an artifact, or a training set's spine."
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "description": "``table``, ``artifact`` or ``training_set``."
+          },
+          "snapshots": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Snapshots",
+            "description": "Each Iceberg table its reads saw (also behind a view) to the snapshot read; only tables the reader may read."
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "The artifact version read, for an artifact input."
+          }
+        },
+        "type": "object",
+        "required": [
+          "parameter",
+          "name",
+          "kind",
+          "snapshots",
+          "version"
+        ],
+        "title": "ModelInputOut",
+        "description": "One input of the asset that trained a version."
+      },
+      "ModelOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "The model's name."
+          },
+          "namespace": {
+            "type": "string",
+            "title": "Namespace",
+            "description": "Dot-joined namespace path."
+          },
+          "uuid": {
+            "type": "string",
+            "title": "Uuid",
+            "description": "Its artifact's id."
+          },
+          "current_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Version",
+            "description": "The highest live model version; `None` while it has none."
+          },
+          "versions": {
+            "type": "integer",
+            "title": "Versions",
+            "description": "How many model versions it has had, deleted ones included."
+          },
+          "latest_format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Format",
+            "description": "The format of its newest model version; `None` before the first."
+          },
+          "runs_code_versions": {
+            "type": "integer",
+            "title": "Runs Code Versions",
+            "description": "How many live versions run code when loaded (format ``pickle``)."
+          },
+          "defined_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DefinedByOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The deployed project file that declares it; `None` when none does."
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "namespace",
+          "uuid",
+          "current_version",
+          "versions",
+          "latest_format",
+          "runs_code_versions"
+        ],
+        "title": "ModelOut",
+        "description": "One model, as a listing or a lookup shows it."
+      },
+      "ModelPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ModelOut"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "The models on this page, by namespace and name."
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Pass back as `?cursor=` to fetch the next page; `None` on the last page."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "ModelPage",
+        "description": "One page of the models of an environment."
+      },
       "ModelReferenceOut": {
         "properties": {
           "id": {
@@ -38032,6 +38885,363 @@
         ],
         "title": "ModelReferenceOut",
         "description": "One reference a table's header declares, as `ModelReferenceView` holds it."
+      },
+      "ModelTrainingSetOut": {
+        "properties": {
+          "parameter": {
+            "type": "string",
+            "title": "Parameter",
+            "description": "The function parameter that received it."
+          },
+          "spine": {
+            "type": "string",
+            "title": "Spine",
+            "description": "The spine's dotted name."
+          },
+          "time": {
+            "type": "string",
+            "title": "Time",
+            "description": "The spine's time column."
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/ModelTrainingTableOut"
+            },
+            "type": "array",
+            "title": "Tables",
+            "description": "Its feature tables the reader may read."
+          }
+        },
+        "type": "object",
+        "required": [
+          "parameter",
+          "spine",
+          "time",
+          "tables"
+        ],
+        "title": "ModelTrainingSetOut",
+        "description": "A training set a model version was trained on."
+      },
+      "ModelTrainingTableOut": {
+        "properties": {
+          "table": {
+            "type": "string",
+            "title": "Table",
+            "description": "Its dotted name."
+          },
+          "key": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Key",
+            "description": "The entity key columns it was joined on."
+          },
+          "time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time",
+            "description": "Its event-time column; `None` for a table that keeps history."
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Columns",
+            "description": "The columns taken from it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "table",
+          "key",
+          "time",
+          "columns"
+        ],
+        "title": "ModelTrainingTableOut",
+        "description": "A feature table of a training set."
+      },
+      "ModelVersionOut": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "The number; versions can have gaps, since a number is never reused."
+          },
+          "manifest_sha256": {
+            "type": "string",
+            "title": "Manifest Sha256",
+            "description": "The digest of the canonical manifest: the identity of the content."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes",
+            "description": "The summed size of its files."
+          },
+          "file_count": {
+            "type": "integer",
+            "title": "File Count",
+            "description": "The number of its files."
+          },
+          "is_directory": {
+            "type": "boolean",
+            "title": "Is Directory",
+            "description": "Whether it is a directory (otherwise one file)."
+          },
+          "task_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Run Id",
+            "description": "The task run that committed it, if one did."
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id",
+            "description": "That task run's run."
+          },
+          "project_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Version Id",
+            "description": "The project version the run executed."
+          },
+          "commit_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit Sha",
+            "description": "The commit of that project version."
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By",
+            "description": "The name of the principal that committed it."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "When it was committed."
+          },
+          "deleted_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted At",
+            "description": "When it was deleted; `None` while it is live."
+          },
+          "deleted_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted By",
+            "description": "The name of the principal that deleted it."
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactFileOut"
+            },
+            "type": "array",
+            "title": "Files",
+            "description": "Its files; empty in a listing and for a deleted version."
+          },
+          "deleted_versions": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Deleted Versions",
+            "description": "The numbers of the versions this commit pruned (`keep_versions`)."
+          },
+          "actions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Actions",
+            "description": "``[\"delete\"]`` on a live version when the caller's rights allow deleting it; empty for a deleted one and in the answer of a commit or a delete."
+          },
+          "format": {
+            "type": "string",
+            "title": "Format",
+            "description": "``skops``, ``lightgbm``, ``xgboost`` or ``pickle``."
+          },
+          "runs_code": {
+            "type": "boolean",
+            "title": "Runs Code",
+            "description": "Whether loading the file runs code it carries (``pickle``); load such a version only when you trust whoever may deploy the asset that trains it."
+          },
+          "library": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library",
+            "description": "The library that made it."
+          },
+          "library_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library Version",
+            "description": "That library's version."
+          },
+          "model_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Class",
+            "description": "The model's class."
+          },
+          "features": {
+            "items": {
+              "$ref": "#/components/schemas/ModelFeatureOut"
+            },
+            "type": "array",
+            "title": "Features",
+            "description": "The columns it takes, in order; empty in a listing."
+          },
+          "training_sets": {
+            "items": {
+              "$ref": "#/components/schemas/ModelTrainingSetOut"
+            },
+            "type": "array",
+            "title": "Training Sets",
+            "description": "Its training sets the reader may see."
+          },
+          "inputs": {
+            "items": {
+              "$ref": "#/components/schemas/ModelInputOut"
+            },
+            "type": "array",
+            "title": "Inputs",
+            "description": "The training asset's inputs the reader may see."
+          },
+          "restricted": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Restricted",
+            "description": "The tables on which a row filter or column mask applied to a training read; shown only to a reader who may see policies and read the table."
+          },
+          "params": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Params",
+            "description": "Its params."
+          },
+          "metrics": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Metrics",
+            "description": "Its metrics."
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "manifest_sha256",
+          "size_bytes",
+          "file_count",
+          "is_directory",
+          "task_run_id",
+          "run_id",
+          "project_version_id",
+          "commit_sha",
+          "created_by",
+          "created_at",
+          "deleted_at",
+          "deleted_by",
+          "files",
+          "format",
+          "runs_code",
+          "library",
+          "library_version",
+          "model_class"
+        ],
+        "title": "ModelVersionOut",
+        "description": "One model version: the artifact version with its training record.\n\nEverything that names a table is filtered for the reader: a table the reader may not read is left out without a trace, and `restricted` is empty unless the reader may see policies."
       },
       "NamespaceCreate": {
         "properties": {

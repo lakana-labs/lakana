@@ -980,6 +980,28 @@ class MlModelService:
             metrics=dict(row.metrics_json),
         )
 
+    def commit_view(
+        self, p: PrincipalRef, ref: TableRef, result: ModelCommitResult
+    ) -> ModelVersionView:
+        """Present a commit's version with its record, filtered for the committer.
+
+        Parameters
+        ----------
+        p
+            The committer.
+        ref
+            The model.
+        result
+            What `commit_model` returned.
+
+        Returns
+        -------
+        ModelVersionView
+            The version with its files and record; no actions, as for any commit's answer.
+        """
+        shown_to = self._shown(p, ref.environment, [result.model])
+        return self._view(result.version, result.model, shown_to, with_features=True)
+
     def list_versions(self, p: PrincipalRef, ref: TableRef) -> list[ModelVersionView]:
         """List a model's versions, newest first, deleted ones included, without features.
 

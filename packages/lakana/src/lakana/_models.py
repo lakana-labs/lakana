@@ -5145,6 +5145,215 @@ class ArtifactPage:
 
 
 @dataclass(frozen=True)
+class ModelInfo:
+    """One model: an artifact whose versions carry the record of what they were trained on.
+
+    Parameters
+    ----------
+    name
+        The model's name.
+    namespace
+        Dot-joined namespace path.
+    uuid
+        Its artifact's id.
+    current_version
+        The highest live model version; `None` while it has none.
+    versions
+        How many model versions it has had, deleted ones included.
+    latest_format
+        The format of its newest version (``skops``, ``lightgbm``, ``xgboost`` or ``pickle``);
+        `None` before the first.
+    runs_code_versions
+        How many of its live versions run code when loaded (format ``pickle``).
+    defined_by
+        The deployed project file that declares it; `None` when none does.
+    """
+
+    name: str
+    namespace: str
+    uuid: str
+    current_version: int | None
+    versions: int
+    latest_format: str | None
+    runs_code_versions: int
+    defined_by: DefinedBy | None = None
+
+
+@dataclass(frozen=True)
+class ModelPage:
+    """One page of the models of an environment, in namespace and name order.
+
+    Parameters
+    ----------
+    items
+        The models on this page.
+    next_cursor
+        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
+    """
+
+    items: list[ModelInfo]
+    next_cursor: str | None
+
+
+@dataclass(frozen=True)
+class ModelFeature:
+    """One feature of a model: a column it was trained on, in the order it takes them.
+
+    Parameters
+    ----------
+    name
+        The column's name.
+    type
+        Its type in the training data (``BIGINT``, ``VARCHAR``); `None` when not known.
+    """
+
+    name: str
+    type: str | None
+
+
+@dataclass(frozen=True)
+class ModelTrainingTable:
+    """A feature table of a training set.
+
+    Parameters
+    ----------
+    table
+        Its dotted name.
+    key
+        The entity key columns it was joined on.
+    time
+        Its event-time column; `None` for a table that keeps history.
+    columns
+        The columns taken from it.
+    """
+
+    table: str
+    key: tuple[str, ...]
+    time: str | None
+    columns: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ModelTrainingSet:
+    """A training set a model version was trained on.
+
+    Parameters
+    ----------
+    parameter
+        The function parameter that received it.
+    spine
+        The spine's dotted name.
+    time
+        The spine's time column.
+    tables
+        Its feature tables you may read.
+    """
+
+    parameter: str
+    spine: str
+    time: str
+    tables: tuple[ModelTrainingTable, ...] = ()
+
+
+@dataclass(frozen=True)
+class ModelInput:
+    """One input of the asset that trained a version.
+
+    Parameters
+    ----------
+    parameter
+        The function parameter.
+    name
+        The input's dotted name: a table, an artifact, or a training set's spine.
+    kind
+        ``table``, ``artifact`` or ``training_set``.
+    snapshots
+        Each Iceberg table its reads saw (also behind a view), to the snapshot read; only tables
+        you may read.
+    version
+        The artifact version read, for an artifact input.
+    """
+
+    parameter: str
+    name: str
+    kind: str
+    snapshots: dict[str, int | None] = field(default_factory=dict)
+    version: int | None = None
+
+
+@dataclass(frozen=True)
+class ModelVersion:
+    """One model version: the artifact version and what it was trained on.
+
+    A table you may not read is not named anywhere in it, and `restricted` is empty unless you
+    may see policies.
+
+    Parameters
+    ----------
+    artifact
+        The artifact version: its number, files, run, commit and who stored it.
+    format
+        How the file is stored: ``skops``, ``lightgbm``, ``xgboost`` or ``pickle``.
+    runs_code
+        Whether loading the file runs code it carries (``pickle``). Load such a version only
+        when you trust everyone who may deploy the asset that trains it.
+    library
+        The library that made it.
+    library_version
+        That library's version.
+    model_class
+        The model's class.
+    features
+        The columns it takes, in order; empty in a listing.
+    training_sets
+        Its training sets you may see.
+    inputs
+        The training asset's inputs you may see.
+    restricted
+        The tables on which a row filter or column mask applied while it was trained.
+    params
+        Its params.
+    metrics
+        Its metrics.
+    """
+
+    artifact: ArtifactVersion
+    format: str
+    runs_code: bool
+    library: str | None = None
+    library_version: str | None = None
+    model_class: str | None = None
+    features: tuple[ModelFeature, ...] = ()
+    training_sets: tuple[ModelTrainingSet, ...] = ()
+    inputs: tuple[ModelInput, ...] = ()
+    restricted: tuple[str, ...] = ()
+    params: dict[str, str | int | float | bool] = field(default_factory=dict)
+    metrics: dict[str, float] = field(default_factory=dict)
+
+    @property
+    def version(self) -> int:
+        """The version's number.
+
+        Returns
+        -------
+        int
+            The artifact version's number.
+        """
+        return self.artifact.version
+
+    @property
+    def feature_names(self) -> tuple[str, ...]:
+        """The names of the features, in the order the model takes them.
+
+        Returns
+        -------
+        tuple of str
+            The names.
+        """
+        return tuple(feature.name for feature in self.features)
+
+
+@dataclass(frozen=True)
 class ArtifactUpload:
     """An open upload of yours: begun and not yet committed or withdrawn.
 

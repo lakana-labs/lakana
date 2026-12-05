@@ -7,6 +7,7 @@ the token's binding, not from a missing grant.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import uuid
@@ -1180,3 +1181,59 @@ def test_other_schema_metadata_still_writes(bound: Bound) -> None:
     response = _send(bound, "POST", "data", _ipc_with([1], {b"pandas": b"{}"}), bound.headers)
     assert response.status_code == 200, response.text
     assert _recorded(bound) == []
+
+
+def test_a_task_token_commits_only_its_own_model(client: TestClient) -> None:
+    """Only the token of the model's own asset stores a version; an artifact task's cannot."""
+    from tests.server_test_helpers import bound_task_token, create_namespace
+
+    create_environment(client)
+    create_namespace(client, "dev", "models")
+    trainer = bound_task_token(client, "models.churn", {"inputs": {}, "output": "model"})
+    artifact_task = bound_task_token(client, "models.notes", {"inputs": {}, "output": "artifact"})
+    document = {
+        "format": 1,
+        "is_directory": False,
+        "files": [{"path": "m", "size": 1, "sha256": hashlib.sha256(b"m").hexdigest()}],
+    }
+    base = "/api/v1/environments/dev/namespaces/models"
+    for token, name in ((trainer, "churn"), (artifact_task, "notes")):
+        begun = client.post(
+            f"{base}/artifacts/{name}/uploads", headers=token.headers, json=document
+        )
+        assert begun.status_code == 201, begun.text
+        upload_id = begun.json()["upload_id"]
+        for digest in begun.json()["missing"]:
+            client.put(
+                f"{base}/artifacts/{name}/uploads/{upload_id}/blobs/{digest}",
+                headers=token.headers,
+                content=b"m",
+            )
+        if name == "churn":
+            plain = client.post(
+                f"{base}/artifacts/churn/uploads/{upload_id}/commit", headers=token.headers, json={}
+            )
+            assert plain.status_code == 422
+            assert "this task's lakana package is older than the server" in plain.json()["detail"]
+            stored = client.post(
+                f"{base}/models/churn/uploads/{upload_id}/commit",
+                headers=token.headers,
+                json={"record": {"format": "skops"}},
+            )
+            assert stored.status_code == 201, stored.text
+            assert stored.json()["runs_code"] is False
+        else:
+            refused = client.post(
+                f"{base}/models/notes/uploads/{upload_id}/commit",
+                headers=token.headers,
+                json={"record": {"format": "skops"}},
+            )
+            assert refused.status_code == 403
+            assert "stored by a run of the asset that trains it" in refused.json()["detail"]
+    # The model task may not commit another name: the guard keeps it to its own asset.
+    other = client.post(
+        f"{base}/models/notes/uploads/{uuid.uuid4()}/commit",
+        headers=trainer.headers,
+        json={"record": {"format": "skops"}},
+    )
+    assert other.status_code == 403

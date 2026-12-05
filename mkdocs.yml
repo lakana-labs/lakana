@@ -165,6 +165,7 @@ nav:
           - reference/glossary.md
           - reference/graph.md
           - reference/artifacts.md
+          - reference/models.md
       - Data quality and runs:
           - reference/checks.md
           - reference/table-health.md
@@ -239,6 +240,7 @@ nav:
               - reference/rest/glossary.md
               - reference/rest/graph.md
               - reference/rest/artifacts.md
+              - reference/rest/models.md
               - reference/rest/principals.md
               - reference/rest/groups.md
               - reference/rest/tokens.md
@@ -285,6 +287,7 @@ nav:
               - reference/sdk/graph.md
               - reference/sdk/groups.md
               - reference/sdk/jobs.md
+              - reference/sdk/models.md
               - reference/sdk/namespaces.md
               - reference/sdk/package-indexes.md
               - reference/sdk/principals.md
