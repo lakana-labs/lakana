@@ -144,7 +144,13 @@ def test_each_limit_is_refused_in_words(fields: dict[str, object], message: str)
 
 @pytest.mark.parametrize(
     ("value", "shown"),
-    [(math.nan, "nan"), (math.inf, "inf"), ("0.9", "a text"), (True, "true/false")],
+    [
+        (math.nan, "nan"),
+        (math.inf, "inf"),
+        ("0.9", "a text"),
+        (True, "true/false"),
+        (None, "NoneType"),
+    ],
 )
 def test_a_metric_that_is_not_finite_is_refused(value: object, shown: str) -> None:
     with pytest.raises(ValidationError) as caught:
@@ -211,6 +217,27 @@ def test_an_unknown_format_or_class_is_refused() -> None:
         ({"format": "skops", "reads": []}, "reads must map"),
         ({"format": "skops", "training_sets": {}}, "training_sets must be a list"),
         ({"format": "skops", "training_sets": [{"parameter": "rows"}]}, "Each training set is"),
+        (
+            {
+                "format": "skops",
+                "training_sets": [{"parameter": 3, "spine": "s.a", "time": "t", "tables": []}],
+            },
+            "Each training set is",
+        ),
+        (
+            {
+                "format": "skops",
+                "training_sets": [
+                    {
+                        "parameter": "rows",
+                        "spine": "s.a",
+                        "time": "t",
+                        "tables": [{"table": "g.u", "key": ["id\n"], "time": None, "columns": []}],
+                    }
+                ],
+            },
+            "Each table of a training set is",
+        ),
         (
             {
                 "format": "skops",

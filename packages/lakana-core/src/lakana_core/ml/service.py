@@ -378,15 +378,16 @@ class MlModelService:
         Returns
         -------
         Mapping
-            The entry; empty when the project version or its entry is gone.
+            The entry; empty when the manifest has none for the asset.
         """
         context = p.run_context
         assert context is not None  # nosec B101 -- `model_task` checked the attempt
         task = self._session.get(TaskRun, context.task_run_id)
-        run = None if task is None else self._session.get(Run, task.run_id)
-        version = None if run is None else self._session.get(JobVersion, run.job_version_id)
-        if task is None or version is None:
-            return {}
+        assert task is not None  # nosec B101 -- the bound token resolved this running attempt
+        run = self._session.get(Run, task.run_id)
+        assert run is not None  # nosec B101 -- a foreign key holds the run
+        version = self._session.get(JobVersion, run.job_version_id)
+        assert version is not None  # nosec B101 -- a foreign key holds the project version
         return python_entry(version.manifest_json, task.asset) or {}
 
     def _verified_reads(

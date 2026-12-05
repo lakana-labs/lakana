@@ -428,3 +428,14 @@ def test_a_person_may_not_commit_or_upload_a_model(trained: TestClient) -> None:
     )
     assert committed.status_code == 403
     assert "stored by a run of the asset that trains it" in committed.json()["detail"]
+
+
+def test_a_source_named_twice_is_refused(client: TestClient) -> None:
+    create_environment(client)
+    refused = client.post(
+        f"{_MODELS}/uploads/{uuid.uuid4()}/commit",
+        headers=AUTH_HEADER,
+        json={"record": {"format": "skops"}, "sources": [{"name": "a.b"}, {"name": "a.b"}]},
+    )
+    assert refused.status_code == 422
+    assert "name each source once" in refused.text

@@ -42,6 +42,8 @@ from lakana_core.ml.service import (
     MODEL_READ_NOT_AN_INPUT,
     MODEL_READ_NOT_YOURS,
     MODEL_TRAINING_SET_CHANGED,
+    NO_MODEL_VERSION_YET,
+    NO_RECORD,
     NOT_A_MODEL,
     MlModelService,
 )
@@ -865,3 +867,42 @@ def test_models_list_only_models_the_reader_may_read(
     assert [m.ref.dotted() for m in reader.list_models(principal, "dev").items] == ["models.churn"]
     nobody = _reading(session, artifacts, _NoRead())
     assert nobody.list_models(principal, "dev").items == []
+
+
+def test_a_model_without_a_version_or_a_record_says_so(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    _upload(artifacts, trainer.actor)  # creates the artifact, stores no version
+    store_version(artifacts, principal, TableRef("dev", ARTIFACT_REF.namespace, "old"), _FILES)
+    deploy_assets(
+        session,
+        "dev",
+        "repo",
+        {
+            "models.churn": {"kind": "python", "output": "model"},
+            "models.old": {"kind": "python", "output": "model"},
+        },
+    )
+    with pytest.raises(NotFoundError) as caught:
+        models.get_version(principal, ARTIFACT_REF)
+    assert str(caught.value) == NO_MODEL_VERSION_YET.format(name="models.churn")
+    old = TableRef("dev", ARTIFACT_REF.namespace, "old")
+    with pytest.raises(NotFoundError) as caught:
+        models.get_version(principal, old, 1)
+    assert str(caught.value) == NO_RECORD.format(version=1, name="models.old")
+    assert models.list_versions(principal, old) == []
+    assert models.get_model(principal, old).current_version is None
+
+
+def test_a_snapshot_name_that_is_no_table_name_is_never_shown(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    odd = _read(session, principal, trainer.token, {"loose": 1, "silver.rows": 44})
+    record = _record(trainer, reads={"rows": [str(odd)]})
+    models.commit_model(trainer.actor, ARTIFACT_REF, _upload(artifacts, trainer.actor), record)
+    (rows, _) = models.get_version(principal, ARTIFACT_REF).inputs
+    assert dict(rows.snapshots) == {"silver.rows": 44}
