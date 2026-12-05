@@ -110,7 +110,7 @@ def test_only_the_format_is_required() -> None:
             "stored with one version.",
         ),
         (
-            {"reads": {"rows": [str(uuid.uuid4()) for _ in range(MAX_READS + 1)]}},
+            {"reads": {"rows": [str(uuid.UUID(int=i)) for i in range(MAX_READS + 1)]}},
             f"The version records {MAX_READS + 1} reads; at most {MAX_READS} can be stored "
             "with one version.",
         ),
