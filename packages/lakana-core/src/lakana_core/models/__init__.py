@@ -30,6 +30,7 @@ from lakana_core.models.text_translation import TextTranslation
 from lakana_core.models.table_location import TableLocation, TableLocationState
 from lakana_core.models.table_health_signal import TableHealthSignal
 from lakana_core.models.table_read import TableRead
+from lakana_core.models.table_upload import TableUpload
 from lakana_core.models.incremental_file_read import IncrementalFileRead
 from lakana_core.models.history_waiting_fill import HistoryWaitingFill
 from lakana_core.models.artifact import ArtifactBlob, ArtifactUpload, ArtifactVersion
@@ -191,6 +192,7 @@ __all__ = [
     "TableLocationState",
     "TableRead",
     "TableType",
+    "TableUpload",
     "TaskAttempt",
     "TaskRun",
     "TaskStatus",
