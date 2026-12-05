@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -297,3 +298,24 @@ def test_the_sweep_starts_where_its_rotation_says_and_wraps(
     assert [bool(_stored(session, run)) for run in runs] == [True, True, False]
     assert sweep_task_result_parts(session, resolver, limit=5, rotation=1) == 2
     assert all(_stored(session, run) == [] for run in runs)
+
+
+def test_the_sweep_lists_with_a_fresh_listing(
+    session: Session, owner: uuid.UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`list_objects` drops a cached listing first; `list` does not, so the sweep must not use it.
+
+    On S3 a stale `list` would see an empty directory, clear the location and lose the parts.
+    """
+    task = python_task_run(session, owner, status=TaskStatus.SUCCEEDED)
+    run = _parts_run(session, owner, task)
+
+    def stale(self: FsspecStorage, prefix: str) -> Iterator[str]:
+        return iter(())
+
+    monkeypatch.setattr(FsspecStorage, "list", stale)
+
+    assert sweep_task_result_parts(session, StorageResolver(session)) == 1
+
+    monkeypatch.undo()
+    assert _stored(session, run) == []

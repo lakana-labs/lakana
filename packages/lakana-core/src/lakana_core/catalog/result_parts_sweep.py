@@ -8,8 +8,11 @@ then answers that the parts were removed. It runs in the worker's housekeeping.
 
 The worker commits the directory before it stores the first part, so the parts of a read that
 failed, or whose worker died mid-read, are found too: the sweep lists the directory rather than
-counting on `result_parts`. A run is taken only once it has ended, so no worker still writes there.
-The sweep runs every `LAKANA_RUN__SWEEP_INTERVAL`, so parts outlive their attempt by up to that.
+counting on `result_parts`. A run is taken only once it has ended, so its worker has normally
+stopped writing there. One exception remains: a worker that stalled past its lease but is still
+alive may store a part after the sweep listed the directory, and that part stays without a
+record. The sweep runs every `LAKANA_RUN__SWEEP_INTERVAL`, so parts outlive their attempt by up to
+that.
 
 An attempt is over when its task run is no longer `RUNNING` (it ended, or was set back to wait for
 a retry), when the task was claimed again since (the token's `claim` is not the task run's
@@ -58,9 +61,10 @@ def sweep_task_result_parts(
 
     A run is taken when it asked for parts (`batch_rows`), still names their directory
     (`result_location`, committed by the worker before its first part), has ended (not `QUEUED`
-    or `RUNNING`, so no worker writes there any more) and its attempt is over. That includes a
-    read that failed, or whose worker died, before `result_parts` was recorded. Its directory is
-    listed and every object in it deleted, whatever `result_parts` says.
+    or `RUNNING`, so its worker has normally stopped writing there) and its attempt is over. That
+    includes a read that failed, or whose worker died, before `result_parts` was recorded. Its
+    directory is listed afresh (`list_objects`) and every object in it deleted, whatever
+    `result_parts` says.
 
     Parameters
     ----------
@@ -151,7 +155,10 @@ def _remove(
     inside = f"{location}/"
     try:
         store = storage.for_environment(environment).storage
-        for path in [p for p in store.list(location) if p.startswith(inside)]:
+        # `list_objects`, not `list`: it drops a cached listing first, and a sweep that decides
+        # what to delete from an old listing would clear the location over parts it never saw.
+        found = [o.path for o in store.list_objects(location) if o.path.startswith(inside)]
+        for path in found:
             # Gone already: another sweep, or the worker's own clean-up, got there first.
             with contextlib.suppress(NotFoundError):
                 store.delete(path)

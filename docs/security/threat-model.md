@@ -249,7 +249,9 @@ accepted for M5c2b.
   that. This covers a read that failed and one whose worker died while storing. Each read's total
   is bounded by `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS` and
   `LAKANA_QUERY_LIMITS__MAX_BATCHED_RESULT_BYTES` (64 GiB), and a task may make several such
-  reads, so a running task can hold that much storage for each, until the sweep after it ends.
+  reads, so a running task can hold that much storage for each, until the sweep after it ends. A
+  worker that stalls past its lease while still alive can store a part after the sweep listed the
+  directory; such a part stays without a record.
 - **A person's paused downloads fill `TMPDIR` only so far.** A CSV or spreadsheet is prepared into
   a temporary file about the size of the result and kept until its response ends, so a client that
   opens downloads and never reads them holds those files. One person holds at most two at once per
