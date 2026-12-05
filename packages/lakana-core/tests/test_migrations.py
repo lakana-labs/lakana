@@ -7366,3 +7366,38 @@ def test_0096_adds_the_table_uploads(migrated_db: MigratedDb) -> None:
         assert "table_uploads" not in inspect(engine).get_table_names()
     finally:
         engine.dispose()
+
+
+_REVISION_0097 = "7a2d4f9c1e85"
+
+
+def test_0097_adds_the_read_snapshots_of_a_query_run(migrated_db: MigratedDb) -> None:
+    """Revision `0097`: two nullable JSON columns on query runs; the downgrade drops them.
+
+    A run from before keeps both empty.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0096)
+    config = Config(str(ALEMBIC_INI))
+    engine = create_engine(f"sqlite:///{db_path}")
+
+    def columns() -> dict[str, dict[str, Any]]:
+        return {c["name"]: dict(c) for c in inspect(engine).get_columns("query_runs")}
+
+    try:
+        assert "read_snapshots" not in columns()
+        assert "restricted_tables" not in columns()
+        command.upgrade(config, _REVISION_0097)
+        assert columns()["read_snapshots"]["nullable"]
+        assert columns()["restricted_tables"]["nullable"]
+        assert isinstance(columns()["read_snapshots"]["type"], sa.JSON)
+        assert isinstance(columns()["restricted_tables"]["type"], sa.JSON)
+        command.downgrade(config, _REVISION_0096)
+        assert "read_snapshots" not in columns()
+        assert "restricted_tables" not in columns()
+    finally:
+        engine.dispose()

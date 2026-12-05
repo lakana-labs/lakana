@@ -433,6 +433,196 @@ def test_a_read_in_parts_whose_run_was_ended_stores_nothing(
     assert not (tmp_path / "_artifacts" / "queries" / str(run.id)).exists()
 
 
+_ID_ONLY = pa.schema([pa.field("id", pa.int64(), nullable=False)])
+
+
+def _id_table(catalog: CatalogService, principal: PrincipalRef, name: str) -> LoadedTable:
+    """Create ``gold.<name>`` (id) with one committed snapshot of rows 1 and 2.
+
+    Parameters
+    ----------
+    catalog
+        The catalog of the `dev` environment.
+    principal
+        The acting principal.
+    name
+        The table's name in `gold`.
+
+    Returns
+    -------
+    LoadedTable
+        The table at its first snapshot.
+    """
+    ref = TableRef(environment="dev", namespace=NamespacePath.from_parts(["gold"]), name=name)
+    created = catalog.create_table(
+        principal, ref, schema=Schema(NestedField(1, "id", LongType(), required=True))
+    )
+    rows = pa.table({"id": [1, 2]}, schema=_ID_ONLY)
+    return _write_one_data_file_and_commit(catalog, principal, ref, created, rows)
+
+
+def _task_principal(session: Session, principal: PrincipalRef) -> PrincipalRef:
+    """Mint a task token for `principal` and return it verified, as a task's read submits.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The principal the token acts for.
+
+    Returns
+    -------
+    PrincipalRef
+        The verified principal, with `task_scope` set.
+    """
+    task_tokens = TaskTokenService(session, AllowAllAuthorization())
+    minted = task_tokens.mint(
+        principal, principal.name, environment="dev", asset_scope=["gold.*"], ttl_seconds=300
+    )
+    return _verify_minted_token(task_tokens, minted)
+
+
+def _a_and_a_view_over_b(
+    session: Session, principal: PrincipalRef, tmp_path: Path
+) -> tuple[CatalogService, LoadedTable, LoadedTable]:
+    """Create ``gold.a``, ``gold.b`` and the view ``gold.v`` over ``gold.b``.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The acting principal.
+    tmp_path
+        The storage root.
+
+    Returns
+    -------
+    tuple of CatalogService, LoadedTable, LoadedTable
+        The catalog, ``gold.a`` and ``gold.b``, each at its first snapshot.
+    """
+    catalog = _local_catalog(session, principal, tmp_path)
+    a = _id_table(catalog, principal, "a")
+    b = _id_table(catalog, principal, "b")
+    view = QueryService(session, AllowAllAuthorization()).submit_write(
+        principal, "dev", "SELECT id FROM gold.b", WriteTarget(table="gold.v", mode=WriteMode.VIEW)
+    )
+    run_one(session, view.id, AllowAllAuthorization())
+    session.refresh(view)
+    assert view.status == QueryRunStatus.SUCCEEDED, view.error_message
+    return catalog, a, b
+
+
+_A_JOIN_V = "SELECT a.id FROM gold.a AS a JOIN gold.v AS v ON a.id = v.id ORDER BY a.id"
+
+
+def test_a_task_read_records_the_snapshot_it_read(
+    session: Session, principal: PrincipalRef, tmp_path: Path
+) -> None:
+    """Every Iceberg table read, directly or through a view, with the snapshot it was read at."""
+    catalog, a, b = _a_and_a_view_over_b(session, principal, tmp_path)
+    run = QueryService(session, AllowAllAuthorization()).submit_query(
+        _task_principal(session, principal), "dev", _A_JOIN_V
+    )
+
+    assert run_one(session, run.id, AllowAllAuthorization()) is None
+
+    session.refresh(run)
+    assert run.status == QueryRunStatus.SUCCEEDED, run.error_message
+    read = {"gold.a": a.metadata.current_snapshot_id, "gold.b": b.metadata.current_snapshot_id}
+    assert run.read_snapshots == read
+    assert None not in read.values()
+    assert run.restricted_tables == []
+    later = _write_one_data_file_and_commit(
+        catalog, principal, a.ref, a, pa.table({"id": [3]}, schema=_ID_ONLY)
+    )
+    assert later.metadata.current_snapshot_id != a.metadata.current_snapshot_id
+    session.refresh(run)
+    assert run.read_snapshots == read
+
+
+def test_a_task_read_in_parts_records_its_snapshots_too(
+    session: Session, principal: PrincipalRef, tmp_path: Path
+) -> None:
+    _, a, b = _a_and_a_view_over_b(session, principal, tmp_path)
+    run = QueryService(session, AllowAllAuthorization()).submit_query(
+        _task_principal(session, principal), "dev", _A_JOIN_V
+    )
+    # The service lets only a token bound to a task attempt ask; the worker reads the row.
+    run.batch_rows = 1_000
+    session.commit()
+
+    assert run_one(session, run.id, AllowAllAuthorization()) is None
+
+    session.refresh(run)
+    assert run.status == QueryRunStatus.SUCCEEDED, run.error_message
+    assert run.result_parts == 1
+    assert run.read_snapshots == {
+        "gold.a": a.metadata.current_snapshot_id,
+        "gold.b": b.metadata.current_snapshot_id,
+    }
+    assert run.restricted_tables == []
+
+
+def test_a_row_filter_marks_the_table_restricted(
+    session: Session, principal: PrincipalRef, tmp_path: Path
+) -> None:
+    catalog, a, b = _a_and_a_view_over_b(session, principal, tmp_path)
+    RowFilterService(session, AllowAllAuthorization(), catalog).create(
+        principal,
+        principal="admin",
+        environment="dev",
+        namespace="gold",
+        table="a",
+        expression="id = 1",
+    )
+    run = QueryService(session, AllowAllAuthorization()).submit_query(
+        _task_principal(session, principal), "dev", _A_JOIN_V
+    )
+
+    run_one(session, run.id, AllowAllAuthorization())
+
+    session.refresh(run)
+    assert run.status == QueryRunStatus.SUCCEEDED, run.error_message
+    assert _read_result(tmp_path, run).column("id").to_pylist() == [1]
+    assert run.restricted_tables == ["gold.a"]
+    assert run.read_snapshots == {
+        "gold.a": a.metadata.current_snapshot_id,
+        "gold.b": b.metadata.current_snapshot_id,
+    }
+
+
+def test_a_persons_read_records_nothing(
+    session: Session, principal: PrincipalRef, tmp_path: Path
+) -> None:
+    """Only a task's read keeps them: a person's query, a failed task read and a write do not."""
+    _a_and_a_view_over_b(session, principal, tmp_path)
+    queries = QueryService(session, AllowAllAuthorization())
+    persons = queries.submit_query(principal, "dev", _A_JOIN_V)
+    failed = queries.submit_query(
+        _task_principal(session, principal), "dev", "SELECT missing FROM gold.a"
+    )
+    write = queries.submit_write(
+        _task_principal(session, principal),
+        "dev",
+        _A_JOIN_V,
+        WriteTarget(table="gold.c", mode=WriteMode.CREATE),
+    )
+
+    for run in (persons, failed, write):
+        run_one(session, run.id, AllowAllAuthorization())
+
+    for run, status in (
+        (persons, QueryRunStatus.SUCCEEDED),
+        (failed, QueryRunStatus.FAILED),
+        (write, QueryRunStatus.SUCCEEDED),
+    ):
+        session.refresh(run)
+        assert run.status == status, run.error_message
+        assert (run.read_snapshots, run.restricted_tables) == (None, None)
+
+
 @pytest.mark.parametrize("sql", ['SELECT * FROM "le.gacy".sales', "SELECT * FROM le.gacy.sales"])
 def test_a_query_of_a_table_in_a_dotted_namespace_names_the_rename_and_the_rename_fixes_it(
     session: Session, principal: PrincipalRef, tmp_path: Path, sql: str
