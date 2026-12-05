@@ -2882,9 +2882,13 @@ rules, `max_write_rows`, the audit event and the lineage are that code's.
   its own transaction, only while the upload still has the parts the commit read (a part that
   lands meanwhile is refused, `UPLOAD_PARTS_CHANGED`, never dropped); a second commit request
   while it runs gets `UPLOAD_COMMITTING` (409) and writes nothing. A commit refused or failed
-  before anything landed (a `LakanaError`) clears the mark and can be sent again; one whose
-  outcome is unknown (`WriteOutcomeUnknownError`, or an error that is no `LakanaError`) keeps it,
-  so a repeat is told to look at the table and an append never lands twice. Once committed, the
+  with an ordinary error (an `Exception`, which `write_batches` lets out only once nothing landed)
+  clears the mark and can be sent again; one whose outcome is unknown (`WriteOutcomeUnknownError`)
+  keeps it and records `commit_unknown`, so a repeat is answered `UploadOutcomeUnknown` (409,
+  look at the table) and an append never lands twice. A cancellation or an exit keeps the mark
+  too. A repeat while the first still writes is answered `UploadCommitRunning` (409), the only
+  answer the SDK waits on, by its type. A part sent once the commit has begun gets 409
+  (`UPLOAD_CLOSED`). Once committed, the
   result is recorded and a repeated commit returns it for one upload lifetime from when the
   commit finished. The SDK resends a commit once after a lost answer (after `Retry-After`) and
   then asks again while the first still writes, until its timeout. Pins:
@@ -2911,6 +2915,11 @@ rules, `max_write_rows`, the audit event and the lineage are that code's.
   16 uploads of `max_write_rows` rows each in storage that are never committed, for one upload
   lifetime after the last part. The commit holds no append slot; it reads one part into memory
   at a time.
+- **Residual: a part file of an upload that expires while it is written.** If the upload's
+  expiry passes during a part's write and the sweep has already emptied its directory, the part's
+  update fails on a row that still exists, the part is answered 404, and the file it wrote stays
+  under `_artifacts/table-uploads/<id>/` with no row to name it. The window is one part's write
+  at the very end of an upload lifetime; the file is at most one part.
 - **Residual: the commit's answer after a crash.** A server that stops after the table's commit
   and before the result is recorded leaves the upload marked; a repeated commit then says it
   cannot tell (`UPLOAD_COMMITTING`) and names the table to look at, instead of writing the rows

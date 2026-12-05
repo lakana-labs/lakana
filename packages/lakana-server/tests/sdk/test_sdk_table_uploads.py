@@ -65,3 +65,12 @@ def test_a_part_with_other_columns_names_the_column(
     upload.add(_ids(0, 1))
     with pytest.raises(lakana.ValidationError, match="id is string here, int64 in part 0"):
         upload.add(pa.table({"id": ["a"]}))
+
+
+def test_the_sdk_waits_for_the_type_the_server_gives_a_running_commit() -> None:
+    """The SDK polls on the error type of a running commit; the two names must stay equal."""
+    from lakana.resources import tables as sdk_tables
+    from lakana_core.catalog.table_uploads import UploadCommitRunning, UploadOutcomeUnknown
+
+    assert UploadCommitRunning.__name__ == sdk_tables._COMMIT_RUNNING
+    assert UploadOutcomeUnknown.__name__ != sdk_tables._COMMIT_RUNNING

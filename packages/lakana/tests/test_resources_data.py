@@ -1413,9 +1413,8 @@ def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 
 
 _RUNNING = (
-    "The commit of upload u1 has started already and has not finished, or was interrupted. Look "
-    "at gold.daily's latest snapshot before you send the rows again: if it holds them, the "
-    "commit landed."
+    "The commit of upload u1 has started already and is still writing gold.daily; send the "
+    "commit again once it has finished to get its result."
 )
 
 
@@ -1447,8 +1446,8 @@ def test_a_resent_commit_waits_for_the_first_to_finish(waits: list[float]) -> No
     """A proxy's 504 on a long commit: wait, send again, and ask until the first has landed."""
     answers = [
         httpx.Response(504, json={"detail": "gateway timeout"}),
-        httpx.Response(409, json={"detail": _RUNNING}),
-        httpx.Response(409, json={"detail": _RUNNING}),
+        httpx.Response(409, json={"detail": _RUNNING, "type": "UploadCommitRunning"}),
+        httpx.Response(409, json={"detail": _RUNNING, "type": "UploadCommitRunning"}),
         httpx.Response(200, json={"rows": 3, "files": 1, "snapshot_id": 5}),
     ]
     upload = Tables(_transport(_commit_server(answers))).begin_upload("dev", "gold.daily")
@@ -1469,10 +1468,10 @@ def test_a_resend_honours_retry_after(waits: list[float]) -> None:
 def test_a_commit_still_running_at_the_deadline_raises_its_conflict(waits: list[float]) -> None:
     answers = [
         httpx.Response(502, json={"detail": "bad gateway"}, headers={"Retry-After": "soon"}),
-        httpx.Response(409, json={"detail": _RUNNING}),
+        httpx.Response(409, json={"detail": _RUNNING, "type": "UploadCommitRunning"}),
     ]
     upload = Tables(_transport(_commit_server(answers))).begin_upload("dev", "gold.daily")
-    with pytest.raises(Conflict, match="has started already"):
+    with pytest.raises(Conflict, match="is still writing"):
         upload.commit(timeout=3.0)
     assert waits == [2.0]
 
@@ -1481,11 +1480,27 @@ def test_a_commit_already_running_on_the_first_send_is_not_waited_for(
     waits: list[float],
 ) -> None:
     """Without a lost answer of this call, the running commit is someone else's: say so."""
-    answers = [httpx.Response(409, json={"detail": _RUNNING})]
+    answers = [httpx.Response(409, json={"detail": _RUNNING, "type": "UploadCommitRunning"})]
     upload = Tables(_transport(_commit_server(answers))).begin_upload("dev", "gold.daily")
-    with pytest.raises(Conflict, match="has started already"):
+    with pytest.raises(Conflict, match="is still writing"):
         upload.commit()
     assert waits == []
+
+
+def test_an_interrupted_commit_is_not_waited_for(waits: list[float]) -> None:
+    """`UploadOutcomeUnknown` never resolves: the SDK raises it at once, it does not poll."""
+    unknown = (
+        "The commit of upload u1 was interrupted, and whether it wrote gold.daily is not known."
+    )
+    answers = [
+        httpx.Response(504, json={"detail": "gateway timeout"}),
+        httpx.Response(409, json={"detail": unknown, "type": "UploadOutcomeUnknown"}),
+    ]
+    upload = Tables(_transport(_commit_server(answers))).begin_upload("dev", "gold.daily")
+    with pytest.raises(Conflict, match="was interrupted") as caught:
+        upload.commit()
+    assert caught.value.error_type == "UploadOutcomeUnknown"
+    assert waits == [2.0]
 
 
 def test_another_conflict_after_a_resend_is_raised(waits: list[float]) -> None:

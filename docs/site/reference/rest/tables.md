@@ -1066,7 +1066,7 @@ Answer fields: `TableUploadOut`
 
 Send one part of a table write sent in parts, as an Arrow IPC stream
 
-The body is read and checked exactly as an append's (content type, `LAKANA_APPEND__MAX_BYTES`, the read deadline, the concurrency limit, the decoded bounds). Parts come in order from 0; sending the last part again with the same rows (an answer that was lost) is answered as done. Every part must have part 0's columns, in the same order, with the same types. Only the principal that began the upload may send parts (for a task's token, the same attempt); anyone else gets 404.
+The body is read and checked exactly as an append's (content type, `LAKANA_APPEND__MAX_BYTES`, the read deadline, the concurrency limit, the decoded bounds). Parts come in order from 0; sending the last part again with the same rows (an answer that was lost) is answered as done. Every part must have part 0's columns, in the same order, with the same types. Only the principal that began the upload may send parts (for a task's token, the same attempt); anyone else gets 404. Once the upload's commit has begun it takes no more parts (409).
 
 Parameters:
 
@@ -1103,7 +1103,7 @@ Answer fields: `TableUploadPartOut`
 
 Write every part of an upload to the table as one snapshot
 
-The write's own checks run again (grants, the protected environment, the precondition, the schema rules, `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS`); the audit event and the lineage are recorded with the snapshot. Sending the commit again after a lost answer returns the same result and writes nothing. A commit refused or failed before anything was written (a conflict, a refusal) can be sent again. A commit whose outcome the server could not learn keeps its upload marked: sending it again answers 409 naming the table to look at, and never writes the rows a second time. A part that arrives once the commit has begun is refused (409), so no part is dropped in silence.
+The write's own checks run again (grants, the protected environment, the precondition, the schema rules, `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS`); the audit event and the lineage are recorded with the snapshot. Sending the commit again after a lost answer returns the same result and writes nothing. While the first commit still writes, sending it again answers 409 with the type `UploadCommitRunning`: ask again later for its result. A commit refused or failed before anything was written (a conflict, a refusal) can be sent again. A commit whose outcome the server could not learn keeps its upload marked: sending it again answers 409 with the type `UploadOutcomeUnknown`, naming the table to look at, and never writes the rows a second time. A part that arrives once the commit has begun is refused (409), so no part is dropped in silence.
 
 Parameters:
 

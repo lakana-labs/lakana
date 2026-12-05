@@ -2556,6 +2556,7 @@ Every part must have the same columns, in the same order, with the same types, a
 |---|---|
 | `lakana.ValidationError` | If the rows have other columns than the first part, or the upload would hold more rows than one write may (`LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS`). |
 | `lakana.NotFound` | If the upload expired, was withdrawn, or is not yours. |
+| `lakana.Conflict` | If its commit has begun: the upload takes no more parts. |
 | `lakana.PayloadTooLarge` | If a single row is larger than `part_max_bytes`. |
 
 ### `TableUpload.commit`

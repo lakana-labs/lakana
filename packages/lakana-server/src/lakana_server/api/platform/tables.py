@@ -3081,7 +3081,7 @@ async def put_table_upload_part(
     sending the last part again with the same rows (an answer that was lost) is answered as
     done. Every part must have part 0's columns, in the same order, with the same types. Only
     the principal that began the upload may send parts (for a task's token, the same attempt);
-    anyone else gets 404.
+    anyone else gets 404. Once the upload's commit has begun it takes no more parts (409).
 
     Parameters
     ----------
@@ -3116,7 +3116,7 @@ async def put_table_upload_part(
     lakana_core.errors.NotFoundError
         Mapped to 404: no upload the caller may use under this id.
     lakana_core.errors.ConflictError
-        Mapped to 409: a part out of order.
+        Mapped to 409: a part out of order, or one sent once the commit has begun.
     lakana_core.errors.ValidationError
         Mapped to 422: other columns than part 0, more rows than one write may hold, too many
         parts, or a body check.
@@ -3160,11 +3160,13 @@ def commit_table_upload(
     The write's own checks run again (grants, the protected environment, the precondition,
     the schema rules, `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS`); the audit event and the lineage
     are recorded with the snapshot. Sending the commit again after a lost answer returns the
-    same result and writes nothing. A commit refused or failed before anything was written
-    (a conflict, a refusal) can be sent again. A commit whose outcome the server could not learn
-    keeps its upload marked: sending it again answers 409 naming the table to look at, and
-    never writes the rows a second time. A part that arrives once the commit has begun is
-    refused (409), so no part is dropped in silence.
+    same result and writes nothing. While the first commit still writes, sending it again
+    answers 409 with the type `UploadCommitRunning`: ask again later for its result. A commit
+    refused or failed before anything was written (a conflict, a refusal) can be sent again. A
+    commit whose outcome the server could not learn keeps its upload marked: sending it again
+    answers 409 with the type `UploadOutcomeUnknown`, naming the table to look at, and never
+    writes the rows a second time. A part that arrives once the commit has begun is refused
+    (409), so no part is dropped in silence.
 
     Parameters
     ----------
