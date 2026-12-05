@@ -87,7 +87,7 @@ def churn_scores(customers, model: Path):
         average = pl.col("segment").replace_strict(averages, return_dtype=pl.Float64)
         yield batch.select(
             "customer_id",
-            churn_risk=(1 - pl.col("monthly_spend") / average).clip(0, 1),
+            churn_risk=(1 - pl.col("monthly_spend") / average).clip(0, 1).round(3),
         )
 ```
 
@@ -119,13 +119,13 @@ lakana sql "SELECT * FROM gold.churn_scores ORDER BY customer_id LIMIT 3" --env 
 
 <!-- output: batched-scoring#query -->
 ```text
-┏━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━┓
-┃ customer_id ┃ churn_risk         ┃
-┡━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━┩
-│ 0           │ 1.0                │
-│ 1           │ 0.9260739260739261 │
-│ 2           │ 0.8524426719840477 │
-└─────────────┴────────────────────┘
+┏━━━━━━━━━━━━━┳━━━━━━━━━━━━┓
+┃ customer_id ┃ churn_risk ┃
+┡━━━━━━━━━━━━━╇━━━━━━━━━━━━┩
+│ 0           │ 1.0        │
+│ 1           │ 0.926      │
+│ 2           │ 0.852      │
+└─────────────┴────────────┘
 3 rows
 ```
 

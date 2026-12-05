@@ -23,5 +23,5 @@ def churn_scores(customers, model: Path):
         average = pl.col("segment").replace_strict(averages, return_dtype=pl.Float64)
         yield batch.select(
             "customer_id",
-            churn_risk=(1 - pl.col("monthly_spend") / average).clip(0, 1),
+            churn_risk=(1 - pl.col("monthly_spend") / average).clip(0, 1).round(3),
         )

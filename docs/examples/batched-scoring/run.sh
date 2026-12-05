@@ -72,6 +72,8 @@ log=$(lakana runs logs "$run_id" --env dev --task gold.churn_scores)
 test "$(grep -c 'scoring 1000 customers' <<<"$log")" -eq 2
 test "$(grep -c 'scoring 500 customers' <<<"$log")" -eq 1
 
+# The model's averages are sums over batches that arrive in any order, so their last digits vary
+# from run to run; the scores are rounded to three places, which the page shows.
 # docs:start query
 lakana sql "SELECT * FROM gold.churn_scores ORDER BY customer_id LIMIT 3" --env dev
 # docs:end query
@@ -86,7 +88,7 @@ out=$(lakana --output json sql "SELECT customer_id, round(churn_risk, 4) AS risk
 python3 -c '
 import json, sys
 rows = [(r["customer_id"], r["risk"]) for r in json.loads(sys.argv[1])]
-assert rows == [(0, 1.0), (1, 0.9261), (2, 0.8524)], rows
+assert rows == [(0, 1.0), (1, 0.926), (2, 0.852)], rows
 ' "$out"
 
 # A second run writes every row again, as one new version of the table.
