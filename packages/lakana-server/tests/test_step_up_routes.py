@@ -1180,6 +1180,22 @@ NO_STEP_UP: dict[tuple[str, str], str] = {
     ): "writes rows under existing rights",
     (
         "POST",
+        "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads",
+    ): "begins a write of rows under existing rights",
+    (
+        "PUT",
+        "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads/{upload_id}/parts/{number}",
+    ): "stores rows of one's own upload",
+    (
+        "POST",
+        "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads/{upload_id}/commit",
+    ): "writes rows under existing rights",
+    (
+        "DELETE",
+        "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads/{upload_id}",
+    ): "withdraws one's own upload; writes nothing",
+    (
+        "POST",
         "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/history",
     ): "reads or restores a table's own history",
     (

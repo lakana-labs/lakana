@@ -1173,10 +1173,17 @@ class TableUndoConfig(BaseModel):
         Days ahead `lakana table list NAMESPACE` and `lakana table get` warn that a table expires
         because of its retention, and the default window of `lakana table expiring` (default 7; 0
         to 3,650). 0 turns the warning off.
+    upload_ttl_seconds
+        How long a table write sent in parts (the SDK's `begin_upload`) stays open after
+        its last part, and how long its commit can be repeated (default 3,600; 60 to 604,800).
+        Each part starts the period again, so a long run that keeps sending parts keeps its
+        upload. An upload that passes it is deleted with its parts by the worker's sweep, and
+        nothing of it is written to the table.
     """
 
     undo_days: int = Field(default=7, ge=0, le=365)
     expiry_warning_days: int = Field(default=7, ge=0, le=3650)
+    upload_ttl_seconds: int = Field(default=3600, ge=60, le=7 * 86400)
 
 
 DEFAULT_MAX_STATEMENT_CHARS = 100_000
@@ -1204,7 +1211,7 @@ class QueryLimitsConfig(BaseModel):
         Some operations go beyond it. Keep it well below the memory limit of the worker.
     max_write_rows
         Most rows one write run may write. A run that passes it fails and removes every file it
-        wrote.
+        wrote. It also bounds a table write sent in parts: a part that would pass it is refused.
     max_batched_result_bytes
         Most bytes a result stored in parts may take in all, for a Python asset that reads its
         input in batches. The parts are stored, not held in memory;

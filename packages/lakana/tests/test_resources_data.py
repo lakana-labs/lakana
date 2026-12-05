@@ -1272,6 +1272,301 @@ def test_tables_replace_retries_exactly_once_on_conflict() -> None:
     assert result.schema_diff is None
 
 
+_UPLOADS = "/api/v1/environments/dev/namespaces/gold/tables/daily/uploads"
+
+
+def _upload_server(
+    limit: int, seen: list[tuple[str, str, Any]], *, lose: str | None = None
+) -> Callable[[httpx.Request], httpx.Response]:
+    """Answer the upload routes as the server does, recording each request.
+
+    Parameters
+    ----------
+    limit
+        The `part_max_bytes` the server announces.
+    seen
+        Each request's method, path and body (the decoded rows of a part, the JSON of a begin),
+        appended in order.
+    lose
+        The method and path of a request whose first answer is lost (a dropped connection).
+
+    Returns
+    -------
+    Callable
+        The handler.
+    """
+    lost: set[str] = set()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        key = f"{request.method} {request.url.path}"
+        body: Any = None
+        if request.method == "PUT":
+            with pyarrow.ipc.open_stream(pa.BufferReader(request.content)) as reader:
+                body = reader.read_all()
+        elif request.content:
+            body = json.loads(request.content)
+        seen.append((request.method, request.url.path, body))
+        if key == lose and key not in lost:
+            lost.add(key)
+            raise httpx.ReadError("connection reset")
+        if request.url.path == _UPLOADS:
+            return httpx.Response(
+                201,
+                json={"upload_id": "u1", "part_max_bytes": limit, "expires_at": None},
+            )
+        if request.method == "PUT":
+            return httpx.Response(200, json={"parts": 1, "rows": body.num_rows})
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(200, json={"rows": 3, "files": 1, "snapshot_id": 5})
+
+    return handler
+
+
+def test_begin_upload_sends_the_write_and_its_options() -> None:
+    seen: list[tuple[str, str, Any]] = []
+    upload = Tables(_transport(_upload_server(1 << 20, seen))).begin_upload(
+        "dev",
+        "gold.daily",
+        write="append",
+        evolve_schema=True,
+        sources=["bronze.a"],
+        source_versions={"models.m": 3},
+        break_glass_reason="incident 42: by hand",
+        expected_snapshot_id=7,
+    )
+    assert (upload.id, upload.part_max_bytes, upload.expires_at) == ("u1", 1 << 20, None)
+    assert seen == [
+        (
+            "POST",
+            _UPLOADS,
+            {
+                "write": "append",
+                "evolve_schema": True,
+                "sources": ["bronze.a"],
+                "source_versions": {"models.m": 3},
+                "break_glass_reason": "incident 42: by hand",
+                "expected_snapshot_id": "7",
+            },
+        )
+    ]
+
+
+def test_the_sdk_splits_a_part_over_part_max_bytes() -> None:
+    seen: list[tuple[str, str, Any]] = []
+    upload = Tables(_transport(_upload_server(4096, seen))).begin_upload("dev", "gold.daily")
+    upload.add(pa.table({"id": pa.array(range(2000), pa.int64())}))
+    upload.add(pl.DataFrame({"id": [9]}))
+    parts = [(path, body) for method, path, body in seen if method == "PUT"]
+    assert len(parts) > 3
+    assert [path.rsplit("/", 1)[1] for path, _ in parts] == [str(n) for n in range(len(parts))]
+    ids = [i for _, body in parts for i in body.column("id").to_pylist()]
+    assert ids == [*range(2000), 9]
+
+
+def test_a_single_row_over_part_max_bytes_is_sent_for_the_server_to_refuse() -> None:
+    seen: list[tuple[str, str, Any]] = []
+    upload = Tables(_transport(_upload_server(16, seen))).begin_upload("dev", "gold.daily")
+    upload.add(pa.table({"id": [1]}))
+    assert [method for method, _, _ in seen] == ["POST", "PUT"]
+
+
+def test_a_part_is_resent_once_after_a_lost_answer(waits: list[float]) -> None:
+    seen: list[tuple[str, str, Any]] = []
+    handler = _upload_server(1 << 20, seen, lose=f"PUT {_UPLOADS}/u1/parts/0")
+    upload = Tables(_transport(handler)).begin_upload("dev", "gold.daily")
+    upload.add(pa.table({"id": [1]}))
+    upload.add(pa.table({"id": [2]}))
+    assert [path.rsplit("/", 1)[1] for method, path, _ in seen if method == "PUT"] == [
+        "0",
+        "0",
+        "1",
+    ]
+
+
+def test_commit_is_resent_once_after_a_lost_answer(waits: list[float]) -> None:
+    seen: list[tuple[str, str, Any]] = []
+    handler = _upload_server(1 << 20, seen, lose=f"POST {_UPLOADS}/u1/commit")
+    upload = Tables(_transport(handler)).begin_upload("dev", "gold.daily")
+    upload.add(pa.table({"id": [1]}))
+    result = upload.commit()
+    assert result == WriteResult(rows=3, files=1, snapshot_id=5, schema_diff=None)
+    assert [method for method, path, _ in seen if path.endswith("/commit")] == ["POST", "POST"]
+
+
+@pytest.fixture
+def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Record the SDK's waits instead of waiting.
+
+    Parameters
+    ----------
+    monkeypatch
+        The fixture.
+
+    Returns
+    -------
+    list of float
+        Each wait's seconds, in order.
+    """
+    seen: list[float] = []
+    monkeypatch.setattr("lakana.resources.tables._sleep", seen.append)
+    return seen
+
+
+_RUNNING = (
+    "The commit of upload u1 has started already and is still writing gold.daily; send the "
+    "commit again once it has finished to get its result."
+)
+
+
+def _commit_server(answers: list[httpx.Response]) -> Callable[[httpx.Request], httpx.Response]:
+    """Begin an upload, then answer each commit with the next of `answers`.
+
+    Parameters
+    ----------
+    answers
+        The commit's answers, in order; consumed.
+
+    Returns
+    -------
+    Callable
+        The handler.
+    """
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == _UPLOADS:
+            return httpx.Response(
+                201, json={"upload_id": "u1", "part_max_bytes": 1 << 20, "expires_at": None}
+            )
+        return answers.pop(0)
+
+    return handler
+
+
+def test_a_resent_commit_waits_for_the_first_to_finish(waits: list[float]) -> None:
+    """A proxy's 504 on a long commit: wait, send again, and ask until the first has landed."""
+    answers = [
+        httpx.Response(504, json={"detail": "gateway timeout"}),
+        httpx.Response(409, json={"detail": _RUNNING, "type": "UploadCommitRunning"}),
+        httpx.Response(409, json={"detail": _RUNNING, "type": "UploadCommitRunning"}),
+        httpx.Response(200, json={"rows": 3, "files": 1, "snapshot_id": 5}),
+    ]
+    upload = Tables(_transport(_commit_server(answers))).begin_upload("dev", "gold.daily")
+    assert upload.commit().snapshot_id == 5
+    assert waits == [2.0, 5.0, 5.0]
+
+
+def test_a_resend_honours_retry_after(waits: list[float]) -> None:
+    answers = [
+        httpx.Response(503, json={"detail": "busy"}, headers={"Retry-After": "1"}),
+        httpx.Response(200, json={"rows": 3, "files": 1, "snapshot_id": 5}),
+    ]
+    upload = Tables(_transport(_commit_server(answers))).begin_upload("dev", "gold.daily")
+    upload.commit()
+    assert waits == [1.0]
+
+
+def test_a_commit_still_running_at_the_deadline_raises_its_conflict(waits: list[float]) -> None:
+    answers = [
+        httpx.Response(502, json={"detail": "bad gateway"}, headers={"Retry-After": "soon"}),
+        httpx.Response(409, json={"detail": _RUNNING, "type": "UploadCommitRunning"}),
+    ]
+    upload = Tables(_transport(_commit_server(answers))).begin_upload("dev", "gold.daily")
+    with pytest.raises(Conflict, match="is still writing"):
+        upload.commit(timeout=3.0)
+    assert waits == [2.0]
+
+
+def test_a_commit_already_running_on_the_first_send_is_not_waited_for(
+    waits: list[float],
+) -> None:
+    """Without a lost answer of this call, the running commit is someone else's: say so."""
+    answers = [httpx.Response(409, json={"detail": _RUNNING, "type": "UploadCommitRunning"})]
+    upload = Tables(_transport(_commit_server(answers))).begin_upload("dev", "gold.daily")
+    with pytest.raises(Conflict, match="is still writing"):
+        upload.commit()
+    assert waits == []
+
+
+def test_an_interrupted_commit_is_not_waited_for(waits: list[float]) -> None:
+    """`UploadOutcomeUnknown` never resolves: the SDK raises it at once, it does not poll."""
+    unknown = (
+        "The commit of upload u1 was interrupted, and whether it wrote gold.daily is not known."
+    )
+    answers = [
+        httpx.Response(504, json={"detail": "gateway timeout"}),
+        httpx.Response(409, json={"detail": unknown, "type": "UploadOutcomeUnknown"}),
+    ]
+    upload = Tables(_transport(_commit_server(answers))).begin_upload("dev", "gold.daily")
+    with pytest.raises(Conflict, match="was interrupted") as caught:
+        upload.commit()
+    assert caught.value.error_type == "UploadOutcomeUnknown"
+    assert waits == [2.0]
+
+
+def test_another_conflict_after_a_resend_is_raised(waits: list[float]) -> None:
+    answers = [
+        httpx.Response(504, json={"detail": "gateway timeout"}),
+        httpx.Response(409, json={"detail": "gold.daily changed during the write; retry."}),
+    ]
+    upload = Tables(_transport(_commit_server(answers))).begin_upload("dev", "gold.daily")
+    with pytest.raises(Conflict, match="changed during the write"):
+        upload.commit()
+
+
+def test_a_refusal_is_not_resent() -> None:
+    attempts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        attempts.append(request.method)
+        if request.method == "POST" and request.url.path == _UPLOADS:
+            return httpx.Response(
+                201, json={"upload_id": "u1", "part_max_bytes": 1 << 20, "expires_at": None}
+            )
+        return httpx.Response(422, json={"detail": "other columns"})
+
+    upload = Tables(_transport(handler)).begin_upload("dev", "gold.daily")
+    with pytest.raises(ValidationError, match="other columns"):
+        upload.add(pa.table({"id": [1]}))
+    assert attempts == ["POST", "PUT"]
+
+
+def test_leaving_the_block_with_an_error_aborts() -> None:
+    seen: list[tuple[str, str, Any]] = []
+    tables = Tables(_transport(_upload_server(1 << 20, seen)))
+    with pytest.raises(RuntimeError), tables.begin_upload("dev", "gold.daily") as upload:
+        upload.add(pa.table({"id": [1]}))
+        raise RuntimeError("the model failed")
+    assert seen[-1][:2] == ("DELETE", f"{_UPLOADS}/u1")
+
+
+def test_a_failed_abort_does_not_hide_the_first_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "DELETE":
+            raise httpx.ConnectError("down")
+        return httpx.Response(
+            201, json={"upload_id": "u1", "part_max_bytes": 1, "expires_at": "2026-12-05T13:00:00Z"}
+        )
+
+    with (
+        pytest.raises(RuntimeError, match="first"),
+        Tables(_transport(handler)).begin_upload("dev", "gold.daily"),
+    ):
+        raise RuntimeError("first")
+
+
+def test_leaving_the_block_after_the_commit_or_without_an_error_aborts_nothing() -> None:
+    seen: list[tuple[str, str, Any]] = []
+    tables = Tables(_transport(_upload_server(1 << 20, seen)))
+    with tables.begin_upload("dev", "gold.daily") as upload:
+        upload.add(pa.table({"id": [1]}))
+    with pytest.raises(RuntimeError), tables.begin_upload("dev", "gold.daily") as upload:
+        upload.add(pa.table({"id": [1]}))
+        upload.commit()
+        raise RuntimeError("after the commit")
+    assert "DELETE" not in [method for method, _, _ in seen]
+
+
 def test_tables_append_sends_one_source_parameter_per_source() -> None:
     """`sources=` becomes a repeated `source` query parameter; none when omitted."""
     seen: list[list[tuple[str, str]]] = []

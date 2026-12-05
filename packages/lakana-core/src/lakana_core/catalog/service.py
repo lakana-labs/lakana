@@ -8400,6 +8400,78 @@ class CatalogService:
             p, ref.environment, sources, versions=source_versions
         )
         data = strip_field_metadata(data)
+        return self.write_or_create(
+            p,
+            ref,
+            mode=WriteMode.REPLACE,
+            schema=data.schema,
+            batches=data.to_batches(),
+            evolve_schema=evolve_schema,
+            sources=lineage,
+            expected_snapshot_id=expected_snapshot_id,
+            files_read=files_read,
+        )
+
+    def write_or_create(
+        self,
+        p: PrincipalRef,
+        ref: TableRef,
+        *,
+        mode: WriteMode,
+        schema: pa.Schema,
+        batches: Iterable[pa.RecordBatch],
+        evolve_schema: bool = False,
+        sources: Sequence[LineageSource] = (),
+        expected_snapshot_id: ExpectedSnapshot | None = None,
+        max_rows: int | None = None,
+        files_read: FilesReadReport | None = None,
+    ) -> WriteResult:
+        """Replace or append through `write_batches`, creating a missing table on ``none``.
+
+        The write of `replace` and of a staged upload's commit
+        (`lakana_core.catalog.table_uploads`): ``none`` on a missing table creates it from the
+        batches; an expected snapshot id becomes the write's pin, so it commits only while the
+        table is still at that snapshot; no precondition writes whatever the table holds. The
+        caller has run its pre-check and resolved the sources.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        ref
+            The table.
+        mode
+            `REPLACE` or `APPEND`, for a table that exists.
+        schema
+            The batches' Arrow schema, its metadata stripped.
+        batches
+            The rows. Consumed once.
+        evolve_schema
+            Let the table adopt `schema`.
+        sources
+            The tables the rows came from, one lineage edge each.
+        expected_snapshot_id
+            The table's snapshot as the caller read it, or ``none``.
+        max_rows
+            Most rows to accept, or `None`.
+        files_read
+            The files a run of a deployed asset read for these rows (#344).
+
+        Returns
+        -------
+        WriteResult
+            What was written.
+
+        Raises
+        ------
+        ConflictError
+            If the table was created, dropped or changed since the caller read it.
+        PermissionDenied
+            Without `WRITE_TABLE`, or what `write_batches` refuses.
+        """
+        self._authz.authorize(
+            p, Action.WRITE_TABLE, Securable.table_scope(ref.environment, ref.namespace, ref.name)
+        )
         row = self._existing_table(ref)
         if row is None and expected_snapshot_id == "none":
             try:
@@ -8407,9 +8479,10 @@ class CatalogService:
                     p,
                     ref,
                     mode=WriteMode.CREATE,
-                    schema=data.schema,
-                    batches=data.to_batches(),
-                    sources=lineage,
+                    schema=schema,
+                    batches=batches,
+                    max_rows=max_rows,
+                    sources=sources,
                     files_read=files_read,
                 )
             except AlreadyExistsError as exc:
@@ -8422,11 +8495,12 @@ class CatalogService:
         return self.write_batches(
             p,
             ref,
-            mode=WriteMode.REPLACE,
-            schema=data.schema,
-            batches=data.to_batches(),
+            mode=mode,
+            schema=schema,
+            batches=batches,
             evolve_schema=evolve_schema,
-            sources=lineage,
+            max_rows=max_rows,
+            sources=sources,
             pin=pin,
             files_read=files_read,
         )

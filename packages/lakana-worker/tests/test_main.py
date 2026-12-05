@@ -964,6 +964,7 @@ def _housekeeping(
     texts: mock.MagicMock | None = None,
     temps: mock.MagicMock | None = None,
     credentials: mock.MagicMock | None = None,
+    uploads: mock.MagicMock | None = None,
     parts: mock.MagicMock | None = None,
 ) -> None:
     """Run `main`, then the housekeeping callable it gave the scheduler, once.
@@ -1000,6 +1001,8 @@ def _housekeeping(
         Stands in for `sweep_temp_files`; a mock that succeeds when `None`.
     credentials
         Stands in for `sweep_credentials`; a mock that succeeds when `None`.
+    uploads
+        Stands in for `sweep_table_uploads`; a mock that succeeds when `None`.
     parts
         Stands in for `sweep_task_result_parts`; a mock that succeeds when `None`.
     """
@@ -1010,6 +1013,7 @@ def _housekeeping(
         mock.patch("lakana_worker.__main__.SchedulerLoop") as scheduler_mock,
         mock.patch("lakana_worker.__main__.sweep_artifacts", artifacts),
         mock.patch("lakana_worker.__main__.sweep_code_archives", code),
+        mock.patch("lakana_worker.__main__.sweep_table_uploads", uploads or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.sweep_temp_files", temps or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.sweep_project_file_texts", texts or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.sweep_credentials", credentials or mock.MagicMock()),
@@ -1154,6 +1158,36 @@ def test_a_failing_credential_scan_is_logged_and_the_others_still_run(
     assert texts.call_count == 1
     assert "The credential scan of earlier project versions failed (RuntimeError)." in caplog.text
     assert "sweep_failed" in {getattr(r, "event", None) for r in caplog.records}
+
+
+def test_housekeeping_deletes_the_expired_table_uploads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sweep of #22 gets the storage, the step's time and the stop."""
+    from lakana_core.storage.resolver import StorageResolver
+
+    uploads = mock.MagicMock()
+    _housekeeping(tmp_path, monkeypatch, mock.MagicMock(), mock.MagicMock(), uploads=uploads)
+    assert uploads.call_count == 1
+    assert isinstance(uploads.call_args.args[1], StorageResolver)
+    assert uploads.call_args.kwargs["now"] == datetime(2026, 10, 5, 12, 0, tzinfo=UTC)
+    assert uploads.call_args.kwargs["should_stop"]() is False
+
+
+def test_a_failing_table_upload_sweep_is_logged_and_the_others_still_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    code = mock.MagicMock()
+    with caplog.at_level(logging.WARNING):
+        _housekeeping(
+            tmp_path,
+            monkeypatch,
+            mock.MagicMock(),
+            code,
+            uploads=mock.MagicMock(side_effect=RuntimeError("x")),
+        )
+    assert code.call_count == 1
+    assert "The table upload sweep failed (RuntimeError)." in caplog.text
 
 
 def test_housekeeping_also_sweeps_leftover_temporary_files(

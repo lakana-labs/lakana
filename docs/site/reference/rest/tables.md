@@ -1018,6 +1018,148 @@ Answer fields: `ReplaceOut`
 | `snapshot_id` | whole number or null | yes | The snapshot committed. |
 | `schema_diff` | mapping of text to list of mapping of text to text or null | no | How the table's schema changed, or `None` when it didn't. |
 
+## `POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads`
+
+Begin a table write sent in parts: more rows than one request may carry, one snapshot
+
+Runs every check the write itself runs first (`WRITE_TABLE`, `CREATE_TABLE` for a table that `expected_snapshot_id=none` creates, a protected environment, the sources), so a refusal comes before any part. Then send the parts in order from 0 (`PUT .../uploads/{upload_id}/parts/{number}`, each at most `part_max_bytes`) and commit (`POST .../uploads/{upload_id}/commit`). Nothing is visible before the commit. An upload expires `LAKANA_TABLES__UPLOAD_TTL_SECONDS` after its last part; a principal holds at most 16 open uploads (409 beyond). Only `write` ``replace`` and ``append`` can be sent in parts.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | Environment name. |
+| `path` | path | yes | text | Dot-joined namespace path. |
+| `name` | path | yes | text | Table name. |
+
+Request body (application/json, required): `TableUploadIn`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `write` | text | no | ``replace`` (the default) or ``append``; a merge or a history write needs every row at once and is refused. |
+| `expected_snapshot_id` | text or null | no | The table's current snapshot as the caller read it, or ``none``; the commit writes only while that still holds. ``none`` on a missing table creates it at the commit. |
+| `evolve_schema` | true or false | no | Let the table adopt the parts' schema at the commit. |
+| `sources` | list of text | no | Dotted names of the tables the rows came from; each must exist and be readable. |
+| `source_versions` | mapping of text to whole number | no | The version of each source that is an artifact, by dotted name, when the rows were computed from a specific one. |
+| `break_glass_reason` | text or null | no | Write to a protected environment outside a run: 10-500 characters, needs `MANAGE_ENVIRONMENT`, audited at the commit. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `201` | The upload's id, the largest part and when it expires. | `TableUploadOut` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+
+Answer fields: `TableUploadOut`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `upload_id` | text | yes | The upload's id, for its parts, its commit and its abort. |
+| `part_max_bytes` | whole number | yes | The largest body one part may have (`LAKANA_APPEND__MAX_BYTES`). |
+| `expires_at` | text (date-time) | yes | When the upload expires unless another part arrives; each part moves it on. |
+
+## `PUT /api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads/{upload_id}/parts/{number}`
+
+Send one part of a table write sent in parts, as an Arrow IPC stream
+
+The body is read and checked exactly as an append's (content type, `LAKANA_APPEND__MAX_BYTES`, the read deadline, the concurrency limit, the decoded bounds). Parts come in order from 0; sending the last part again with the same rows (an answer that was lost) is answered as done. Every part must have part 0's columns, in the same order, with the same types. Only the principal that began the upload may send parts (for a task's token, the same attempt); anyone else gets 404. Once the upload's commit has begun it takes no more parts (409).
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | Environment name. |
+| `path` | path | yes | text | Dot-joined namespace path. |
+| `name` | path | yes | text | Table name. |
+| `upload_id` | path | yes | text (uuid) | The upload. |
+| `number` | path | yes | whole number | The part's number, from 0. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `200` | The parts and rows stored so far. | `TableUploadPartOut` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
+| `408` | No part of the request body arrived within the read timeout. | `ErrorOut` |
+| `413` | The request body is larger than the server accepts. | `ErrorOut` |
+| `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+
+Answer fields: `TableUploadPartOut`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `parts` | whole number | yes | Parts stored so far. |
+| `rows` | whole number | yes | Rows stored so far. |
+
+## `POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads/{upload_id}/commit`
+
+Write every part of an upload to the table as one snapshot
+
+The write's own checks run again (grants, the protected environment, the precondition, the schema rules, `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS`); the audit event and the lineage are recorded with the snapshot. Sending the commit again after a lost answer returns the same result and writes nothing. While the first commit still writes, sending it again answers 409 with the type `UploadCommitRunning`: ask again later for its result. A commit refused or failed before anything was written (a conflict, a refusal) can be sent again. A commit whose outcome the server could not learn keeps its upload marked: sending it again answers 409 with the type `UploadOutcomeUnknown`, naming the table to look at, and never writes the rows a second time. A part that arrives once the commit has begun is refused (409), so no part is dropped in silence.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | Environment name. |
+| `path` | path | yes | text | Dot-joined namespace path. |
+| `name` | path | yes | text | Table name. |
+| `upload_id` | path | yes | text (uuid) | The upload. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `200` | What was written, and how the schema changed. | `ReplaceOut` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+
+Answer fields: `ReplaceOut`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `rows` | whole number | yes | Rows written. |
+| `files` | whole number | yes | Data files written. |
+| `snapshot_id` | whole number or null | yes | The snapshot committed. |
+| `schema_diff` | mapping of text to list of mapping of text to text or null | no | How the table's schema changed, or `None` when it didn't. |
+
+## `DELETE /api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads/{upload_id}`
+
+Withdraw an open upload; its parts are deleted and nothing is written
+
+Only the principal that began the upload may withdraw it (for a task's token, the same attempt); anyone else gets 404. An upload whose commit has started cannot be withdrawn (409). An upload that is never committed or withdrawn expires by itself.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | Environment name. |
+| `path` | path | yes | text | Dot-joined namespace path. |
+| `name` | path | yes | text | Table name. |
+| `upload_id` | path | yes | text (uuid) | The upload. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `204` | No Content. | none |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+
 ## `POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/merge`
 
 Merge rows into a table on a key

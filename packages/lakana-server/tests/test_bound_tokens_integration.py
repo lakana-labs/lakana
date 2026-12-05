@@ -25,8 +25,10 @@ from lakana.errors import AuthenticationError, Conflict, NotFound
 from lakana.errors import PermissionDenied as SdkPermissionDenied
 from lakana_core.catalog import service as catalog_service
 from lakana_core.catalog.health import StoredStats
+from lakana_core.catalog.table_uploads import upload_prefix
 from lakana_core.db import create_engine, db_now
 from lakana_core.grants.authorization import GrantAuthorization
+from lakana_core.identity.task_tokens import TaskTokenService
 from lakana_core.models import (
     AttemptOutcome,
     AuditEvent,
@@ -35,6 +37,7 @@ from lakana_core.models import (
     QueryRun,
     QueryRunStatus,
     Run,
+    TableUpload,
     TaskAttempt,
     TaskRun,
     TaskStatus,
@@ -43,6 +46,7 @@ from lakana_core.models import (
 )
 from lakana_core.runs.lockdown import ProtectedWriteGuard
 from lakana_core.runs.store import WORKER_LOST_WRITE_MESSAGE, scheduler_tick
+from lakana_core.storage.resolver import StorageResolver
 from lakana_server.app import create_app
 from lakana_worker.pipeline import run_one
 from lakana_worker.poller import poll_once
@@ -408,6 +412,71 @@ _ENDINGS: dict[str, Callable[[Engine, BoundAttempt], int]] = {
     "reclaim": _reclaim,
     "cancel": _request_cancel,
 }
+
+
+def _parts_stored(db: Engine, environment: str, upload_id: str) -> list[str]:
+    """List the stored part files of a table upload.
+
+    Parameters
+    ----------
+    db
+        The metadata database engine.
+    environment
+        The environment.
+    upload_id
+        The upload.
+
+    Returns
+    -------
+    list of str
+        The root-relative paths of its parts (an object store may also list the emptied
+        directory, which is no part).
+    """
+    with Session(db) as session:
+        storage = StorageResolver(session).for_environment(environment).storage
+        listed = storage.list(f"{upload_prefix(uuid.UUID(upload_id))}/")
+        return [path for path in listed if path.rsplit("/", 1)[-1].startswith("part-")]
+
+
+def test_a_reclaimed_attempts_token_cannot_commit_and_the_new_claim_clears_its_upload(
+    stack: _Stack,
+) -> None:
+    """A table write in parts of an attempt that was reclaimed changes nothing (#22).
+
+    Over HTTP the old token stops authenticating at the reclaim, so its commit is a 401 before
+    the service's own claim check (which `test_a_superseded_claim_cannot_commit_its_upload`
+    pins). The table keeps its rows, and the new claim's begin deletes the old upload and its
+    parts; the new attempt's own upload commits.
+    """
+    environment = stack.environment()
+    stack.admin.tables.replace(environment, "gold.scores", _rows(1), expected_snapshot_id="none")
+    first = stack.attempt(environment)
+    with stack.client(first.token) as task:
+        old = task.tables.begin_upload(environment, "gold.scores", sources=["bronze.events"])
+        old.add(_rows(41))
+        old.add(_rows(42))
+        assert len(_parts_stored(stack.db, environment, old.id)) == 2
+        with Session(stack.db) as session:
+            session.execute(
+                update(TaskRun).where(TaskRun.id == first.task_run_id).values(claim_count=2)
+            )
+            session.commit()
+        with pytest.raises(AuthenticationError):
+            old.commit()
+    assert stack.ids(environment, "gold.scores") == [1]
+    with Session(stack.db) as session:
+        minted = TaskTokenService(session, GrantAuthorization(session)).mint_for_task(
+            first.task_run_id, 2, ttl_seconds=300
+        )
+    with stack.client(minted.token) as task:
+        new = task.tables.begin_upload(environment, "gold.scores", sources=["bronze.events"])
+        assert _parts_stored(stack.db, environment, old.id) == []
+        with Session(stack.db) as session:
+            assert session.get(TableUpload, uuid.UUID(old.id)) is None
+        new.add(_rows(7))
+        assert new.commit().rows == 1
+    assert stack.ids(environment, "gold.scores") == [7]
+    assert _parts_stored(stack.db, environment, new.id) == []
 
 
 @pytest.mark.parametrize("ending", ["reclaim", "cancel"])

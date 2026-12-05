@@ -7325,3 +7325,44 @@ def test_0095_adds_the_result_parts_of_a_query_run(migrated_db: MigratedDb) -> N
         assert "result_parts" not in columns()
     finally:
         engine.dispose()
+
+
+_REVISION_0096 = "5c1f8e2a7d64"
+
+
+def test_0096_adds_the_table_uploads(migrated_db: MigratedDb) -> None:
+    """Revision `0096`: the staged table uploads, an empty table with an index per foreign key.
+
+    The downgrade drops the table: the release before has no upload to finish. The parts of an
+    upload open at the downgrade stay in storage under ``_artifacts/table-uploads/``, which the
+    release before neither reads nor sweeps.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0095)
+    config = Config(str(ALEMBIC_INI))
+    engine = create_engine(f"sqlite:///{db_path}")
+
+    def indexes() -> dict[str, list[str | None]]:
+        return {
+            str(i["name"]): i["column_names"] for i in inspect(engine).get_indexes("table_uploads")
+        }
+
+    try:
+        assert "table_uploads" not in inspect(engine).get_table_names()
+        command.upgrade(config, _REVISION_0096)
+        assert "table_uploads" in inspect(engine).get_table_names()
+        assert indexes() == {
+            "ix_table_uploads_table_id": ["table_id"],
+            "ix_table_uploads_environment_id": ["environment_id"],
+            "ix_table_uploads_principal_id_expires_at": ["principal_id", "expires_at"],
+            "ix_table_uploads_task_run_id": ["task_run_id"],
+            "ix_table_uploads_expires_at": ["expires_at"],
+        }
+        command.downgrade(config, _REVISION_0095)
+        assert "table_uploads" not in inspect(engine).get_table_names()
+    finally:
+        engine.dispose()

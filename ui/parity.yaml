@@ -347,6 +347,8 @@
   { class: ui, part: 3, done: true }
 "DELETE /api/v1/environments/{env}/namespaces/{path}/tables/{name}":
   { class: ui, part: 3, done: true }
+"DELETE /api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads/{upload_id}":
+  { class: git, reason: "table write in parts, made by the SDK and a Python asset's run" }
 "DELETE /api/v1/environments/{name}": { class: ui, part: 8, done: true }
 "DELETE /api/v1/grants/{grant_id}": { class: ui, part: 7, done: true }
 "DELETE /api/v1/groups/{name}": { class: ui, part: 7, done: true }
@@ -744,6 +746,10 @@
     class: git,
     reason: "a rename runs from the command that Needs your attention names for a name with a dot in one part (#563); no screen renames",
   }
+"POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads":
+  { class: git, reason: "table write in parts, made by the SDK and a Python asset's run" }
+"POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads/{upload_id}/commit":
+  { class: git, reason: "table write in parts, made by the SDK and a Python asset's run" }
 "POST /api/v1/environments/{env}/queries": { class: ui, part: 4, done: true }
 "POST /api/v1/environments/{env}/table-renames":
   {
@@ -838,6 +844,8 @@
   }
 "PUT /api/v1/environments/{env}/namespaces/{path}/tables/{name}/retention":
   { class: ui, part: 3, done: true }
+"PUT /api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads/{upload_id}/parts/{number}":
+  { class: git, reason: "table write in parts, made by the SDK and a Python asset's run" }
 "PUT /api/v1/environments/{name}/retention": { class: ui, part: 8, done: true }
 "PUT /api/v1/groups/{name}/members/{principal_name}": { class: ui, part: 7, done: true }
 "PUT /api/v1/principals/{name}/picture": { class: ui, part: 2, done: true }

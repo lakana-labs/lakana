@@ -138,7 +138,7 @@ route with its parameters, its request body and its answers.
 - [Namespaces](rest/namespaces.md): 6 routes
 - [Queries](rest/queries.md): 7 routes
 - [Saved queries](rest/saved-queries.md): 6 routes
-- [Tables](rest/tables.md): 27 routes
+- [Tables](rest/tables.md): 31 routes
 - [Search](rest/search.md): 2 routes
 - [Catalog](rest/catalog.md): 3 routes
 - [Glossary](rest/glossary.md): 2 routes

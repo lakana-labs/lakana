@@ -2551,6 +2551,68 @@ The counts of readable tables, by environment and namespace.
 | `count` | `int` | The readable tables in every environment. |
 | `environments` | `list[TreeEnvironment]` | The environments you are shown, by name. |
 
+## `TableUpload`
+
+Import: `lakana.resources.tables.TableUpload`
+
+A table write sent in parts: more rows than one request may carry, one snapshot.
+
+Made by `Tables.begin_upload`. Send the rows with `add`, as often as needed, then `commit`. Nothing is visible in the table until the commit, which writes every part as one snapshot (readers see the old rows or the new ones, never a part of them). Use it as a context manager: leaving the block with an error withdraws the upload, so nothing is written.
+
+The upload expires `LAKANA_TABLES__UPLOAD_TTL_SECONDS` (one hour by default) after its last part; a principal may hold 16 open uploads at once.
+
+### `TableUpload.add`
+
+Signature: `TableUpload.add(data: pa.Table | pa.RecordBatch | object) -> None`
+
+Send rows as the next part, or as several parts when they are too large for one.
+
+Every part must have the same columns, in the same order, with the same types, as the first. A part whose answer was lost is sent once more; the server answers a repeat as done.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `data` | `pa.Table | pa.RecordBatch | object` | required | The rows: a `pa.Table`, a `pa.RecordBatch`, a Polars DataFrame or anything `pyarrow.table()` accepts. |
+
+| Error | When |
+|---|---|
+| `lakana.ValidationError` | If the rows have other columns than the first part, or the upload would hold more rows than one write may (`LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS`). |
+| `lakana.NotFound` | If the upload expired, was withdrawn, or is not yours. |
+| `lakana.Conflict` | If its commit has begun: the upload takes no more parts. |
+| `lakana.PayloadTooLarge` | If a single row is larger than `part_max_bytes`. |
+
+### `TableUpload.commit`
+
+Signature: `TableUpload.commit(*, timeout: float = 3600.0) -> WriteResult`
+
+Write every part to the table as one snapshot.
+
+A commit whose answer was lost (a broken connection, a 502, 503 or 504) is sent once more after a short wait (the server's `Retry-After`, if it gives one). The server answers it with the result of the first and writes nothing again; while the first is still writing, the SDK asks again every few seconds until it has finished, within `timeout`.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `timeout` | `float` | `3600.0` | Seconds to wait for the answer; a large upload takes a while to write. |
+
+Returns: `WriteResult`. What was written, and how the schema changed.
+
+| Error | When |
+|---|---|
+| `lakana.ValidationError` | If no part was sent, or the rows do not fit the table. |
+| `lakana.Conflict` | If the table changed since `expected_snapshot_id`, another commit of this upload is running, or an earlier commit's outcome is not known (the message names the table to look at; the rows are never written twice). |
+| `lakana.PermissionDenied` | If the write is refused now. |
+| `lakana.NotFound` | If the upload expired, was withdrawn, or is not yours. |
+| `lakana.LakanaError` | Any other failure, such as an answer lost twice (`LakanaConnectionError`, or `ServerError` for a 502, 503 or 504): the commit may or may not have landed. |
+
+### `TableUpload.abort`
+
+Signature: `TableUpload.abort() -> None`
+
+Withdraw the upload: its parts are deleted and nothing is written.
+
+| Error | When |
+|---|---|
+| `lakana.NotFound` | If the upload expired, was withdrawn already, or is not yours. |
+| `lakana.Conflict` | If it was committed. |
+
 ## `TaskAttempt`
 
 One attempt of a task run.

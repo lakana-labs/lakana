@@ -1114,6 +1114,20 @@ def test_the_expiry_warning_is_between_zero_and_3650_days(days: int) -> None:
         TableUndoConfig(expiry_warning_days=days)
 
 
+def test_a_table_upload_lives_an_hour_after_its_last_part_by_default() -> None:
+    from lakana_core.config import TableUndoConfig
+
+    assert TableUndoConfig().upload_ttl_seconds == 3600
+
+
+@pytest.mark.parametrize("seconds", [59, 7 * 86400 + 1])
+def test_a_table_upload_lives_between_a_minute_and_a_week(seconds: int) -> None:
+    from lakana_core.config import TableUndoConfig
+
+    with pytest.raises(PydanticValidationError, match="upload_ttl_seconds"):
+        TableUndoConfig(upload_ttl_seconds=seconds)
+
+
 def test_the_package_cache_is_trimmed_above_ten_gibibytes_by_default(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

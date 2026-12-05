@@ -30,6 +30,7 @@ from lakana_core.catalog.location_sweep import (
 )
 from lakana_core.catalog.location_sweep import sweep_table_locations
 from lakana_core.catalog.result_parts_sweep import sweep_task_result_parts
+from lakana_core.catalog.table_uploads import sweep_table_uploads
 from lakana_core.catalog.usage import MEASURE_MAX_SECONDS as SIZE_MEASURE_MAX_SECONDS
 from lakana_core.catalog.usage import measure_table_sizes
 from lakana_core.config import (
@@ -630,6 +631,8 @@ def main() -> None:
     def housekeeping(now: datetime, stop: threading.Event) -> None:
         """Sweep artifacts, table locations (and expire tables), code archives, job fires and reads.
 
+        Also deletes the table writes sent in parts that expired, with their parts.
+
         Also removes the temporary files that writes killed before their rename left in local
         storage.
 
@@ -699,6 +702,21 @@ def main() -> None:
         except Exception as exc:
             logger.warning(
                 "The table location sweep failed (%s).",
+                type(exc).__name__,
+                exc_info=True,
+                extra=log_event(LogEvent.SWEEP_FAILED),
+            )
+        try:
+            with session_factory() as session:
+                sweep_table_uploads(
+                    session,
+                    StorageResolver(session, key_provider),
+                    now=now,
+                    should_stop=stop.is_set,
+                )
+        except Exception as exc:
+            logger.warning(
+                "The table upload sweep failed (%s).",
                 type(exc).__name__,
                 exc_info=True,
                 extra=log_event(LogEvent.SWEEP_FAILED),
@@ -846,7 +864,8 @@ def main() -> None:
 
     if settings.run.sweep_interval <= 0:
         logger.info(
-            "LAKANA_RUN__SWEEP_INTERVAL=0: the sweeps are off, so expired artifact uploads, "
+            "LAKANA_RUN__SWEEP_INTERVAL=0: the sweeps are off, so expired artifact uploads "
+            "and table uploads, "
             "artifact files nothing names, tables whose retention has passed, the files of "
             "dropped tables and of tables whose create never finished, "
             "code archives of failed deploys, table read counts past "

@@ -20,13 +20,14 @@ from __future__ import annotations
 
 import asyncio
 import struct
+import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Literal, TypeVar
 
 import pyarrow as pa
 import pyarrow.ipc
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 from starlette.requests import ClientDisconnect
@@ -44,8 +45,10 @@ from lakana_core.catalog.query_service import QueryService
 from lakana_core.catalog.rebuild import TableRebuild
 from lakana_core.catalog.retention import TableRetention
 from lakana_core.catalog.service import CatalogService, LoadedTable, TableDescription
+from lakana_core.catalog.table_uploads import MAX_UPLOAD_PARTS, TableUploadService
 from lakana_core.catalog.writes import (
     ExpectedSnapshot,
+    WriteResult,
     check_sources,
     parse_expected_snapshot,
     parse_source_versions,
@@ -103,6 +106,9 @@ from lakana_server.api.platform.schemas import (
     TableReferencesOut,
     TableRetentionIn,
     TableRetentionOut,
+    TableUploadIn,
+    TableUploadOut,
+    TableUploadPartOut,
     TermRefOut,
     TranslationCoverageOut,
     UndropIn,
@@ -113,6 +119,7 @@ from lakana_server.body_limit import streams_its_own_body
 from lakana_server.concurrency import AppendConcurrencyLimiter
 from lakana_server.deps import (
     get_catalog,
+    get_clock,
     get_grant_authorization,
     get_lineage_service,
     get_main_language,
@@ -120,6 +127,7 @@ from lakana_server.deps import (
     get_query_service,
     get_session,
     get_table_rebuild,
+    get_table_upload_service,
     get_write_principal,
     with_break_glass,
 )
@@ -963,8 +971,10 @@ async def _governed_arrow_write(
 ) -> _T:
     """Read, bound and decode an Arrow IPC body, then hand it to a catalog write.
 
-    Shared by `append_table_data`, `replace_table_data`, `merge_table_data` and
-    `write_table_history` so every body control applies to all four.
+    Shared by `append_table_data`, `replace_table_data`, `merge_table_data`,
+    `write_table_history`, `load_table_data` and `put_table_upload_part` (one part of a table
+    write sent in parts, whose `precheck` checks the upload and whose `write` stores the part
+    instead of writing the table), so every body control applies to all of them.
 
     `precheck` (`check_can_append`, `check_can_replace`, `check_can_merge` or
     `check_can_history`) runs
@@ -2922,12 +2932,322 @@ async def replace_table_data(
             ),
         ),
     )
+    return _replace_out(result)
+
+
+def _table_ref(env: str, path: str, name: str) -> TableRef:
+    """Build the reference a table route names.
+
+    Parameters
+    ----------
+    env
+        Environment name.
+    path
+        Dot-joined namespace path.
+    name
+        Table name.
+
+    Returns
+    -------
+    TableRef
+        The table.
+    """
+    return TableRef(environment=env, namespace=NamespacePath.from_parts(path.split(".")), name=name)
+
+
+def _replace_out(result: WriteResult) -> ReplaceOut:
+    """Answer a replace, or a commit of an upload, with what it wrote.
+
+    Parameters
+    ----------
+    result
+        The write's result.
+
+    Returns
+    -------
+    ReplaceOut
+        The answer.
+    """
     return ReplaceOut(
         rows=result.rows,
         files=result.files,
         snapshot_id=result.snapshot_id,
         schema_diff=None if result.schema_diff.is_empty() else result.schema_diff.to_json(),
     )
+
+
+@router.post(
+    "/{name}/uploads",
+    response_model=TableUploadOut,
+    status_code=201,
+    responses=errors(403, 404, 409),
+)
+def begin_table_upload(
+    env: str,
+    path: str,
+    name: str,
+    body: TableUploadIn,
+    request: Request,
+    principal: PrincipalRef = Depends(get_principal),
+    uploads: TableUploadService = Depends(get_table_upload_service),
+) -> TableUploadOut:
+    """Begin a table write sent in parts: more rows than one request may carry, one snapshot.
+
+    Runs every check the write itself runs first (`WRITE_TABLE`, `CREATE_TABLE` for a table
+    that `expected_snapshot_id=none` creates, a protected environment, the sources), so a
+    refusal comes before any part. Then send the parts in order from 0 (`PUT
+    .../uploads/{upload_id}/parts/{number}`, each at most `part_max_bytes`) and commit
+    (`POST .../uploads/{upload_id}/commit`). Nothing is visible before the commit. An upload
+    expires `LAKANA_TABLES__UPLOAD_TTL_SECONDS` after its last part; a principal holds at most
+    16 open uploads (409 beyond). Only `write` ``replace`` and ``append`` can be sent in parts.
+
+    Parameters
+    ----------
+    env
+        Environment name.
+    path
+        Dot-joined namespace path.
+    name
+        Table name.
+    body
+        The write: mode, precondition, schema evolution, sources, break-glass reason.
+    request
+        The current request, for the body limit and the clock.
+    principal
+        The authenticated caller.
+    uploads
+        The upload service.
+
+    Returns
+    -------
+    TableUploadOut
+        The upload's id, the largest part and when it expires.
+
+    Raises
+    ------
+    lakana_core.errors.ValidationError
+        Mapped to 422: another write mode, a malformed precondition or source.
+    lakana_core.errors.PermissionDenied
+        Mapped to 403: the caller may not write the table or read a source.
+    lakana_core.errors.NotFoundError
+        Mapped to 404: the table (without `expected_snapshot_id=none`) or a source.
+    lakana_core.errors.ConflictError
+        Mapped to 409: the precondition no longer holds, or too many open uploads.
+    """
+    ref = _table_ref(env, path, name)
+    versions = parse_source_versions(
+        [f"{version}:{source}" for source, version in sorted(body.source_versions.items())]
+    )
+    upload = uploads.begin(
+        with_break_glass(principal, body.break_glass_reason),
+        env,
+        ref.dotted(),
+        write=body.write,
+        expected_snapshot_id=body.expected_snapshot_id,
+        evolve_schema=body.evolve_schema,
+        sources=body.sources,
+        source_versions=versions,
+        now=get_clock(request)(),
+    )
+    return TableUploadOut(
+        upload_id=str(upload.id),
+        part_max_bytes=request.app.state.settings.append.max_bytes,
+        expires_at=upload.expires_at,
+    )
+
+
+@router.put(
+    "/{name}/uploads/{upload_id}/parts/{number}",
+    response_model=TableUploadPartOut,
+    responses=errors(403, 404, 409, 408, 413, 503),
+)
+@streams_its_own_body
+async def put_table_upload_part(
+    env: str,
+    path: str,
+    name: str,
+    upload_id: uuid.UUID,
+    request: Request,
+    number: int = Path(ge=0, lt=MAX_UPLOAD_PARTS),
+    principal: PrincipalRef = Depends(get_principal),
+    catalog: CatalogService = Depends(get_catalog),
+    session: Session = Depends(get_session),
+    uploads: TableUploadService = Depends(get_table_upload_service),
+) -> TableUploadPartOut:
+    """Send one part of a table write sent in parts, as an Arrow IPC stream.
+
+    The body is read and checked exactly as an append's (content type, `LAKANA_APPEND__MAX_BYTES`,
+    the read deadline, the concurrency limit, the decoded bounds). Parts come in order from 0;
+    sending the last part again with the same rows (an answer that was lost) is answered as
+    done. Every part must have part 0's columns, in the same order, with the same types. Only
+    the principal that began the upload may send parts (for a task's token, the same attempt);
+    anyone else gets 404. Once the upload's commit has begun it takes no more parts (409).
+
+    Parameters
+    ----------
+    env
+        Environment name.
+    path
+        Dot-joined namespace path.
+    name
+        Table name.
+    upload_id
+        The upload.
+    request
+        The current request.
+    number
+        The part's number, from 0.
+    principal
+        The authenticated caller.
+    catalog
+        The catalog service for this request.
+    session
+        The request's session.
+    uploads
+        The upload service.
+
+    Returns
+    -------
+    TableUploadPartOut
+        The parts and rows stored so far.
+
+    Raises
+    ------
+    lakana_core.errors.NotFoundError
+        Mapped to 404: no upload the caller may use under this id.
+    lakana_core.errors.ConflictError
+        Mapped to 409: a part out of order, or one sent once the commit has begun.
+    lakana_core.errors.ValidationError
+        Mapped to 422: other columns than part 0, more rows than one write may hold, too many
+        parts, or a body check.
+    """
+    ref = _table_ref(env, path, name)
+    now = get_clock(request)()
+    upload = await _governed_arrow_write(
+        request,
+        principal,
+        catalog,
+        session,
+        ref,
+        precheck=lambda: uploads.check_part(
+            principal, env, ref.dotted(), upload_id, number, now=now
+        ),
+        write=_refusing_record(
+            lambda data: uploads.add_part(
+                principal, env, ref.dotted(), upload_id, number, data, now=now
+            )
+        ),
+    )
+    return TableUploadPartOut(parts=upload.parts, rows=upload.rows)
+
+
+@router.post(
+    "/{name}/uploads/{upload_id}/commit",
+    response_model=ReplaceOut,
+    responses=errors(403, 404, 409),
+)
+def commit_table_upload(
+    env: str,
+    path: str,
+    name: str,
+    upload_id: uuid.UUID,
+    request: Request,
+    principal: PrincipalRef = Depends(get_principal),
+    uploads: TableUploadService = Depends(get_table_upload_service),
+) -> ReplaceOut:
+    """Write every part of an upload to the table as one snapshot.
+
+    The write's own checks run again (grants, the protected environment, the precondition,
+    the schema rules, `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS`); the audit event and the lineage
+    are recorded with the snapshot. Sending the commit again after a lost answer returns the
+    same result and writes nothing. While the first commit still writes, sending it again
+    answers 409 with the type `UploadCommitRunning`: ask again later for its result. A commit
+    refused or failed before anything was written (a conflict, a refusal) can be sent again. A
+    commit whose outcome the server could not learn keeps its upload marked: sending it again
+    answers 409 with the type `UploadOutcomeUnknown`, naming the table to look at, and never
+    writes the rows a second time. A part that arrives once the commit has begun is refused
+    (409), so no part is dropped in silence.
+
+    Parameters
+    ----------
+    env
+        Environment name.
+    path
+        Dot-joined namespace path.
+    name
+        Table name.
+    upload_id
+        The upload.
+    request
+        The current request, for the clock.
+    principal
+        The authenticated caller, who began the upload.
+    uploads
+        The upload service.
+
+    Returns
+    -------
+    ReplaceOut
+        What was written, and how the schema changed.
+
+    Raises
+    ------
+    lakana_core.errors.NotFoundError
+        Mapped to 404: no upload the caller may use, or the table or a source is gone.
+    lakana_core.errors.ValidationError
+        Mapped to 422: an upload without parts, or rows that do not fit the table.
+    lakana_core.errors.PermissionDenied
+        Mapped to 403: the write is refused now (grants, a superseded task attempt).
+    lakana_core.errors.ConflictError
+        Mapped to 409: the table changed, or another commit of the upload runs.
+    """
+    ref = _table_ref(env, path, name)
+    result = uploads.commit(principal, env, ref.dotted(), upload_id, now=get_clock(request)())
+    return _replace_out(result)
+
+
+@router.delete("/{name}/uploads/{upload_id}", status_code=204, responses=errors(403, 404, 409))
+def abort_table_upload(
+    env: str,
+    path: str,
+    name: str,
+    upload_id: uuid.UUID,
+    request: Request,
+    principal: PrincipalRef = Depends(get_principal),
+    uploads: TableUploadService = Depends(get_table_upload_service),
+) -> None:
+    """Withdraw an open upload; its parts are deleted and nothing is written.
+
+    Only the principal that began the upload may withdraw it (for a task's token, the same
+    attempt); anyone else gets 404. An upload whose commit has started cannot be withdrawn
+    (409). An upload that is never committed or withdrawn expires by itself.
+
+    Parameters
+    ----------
+    env
+        Environment name.
+    path
+        Dot-joined namespace path.
+    name
+        Table name.
+    upload_id
+        The upload.
+    request
+        The current request, for the clock.
+    principal
+        The authenticated caller, who began the upload.
+    uploads
+        The upload service.
+
+    Raises
+    ------
+    lakana_core.errors.NotFoundError
+        Mapped to 404: no upload the caller may use under this id.
+    lakana_core.errors.ConflictError
+        Mapped to 409: its commit has started.
+    """
+    ref = _table_ref(env, path, name)
+    uploads.abort(principal, env, ref.dotted(), upload_id, now=get_clock(request)())
 
 
 @router.post(

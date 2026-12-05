@@ -459,8 +459,10 @@ class Settings(BaseSettings):
         Artifact-store bounds (`LAKANA_ARTIFACTS__*`): file size, total size, file
         count and upload lifetime.
     tables
-        How many days a dropped table can be restored (`LAKANA_TABLES__UNDO_DAYS`), and how
-        many days ahead an expiry is shown (`LAKANA_TABLES__EXPIRY_WARNING_DAYS`).
+        How many days a dropped table can be restored (`LAKANA_TABLES__UNDO_DAYS`), how
+        many days ahead an expiry is shown (`LAKANA_TABLES__EXPIRY_WARNING_DAYS`), and how long a
+        table write sent in parts stays open after its last part
+        (`LAKANA_TABLES__UPLOAD_TTL_SECONDS`).
     table_reads
         How long the reads of a table are kept and how far back its health shows them
         (`LAKANA_TABLE_READS__KEEP_DAYS`, `LAKANA_TABLE_READS__DEFAULT_DAYS`); the worker reads
@@ -487,8 +489,9 @@ class Settings(BaseSettings):
         How much of a query's SQL text the audit log stores (`LAKANA_AUDIT__QUERY_TEXT`), shared
         with the worker: the server records the queries it cancels.
     query_limits
-        Only `timeout_seconds` is used here: the default and cap of a task timeout
-        . Set it in the environment shared with the worker.
+        Only `timeout_seconds` (the default and cap of a task timeout) and `max_write_rows` (the
+        most rows a table write sent in parts may hold) are used here. Set them in the
+        environment shared with the worker.
     run
         ``LAKANA_RUN__*``, shared with the worker.
     log

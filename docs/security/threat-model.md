@@ -322,6 +322,30 @@ accepted for M5c2b.
 - **Two deployments on one storage root** would each treat the other's `artifacts/` as their own.
   Nothing detects it; the documentation says never to do it.
 
+## Table writes sent in parts (#22)
+
+A table write too large for one request is sent as numbered parts and committed once
+(`lakana_core.catalog.table_uploads`). Agent-facing detail and the test of each control:
+`docs/agent/security.md`, "Table writes sent in parts (#22)".
+
+**Assets.** The rows waiting in parts, before the commit; the table they will replace or extend.
+
+**Entry points.** Begin, one request per part, commit and withdraw; the worker's sweep, which
+deletes parts unattended.
+
+| Threat | Control | Pinned by |
+|---|---|---|
+| Another principal, or the same principal outside the attempt that began it, adds to, commits or withdraws an upload | An upload is usable only by the principal that began it and, for a task's token, by the same task run and claim; anyone else gets the answer for an unknown id | `test_another_principal_sees_no_upload`, `test_another_attempt_of_the_same_principal_sees_no_upload` |
+| A superseded task attempt commits the rows it staged | The guard is asked at every part and at the commit; a reclaimed token fails authentication; the new claim's begin deletes the earlier claim's uploads with their parts | `test_a_superseded_claim_cannot_commit_its_upload`, `test_a_reclaimed_attempts_token_cannot_commit_and_the_new_claim_clears_its_upload` |
+| A write that would be refused is staged anyway, or commits rows a single write would refuse | Begin runs the write's own pre-check, the guard and the sources' read check; the commit is the governed write of `replace` (`write_batches`), with its schema rules, `max_write_rows`, audit and lineage | `test_begin_refuses_what_a_write_would_refuse`, `test_parts_are_committed_as_one_snapshot` |
+| A lost answer, two commit requests, or a commit whose outcome the server could not learn, write the rows twice | The commit is marked by a compare-and-set before it writes; a repeat returns the recorded result; the mark stays when the outcome is unknown, so a repeat is told to look at the table | `test_two_commits_at_once_write_once`, `test_a_repeated_commit_returns_the_same_result`, `test_a_commit_whose_outcome_is_unknown_is_never_sent_again` |
+| Parts that fill storage | Each part has the append's limits; each upload at most `max_write_rows` rows and 100,000 parts; each principal at most 16 open uploads; an upload expires one `LAKANA_TABLES__UPLOAD_TTL_SECONDS` after its last part and the sweep deletes it with its parts | `test_rows_over_max_write_rows_are_refused`, `test_a_principal_holds_at_most_sixteen_open_uploads`, `test_expired_uploads_and_their_parts_are_swept` |
+
+**Residuals.** A holder of `WRITE_TABLE` can keep up to 16 uploads of `max_write_rows` rows each
+in storage for one upload lifetime after their last part. A server that stops between the
+table's commit and recording its result leaves an upload whose repeated commit says it cannot
+tell, rather than writing again.
+
 ## Private package indexes (M5c2c): residuals
 
 What the credential of a registered package index does not protect against. Each is accepted.

@@ -41,6 +41,10 @@ STREAMING_ROUTES = {
         "/api/v1/environments/{env}/namespaces/{path}/artifacts/{name}/uploads/{upload_id}/blobs/{sha256}",
     ),
     ("POST", "/api/v1/auth/oidc/token"),
+    (
+        "PUT",
+        "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads/{upload_id}/parts/{number}",
+    ),
 }
 """Every route that reads its own body as a stream, with a limit of its own."""
 
