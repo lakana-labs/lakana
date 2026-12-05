@@ -3,8 +3,8 @@ members = ["packages/*"]
 
 [dependency-groups]
 dev = [
-    "hypothesis>=6.170.17",
-    "polars>=2.1.0",
+    "hypothesis>=6.170.27",
+    "polars>=2.2.0",
     "import-linter>=2.17",
     "pip-licenses>=5",
     "pytest>=9.2.0",
@@ -13,12 +13,12 @@ dev = [
     # The Docker isolation tests drive the engine with it; testcontainers depends on it too.
     # Apache-2.0.
     "docker>=7.1",
-    "pg8000>=1.31.6",
+    "pg8000>=1.31.7",
     "ruff==0.17.6",
     "ty==1.0.0",
-    "uvicorn>=0.54.0",
-    "httpx>=0.28",
-    "mutmut==3.8.1",
+    "uvicorn>=0.55.0",
+    "httpx>=0.29.0",
+    "mutmut==3.9.0",
     # Already an implicit PEP 517 build dependency of every package
     # (`[build-system].requires`); declared explicitly too so
     # `packages/lakana/hatch_build.py`'s metadata hook is importable from a
@@ -30,10 +30,10 @@ dev = [
     "pytest-xdist>=3.8.0",
     # Test-only here: `packages/lakana/tests/sdk_tls_fixture.py` makes certificate authorities with it
     # (the package itself needs none). Apache-2.0 OR BSD-3-Clause.
-    "cryptography>=50.0.2",
+    "cryptography>=51.0.0",
     # Test-only: polars' `write_excel` makes the spreadsheets of the files helper's tests.
     # BSD-2-Clause.
-    "xlsxwriter>=3.3.4",
+    "xlsxwriter>=3.3.5",
     # Test-only here: the spreadsheet reader `lakana[assets]` brings to a task; the tests of
     # `lakana.ingest.files` run without that extra installed. MIT.
     "fastexcel>=0.21",
@@ -54,7 +54,7 @@ dev = [
 check = [
     "adbc-driver-postgresql>=1.13",
     "adbc-driver-sqlite>=1.13",
-    "cryptography>=50.0.2",
+    "cryptography>=51.0.0",
     "PyMySQL>=1.2.3",
 ]
 # The fuzz harnesses (fuzz/, ClusterFuzzLite); nothing else imports it. ClusterFuzzLite's builder
@@ -68,7 +68,7 @@ fuzz = [
 ]
 # The documentation site (docs/site), built in CI.
 docs = [
-    "zensical>=0.1.3",
+    "zensical>=0.1.4",
 ]
 
 [tool.ruff]
