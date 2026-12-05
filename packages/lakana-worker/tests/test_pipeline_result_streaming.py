@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pyarrow as pa
 import pyarrow.ipc
 import pytest
 
+from lakana_core.batches import result_part_location
 from lakana_core.errors import NotFoundError
 from lakana_core.storage.base import StreamWriter
 from lakana_core.storage.fsspec_storage import FsspecStorage
-from lakana_worker.pipeline import _store_result
+from lakana_worker.executor import ResultTooLarge
+from lakana_worker.pipeline import _store_parts, _store_result
 
 _PATH = "_artifacts/queries/abc/result.arrow"
 
@@ -131,3 +134,59 @@ def test_a_failed_stream_is_aborted_and_leaves_no_object(tmp_path: Path) -> None
     assert storage.aborted
     with pytest.raises(NotFoundError):
         storage.read(_PATH)
+
+
+def test_parts_are_stored_one_file_each_and_read_back(tmp_path: Path) -> None:
+    storage = _Recording(f"file://{tmp_path}")
+    tables = [pa.table({"id": pa.array(range(n), pa.int64())}) for n in (3, 2)]
+
+    def read(store_part: Callable[[int, pa.Table], int]) -> tuple[int, int, int]:
+        return 2, 5, sum(store_part(number, table) for number, table in enumerate(tables))
+
+    parts, rows, stored = _store_parts(storage, "_artifacts/queries/abc", read)
+
+    assert (parts, rows) == (2, 5)
+    paths = [result_part_location("_artifacts/queries/abc", n) for n in range(2)]
+    assert paths == [
+        "_artifacts/queries/abc/part-000000.arrow",
+        "_artifacts/queries/abc/part-000001.arrow",
+    ]
+    assert stored == sum(len(storage.read(path)) for path in paths)
+    for path, table in zip(paths, tables, strict=True):
+        with pyarrow.ipc.open_file(pa.BufferReader(storage.read(path))) as reader:
+            assert reader.read_all().equals(table)
+
+
+def test_a_failed_read_removes_the_parts_it_stored(tmp_path: Path) -> None:
+    storage = _Recording(f"file://{tmp_path}")
+
+    def read(store_part: Callable[[int, pa.Table], int]) -> tuple[int, int, int]:
+        store_part(0, pa.table({"id": [1]}))
+        store_part(1, pa.table({"id": [2]}))
+        raise ResultTooLarge("over the total")
+
+    with pytest.raises(ResultTooLarge, match="over the total"):
+        _store_parts(storage, "_artifacts/queries/abc", read)
+
+    assert list(storage.list("_artifacts/queries/abc")) == []
+
+
+def test_a_part_that_cannot_be_removed_leaves_the_reads_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    storage = _Recording(f"file://{tmp_path}")
+
+    def refuse(path: str) -> None:
+        raise OSError("read-only")
+
+    monkeypatch.setattr(storage, "delete", refuse)
+
+    def read(store_part: Callable[[int, pa.Table], int]) -> tuple[int, int, int]:
+        store_part(0, pa.table({"id": [1]}))
+        raise ResultTooLarge("over the total")
+
+    with pytest.raises(ResultTooLarge, match="over the total"):
+        _store_parts(storage, "_artifacts/queries/abc", read)
+
+    assert "could not be removed (OSError)" in caplog.text
+    assert "_artifacts/queries/abc/part-000000.arrow" in caplog.text

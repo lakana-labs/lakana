@@ -309,6 +309,56 @@ def test_a_stored_result_records_its_rows_and_its_file_size(
     assert run.result_bytes > 0
 
 
+def test_a_task_read_with_batch_rows_records_its_parts(
+    session: Session, principal: PrincipalRef, tmp_path: Path
+) -> None:
+    """A run that asked for parts stores numbered files in its directory and counts them."""
+    _sales(session, principal, tmp_path)
+    run = QueryService(session, AllowAllAuthorization()).submit_query(
+        principal, "dev", "SELECT x FROM range(2500) t(x) ORDER BY x"
+    )
+    # The service lets only a bound task token ask; the worker reads what the row says.
+    run.batch_rows = 1_000
+    session.commit()
+
+    assert run_one(session, run.id, AllowAllAuthorization()) is None
+
+    session.refresh(run)
+    assert run.status == QueryRunStatus.SUCCEEDED, run.error_message
+    assert run.result_location == f"_artifacts/queries/{run.id}"
+    assert (run.result_parts, run.result_rows) == (3, 2_500)
+    files = sorted((tmp_path / run.result_location).iterdir())
+    assert [f.name for f in files] == [f"part-00000{n}.arrow" for n in range(3)]
+    assert run.result_bytes == sum(len(f.read_bytes()) for f in files)
+    rows = [pyarrow.ipc.open_file(pa.BufferReader(f.read_bytes())).read_all() for f in files]
+    assert [t.num_rows for t in rows] == [1_000, 1_000, 500]
+    assert pa.concat_tables(rows).column("x").to_pylist() == list(range(2_500))
+    assert run.masked_columns == []
+
+
+def test_a_read_in_parts_over_its_total_fails_and_stores_nothing(
+    session: Session, principal: PrincipalRef, tmp_path: Path
+) -> None:
+    _sales(session, principal, tmp_path)
+    run = QueryService(session, AllowAllAuthorization()).submit_query(
+        principal, "dev", "SELECT x FROM range(2500) t(x)"
+    )
+    run.batch_rows = 1_000
+    session.commit()
+
+    run_one(
+        session, run.id, AllowAllAuthorization(), limits=QueryLimitsConfig(max_write_rows=2_100)
+    )
+
+    session.refresh(run)
+    assert run.status == QueryRunStatus.FAILED
+    assert run.error_cause == "result_too_large"
+    assert run.error_message is not None
+    assert run.error_message.startswith("Query result in parts exceeds max_write_rows (2100).")
+    assert (run.result_location, run.result_parts) == (None, None)
+    assert list((tmp_path / "_artifacts" / "queries" / str(run.id)).glob("*")) == []
+
+
 @pytest.mark.parametrize("sql", ['SELECT * FROM "le.gacy".sales', "SELECT * FROM le.gacy.sales"])
 def test_a_query_of_a_table_in_a_dotted_namespace_names_the_rename_and_the_rename_fixes_it(
     session: Session, principal: PrincipalRef, tmp_path: Path, sql: str

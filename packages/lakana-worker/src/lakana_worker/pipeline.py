@@ -80,6 +80,7 @@ from lakana_core.auth import (
     TaskScope,
     WriteFence,
 )
+from lakana_core.batches import result_part_location
 from lakana_core.catalog.datafiles import list_data_files
 from lakana_core.catalog.external_location import check_claim_free, parse_external_location
 from lakana_core.catalog.field_ids import read_fields, refuse_changed_nested_fields
@@ -211,6 +212,7 @@ from lakana_worker.executor import (
     cancel_requests,
     describe_query,
     execute_query,
+    execute_query_parts,
     stream_query,
 )
 from lakana_worker.memory import MACHINE_MEMORY_ADVICE
@@ -2066,6 +2068,57 @@ def _store_result(storage: Storage, path: str, result: pa.Table) -> int:
     return sink.written
 
 
+def _store_parts(
+    storage: Storage,
+    directory: str,
+    read: Callable[[Callable[[int, pa.Table], int]], tuple[int, int, int]],
+) -> tuple[int, int, int]:
+    """Store a result in parts under `directory`, and remove them all if the read fails.
+
+    Parameters
+    ----------
+    storage
+        The environment's storage.
+    directory
+        The run's directory; part n goes to `result_part_location(directory, n)`.
+    read
+        Runs the query, handing each part to the function it is given
+        (`execute_query_parts` with its `store_part`).
+
+    Returns
+    -------
+    tuple of (int, int, int)
+        What `read` returned: the parts, the rows and the bytes stored.
+
+    Raises
+    ------
+    BaseException
+        Whatever `read` raised, after every part stored so far was removed. A part that cannot
+        be removed is logged and left; the failure stays the read's own.
+    """
+    stored: list[str] = []
+
+    def store_part(number: int, table: pa.Table) -> int:
+        path = result_part_location(directory, number)
+        size = _store_result(storage, path, table)
+        stored.append(path)
+        return size
+
+    try:
+        return read(store_part)
+    except BaseException:
+        for path in stored:
+            try:
+                storage.delete(path)
+            except Exception as exc:  # the read's failure is the one to report
+                logger.warning(
+                    "A part of a failed query result could not be removed (%s); it stays at %s.",
+                    type(exc).__name__,
+                    path,
+                )
+        raise
+
+
 def _record_error_position(run: QueryRun, exc: BaseException, cause: QueryErrorCause) -> None:
     """Record where in the person's SQL a failure is, when it is a fault of that SQL.
 
@@ -2986,6 +3039,58 @@ def run_one(
         )
 
 
+def _run_read_in_parts(
+    run: QueryRun,
+    storage: Storage,
+    prepared: _Prepared,
+    *,
+    spill: bool,
+    limits: QueryLimitsConfig,
+) -> int:
+    """Run a task's read whose run asked for parts, store them, and record them on the run.
+
+    Parameters
+    ----------
+    run
+        The run, with `batch_rows`; its result fields are set here.
+    storage
+        The environment's storage.
+    prepared
+        The rewritten query.
+    spill
+        As for `execute_query`.
+    limits
+        As for `execute_query_parts`.
+
+    Returns
+    -------
+    int
+        The rows of the result.
+    """
+    part_rows = run.batch_rows
+    assert part_rows is not None  # nosec B101 -- the caller's branch
+    directory = f"_artifacts/queries/{run.id}"
+    parts, rows, stored = _store_parts(
+        storage,
+        directory,
+        lambda store_part: execute_query_parts(
+            prepared.rewritten.sql,
+            prepared.rewritten.parameters,
+            read_prefixes=prepared.read_prefixes,
+            spill=spill,
+            limits=limits,
+            part_rows=part_rows,
+            store_part=store_part,
+        ),
+    )
+    run.result_location = directory
+    run.result_parts = parts
+    run.result_rows = rows
+    run.result_bytes = stored
+    run.masked_columns = [{"table": table, "column": column} for table, column in prepared.masked]
+    return rows
+
+
 def _run_one(
     session: Session,
     query_run_id: uuid.UUID,
@@ -3177,7 +3282,11 @@ def _run_one(
                 check_result_id=run.check_result_id,
                 preview_table_id=run.preview_table_id,
             )
-            if run.write_mode is None:
+            if run.write_mode is None and run.batch_rows is not None and on_result is None:
+                row_count = _run_read_in_parts(
+                    run, resolved_storage.storage, prepared, spill=spill, limits=limits
+                )
+            elif run.write_mode is None:
                 result = execute_query(
                     prepared.rewritten.sql,
                     prepared.rewritten.parameters,

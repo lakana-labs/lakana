@@ -20,3 +20,21 @@ MAX_BATCH_ROWS = 1_000_000
 PART_MAX_BYTES = 64 * 1024**2
 """The size at which the worker closes a part whatever its rows, so a part of wide rows stays
 small. A part may pass it by one fetched batch."""
+
+
+def result_part_location(directory: str, part: int) -> str:
+    """Return where part `part` of a result stored in parts lies.
+
+    Parameters
+    ----------
+    directory
+        The run's `result_location`: the root-relative directory of its parts.
+    part
+        The part's number, from 0.
+
+    Returns
+    -------
+    str
+        ``<directory>/part-<part, six digits>.arrow``, root-relative.
+    """
+    return f"{directory}/part-{part:06d}.arrow"
