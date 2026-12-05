@@ -399,6 +399,34 @@ def _bound_task_run_id(p: PrincipalRef) -> uuid.UUID | None:
     return scope.bound.task_run_id if scope is not None and scope.bound is not None else None
 
 
+def refuse_batch_rows(p: PrincipalRef, batch_rows: int | None, *, write: bool) -> None:
+    """Refuse `batch_rows` that this caller may not ask for, in one order for a read and a write.
+
+    Parameters
+    ----------
+    p
+        The submitting principal.
+    batch_rows
+        The rows of one part asked for, or `None`.
+    write
+        Whether the submission is a write run.
+
+    Raises
+    ------
+    ValidationError
+        `BATCH_ROWS_TASK_ONLY` when anyone but a token bound to a task attempt asks; then
+        `BATCH_ROWS_READ_ONLY` for a write; then `BATCH_ROWS_RANGE` outside 1,000 to 1,000,000.
+    """
+    if batch_rows is None:
+        return
+    if _bound_task_run_id(p) is None:
+        raise ValidationError(BATCH_ROWS_TASK_ONLY)
+    if write:
+        raise ValidationError(BATCH_ROWS_READ_ONLY)
+    if not MIN_BATCH_ROWS <= batch_rows <= MAX_BATCH_ROWS:
+        raise ValidationError(BATCH_ROWS_RANGE.format(value=batch_rows))
+
+
 MERGE_IS_NOT_A_QUERY_MODE = (
     "merge is written by assets (`write: merge`) and by `client.tables.merge`; a query writes "
     "with create, replace or append"
@@ -537,11 +565,7 @@ class QueryService:
             (`BATCH_ROWS_TASK_ONLY`), or is outside its range (`BATCH_ROWS_RANGE`).
         """
         self._authz.authorize(p, Action.SUBMIT_QUERY, Securable.environment_scope(environment))
-        if batch_rows is not None:
-            if _bound_task_run_id(p) is None:
-                raise ValidationError(BATCH_ROWS_TASK_ONLY)
-            if not MIN_BATCH_ROWS <= batch_rows <= MAX_BATCH_ROWS:
-                raise ValidationError(BATCH_ROWS_RANGE.format(value=batch_rows))
+        refuse_batch_rows(p, batch_rows, write=False)
         env = self._session.execute(
             select(Environment).where(Environment.name == environment, LIVE_ENVIRONMENT)
         ).scalar_one_or_none()

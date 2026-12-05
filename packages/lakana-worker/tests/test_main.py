@@ -1100,6 +1100,7 @@ def test_housekeeping_removes_the_parts_of_ended_tasks(
     _housekeeping(tmp_path, monkeypatch, mock.MagicMock(), mock.MagicMock(), parts=parts)
     assert parts.call_count == 1
     assert isinstance(parts.call_args.args[1], StorageResolver)
+    assert parts.call_args.kwargs["rotation"] == 0
     assert parts.call_args.kwargs["should_stop"]() is False
 
 

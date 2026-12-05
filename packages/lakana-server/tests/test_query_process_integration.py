@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 import lakana_worker.pipeline as pipeline
 import lakana_worker.poller
 from lakana._models import QueryStatus
-from lakana.errors import Conflict, NotFound
+from lakana.errors import AuthenticationError, Conflict, NotFound
 from lakana.resources.queries import QueryRun as SdkRun
 from lakana_core.auth import AuthorizationService
 from lakana_core.catalog.result_parts_sweep import sweep_task_result_parts
@@ -542,3 +542,8 @@ def test_a_task_read_in_parts_round_trips_and_is_swept(stack: QueryStack) -> Non
     assert {p for p in stack.storage_listing(environment) if p.startswith(directory)} == set()
     row = stack.row(run.id)
     assert (row.result_location, row.result_parts) == (None, 4)
+    # The attempt is over, so its token no longer signs in: no one reaches the 410 that stands
+    # behind it.
+    with stack.client(attempt.token) as ended, pytest.raises(AuthenticationError) as refused:
+        ended.queries.get(run.id, environment).result_part(0)
+    assert refused.value.status == 401

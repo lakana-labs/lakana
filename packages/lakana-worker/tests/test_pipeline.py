@@ -3,7 +3,7 @@
 import base64
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
@@ -77,11 +77,13 @@ from lakana_core.secrets.service import SecretService
 from lakana_core.storage.fsspec_storage import FsspecStorage
 from lakana_core.storage.resolver import ResolvedStorage, StorageResolver
 from lakana_worker import pipeline as pipeline_module
+from lakana_worker.executor import TransientQueryError
 from lakana_worker.pipeline import (
     _DELETED_PRINCIPAL_MESSAGE,
     _INACTIVE_PRINCIPAL_MESSAGE,
     _INVALID_TASK_TOKEN_MESSAGE,
     _REDACTED,
+    PARTS_RUN_ENDED_MESSAGE,
     ReadOutcome,
     _resolve_sources,
     run_one,
@@ -355,8 +357,80 @@ def test_a_read_in_parts_over_its_total_fails_and_stores_nothing(
     assert run.error_cause == "result_too_large"
     assert run.error_message is not None
     assert run.error_message.startswith("Query result in parts exceeds max_write_rows (2100).")
-    assert (run.result_location, run.result_parts) == (None, None)
+    # The directory stays named (the sweep clears it once the task is over); nothing is in it.
+    assert (run.result_location, run.result_parts) == (f"_artifacts/queries/{run.id}", None)
     assert list((tmp_path / "_artifacts" / "queries" / str(run.id)).glob("*")) == []
+
+
+def test_the_parts_directory_is_committed_before_the_first_part(
+    session: Session, principal: PrincipalRef, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A worker killed after a part leaves a run whose directory the sweep finds."""
+    _sales(session, principal, tmp_path)
+    run = QueryService(session, AllowAllAuthorization()).submit_query(
+        principal, "dev", "SELECT x FROM range(10) t(x)"
+    )
+    run.batch_rows = 1_000
+    session.commit()
+    seen: list[tuple[str | None, int | None, QueryRunStatus]] = []
+
+    def killed(*args: object, store_part: Callable[[int, pa.Table], int], **kwargs: object) -> None:
+        store_part(0, pa.table({"x": [1]}))
+        with Session(session.get_bind()) as other:
+            row = other.get(QueryRun, run.id)
+            assert row is not None
+            seen.append((row.result_location, row.result_parts, row.status))
+        raise KeyboardInterrupt  # stands in for the process ending: no clean-up runs after it
+
+    def without_clean_up(
+        storage: FsspecStorage,
+        directory: str,
+        read: Callable[[Callable[[int, pa.Table], int]], object],
+    ) -> object:
+        # A killed process runs no `except`: store as `_store_parts` does, never remove.
+        return read(
+            lambda n, table: pipeline_module._store_result(
+                storage, f"{directory}/part-{n:06d}.arrow", table
+            )
+        )
+
+    monkeypatch.setattr(pipeline_module, "execute_query_parts", killed)
+    monkeypatch.setattr(pipeline_module, "_store_parts", without_clean_up)
+    with pytest.raises(KeyboardInterrupt):
+        run_one(session, run.id, AllowAllAuthorization())
+
+    assert seen == [(f"_artifacts/queries/{run.id}", None, QueryRunStatus.RUNNING)]
+    assert [p.name for p in (tmp_path / "_artifacts" / "queries" / str(run.id)).iterdir()] == [
+        "part-000000.arrow"
+    ]
+
+
+def test_a_read_in_parts_whose_run_was_ended_stores_nothing(
+    session: Session, principal: PrincipalRef, tmp_path: Path
+) -> None:
+    """The sweep of lost runs or a cancel came first: no directory, no part."""
+    _sales(session, principal, tmp_path)
+    run = QueryService(session, AllowAllAuthorization()).submit_query(
+        principal, "dev", "SELECT x FROM range(10) t(x)"
+    )
+    run.batch_rows = 1_000
+    run.status = QueryRunStatus.FAILED
+    session.commit()
+
+    with pytest.raises(TransientQueryError) as stopped:
+        pipeline_module._run_read_in_parts(
+            session,
+            run,
+            FsspecStorage(f"file://{tmp_path}", {}),
+            cast("pipeline_module._Prepared", None),
+            spill=False,
+            limits=QueryLimitsConfig(),
+        )
+
+    assert str(stopped.value) == PARTS_RUN_ENDED_MESSAGE
+    session.refresh(run)
+    assert run.result_location is None
+    assert not (tmp_path / "_artifacts" / "queries" / str(run.id)).exists()
 
 
 @pytest.mark.parametrize("sql", ['SELECT * FROM "le.gacy".sales', "SELECT * FROM le.gacy.sales"])

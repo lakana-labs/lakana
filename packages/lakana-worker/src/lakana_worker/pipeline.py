@@ -3039,7 +3039,15 @@ def run_one(
         )
 
 
+PARTS_RUN_ENDED_MESSAGE = (
+    "The query run was ended by someone else before its first part was stored; nothing was "
+    "stored. Run the task again."
+)
+"""Why a read in parts stops before it stores anything: its run is no longer `RUNNING`."""
+
+
 def _run_read_in_parts(
+    session: Session,
     run: QueryRun,
     storage: Storage,
     prepared: _Prepared,
@@ -3049,8 +3057,15 @@ def _run_read_in_parts(
 ) -> int:
     """Run a task's read whose run asked for parts, store them, and record them on the run.
 
+    The parts' directory is committed as the run's `result_location` before the first part is
+    stored, while the run is `RUNNING`, so the parts of a worker that dies mid-read are found by
+    `sweep_task_result_parts` once the task is over. `result_parts` is set only when every part
+    is stored; a route refuses a run that has not succeeded before it reads the location.
+
     Parameters
     ----------
+    session
+        Database session; the directory is committed on it.
     run
         The run, with `batch_rows`; its result fields are set here.
     storage
@@ -3066,10 +3081,26 @@ def _run_read_in_parts(
     -------
     int
         The rows of the result.
+
+    Raises
+    ------
+    TransientQueryError
+        If the run is no longer `RUNNING` (the sweep of lost runs or a cancel ended it) before
+        the first part; nothing is stored (`PARTS_RUN_ENDED_MESSAGE`).
     """
     part_rows = run.batch_rows
     assert part_rows is not None  # nosec B101 -- the caller's branch
     directory = f"_artifacts/queries/{run.id}"
+    recorded = session.execute(
+        update(QueryRun)
+        .where(QueryRun.id == run.id, QueryRun.status == QueryRunStatus.RUNNING)
+        .values(result_location=directory)
+        .execution_options(synchronize_session=False)
+    )
+    if rowcount(recorded) != 1:
+        session.rollback()
+        raise TransientQueryError(PARTS_RUN_ENDED_MESSAGE)
+    session.commit()
     parts, rows, stored = _store_parts(
         storage,
         directory,
@@ -3284,7 +3315,7 @@ def _run_one(
             )
             if run.write_mode is None and run.batch_rows is not None and on_result is None:
                 row_count = _run_read_in_parts(
-                    run, resolved_storage.storage, prepared, spill=spill, limits=limits
+                    session, run, resolved_storage.storage, prepared, spill=spill, limits=limits
                 )
             elif run.write_mode is None:
                 result = execute_query(

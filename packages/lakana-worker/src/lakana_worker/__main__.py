@@ -672,7 +672,10 @@ def main() -> None:
         try:
             with session_factory() as session:
                 sweep_task_result_parts(
-                    session, StorageResolver(session, key_provider), should_stop=stop.is_set
+                    session,
+                    StorageResolver(session, key_provider),
+                    rotation=rotation,
+                    should_stop=stop.is_set,
                 )
         except Exception as exc:
             logger.warning(

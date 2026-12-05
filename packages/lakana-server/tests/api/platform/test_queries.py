@@ -2669,3 +2669,44 @@ def test_the_status_says_how_many_parts(client: TestClient) -> None:
     whole = stored_result(client, "dev", THREE_ROWS)
     status = client.get(f"/api/v1/environments/dev/queries/{whole}", headers=AUTH_HEADER)
     assert status.json()["result_parts"] is None
+
+
+def test_batch_rows_with_a_target_from_a_personal_token_says_task_only(client: TestClient) -> None:
+    """Who may ask is decided before what is asked, for a write as for a read."""
+    _environment(client)
+    refused = client.post(
+        "/api/v1/environments/dev/queries",
+        json={
+            "sql": "SELECT 1 AS x",
+            "batch_rows": 1_000,
+            "target": {"table": "gold.t", "mode": "create"},
+        },
+        headers=AUTH_HEADER,
+    )
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == BATCH_ROWS_TASK_ONLY
+
+
+@pytest.mark.parametrize("status", ["RUNNING", "FAILED", "CANCELLED"])
+def test_an_unfinished_parts_run_is_not_a_result(client: TestClient, status: str) -> None:
+    """The directory is recorded before the first part: still a 409 for the task, a 404 for all."""
+    _environment(client)
+    token_id = uuid.uuid4()
+    qid = _parts_result(client, token_id)
+    with Session(client.app.state.engine) as session:
+        run = session.get(QueryRun, uuid.UUID(qid))
+        assert run is not None
+        run.status = QueryRunStatus(status)
+        run.result_parts = None
+        run.result_rows = None
+        session.commit()
+    with _as_task(client, token_id):
+        for query in ("", "part=0", "format=json"):
+            refused = client.get(result_url(qid, query), headers=AUTH_HEADER)
+            assert refused.status_code == 409, query
+            assert refused.json()["detail"] == (
+                f"Query {qid} has not succeeded yet (status: {status})."
+            )
+    hidden = client.get(result_url(qid, "part=0"), headers=AUTH_HEADER)
+    assert hidden.status_code == 404
+    assert hidden.json()["detail"] == f"No query run {qid} in 'dev'."

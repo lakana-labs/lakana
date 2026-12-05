@@ -1211,8 +1211,9 @@ class QueryLimitsConfig(BaseModel):
         `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS` bounds their rows. A result over the limit fails
         the read and removes the parts it stored.
     timeout_seconds
-        Longest one query may run, in seconds. For a write it includes the time to store the
-        result, so a slow object store can fail a write with the time-limit message. At the limit
+        Longest one query may run, in seconds. For a write, and for a result stored in parts, it
+        includes the time to store the result, so a slow object store can fail it with the
+        time-limit message. At the limit
         the worker asks the query to stop and, after the grace period of
         `LAKANA_QUERY_LIMITS__KILL_GRACE_SECONDS`, ends it.
     kill_grace_seconds

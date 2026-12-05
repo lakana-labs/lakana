@@ -16,11 +16,11 @@ from lakana_core.auth import PrincipalRef
 from lakana_core.batches import result_part_location
 from lakana_core.catalog.preview import PREVIEW_ROW_LIMIT, previewed_table
 from lakana_core.catalog.query_service import (
-    BATCH_ROWS_READ_ONLY,
     QUERY_LIST_MAX,
     QueryListItem,
     QueryService,
     WriteTarget,
+    refuse_batch_rows,
 )
 from lakana_core.errors import ConflictError, NotFoundError, ResultGoneError, ValidationError
 from lakana_core.models import QueryOrigin, QueryRun, QueryRunStatus, WriteMode
@@ -431,9 +431,8 @@ def submit_query(
     check_statement(request, body.sql)
     if body.target is None:
         run = queries.submit_query(principal, env, body.sql, batch_rows=body.batch_rows)
-    elif body.batch_rows is not None:
-        raise ValidationError(BATCH_ROWS_READ_ONLY)
     else:
+        refuse_batch_rows(principal, body.batch_rows, write=True)
         run = queries.submit_write(
             with_break_glass(principal, body.break_glass_reason),
             env,
@@ -1038,11 +1037,12 @@ def get_query_result(
         downloaded, or not yet started), which bounds the temporary files one person keeps.
     """
     run = queries.get_query_run(principal, env, query_id)
-    if run.result_parts is not None and (
+    if run.batch_rows is not None and (
         principal.task_scope is None or principal.task_scope.bound is None
     ):
-        # Parts are for the task attempt that asked for them; to anyone else, even the same
-        # person with another token, the run is not there.
+        # Parts are for the task attempt that asked for them, from submission on (also while
+        # it runs or after it failed); to anyone else, even the same person with another
+        # token, the run is not there.
         raise NotFoundError(f"No query run {query_id} in {env!r}.")
     if run.status != QueryRunStatus.SUCCEEDED:
         raise ConflictError(f"Query {query_id} has not succeeded yet (status: {run.status.value}).")

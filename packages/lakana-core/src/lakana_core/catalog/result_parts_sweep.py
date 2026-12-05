@@ -6,6 +6,11 @@ to that attempt can read them. Once the attempt is over, nobody can, so storage 
 them: `sweep_task_result_parts` deletes them and clears `result_location`, and the result route
 then answers that the parts were removed. It runs in the worker's housekeeping.
 
+The worker commits the directory before it stores the first part, so the parts of a read that
+failed, or whose worker died mid-read, are found too: the sweep lists the directory rather than
+counting on `result_parts`. A run is taken only once it has ended, so no worker still writes there.
+The sweep runs every `LAKANA_RUN__SWEEP_INTERVAL`, so parts outlive their attempt by up to that.
+
 An attempt is over when its task run is no longer `RUNNING` (it ended, or was set back to wait for
 a retry), when the task was claimed again since (the token's `claim` is not the task run's
 `claim_count`), or when the task run or the token is gone.
@@ -21,12 +26,24 @@ from collections.abc import Callable
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
-from lakana_core.batches import result_part_location
 from lakana_core.errors import NotFoundError
-from lakana_core.models import Environment, QueryRun, TaskRun, TaskStatus, TaskToken
+from lakana_core.models import (
+    Environment,
+    QueryRun,
+    QueryRunStatus,
+    TaskRun,
+    TaskStatus,
+    TaskToken,
+)
 from lakana_core.storage.resolver import StorageResolver
 
 logger = logging.getLogger(__name__)
+
+
+_GOLDEN = 0x9E3779B97F4A7C15F39CC0605CEDC835
+"""An odd step through the id space: pass n starts at n times it, so no run stays first."""
+
+_IDS = 2**128
 
 
 def sweep_task_result_parts(
@@ -34,9 +51,16 @@ def sweep_task_result_parts(
     storage: StorageResolver,
     *,
     limit: int = 100,
+    rotation: int = 0,
     should_stop: Callable[[], bool] = lambda: False,
 ) -> int:
     """Remove the parts of every task read whose attempt is over, up to `limit` runs.
+
+    A run is taken when it asked for parts (`batch_rows`), still names their directory
+    (`result_location`, committed by the worker before its first part), has ended (not `QUEUED`
+    or `RUNNING`, so no worker writes there any more) and its attempt is over. That includes a
+    read that failed, or whose worker died, before `result_parts` was recorded. Its directory is
+    listed and every object in it deleted, whatever `result_parts` says.
 
     Parameters
     ----------
@@ -46,6 +70,10 @@ def sweep_task_result_parts(
         Resolves each environment's storage.
     limit
         The most runs one call looks at; the next call takes the rest.
+    rotation
+        A number that grows by one with each pass of the same process; it moves the point in the
+        id order where the pass starts, so runs whose storage keeps failing cannot hold the
+        others back for good.
     should_stop
         Called before each run; the sweep ends when it returns `True` (shutdown).
 
@@ -53,8 +81,7 @@ def sweep_task_result_parts(
     -------
     int
         The runs whose parts were removed. A run whose storage cannot be reached, or whose part
-        cannot be deleted, is logged and kept for the next sweep; a part already gone counts as
-        removed.
+        cannot be deleted, is logged and kept for the next sweep.
     """
     over = or_(
         QueryRun.task_run_id.is_(None),
@@ -64,22 +91,31 @@ def sweep_task_result_parts(
         TaskToken.claim.is_(None),
         TaskToken.claim != TaskRun.claim_count,
     )
-    rows = session.execute(
-        select(QueryRun.id, QueryRun.result_location, QueryRun.result_parts, Environment.name)
+    candidates = (
+        select(QueryRun.id, QueryRun.result_location, Environment.name)
         .join(Environment, Environment.id == QueryRun.environment_id)
         .outerjoin(TaskRun, TaskRun.id == QueryRun.task_run_id)
         .outerjoin(TaskToken, TaskToken.id == QueryRun.task_token_id)
-        .where(QueryRun.result_parts.is_not(None), QueryRun.result_location.is_not(None), over)
+        .where(
+            QueryRun.batch_rows.is_not(None),
+            QueryRun.result_location.is_not(None),
+            QueryRun.status.not_in((QueryRunStatus.QUEUED, QueryRunStatus.RUNNING)),
+            over,
+        )
         .order_by(QueryRun.id)
-        .limit(limit)
-    ).all()
+    )
+    start = uuid.UUID(int=rotation * _GOLDEN % _IDS)
+    rows = list(session.execute(candidates.where(QueryRun.id >= start).limit(limit)).all())
+    if len(rows) < limit:
+        wrapped = candidates.where(QueryRun.id < start).limit(limit - len(rows))
+        rows.extend(session.execute(wrapped).all())
     session.rollback()
     removed = 0
-    for run_id, location, parts, environment in rows:
+    for run_id, location, environment in rows:
         if should_stop():
             break
-        assert location is not None and parts is not None  # nosec B101 -- the query's own filter
-        if _remove(session, storage, run_id, location, parts, environment):
+        assert location is not None  # nosec B101 -- the query's own filter
+        if _remove(session, storage, run_id, location, environment):
             removed += 1
     return removed
 
@@ -89,10 +125,9 @@ def _remove(
     storage: StorageResolver,
     run_id: uuid.UUID,
     location: str,
-    parts: int,
     environment: str,
 ) -> bool:
-    """Delete one run's parts, then clear its `result_location`.
+    """Delete every object in one run's parts directory, then clear its `result_location`.
 
     Parameters
     ----------
@@ -104,23 +139,22 @@ def _remove(
         The run.
     location
         Its `result_location`, the directory of its parts.
-    parts
-        Its `result_parts`.
     environment
         Its environment's name.
 
     Returns
     -------
     bool
-        Whether the parts are gone and the run says so; `False` when a deletion failed, which
-        leaves the run as it was.
+        Whether the directory is empty and the run says so; `False` when the listing or a
+        deletion failed, which leaves the run as it was.
     """
+    inside = f"{location}/"
     try:
         store = storage.for_environment(environment).storage
-        for number in range(parts):
-            # A part may be gone already: an earlier sweep stopped halfway.
+        for path in [p for p in store.list(location) if p.startswith(inside)]:
+            # Gone already: another sweep, or the worker's own clean-up, got there first.
             with contextlib.suppress(NotFoundError):
-                store.delete(result_part_location(location, number))
+                store.delete(path)
     except Exception as exc:  # one environment's storage must not stop the others
         session.rollback()
         logger.warning(
