@@ -6,11 +6,14 @@ decorator with `ast` and never imports the file; at run time the harness
 calls it with one `polars.DataFrame` per declared input. A parameter named
 ``ctx`` is not an input: it is reserved for the asset's context. An asset returns a
 `polars.DataFrame`; with ``output="artifact"`` it writes files into
-`output_dir` and returns a `pathlib.Path` inside that directory instead.
+`output_dir` and returns a `pathlib.Path` inside that directory instead. An input wrapped in
+`batched` arrives as an iterable of DataFrames, one per batch, and a function that yields
+DataFrames writes its table in batches, committed once.
 """
 
 from __future__ import annotations
 
+import inspect
 import re
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping
@@ -361,6 +364,156 @@ def training_set(
     return TrainingSet(spine=spine, features=tuple(features), time=time)
 
 
+DEFAULT_BATCH_ROWS = 100_000
+"""The rows of one batch when `batched` is not given ``rows=``."""
+
+MIN_BATCH_ROWS = 1_000
+"""The fewest rows a batch may be asked to hold. The deploy checks the same limits."""
+
+MAX_BATCH_ROWS = 1_000_000
+"""The most rows a batch may be asked to hold."""
+
+_BATCHED_SOURCE = (
+    'batched() takes a table or view name, such as "gold.customers", or lakana.training_set(...)'
+)
+_TWO_BATCHED = (
+    "inputs {first!r} and {second!r} are both batched; only one input can arrive in batches, "
+    "read the others whole"
+)
+_YIELDS_WRITE = (
+    'a function that yields batches writes with write="replace" or write="append"; '
+    'write="{write}" needs every row at once: return one DataFrame instead'
+)
+_YIELDS_ARTIFACT = (
+    "an artifact asset returns one path; it cannot yield. Return the path, or write a table"
+)
+_YIELDS_CONNECTIONS = (
+    "an asset that declares connections returns one DataFrame (the files it read are recorded "
+    "with it); it cannot yield"
+)
+
+
+@dataclass(frozen=True)
+class Batched:
+    """An input that arrives in batches, as `batched` returns it.
+
+    Parameters
+    ----------
+    source
+        The dotted name of the table or view, or the `TrainingSet`, read in batches.
+    rows
+        The most rows of one batch.
+    """
+
+    source: str | TrainingSet
+    rows: int = DEFAULT_BATCH_ROWS
+
+
+def _rows_shown(rows: object) -> str:
+    """Show a refused ``rows=`` in a message, without failing on a huge number.
+
+    Parameters
+    ----------
+    rows
+        The value given.
+
+    Returns
+    -------
+    str
+        Its `repr`, or "a number too large to show" for an integer Python will not print.
+    """
+    if isinstance(rows, int) and rows.bit_length() > 64:
+        return "a number too large to show"
+    return repr(rows)
+
+
+def batched(source: str | TrainingSet, *, rows: int = DEFAULT_BATCH_ROWS) -> Batched:
+    """Declare an input that arrives in batches: for an input larger than the task's memory.
+
+    By default an input arrives whole, as one ``polars.DataFrame``. Wrapped in `batched`, the
+    function's parameter is an iterable instead: a ``for`` loop over it gets one DataFrame of
+    at most `rows` rows per batch, read from the server only when the loop asks for it, so
+    memory holds one batch at a time. It can be read once. Only one input of an asset can be
+    batched; the others arrive whole.
+
+    Write it as the value of an input of `asset`, with literals only, since deploy reads it
+    without running the file. With
+    ``inputs={"rows": lakana.batched("silver.customers", rows=50_000)}`` the body
+    ``for frame in rows: yield frame.select("customer_id", score=...)`` scores a table larger
+    than memory: a function that yields writes its table in batches, committed as one new
+    version of the table.
+
+    Parameters
+    ----------
+    source
+        The table or view, such as ``"gold.customers"``, or a `training_set`.
+    rows
+        The most rows of one batch: from 1,000 to 1,000,000, 100,000 by default. A batch of
+        wide rows may hold fewer, so that it stays at most 64 MiB.
+
+    Returns
+    -------
+    Batched
+        What was given.
+
+    Raises
+    ------
+    ValueError
+        For a `source` that is neither a dotted name of two or more parts nor a `TrainingSet`,
+        and for `rows` that is not an integer from 1,000 to 1,000,000.
+    """
+    if not (isinstance(source, TrainingSet) or _dotted(source)):
+        raise ValueError(_BATCHED_SOURCE)
+    if (
+        isinstance(rows, bool)
+        or not isinstance(rows, int)
+        or not MIN_BATCH_ROWS <= rows <= MAX_BATCH_ROWS
+    ):
+        raise ValueError(
+            f"rows= must be from {MIN_BATCH_ROWS} to {MAX_BATCH_ROWS}, not {_rows_shown(rows)}"
+        )
+    return Batched(source=source, rows=rows)
+
+
+def _check_batched(inputs: Mapping[str, object] | None) -> None:
+    """Refuse more than one batched input.
+
+    Parameters
+    ----------
+    inputs
+        The decorator's `inputs`.
+
+    Raises
+    ------
+    ValueError
+        When two or more inputs are `Batched`; the message names the first two.
+    """
+    wrapped = [name for name, value in (inputs or {}).items() if isinstance(value, Batched)]
+    if len(wrapped) > 1:
+        raise ValueError(_TWO_BATCHED.format(first=wrapped[0], second=wrapped[1]))
+
+
+def _check_yields(spec: AssetSpec) -> None:
+    """Refuse a generator function the asset's other arguments do not allow.
+
+    Parameters
+    ----------
+    spec
+        The asset's checked arguments.
+
+    Raises
+    ------
+    ValueError
+        For an artifact asset, a write other than replace or append, and declared connections.
+    """
+    if spec.output == "artifact":
+        raise ValueError(_YIELDS_ARTIFACT)
+    if spec.write not in ("replace", "append"):
+        raise ValueError(_YIELDS_WRITE.format(write=spec.write))
+    if spec.connections:
+        raise ValueError(_YIELDS_CONNECTIONS)
+
+
 @dataclass(frozen=True)
 class AssetSpec:
     """What `@asset` was given, mirroring SQL front-matter.
@@ -368,8 +521,9 @@ class AssetSpec:
     Parameters
     ----------
     inputs
-        Parameter name → dotted table name, or a `TrainingSet`. Every parameter of the function
-        receives that table, or the joined training set, as a `polars.DataFrame`.
+        Parameter name → dotted table name, a `TrainingSet`, or a `Batched` wrapping either.
+        Every parameter of the function receives that table, or the joined training set, as a
+        `polars.DataFrame`; a batched one as an iterable of them, one per batch.
     description
         Human description; deploy falls back to the docstring's first paragraph.
     owner
@@ -433,7 +587,7 @@ class AssetSpec:
         one column, as the manifest stores it.
     """
 
-    inputs: dict[str, str | TrainingSet]
+    inputs: dict[str, str | TrainingSet | Batched]
     description: str | None
     owner: str | None
     tags: tuple[str, ...]
@@ -1396,7 +1550,7 @@ def asset(
     function: object = None,
     /,
     *,
-    inputs: Mapping[str, str | TrainingSet] | None = None,
+    inputs: Mapping[str, str | TrainingSet | Batched] | None = None,
     description: str | None = None,
     label: str | None = None,
     owner: str | None = None,
@@ -1434,7 +1588,8 @@ def asset(
     function
         Never pass this. It only catches a bare ``@asset``.
     inputs
-        Parameter name → dotted table name, or a `training_set` joined point in time.
+        Parameter name → dotted table name, or a `training_set` joined point in time; either
+        may be wrapped in `batched` to arrive in batches (one input at most).
     description
         Human description.
     label
@@ -1557,7 +1712,9 @@ def asset(
         write, ``write="history"`` without ``kind="dimension"`` or ``kind="feature"``, a
         `valid_from` or `close_missing` that deploy would refuse, and a
         `kind`, `grain`, `time`, `references`, `checks`, `measures` or `health` deploy would
-        refuse (also any of them on an artifact asset).
+        refuse (also any of them on an artifact asset), and two `batched` inputs. The decorator
+        it returns raises it for a generator function (one that yields) with
+        ``output="artifact"``, a write other than ``replace`` or ``append``, or `connections`.
     """
     if function is not None:
         raise TypeError(_PARENTHESES)
@@ -1612,6 +1769,7 @@ def asset(
         )
     elif materialize not in (None, "table"):
         raise ValueError(f"a Python asset supports only 'table', got {materialize!r}")
+    _check_batched(inputs)
     declared = _check_connections(connections)
     mode, key_columns, watermark_column = _check_write(
         write, key, watermark, valid_from, close_missing
@@ -1667,7 +1825,14 @@ def asset(
         -------
         callable
             `target`, unchanged.
+
+        Raises
+        ------
+        ValueError
+            For a generator function the asset's arguments do not allow.
         """
+        if inspect.isgeneratorfunction(target):
+            _check_yields(spec)
         setattr(target, ASSET_ATTRIBUTE, spec)
         return target
 

@@ -9,13 +9,19 @@ from typing import Any
 import pytest
 from test_projects_dag import make_asset
 
-from lakana_core.projects.asset_model import ResolvedReference, TrainingSetDecl, deploy_hints
+from lakana_core.projects.asset_model import (
+    BatchedDecl,
+    ResolvedReference,
+    TrainingSetDecl,
+    deploy_hints,
+)
 from lakana_core.projects.checks import GeneratedFrom, ParsedCheck, read_manifest_checks
 from lakana_core.projects.dag import build_graph
 from lakana_core.projects.frontmatter import AssetMetadata
 from lakana_core.projects.history_columns import HistorySpec
 from lakana_core.projects.layers import MEDALLION_LAYERS
 from lakana_core.projects.manifest import (
+    BATCHES_VERSION,
     CHECKS_VERSION,
     CONNECTIONS_VERSION,
     FEATURES_VERSION,
@@ -37,6 +43,7 @@ from lakana_core.projects.manifest import (
     JobNotify,
     asset_kind,
     build_manifest,
+    entry_batched,
     entry_connections,
     entry_decimals,
     entry_history,
@@ -48,6 +55,7 @@ from lakana_core.projects.manifest import (
     entry_training_sets,
     entry_translations,
     entry_write,
+    entry_yields,
     job_notify,
     manifest_artifacts,
     manifest_assets,
@@ -551,7 +559,8 @@ def test_a_python_entry_records_decimals_and_the_manifest_version_is_unchanged(
     asset = dataclasses.replace(_python_asset(), decimals=decimals)
     manifest = build_manifest([asset], build_graph([asset]), ResolvedProjectConfig())
     assert manifest["version"] == VERSION_WITHOUT_CHECKS == 3
-    assert MANIFEST_VERSION == FEATURES_VERSION == 15
+    assert MANIFEST_VERSION == BATCHES_VERSION == 16
+    assert FEATURES_VERSION == 15
     assert HEALTH_VERSION == 14
     assert manifest["assets"][0]["decimals"] == decimals
 
@@ -1150,7 +1159,8 @@ def test_texts_raise_the_version_only_when_used() -> None:
         translations={"gold.a": {"fr": {"label": "A"}}},
     )
     assert translated["assets"][0]["metadata"]["translations"] == {"fr": {"label": "A"}}
-    assert MANIFEST_VERSION == FEATURES_VERSION == 15
+    assert MANIFEST_VERSION == BATCHES_VERSION == 16
+    assert FEATURES_VERSION == 15
     assert HEALTH_VERSION == 14
     assert GLOSSARY_VERSION == 13
     assert HISTORY_VERSION == 12
@@ -1563,7 +1573,7 @@ def _fact_asset(time: str | None = None) -> ParsedAsset:
 def test_a_feature_table_makes_the_manifest_version_15() -> None:
     asset = _feature_asset()
     manifest = build_manifest([asset], build_graph([asset]), ResolvedProjectConfig())
-    assert manifest["version"] == FEATURES_VERSION == MANIFEST_VERSION == 15
+    assert manifest["version"] == FEATURES_VERSION == 15
     assert manifest["checks"] == []
     assert manifest["assets"][0]["model"]["kind"] == "feature"
     assert manifest["assets"][0]["model"]["time"] == "day"
@@ -1830,3 +1840,142 @@ def test_a_table_asset_that_evolves_its_schema_records_it_for_its_replace() -> N
         "create",
         True,
     )
+
+
+def _batched_asset(*, yields: bool = True, write: str | None = None) -> ParsedAsset:
+    """Build `gold.scores`, reading `silver.clean` as `obs` in batches of 5,000 rows.
+
+    Parameters
+    ----------
+    yields
+        Whether its function yields.
+    write
+        Its `write`; `None` for a replace.
+
+    Returns
+    -------
+    ParsedAsset
+        The asset.
+    """
+    asset = _python_asset()
+    return dataclasses.replace(
+        asset,
+        metadata=asset.metadata.model_copy(update={"write": write}),
+        batched=BatchedDecl("obs", 5000),
+        yields=yields,
+    )
+
+
+def test_a_batched_asset_is_recorded_and_read_back() -> None:
+    asset = _batched_asset()
+    manifest = build_manifest([asset], build_graph([asset]), ResolvedProjectConfig())
+    entry = manifest["assets"][0]
+    assert manifest["version"] == BATCHES_VERSION == MANIFEST_VERSION == 16
+    assert manifest["checks"] == []
+    assert 16 in LISTS_CHECKS
+    assert entry["batched"] == {"obs": {"rows": 5000}}
+    assert entry["yields"] is True
+    assert entry_batched(entry) == {"obs": 5000}
+    assert entry_yields(entry) is True
+
+
+def test_a_batched_input_alone_or_a_generator_alone_makes_version_16() -> None:
+    for asset in (
+        _batched_asset(yields=False),
+        dataclasses.replace(_python_asset(), yields=True),
+    ):
+        manifest = build_manifest([asset], build_graph([asset]), ResolvedProjectConfig())
+        entry = manifest["assets"][0]
+        assert manifest["version"] == BATCHES_VERSION
+        assert ("batched" in entry) is (asset.batched is not None)
+        assert ("yields" in entry) is asset.yields
+
+
+def test_a_batched_training_set_is_recorded() -> None:
+    asset = dataclasses.replace(_training_asset(), batched=BatchedDecl("train", 1000))
+    manifest = build_manifest(
+        [asset], build_graph([asset]), ResolvedProjectConfig(), training_sets={"gold.m": (_TRAIN,)}
+    )
+    entry = manifest["assets"][0]
+    assert manifest["version"] == BATCHES_VERSION
+    assert entry_batched(entry) == {"train": 1000}
+    assert entry_yields(entry) is False
+
+
+def test_a_project_without_batches_keeps_its_version() -> None:
+    """An entry without them has neither key, and reads as no batches and no yield."""
+    assets = [_python_asset(), make_asset("silver.clean")]
+    manifest = build_manifest(assets, build_graph(assets), ResolvedProjectConfig())
+    assert manifest["version"] == VERSION_WITHOUT_CHECKS
+    for entry in manifest["assets"]:
+        assert "batched" not in entry and "yields" not in entry
+        assert entry_batched(entry) == {}
+        assert entry_yields(entry) is False
+    assert entry_batched("not an entry") == {}
+    assert entry_yields("not an entry") is False
+
+
+def test_batches_outrank_features() -> None:
+    assets = [_feature_asset(), _batched_asset()]
+    manifest = build_manifest(assets, build_graph(assets), ResolvedProjectConfig())
+    assert manifest["version"] == BATCHES_VERSION
+
+
+_ENTRY = {"kind": "python", "inputs": {"obs": "silver.clean"}, "write": "replace"}
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        None,
+        [],
+        "obs",
+        {},
+        {"obs": {"rows": 5000}, "train": {"rows": 5000}},
+        {"other": {"rows": 5000}},
+        {"obs": 5000},
+        {"obs": {}},
+        {"obs": {"rows": 0}},
+        {"obs": {"rows": 999}},
+        {"obs": {"rows": 1_000_001}},
+        {"obs": {"rows": "5000"}},
+        {"obs": {"rows": 5000.0}},
+        {"obs": {"rows": True}},
+        {"obs": {"rows": 5000, "more": 1}},
+    ],
+)
+def test_a_malformed_batched_entry_reads_as_none(raw: object) -> None:
+    assert entry_batched({**_ENTRY, "batched": raw}) is None
+
+
+def test_a_batched_entry_may_name_a_training_set() -> None:
+    entry = {
+        **_ENTRY,
+        "inputs": {},
+        "training_sets": _TRAIN_ENTRY,
+        "batched": {"train": {"rows": 1000}},
+    }
+    assert entry_batched(entry) == {"train": 1000}
+    assert entry_batched({**entry, "training_sets": "damaged"}) is None
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {**_ENTRY, "yields": "yes"},
+        {**_ENTRY, "yields": 1},
+        {**_ENTRY, "yields": None},
+        {**_ENTRY, "yields": True, "write": "merge"},
+        {**_ENTRY, "yields": True, "write": "history"},
+        {**_ENTRY, "yields": True, "output": "artifact"},
+    ],
+)
+def test_a_malformed_yields_entry_reads_as_none(entry: dict[str, object]) -> None:
+    assert entry_yields(entry) is None
+
+
+def test_a_yields_entry_reads_with_its_write() -> None:
+    assert entry_yields({**_ENTRY, "yields": True}) is True
+    assert entry_yields({**_ENTRY, "yields": True, "write": "append"}) is True
+    assert entry_yields({**_ENTRY, "yields": False, "write": "merge"}) is False
+    assert entry_yields({"kind": "python", "yields": True}) is True

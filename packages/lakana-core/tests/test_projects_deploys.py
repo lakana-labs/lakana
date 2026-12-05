@@ -59,7 +59,7 @@ from lakana_core.models import (
     TableType,
 )
 from lakana_core.pagination import encode_key_cursor
-from lakana_core.projects.asset_model import ResolvedReference, TrainingSetDecl
+from lakana_core.projects.asset_model import BatchedDecl, ResolvedReference, TrainingSetDecl
 from lakana_core.projects.checks import ParsedCheck, checks_listing
 from lakana_core.projects.credential_rules import RULE_SET
 from lakana_core.projects.credential_scan import ScanRecord
@@ -5950,3 +5950,41 @@ def test_another_repositorys_artifact_named_as_a_feature_is_one_issue(
             "a view.",
         )
     ]
+
+
+@pytest.mark.parametrize("own", [False, True])
+def test_a_batched_artifact_input_is_refused(
+    session: Session, env: None, principal: PrincipalRef, own: bool
+) -> None:
+    """Only a table, a view or a training set is read in parts; an artifact is a download."""
+    assets = [
+        dataclasses.replace(
+            _python("gold.p", {"model": "models.base", "rows": "gold.rows"}),
+            batched=BatchedDecl("model", 5000),
+        )
+    ]
+    ensure_table(session, "dev", "gold", "rows")
+    if own:
+        assets.append(_python("models.base", {}, output="artifact"))
+    else:
+        _as_artifact(session, "models", "base")
+    service = DeployService(session, AllowAllAuthorization())
+    repository = _repo(session).id
+    issues = service.validate_against_environment(
+        principal, "dev", repository, assets, build_graph(assets)
+    )
+    assert [(issue.message, issue.targets, issue.withheld) for issue in issues] == [
+        (
+            "input 'model': models.base is an artifact; only a table, a view or a training set "
+            "can arrive in batches",
+            () if own else ("models.base",),
+            None if own else "table 'models.base' not found",
+        )
+    ]
+    table_input = dataclasses.replace(assets[0], batched=BatchedDecl("rows", 5000))
+    assert (
+        service.validate_against_environment(
+            principal, "dev", repository, [table_input, *assets[1:]], build_graph(assets)
+        )
+        == []
+    )

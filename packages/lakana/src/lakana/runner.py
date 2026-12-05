@@ -11,7 +11,7 @@ file or directory inside `lakana.output_dir()` that it returned, through
 `client.artifacts.upload`. It never touches the database or the object store,
 and it never prints the token.
 
-The description is version 2, 3, 4 or 5. Version 2 is version 1's keys plus ``output``
+The description is version 2, 3, 4, 5 or 6. Version 2 is version 1's keys plus ``output``
 (``"table"`` or ``"artifact"``), ``input_kinds`` (every input to ``"table"`` or
 ``"artifact"``), ``input_versions`` (exactly the artifact inputs, each to the
 version the worker resolved) and ``work_dir`` (the attempt's private directory:
@@ -32,8 +32,15 @@ worker built from the frozen manifest and every table it reads (the spine and ea
 the worker sends it only to an asset with a training set. The harness runs that SQL through the
 query API with the task's token, so the run principal's grants, row filters and masks apply as
 for any input, hands the result to the function as one DataFrame, and names every table of it as
-a source in lineage.
-A version 3, 4 or 5 document may carry ``files_read_path``: the absolute path of a JSON file
+a source in lineage. Version 6 is version 5's keys (``training_sets`` only for an asset with one)
+plus ``batched`` (the input read in batches, an input or a training set, to the rows of one
+batch: at most one entry) and ``yields`` (whether the function yields its result in batches);
+the worker sends it only to an asset that uses one of them. A batched input is submitted with
+``batch_rows``, and the function's parameter gets an iterable that fetches one part of the result
+at a time; a failure while fetching a later part is reported at phase ``inputs``. What a
+generator yields is sent part by part through `client.tables.begin_upload` (a replace, or an
+append to a table that exists) and committed once; a failure aborts the upload.
+A version 3, 4, 5 or 6 document may carry ``files_read_path``: the absolute path of a JSON file
 ``{"files": [...]}`` the worker wrote, the files the asset's table recorded as read within
 30 days of its watermark (`lakana.ingest.files.read` reads late files against it). An append
 or a merge sends what its `files.read` calls read with the upload, as the schema metadata
@@ -92,7 +99,7 @@ import tempfile
 import traceback
 import types
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Generator, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, TextIO, cast
@@ -122,7 +129,15 @@ from lakana._artifact_manifest import (
     StoredManifestInvalid,
     shown,
 )
-from lakana.assets import ASSET_ATTRIBUTE, DECIMALS_MODES, WRITE_CHOICES, AssetSpec, _unsafe
+from lakana.assets import (
+    ASSET_ATTRIBUTE,
+    DECIMALS_MODES,
+    MAX_BATCH_ROWS,
+    MIN_BATCH_ROWS,
+    WRITE_CHOICES,
+    AssetSpec,
+    _unsafe,
+)
 from lakana.client import Client
 from lakana.context import (
     MAX_ETAG,
@@ -146,16 +161,17 @@ from lakana.errors import (
 from lakana.ingest import _connections
 from lakana.ingest._errors import IngestError
 from lakana.ingest._read_set import MAX_NAME_LENGTH
-from lakana.resources.tables import _sending_files_read
+from lakana.resources.tables import TableUpload, _sending_files_read
 
 if TYPE_CHECKING:
     import polars as pl  # lazy: the SDK works without the assets extra
 
     _DataType = pl.DataType | pl.datatypes.DataTypeClass
 
-DESCRIPTION_VERSIONS = (2, 3, 4, 5)
-"""The task description versions this harness reads; the worker sends 3, 4 or 5 only when needed
-(4 for a history asset, 5 for an asset with a training set)."""
+DESCRIPTION_VERSIONS = (2, 3, 4, 5, 6)
+"""The task description versions this harness reads; the worker sends 3, 4, 5 or 6 only when
+needed (4 for a history asset, 5 for an asset with a training set, 6 for an asset that reads or
+writes in batches)."""
 COMPOSITE_KEY_MAX_ROWS = 5_000
 """Most rows a merge on a key of several columns takes; the server refuses more, and this
 harness says so first, in words a Python asset can act on."""
@@ -242,6 +258,26 @@ _TRAINING_SETS_SHAPE = (
     "(sql and the tables it reads)"
 )
 """Why a version 5 document's ``training_sets`` is refused; never contains a value."""
+_BATCHED_SHAPE = (
+    "task description: batched must map one input's parameter to the rows of one batch "
+    f"({MIN_BATCH_ROWS} to {MAX_BATCH_ROWS})"
+)
+"""Why a version 6 document's ``batched`` is refused; never contains a value."""
+BATCHES_READ_ONCE = (
+    "input {parameter!r} arrives in batches and can be read once; keep what you need from each "
+    "batch, or read the input whole (without lakana.batched)"
+)
+"""Why a batched input is refused a second loop: its parts are fetched once, never kept."""
+BATCH_SCHEMA_CHANGED = (
+    "batch {number} has other columns than batch 0: {difference}. Yield the same columns, in the "
+    "same order and with the same types, from every batch"
+)
+"""Why a yielded batch is refused before anything is committed."""
+NO_BATCHES = (
+    "the asset yielded no batches, so the columns of {table} are not known; yield at least one "
+    "DataFrame (it may have no rows)"
+)
+"""Why a generator that yields nothing cannot create or replace its table."""
 _TASK_MEMORY_HINT = (
     " The task ran out of memory: use less data (narrow the inputs with an upstream SQL asset, "
     "or work in smaller pieces), or run it on a machine or in a container with more memory."
@@ -393,6 +429,107 @@ class _Phase:
             raise Failure(self.name, exc) from exc
 
 
+class _Batches:
+    """What a batched input's parameter gets: its parts, one DataFrame at a time, read once.
+
+    Parameters
+    ----------
+    parameter
+        The input's parameter, for the message of a second loop.
+    frames
+        Fetches and converts each part when asked for it.
+    """
+
+    def __init__(self, parameter: str, frames: Iterator[pl.DataFrame]) -> None:
+        self._parameter = parameter
+        self._frames = frames
+        self._read = False
+        self.failed: InputError | None = None
+        """The error fetching a part raised, so the harness reports it at phase ``inputs``."""
+
+    def __iter__(self) -> Iterator[pl.DataFrame]:
+        """Start the one loop over the parts.
+
+        Returns
+        -------
+        Iterator
+            One DataFrame per part, each fetched only when the loop asks for it.
+
+        Raises
+        ------
+        TypeError
+            On a second loop (`BATCHES_READ_ONCE`).
+        """
+        if self._read:
+            raise TypeError(BATCHES_READ_ONCE.format(parameter=self._parameter))
+        self._read = True
+        return self._each()
+
+    def _each(self) -> Iterator[pl.DataFrame]:
+        """Hand out the parts, remembering a failure to fetch one.
+
+        Yields
+        ------
+        pl.DataFrame
+            The next part.
+
+        Raises
+        ------
+        InputError
+            If a part cannot be fetched or converted.
+        """
+        while True:
+            try:
+                frame = next(self._frames)
+            except StopIteration:
+                return
+            except InputError as exc:
+                self.failed = exc
+                raise
+            yield frame
+
+
+class _UserCode(_Phase):
+    """Phase ``function``, except that a batched input's own failure is phase ``inputs``.
+
+    Parameters
+    ----------
+    values
+        The function's arguments; each `_Batches` among them says what it raised.
+    """
+
+    def __init__(self, values: dict[str, object]) -> None:
+        super().__init__("function")
+        self._batches = [value for value in values.values() if isinstance(value, _Batches)]
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback_: types.TracebackType | None,
+    ) -> None:
+        """Wrap an exception from the block.
+
+        Parameters
+        ----------
+        exc_type
+            The exception's class, if any.
+        exc
+            The exception, if any.
+        traceback_
+            Its traceback.
+
+        Raises
+        ------
+        Failure
+            Of phase ``inputs`` for the error a batched input raised while fetching a part, of
+            phase ``function`` for anything else.
+        """
+        if exc is not None and any(batches.failed is exc for batches in self._batches):
+            raise Failure("inputs", exc) from exc
+        super().__exit__(exc_type, exc, traceback_)
+
+
 @dataclass(frozen=True)
 class TrainingSetRead:
     """One training set's point-in-time read, as the worker built it.
@@ -483,7 +620,12 @@ class TaskDescription:
         The connections with any file in the record's window, from the worker; `None` when it
         sent none.
     training_sets
-        Each training set's parameter to its read; only a version 5 document has any.
+        Each training set's parameter to its read; only a version 5 or 6 document has any.
+    batched
+        The input (or training set) read in batches to the rows of one batch; only a version 6
+        document has one.
+    yields
+        Whether the function yields its result in batches; only a version 6 document says so.
     """
 
     server_url: str
@@ -514,6 +656,8 @@ class TaskDescription:
     record_horizon: dt.datetime | None = None
     recorded_connections: frozenset[str] | None = None
     training_sets: dict[str, TrainingSetRead] = field(default_factory=dict)
+    batched: dict[str, int] = field(default_factory=dict)
+    yields: bool = False
 
 
 def _text(document: dict[str, object], key: str) -> str:
@@ -897,7 +1041,7 @@ def _write_fields(document: dict[str, object]) -> _Writes:
 def _training_sets(
     document: dict[str, object], inputs: dict[str, str]
 ) -> dict[str, TrainingSetRead]:
-    """Check the ``training_sets`` of a version 5 document.
+    """Check the ``training_sets`` of a version 5 or 6 document.
 
     Parameters
     ----------
@@ -914,14 +1058,18 @@ def _training_sets(
     Raises
     ------
     ValueError
-        If the document is version 5 and ``training_sets`` is not a non-empty object mapping
-        identifiers to ``{"sql": str, "tables": [str, ...]}`` (every string non-empty, at least
-        one table), or a parameter is also an input; or another version carries the key. The
-        message never contains a value.
+        If the document is version 5, or version 6 with the key, and ``training_sets`` is not a
+        non-empty object mapping identifiers to ``{"sql": str, "tables": [str, ...]}`` (every
+        string non-empty, at least one table), or a parameter is also an input; or another
+        version carries the key. The message never contains a value.
     """
-    if document["version"] != 5:
+    if document["version"] not in (5, 6):
         if "training_sets" in document:
-            raise ValueError("task description: training_sets is for a version 5 document only")
+            raise ValueError(
+                "task description: training_sets is for a version 5 or 6 document only"
+            )
+        return {}
+    if document["version"] == 6 and "training_sets" not in document:
         return {}
     raw = document.get("training_sets")
     if not isinstance(raw, dict) or not raw:
@@ -948,6 +1096,63 @@ def _training_sets(
     return reads
 
 
+def _batches(
+    document: dict[str, object],
+    kinds: dict[str, str],
+    training_sets: dict[str, TrainingSetRead],
+    write: str,
+) -> tuple[dict[str, int], bool]:
+    """Check the ``batched`` and ``yields`` of a version 6 document.
+
+    Parameters
+    ----------
+    document
+        The decoded description.
+    kinds
+        Each input's kind.
+    training_sets
+        Its training sets.
+    write
+        Its write mode.
+
+    Returns
+    -------
+    tuple
+        The input read in batches to its rows (empty for none), and whether the function yields.
+
+    Raises
+    ------
+    ValueError
+        If another version carries either key, ``batched`` maps anything but at most one table
+        input or training set to an integer from `MIN_BATCH_ROWS` to `MAX_BATCH_ROWS`,
+        ``yields`` is not a boolean, or is true for an artifact or a write other than a replace
+        or an append. The message never contains a value.
+    """
+    if document["version"] != 6:
+        if "batched" in document or "yields" in document:
+            raise ValueError(
+                "task description: batched and yields are for a version 6 document only"
+            )
+        return {}, False
+    raw = document.get("batched")
+    if not isinstance(raw, dict) or len(raw) > 1:
+        raise ValueError(_BATCHED_SHAPE)
+    for parameter, rows in raw.items():
+        if (
+            not (kinds.get(parameter) == "table" or parameter in training_sets)
+            or isinstance(rows, bool)
+            or not isinstance(rows, int)
+            or not MIN_BATCH_ROWS <= rows <= MAX_BATCH_ROWS
+        ):
+            raise ValueError(_BATCHED_SHAPE)
+    yields = document.get("yields")
+    if not isinstance(yields, bool):
+        raise ValueError("task description: yields must be true or false")
+    if yields and (write not in ("replace", "append") or document.get("output") != "table"):
+        raise ValueError("task description: yields is for a replace or an append of a table")
+    return dict(raw), yields
+
+
 def parse_description(text: str) -> TaskDescription:
     """Parse and check the task description.
 
@@ -965,7 +1170,7 @@ def parse_description(text: str) -> TaskDescription:
     ------
     ValueError
         If the document is not JSON (an integer of thousands of digits and a
-        document nested too deeply are not), not version 2, 3, 4 or 5, or a field has the
+        document nested too deeply are not), not version 2, 3, 4, 5 or 6, or a field has the
         wrong type, value or relation to another. The message names the field
         and never contains a value.
     """
@@ -978,7 +1183,7 @@ def parse_description(text: str) -> TaskDescription:
         or type(document.get("version")) is not int
         or document["version"] not in DESCRIPTION_VERSIONS
     ):
-        raise ValueError("task description: expected a version 2, 3, 4 or 5 document")
+        raise ValueError("task description: expected a version 2, 3, 4, 5 or 6 document")
     inputs = document.get("inputs")
     if not isinstance(inputs, dict) or not all(
         isinstance(key, str) and isinstance(value, str) for key, value in inputs.items()
@@ -1007,10 +1212,11 @@ def parse_description(text: str) -> TaskDescription:
     decimals = document.get("decimals")
     if decimals is not None and decimals not in DECIMALS_MODES:
         raise ValueError("task description: decimals must be 'float' or 'exact'")
-    # Version 5 carries the write keys too: a merge or a history asset with a training set must
-    # never run as a replace.
-    writes = _write_fields(document) if document["version"] in (3, 4, 5) else _Writes()
+    # Versions 5 and 6 carry the write keys too: a merge or a history asset with a training set
+    # must never run as a replace.
+    writes = _write_fields(document) if document["version"] in (3, 4, 5, 6) else _Writes()
     training_sets = _training_sets(document, inputs)
+    batched, yields = _batches(document, kinds, training_sets, writes.write)
     evolve_schema = document.get("evolve_schema", False)
     if not isinstance(evolve_schema, bool):
         raise ValueError("task description: evolve_schema must be true or false")
@@ -1043,6 +1249,8 @@ def parse_description(text: str) -> TaskDescription:
         record_horizon=writes.record_horizon,
         recorded_connections=writes.recorded_connections,
         training_sets=training_sets,
+        batched=batched,
+        yields=yields,
     )
 
 
@@ -1226,6 +1434,91 @@ def _as_floats(dtype: _DataType) -> _DataType:
     return dtype
 
 
+def _raise_input_error(
+    exc: LakanaError | TimeoutError,
+    parameter: str,
+    what: str,
+    *,
+    training_set: bool,
+    batched: bool,
+) -> NoReturn:
+    """Raise a failed read of an input in words, with the hint that says what to do.
+
+    Parameters
+    ----------
+    exc
+        What the query API raised, or the wait's timeout.
+    parameter
+        The function parameter the read is for.
+    what
+        What the read reads, for the message.
+    training_set
+        Whether the read is a training set's.
+    batched
+        Whether the read is in batches: the hints about reading a whole input into memory do
+        not apply to it.
+
+    Raises
+    ------
+    InputError
+        Always, with `exc` as its cause.
+    """
+    reason = str(exc) or type(exc).__name__
+    cause = exc.cause if isinstance(exc, QueryFailed) else None
+    hints = _TRAINING_SET_SIZE_HINTS if training_set else _INPUT_SIZE_HINTS
+    hint = "" if batched else hints.get(cause or "", "")
+    if training_set and isinstance(exc, QueryFailed) and cause not in _NO_TRAINING_SET_HINT:
+        hint = _TRAINING_SET_HINT
+    if training_set and (cause == "permission_denied" or isinstance(exc, PermissionDenied)):
+        hint = _TRAINING_SET_REFUSED_HINT
+    raise InputError(f"reading input {parameter!r} ({what}) failed: {reason}{hint}") from exc
+
+
+def _frame(arrow: pa.Table, parameter: str, decimals: str, *, training_set: bool) -> pl.DataFrame:
+    """Convert a read's rows, or one part of them, into what the function gets.
+
+    Parameters
+    ----------
+    arrow
+        The rows.
+    parameter
+        The function parameter the read is for.
+    decimals
+        ``float``: decimal columns are cast to ``Float64``; ``exact``: left as they are.
+    training_set
+        Whether the read is a training set's: a column name it holds twice (ignoring case) is
+        refused in words.
+
+    Returns
+    -------
+    pl.DataFrame
+        The rows.
+
+    Raises
+    ------
+    TrainingSetRefused
+        If a training set's rows hold a column name twice.
+    """
+    import polars as pl  # lazy: the SDK works without the assets extra
+
+    if training_set:
+        seen: set[str] = set()
+        for name in arrow.column_names:
+            if name.casefold() in seen:
+                raise TrainingSetRefused(
+                    TRAINING_SET_DUPLICATE.format(parameter=parameter, column=name)
+                )
+            seen.add(name.casefold())
+    frame = pl.from_arrow(arrow)
+    assert isinstance(frame, pl.DataFrame)  # nosec B101 -- a Table always converts to a DataFrame
+    if decimals == "exact":
+        return frame
+    floats: dict[str, Any] = {
+        name: new for name, dtype in frame.schema.items() if (new := _as_floats(dtype)) is not dtype
+    }
+    return frame.cast(cast(Any, floats)) if floats else frame
+
+
 def _read_query(
     client: Client,
     description: TaskDescription,
@@ -1235,7 +1528,7 @@ def _read_query(
     decimals: str,
     *,
     training_set: bool = False,
-) -> pl.DataFrame:
+) -> pl.DataFrame | _Batches:
     """Run one read through the query API, with the task's token, and convert the result.
 
     Parameters
@@ -1258,8 +1551,9 @@ def _read_query(
 
     Returns
     -------
-    pl.DataFrame
-        The result, as the run principal may see it.
+    pl.DataFrame or _Batches
+        The result, as the run principal may see it; for the input the description reads in
+        batches, its parts, each fetched when the function asks for it.
 
     Raises
     ------
@@ -1268,43 +1562,53 @@ def _read_query(
     TrainingSetRefused
         If a training set's result holds a column name twice.
     """
-    import polars as pl  # lazy: the SDK works without the assets extra
-
+    rows = description.batched.get(parameter)
     try:
-        run = client.queries.submit(sql, description.environment)
-        run.wait(timeout=description.request_timeout_seconds)
-        arrow = run.result()
+        run = (
+            client.queries.submit(sql, description.environment)
+            if rows is None
+            else client.queries.submit(sql, description.environment, batch_rows=rows)
+        )
+        status = run.wait(timeout=description.request_timeout_seconds)
+        if rows is None:
+            arrow = run.result()
     except (LakanaError, TimeoutError) as exc:
-        reason = str(exc) or type(exc).__name__
-        cause = exc.cause if isinstance(exc, QueryFailed) else None
-        hints = _TRAINING_SET_SIZE_HINTS if training_set else _INPUT_SIZE_HINTS
-        hint = hints.get(cause or "", "")
-        if training_set and isinstance(exc, QueryFailed) and cause not in _NO_TRAINING_SET_HINT:
-            hint = _TRAINING_SET_HINT
-        if training_set and (cause == "permission_denied" or isinstance(exc, PermissionDenied)):
-            hint = _TRAINING_SET_REFUSED_HINT
-        raise InputError(f"reading input {parameter!r} ({what}) failed: {reason}{hint}") from exc
-    if training_set:
-        seen: set[str] = set()
-        for name in arrow.column_names:
-            if name.casefold() in seen:
-                raise TrainingSetRefused(
-                    TRAINING_SET_DUPLICATE.format(parameter=parameter, column=name)
-                )
-            seen.add(name.casefold())
-    frame = pl.from_arrow(arrow)
-    assert isinstance(frame, pl.DataFrame)  # nosec B101 -- a Table always converts to a DataFrame
-    if decimals == "exact":
-        return frame
-    floats: dict[str, Any] = {
-        name: new for name, dtype in frame.schema.items() if (new := _as_floats(dtype)) is not dtype
-    }
-    return frame.cast(cast(Any, floats)) if floats else frame
+        _raise_input_error(
+            exc, parameter, what, training_set=training_set, batched=rows is not None
+        )
+    if rows is None:
+        return _frame(arrow, parameter, decimals, training_set=training_set)
+
+    def parts() -> Iterator[pl.DataFrame]:
+        """Fetch and convert each part in turn; a status without parts is one whole result.
+
+        Yields
+        ------
+        pl.DataFrame
+            The next part.
+
+        Raises
+        ------
+        InputError
+            If a part cannot be fetched.
+        TrainingSetRefused
+            If a training set's part holds a column name twice.
+        """
+        count = status.result_parts
+        numbers: list[int | None] = [None] if count is None else list(range(count))
+        for number in numbers:
+            try:
+                arrow = run.result() if number is None else run.result_part(number)
+            except (LakanaError, TimeoutError) as exc:
+                _raise_input_error(exc, parameter, what, training_set=training_set, batched=True)
+            yield _frame(arrow, parameter, decimals, training_set=training_set)
+
+    return _Batches(parameter, parts())
 
 
 def _read_input(
     client: Client, description: TaskDescription, parameter: str, table: str, decimals: str
-) -> pl.DataFrame:
+) -> pl.DataFrame | _Batches:
     """Read one declared input through the query API.
 
     Parameters
@@ -1322,8 +1626,8 @@ def _read_input(
 
     Returns
     -------
-    pl.DataFrame
-        The whole table, as the run principal may see it.
+    pl.DataFrame or _Batches
+        The whole table, as the run principal may see it, or its parts for a batched input.
 
     Raises
     ------
@@ -1336,7 +1640,7 @@ def _read_input(
 
 def _read_training_set(
     client: Client, description: TaskDescription, parameter: str, decimals: str
-) -> pl.DataFrame:
+) -> pl.DataFrame | _Batches:
     """Read one training set: run the point-in-time read the worker built, as the task's token.
 
     The query API applies the run principal's grants, row filters and masks to every table the
@@ -1355,8 +1659,8 @@ def _read_training_set(
 
     Returns
     -------
-    pl.DataFrame
-        One row per spine row, with the features as of its time.
+    pl.DataFrame or _Batches
+        One row per spine row, with the features as of its time; its parts when batched.
 
     Raises
     ------
@@ -1830,12 +2134,15 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
         for parameter in description.training_sets:
             with _Phase("inputs"):
                 values[parameter] = _read_training_set(client, description, parameter, decimals)
-        with _Phase("function"):
+        with _UserCode(values):
             if _takes_context(function, description):
                 values["ctx"] = AssetContext(description.watermark)
             result = function(**values)
         if workspace.output is not None:
             return _store_artifact(client, description, workspace.output, result)
+        if description.yields:
+            # Inside the workspace: the generator may still read an artifact input's files.
+            return _upload_batches(client, description, result, values)
     with _Phase("validate"):
         replaces = description.write == "replace"
         arrow = _to_arrow(result, columns_optional=not replaces)
@@ -1861,6 +2168,253 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
             _check_history_rows(arrow, description.key, description.table, description.valid_from)
     with _Phase("upload"):
         return _upload(client, description, arrow)
+
+
+def _type_name(field: pa.Field) -> str:
+    """Name a column's type as the platform does (``long``, ``string``, ``timestamptz``).
+
+    Parameters
+    ----------
+    field
+        A column of a converted batch.
+
+    Returns
+    -------
+    str
+        The type's name in the table's terms.
+    """
+    (described,) = schema_to_columns(pa.schema([field]))
+    return str(described["type"])
+
+
+def _listed(names: list[str]) -> str:
+    """List column names for a message.
+
+    Parameters
+    ----------
+    names
+        The names.
+
+    Returns
+    -------
+    str
+        Each in backticks, separated by commas; ``none`` for no column.
+    """
+    return ", ".join(f"`{shown(name)}`" for name in names) or "none"
+
+
+def _batch_to_arrow(value: object, first: pa.Schema | None, number: int) -> pa.Table:
+    """Validate one yielded batch and convert it to the columns of batch 0.
+
+    Parameters
+    ----------
+    value
+        What the function yielded.
+    first
+        Batch 0's converted schema; `None` for batch 0 itself.
+    number
+        The batch's number, from 0.
+
+    Returns
+    -------
+    pa.Table
+        The rows, with types the platform accepts; a later batch has exactly batch 0's schema:
+        a column of type ``null`` (every value missing) takes batch 0's type of it.
+
+    Raises
+    ------
+    InvalidResult
+        For what `_to_arrow` refuses, and for a later batch with other column names, another
+        column order, or a column of another type than batch 0 (`BATCH_SCHEMA_CHANGED`).
+    """
+    if first is None:
+        return _to_arrow(value)
+    if isinstance(value, pa.RecordBatchReader):
+        raise InvalidResult(_READER)
+    raw = value if isinstance(value, pa.Table) else _polars_to_arrow(value, columns_optional=True)
+    for index, column in enumerate(raw.schema):
+        if pa.types.is_null(column.type) and column.name in first.names:
+            typed = first.field(column.name)
+            raw = raw.set_column(index, typed, raw.column(index).cast(typed.type))
+    arrow = _storable(raw)
+
+    difference = None
+    if arrow.schema.names != first.names:
+        difference = f"its columns are {_listed(arrow.schema.names)}, not {_listed(first.names)}"
+    else:
+        for column, expected in zip(arrow.schema, first, strict=True):
+            if column.type != expected.type and _type_name(column) != _type_name(expected):
+                difference = (
+                    f"column `{shown(column.name)}` is {_type_name(column)}, not "
+                    f"{_type_name(expected)}"
+                )
+                break
+    if difference is None and not arrow.schema.equals(first):
+        try:
+            # The same types in the table's terms (`string` and `large_string`), or only another
+            # nullability: the upload takes each part with part 0's schema.
+            arrow = arrow.cast(first)
+        except (ValueError, pa.ArrowException) as exc:
+            difference = str(exc)
+    if difference is not None:
+        raise InvalidResult(BATCH_SCHEMA_CHANGED.format(number=number, difference=difference))
+    return arrow
+
+
+def _begin_upload(client: Client, description: TaskDescription) -> TableUpload:
+    """Begin the staged upload that a generator's batches are sent through.
+
+    Parameters
+    ----------
+    client
+        The SDK client holding the task's token.
+    description
+        The task description.
+
+    Returns
+    -------
+    TableUpload
+        The open upload: an append to a table that exists, otherwise a replace, which also
+        creates the table on the first run of an append.
+    """
+    sources = _sources(description)
+    appends = description.write == "append" and _table_exists(description)
+    return client.tables.begin_upload(
+        description.environment,
+        description.table,
+        write="append" if appends else "replace",
+        # Never on the first run of an append: deploy allows the option only on a replace.
+        evolve_schema=description.evolve_schema and description.write == "replace",
+        expected_snapshot_id=description.expected_snapshot_id,
+        sources=sorted(sources),
+        source_versions={n: v for n, v in sources.items() if v is not None},
+    )
+
+
+def _refused(description: TaskDescription) -> contextlib.AbstractContextManager[None]:
+    """Turn the server's refusal of the rows into `UploadRefused`, worded for the asset.
+
+    Parameters
+    ----------
+    description
+        The task description.
+
+    Returns
+    -------
+    contextlib.AbstractContextManager
+        A context in which a `ValidationError` becomes `UploadRefused`.
+    """
+
+    @contextlib.contextmanager
+    def refused() -> Generator[None]:
+        """Translate a `ValidationError` raised inside the block.
+
+        Yields
+        ------
+        None
+            Nothing; the block runs.
+
+        Raises
+        ------
+        UploadRefused
+            For a `ValidationError` of the server.
+        """
+        try:
+            yield
+        except ValidationError as exc:
+            raise UploadRefused(_upload_message(exc, description.table, description.write)) from exc
+
+    return refused()
+
+
+def _upload_batches(
+    client: Client, description: TaskDescription, result: object, values: dict[str, object]
+) -> dict[str, object]:
+    """Send each batch the function yields, as it comes, and commit them as one snapshot.
+
+    Parameters
+    ----------
+    client
+        The SDK client holding the task's token.
+    description
+        The task description: a replace or an append whose function yields.
+    result
+        What the function returned: a generator, or one DataFrame (one batch).
+    values
+        The function's arguments, so that a batched input's failure reads as phase ``inputs``.
+
+    Returns
+    -------
+    dict
+        The ``succeeded`` record: the commit's snapshot and rows, or no snapshot and ``rows`` 0
+        for an append with no rows on a table that exists (the upload is withdrawn).
+
+    Raises
+    ------
+    Failure
+        Of the phase a failure came from: ``function`` for the generator's own error,
+        ``inputs`` for a batched input's, ``validate`` for a batch that is refused (or none at
+        all, `NO_BATCHES`), ``upload`` for the server's. The upload is withdrawn first, as
+        best it can be; nothing is committed.
+    InvalidResult
+        Raised when the generator yielded no batches and wrapped in a `Failure` of phase
+        ``validate``.
+    """
+    batches: Iterator[object] = result if inspect.isgenerator(result) else iter((result,))
+    upload: TableUpload | None = None
+    try:
+        with _Phase("upload"), _refused(description):
+            upload = _begin_upload(client, description)
+        first: pa.Schema | None = None
+        rows = number = 0
+        while True:
+            with _UserCode(values):
+                value = next(batches, _NO_BATCH)
+            if value is _NO_BATCH:
+                break
+            with _Phase("validate"):
+                arrow = _batch_to_arrow(value, first, number)
+                if first is None and description.watermark_column is not None:
+                    _check_watermark_column(arrow, description.watermark_column)
+            with _Phase("upload"), _refused(description):
+                upload.add(arrow)
+            first = arrow.schema if first is None else first
+            rows += arrow.num_rows
+            number += 1
+        if rows == 0 and description.write == "append" and _table_exists(description):
+            # Nothing new since the last run: the table stays as it is.
+            _abort(upload)
+            return {"status": "succeeded", "snapshot_id": None, "rows": 0}
+        if number == 0:
+            with _Phase("validate"):
+                raise InvalidResult(NO_BATCHES.format(table=description.table))
+        with _Phase("upload"), _refused(description):
+            written = upload.commit()
+    except BaseException:
+        if upload is not None:
+            _abort(upload)
+        raise
+    finally:
+        if inspect.isgenerator(batches):
+            with contextlib.suppress(Exception):  # its own cleanup must not hide the outcome
+                batches.close()
+    return {"status": "succeeded", "snapshot_id": written.snapshot_id, "rows": written.rows}
+
+
+_NO_BATCH = object()
+"""What `next` gives once the generator is done."""
+
+
+def _abort(upload: TableUpload) -> None:
+    """Withdraw an upload, as best it can be: one that cannot be withdrawn expires.
+
+    Parameters
+    ----------
+    upload
+        The upload.
+    """
+    with contextlib.suppress(LakanaError):
+        upload.abort()
 
 
 def _table_exists(description: TaskDescription) -> bool:

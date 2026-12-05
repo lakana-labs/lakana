@@ -25,7 +25,9 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
   may also be a training set, `lakana.training_set(spine=..., features=[...])`: its parameter
   receives a spine joined to feature tables "as of" each spine row's time, as one
   `polars.DataFrame` ([Training sets](features.md#training-sets),
-  [Build a training set](../how-to/build-a-training-set.md)). An asset
+  [Build a training set](../how-to/build-a-training-set.md)). One input, a table, a view or a
+  training set, may be wrapped in `lakana.batched(...)`: its parameter then gets the input one
+  batch at a time, for an input larger than the task's memory ([Batches](#batches)). An asset
   that reads its own table declares it as an input. The table must exist before such an asset
   runs: the first run of an asset that reads itself fails at once, before its environment is
   built and without retries, with
@@ -55,7 +57,7 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
   version in which an asset declares connections has manifest version 7 (8 when an asset also
   appends or merges, 9 when an asset declares a model field, 10 when an asset declares
   measures, 12 when an asset keeps history, 14 when an asset declares `health`, 15 when an asset
-  declares `kind="feature"` or `time`), so a worker of an earlier release refuses its runs instead
+  declares `kind="feature"` or `time`, 16 when an asset reads or yields batches), so a worker of an earlier release refuses its runs instead
   of running the asset without them: upgrade the workers first. The kinds of connection and the commands that manage them are in
   [Connections](connections.md).
 - **Model fields.** `kind` (`fact`, `dimension`, `wide`, `staging` or `feature`), `grain`, `key`,
@@ -191,6 +193,101 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
   shown under that name. A table created later under the same name is a new table:
   a grant on it does not show the old one. It is counted in `hidden_nodes` instead. To let a
   colleague see the history, grant them read on the namespace.
+
+## Batches
+
+By default an input arrives whole and the function returns its whole result: simple, and right
+for most tables. A table larger than the task's memory, or than one query result
+(`LAKANA_QUERY_LIMITS__MAX_RESULT_ROWS` and `MAX_RESULT_BYTES`), is read and written in batches
+instead. The two are independent: an asset may read one input in batches and return one
+DataFrame (or, as an artifact asset, one path), or read whole inputs and yield its result in
+batches. [Score a large table in batches](../how-to/score-a-large-table.md) walks through an
+example.
+
+### An input in batches
+
+`lakana.batched(source, *, rows=100_000)`, written in `@asset(inputs={...})`:
+
+| Argument | What it is |
+|---|---|
+| `source` | A table or view, such as `"gold.customers"`, or a `lakana.training_set(...)`. |
+| `rows` | The most rows of one batch, from 1,000 to 1,000,000; 100,000 when left out. A batch of wide rows may hold fewer, so that a batch stays at most 64 MiB. |
+
+The function's parameter is an iterable: each turn of a `for` loop over it gets the next batch as a
+`polars.DataFrame`, fetched from the server only then, so memory holds one batch at a time. An
+empty input gives one empty DataFrame with the input's columns. The rules of every input hold:
+the batches are read as the run principal, with its row filters and column masks; decimals arrive
+as `decimals=` says; a training set is joined "as of" each spine row's time, and a column that
+appears twice is refused in each batch.
+
+- **One input only.** Two batched inputs have no rows in common to pair; read the others whole.
+- **Read once.** A second loop over the same input raises
+  ``TypeError: input 'rows' arrives in batches and can be read once; keep what you need from each
+  batch, or read the input whole (without lakana.batched)``. Stopping a loop early is fine.
+- **Not an artifact.** An artifact is downloaded whole, as files.
+- **The total** is bounded by `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS` rows and
+  `LAKANA_QUERY_LIMITS__MAX_BATCHED_RESULT_BYTES` (64 GiB by default) for all batches together.
+  The batches wait in the environment's storage while the task runs and are deleted when it ends.
+- **A batch that cannot be fetched** fails the task at phase `inputs`, as a whole input does:
+  `reading input 'rows' (silver.customers) failed: ...`.
+
+The deploy reads the call without running the file: with `import lakana` as
+`lakana.batched("<table>", rows=<n>)` or `lakana.batched(lakana.training_set(...))`, or with
+`from lakana import batched` as `batched(...)`. `rows` is a number written out with its keyword.
+
+### A result in batches
+
+A function that `yield`s DataFrames, instead of returning one, writes its table in batches:
+each batch is sent to the server as it comes, and when the function ends, Lakana writes all of
+them as one new version of the table. Readers see the old rows or the new ones, never a part. A
+run that fails, at any batch, writes nothing.
+
+- **Writes:** `write="replace"` (the default) or `write="append"` (with its `watermark`). A merge
+  and a history write need every row at once.
+- **Columns:** every batch has the columns of the first, in the same order and with the same
+  types. A column whose values are all missing in one batch (Polars gives it the type `Null`)
+  takes the first batch's type.
+- **No batch at all:** an append to a table that exists writes nothing and succeeds, as an empty
+  result does; otherwise the run fails, because the table's columns are not known.
+- **The total** is bounded by `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS` rows, and each batch by
+  `LAKANA_APPEND__MAX_BYTES` (a larger batch is sent in several parts).
+- `evolve_schema=True` works as for a returned DataFrame.
+
+### What the deploy refuses
+
+Each is one issue of the deploy (and the same `ValueError` when the file is imported):
+
+| Refused | The deploy says |
+|---|---|
+| The call written in a way the deploy cannot read | ``input 'rows': batches are written `lakana.batched("<table>", rows=<n>)` or `lakana.batched(lakana.training_set(...))` with `import lakana`, or `batched(...)` with `from lakana import batched`; aliases, variables and positional rows are not resolved`` |
+| A source that is not a table name or a training set | ``input 'rows': batched() takes a table or view name, such as "gold.customers", or lakana.training_set(...)`` |
+| `rows` out of range | ``input 'rows': rows= must be from 1000 to 1000000, not 500`` |
+| Two batched inputs | ``inputs 'a' and 'b' are both batched; only one input can arrive in batches, read the others whole`` |
+| A batched artifact | ``input 'model': models.churn is an artifact; only a table, a view or a training set can arrive in batches`` |
+| A function that yields and merges or keeps history | ``a function that yields batches writes with write="replace" or write="append"; write="merge" needs every row at once: return one DataFrame instead`` |
+| An artifact asset that yields | ``an artifact asset returns one path; it cannot yield. Return the path, or write a table`` |
+| A function that yields and declares `connections` | ``an asset that declares connections returns one DataFrame (the files it read are recorded with it); it cannot yield`` |
+
+A function yields when `yield` or `yield from` is in its own body; one in a nested function,
+lambda or class does not count.
+
+### At run time
+
+| What happened | Phase | The message |
+|---|---|---|
+| A batch has other columns or types than the first | `validate` | ``batch 1 has other columns than batch 0: column `id` is string, not long. Yield the same columns, in the same order and with the same types, from every batch`` |
+| The function yielded nothing, for a replace | `validate` | ``the asset yielded no batches, so the columns of gold.scores are not known; yield at least one DataFrame (it may have no rows)`` |
+| The function raised at a batch | `function` | its own exception; nothing is written |
+
+None of these is retried except a raise of the function's own, which follows the asset's
+`retries`. A retry starts over from the first batch.
+
+### Upgrading
+
+A project with a batched input or a function that yields deploys manifest version 16, and its
+tasks get task description version 6. Upgrade the server and every worker first, and lock the
+project with the `lakana` of this release: an earlier `lakana` refuses the description and says
+so. Every other project keeps its versions.
 
 ## When the output changes shape
 
@@ -332,9 +429,10 @@ Spilling to disk, the one thing Polars 2 does that can use the worker's disk, is
 
 - A Python asset is a table (or an artifact), never a view. It appends with
   `write="append", watermark=...`, not with `materialize="incremental"`.
-- Table inputs and a table output are whole DataFrames in memory. There is no streaming (#22), so
-  the worker needs memory for your inputs, your output and your own work. An artifact is a file on
-  disk and is not held in memory by Lakana.
+- Table inputs and a table output are whole DataFrames in memory, unless the asset reads or
+  writes them in [batches](#batches), so the worker needs memory for your inputs, your output and
+  your own work. An artifact is a file on disk and is not held in memory by Lakana. Batches are
+  read and written inside one task; Lakana does not read streaming sources.
 - No `async def`.
 - `@asset(...)` must be the only decorator on the function. To wrap behaviour, do it inside the
   function.

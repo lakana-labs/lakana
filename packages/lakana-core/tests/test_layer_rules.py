@@ -807,3 +807,19 @@ def test_a_three_part_spine_is_judged_even_beside_its_reader_s_name() -> None:
     [issue] = layer_issues(layers, [asset])
     assert issue.message.startswith("`gold.sales` reads `gold.sales.daily` (input `train`)")
     assert issue.targets == ("gold.sales.daily",)
+
+
+def test_a_batched_input_is_judged_like_an_input() -> None:
+    """Batches change how an input arrives, never which layer it may come from."""
+    plain = _python(
+        "silver.features",
+        'inputs={"train": "gold.sales"}, kind="staging"',
+        "ctx, train: DataFrame",
+    )
+    wrapped = _python(
+        "silver.features",
+        'inputs={"train": lakana.batched("gold.sales", rows=5000)}, kind="staging"',
+        "ctx, train: DataFrame",
+    )
+    assert wrapped.batched is not None
+    assert _issues(wrapped) == _issues(plain) != []

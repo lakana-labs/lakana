@@ -9550,3 +9550,43 @@ def test_a_failed_python_attempt_stores_the_figures_of_its_process(py: PyWorld) 
     engine = py.engine(script)
     run_claimed(engine, py.claim_python(engine))
     assert _attempt_figures(py) == (None, 0.25, 7)
+
+
+def test_a_batched_input_and_a_yield_reach_the_task(py: PyWorld) -> None:
+    py.deploy(batched={"clean": {"rows": 5000}}, yields=True)
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert (task.batched, task.yields) == ({"clean": 5000}, True)
+    assert task.inputs == {"clean": "silver.clean"}
+
+
+def test_a_task_without_batches_gets_none(py: PyWorld) -> None:
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert (task.batched, task.yields) == ({}, False)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"batched": {"other": {"rows": 5000}}},
+        {"batched": {"clean": {"rows": 10}}},
+        {"batched": "clean"},
+        {"yields": "yes"},
+        {"yields": True, "write": "merge", "key": ["id"]},
+    ],
+    ids=["unknown-parameter", "rows-out-of-range", "not-a-mapping", "yields-not-a-bool", "merge"],
+)
+def test_a_malformed_batched_entry_fails_the_task_as_changed_code(
+    py: PyWorld, overrides: dict[str, object]
+) -> None:
+    py.deploy(entry=overrides)
+    task, message = _fails(py, py.engine(_refused))
+    assert (task.status, task.attempt, task.failure_code) == (TaskStatus.FAILED, 1, "code_changed")
+    assert message == (
+        "the project version's inputs for gold.scores are not a mapping of parameter names "
+        "to tables; redeploy"
+    )
+    assert py.runner.tasks == [] and py.tokens() == []
