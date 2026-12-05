@@ -2336,6 +2336,27 @@ def test_a_failed_record_is_a_build_failure_unless_it_says_conflict() -> None:
     assert conflicted.failure_code is FailureCode.CONFLICT
 
 
+def test_a_failed_record_of_a_refused_read_is_a_permission_failure() -> None:
+    """#897: the harness's flag, and only `true`, makes a refused read `permission_denied`."""
+    refused = _outcome(
+        {
+            "status": "failed",
+            "message": "may not read",
+            "permission_denied": True,
+            "retryable": False,
+        }
+    )
+    assert refused.failure_code is FailureCode.PERMISSION_DENIED
+    assert (refused.error_message, refused.retryable) == ("may not read", False)
+    for flag in (False, "true", 1, None):
+        record: dict[str, object] = {
+            "status": "failed",
+            "message": "boom",
+            "permission_denied": flag,
+        }
+        assert _outcome(record).failure_code is FailureCode.BUILD_FAILED, flag
+
+
 def test_a_process_ended_by_a_signal_or_without_a_result_is_a_build_failure() -> None:
     """Nothing says more than that the process did not finish."""
     assert _outcome(None, code=-9).failure_code is FailureCode.BUILD_FAILED

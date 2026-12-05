@@ -66,11 +66,13 @@ The result record is one JSON object. ``{"status": "succeeded",
 artifact upload; otherwise
 ``{"status": "failed", "error_type": str, "message": str, "retryable": bool,
 "phase": "load" | "inputs" | "function" | "validate" | "upload", "conflict":
-bool}``. `phase` says where the failure came from. `message` is the exception's
-text, prefixed with its class name when the repository's own code raised it
+bool, "permission_denied": bool}``. `phase` says where the failure came from. `message` is the
+exception's text, prefixed with its class name when the repository's own code raised it
 (phases ``load`` and ``function``). `conflict` is true only
 when the SDK's `Conflict` was raised by the upload call itself, so an exception
 the user's function raises (even one named `Conflict`) never reads as one;
+`permission_denied` is true only when the server refused the run's principal the harness's own
+read of an input (phase ``inputs``: a table, a training set or an artifact version);
 `error_type` is the exception's class name, for display only. A failed record also has
 ``"failure_connection": str`` when the exception is an error of `lakana.ingest` that names its
 connection (`IngestError.connection`); the worker keeps it only for a connection the asset
@@ -230,6 +232,12 @@ _TRAINING_SET_REFUSED_HINT = (
     "table it may not read (lakana grant create), or remove that table from the training set."
 )
 """What to do when a training set's read was refused: the refusal does not say which table."""
+_INPUT_REFUSED_HINT = (
+    " The run's principal needs READ_TABLE on {table}: ask an administrator of the "
+    "environment to grant it (lakana grant create), or to bind another run principal "
+    "(lakana deployments set-run-as)."
+)
+"""What to do when the read of a table input was refused."""
 _TRAINING_SET_HINT = (
     " Check that the spine's time column and each feature table's time are a date or a "
     "timestamp, and that the spine has every feature table's key columns."
@@ -1469,8 +1477,10 @@ def _raise_input_error(
     hint = "" if batched else hints.get(cause or "", "")
     if training_set and isinstance(exc, QueryFailed) and cause not in _NO_TRAINING_SET_HINT:
         hint = _TRAINING_SET_HINT
-    if training_set and (cause == "permission_denied" or isinstance(exc, PermissionDenied)):
-        hint = _TRAINING_SET_REFUSED_HINT
+    if cause == "permission_denied" or isinstance(exc, PermissionDenied):
+        hint = (
+            _TRAINING_SET_REFUSED_HINT if training_set else _INPUT_REFUSED_HINT.format(table=what)
+        )
     raise InputError(f"reading input {parameter!r} ({what}) failed: {reason}{hint}") from exc
 
 
@@ -2746,6 +2756,32 @@ def _safe(read: Callable[[], str], default: str) -> str:
         return default
 
 
+def _refused_read(phase: str, cause: BaseException) -> bool:
+    """Say whether the failure is the server refusing the run's principal the read of an input.
+
+    Parameters
+    ----------
+    phase
+        Where the failure came from.
+    cause
+        The exception.
+
+    Returns
+    -------
+    bool
+        `True` for a read of an input (a table, a training set or an artifact version) that the
+        query or artifact API refused (`PermissionDenied`, or a query that failed with the cause
+        ``permission_denied``); `False` for anything else, also a refusal the function's own
+        code or the upload met.
+    """
+    if phase != "inputs" or not isinstance(cause, InputError):
+        return False
+    origin = cause.__cause__
+    return isinstance(origin, PermissionDenied) or (
+        isinstance(origin, QueryFailed) and origin.cause == "permission_denied"
+    )
+
+
 def _failure_record(exc: BaseException, token: str) -> dict[str, object]:
     """Build the ``failed`` record for whatever ended the run.
 
@@ -2786,6 +2822,7 @@ def _failure_record(exc: BaseException, token: str) -> dict[str, object]:
         "retryable": _retryable(phase, cause),
         "phase": phase,
         "conflict": phase == "upload" and isinstance(cause, Conflict),
+        "permission_denied": _refused_read(phase, cause),
     }
     try:
         connection = cause.connection if isinstance(cause, IngestError) else None
