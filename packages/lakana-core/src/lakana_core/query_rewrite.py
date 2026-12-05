@@ -1708,6 +1708,41 @@ def _reject_values_clauses(values: exp.Values, sql: str) -> None:
         raise SqlRefusal(_VALUES_CLAUSE_MESSAGE.format(clause=clause), where)
 
 
+def _reject_joined_values(parsed: exp.Expr, sql: str) -> None:
+    """Refuse a `VALUES` list with a `JOIN` that sqlglot reads as a table of the list.
+
+    sqlglot 30.36 and later read `VALUES (1) JOIN t ON ...` as an `exp.Table` whose `this` is the
+    `exp.Values`, with the join on the table. At the top level earlier versions put the join on
+    the list, and inside parentheses, as in `SELECT * FROM (VALUES (1) JOIN t ON TRUE) AS s`,
+    they did not parse it at all. DuckDB refuses both. Left alone, the table of the list would
+    reach `extract_table_refs` as a table with an empty name, so it is refused wherever it is,
+    with the `SELECT` form DuckDB runs, as `_reject_values_clauses` does for the older reading.
+
+    Parameters
+    ----------
+    parsed
+        The parsed statement. Not modified.
+    sql
+        The text `parsed` was parsed from, for the refusal's position.
+
+    Raises
+    ------
+    SqlRefusal
+        If `parsed` holds a table of a `VALUES` list (`_VALUES_CLAUSE_MESSAGE`, naming the first
+        clause the table carries, or `JOIN`).
+    """
+    for table in parsed.find_all(exp.Table):
+        if not isinstance(table.this, exp.Values):
+            continue
+        for key, value in table.args.items():
+            if key == "this" or value is None or value == []:
+                continue
+            where = node_position(value, sql) if isinstance(value, exp.Expr) else None
+            clause = _VALUES_CLAUSES.get(key, key.upper())
+            raise SqlRefusal(_VALUES_CLAUSE_MESSAGE.format(clause=clause), where)
+        raise SqlRefusal(_VALUES_CLAUSE_MESSAGE.format(clause="JOIN"), node_position(table, sql))
+
+
 def _parse_checked(sql: str, dialect: str) -> exp.Expr:
     """Parse a query and refuse it unless its references resolve unambiguously.
 
@@ -1735,14 +1770,15 @@ def _parse_checked(sql: str, dialect: str) -> exp.Expr:
         anywhere, see `_reject_statements_inside`. Or if a `SELECT` has a `JOIN` and no
         `FROM`, see `_reject_joins_without_from`. Or if it is a bare `VALUES` list with an
         alias or a clause other than `ORDER BY`, `LIMIT` and `OFFSET`, see
-        `_reject_values_clauses`. `check_blacklist` already refuses these
-        first in `lakana_worker.pipeline.run_one`, so this is defence in
+        `_reject_values_clauses` and `_reject_joined_values`. `check_blacklist` already
+        refuses these first in `lakana_worker.pipeline.run_one`, so this is defence in
         depth: the promise `extract_table_refs` makes its caller is that
         every name it leaves out is genuinely not a table, and it cannot
         keep that promise here, so it must not be reachable by a future
         caller that skips the blacklist.
     """
     parsed = _parse_with_hints(sql, dialect)
+    _reject_joined_values(parsed, sql)
     if isinstance(parsed, exp.Values):
         parsed = _select_of_values(parsed, sql)
     _reject_placeholders(parsed, sql)
@@ -2837,6 +2873,7 @@ def check_blacklist(sql: str, dialect: str = "duckdb") -> None:
                 node_position(command, sql),
             )
     _reject_placeholders(parsed, sql)
+    _reject_joined_values(parsed, sql)
     if not isinstance(parsed, _TOP_LEVEL_READS):
         raise SqlRefusal(
             f"Only a single query may be submitted, not {parsed.key.upper()}; "
