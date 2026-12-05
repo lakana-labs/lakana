@@ -294,6 +294,18 @@ def test_database_config_validation_error_hides_a_bad_url_value() -> None:
             pytest.fail("expected a ValidationError for a non-string database url")
 
 
+def test_max_batched_result_bytes_defaults_to_64_gib(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The total of a result stored in parts is 64 GiB unless the operator says otherwise."""
+    from lakana_core.config import QueryLimitsConfig, Settings
+
+    assert QueryLimitsConfig().max_batched_result_bytes == 64 * 1024**3
+    monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite://")
+    monkeypatch.setenv("LAKANA_QUERY_LIMITS__MAX_BATCHED_RESULT_BYTES", "1000")
+    assert Settings().query_limits.max_batched_result_bytes == 1000
+    with pytest.raises(pydantic.ValidationError):
+        QueryLimitsConfig(max_batched_result_bytes=0)
+
+
 def test_max_write_rows_defaults_to_one_hundred_million(monkeypatch: pytest.MonkeyPatch) -> None:
     """`max_write_rows` defaults to 100 million and is operator-configurable."""
     from lakana_core.config import QueryLimitsConfig, Settings

@@ -1276,6 +1276,7 @@ def test_an_ordinary_query_cannot_name_a_check_result(
         "p",
         "environment",
         "sql",
+        "batch_rows",
     ]
 
 

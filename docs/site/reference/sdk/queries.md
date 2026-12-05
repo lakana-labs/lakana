@@ -124,7 +124,7 @@ Returns: `list of QueryEnvironment`. Each one's name and whether it is protected
 
 ### `client.queries.submit`
 
-Signature: `client.queries.submit(sql: str, environment: str, *, into: str | None = None, mode: str | None = None, incremental_key: str | None = None, evolve_schema: bool = False, break_glass_reason: str | None = None) -> QueryRun`
+Signature: `client.queries.submit(sql: str, environment: str, *, into: str | None = None, mode: str | None = None, incremental_key: str | None = None, evolve_schema: bool = False, break_glass_reason: str | None = None, batch_rows: int | None = None) -> QueryRun`
 
 Submit a query for execution.
 
@@ -137,13 +137,14 @@ Submit a query for execution.
 | `incremental_key` | `str | None` | `None` | With `mode="append"`, append only rows whose key is past the target's maximum. |
 | `evolve_schema` | `bool` | `False` | Let the target adopt the result's schema. |
 | `break_glass_reason` | `str | None` | `None` | Write to a protected environment outside a run: 10-500 characters, needs `MANAGE_ENVIRONMENT`, audited. The next run of the deployed code may overwrite the fix. |
+| `batch_rows` | `int | None` | `None` | Have the result stored in parts of at most this many rows (1,000 to 1,000,000), read with `QueryRun.result_part`. Only a Python asset's task may ask, with the token the worker gave it, and only for a read. |
 
 Returns: `QueryRun`. A handle for polling status and fetching results.
 
 | Error | When |
 |---|---|
 | `lakana.NotFound` | If the environment does not exist. |
-| `lakana.ValidationError` | If the write options don't go together. |
+| `lakana.ValidationError` | If the write options don't go together, or `batch_rows` is out of range, comes with `into`, or comes from anything but a task's token. |
 
 ### `client.queries.get`
 

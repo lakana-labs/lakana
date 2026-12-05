@@ -43,7 +43,7 @@ Answers:
 
 Submit a query
 
-Queues SQL for a worker to run and answers 202 with the query's id; poll its status, then fetch its result. Needs `SUBMIT_QUERY` on the environment. Answers 404 when the environment does not exist and 422 when the SQL is longer than the server's statement limit.
+Queues SQL for a worker to run and answers 202 with the query's id; poll its status, then fetch its result. Needs `SUBMIT_QUERY` on the environment. Answers 404 when the environment does not exist and 422 when the SQL is longer than the server's statement limit. A token bound to a task attempt may set `batch_rows` on a read to have the result stored in parts; from anyone else, or with a `target`, it is refused with 422.
 
 Parameters:
 
@@ -58,6 +58,7 @@ Request body (application/json, required): `QuerySubmit`
 | `sql` | text | yes | The SQL text to run. |
 | `target` | `WriteTargetIn` or null | no | Makes this a write run: the result goes into this table or view instead of a result file. |
 | `break_glass_reason` | text or null | no | Write to a protected environment outside a run; needs `MANAGE_ENVIRONMENT`, audited. |
+| `batch_rows` | whole number or null | no | Store the result in parts of at most this many rows (1,000 to 1,000,000), read one at a time with `part`. Only a token bound to a task attempt may ask (a Python asset's batched input), and only for a read; the parts are removed once the task is over. |
 
 Answers:
 
@@ -120,7 +121,8 @@ Answer fields: `QueryStatusOut`
 | `started_at` | text (date-time) or null | no | When a worker started it; `null` while it is queued. |
 | `finished_at` | text (date-time) or null | no | When it ended; `null` until then. |
 | `result_rows` | whole number or null | no | Rows of the stored result, set once a read succeeded; `null` otherwise and for a run from before the field existed. |
-| `result_bytes` | whole number or null | no | Size in bytes of the stored Arrow file, set with `result_rows`. |
+| `result_bytes` | whole number or null | no | Size in bytes of the stored Arrow file, set with `result_rows`; for a result in parts, the size of all its parts. |
+| `result_parts` | whole number or null | no | How many parts a task's read stored its result in (`batch_rows`), numbered from 0; `null` for a result stored whole. |
 | `error_line` | whole number or null | no | Line, from 1, of the submitted SQL where an `invalid_query` failure of a `written` or `write` run points; `null` when unknown. |
 | `error_column` | whole number or null | no | Column within `error_line`, counted in characters (Unicode code points) from 1. |
 | `peak_memory_bytes` | whole number or null | no | Highest resident memory of the attempt's process in bytes; null if not measured (for a container task: the container's cgroup peak). |
@@ -174,7 +176,8 @@ Answer fields: `QueryStatusOut`
 | `started_at` | text (date-time) or null | no | When a worker started it; `null` while it is queued. |
 | `finished_at` | text (date-time) or null | no | When it ended; `null` until then. |
 | `result_rows` | whole number or null | no | Rows of the stored result, set once a read succeeded; `null` otherwise and for a run from before the field existed. |
-| `result_bytes` | whole number or null | no | Size in bytes of the stored Arrow file, set with `result_rows`. |
+| `result_bytes` | whole number or null | no | Size in bytes of the stored Arrow file, set with `result_rows`; for a result in parts, the size of all its parts. |
+| `result_parts` | whole number or null | no | How many parts a task's read stored its result in (`batch_rows`), numbered from 0; `null` for a result stored whole. |
 | `error_line` | whole number or null | no | Line, from 1, of the submitted SQL where an `invalid_query` failure of a `written` or `write` run points; `null` when unknown. |
 | `error_column` | whole number or null | no | Column within `error_line`, counted in characters (Unicode code points) from 1. |
 | `peak_memory_bytes` | whole number or null | no | Highest resident memory of the attempt's process in bytes; null if not measured (for a container task: the container's cgroup peak). |
@@ -186,7 +189,7 @@ Answer fields: `QueryStatusOut`
 
 Fetch a query's result
 
-Returns the rows of a finished read as a whole file: an Arrow IPC file (the default), CSV (`format=csv`: RFC 4180, UTF-8 without a byte-order mark, values verbatim) or a spreadsheet (`format=xlsx`: one sheet below a header row; numbers a spreadsheet would round, NaN and infinity are text, a timestamp with a time zone is in UTC). A file is always the whole result, never a page; it is streamed, so no `Content-Length` is promised. It names itself in `Content-Disposition` (`query-ID.arrow`, `.csv`, `.xlsx`) and carries the run's row count and Arrow size as `X-Result-Rows` and `X-Result-Arrow-Bytes` when the run recorded them. Each download of a file is audited as `QUERY_RESULT_EXPORTED`, except an Arrow download by a token bound to a task attempt. With `format=json` it returns one page as JSON: at most `limit` rows (1 to 1,000, 100 by default) from `offset`, and for a preview at most its 100 rows. The JSON page is bounded: at most 4 MiB, each cell at most 64 KiB, with cut values marked; it names the columns masked for you and, for a preview, the table; it is not audited as an export. Needs `SUBMIT_QUERY` on the environment. Only the submitter can fetch the result; for anyone else the answer is 404. Answers 409 unless the query has succeeded, or when it succeeded without being a read (it wrote to a table, created a view or was maintenance): only a read has result rows. Answers 422 for `limit` or `offset` with a file, for a preview's page longer than 100 rows, and for a spreadsheet of more than 1,048,575 rows or 16,384 columns or with a value longer than 32,767 characters, naming the CSV download instead, and for a CSV or spreadsheet of a column whose type no file holds, naming the Arrow download. Answers 503 with `Retry-After: 1` while you already have a JSON page or a CSV or spreadsheet file being prepared, while 2 of your CSV or spreadsheet files are still being downloaded, or while the server is preparing as many as it allows at once.
+Returns the rows of a finished read as a whole file: an Arrow IPC file (the default), CSV (`format=csv`: RFC 4180, UTF-8 without a byte-order mark, values verbatim) or a spreadsheet (`format=xlsx`: one sheet below a header row; numbers a spreadsheet would round, NaN and infinity are text, a timestamp with a time zone is in UTC). A file is always the whole result, never a page; it is streamed, so no `Content-Length` is promised. It names itself in `Content-Disposition` (`query-ID.arrow`, `.csv`, `.xlsx`) and carries the run's row count and Arrow size as `X-Result-Rows` and `X-Result-Arrow-Bytes` when the run recorded them. Each download of a file is audited as `QUERY_RESULT_EXPORTED`, except an Arrow download by a token bound to a task attempt. With `format=json` it returns one page as JSON: at most `limit` rows (1 to 1,000, 100 by default) from `offset`, and for a preview at most its 100 rows. The JSON page is bounded: at most 4 MiB, each cell at most 64 KiB, with cut values marked; it names the columns masked for you and, for a preview, the table; it is not audited as an export. Needs `SUBMIT_QUERY` on the environment. Only the submitter can fetch the result; for anyone else the answer is 404. Answers 409 unless the query has succeeded, or when it succeeded without being a read (it wrote to a table, created a view or was maintenance): only a read has result rows. Answers 422 for `limit` or `offset` with a file, for a preview's page longer than 100 rows, and for a spreadsheet of more than 1,048,575 rows or 16,384 columns or with a value longer than 32,767 characters, naming the CSV download instead, and for a CSV or spreadsheet of a column whose type no file holds, naming the Arrow download. A result a task's read stored in parts (`batch_rows`) is read one part at a time with `part` (from 0), each an Arrow IPC file, only by the task's own token bound to its attempt (anyone else gets 404); without `part` it answers 409 naming the parts, a part past the last 404, and once the task ended and its parts were removed, 410. A part is not audited as an export. Answers 503 with `Retry-After: 1` while you already have a JSON page or a CSV or spreadsheet file being prepared, while 2 of your CSV or spreadsheet files are still being downloaded, or while the server is preparing as many as it allows at once.
 
 Parameters:
 
@@ -197,6 +200,7 @@ Parameters:
 | `format` | query | no | one of `arrow`, `json`, `csv`, `xlsx` | `arrow` for the whole result as an Arrow IPC file, `csv` or `xlsx` for the whole result as CSV or a spreadsheet, `json` for one page. |
 | `limit` | query | no | whole number or null | Rows of a JSON page, 1 to 1000 (100 at most for a preview); 100 when left out. Only with `format=json`. |
 | `offset` | query | no | whole number or null | The first row of a JSON page, 0 or more; 0 when left out. Only with `format=json`. |
+| `part` | query | no | whole number or null | One part, from 0, of a result a task's read stored in parts (`batch_rows`), as an Arrow IPC file. Only for such a result, and only for the task's own token. |
 
 Answers:
 
@@ -208,6 +212,7 @@ Answers:
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
+| `410` | The parts of a task's result were removed when the task ended. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 
 Answer fields: `ResultPageOut`

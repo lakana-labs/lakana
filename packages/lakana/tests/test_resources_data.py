@@ -61,6 +61,7 @@ from lakana.errors import (
     Conflict,
     InvalidResponse,
     LakanaConnectionError,
+    LakanaError,
     QueryFailed,
     ValidationError,
 )
@@ -2240,6 +2241,74 @@ def test_query_run_result_reads_the_arrow_ipc_file_response() -> None:
     result = run.result()
 
     assert result.equals(table)
+
+
+def test_result_part_reads_one_part() -> None:
+    """`QueryRun.result_part` asks for that part and decodes its Arrow IPC file."""
+    table = pa.table({"id": [4, 5]})
+    sink = pa.BufferOutputStream()
+    with pyarrow.ipc.new_file(sink, table.schema) as writer:
+        writer.write_table(table)
+    file_bytes = sink.getvalue().to_pybytes()
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, content=file_bytes)
+
+    run = QueryRun(_transport(handler), id="q1", environment="dev")
+    assert run.result_part(2).equals(table)
+    (request,) = seen
+    assert request.url.path == "/api/v1/environments/dev/queries/q1/result"
+    assert dict(request.url.params) == {"part": "2"}
+    assert _usage.bytes_read() == len(file_bytes)
+
+
+def test_result_part_of_removed_parts_says_so() -> None:
+    message = (
+        "The parts of this result were removed when its task ended; run the task again to read "
+        "them."
+    )
+    run = QueryRun(
+        _transport(lambda request: httpx.Response(410, json={"detail": message})),
+        id="q1",
+        environment="dev",
+    )
+    with pytest.raises(LakanaError) as gone:
+        run.result_part(0)
+    assert (str(gone.value), gone.value.status) == (message, 410)
+
+
+def test_submit_sends_batch_rows_only_when_given() -> None:
+    bodies: list[bytes] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(request.read())
+        return httpx.Response(202, json={"query_id": "q1"})
+
+    queries = Queries(_transport(handler))
+    queries.submit("SELECT 1", "dev")
+    queries.submit("SELECT 1", "dev", batch_rows=5_000)
+    assert [json.loads(body) for body in bodies] == [
+        {"sql": "SELECT 1"},
+        {"sql": "SELECT 1", "batch_rows": 5_000},
+    ]
+
+
+def test_the_status_says_how_many_parts() -> None:
+    body = {
+        "query_id": "q1",
+        "status": "SUCCEEDED",
+        "origin": "task",
+        "created_at": "2026-12-05T10:00:00Z",
+        "result_parts": 3,
+    }
+    run = QueryRun(
+        _transport(lambda request: httpx.Response(200, json=body)), id="q1", environment="dev"
+    )
+    assert run.status().result_parts == 3
+    del body["result_parts"]
+    assert run.status().result_parts is None
 
 
 # --- Client wiring -----------------------------------------------------

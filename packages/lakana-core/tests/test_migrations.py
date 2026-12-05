@@ -7296,6 +7296,37 @@ def test_0094_adds_the_worker_package_cache_limit(migrated_db: MigratedDb) -> No
         engine.dispose()
 
 
+_REVISION_0095 = "3c5e8a1f0d27"
+
+
+def test_0095_adds_the_result_parts_of_a_query_run(migrated_db: MigratedDb) -> None:
+    """Revision `0095`: two nullable columns on query runs; the downgrade drops them.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0094)
+    config = Config(str(ALEMBIC_INI))
+    engine = create_engine(f"sqlite:///{db_path}")
+
+    def columns() -> dict[str, dict[str, Any]]:
+        return {c["name"]: dict(c) for c in inspect(engine).get_columns("query_runs")}
+
+    try:
+        assert "batch_rows" not in columns()
+        assert "result_parts" not in columns()
+        command.upgrade(config, _REVISION_0095)
+        assert columns()["batch_rows"]["nullable"]
+        assert columns()["result_parts"]["nullable"]
+        command.downgrade(config, _REVISION_0094)
+        assert "batch_rows" not in columns()
+        assert "result_parts" not in columns()
+    finally:
+        engine.dispose()
+
+
 _REVISION_0096 = "5c1f8e2a7d64"
 
 
@@ -7311,7 +7342,7 @@ def test_0096_adds_the_table_uploads(migrated_db: MigratedDb) -> None:
     migrated_db
         Copies the file migrated to the revision the test starts from.
     """
-    db_path = migrated_db(_REVISION_0094)
+    db_path = migrated_db(_REVISION_0095)
     config = Config(str(ALEMBIC_INI))
     engine = create_engine(f"sqlite:///{db_path}")
 
@@ -7331,7 +7362,7 @@ def test_0096_adds_the_table_uploads(migrated_db: MigratedDb) -> None:
             "ix_table_uploads_task_run_id": ["task_run_id"],
             "ix_table_uploads_expires_at": ["expires_at"],
         }
-        command.downgrade(config, _REVISION_0094)
+        command.downgrade(config, _REVISION_0095)
         assert "table_uploads" not in inspect(engine).get_table_names()
     finally:
         engine.dispose()

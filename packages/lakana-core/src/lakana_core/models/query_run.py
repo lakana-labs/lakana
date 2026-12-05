@@ -156,6 +156,16 @@ class QueryRun(Base, TimestampMixin):
     result_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     """The length of the stored Arrow file in bytes; set with `result_location`, `None`
     before that and for a run from before the column existed."""
+    batch_rows: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    """The rows of one part when a task asked for its read's result in parts; `None` for a
+    result stored whole. Set only by `QueryService.submit_query`, for a token bound to a task
+    attempt."""
+    result_parts: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    """How many parts the stored result has, for a run with `batch_rows`: set by the worker once
+    every part is stored. Its `result_location` (the directory that holds ``part-000000.arrow``
+    onwards) is committed earlier, before the first part, so a read that fails or whose worker
+    dies leaves the directory named and this `None`. `None` for a whole result. Stays set after
+    the sweep removed the parts and cleared `result_location`."""
     error_line: Mapped[int | None] = mapped_column(Integer, nullable=True)
     """The line, from 1, of the submitted SQL where a failed run's error lies; `None` when the
     position is not known."""

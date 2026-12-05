@@ -1717,6 +1717,26 @@ Returns: `pa.Table`. The query's result, read from the server's Arrow IPC **file
 | `lakana.NotFound` | If the query does not exist, or was submitted by another principal. |
 | `lakana.Conflict` | If the query has not succeeded yet, or it succeeded but is not a read: a write, a view or a maintenance run has no result rows, and the message names the command that shows what it did. |
 
+### `QueryRun.result_part`
+
+Signature: `QueryRun.result_part(n: int) -> pa.Table`
+
+Fetch one part of a result a task's read stored in parts.
+
+A Python asset's task reads a batched input this way: it submits its read with ``batch_rows`` (`Queries.submit`), and `QueryStatus.result_parts` says how many parts there are, numbered from 0. Only the task's own token can read them, and only while the task runs.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `n` | `int` | required | The part's number, from 0 to `QueryStatus.result_parts` minus one. |
+
+Returns: `pa.Table`. The rows of that part, read from the server's Arrow IPC **file** response.
+
+| Error | When |
+|---|---|
+| `lakana.NotFound` | If the query does not exist, was submitted by another principal or another token, or `n` is past the last part (the message names the range). |
+| `lakana.Conflict` | If the query has not succeeded yet, or its result is one file (read it with `result`). |
+| `lakana.LakanaError` | With status 410, if the parts were removed because the task ended. |
+
 ### `QueryRun.write_file`
 
 Signature: `QueryRun.write_file(target: BinaryIO, *, format: ResultFileFormat) -> int`
@@ -1812,12 +1832,13 @@ A query run's current status.
 | `started_at` | `datetime | None` | When a worker started it; `None` while it is queued. |
 | `finished_at` | `datetime | None` | When it ended; `None` until then. |
 | `result_rows` | `int | None` | Rows of the stored result, set once a read succeeded; `None` otherwise. |
-| `result_bytes` | `int | None` | Size in bytes of the stored Arrow file, set with `result_rows`. |
+| `result_bytes` | `int | None` | Size in bytes of the stored Arrow file, set with `result_rows`; for a result in parts, the size of all its parts. |
 | `error_line` | `int | None` | Line, from 1, of the submitted SQL where an `invalid_query` failure of a `written` or `write` run points; `None` when unknown. |
 | `error_column` | `int | None` | Column within `error_line`, counted in characters (Unicode code points) from 1. |
 | `peak_memory_bytes` | `int | None` | Highest resident memory of the query's process in bytes; `None` if it was not measured and from a server that predates the field. |
 | `cpu_seconds` | `float | None` | Processor time the query used, in seconds; `None` if it was not measured. |
 | `bytes_read` | `int | None` | Bytes DuckDB read for the query (its `io.total_bytes_read` metric); `None` if unknown, such as when DuckDB answered from file metadata. |
+| `result_parts` | `int | None` | How many parts a task's read stored its result in (`batch_rows`), numbered from 0 and read with `QueryRun.result_part`; `None` for a result stored whole. |
 
 ## `QueuedConnectionTest`
 

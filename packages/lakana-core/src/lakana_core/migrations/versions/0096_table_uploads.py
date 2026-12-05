@@ -7,7 +7,7 @@ files under ``_artifacts/table-uploads/<id>/`` in the environment's storage. The
 empty.
 
 Revision ID: 5c1f8e2a7d64
-Revises: 9e6b1d3f8a72
+Revises: 3c5e8a1f0d27
 Create Date: 2026-12-05 12:00:00.000000
 
 """
@@ -19,7 +19,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "5c1f8e2a7d64"
-down_revision: str | Sequence[str] | None = "9e6b1d3f8a72"
+down_revision: str | Sequence[str] | None = "3c5e8a1f0d27"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

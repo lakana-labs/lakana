@@ -166,6 +166,7 @@ def _status_from_json(data: dict[str, Any]) -> QueryStatus:
         finished_at=_optional_time(data.get("finished_at")),
         result_rows=data.get("result_rows"),
         result_bytes=data.get("result_bytes"),
+        result_parts=data.get("result_parts"),
         error_line=data.get("error_line"),
         error_column=data.get("error_column"),
         peak_memory_bytes=data.get("peak_memory_bytes"),
@@ -483,6 +484,44 @@ class QueryRun:
         """
         response = self._transport.request(
             ROUTES["queries.result"], path_params={"env": self.environment, "query_id": self.id}
+        )
+        _usage.add_bytes_read(len(response.content))
+        with pyarrow.ipc.open_file(pa.BufferReader(response.content)) as reader:
+            return reader.read_all()
+
+    def result_part(self, n: int) -> pa.Table:
+        """Fetch one part of a result a task's read stored in parts.
+
+        A Python asset's task reads a batched input this way: it submits its read with
+        ``batch_rows`` (`Queries.submit`), and `QueryStatus.result_parts` says how many parts
+        there are, numbered from 0. Only the task's own token can read them, and only while the
+        task runs.
+
+        Parameters
+        ----------
+        n
+            The part's number, from 0 to `QueryStatus.result_parts` minus one.
+
+        Returns
+        -------
+        pa.Table
+            The rows of that part, read from the server's Arrow IPC **file** response.
+
+        Raises
+        ------
+        lakana.errors.NotFound
+            If the query does not exist, was submitted by another principal or another token,
+            or `n` is past the last part (the message names the range).
+        lakana.errors.Conflict
+            If the query has not succeeded yet, or its result is one file (read it with
+            `result`).
+        lakana.errors.LakanaError
+            With status 410, if the parts were removed because the task ended.
+        """
+        response = self._transport.request(
+            ROUTES["queries.result"],
+            path_params={"env": self.environment, "query_id": self.id},
+            params={"part": n},
         )
         _usage.add_bytes_read(len(response.content))
         with pyarrow.ipc.open_file(pa.BufferReader(response.content)) as reader:
@@ -946,6 +985,7 @@ class Queries:
         incremental_key: str | None = None,
         evolve_schema: bool = False,
         break_glass_reason: str | None = None,
+        batch_rows: int | None = None,
     ) -> QueryRun:
         """Submit a query for execution.
 
@@ -968,6 +1008,10 @@ class Queries:
             Write to a protected environment outside a run: 10-500 characters, needs
             `MANAGE_ENVIRONMENT`, audited. The next run of the deployed code may overwrite
             the fix.
+        batch_rows
+            Have the result stored in parts of at most this many rows (1,000 to 1,000,000),
+            read with `QueryRun.result_part`. Only a Python asset's task may ask, with the token
+            the worker gave it, and only for a read.
 
         Returns
         -------
@@ -979,7 +1023,8 @@ class Queries:
         lakana.errors.NotFound
             If the environment does not exist.
         lakana.errors.ValidationError
-            If the write options don't go together.
+            If the write options don't go together, or `batch_rows` is out of range, comes
+            with `into`, or comes from anything but a task's token.
         """
         body: dict[str, object] = {"sql": sql}
         target = _write_target(into, mode, incremental_key, evolve_schema)
@@ -987,6 +1032,8 @@ class Queries:
             body["target"] = target
         if break_glass_reason is not None:
             body["break_glass_reason"] = break_glass_reason
+        if batch_rows is not None:
+            body["batch_rows"] = batch_rows
         response = self._transport.request(
             ROUTES["queries.submit"], path_params={"env": environment}, json=body
         )

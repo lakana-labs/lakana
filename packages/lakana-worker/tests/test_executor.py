@@ -47,6 +47,7 @@ from lakana_worker.executor import (
     cancellation,
     describe_query,
     execute_query,
+    execute_query_parts,
     install_drain,
     install_extension_source,
     install_heartbeat,
@@ -394,6 +395,128 @@ def test_row_cap_is_enforced_across_batches() -> None:
             "SELECT * FROM range(200000) t(x)",
             limits=QueryLimitsConfig(max_result_rows=150_000),
         )
+
+
+class _Parts:
+    """Keep the parts `execute_query_parts` stores, and what was allocated at each store."""
+
+    def __init__(self) -> None:
+        self.tables: list[pa.Table] = []
+        self.allocated: list[int] = []
+
+    def __call__(self, number: int, table: pa.Table) -> int:
+        """Keep a part's rows and schema (not its buffers), and say it took 7 bytes.
+
+        Parameters
+        ----------
+        number
+            The part's number, from 0.
+        table
+            The part.
+
+        Returns
+        -------
+        int
+            The bytes "stored".
+        """
+        assert number == len(self.tables)
+        self.allocated.append(pa.total_allocated_bytes())
+        self.tables.append(table)
+        return 7
+
+
+def test_a_result_is_stored_in_parts_of_part_rows() -> None:
+    """Every part but the last holds exactly `part_rows` rows; together they are the result."""
+    parts = _Parts()
+    counted = execute_query_parts(
+        "SELECT x, x * 2 AS y FROM range(250000) t(x) ORDER BY x",
+        part_rows=100_000,
+        store_part=parts,
+    )
+    assert counted == (3, 250_000, 21)
+    assert [t.num_rows for t in parts.tables] == [100_000, 100_000, 50_000]
+    assert {t.schema.names == ["x", "y"] for t in parts.tables} == {True}
+    whole = pa.concat_tables(parts.tables)
+    assert whole.column("x").to_pylist() == list(range(250_000))
+
+
+def test_a_wide_part_closes_at_part_max_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A part of wide rows is closed by its size, before it reaches `part_rows`."""
+    monkeypatch.setattr(executor_module, "PART_MAX_BYTES", 100_000)
+    parts = _Parts()
+    parts_count, rows, _ = execute_query_parts(
+        "SELECT repeat('x', 100) AS s FROM range(10000) t(x)",
+        part_rows=1_000_000,
+        store_part=parts,
+    )
+    assert rows == 10_000
+    assert parts_count == len(parts.tables) > 1
+    # A part is closed at the first batch that takes it to the size, so it passes it by one batch.
+    assert all(t.nbytes < 100_000 + 2048 * 120 for t in parts.tables)
+    assert sum(t.num_rows for t in parts.tables) == 10_000
+
+
+def test_an_empty_result_is_one_empty_part() -> None:
+    """No rows still store one part, with the result's columns and types."""
+    parts = _Parts()
+    counted = execute_query_parts(
+        "SELECT 1::BIGINT AS x WHERE false", part_rows=1_000, store_part=parts
+    )
+    assert counted == (1, 0, 7)
+    (only,) = parts.tables
+    assert only.num_rows == 0
+    assert only.schema == pa.schema([pa.field("x", pa.int64())])
+
+
+@pytest.mark.parametrize(
+    ("limits", "setting", "value"),
+    [
+        (QueryLimitsConfig(max_write_rows=150_000), "max_write_rows", 150_000),
+        (
+            QueryLimitsConfig(max_batched_result_bytes=1_000_000),
+            "max_batched_result_bytes",
+            1_000_000,
+        ),
+    ],
+)
+def test_parts_over_the_total_fail_in_words(
+    limits: QueryLimitsConfig, setting: str, value: int
+) -> None:
+    """The totals are the write limit's rows and the batched result's bytes, not a result's."""
+    parts = _Parts()
+    with pytest.raises(ResultTooLarge) as refused:
+        execute_query_parts(
+            "SELECT x FROM range(200000) t(x)",
+            limits=limits.model_copy(update={"max_result_rows": 10, "max_result_bytes": 10}),
+            part_rows=50_000,
+            store_part=parts,
+        )
+    assert str(refused.value) == (
+        f"Query result in parts exceeds {setting} ({value}). Narrow the input in an upstream "
+        "SQL asset, or ask the operator to raise "
+        f"LAKANA_QUERY_LIMITS__{setting.upper()}."
+    )
+    assert parts.tables, "the parts before the limit were handed over"
+
+
+def test_only_one_part_is_held_at_a_time() -> None:
+    """What is allocated while a part is stored stays near one part, for a result of ten."""
+    parts = _Parts()
+    kept: list[int] = []
+
+    def store(number: int, table: pa.Table) -> int:
+        kept.append(table.nbytes)
+        parts.allocated.append(pa.total_allocated_bytes())
+        return 1
+
+    before = pa.total_allocated_bytes()
+    execute_query_parts(
+        "SELECT x, x::VARCHAR AS s FROM range(1000000) t(x)",
+        part_rows=100_000,
+        store_part=store,
+    )
+    assert len(kept) == 10
+    assert max(parts.allocated) - before < 3 * max(kept)
 
 
 def test_a_masked_columns_rewritten_expression_never_leaks_through_a_line_echo(

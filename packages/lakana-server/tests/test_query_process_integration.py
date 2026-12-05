@@ -28,15 +28,15 @@ from sqlalchemy.orm import Session
 import lakana_worker.pipeline as pipeline
 import lakana_worker.poller
 from lakana._models import QueryStatus
-from lakana.errors import Conflict, NotFound
+from lakana.errors import AuthenticationError, Conflict, NotFound
 from lakana.resources.queries import QueryRun as SdkRun
 from lakana_core.auth import AuthorizationService
+from lakana_core.catalog.result_parts_sweep import sweep_task_result_parts
 from lakana_core.config import QueryLimitsConfig
 from lakana_core.grants.authorization import GrantAuthorization
-from lakana_core.models import (
-    AuditEventType,
-)
+from lakana_core.models import AuditEventType, TaskRun, TaskStatus
 from lakana_core.secrets.keys import KeyProvider
+from lakana_core.storage.resolver import StorageResolver
 from lakana_worker.executor import KILLED_FROM_OUTSIDE_MESSAGE
 from lakana_worker.poller import poll_once
 from lakana_worker.query_process import REGISTRY, QueryChild
@@ -504,3 +504,46 @@ def test_a_task_token_cancels_only_its_own_query(stack: QueryStack) -> None:
         assert foreign.status().status == "QUEUED"
     finally:
         _cancel_leftovers(stack, environment, foreign)
+
+
+def test_a_task_read_in_parts_round_trips_and_is_swept(stack: QueryStack) -> None:
+    """A bound token reads 3,500 rows in four parts; once the task ended, the sweep removes them."""
+    environment = stack.environment()
+    big = pa.table({"id": pa.array(range(3_500), pa.int64())})
+    stack.admin.tables.create(environment, "bronze.big", schema=big.schema)
+    stack.admin.tables.append(environment, "bronze.big", big)
+    attempt = bound_attempt(
+        stack.db, stack.admin, environment, asset="gold.scores", inputs={"rows": "bronze.big"}
+    )
+    with stack.client(attempt.token) as task:
+        run = task.queries.submit(
+            "SELECT id FROM bronze.big ORDER BY id", environment, batch_rows=1_000
+        )
+        with _worker(stack):
+            status = run.wait(timeout=60)
+        assert (status.status, status.result_parts, status.result_rows) == ("SUCCEEDED", 4, 3_500)
+        parts = [run.result_part(n) for n in range(4)]
+        assert [part.num_rows for part in parts] == [1_000, 1_000, 1_000, 500]
+        assert pa.concat_tables(parts).equals(big)
+        with pytest.raises(Conflict):
+            run.result()
+    with pytest.raises(NotFound):
+        stack.admin.queries.get(run.id, environment).result_part(0)
+    directory = f"_artifacts/queries/{run.id}"
+    assert len({p for p in stack.storage_listing(environment) if p.startswith(directory)}) == 4
+
+    with Session(stack.db) as session:
+        task_run = session.get(TaskRun, attempt.task_run_id)
+        assert task_run is not None
+        task_run.status = TaskStatus.SUCCEEDED
+        session.commit()
+        assert sweep_task_result_parts(session, StorageResolver(session)) >= 1
+
+    assert {p for p in stack.storage_listing(environment) if p.startswith(directory)} == set()
+    row = stack.row(run.id)
+    assert (row.result_location, row.result_parts) == (None, 4)
+    # The attempt is over, so its token no longer signs in: no one reaches the 410 that stands
+    # behind it.
+    with stack.client(attempt.token) as ended, pytest.raises(AuthenticationError) as refused:
+        ended.queries.get(run.id, environment).result_part(0)
+    assert refused.value.status == 401

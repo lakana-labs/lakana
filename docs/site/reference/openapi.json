@@ -2434,7 +2434,7 @@
           "queries"
         ],
         "summary": "Submit a query",
-        "description": "Queues SQL for a worker to run and answers 202 with the query's id; poll its status, then fetch its result. Needs `SUBMIT_QUERY` on the environment. Answers 404 when the environment does not exist and 422 when the SQL is longer than the server's statement limit.",
+        "description": "Queues SQL for a worker to run and answers 202 with the query's id; poll its status, then fetch its result. Needs `SUBMIT_QUERY` on the environment. Answers 404 when the environment does not exist and 422 when the SQL is longer than the server's statement limit. A token bound to a task attempt may set `batch_rows` on a read to have the result stored in parts; from anyone else, or with a `target`, it is refused with 422.",
         "operationId": "submit_query_api_v1_environments__env__queries_post",
         "parameters": [
           {
@@ -2752,7 +2752,7 @@
           "queries"
         ],
         "summary": "Fetch a query's result",
-        "description": "Returns the rows of a finished read as a whole file: an Arrow IPC file (the default), CSV (`format=csv`: RFC 4180, UTF-8 without a byte-order mark, values verbatim) or a spreadsheet (`format=xlsx`: one sheet below a header row; numbers a spreadsheet would round, NaN and infinity are text, a timestamp with a time zone is in UTC). A file is always the whole result, never a page; it is streamed, so no `Content-Length` is promised. It names itself in `Content-Disposition` (`query-ID.arrow`, `.csv`, `.xlsx`) and carries the run's row count and Arrow size as `X-Result-Rows` and `X-Result-Arrow-Bytes` when the run recorded them. Each download of a file is audited as `QUERY_RESULT_EXPORTED`, except an Arrow download by a token bound to a task attempt. With `format=json` it returns one page as JSON: at most `limit` rows (1 to 1,000, 100 by default) from `offset`, and for a preview at most its 100 rows. The JSON page is bounded: at most 4 MiB, each cell at most 64 KiB, with cut values marked; it names the columns masked for you and, for a preview, the table; it is not audited as an export. Needs `SUBMIT_QUERY` on the environment. Only the submitter can fetch the result; for anyone else the answer is 404. Answers 409 unless the query has succeeded, or when it succeeded without being a read (it wrote to a table, created a view or was maintenance): only a read has result rows. Answers 422 for `limit` or `offset` with a file, for a preview's page longer than 100 rows, and for a spreadsheet of more than 1,048,575 rows or 16,384 columns or with a value longer than 32,767 characters, naming the CSV download instead, and for a CSV or spreadsheet of a column whose type no file holds, naming the Arrow download. Answers 503 with `Retry-After: 1` while you already have a JSON page or a CSV or spreadsheet file being prepared, while 2 of your CSV or spreadsheet files are still being downloaded, or while the server is preparing as many as it allows at once.",
+        "description": "Returns the rows of a finished read as a whole file: an Arrow IPC file (the default), CSV (`format=csv`: RFC 4180, UTF-8 without a byte-order mark, values verbatim) or a spreadsheet (`format=xlsx`: one sheet below a header row; numbers a spreadsheet would round, NaN and infinity are text, a timestamp with a time zone is in UTC). A file is always the whole result, never a page; it is streamed, so no `Content-Length` is promised. It names itself in `Content-Disposition` (`query-ID.arrow`, `.csv`, `.xlsx`) and carries the run's row count and Arrow size as `X-Result-Rows` and `X-Result-Arrow-Bytes` when the run recorded them. Each download of a file is audited as `QUERY_RESULT_EXPORTED`, except an Arrow download by a token bound to a task attempt. With `format=json` it returns one page as JSON: at most `limit` rows (1 to 1,000, 100 by default) from `offset`, and for a preview at most its 100 rows. The JSON page is bounded: at most 4 MiB, each cell at most 64 KiB, with cut values marked; it names the columns masked for you and, for a preview, the table; it is not audited as an export. Needs `SUBMIT_QUERY` on the environment. Only the submitter can fetch the result; for anyone else the answer is 404. Answers 409 unless the query has succeeded, or when it succeeded without being a read (it wrote to a table, created a view or was maintenance): only a read has result rows. Answers 422 for `limit` or `offset` with a file, for a preview's page longer than 100 rows, and for a spreadsheet of more than 1,048,575 rows or 16,384 columns or with a value longer than 32,767 characters, naming the CSV download instead, and for a CSV or spreadsheet of a column whose type no file holds, naming the Arrow download. A result a task's read stored in parts (`batch_rows`) is read one part at a time with `part` (from 0), each an Arrow IPC file, only by the task's own token bound to its attempt (anyone else gets 404); without `part` it answers 409 naming the parts, a part past the last 404, and once the task ended and its parts were removed, 410. A part is not audited as an export. Answers 503 with `Retry-After: 1` while you already have a JSON page or a CSV or spreadsheet file being prepared, while 2 of your CSV or spreadsheet files are still being downloaded, or while the server is preparing as many as it allows at once.",
         "operationId": "get_query_result_api_v1_environments__env__queries__query_id__result_get",
         "parameters": [
           {
@@ -2834,6 +2834,25 @@
             "description": "The first row of a JSON page, 0 or more; 0 when left out. Only with `format=json`."
           },
           {
+            "name": "part",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "One part, from 0, of a result a task's read stored in parts (`batch_rows`), as an Arrow IPC file. Only for such a result, and only for the task's own token.",
+              "title": "Part"
+            },
+            "description": "One part, from 0, of a result a task's read stored in parts (`batch_rows`), as an Arrow IPC file. Only for such a result, and only for the task's own token."
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -2908,6 +2927,16 @@
           },
           "503": {
             "description": "The server cannot do this right now; ask again after the time in `Retry-After`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The parts of a task's result were removed when the task ended.",
             "content": {
               "application/json": {
                 "schema": {
@@ -39922,7 +39951,19 @@
               }
             ],
             "title": "Result Bytes",
-            "description": "Size in bytes of the stored Arrow file, set with `result_rows`."
+            "description": "Size in bytes of the stored Arrow file, set with `result_rows`; for a result in parts, the size of all its parts."
+          },
+          "result_parts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Parts",
+            "description": "How many parts a task's read stored its result in (`batch_rows`), numbered from 0; `null` for a result stored whole."
           },
           "error_line": {
             "anyOf": [
@@ -40038,6 +40079,18 @@
             ],
             "title": "Break Glass Reason",
             "description": "Write to a protected environment outside a run; needs `MANAGE_ENVIRONMENT`, audited."
+          },
+          "batch_rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Rows",
+            "description": "Store the result in parts of at most this many rows (1,000 to 1,000,000), read one at a time with `part`. Only a token bound to a task attempt may ask (a Python asset's batched input), and only for a read; the parts are removed once the task is over."
           }
         },
         "type": "object",
