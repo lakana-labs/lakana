@@ -8,6 +8,7 @@ import errno
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import stat
@@ -90,23 +91,31 @@ class _Run:
     Parameters
     ----------
     table
-        The result, or an exception to raise from `wait`.
+        The result, an exception to raise from `wait`, or a result in parts: each part a table,
+        or an exception that fetching it raises.
     """
 
-    table: pa.Table | Exception
+    table: pa.Table | Exception | list[pa.Table | Exception]
     waited: list[float | None] = field(default_factory=list)
 
-    def wait(self, timeout: float | None = None) -> None:
+    def wait(self, timeout: float | None = None) -> SimpleNamespace:
         """Record the timeout; raise a scripted failure.
 
         Parameters
         ----------
         timeout
             Seconds.
+
+        Returns
+        -------
+        SimpleNamespace
+            The status: `result_parts` is the number of parts, `None` for a whole result.
         """
         self.waited.append(timeout)
         if isinstance(self.table, Exception):
             raise self.table
+        parts = len(self.table) if isinstance(self.table, list) else None
+        return SimpleNamespace(result_parts=parts)
 
     def result(self) -> pa.Table:
         """Return the scripted result.
@@ -119,6 +128,26 @@ class _Run:
         assert isinstance(self.table, pa.Table)
         return self.table
 
+    def result_part(self, n: int) -> pa.Table:
+        """Return one scripted part, saying on stdout that it was fetched.
+
+        Parameters
+        ----------
+        n
+            The part's number.
+
+        Returns
+        -------
+        pa.Table
+            The part.
+        """
+        print(f"fetched part {n}")
+        assert isinstance(self.table, list)
+        part = self.table[n]
+        if isinstance(part, Exception):
+            raise part
+        return part
+
 
 class _Queries:
     """A fake `client.queries`.
@@ -129,12 +158,15 @@ class _Queries:
         SQL text → result or exception.
     """
 
-    def __init__(self, results: dict[str, pa.Table | Exception]) -> None:
+    def __init__(
+        self, results: dict[str, pa.Table | Exception | list[pa.Table | Exception]]
+    ) -> None:
         self.results = results
         self.submitted: list[tuple[str, str]] = []
+        self.batch_rows: list[int | None] = []
         self.runs: list[_Run] = []
 
-    def submit(self, sql: str, environment: str) -> _Run:
+    def submit(self, sql: str, environment: str, *, batch_rows: int | None = None) -> _Run:
         """Record the query and hand back its scripted run.
 
         Parameters
@@ -143,6 +175,8 @@ class _Queries:
             The SQL.
         environment
             The environment.
+        batch_rows
+            The rows of one part, for a read in parts.
 
         Returns
         -------
@@ -150,9 +184,60 @@ class _Queries:
             The run.
         """
         self.submitted.append((sql, environment))
+        self.batch_rows.append(batch_rows)
         run = _Run(self.results[sql])
         self.runs.append(run)
         return run
+
+
+class _Upload:
+    """A fake `TableUpload`: records its parts, its commit and its abort.
+
+    Parameters
+    ----------
+    options
+        What `begin_upload` was given.
+    tables
+        The fake tables resource, for the scripted outcomes.
+    """
+
+    def __init__(self, options: dict[str, object], tables: _Tables) -> None:
+        self.options = options
+        self.tables = tables
+        self.parts: list[pa.Table] = []
+        self.committed = 0
+        self.aborted = 0
+
+    def add(self, data: pa.Table) -> None:
+        """Record one part, or raise the scripted refusal.
+
+        Parameters
+        ----------
+        data
+            The rows.
+        """
+        if self.tables.add_error is not None:
+            raise self.tables.add_error
+        self.parts.append(data)
+
+    def commit(self) -> WriteResult:
+        """Record the commit.
+
+        Returns
+        -------
+        WriteResult
+            The scripted result.
+        """
+        self.committed += 1
+        if isinstance(self.tables.commit_outcome, Exception):
+            raise self.tables.commit_outcome
+        return self.tables.commit_outcome
+
+    def abort(self) -> None:
+        """Record the abort; it may fail, as an expired upload's does."""
+        self.aborted += 1
+        if self.tables.abort_error is not None:
+            raise self.tables.abort_error
 
 
 class _Tables:
@@ -174,6 +259,34 @@ class _Tables:
             snapshot_id=45, versions_opened=1, versions_closed=1, closed_missing=0, created=False
         )
         self.calls: list[dict[str, object]] = []
+        self.uploads: list[_Upload] = []
+        self.begin_error: Exception | None = None
+        self.add_error: Exception | None = None
+        self.abort_error: Exception | None = None
+        self.commit_outcome: WriteResult | Exception = WriteResult(rows=5, files=2, snapshot_id=46)
+
+    def begin_upload(self, environment: str, qualified_name: str, **options: object) -> _Upload:
+        """Begin a fake upload.
+
+        Parameters
+        ----------
+        environment
+            The environment.
+        qualified_name
+            The table.
+        **options
+            Keyword options.
+
+        Returns
+        -------
+        _Upload
+            The upload.
+        """
+        if self.begin_error is not None:
+            raise self.begin_error
+        upload = _Upload({"environment": environment, "table": qualified_name, **options}, self)
+        self.uploads.append(upload)
+        return upload
 
     def _record(
         self,
@@ -3117,11 +3230,11 @@ _ARTIFACT_INPUT = {
 @pytest.mark.parametrize(
     ("overrides", "fragment"),
     [
-        ({"version": 1}, "expected a version 2, 3, 4 or 5 document"),
-        ({"version": 6}, "expected a version 2, 3, 4 or 5 document"),
-        ({"version": 2.0}, "expected a version 2, 3, 4 or 5 document"),
-        ({"version": True}, "expected a version 2, 3, 4 or 5 document"),
-        ({"version": "2"}, "expected a version 2, 3, 4 or 5 document"),
+        ({"version": 1}, "expected a version 2, 3, 4, 5 or 6 document"),
+        ({"version": 7}, "expected a version 2, 3, 4, 5 or 6 document"),
+        ({"version": 2.0}, "expected a version 2, 3, 4, 5 or 6 document"),
+        ({"version": True}, "expected a version 2, 3, 4, 5 or 6 document"),
+        ({"version": "2"}, "expected a version 2, 3, 4, 5 or 6 document"),
         ({"output": "model"}, "output must be 'table' or 'artifact'"),
         ({"output": None}, "output must be 'table' or 'artifact'"),
         ({"output": ["table"]}, "output must be 'table' or 'artifact'"),
@@ -3437,14 +3550,15 @@ def test_a_description_may_leave_decimals_out(world: _World) -> None:
     assert parse_description(world.description(decimals=None)).decimals is None
 
 
-def test_the_harness_reads_versions_2_to_5() -> None:
+def test_the_harness_reads_versions_2_to_6() -> None:
     """`decimals`, read with a default on both sides, needed no new version; the write mode did.
 
     A worker sends version 3 only to an asset that uses its fields, version 4 only to a history
-    asset and version 5 only to an asset with a training set, so a harness of the previous
-    release keeps running every other asset.
+    asset, version 5 only to an asset with a training set and version 6 only to an asset that
+    reads or writes in batches, so a harness of the previous release keeps running every other
+    asset.
     """
-    assert DESCRIPTION_VERSIONS == (2, 3, 4, 5)
+    assert DESCRIPTION_VERSIONS == (2, 3, 4, 5, 6)
 
 
 def _nested() -> pa.Table:
@@ -4533,7 +4647,7 @@ def test_a_version_3_description_is_parsed(world: _World) -> None:
         ({"connections": {"crm": "postgresql"}}, "connections must map each declared connection"),
         ({"connections": {"crm": {}}}, "connections must map each declared connection"),
         ({"connections": {"crm": {"kind": 3}}}, "connections must map each declared connection"),
-        ({"version": 6}, "expected a version 2, 3, 4 or 5 document"),
+        ({"version": 7}, "expected a version 2, 3, 4, 5 or 6 document"),
     ],
 )
 def test_a_version_3_description_checks_its_fields(
@@ -5144,7 +5258,7 @@ _TS_SHAPE = "training_sets must map each training set's parameter to its read"
             "a training set's parameter must not also be an input",
         ),
         ({"write": None}, "write must be 'replace', 'append', 'merge' or 'history'"),
-        ({"version": 4}, "training_sets is for a version 5 document only"),
+        ({"version": 4}, "training_sets is for a version 5 or 6 document only"),
     ],
 )
 def test_a_version_5_description_checks_its_training_sets(
@@ -5303,3 +5417,475 @@ def test_the_upload_names_every_training_set_table_as_a_source(world: _World) ->
     (call,) = world.client.tables.calls
     assert call["sources"] == ["gold.extra", "gold.segments", "gold.spine", "silver.weather"]
     assert call["source_versions"] == {}
+
+
+def _v6(
+    write: str = "replace", *, batched: dict[str, int] | None = None, yields: bool = True
+) -> dict[str, object]:
+    """Build the version 6 keys of a description: the write keys, `batched` and `yields`.
+
+    Parameters
+    ----------
+    write
+        The write mode.
+    batched
+        The input read in batches to its rows; `obs` in batches of 5,000 by default.
+    yields
+        Whether the function yields.
+
+    Returns
+    -------
+    dict
+        Overrides for `_World.run` and `_World.description`.
+    """
+    fields: dict[str, object] = {**_v3(write, expected=41), "version": 6}
+    if write == "append":
+        fields["watermark"] = {"column": "id", "value": None}
+    fields["batched"] = {"obs": 5000} if batched is None else batched
+    fields["yields"] = yields
+    return fields
+
+
+def _part(*ids: int) -> pa.Table:
+    """Build one part of `silver.weather`.
+
+    Parameters
+    ----------
+    *ids
+        Its ids.
+
+    Returns
+    -------
+    pa.Table
+        The rows.
+    """
+    return pa.table({"id": pa.array(list(ids), pa.int64())})
+
+
+def _batched_world(world: _World, body: str, parts: list[pa.Table | Exception]) -> None:
+    """Write an asset that reads `obs` in batches; script its read in parts.
+
+    Parameters
+    ----------
+    world
+        The world.
+    body
+        The function's body.
+    parts
+        The parts of the read.
+    """
+    _write_asset(world, body, inputs="inputs={'obs': lakana.batched('silver.weather')}")
+    path = world.root / "assets" / "gold" / "scores.py"
+    path.write_text("import lakana\n" + path.read_text())
+    world.client.queries.results[_SELECT] = parts
+
+
+def test_a_version_6_description_is_read(world: _World) -> None:
+    description = parse_description(world.description(**_v6()))
+    assert (description.batched, description.yields) == ({"obs": 5000}, True)
+    assert description.training_sets == {}
+    other = parse_description(world.description(**_v6("append", batched={}, yields=True)))
+    assert (other.batched, other.yields, other.write) == ({}, True, "append")
+    trained = parse_description(
+        world.description(
+            **_v6(batched={"train": 1000}, yields=False),
+            training_sets={"train": {"sql": _TS_SQL, "tables": _TS_TABLES}},
+        )
+    )
+    assert trained.batched == {"train": 1000}
+    assert trained.training_sets == {"train": TrainingSetRead(_TS_SQL, tuple(_TS_TABLES))}
+
+
+_BATCHED_SHAPE = "batched must map one input's parameter to the rows of one batch (1000 to 1000000)"
+
+
+@pytest.mark.parametrize(
+    ("overrides", "fragment"),
+    [
+        ({"batched": None}, _BATCHED_SHAPE),
+        ({"batched": []}, _BATCHED_SHAPE),
+        ({"batched": {"obs": 5000, "other": 5000}}, _BATCHED_SHAPE),
+        ({"batched": {"other": 5000}}, _BATCHED_SHAPE),
+        ({"batched": {"obs": 999}}, _BATCHED_SHAPE),
+        ({"batched": {"obs": 1_000_001}}, _BATCHED_SHAPE),
+        ({"batched": {"obs": "5000"}}, _BATCHED_SHAPE),
+        ({"batched": {"obs": True}}, _BATCHED_SHAPE),
+        ({"input_kinds": {"obs": "artifact"}, "input_versions": {"obs": 3}}, _BATCHED_SHAPE),
+        ({"yields": None}, "yields must be true or false"),
+        ({"yields": "yes"}, "yields must be true or false"),
+        ({"yields": True, "write": "merge", "key": ["id"]}, "yields is for a replace or an append"),
+        ({"yields": True, "output": "artifact"}, "yields is for a replace or an append"),
+        ({"version": 5}, "batched and yields are for a version 6 document only"),
+        ({"training_sets": None}, "training_sets must map"),
+    ],
+)
+def test_a_version_6_description_checks_its_fields(
+    world: _World, overrides: dict[str, object], fragment: str
+) -> None:
+    fields = {**_v6(), **overrides}
+    if overrides.get("version") == 5:
+        fields["training_sets"] = {"train": {"sql": _TS_SQL, "tables": _TS_TABLES}}
+    with pytest.raises(ValueError, match=re.escape(fragment)):
+        parse_description(world.description(**fields))
+
+
+def test_a_batched_input_reaches_the_function_part_by_part(
+    world: _World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Part n+1 is fetched only once the function asks for it, after it took part n."""
+    body = "for frame in obs:\n    print('took', frame.height)\n    yield frame"
+    _batched_world(world, body, [_part(1, 2), _part(3, 4), _part(5)])
+    assert world.run(**_v6()) == 0, world.record()
+    assert world.record() == {"status": "succeeded", "snapshot_id": 46, "rows": 5}
+    assert world.client.queries.batch_rows == [5000]
+    lines = [line for line in capsys.readouterr().out.splitlines() if line]
+    assert lines == [
+        "fetched part 0",
+        "took 2",
+        "fetched part 1",
+        "took 2",
+        "fetched part 2",
+        "took 1",
+    ]
+    (upload,) = world.client.tables.uploads
+    assert [part.to_pydict() for part in upload.parts] == [
+        {"id": [1, 2]},
+        {"id": [3, 4]},
+        {"id": [5]},
+    ]
+    assert (upload.committed, upload.aborted) == (1, 0)
+
+
+def test_a_batched_input_arrives_with_the_decimals_the_asset_asks_for(world: _World) -> None:
+    body = (
+        "frames = list(obs)\n"
+        "assert [f.schema['spend'] for f in frames] == [pl.Float64, pl.Float64]\n"
+        "return pl.concat(frames)"
+    )
+    part = pa.table({"spend": pa.array([Decimal("1.50")], pa.decimal128(10, 2))})
+    _batched_world(world, body, [part, part])
+    assert world.run(**_v6(yields=False)) == 0, world.record()
+    (call,) = world.client.tables.calls
+    assert call["method"] == "replace"
+    data = call["data"]
+    assert isinstance(data, pa.Table)
+    assert data.to_pydict() == {"spend": [1.5, 1.5]}
+
+
+def test_a_server_that_gives_one_result_is_one_batch(world: _World) -> None:
+    """A read whose status names no parts was stored whole: the function gets it as one batch."""
+    _batched_world(world, "return pl.concat(list(obs))", [])
+    world.client.queries.results[_SELECT] = _WEATHER
+    assert world.run(**_v6(yields=False)) == 0, world.record()
+    (call,) = world.client.tables.calls
+    data = call["data"]
+    assert isinstance(data, pa.Table)
+    assert data.to_pydict() == {"id": [1, 2]}
+
+
+def test_a_batched_input_reads_once(world: _World) -> None:
+    body = "first = [f.height for f in obs]\nsecond = [f.height for f in obs]\nreturn obs"
+    _batched_world(world, body, [_part(1)])
+    assert world.run(**_v6(yields=False)) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("function", False)
+    assert record["message"].startswith(
+        "TypeError: " + runner.BATCHES_READ_ONCE.format(parameter="obs")
+    )
+    assert runner.BATCHES_READ_ONCE == (
+        "input {parameter!r} arrives in batches and can be read once; keep what you need from "
+        "each batch, or read the input whole (without lakana.batched)"
+    )
+
+
+def test_stopping_early_is_fine(world: _World, capsys: pytest.CaptureFixture[str]) -> None:
+    body = "for frame in obs:\n    return frame"
+    _batched_world(world, body, [_part(1, 2), _part(3), _part(4)])
+    assert world.run(**_v6(yields=False)) == 0, world.record()
+    assert "fetched part 1" not in capsys.readouterr().out
+    (call,) = world.client.tables.calls
+    data = call["data"]
+    assert isinstance(data, pa.Table)
+    assert data.to_pydict() == {"id": [1, 2]}
+
+
+@pytest.mark.parametrize(
+    ("write", "table_exists", "expected", "sent"),
+    [
+        ("replace", True, 41, "replace"),
+        ("append", True, 41, "append"),
+        ("append", False, "none", "replace"),
+    ],
+    ids=["replace", "append", "first-append"],
+)
+def test_yielded_batches_are_uploaded_and_committed_once(
+    world: _World, write: str, table_exists: bool, expected: object, sent: str
+) -> None:
+    body = "yield obs\nyield obs.with_columns(id=pl.col('id') + 2)\nyield obs.head(1)"
+    _write_asset(world, body)
+    fields = {
+        **_v6(write, batched={}),
+        "table_exists": table_exists,
+        "expected_snapshot_id": expected,
+    }
+    assert world.run(**fields) == 0, world.record()
+    assert world.record() == {"status": "succeeded", "snapshot_id": 46, "rows": 5}
+    (upload,) = world.client.tables.uploads
+    assert upload.options == {
+        "environment": "dev",
+        "table": "gold.scores",
+        "write": sent,
+        "evolve_schema": False,
+        "expected_snapshot_id": expected,
+        "sources": ["silver.weather"],
+        "source_versions": {},
+    }
+    assert [part.num_rows for part in upload.parts] == [2, 2, 1]
+    assert (upload.committed, upload.aborted) == (1, 0)
+    assert world.client.tables.calls == []
+
+
+def test_an_evolving_replace_lets_the_upload_take_the_schema(world: _World) -> None:
+    _write_asset(world, "yield obs")
+    assert world.run(**_v6(batched={}), evolve_schema=True) == 0, world.record()
+    (upload,) = world.client.tables.uploads
+    assert upload.options["evolve_schema"] is True
+
+
+def test_a_null_column_in_a_later_batch_takes_the_first_type(world: _World) -> None:
+    body = (
+        "yield obs.with_columns(note=pl.lit('a'))\n"
+        "yield obs.with_columns(note=pl.lit(None))\n"
+        "yield obs.with_columns(note=pl.lit(None, dtype=pl.String))"
+    )
+    _write_asset(world, body)
+    assert world.run(**_v6(batched={})) == 0, world.record()
+    (upload,) = world.client.tables.uploads
+    first = upload.parts[0].schema
+    assert all(part.schema == first for part in upload.parts)
+    assert upload.parts[1].column("note").to_pylist() == [None, None]
+
+
+@pytest.mark.parametrize(
+    ("second", "difference"),
+    [
+        ("obs.with_columns(id=pl.col('id').cast(pl.String))", "column `id` is string, not long"),
+        ("obs.with_columns(more=pl.lit(1))", "its columns are `id`, `more`, not `id`"),
+        ("obs.select(other=pl.col('id'))", "its columns are `other`, not `id`"),
+        ("pl.DataFrame()", "its columns are none, not `id`"),
+    ],
+    ids=["type", "added", "renamed", "none"],
+)
+def test_a_batch_with_another_type_is_refused_in_words(
+    world: _World, second: str, difference: str
+) -> None:
+    _write_asset(world, f"yield obs\nyield {second}\nyield obs")
+    assert world.run(**_v6(batched={})) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("validate", False)
+    assert record["message"] == runner.BATCH_SCHEMA_CHANGED.format(number=1, difference=difference)
+    assert runner.BATCH_SCHEMA_CHANGED == (
+        "batch {number} has other columns than batch 0: {difference}. Yield the same columns, in "
+        "the same order and with the same types, from every batch"
+    )
+    (upload,) = world.client.tables.uploads
+    assert (len(upload.parts), upload.committed, upload.aborted) == (1, 0, 1)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (
+            "pa.table({'s': pa.array(['a'], pa.string())})",
+            "pa.table({'s': pa.array(['b'], pa.large_string())})",
+        ),
+        (
+            "pa.table({'n': [1]}, schema=pa.schema([pa.field('n', pa.int64(), False)]))",
+            "pl.DataFrame({'n': [2]})",
+        ),
+    ],
+    ids=["string-and-large-string", "nullability"],
+)
+def test_a_batch_of_the_same_types_in_other_words_takes_the_first_schema(
+    world: _World, first: str, second: str
+) -> None:
+    _write_asset(world, f"yield {first}\nyield {second}")
+    assert world.run(**_v6(batched={})) == 0, world.record()
+    (upload,) = world.client.tables.uploads
+    assert upload.parts[1].schema.equals(upload.parts[0].schema)
+
+
+def test_a_missing_value_where_batch_0_allows_none_is_refused(world: _World) -> None:
+    schema = "pa.schema([pa.field('n', pa.int64(), False)])"
+    _write_asset(
+        world,
+        f"yield pa.table({{'n': [1]}}, schema={schema})\nyield pl.DataFrame({{'n': [None, 2]}})",
+    )
+    assert world.run(**_v6(batched={})) == 1
+    record = world.record()
+    assert record["phase"] == "validate"
+    assert record["message"] == runner.BATCH_SCHEMA_CHANGED.format(
+        number=1, difference="Casting field 'n' with null values to non-nullable"
+    )
+
+
+@pytest.mark.parametrize(
+    ("second", "message"),
+    [
+        ("'text'", "the asset must return a polars DataFrame or a pyarrow Table, got builtins.str"),
+        ("obs.to_arrow().to_reader()", runner._READER),
+    ],
+    ids=["text", "reader"],
+)
+def test_a_batch_that_is_no_dataframe_is_refused_like_a_result(
+    world: _World, second: str, message: str
+) -> None:
+    _write_asset(world, f"yield obs\nyield {second}")
+    assert world.run(**_v6(batched={})) == 1
+    record = world.record()
+    assert record["phase"] == "validate"
+    assert record["message"] == message
+    assert world.client.tables.uploads[0].aborted == 1
+
+
+def test_an_append_checks_the_watermark_column_of_its_batches(world: _World) -> None:
+    _write_asset(world, "yield obs.select(other=pl.col('id'))")
+    assert world.run(**{**_v6("append", batched={}), "table_exists": True}) == 1
+    record = world.record()
+    assert record["phase"] == "validate"
+    assert record["message"].startswith("watermark column `id` is not a column")
+
+
+def test_a_raise_midway_aborts_the_upload(world: _World) -> None:
+    _write_asset(world, "yield obs\nraise RuntimeError('model failed')")
+    assert world.run(**_v6(batched={})) == 1
+    record = world.record()
+    assert (record["phase"], record["message"]) == ("function", "RuntimeError: model failed")
+    (upload,) = world.client.tables.uploads
+    assert (len(upload.parts), upload.committed, upload.aborted) == (1, 0, 1)
+
+
+def test_an_abort_that_fails_does_not_hide_the_cause(world: _World) -> None:
+    _write_asset(world, "yield obs\nraise RuntimeError('model failed')")
+    world.client.tables.abort_error = NotFound("upload gone", status=404)
+    assert world.run(**_v6(batched={})) == 1
+    assert world.record()["message"] == "RuntimeError: model failed"
+
+
+def test_no_batches_on_a_replace_is_refused(world: _World) -> None:
+    _write_asset(world, "return\nyield obs")
+    assert world.run(**_v6(batched={})) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("validate", False)
+    assert record["message"] == runner.NO_BATCHES.format(table="gold.scores")
+    assert runner.NO_BATCHES == (
+        "the asset yielded no batches, so the columns of {table} are not known; yield at least "
+        "one DataFrame (it may have no rows)"
+    )
+    assert world.client.tables.uploads[0].aborted == 1
+
+
+@pytest.mark.parametrize("body", ["return\nyield obs", "yield obs.head(0)\nyield obs.head(0)"])
+def test_an_append_with_nothing_new_writes_nothing(world: _World, body: str) -> None:
+    _write_asset(world, body)
+    assert world.run(**{**_v6("append", batched={}), "table_exists": True}) == 0, world.record()
+    assert world.record() == {"status": "succeeded", "snapshot_id": None, "rows": 0}
+    (upload,) = world.client.tables.uploads
+    assert (upload.committed, upload.aborted) == (0, 1)
+
+
+def test_an_empty_batch_is_written_on_a_replace(world: _World) -> None:
+    _write_asset(world, "yield obs.head(0)")
+    assert world.run(**_v6(batched={})) == 0, world.record()
+    (upload,) = world.client.tables.uploads
+    assert ([part.num_rows for part in upload.parts], upload.committed) == ([0], 1)
+
+
+def test_a_function_that_returns_under_yields_is_one_batch(world: _World) -> None:
+    """A project version says the function yields; one that returns a frame is one batch."""
+    _write_asset(world, "return obs")
+    assert world.run(**_v6(batched={})) == 0, world.record()
+    (upload,) = world.client.tables.uploads
+    assert [part.num_rows for part in upload.parts] == [2]
+
+
+@pytest.mark.parametrize(
+    ("stage", "error", "conflict"),
+    [
+        ("begin", PermissionDenied("may not write gold.scores", status=403), False),
+        ("add", ValidationError("too many rows", status=422), False),
+        ("commit", Conflict("the table changed", status=409), True),
+    ],
+)
+def test_an_upload_refused_is_an_upload_failure(
+    world: _World, stage: str, error: Exception, conflict: bool
+) -> None:
+    """A refusal repeats on every attempt; a conflict is the worker's to judge, as for a replace."""
+    _write_asset(world, "yield obs")
+    setattr(world.client.tables, f"{stage}_error" if stage != "commit" else "commit_outcome", error)
+    assert world.run(**_v6(batched={})) == 1
+    record = world.record()
+    assert (record["phase"], record["conflict"]) == ("upload", conflict)
+    assert record["message"] == str(error)
+    assert record["retryable"] is conflict
+    if stage != "begin":
+        assert world.client.tables.uploads[0].aborted == 1
+
+
+def test_a_batched_training_set_checks_duplicate_columns_per_part(world: _World) -> None:
+    _write_asset(
+        world,
+        "for frame in train:\n    yield frame",
+        signature="obs, train",
+        inputs=(
+            "inputs={'obs': 'silver.weather', 'train': lakana.batched(lakana.training_set("
+            "spine='gold.spine', features=['gold.segments']))}"
+        ),
+    )
+    path = world.root / "assets" / "gold" / "scores.py"
+    path.write_text("import lakana\n" + path.read_text())
+    good = pa.table({"customer_id": [1], "segment": ["a"]})
+    twice = pa.Table.from_arrays(
+        [pa.array([1]), pa.array(["a"]), pa.array(["b"])],
+        names=["customer_id", "segment", "Segment"],
+    )
+    world.client.queries.results[_TS_SQL] = [good, twice]
+    fields = {
+        **_v6(batched={"train": 1000}),
+        "training_sets": {"train": {"sql": _TS_SQL, "tables": _TS_TABLES}},
+    }
+    assert world.run(**fields) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("inputs", False)
+    assert record["message"] == TRAINING_SET_DUPLICATE.format(parameter="train", column="Segment")
+    assert world.client.queries.batch_rows == [None, 1000]
+    assert world.client.tables.uploads[0].aborted == 1
+
+
+@pytest.mark.parametrize(
+    ("error", "retryable"),
+    [
+        (LakanaConnectionError("server unreachable"), True),
+        (NotFound("query not found", status=404), False),
+    ],
+)
+def test_a_later_part_that_fails_is_an_input_failure(
+    world: _World, error: Exception, retryable: bool
+) -> None:
+    _batched_world(world, "for frame in obs:\n    yield frame", [_part(1), error])
+    assert world.run(**_v6()) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("inputs", retryable)
+    assert record["message"] == f"reading input 'obs' (silver.weather) failed: {error}"
+    (upload,) = world.client.tables.uploads
+    assert (len(upload.parts), upload.committed, upload.aborted) == (1, 0, 1)
+
+
+def test_a_batched_read_that_fails_at_once_has_no_size_hint(world: _World) -> None:
+    """The whole-input hint ("read whole into memory") is wrong for a read in batches."""
+    _batched_world(world, "return obs", [])
+    world.client.queries.results[_SELECT] = QueryFailed("over 64 GiB", cause="result_too_large")
+    assert world.run(**_v6(yields=False)) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("inputs", False)
+    assert record["message"] == "reading input 'obs' (silver.weather) failed: over 64 GiB"
