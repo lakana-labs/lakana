@@ -13,6 +13,7 @@ import contextlib
 import contextvars
 import enum
 import io
+import time
 import types
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from datetime import date, datetime
@@ -956,6 +957,37 @@ _LOST_ANSWER_STATUSES = (502, 503, 504)
 was busy or may have lost the answer. A repeat is answered as done, so sending again is safe."""
 
 
+_RESEND_WAIT_SECONDS = 2.0
+"""Seconds before a part or a commit is sent again after a lost answer, unless the server's
+`Retry-After` says otherwise."""
+_COMMIT_POLL_SECONDS = 5.0
+"""Seconds between two asks whether a resent commit's first request has finished."""
+_COMMIT_RUNNING = "has started already"
+"""Words of the server's answer to a commit while an earlier request for it still runs."""
+_sleep = time.sleep
+"""How the SDK waits; a test replaces it."""
+
+
+def _resend_wait(exc: LakanaError) -> float:
+    """Say how long to wait before sending again after a lost answer.
+
+    Parameters
+    ----------
+    exc
+        What the request raised.
+
+    Returns
+    -------
+    float
+        The seconds of its `Retry-After` header, between 0 and 60, or `_RESEND_WAIT_SECONDS`.
+    """
+    try:
+        wait = float(exc.retry_after) if exc.retry_after else _RESEND_WAIT_SECONDS
+    except ValueError:
+        wait = _RESEND_WAIT_SECONDS
+    return min(max(wait, 0.0), 60.0)
+
+
 def _answer_lost(exc: LakanaError) -> bool:
     """Say whether a part or a commit may be sent once more.
 
@@ -1042,7 +1074,7 @@ class TableUpload:
         }
 
     def _send_twice(self, send: Callable[[], httpx.Response]) -> httpx.Response:
-        """Send a request, and once more if its answer was lost.
+        """Send a request, and once more, after a wait, if its answer was lost.
 
         Parameters
         ----------
@@ -1064,6 +1096,7 @@ class TableUpload:
         except LakanaError as exc:
             if not _answer_lost(exc):
                 raise
+            _sleep(_resend_wait(exc))
         return send()
 
     def add(self, data: pa.Table | pa.RecordBatch | object) -> None:
@@ -1105,8 +1138,10 @@ class TableUpload:
     def commit(self, *, timeout: float = 3600.0) -> WriteResult:
         """Write every part to the table as one snapshot.
 
-        A commit whose answer was lost is sent once more; the server answers it with the
-        result of the first and writes nothing again.
+        A commit whose answer was lost (a broken connection, a 502, 503 or 504) is sent once
+        more after a short wait (the server's `Retry-After`, if it gives one). The server answers
+        it with the result of the first and writes nothing again; while the first is still
+        writing, the SDK asks again every few seconds until it has finished, within `timeout`.
 
         Parameters
         ----------
@@ -1123,20 +1158,64 @@ class TableUpload:
         lakana.errors.ValidationError
             If no part was sent, or the rows do not fit the table.
         lakana.errors.Conflict
-            If the table changed since `expected_snapshot_id`, or another commit of this
-            upload is running.
+            If the table changed since `expected_snapshot_id`, another commit of this upload is
+            running, or an earlier commit's outcome is not known (the message names the table
+            to look at; the rows are never written twice).
         lakana.errors.PermissionDenied
             If the write is refused now.
         lakana.errors.NotFound
             If the upload expired, was withdrawn, or is not yours.
+        lakana.errors.LakanaError
+            Any other failure, such as an answer lost twice (`LakanaConnectionError`, or
+            `ServerError` for a 502, 503 or 504): the commit may or may not have landed.
         """
-        response = self._send_twice(
-            lambda: self._transport.request(
+        deadline = time.monotonic() + timeout
+
+        def send() -> httpx.Response:
+            return self._transport.request(
                 ROUTES["tables.commit_upload"], path_params=self._path(), timeout=timeout
             )
-        )
+
+        try:
+            response = send()
+        except LakanaError as exc:
+            if not _answer_lost(exc):
+                raise
+            _sleep(_resend_wait(exc))
+            response = self._until_committed(send, deadline)
         self._committed = True
         return _write_result_from_json(response.json())
+
+    @staticmethod
+    def _until_committed(send: Callable[[], httpx.Response], deadline: float) -> httpx.Response:
+        """Send a commit again, and keep asking while its first request still writes.
+
+        Parameters
+        ----------
+        send
+            Sends the commit.
+        deadline
+            The `time.monotonic` after which the SDK stops asking.
+
+        Returns
+        -------
+        httpx.Response
+            The answer: the first request's result once it has finished.
+
+        Raises
+        ------
+        Conflict
+            If the commit still runs at the deadline, or for any other conflict.
+        """
+        while True:
+            try:
+                return send()
+            except Conflict as exc:
+                if _COMMIT_RUNNING not in str(exc):
+                    raise
+                if time.monotonic() + _COMMIT_POLL_SECONDS > deadline:
+                    raise
+            _sleep(_COMMIT_POLL_SECONDS)
 
     def abort(self) -> None:
         """Withdraw the upload: its parts are deleted and nothing is written.

@@ -1370,7 +1370,7 @@ def test_a_single_row_over_part_max_bytes_is_sent_for_the_server_to_refuse() -> 
     assert [method for method, _, _ in seen] == ["POST", "PUT"]
 
 
-def test_a_part_is_resent_once_after_a_lost_answer() -> None:
+def test_a_part_is_resent_once_after_a_lost_answer(waits: list[float]) -> None:
     seen: list[tuple[str, str, Any]] = []
     handler = _upload_server(1 << 20, seen, lose=f"PUT {_UPLOADS}/u1/parts/0")
     upload = Tables(_transport(handler)).begin_upload("dev", "gold.daily")
@@ -1383,7 +1383,7 @@ def test_a_part_is_resent_once_after_a_lost_answer() -> None:
     ]
 
 
-def test_commit_is_resent_once_after_a_lost_answer() -> None:
+def test_commit_is_resent_once_after_a_lost_answer(waits: list[float]) -> None:
     seen: list[tuple[str, str, Any]] = []
     handler = _upload_server(1 << 20, seen, lose=f"POST {_UPLOADS}/u1/commit")
     upload = Tables(_transport(handler)).begin_upload("dev", "gold.daily")
@@ -1391,6 +1391,111 @@ def test_commit_is_resent_once_after_a_lost_answer() -> None:
     result = upload.commit()
     assert result == WriteResult(rows=3, files=1, snapshot_id=5, schema_diff=None)
     assert [method for method, path, _ in seen if path.endswith("/commit")] == ["POST", "POST"]
+
+
+@pytest.fixture
+def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Record the SDK's waits instead of waiting.
+
+    Parameters
+    ----------
+    monkeypatch
+        The fixture.
+
+    Returns
+    -------
+    list of float
+        Each wait's seconds, in order.
+    """
+    seen: list[float] = []
+    monkeypatch.setattr("lakana.resources.tables._sleep", seen.append)
+    return seen
+
+
+_RUNNING = (
+    "The commit of upload u1 has started already and has not finished, or was interrupted. Look "
+    "at gold.daily's latest snapshot before you send the rows again: if it holds them, the "
+    "commit landed."
+)
+
+
+def _commit_server(answers: list[httpx.Response]) -> Callable[[httpx.Request], httpx.Response]:
+    """Begin an upload, then answer each commit with the next of `answers`.
+
+    Parameters
+    ----------
+    answers
+        The commit's answers, in order; consumed.
+
+    Returns
+    -------
+    Callable
+        The handler.
+    """
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == _UPLOADS:
+            return httpx.Response(
+                201, json={"upload_id": "u1", "part_max_bytes": 1 << 20, "expires_at": None}
+            )
+        return answers.pop(0)
+
+    return handler
+
+
+def test_a_resent_commit_waits_for_the_first_to_finish(waits: list[float]) -> None:
+    """A proxy's 504 on a long commit: wait, send again, and ask until the first has landed."""
+    answers = [
+        httpx.Response(504, json={"detail": "gateway timeout"}),
+        httpx.Response(409, json={"detail": _RUNNING}),
+        httpx.Response(409, json={"detail": _RUNNING}),
+        httpx.Response(200, json={"rows": 3, "files": 1, "snapshot_id": 5}),
+    ]
+    upload = Tables(_transport(_commit_server(answers))).begin_upload("dev", "gold.daily")
+    assert upload.commit().snapshot_id == 5
+    assert waits == [2.0, 5.0, 5.0]
+
+
+def test_a_resend_honours_retry_after(waits: list[float]) -> None:
+    answers = [
+        httpx.Response(503, json={"detail": "busy"}, headers={"Retry-After": "1"}),
+        httpx.Response(200, json={"rows": 3, "files": 1, "snapshot_id": 5}),
+    ]
+    upload = Tables(_transport(_commit_server(answers))).begin_upload("dev", "gold.daily")
+    upload.commit()
+    assert waits == [1.0]
+
+
+def test_a_commit_still_running_at_the_deadline_raises_its_conflict(waits: list[float]) -> None:
+    answers = [
+        httpx.Response(502, json={"detail": "bad gateway"}, headers={"Retry-After": "soon"}),
+        httpx.Response(409, json={"detail": _RUNNING}),
+    ]
+    upload = Tables(_transport(_commit_server(answers))).begin_upload("dev", "gold.daily")
+    with pytest.raises(Conflict, match="has started already"):
+        upload.commit(timeout=3.0)
+    assert waits == [2.0]
+
+
+def test_a_commit_already_running_on_the_first_send_is_not_waited_for(
+    waits: list[float],
+) -> None:
+    """Without a lost answer of this call, the running commit is someone else's: say so."""
+    answers = [httpx.Response(409, json={"detail": _RUNNING})]
+    upload = Tables(_transport(_commit_server(answers))).begin_upload("dev", "gold.daily")
+    with pytest.raises(Conflict, match="has started already"):
+        upload.commit()
+    assert waits == []
+
+
+def test_another_conflict_after_a_resend_is_raised(waits: list[float]) -> None:
+    answers = [
+        httpx.Response(504, json={"detail": "gateway timeout"}),
+        httpx.Response(409, json={"detail": "gold.daily changed during the write; retry."}),
+    ]
+    upload = Tables(_transport(_commit_server(answers))).begin_upload("dev", "gold.daily")
+    with pytest.raises(Conflict, match="changed during the write"):
+        upload.commit()
 
 
 def test_a_refusal_is_not_resent() -> None:
