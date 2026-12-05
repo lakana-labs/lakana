@@ -105,14 +105,16 @@ def _parts_run(
     )
     storage = _storage(session)
     if parts:
+        directory = f"_artifacts/queries/{run.id}"
         run.batch_rows = 1_000
-        run.result_location = f"_artifacts/queries/{run.id}"
+        run.result_location = directory
         run.result_parts = parts
         for number in range(parts):
-            storage.write(result_part_location(run.result_location, number), b"part")
+            storage.write(result_part_location(directory, number), b"part")
     else:
-        run.result_location = f"_artifacts/queries/{run.id}/result.arrow"
-        storage.write(run.result_location, b"whole")
+        whole = f"_artifacts/queries/{run.id}/result.arrow"
+        run.result_location = whole
+        storage.write(whole, b"whole")
     session.add(run)
     session.commit()
     return run

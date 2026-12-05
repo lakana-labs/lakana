@@ -78,6 +78,7 @@ def sweep_task_result_parts(
     for run_id, location, parts, environment in rows:
         if should_stop():
             break
+        assert location is not None and parts is not None  # nosec B101 -- the query's own filter
         if _remove(session, storage, run_id, location, parts, environment):
             removed += 1
     return removed
