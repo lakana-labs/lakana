@@ -436,6 +436,12 @@ A new artifact cannot be uploaded under a name a deployed project declares: the 
 (or `A deployed project defines this artifact; change it in git.` to someone who may not read the
 name). The project's run produces that artifact; choose another name for an upload.
 
+Nor can a version be uploaded to a [model](models.md), an artifact whose versions carry the record
+of what they were trained on: only a run of the asset that trains it stores one. The upload
+answers ``` `models.churn` is a model: a run of the asset that trains it stores its versions, with their training record. To store a file by hand, use another artifact name.```
+(or `Versions of this artifact are stored only by a run of the asset that produces it. To store a file by hand, use another artifact name.`
+to someone who may not read the name).
+
 If the upload fails, or the server refuses the commit, the command withdraws its upload, so it does
 not keep one of the artifact's 16 places. If the server's answer to the last request is lost,
 the command says that the version may or may not exist, and names the `manifest_sha256` to look
@@ -659,7 +665,7 @@ server's info route (`GET /api/v1/info`).
 |---|---|---|
 | `POST /namespaces/{path}/artifacts/{name}/uploads` | Begin an upload: send the manifest; the answer lists the files the store does not have. Creates the artifact on first use. | `WRITE_TABLE`, and `CREATE_TABLE` for a new name |
 | `PUT /namespaces/{path}/artifacts/{name}/uploads/{upload_id}/blobs/{sha256}` | Send one file. | `WRITE_TABLE` |
-| `POST /namespaces/{path}/artifacts/{name}/uploads/{upload_id}/commit` | Turn the complete upload into the next version. Repeating it for the same upload returns the same version (the sources of the first commit stand). | `WRITE_TABLE`, and `READ_TABLE` on each source |
+| `POST /namespaces/{path}/artifacts/{name}/uploads/{upload_id}/commit` | Turn the complete upload into the next version. Repeating it for the same upload returns the same version (the sources of the first commit stand). A model's upload is committed with its record through [the model's own route](models.md#rest) instead. | `WRITE_TABLE`, and `READ_TABLE` on each source |
 | `GET /artifacts/uploads` (optional `name`, `limit`, `cursor` queries) | List your own open uploads, newest first: `{items: [{upload_id, artifact, created_at, expires_at}], next_cursor}`. `name` is `namespace.name`; `limit` is 1 to 500 (default 100); `cursor` is the previous `next_cursor`. | `READ_ENVIRONMENT`, and `WRITE_TABLE` on each artifact |
 | `DELETE /namespaces/{path}/artifacts/{name}/uploads/{upload_id}` | Withdraw an open upload. | `WRITE_TABLE` |
 | `DELETE /namespaces/{path}/artifacts/{name}/versions/{version}` | Delete one version's files. The answer is `200` with the version and, added to its fields, `freed_files`, `freed_bytes`, `kept_files`, `kept_bytes` and `kept` (`reason`, `files`, `bytes`, `version`), as under `versions delete`. | `DROP_TABLE`; from the web interface also a passkey touch within the last 15 minutes (403 `StepUpRequired`) |
@@ -710,7 +716,8 @@ creates and adds versions; `DATA_ENGINEER` also deletes and drops; `ADMIN` has a
   artifact, and neither can a running task or query. Do it as a person or a service account with
   DROP_TABLE on the artifact (...), or set keep_versions on the asset to prune old versions when a
   new one is committed.` A task whose asset produces a table cannot add a version, and one that
-  produces an artifact cannot write a table.
+  produces an artifact or a model cannot write a table. Only the task of a model's own asset adds
+  a version to a [model](models.md), and nobody else adds one, whatever their permissions.
 - A **protected environment** accepts a new version only from a run of the deployed code. A person
   with `MANAGE_ENVIRONMENT` can add a version, delete a version or drop an artifact there with
   `--break-glass --reason "<10 to 500 characters>"`; it is audited. The refusal says ``Environment
@@ -729,7 +736,8 @@ Five events, with these keys in their `detail`:
 | `ARTIFACT_VERSION_DELETED` | A version is deleted, by a person or by `keep_versions`. | `artifact`, `version`, `reason` (`requested` or `keep_versions`), `size_bytes`, `freed_files` (files made eligible for removal, not files removed), `principal`; `task_run_id` for `keep_versions`; `kept_reason` when no file was freed because a stored manifest was damaged or unknown |
 | `ARTIFACT_DROPPED` | An artifact is dropped. | `artifact`, `artifact_id`, `versions` (how many were live), `principal` |
 
-A write in a protected environment also records `BREAK_GLASS_WRITE` or `PROTECTED_WRITE_DENIED`,
+Storing a [model](models.md) version records `MODEL_VERSION_ADDED` as well, in the same
+transaction. A write in a protected environment also records `BREAK_GLASS_WRITE` or `PROTECTED_WRITE_DENIED`,
 as other writes do. A commit that is repeated after a lost answer may add one more
 `BREAK_GLASS_WRITE` row (up to four for one SDK upload).
 
