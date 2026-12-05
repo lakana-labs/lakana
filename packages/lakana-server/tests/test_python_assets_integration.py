@@ -2840,9 +2840,10 @@ def test_a_training_set_reads_as_the_run_principal(stack: _Stack, training: _Pro
         "ask an administrator of the environment to grant READ_TABLE on the table it may not "
         "read (lakana grant create), or remove that table from the training set."
     ), task.error_message
-    # The worker records every failure the harness reports as `build_failed`; the class names
-    # the phase's error, and the refusal is not retried.
-    assert task.failure is not None and task.failure.error_type == "InputError", task.failure
+    # #897: the harness flags the refused read, so the worker records `permission_denied`, not
+    # `build_failed`; the class names the phase's error, and the refusal is not retried.
+    assert task.failure is not None, task
+    assert (task.failure.code, task.failure.error_type) == ("permission_denied", "InputError")
     assert len(_attempts(stack, run.id, "gold.churn_training_frame")) == 1
     assert admin.tables.get(env, "gold.churn_training_frame").snapshot_id == snapshot
 

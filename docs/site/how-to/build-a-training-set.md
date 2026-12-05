@@ -146,6 +146,7 @@ table as its sources.
   [What the deploy refuses in a training set](../reference/features.md#what-the-deploy-refuses-in-a-training-set)
   lists them.
 - **The run fails with `Resolving the tables this query reads failed (PermissionDenied).`** The
+  task's failure code is `permission_denied`. The
   run's principal may not read one of the tables, and the text does not say which. Check that
   each table is named in the training set, and that the run's principal has `READ_TABLE` on the
   spine and on every feature table; an administrator of the environment grants it.
