@@ -16,6 +16,7 @@ from lakana_core.query_rewrite import (
     TableSource,
     ViewDefinition,
     _cte_alias,
+    _reject_joined_values,
     check_blacklist,
     expand_views,
     extract_table_refs,
@@ -2833,6 +2834,18 @@ def test_a_values_list_joined_inside_parentheses_is_refused() -> None:
         with pytest.raises(ValidationError) as caught:
             check(sql)
         assert str(caught.value) == message
+
+
+def test_a_table_of_a_values_list_with_no_clause_is_refused_as_a_join() -> None:
+    """A table of a `VALUES` list is refused also when it carries nothing but the list.
+
+    No text sqlglot 30.38 parses gives this shape; the refusal keeps the guard closed if a later
+    version produces it, instead of letting `extract_table_refs` see a table with an empty name.
+    """
+    table = exp.Table(this=exp.Values(expressions=[exp.Tuple(expressions=[exp.Literal.number(1)])]))
+    with pytest.raises(SqlRefusal) as caught:
+        _reject_joined_values(table, "VALUES (1)")
+    assert str(caught.value) == _SELECT_FORM.format(c="JOIN")
 
 
 @pytest.mark.parametrize(
