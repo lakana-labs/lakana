@@ -373,7 +373,7 @@ Every body is one of two kinds.
 | Route class | Routes | Limit |
 |---|---|---|
 | JSON body (a pydantic model, or an Iceberg REST request) | every route with a body model | `Settings.request_body.max_bytes` (`LAKANA_REQUEST_BODY__MAX_BYTES`, 1 MiB), `BodyLimitMiddleware`: 413 before FastAPI reads a byte, before authentication; one rule: a numeric `Content-Length` over the limit is refused at once; otherwise the bytes are counted as they arrive and reading stops at the limit, whatever the headers say (`Content-Length` beside `Transfer-Encoding: chunked`, a non-numeric length, no header), so at most the limit is held; a client that disconnects part-way is passed on, not waited for |
-| Streamed, read by the route itself | table append and replace (`POST`/`PUT .../tables/{name}/data`), artifact manifest (`POST .../artifacts/{name}/uploads`), artifact blob (`PUT .../uploads/{id}/blobs/{sha256}`) | each its own: `Settings.append.max_bytes`, `MAX_MANIFEST_REQUEST_BYTES` (16 MiB), the manifest's file sizes. Marked with `@streams_its_own_body`; `tests/test_body_limit.py` lists them, so a new streamed route fails that test until it is listed |
+| Streamed, read by the route itself | table append and replace (`POST`/`PUT .../tables/{name}/data`), a part of a table upload (`PUT .../tables/{name}/uploads/{id}/parts/{n}`, the append's own limits), artifact manifest (`POST .../artifacts/{name}/uploads`), artifact blob (`PUT .../uploads/{id}/blobs/{sha256}`) | each its own: `Settings.append.max_bytes`, `MAX_MANIFEST_REQUEST_BYTES` (16 MiB), the manifest's file sizes. Marked with `@streams_its_own_body`; `tests/test_body_limit.py` lists them, so a new streamed route fails that test until it is listed |
 | No body | everything else | none needed |
 
 A new route whose body is JSON gets the limit and the next rule with no work. A route that streams its
@@ -2847,6 +2847,62 @@ rights. Pins: `test_runner.py`
 `test_artifact_scan.py` (`test_a_scan_by_descriptor_ignores_the_working_directory`),
 `test_resources_artifacts.py`
 (`test_a_download_by_descriptor_lands_in_the_pinned_parent_even_when_its_name_is_a_link`).
+
+## Table writes sent in parts (#22)
+
+A writer with more rows than one request may carry (`LAKANA_APPEND__MAX_BYTES`) begins an upload
+(`POST .../tables/{name}/uploads`), sends the rows as numbered parts (`PUT
+.../uploads/{id}/parts/{n}`, each read and checked exactly as an append's body, through
+`_governed_arrow_write`) and commits once (`POST .../uploads/{id}/commit`), or withdraws it
+(`DELETE .../uploads/{id}`). Code: `lakana_core.catalog.table_uploads`; the commit is
+`CatalogService.write_or_create`, the same governed write as `replace`, so the guards, the schema
+rules, `max_write_rows`, the audit event and the lineage are that code's.
+
+- **Who may use an upload.** Only the principal that began it, and for a token bound to a task
+  attempt only that attempt (task run and claim): every other caller, and a request naming another
+  environment or table, gets the 404 of an unknown id (`UPLOAD_NOT_FOUND`), never a 403 that would
+  confirm the id. Pins: `test_another_principal_sees_no_upload`,
+  `test_another_attempt_of_the_same_principal_sees_no_upload`,
+  `test_an_upload_is_not_found_under_another_table`,
+  `test_a_bound_task_token_uploads_only_its_own_asset`.
+- **Every check before the first part.** `begin` runs the write's own pre-check
+  (`check_can_replace`, or `check_can_append` for an append that does not create its table), the
+  protected write guard (`record_break_glass=False`) and the sources' read check, so a refusal
+  comes before any rows are stored. The guard is asked again at every part and at the commit, and
+  the commit re-authorizes inside `write_batches`. The break-glass reason is taken at `begin`,
+  stored with the upload, and audited once, with the commit. Pins:
+  `test_begin_refuses_what_a_write_would_refuse`, `test_break_glass_is_recorded_once_with_the_commit`.
+- **A superseded attempt never commits.** A reclaimed attempt's token fails authentication; a
+  principal carrying its claim is refused by the guard at a part and at the commit
+  (`SUPERSEDED_MESSAGE`). The new claim's `begin` deletes the open uploads of the same task run
+  under an earlier claim, with their parts. Pins: `test_a_superseded_claim_cannot_commit_its_upload`,
+  `test_a_new_claim_clears_the_old_claims_uploads`, `test_a_reclaimed_attempts_upload_never_commits`
+  (Postgres and SeaweedFS).
+- **Committed once.** The commit first marks the upload (`committed_at`) by a compare-and-set in
+  its own transaction; a second commit request while it runs gets `UPLOAD_COMMITTING` (409) and
+  writes nothing; a failed commit clears the mark. Once committed, the result is recorded and a
+  repeated commit returns it. Pins: `test_two_commits_at_once_write_once`,
+  `test_a_repeated_commit_returns_the_same_result`, `test_a_failed_commit_can_be_sent_again`.
+- **Where parts live, and when they go.** Parts are Arrow IPC files under
+  `_artifacts/table-uploads/<upload id>/part-<n:06d>.arrow` in the environment's storage (the
+  table's location cannot hold them: a first run has no table yet); the path is built from the
+  upload's id and a number only. The commit deletes them; the worker's sweep
+  (`sweep_table_uploads`) deletes every upload past `expires_at` (one
+  `LAKANA_TABLES__UPLOAD_TTL_SECONDS` after its last part) with its parts. An upload whose commit
+  has started is kept at least a day (`COMMIT_HOLD`). Pins:
+  `test_expired_uploads_and_their_parts_are_swept`,
+  `test_an_upload_whose_parts_cannot_be_deleted_expires_for_the_sweep`.
+- **Bounds.** Each part: the append's body limits. Each upload: `max_write_rows` rows (counted at
+  each part, enforced again by the write), `MAX_UPLOAD_PARTS` (100,000) parts, the first part's
+  exact schema. Each principal: `MAX_OPEN_TABLE_UPLOADS` (16) open uploads.
+- **Residual: storage between begin and expiry.** A principal with `WRITE_TABLE` can keep up to
+  16 uploads of `max_write_rows` rows each in storage that are never committed, for one upload
+  lifetime after the last part. The commit holds no append slot; it reads one part into memory
+  at a time.
+- **Residual: the commit's answer after a crash.** A server that stops after the table's commit
+  and before the result is recorded leaves the upload marked; a repeated commit then says it
+  cannot tell (`UPLOAD_COMMITTING`) and names the table to look at, instead of writing the rows
+  again.
 
 ## Table locations: the claim, the fence and the sweep (#90)
 

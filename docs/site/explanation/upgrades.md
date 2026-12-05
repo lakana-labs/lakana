@@ -187,6 +187,17 @@ then it shows as not reported (`null`). Settings › Status lists each worker's 
 **Workers**, and the package cache against that limit. See
 [The workers](../how-to/instance-health.md#the-workers).
 
+### A table write can be sent in parts
+
+Migration `0096` adds the empty table `table_uploads`; nothing has to be filled. A writer with
+more rows than one request may carry (`LAKANA_APPEND__MAX_BYTES`) can begin an upload, send the
+rows in parts and commit them as one snapshot (`client.tables.begin_upload`, four new routes under
+`.../tables/{name}/uploads`). The parts wait in the environment's storage under
+`_artifacts/table-uploads/` until the commit; an upload that is never committed expires one
+`LAKANA_TABLES__UPLOAD_TTL_SECONDS` (one hour, new setting) after its last part, and the worker's
+hourly sweep deletes it. Set the new setting on the server; the workers need nothing. See
+[More rows than one request](../reference/load.md#more-rows-than-one-request).
+
 ### New API tokens expire after 90 days (breaking)
 
 No migration. A personal or service-account token issued from this release on expires: after 90

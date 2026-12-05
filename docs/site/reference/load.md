@@ -101,6 +101,43 @@ expected_snapshot_id=None, break_glass_reason=None, dry_run=False)` returns a `L
 `client.tables.upload_limit()` returns the server's `LAKANA_APPEND__MAX_BYTES`, or `None` for a
 server that does not say.
 
+## More rows than one request
+
+A load, an append and a replace send their rows in one request, at most
+`LAKANA_APPEND__MAX_BYTES` (256 MiB by default). To write more rows into any managed table, begin
+an upload, send the rows in parts, and commit them as one snapshot:
+
+```python
+import pyarrow as pa
+
+import lakana
+
+client = lakana.Client()
+with client.tables.begin_upload("dev", "gold.scores", write="replace") as upload:
+    for start in range(0, 3_000_000, 1_000_000):
+        upload.add(pa.table({"id": list(range(start, start + 1_000_000))}))
+    result = upload.commit()
+print(result.rows, result.snapshot_id)
+```
+
+`client.tables.begin_upload(environment, "namespace.table", *, write="replace",
+evolve_schema=False, sources=None, source_versions=None, break_glass_reason=None,
+expected_snapshot_id=None)` runs every check the write runs first (your rights, a protected
+environment, the sources, `expected_snapshot_id`), so a write you may not make is refused before
+any rows are sent. `upload.add(data)` sends the rows, split into as many parts as the server's
+limit needs; every part must have the first part's columns, in the same order, with the same
+types. `upload.commit()` writes every part as one snapshot, through the same checks, audit and
+lineage as `replace`; nothing is visible in the table before it. `write` is `"replace"` or
+`"append"`: a merge or a history write compares every row with the table at once and cannot be
+sent in parts. `expected_snapshot_id="none"` creates a missing table at the commit.
+
+Leaving the `with` block with an error withdraws the upload (`upload.abort()`), and nothing is
+written. An upload that is neither committed nor withdrawn expires
+`LAKANA_TABLES__UPLOAD_TTL_SECONDS` after its last part (one hour by default), and the worker's
+sweep deletes its parts. One upload holds at most `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS` rows,
+and you may hold 16 open uploads at once. A part or a commit whose answer is lost is sent once
+more; the server answers a repeat with the first answer and writes nothing twice.
+
 ## REST route
 
 `POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/load`, with the rows as an
