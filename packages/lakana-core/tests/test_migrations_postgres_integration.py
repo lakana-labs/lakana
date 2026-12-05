@@ -4619,3 +4619,41 @@ def test_0097_on_postgres() -> None:
         with engine.connect() as conn:
             assert conn.execute(column).all() == []
         engine.dispose()
+
+
+def test_0098_on_postgres() -> None:
+    """0098 adds the empty `ml_model_versions` table with its keys; a downgrade drops it."""
+    revision_0097 = "7a2d4f9c1e85"
+    revision_0098 = "9e4b2c7a1f30"
+    constraints = sqlalchemy.text(
+        "SELECT constraint_name, constraint_type FROM information_schema.table_constraints"
+        " WHERE table_name = 'ml_model_versions' AND constraint_type <> 'CHECK'"
+        " ORDER BY constraint_name"
+    )
+    with PostgresContainer("postgres:16", driver="pg8000") as pg:
+        url = pg.get_connection_url()
+        migrate.upgrade(url, revision_0097)
+        engine = sqlalchemy.create_engine(url)
+        with engine.connect() as conn:
+            assert conn.execute(constraints).all() == []
+        migrate.upgrade(url, revision_0098)
+        assert _alembic_version(engine) == revision_0098
+        with engine.connect() as conn:
+            assert [tuple(r) for r in conn.execute(constraints)] == [
+                ("fk_ml_model_versions_artifact_id_tables", "FOREIGN KEY"),
+                (
+                    "fk_ml_model_versions_artifact_version_id_artifact_versions",
+                    "FOREIGN KEY",
+                ),
+                ("pk_ml_model_versions", "PRIMARY KEY"),
+                ("uq_ml_model_versions_artifact_version_id", "UNIQUE"),
+            ]
+            assert (
+                conn.execute(sqlalchemy.text("SELECT count(*) FROM ml_model_versions")).scalar()
+                == 0
+            )
+        migrate.downgrade(url, revision_0097)
+        assert _alembic_version(engine) == revision_0097
+        with engine.connect() as conn:
+            assert conn.execute(constraints).all() == []
+        engine.dispose()
