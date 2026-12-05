@@ -239,6 +239,17 @@ One page of audit events, newest first.
 | `items` | `list[AuditEvent]` | The events on this page. |
 | `next_cursor` | `str | None` | Pass back as `cursor=` to fetch the next page; `None` when this is the last page. |
 
+## `Batched`
+
+Import: `lakana.assets.Batched`
+
+An input that arrives in batches, as `batched` returns it.
+
+| Field | Type | Description |
+|---|---|---|
+| `source` | `str | TrainingSet` | The dotted name of the table or view, or the `TrainingSet`, read in batches. |
+| `rows` | `int` | The most rows of one batch. |
+
 ## `BrowserSession`
 
 One open browser session of a person. Carries no secret.
