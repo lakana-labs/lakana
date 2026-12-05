@@ -527,7 +527,7 @@ A project version in which an asset declares a model field (`key:` alone counts,
 with a `write: merge` asset) has manifest version 9, one in which an asset declares `measures:`
 version 10, and one that declares `main_language`, a label or a
 [translation](translations.md) version 11, one that uses `write: history` or a reference with `at:` version 12, one with a
-[`glossary/`](glossary.md) folder version 13, one in which a table declares [`health:`](table-health.md#effects-warn-block-off) version 14, and one in which an asset declares `kind: feature` or `time:` version 15. Each needs workers of the release that introduced it or later: a worker of an earlier
+[`glossary/`](glossary.md) folder version 13, one in which a table declares [`health:`](table-health.md#effects-warn-block-off) version 14, one in which an asset declares `kind: feature` or `time:` version 15, and one in which a Python asset reads an input in batches or yields its result ([Batches](python-assets.md#batches)) version 16. Each needs workers of the release that introduced it or later: a worker of an earlier
 one refuses its manifest. A deploy's changes list a table whose `kind`, `grain`, `time`,
 `references`, `checks`, or the `key` of an asset that does not merge, changed as `model_changed`;
 the key of a merge stays a change of how the table is written.

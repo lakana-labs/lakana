@@ -571,6 +571,24 @@ class TrainingSetDecl:
 
 
 @dataclass(frozen=True)
+class BatchedDecl:
+    """The one input of a Python asset that arrives in batches (`lakana.batched`).
+
+    Parameters
+    ----------
+    parameter
+        The input's parameter; its source is in `ParsedAsset.inputs` or
+        `ParsedAsset.training_sets` as if it were not batched.
+    rows
+        The most rows of one batch, from `MIN_BATCH_ROWS` to `MAX_BATCH_ROWS`
+        (`lakana_core.batches`).
+    """
+
+    parameter: str
+    rows: int
+
+
+@dataclass(frozen=True)
 class ParsedAsset:
     """One asset, parsed and ready for DAG validation.
 
@@ -615,6 +633,10 @@ class ParsedAsset:
         A Python asset's ``(parameter, training set)`` pairs in parameter order. Its spine is
         in `references`; its feature names are not, since ``ns.t.c`` may be a table or a column
         until the deploy resolves it.
+    batched
+        A Python asset's input that arrives in batches; `None` when every input arrives whole.
+    yields
+        Whether a Python asset's function yields its result in batches (a generator).
     """
 
     table: str
@@ -634,3 +656,5 @@ class ParsedAsset:
     decimals: str = DEFAULT_DECIMALS
     connections: tuple[str, ...] = ()
     training_sets: tuple[tuple[str, TrainingSetDecl], ...] = ()
+    batched: BatchedDecl | None = None
+    yields: bool = False

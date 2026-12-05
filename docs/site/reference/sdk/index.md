@@ -30,6 +30,7 @@ Every name the `lakana` package exports and every resource of its client, with t
 | `lakana.ValidationError` | error | [Errors](errors.md) |
 | `lakana.__version__` | version text |  |
 | `lakana.asset` | function | [Assets](assets.md) |
+| `lakana.batched` | function | [Assets](assets.md) |
 | `lakana.output_dir` | function | [Assets](assets.md) |
 | `lakana.training_set` | function | [Assets](assets.md) |
 
@@ -82,4 +83,4 @@ Every name the `lakana` package exports and every resource of its client, with t
 
 ## Data classes
 
-[Data classes](data-classes.md): the 206 classes the methods return or take besides plain values, with their fields.
+[Data classes](data-classes.md): the 207 classes the methods return or take besides plain values, with their fields.

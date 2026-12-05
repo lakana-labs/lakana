@@ -2395,7 +2395,10 @@ def _reads_its_input_as_the_harness_does(task: PythonTask) -> RunOutcome:
         A success if the read worked (the asset would then go on); otherwise the failure
         record the harness writes for that error, with its own answer to "retry?".
     """
-    description = SimpleNamespace(environment=task.environment, request_timeout_seconds=60.0)
+    # The fields `_read_input` reads; `batched` empty: the input is read whole.
+    description = SimpleNamespace(
+        environment=task.environment, request_timeout_seconds=60.0, batched={}
+    )
     ((parameter, table),) = task.inputs.items()
     with lakana.Client(task.server_url, task.token, timeout=60.0) as client:
         try:
