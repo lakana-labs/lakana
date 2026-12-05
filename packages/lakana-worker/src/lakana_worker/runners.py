@@ -822,9 +822,7 @@ def _outcome_from(
             ),
             retryable=record.get("retryable") is not False,
             conflict=record.get("conflict") is True,
-            failure_code=(
-                FailureCode.CONFLICT if record.get("conflict") is True else FailureCode.BUILD_FAILED
-            ),
+            failure_code=_failed_record_code(record),
         )
     if code < 0:
         return RunOutcome(
@@ -844,6 +842,28 @@ def _outcome_from(
         error_message=f"the task process exited with status {code} without a result",
         failure_code=FailureCode.BUILD_FAILED,
     )
+
+
+def _failed_record_code(record: dict[str, object]) -> FailureCode:
+    """Pick the code of a ``failed`` record from the harness's explicit flags.
+
+    Parameters
+    ----------
+    record
+        The validated ``failed`` record.
+
+    Returns
+    -------
+    FailureCode
+        `CONFLICT` when ``conflict`` is ``true``; `PERMISSION_DENIED` when ``permission_denied``
+        is ``true`` (the server refused the run's principal the read of an input); else
+        `BUILD_FAILED`. A record of an older harness has no ``permission_denied``.
+    """
+    if record.get("conflict") is True:
+        return FailureCode.CONFLICT
+    if record.get("permission_denied") is True:
+        return FailureCode.PERMISSION_DENIED
+    return FailureCode.BUILD_FAILED
 
 
 NO_SDK_MESSAGE = (

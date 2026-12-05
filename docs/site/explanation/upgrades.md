@@ -179,6 +179,19 @@ Lakana shows of it are checked all the same, from the database.
 appends its own `environments:` section to a `lakana.yaml` that `lakana init` made fails with
 `duplicate key 'environments'`: add the environment's keys to the section that is there.
 
+### A refused input read of a Python asset is `permission_denied`
+
+When the run's principal may not read a Python asset's input (a table, a training set or an
+artifact version), the task now fails with the failure code `permission_denied` instead of
+`build_failed`, and the message of a refused table input adds who grants the read
+(`The run's principal needs READ_TABLE on TABLE: ask an administrator of the environment to grant
+it (lakana grant create), or to bind another run principal (lakana deployments set-run-as).`).
+Failures recorded before keep `build_failed`. A script or alert that matched such a failure on
+`build_failed` should match `permission_denied`. The code comes from the `lakana` package a
+project locks: a project locked with an earlier `lakana`, or run by an earlier worker, still
+records `build_failed` until both are upgraded. See
+[Why did it fail?](../reference/why-did-it-fail.md).
+
 ### A Python task's read can be stored in parts
 
 Migration `0095` adds two nullable columns to the query runs: the rows of one part a task asked

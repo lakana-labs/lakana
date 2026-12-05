@@ -1224,6 +1224,65 @@ def test_a_failed_input_query_is_retried_only_when_its_cause_may_clear(
     assert record["retryable"] is retryable
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        PermissionDenied("may not read silver.weather", status=403),
+        QueryFailed("may not read silver.weather", cause="permission_denied"),
+    ],
+)
+def test_a_refused_input_read_says_so_and_who_grants_the_read(
+    world: _World, error: Exception
+) -> None:
+    """#897: the record flags the refusal, so the worker records `permission_denied`."""
+    world.client.queries.results[_SELECT] = error
+    record = _failing(world, "return obs")
+    assert (record["phase"], record["permission_denied"]) == ("inputs", True)
+    assert record["retryable"] is False
+    assert record["message"] == (
+        "reading input 'obs' (silver.weather) failed: may not read silver.weather"
+        + runner._INPUT_REFUSED_HINT.format(table="silver.weather")
+    )
+    assert runner._INPUT_REFUSED_HINT == (
+        " The run's principal needs READ_TABLE on {table}: ask an administrator of the "
+        "environment to grant it (lakana grant create), or to bind another run principal "
+        "(lakana deployments set-run-as)."
+    )
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        NotFound("no such table", status=404),
+        AuthenticationError("bad token", status=401),
+        QueryFailed("it failed", cause="not_found"),
+        QueryFailed("it failed", cause=None),
+    ],
+)
+def test_an_input_read_that_was_not_refused_is_no_permission_failure(
+    world: _World, error: Exception
+) -> None:
+    world.client.queries.results[_SELECT] = error
+    record = _failing(world, "return obs")
+    assert record["phase"] == "inputs"
+    assert record["permission_denied"] is False
+    assert "READ_TABLE" not in str(record["message"])
+
+
+def test_a_refusal_the_function_or_the_upload_meets_is_no_refused_read(world: _World) -> None:
+    """Only the harness's own read of an input counts; a write or the user's own call does not."""
+    record = _failing(
+        world,
+        "from lakana.errors import PermissionDenied\n"
+        "raise PermissionDenied('own call', status=403)",
+    )
+    assert (record["phase"], record["permission_denied"]) == ("function", False)
+    world.client.queries.results[_SELECT] = _WEATHER
+    world.client.tables.outcome = PermissionDenied("may not write gold.scores", status=403)
+    record = _failing(world, "return obs")
+    assert (record["phase"], record["permission_denied"]) == ("upload", False)
+
+
 def test_a_query_lost_with_its_worker_is_retried_by_a_python_task(world: _World) -> None:
     """The sweep's `worker_lost` ends an input read that another attempt can repeat."""
     assert "worker_lost" not in runner._PERMANENT_QUERY_CAUSES
@@ -3132,6 +3191,7 @@ def test_a_failed_download_names_the_input_and_is_retried_only_when_it_may_clear
     )
     record = world.record()
     assert (record["phase"], record["retryable"]) == ("inputs", retryable)
+    assert record["permission_denied"] is isinstance(error, PermissionDenied)
     assert record["message"].startswith("reading input 'model' (models.churn, version 4) failed: ")
     assert world.client.tables.calls == []
 
@@ -5350,6 +5410,7 @@ def test_a_refused_training_set_read_says_who_needs_which_grant(
         "its declared inputs" + runner._TRAINING_SET_REFUSED_HINT
     )
     assert record["retryable"] is False
+    assert record["permission_denied"] is True
     assert runner._TRAINING_SET_REFUSED_HINT == (
         " The run's principal needs READ_TABLE on each of these tables, and each must be named "
         "in the training set: ask an administrator of the environment to grant READ_TABLE on the "
