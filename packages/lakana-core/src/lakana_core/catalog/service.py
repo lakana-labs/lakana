@@ -8466,7 +8466,12 @@ class CatalogService:
         ------
         ConflictError
             If the table was created, dropped or changed since the caller read it.
+        PermissionDenied
+            Without `WRITE_TABLE`, or what `write_batches` refuses.
         """
+        self._authz.authorize(
+            p, Action.WRITE_TABLE, Securable.table_scope(ref.environment, ref.namespace, ref.name)
+        )
         row = self._existing_table(ref)
         if row is None and expected_snapshot_id == "none":
             try:

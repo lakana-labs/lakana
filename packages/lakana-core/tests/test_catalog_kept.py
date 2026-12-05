@@ -935,6 +935,7 @@ _NOTHING_OF_A_KEPT_TABLE = {
     "merge": _OWN_ASSET,
     "history": _OWN_ASSET,
     "write_batches": _OWN_ASSET,
+    "write_or_create": _OWN_ASSET,
     "check_can_append": "the precheck of `append`; returns nothing",
     "check_can_replace": "the precheck of `replace`; returns nothing",
     "check_can_merge": "the precheck of `merge`; returns nothing",

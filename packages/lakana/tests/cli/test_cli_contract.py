@@ -137,10 +137,13 @@ administrator runs `lakana access status` and a refused write names its file; th
 catalog has texts in fill the dialog for the language of catalog texts (#832), where in a terminal
 `lakana me set --language` takes any tag."""
 
-_ASSET_ONLY = frozenset({"tables.history"})
+_ASSET_ONLY = frozenset({"tables.history", "tables.begin_upload"})
 """SDK methods a Python asset's harness calls and no person runs by hand: a history version
 loaded by hand would start at the request's time and invite one-off versions (#253). The route and
-the SDK call are documented in the reference "Keeping the history of a dimension"."""
+the SDK call are documented in the reference "Keeping the history of a dimension". A table write
+in parts (#22) streams more rows than one request carries from a running program; a file from a
+terminal is one `lakana load` or `lakana table append`. It is documented in the reference
+"Loading a local file", "More rows than one request"."""
 
 
 def test_every_public_sdk_method_has_a_command() -> None:

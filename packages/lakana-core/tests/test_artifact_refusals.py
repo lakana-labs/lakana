@@ -284,6 +284,14 @@ def test_a_rename_that_fails_for_another_integrity_reason_is_a_conflict_with_a_n
             "(`lakana artifact drop gold.churn`) or write to another name.",
         ),
         (
+            lambda c, p: c.write_or_create(
+                p, _REF, mode=WriteMode.APPEND, schema=_ROWS.schema, batches=_ROWS.to_batches()
+            ),
+            ValidationError,
+            "gold.churn is an artifact; only managed tables can be written. Drop the artifact "
+            "(`lakana artifact drop gold.churn`) or write to another name.",
+        ),
+        (
             lambda c, p: c.drop_table(p, _REF),
             ValidationError,
             "gold.churn is an artifact; drop it with `lakana artifact drop gold.churn`, which "
@@ -833,6 +841,7 @@ _ARTIFACT_HANDLING = {
         "create_external_table": "name-taken",
         "create_or_replace_view": "refuses",
         "write_batches": "refuses",
+        "write_or_create": "refuses",
         "roll_back": "reports-not-a-table",
         "find_view": "hides",
         "resolve_lineage_sources": "lineage-source",
