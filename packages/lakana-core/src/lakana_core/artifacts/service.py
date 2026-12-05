@@ -1624,15 +1624,12 @@ class ArtifactService:
         """
         if model_task(p, ref) is not None:
             return
+        # The cheap question first; the current deployments are read only when it says no. A task
+        # of the asset's artifact output is asked like everyone else: its run may be of an older
+        # project version than the deployment that made the name a model.
         recorded = row is not None and has_model_versions(self._session, row.id)
-        if not recorded:
-            bound = None if p.task_scope is None else p.task_scope.bound
-            if bound is not None and bound.asset == ref.dotted():
-                # Its own run's deployed manifest says what the asset produces; the guard keeps
-                # it to that asset, so no other deployment's entries need reading.
-                return
-            if not is_declared_model(self._session, ref):
-                return
+        if not recorded and not is_declared_model(self._session, ref):
+            return
         if not self._authz.permits(p, Action.READ_TABLE, self._securable(ref)):
             raise ConflictError(IS_A_MODEL_HIDDEN)
         raise ConflictError(IS_A_MODEL.format(name=ref.dotted()))

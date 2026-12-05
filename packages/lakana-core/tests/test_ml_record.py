@@ -298,6 +298,22 @@ def test_too_many_key_columns_or_columns_are_refused() -> None:
         parse_model_record(training(["id"], ["a\nb"]))
 
 
+def test_a_feature_table_named_twice_is_refused() -> None:
+    tables = [
+        {"table": "g.u", "key": ["id"], "time": None, "columns": []},
+        {"table": "g.u", "key": ["id"], "time": "day", "columns": []},
+    ]
+    document = {
+        "format": "skops",
+        "training_sets": [{"parameter": "p", "spine": "s.a", "time": "t", "tables": tables}],
+    }
+    with pytest.raises(ValidationError) as caught:
+        parse_model_record(document)
+    assert str(caught.value) == (
+        "Training set p names feature table g.u twice; name each feature table once."
+    )
+
+
 def test_too_many_training_sets_or_tables_are_refused() -> None:
     table = {"table": "g.u", "key": ["id"], "time": None, "columns": ["a"]}
     many_sets = [

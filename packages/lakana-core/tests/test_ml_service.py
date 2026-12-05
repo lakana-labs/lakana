@@ -33,6 +33,8 @@ from lakana_core.auth import (
     Securable,
     TaskScope,
 )
+from lakana_core.catalog.json_schema import ColumnSpec
+from lakana_core.catalog.service import CatalogService
 from lakana_core.errors import ConflictError, NotFoundError, PermissionDenied, ValidationError
 from lakana_core.identifiers import TableRef
 from lakana_core.ml.identity import IS_A_MODEL, IS_A_MODEL_HIDDEN, MODEL_NEEDS_RECORD
@@ -61,6 +63,7 @@ from lakana_core.models import (
     TaskToken,
 )
 from lakana_core.models.query_run import QueryOrigin, QueryRunStatus, WriteMode
+from lakana_core.storage.resolver import StorageResolver
 
 _FILES = {"model.pkl": b"\x80\x04K\x01."}
 _TRAINING = {
@@ -972,3 +975,83 @@ def test_a_feature_tables_key_or_time_other_than_the_manifests_is_refused(
         with pytest.raises(ValidationError) as caught:
             models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, record)
         assert str(caught.value) == MODEL_TRAINING_SET_CHANGED.format(parameter="train")
+
+
+def test_an_older_runs_artifact_task_cannot_store_a_plain_version_of_a_model(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """An older run's artifact task is refused once a newer deployment makes the name a model.
+
+    Its run's project version still says output="artifact"; the current deployment decides.
+    """
+    artifacts, _ = _services(session, tmp_path)
+    trainer = _trainer(session, principal, output="artifact")
+    artifact_task = _as_task(trainer, output="artifact")
+    upload = artifacts.begin_upload(artifact_task, ARTIFACT_REF, artifact_document(_FILES))
+    deploy_assets(session, "dev", "repo", {"models.churn": {"kind": "python", "output": "model"}})
+    with pytest.raises(ConflictError) as caught:
+        artifacts.commit_upload(artifact_task, ARTIFACT_REF, upload.upload_id)
+    assert str(caught.value) == IS_A_MODEL.format(name="models.churn")
+    with pytest.raises(ConflictError) as caught:
+        artifacts.begin_upload(artifact_task, ARTIFACT_REF, artifact_document(_FILES))
+    assert str(caught.value) == IS_A_MODEL.format(name="models.churn")
+    assert session.scalars(select(ArtifactVersion)).all() == []
+
+
+def _view_over_x(session: Session, tmp_path: Path, principal: PrincipalRef) -> None:
+    """Create `gold.x` and the view `gold.v` over it.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    tmp_path
+        Storage directory.
+    principal
+        The creator.
+    """
+    ensure_table(session, "dev", "gold", "x")
+    catalog = CatalogService(session, StorageResolver(session), AllowAllAuthorization())
+    catalog.create_or_replace_view(
+        principal,
+        TableRef.from_dotted("dev", "gold.v"),
+        sql="SELECT id FROM gold.x",
+        references=catalog.resolve_lineage_sources(principal, "dev", ["gold.x"]),
+        columns=[ColumnSpec(name="id", type="long", nullable=True)],
+    )
+
+
+def test_reads_through_a_view_are_filed_by_the_tables_behind_it(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    _view_over_x(session, tmp_path, principal)
+    trainer = _trainer(
+        session,
+        principal,
+        inputs={"rows": "silver.rows", "v": "gold.v", "u": "gold.usage"},
+    )
+    through_view = _read(session, principal, trainer.token, {"gold.x": 7})
+    # A read of gold.usage alone fits both `u` and the training set; a join of two inputs fits
+    # neither. Both are left out of the record, filed under no input, and count for policies.
+    _read(session, principal, trainer.token, {"gold.usage": 8}, ["gold.usage"])
+    _read(session, principal, trainer.token, {"silver.rows": 9, "gold.x": 10}, ["gold.x"])
+    upload_id = _upload(artifacts, trainer.actor)
+    named = {parameter: [str(i) for i in ids] for parameter, ids in trainer.reads.items()}
+    misfiled = _record(trainer, reads={**named, "rows": [*named["rows"], str(through_view)]})
+    with pytest.raises(ValidationError) as caught:
+        models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, misfiled)
+    assert str(caught.value) == MODEL_READ_OUTSIDE_INPUT.format(
+        run_id=through_view, table="gold.x", parameter="rows"
+    )
+    filed = _record(trainer, reads={**named, "v": [str(through_view)]})
+    models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, filed)
+    row = session.scalars(select(MlModelVersion)).one()
+    assert row.inputs_json["v"]["snapshots"] == {"gold.x": 7}
+    assert row.inputs_json["u"]["snapshots"] == {}
+    assert row.inputs_json["train"]["snapshots"] == {
+        "silver.customers": 11,
+        "gold.usage": 22,
+        "gold.base": 33,
+    }
+    assert row.restricted_json == ["gold.base", "gold.usage", "gold.x"]

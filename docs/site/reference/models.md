@@ -66,7 +66,9 @@ column mask applied to in any of them, and the lineage takes their snapshots. Wh
 about the data is only which of those reads belongs to which input; each must be a read of this
 very run, and may have read only that input's tables (for a view, the tables behind it; for a
 training set, its spine and feature tables). A read the record leaves out is counted under the one
-input whose tables it read. A training set must name the tables, and each feature table the key
+input whose tables it read. A single query across two inputs (a join of both) cannot be recorded
+under either; it is counted only for `restricted` and the lineage, as is a left-out read that fits
+several inputs. A training set must name the tables, and each feature table the key
 and time column, that the deployed project version records for it.
 The refusals:
 
@@ -81,6 +83,7 @@ The refusals:
 | `model_class <value> is not one Lakana restores for format xgboost; it restores xgboost.Booster, xgboost.XGBClassifier, xgboost.XGBRegressor and xgboost.XGBRanker.` | An XGBoost class outside that list. |
 | `The version records <count> <what>; at most <limit> can be stored with one version.` | Too many params, metrics, features, training sets, feature tables, key columns (32) or columns (2,000) of a feature table, or reads. |
 | `<param or metric> name <name> must be 1 to 128 letters, digits or _ . : / -, starting with a letter, digit or _.` | A name outside the pattern. |
+| `Training set <parameter> names feature table <table> twice; name each feature table once.` | A feature table listed twice in one training set. |
 | `metric <name> is <value>; a metric must be a finite number.` | A metric that is `nan`, infinite, a text or true/false. |
 | `param <name> must be a text of at most 1000 characters, a whole number, a finite number or true/false.` | A param value outside those. |
 

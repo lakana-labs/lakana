@@ -71,6 +71,9 @@ _TRAINING_TABLE = (
     '"columns": a table name, one or more key columns, a time column or null, and its columns.'
 )
 _TRAINING_SET_TWICE = "Training set {name} is recorded twice; record each training set once."
+_TRAINING_TABLE_TWICE = (
+    "Training set {name} names feature table {table} twice; name each feature table once."
+)
 _MAPPING = "{what} must be an object of names to values."
 _MAX_TEXT = {"library": 128, "library_version": 64, "model_class": 255}
 _MAX_COLUMN = 255
@@ -436,11 +439,14 @@ def _training_sets(value: object) -> tuple[TrainingRecord, ...]:
         _bounded(len(tables), MAX_TRAINING_TABLES, "feature tables")
         if any(record.parameter == parameter for record in records):
             raise ValidationError(_TRAINING_SET_TWICE.format(name=shown(parameter)))
-        records.append(
-            TrainingRecord(
-                str(parameter), str(spine), str(time), tuple(_training_table(t) for t in tables)
+        read = tuple(_training_table(t) for t in tables)
+        names = [table.table for table in read]
+        twice = sorted({name for name in names if names.count(name) > 1})
+        if twice:
+            raise ValidationError(
+                _TRAINING_TABLE_TWICE.format(name=shown(parameter), table=shown(twice[0]))
             )
-        )
+        records.append(TrainingRecord(str(parameter), str(spine), str(time), read))
     return tuple(records)
 
 
