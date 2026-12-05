@@ -16,6 +16,7 @@ from lakana_core.query_rewrite import (
     TableSource,
     ViewDefinition,
     _cte_alias,
+    _reject_joined_values,
     check_blacklist,
     expand_views,
     extract_table_refs,
@@ -2818,6 +2819,33 @@ def test_a_clause_duckdb_does_not_take_on_a_bare_values_list_is_refused(
         with pytest.raises(ValidationError) as caught:
             check(sql)
         assert str(caught.value) == message
+
+
+def test_a_values_list_joined_inside_parentheses_is_refused() -> None:
+    """A `VALUES` list joined inside parentheses, which sqlglot 30.36 parses, is refused.
+
+    sqlglot 30.36 reads it as a table of the list with a join, earlier versions did not parse it,
+    and DuckDB refuses it. Left alone, `extract_table_refs` would return the table of the list
+    as a table with an empty name.
+    """
+    sql = "SELECT * FROM (VALUES (1) JOIN bronze.x ON TRUE) AS s"
+    message = _SELECT_FORM.format(c="JOIN")
+    for check in (check_blacklist, extract_table_refs, lambda text: rewrite_query(text, {})):
+        with pytest.raises(ValidationError) as caught:
+            check(sql)
+        assert str(caught.value) == message
+
+
+def test_a_table_of_a_values_list_with_no_clause_is_refused_as_a_join() -> None:
+    """A table of a `VALUES` list is refused also when it carries nothing but the list.
+
+    No text sqlglot 30.38 parses gives this shape; the refusal keeps the guard closed if a later
+    version produces it, instead of letting `extract_table_refs` see a table with an empty name.
+    """
+    table = exp.Table(this=exp.Values(expressions=[exp.Tuple(expressions=[exp.Literal.number(1)])]))
+    with pytest.raises(SqlRefusal) as caught:
+        _reject_joined_values(table, "VALUES (1)")
+    assert str(caught.value) == _SELECT_FORM.format(c="JOIN")
 
 
 @pytest.mark.parametrize(
