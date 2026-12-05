@@ -438,11 +438,15 @@ def _parts_stored(db: Engine, environment: str, upload_id: str) -> list[str]:
         return [path for path in listed if path.rsplit("/", 1)[-1].startswith("part-")]
 
 
-def test_a_reclaimed_attempts_upload_never_commits(stack: _Stack) -> None:
+def test_a_reclaimed_attempts_token_cannot_commit_and_the_new_claim_clears_its_upload(
+    stack: _Stack,
+) -> None:
     """A table write in parts of an attempt that was reclaimed changes nothing (#22).
 
-    The old token's commit is refused, the table keeps its rows, and the new claim's begin
-    deletes the old upload and its parts; the new attempt's own upload commits.
+    Over HTTP the old token stops authenticating at the reclaim, so its commit is a 401 before
+    the service's own claim check (which `test_a_superseded_claim_cannot_commit_its_upload`
+    pins). The table keeps its rows, and the new claim's begin deletes the old upload and its
+    parts; the new attempt's own upload commits.
     """
     environment = stack.environment()
     stack.admin.tables.replace(environment, "gold.scores", _rows(1), expected_snapshot_id="none")
@@ -457,7 +461,7 @@ def test_a_reclaimed_attempts_upload_never_commits(stack: _Stack) -> None:
                 update(TaskRun).where(TaskRun.id == first.task_run_id).values(claim_count=2)
             )
             session.commit()
-        with pytest.raises((SdkPermissionDenied, AuthenticationError)):
+        with pytest.raises(AuthenticationError):
             old.commit()
     assert stack.ids(environment, "gold.scores") == [1]
     with Session(stack.db) as session:

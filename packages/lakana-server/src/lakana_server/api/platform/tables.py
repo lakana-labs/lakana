@@ -971,8 +971,10 @@ async def _governed_arrow_write(
 ) -> _T:
     """Read, bound and decode an Arrow IPC body, then hand it to a catalog write.
 
-    Shared by `append_table_data`, `replace_table_data`, `merge_table_data` and
-    `write_table_history` so every body control applies to all four.
+    Shared by `append_table_data`, `replace_table_data`, `merge_table_data`,
+    `write_table_history`, `load_table_data` and `put_table_upload_part` (one part of a table
+    write sent in parts, whose `precheck` checks the upload and whose `write` stores the part
+    instead of writing the table), so every body control applies to all of them.
 
     `precheck` (`check_can_append`, `check_can_replace`, `check_can_merge` or
     `check_can_history`) runs
@@ -3158,7 +3160,11 @@ def commit_table_upload(
     The write's own checks run again (grants, the protected environment, the precondition,
     the schema rules, `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS`); the audit event and the lineage
     are recorded with the snapshot. Sending the commit again after a lost answer returns the
-    same result and writes nothing. A commit that fails writes nothing and can be sent again.
+    same result and writes nothing. A commit refused or failed before anything was written
+    (a conflict, a refusal) can be sent again. A commit whose outcome the server could not learn
+    keeps its upload marked: sending it again answers 409 naming the table to look at, and
+    never writes the rows a second time. A part that arrives once the commit has begun is
+    refused (409), so no part is dropped in silence.
 
     Parameters
     ----------

@@ -7302,8 +7302,9 @@ _REVISION_0096 = "5c1f8e2a7d64"
 def test_0096_adds_the_table_uploads(migrated_db: MigratedDb) -> None:
     """Revision `0096`: the staged table uploads, an empty table with an index per foreign key.
 
-    The downgrade drops the table: the release before has no upload to finish, and an open
-    upload's parts are swept by their path once nothing names them.
+    The downgrade drops the table: the release before has no upload to finish. The parts of an
+    upload open at the downgrade stay in storage under ``_artifacts/table-uploads/``, which the
+    release before neither reads nor sweeps.
 
     Parameters
     ----------

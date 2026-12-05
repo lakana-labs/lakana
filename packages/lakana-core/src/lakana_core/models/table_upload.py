@@ -33,7 +33,9 @@ class TableUpload(Base):
     `expires_at` moves on with every part; the worker's sweep deletes a row, and the parts of an
     uncommitted one, once it has passed.
 
-    `table_id` is `None` until a commit that creates the table (a first run); `table_name` is the
+    `table_id` is `None` while the upload is open, also for a table that exists, and is set by the
+    commit to the table it wrote; so dropping a table does not remove an open upload of it (its
+    commit finds the name gone, or a new table the precondition refuses). `table_name` is the
     dotted name the caller gave, and is what the commit writes to. `schema_ipc` is the first
     part's Arrow schema, serialised; every later part must have exactly that schema.
     """

@@ -1103,7 +1103,7 @@ Answer fields: `TableUploadPartOut`
 
 Write every part of an upload to the table as one snapshot
 
-The write's own checks run again (grants, the protected environment, the precondition, the schema rules, `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS`); the audit event and the lineage are recorded with the snapshot. Sending the commit again after a lost answer returns the same result and writes nothing. A commit that fails writes nothing and can be sent again.
+The write's own checks run again (grants, the protected environment, the precondition, the schema rules, `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS`); the audit event and the lineage are recorded with the snapshot. Sending the commit again after a lost answer returns the same result and writes nothing. A commit refused or failed before anything was written (a conflict, a refusal) can be sent again. A commit whose outcome the server could not learn keeps its upload marked: sending it again answers 409 naming the table to look at, and never writes the rows a second time. A part that arrives once the commit has begun is refused (409), so no part is dropped in silence.
 
 Parameters:
 

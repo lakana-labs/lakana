@@ -135,8 +135,13 @@ Leaving the `with` block with an error withdraws the upload (`upload.abort()`), 
 written. An upload that is neither committed nor withdrawn expires
 `LAKANA_TABLES__UPLOAD_TTL_SECONDS` after its last part (one hour by default), and the worker's
 sweep deletes its parts. One upload holds at most `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS` rows,
-and you may hold 16 open uploads at once. A part or a commit whose answer is lost is sent once
-more; the server answers a repeat with the first answer and writes nothing twice.
+and you may hold 16 open uploads at once. A part or a commit whose answer is lost (a broken
+connection, a 502, 503 or 504) is sent once more after a short wait; the server answers a repeat
+with the first answer and writes nothing twice, and while the first commit is still writing the
+SDK asks again every few seconds until it has finished. A commit refused before it wrote (a
+conflict, a refusal) can be sent again. If the server could not learn whether a commit landed,
+the upload stays marked: a repeated commit raises `Conflict` naming the table, and you look at
+its latest snapshot rather than send the rows again.
 
 ## REST route
 

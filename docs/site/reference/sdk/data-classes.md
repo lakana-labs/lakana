@@ -2564,7 +2564,7 @@ Signature: `TableUpload.commit(*, timeout: float = 3600.0) -> WriteResult`
 
 Write every part to the table as one snapshot.
 
-A commit whose answer was lost is sent once more; the server answers it with the result of the first and writes nothing again.
+A commit whose answer was lost (a broken connection, a 502, 503 or 504) is sent once more after a short wait (the server's `Retry-After`, if it gives one). The server answers it with the result of the first and writes nothing again; while the first is still writing, the SDK asks again every few seconds until it has finished, within `timeout`.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -2575,9 +2575,10 @@ Returns: `WriteResult`. What was written, and how the schema changed.
 | Error | When |
 |---|---|
 | `lakana.ValidationError` | If no part was sent, or the rows do not fit the table. |
-| `lakana.Conflict` | If the table changed since `expected_snapshot_id`, or another commit of this upload is running. |
+| `lakana.Conflict` | If the table changed since `expected_snapshot_id`, another commit of this upload is running, or an earlier commit's outcome is not known (the message names the table to look at; the rows are never written twice). |
 | `lakana.PermissionDenied` | If the write is refused now. |
 | `lakana.NotFound` | If the upload expired, was withdrawn, or is not yours. |
+| `lakana.LakanaError` | Any other failure, such as an answer lost twice (`LakanaConnectionError`, or `ServerError` for a 502, 503 or 504): the commit may or may not have landed. |
 
 ### `TableUpload.abort`
 

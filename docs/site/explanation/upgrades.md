@@ -195,7 +195,9 @@ rows in parts and commit them as one snapshot (`client.tables.begin_upload`, fou
 `.../tables/{name}/uploads`). The parts wait in the environment's storage under
 `_artifacts/table-uploads/` until the commit; an upload that is never committed expires one
 `LAKANA_TABLES__UPLOAD_TTL_SECONDS` (one hour, new setting) after its last part, and the worker's
-hourly sweep deletes it. Set the new setting on the server; the workers need nothing. See
+hourly sweep deletes it. Set the new setting on the server; the workers need nothing. If you go
+back to the release before, the parts of uploads open at that moment stay in storage under
+`_artifacts/table-uploads/`, which it neither reads nor deletes: delete that directory. See
 [More rows than one request](../reference/load.md#more-rows-than-one-request).
 
 ### New API tokens expire after 90 days (breaking)

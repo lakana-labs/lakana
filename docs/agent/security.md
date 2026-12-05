@@ -2876,20 +2876,32 @@ rules, `max_write_rows`, the audit event and the lineage are that code's.
   principal carrying its claim is refused by the guard at a part and at the commit
   (`SUPERSEDED_MESSAGE`). The new claim's `begin` deletes the open uploads of the same task run
   under an earlier claim, with their parts. Pins: `test_a_superseded_claim_cannot_commit_its_upload`,
-  `test_a_new_claim_clears_the_old_claims_uploads`, `test_a_reclaimed_attempts_upload_never_commits`
+  `test_a_new_claim_clears_the_old_claims_uploads`, `test_a_reclaimed_attempts_token_cannot_commit_and_the_new_claim_clears_its_upload`
   (Postgres and SeaweedFS).
 - **Committed once.** The commit first marks the upload (`committed_at`) by a compare-and-set in
-  its own transaction; a second commit request while it runs gets `UPLOAD_COMMITTING` (409) and
-  writes nothing; a failed commit clears the mark. Once committed, the result is recorded and a
-  repeated commit returns it. Pins: `test_two_commits_at_once_write_once`,
-  `test_a_repeated_commit_returns_the_same_result`, `test_a_failed_commit_can_be_sent_again`.
+  its own transaction, only while the upload still has the parts the commit read (a part that
+  lands meanwhile is refused, `UPLOAD_PARTS_CHANGED`, never dropped); a second commit request
+  while it runs gets `UPLOAD_COMMITTING` (409) and writes nothing. A commit refused or failed
+  before anything landed (a `LakanaError`) clears the mark and can be sent again; one whose
+  outcome is unknown (`WriteOutcomeUnknownError`, or an error that is no `LakanaError`) keeps it,
+  so a repeat is told to look at the table and an append never lands twice. Once committed, the
+  result is recorded and a repeated commit returns it for one upload lifetime from when the
+  commit finished. The SDK resends a commit once after a lost answer (after `Retry-After`) and
+  then asks again while the first still writes, until its timeout. Pins:
+  `test_two_commits_at_once_write_once`, `test_a_repeated_commit_returns_the_same_result`,
+  `test_a_failed_commit_can_be_sent_again`, `test_a_commit_whose_outcome_is_unknown_is_never_sent_again`,
+  `test_a_part_that_lands_while_the_commit_begins_is_refused_not_dropped`,
+  `test_a_long_commit_can_be_repeated_for_the_lifetime_after_it_finished`,
+  `test_a_resent_commit_waits_for_the_first_to_finish`.
 - **Where parts live, and when they go.** Parts are Arrow IPC files under
   `_artifacts/table-uploads/<upload id>/part-<n:06d>.arrow` in the environment's storage (the
   table's location cannot hold them: a first run has no table yet); the path is built from the
   upload's id and a number only. The commit deletes them; the worker's sweep
   (`sweep_table_uploads`) deletes every upload past `expires_at` (one
   `LAKANA_TABLES__UPLOAD_TTL_SECONDS` after its last part) with its parts. An upload whose commit
-  has started is kept at least a day (`COMMIT_HOLD`). Pins:
+  has started is kept at least a day (`COMMIT_HOLD`). A part whose upload was deleted while its
+  file was written (an abort, a new claim, the sweep) deletes that file itself, since no row names
+  it any more. Pins: `test_a_part_whose_upload_was_deleted_meanwhile_leaves_no_file`,
   `test_expired_uploads_and_their_parts_are_swept`,
   `test_an_upload_whose_parts_cannot_be_deleted_expires_for_the_sweep`.
 - **Bounds.** Each part: the append's body limits. Each upload: `max_write_rows` rows (counted at
