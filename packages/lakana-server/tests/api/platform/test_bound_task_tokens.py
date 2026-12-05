@@ -327,6 +327,29 @@ def test_the_token_does_what_the_task_needs(bound: Bound) -> None:
     assert whoami.status_code == 200 and whoami.json()["name"] == "etl"
 
 
+def test_a_bound_task_token_uploads_only_its_own_asset(bound: Bound) -> None:
+    """A task writes its own asset in parts; no other table, and no one else uses its upload."""
+    tables = "/api/v1/environments/dev/namespaces/gold/tables"
+    other = bound.client.post(f"{tables}/other/uploads", headers=bound.headers, json={})
+    assert other.status_code == 403
+    begun = bound.client.post(
+        f"{tables}/scores/uploads", headers=bound.headers, json={"sources": ["silver.weather"]}
+    )
+    assert begun.status_code == 201, begun.text
+    upload = begun.json()["upload_id"]
+    part = bound.client.put(
+        f"{tables}/scores/uploads/{upload}/parts/0",
+        headers={**bound.headers, "Content-Type": _ARROW},
+        content=_ipc([5, 6]),
+    )
+    assert part.status_code == 200, part.text
+    taken = bound.client.post(f"{tables}/scores/uploads/{upload}/commit", headers=AUTH_HEADER)
+    assert taken.status_code == 404
+    committed = bound.client.post(f"{tables}/scores/uploads/{upload}/commit", headers=bound.headers)
+    assert committed.status_code == 200, committed.text
+    assert committed.json()["rows"] == 2
+
+
 def test_it_cannot_read_a_table_that_is_not_a_declared_input(bound: Bound) -> None:
     assert bound.get("dev", "gold.other") == 403
     assert bound.get("dev", "gold.scores") == 403

@@ -7074,6 +7074,572 @@
         }
       }
     },
+    "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads": {
+      "post": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "Begin a table write sent in parts: more rows than one request may carry, one snapshot",
+        "description": "Runs every check the write itself runs first (`WRITE_TABLE`, `CREATE_TABLE` for a table that `expected_snapshot_id=none` creates, a protected environment, the sources), so a refusal comes before any part. Then send the parts in order from 0 (`PUT .../uploads/{upload_id}/parts/{number}`, each at most `part_max_bytes`) and commit (`POST .../uploads/{upload_id}/commit`). Nothing is visible before the commit. An upload expires `LAKANA_TABLES__UPLOAD_TTL_SECONDS` after its last part; a principal holds at most 16 open uploads (409 beyond). Only `write` ``replace`` and ``append`` can be sent in parts.",
+        "operationId": "begin_table_upload_api_v1_environments__env__namespaces__path__tables__name__uploads_post",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            },
+            "description": "Dot-joined namespace path."
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            },
+            "description": "Table name."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TableUploadIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The upload's id, the largest part and when it expires.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableUploadOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state; the message says what to change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads/{upload_id}/parts/{number}": {
+      "put": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "Send one part of a table write sent in parts, as an Arrow IPC stream",
+        "description": "The body is read and checked exactly as an append's (content type, `LAKANA_APPEND__MAX_BYTES`, the read deadline, the concurrency limit, the decoded bounds). Parts come in order from 0; sending the last part again with the same rows (an answer that was lost) is answered as done. Every part must have part 0's columns, in the same order, with the same types. Only the principal that began the upload may send parts (for a task's token, the same attempt); anyone else gets 404.",
+        "operationId": "put_table_upload_part_api_v1_environments__env__namespaces__path__tables__name__uploads__upload_id__parts__number__put",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            },
+            "description": "Dot-joined namespace path."
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            },
+            "description": "Table name."
+          },
+          {
+            "name": "upload_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Upload Id"
+            },
+            "description": "The upload."
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "exclusiveMaximum": 100000,
+              "title": "Number"
+            },
+            "description": "The part's number, from 0."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The parts and rows stored so far.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableUploadPartOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state; the message says what to change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "No part of the request body arrived within the read timeout.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server accepts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server cannot do this right now; ask again after the time in `Retry-After`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads/{upload_id}/commit": {
+      "post": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "Write every part of an upload to the table as one snapshot",
+        "description": "The write's own checks run again (grants, the protected environment, the precondition, the schema rules, `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS`); the audit event and the lineage are recorded with the snapshot. Sending the commit again after a lost answer returns the same result and writes nothing. A commit that fails writes nothing and can be sent again.",
+        "operationId": "commit_table_upload_api_v1_environments__env__namespaces__path__tables__name__uploads__upload_id__commit_post",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            },
+            "description": "Dot-joined namespace path."
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            },
+            "description": "Table name."
+          },
+          {
+            "name": "upload_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Upload Id"
+            },
+            "description": "The upload."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What was written, and how the schema changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplaceOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state; the message says what to change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads/{upload_id}": {
+      "delete": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "Withdraw an open upload; its parts are deleted and nothing is written",
+        "description": "Only the principal that began the upload may withdraw it (for a task's token, the same attempt); anyone else gets 404. An upload whose commit has started cannot be withdrawn (409). An upload that is never committed or withdrawn expires by itself.",
+        "operationId": "abort_table_upload_api_v1_environments__env__namespaces__path__tables__name__uploads__upload_id__delete",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            },
+            "description": "Dot-joined namespace path."
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            },
+            "description": "Table name."
+          },
+          {
+            "name": "upload_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Upload Id"
+            },
+            "description": "The upload."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content."
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state; the message says what to change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/merge": {
       "post": {
         "tags": [
@@ -44188,6 +44754,123 @@
         ],
         "title": "TableTreeOut",
         "description": "The counts of readable tables, by environment and namespace."
+      },
+      "TableUploadIn": {
+        "properties": {
+          "write": {
+            "type": "string",
+            "maxLength": 16,
+            "title": "Write",
+            "default": "replace",
+            "description": "``replace`` (the default) or ``append``; a merge or a history write needs every row at once and is refused."
+          },
+          "expected_snapshot_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Snapshot Id",
+            "description": "The table's current snapshot as the caller read it, or ``none``; the commit writes only while that still holds. ``none`` on a missing table creates it at the commit."
+          },
+          "evolve_schema": {
+            "type": "boolean",
+            "title": "Evolve Schema",
+            "default": false,
+            "description": "Let the table adopt the parts' schema at the commit."
+          },
+          "sources": {
+            "items": {
+              "type": "string",
+              "maxLength": 1280
+            },
+            "type": "array",
+            "maxItems": 64,
+            "title": "Sources",
+            "default": [],
+            "description": "Dotted names of the tables the rows came from; each must exist and be readable."
+          },
+          "source_versions": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Source Versions",
+            "default": {},
+            "description": "The version of each source that is an artifact, by dotted name, when the rows were computed from a specific one."
+          },
+          "break_glass_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Break Glass Reason",
+            "description": "Write to a protected environment outside a run: 10-500 characters, needs `MANAGE_ENVIRONMENT`, audited at the commit."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TableUploadIn",
+        "description": "Request body that begins a table write sent in parts."
+      },
+      "TableUploadOut": {
+        "properties": {
+          "upload_id": {
+            "type": "string",
+            "title": "Upload Id",
+            "description": "The upload's id, for its parts, its commit and its abort."
+          },
+          "part_max_bytes": {
+            "type": "integer",
+            "title": "Part Max Bytes",
+            "description": "The largest body one part may have (`LAKANA_APPEND__MAX_BYTES`)."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At",
+            "description": "When the upload expires unless another part arrives; each part moves it on."
+          }
+        },
+        "type": "object",
+        "required": [
+          "upload_id",
+          "part_max_bytes",
+          "expires_at"
+        ],
+        "title": "TableUploadOut",
+        "description": "A table write sent in parts, just begun."
+      },
+      "TableUploadPartOut": {
+        "properties": {
+          "parts": {
+            "type": "integer",
+            "title": "Parts",
+            "description": "Parts stored so far."
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows",
+            "description": "Rows stored so far."
+          }
+        },
+        "type": "object",
+        "required": [
+          "parts",
+          "rows"
+        ],
+        "title": "TableUploadPartOut",
+        "description": "An upload after one more part."
       },
       "TaskAttemptOut": {
         "properties": {

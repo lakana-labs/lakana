@@ -13,7 +13,8 @@ import contextlib
 import contextvars
 import enum
 import io
-from collections.abc import Generator, Iterator, Mapping, Sequence
+import types
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from datetime import date, datetime
 from typing import Any, Protocol
 
@@ -72,6 +73,7 @@ from lakana.errors import (
     InvalidResponse,
     LakanaConnectionError,
     LakanaError,
+    ServerError,
     ValidationError,
 )
 from lakana.resources.queries import QueryRun
@@ -890,6 +892,278 @@ def _serialize_ipc_stream(table: pa.Table) -> bytes:
         for batch in table.to_batches(max_chunksize=_MAX_APPEND_BATCH_ROWS):
             writer.write_batch(batch)
     return sink.getvalue()
+
+
+def _prepared(data: pa.Table | pa.RecordBatch | object, route: str) -> pa.Table:
+    """Turn the rows of a write into the table the server takes.
+
+    Parameters
+    ----------
+    data
+        The rows, as the caller gave them.
+    route
+        The write's route; only the harness's append, replace or merge carries the record of
+        the files a task read.
+
+    Returns
+    -------
+    pa.Table
+        One chunk per column, view types and nanosecond timestamps converted, with the record
+        of files read only where the route carries it.
+    """
+    table = normalize_view_columns(
+        cast_timestamp_ns_columns_to_us(_coerce_to_table(data))
+    ).combine_chunks()
+    # A key of the record's name the caller's table carried is dropped, so no one sends a
+    # record by accident; only the harness's append, replace or merge carries one.
+    metadata = dict(table.schema.metadata or {})
+    metadata.pop(FILES_READ_KEY.encode(), None)
+    files_read = _FILES_READ.get() if route in _RECORDING_ROUTES else None
+    if files_read is not None:
+        metadata[FILES_READ_KEY.encode()] = files_read
+    return table.replace_schema_metadata(metadata or None)
+
+
+def _part_bodies(table: pa.Table, limit: int) -> Iterator[bytes]:
+    """Serialise rows as one or more Arrow IPC streams, each at most `limit` bytes if it can be.
+
+    A stream over the limit is split in two halves by rows, again and again; a single row over
+    the limit is sent as it is, and the server's 413 says so.
+
+    Parameters
+    ----------
+    table
+        The rows.
+    limit
+        The largest body the server takes.
+
+    Yields
+    ------
+    bytes
+        The bodies, in row order; one for a table without rows.
+    """
+    body = _serialize_ipc_stream(table)
+    if len(body) <= limit or table.num_rows <= 1:
+        yield body
+        return
+    half = table.num_rows // 2
+    yield from _part_bodies(table.slice(0, half), limit)
+    yield from _part_bodies(table.slice(half), limit)
+
+
+_LOST_ANSWER_STATUSES = (502, 503, 504)
+"""Statuses after which a part or a commit is sent once more: the server, or a proxy before it,
+was busy or may have lost the answer. A repeat is answered as done, so sending again is safe."""
+
+
+def _answer_lost(exc: LakanaError) -> bool:
+    """Say whether a part or a commit may be sent once more.
+
+    Parameters
+    ----------
+    exc
+        What the request raised.
+
+    Returns
+    -------
+    bool
+        `True` for a connection that failed or a 502, 503 or 504.
+    """
+    return isinstance(exc, LakanaConnectionError) or (
+        isinstance(exc, ServerError) and exc.status in _LOST_ANSWER_STATUSES
+    )
+
+
+class TableUpload:
+    """A table write sent in parts: more rows than one request may carry, one snapshot.
+
+    Made by `Tables.begin_upload`. Send the rows with `add`, as often as needed, then `commit`.
+    Nothing is visible in the table until the commit, which writes every part as one snapshot
+    (readers see the old rows or the new ones, never a part of them). Use it as a context
+    manager: leaving the block with an error withdraws the upload, so nothing is written.
+
+    The upload expires `LAKANA_TABLES__UPLOAD_TTL_SECONDS` (one hour by default) after its last
+    part; a principal may hold 16 open uploads at once.
+
+    Parameters
+    ----------
+    transport
+        The HTTP transport to send requests through.
+    environment
+        The environment name.
+    qualified_name
+        Dot-joined `"namespace.table"` name.
+    id
+        The upload's id.
+    part_max_bytes
+        The largest body one part may have (`LAKANA_APPEND__MAX_BYTES` of the server).
+    expires_at
+        When the upload expires unless another part arrives.
+    """
+
+    def __init__(
+        self,
+        transport: HttpTransport,
+        environment: str,
+        qualified_name: str,
+        id: str,
+        part_max_bytes: int,
+        expires_at: datetime | None,
+    ) -> None:
+        self._transport = transport
+        self._environment = environment
+        self._qualified_name = qualified_name
+        self.id = id
+        self.part_max_bytes = part_max_bytes
+        self.expires_at = expires_at
+        self._next = 0
+        self._committed = False
+
+    def _path(self, **extra: str) -> dict[str, str]:
+        """Return the path parameters of a request about this upload.
+
+        Parameters
+        ----------
+        **extra
+            Further parameters, such as the part's number.
+
+        Returns
+        -------
+        dict
+            The parameters.
+        """
+        namespace, name = _split_namespace_table(self._qualified_name)
+        return {
+            "env": self._environment,
+            "path": namespace,
+            "name": name,
+            "upload_id": self.id,
+            **extra,
+        }
+
+    def _send_twice(self, send: Callable[[], httpx.Response]) -> httpx.Response:
+        """Send a request, and once more if its answer was lost.
+
+        Parameters
+        ----------
+        send
+            Sends the request.
+
+        Returns
+        -------
+        httpx.Response
+            The answer.
+
+        Raises
+        ------
+        LakanaError
+            What the request raised, unless its answer was lost; then what the second raised.
+        """
+        try:
+            return send()
+        except LakanaError as exc:
+            if not _answer_lost(exc):
+                raise
+        return send()
+
+    def add(self, data: pa.Table | pa.RecordBatch | object) -> None:
+        """Send rows as the next part, or as several parts when they are too large for one.
+
+        Every part must have the same columns, in the same order, with the same types, as the
+        first. A part whose answer was lost is sent once more; the server answers a repeat as
+        done.
+
+        Parameters
+        ----------
+        data
+            The rows: a `pa.Table`, a `pa.RecordBatch`, a Polars DataFrame or anything
+            `pyarrow.table()` accepts.
+
+        Raises
+        ------
+        lakana.errors.ValidationError
+            If the rows have other columns than the first part, or the upload would hold more
+            rows than one write may (`LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS`).
+        lakana.errors.NotFound
+            If the upload expired, was withdrawn, or is not yours.
+        lakana.errors.PayloadTooLarge
+            If a single row is larger than `part_max_bytes`.
+        """
+        for body in _part_bodies(_prepared(data, "tables.upload_part"), self.part_max_bytes):
+            path = self._path(number=str(self._next))
+            self._send_twice(
+                lambda path=path, body=body: self._transport.request(
+                    ROUTES["tables.upload_part"],
+                    path_params=path,
+                    content=body,
+                    headers={"Content-Type": _APPEND_CONTENT_TYPE},
+                    timeout=_APPEND_TIMEOUT_SECONDS,
+                )
+            )
+            self._next += 1
+
+    def commit(self, *, timeout: float = 3600.0) -> WriteResult:
+        """Write every part to the table as one snapshot.
+
+        A commit whose answer was lost is sent once more; the server answers it with the
+        result of the first and writes nothing again.
+
+        Parameters
+        ----------
+        timeout
+            Seconds to wait for the answer; a large upload takes a while to write.
+
+        Returns
+        -------
+        WriteResult
+            What was written, and how the schema changed.
+
+        Raises
+        ------
+        lakana.errors.ValidationError
+            If no part was sent, or the rows do not fit the table.
+        lakana.errors.Conflict
+            If the table changed since `expected_snapshot_id`, or another commit of this
+            upload is running.
+        lakana.errors.PermissionDenied
+            If the write is refused now.
+        lakana.errors.NotFound
+            If the upload expired, was withdrawn, or is not yours.
+        """
+        response = self._send_twice(
+            lambda: self._transport.request(
+                ROUTES["tables.commit_upload"], path_params=self._path(), timeout=timeout
+            )
+        )
+        self._committed = True
+        return _write_result_from_json(response.json())
+
+    def abort(self) -> None:
+        """Withdraw the upload: its parts are deleted and nothing is written.
+
+        Raises
+        ------
+        lakana.errors.NotFound
+            If the upload expired, was withdrawn already, or is not yours.
+        lakana.errors.Conflict
+            If it was committed.
+        """
+        self._transport.request(ROUTES["tables.abort_upload"], path_params=self._path())
+
+    def __enter__(self) -> TableUpload:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: types.TracebackType | None,
+    ) -> None:
+        if exc_type is None or self._committed:
+            return
+        # The first error is the one to see; an upload that cannot be withdrawn expires.
+        with contextlib.suppress(LakanaError):
+            self.abort()
 
 
 _POLARS_SCHEMA_TOO_OLD = (
@@ -2068,6 +2342,92 @@ class Tables:
         )
         return _write_result_from_json(response.json())
 
+    def begin_upload(
+        self,
+        environment: str,
+        qualified_name: str,
+        *,
+        write: str = "replace",
+        evolve_schema: bool = False,
+        sources: Sequence[str] | None = None,
+        source_versions: Mapping[str, int] | None = None,
+        break_glass_reason: str | None = None,
+        expected_snapshot_id: int | str | None = None,
+    ) -> TableUpload:
+        """Begin a write of more rows than one request may carry, committed as one snapshot.
+
+        Send the rows with `TableUpload.add`, as many times as needed (each call is split into
+        parts that fit the server's body limit), then `TableUpload.commit`. Nothing is visible
+        in the table until the commit. Every check the write runs first is run here, so a write
+        you may not make is refused before any rows are sent. Use the upload in a `with` block:
+        leaving it with an error withdraws the upload.
+
+        Parameters
+        ----------
+        environment
+            The environment name.
+        qualified_name
+            Dot-joined `"namespace.table"` name.
+        write
+            ``"replace"`` (the default) replaces every row; ``"append"`` adds the rows. A merge
+            or a history write needs every row at once and is refused.
+        evolve_schema
+            Let the table adopt the rows' schema instead of refusing a mismatch.
+        sources
+            Dotted names of the tables the rows were derived from.
+        source_versions
+            The version of each source that is an artifact, by dotted name, when the rows were
+            computed from a specific one.
+        break_glass_reason
+            Write to a protected environment outside a run: 10-500 characters, needs
+            `MANAGE_ENVIRONMENT`, audited.
+        expected_snapshot_id
+            The table's current snapshot as you read it (`Table.snapshot_id`), or ``"none"``
+            for "no snapshot yet", which also creates a missing table at the commit. The commit
+            writes only while that still holds; otherwise it raises `Conflict`.
+
+        Returns
+        -------
+        TableUpload
+            The open upload.
+
+        Raises
+        ------
+        lakana.errors.NotFound
+            If the table (without ``expected_snapshot_id="none"``) or a source does not exist.
+        lakana.errors.PermissionDenied
+            If you may not write the table or read a source.
+        lakana.errors.Conflict
+            If `expected_snapshot_id` no longer matches, or you hold 16 open uploads.
+        lakana.errors.ValidationError
+            For another write mode, or a malformed source or precondition.
+        """
+        namespace, name = _split_namespace_table(qualified_name)
+        body: dict[str, object] = {
+            "write": write,
+            "evolve_schema": evolve_schema,
+            "sources": list(sources or []),
+            "source_versions": dict(source_versions or {}),
+        }
+        if break_glass_reason is not None:
+            body["break_glass_reason"] = break_glass_reason
+        if expected_snapshot_id is not None:
+            body["expected_snapshot_id"] = str(expected_snapshot_id)
+        response = self._transport.request(
+            ROUTES["tables.begin_upload"],
+            path_params={"env": environment, "path": namespace, "name": name},
+            json=body,
+        )
+        data = response.json()
+        return TableUpload(
+            self._transport,
+            environment,
+            qualified_name,
+            data["upload_id"],
+            data["part_max_bytes"],
+            _when(data.get("expires_at")),
+        )
+
     def upload_limit(self) -> int | None:
         """Ask the server for the largest Arrow body one write may send.
 
@@ -2710,18 +3070,7 @@ class Tables:
             If the write conflicts twice, or once when `retry_conflict` is off.
         """
         namespace, name = _split_namespace_table(qualified_name)
-        table = normalize_view_columns(
-            cast_timestamp_ns_columns_to_us(_coerce_to_table(data))
-        ).combine_chunks()
-        # A key of the record's name the caller's table carried is dropped, so no one sends a
-        # record by accident; only the harness's append, replace or merge carries one.
-        metadata = dict(table.schema.metadata or {})
-        metadata.pop(FILES_READ_KEY.encode(), None)
-        files_read = _FILES_READ.get() if route in _RECORDING_ROUTES else None
-        if files_read is not None:
-            metadata[FILES_READ_KEY.encode()] = files_read
-        table = table.replace_schema_metadata(metadata or None)
-        body = _serialize_ipc_stream(table)
+        body = _serialize_ipc_stream(_prepared(data, route))
         path_params = {"env": environment, "path": namespace, "name": name}
         headers = {"Content-Type": _APPEND_CONTENT_TYPE}
         try:

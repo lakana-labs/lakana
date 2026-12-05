@@ -148,6 +148,20 @@ ROUTES: dict[str, Route] = {
     "tables.replace": Route(
         "PUT", "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/data"
     ),
+    "tables.begin_upload": Route(
+        "POST", "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads"
+    ),
+    "tables.upload_part": Route(
+        "PUT",
+        "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads/{upload_id}/parts/{number}",
+    ),
+    "tables.commit_upload": Route(
+        "POST",
+        "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads/{upload_id}/commit",
+    ),
+    "tables.abort_upload": Route(
+        "DELETE", "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads/{upload_id}"
+    ),
     "tables.load": Route("POST", "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/load"),
     "tables.merge": Route(
         "POST", "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/merge"

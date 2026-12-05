@@ -454,6 +454,34 @@ Returns: `WriteResult`. What was written, and how the schema changed.
 | `lakana.Conflict` | If a second attempt, after one retry, still conflicts; or at once when `expected_snapshot_id` no longer matches. |
 | `lakana.ValidationError` | If `data` doesn't match the table and `evolve_schema` is off. |
 
+### `client.tables.begin_upload`
+
+Signature: `client.tables.begin_upload(environment: str, qualified_name: str, *, write: str = 'replace', evolve_schema: bool = False, sources: Sequence[str] | None = None, source_versions: Mapping[str, int] | None = None, break_glass_reason: str | None = None, expected_snapshot_id: int | str | None = None) -> TableUpload`
+
+Begin a write of more rows than one request may carry, committed as one snapshot.
+
+Send the rows with `TableUpload.add`, as many times as needed (each call is split into parts that fit the server's body limit), then `TableUpload.commit`. Nothing is visible in the table until the commit. Every check the write runs first is run here, so a write you may not make is refused before any rows are sent. Use the upload in a `with` block: leaving it with an error withdraws the upload.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | Dot-joined `"namespace.table"` name. |
+| `write` | `str` | `'replace'` | ``"replace"`` (the default) replaces every row; ``"append"`` adds the rows. A merge or a history write needs every row at once and is refused. |
+| `evolve_schema` | `bool` | `False` | Let the table adopt the rows' schema instead of refusing a mismatch. |
+| `sources` | `Sequence[str] | None` | `None` | Dotted names of the tables the rows were derived from. |
+| `source_versions` | `Mapping[str, int] | None` | `None` | The version of each source that is an artifact, by dotted name, when the rows were computed from a specific one. |
+| `break_glass_reason` | `str | None` | `None` | Write to a protected environment outside a run: 10-500 characters, needs `MANAGE_ENVIRONMENT`, audited. |
+| `expected_snapshot_id` | `int | str | None` | `None` | The table's current snapshot as you read it (`Table.snapshot_id`), or ``"none"`` for "no snapshot yet", which also creates a missing table at the commit. The commit writes only while that still holds; otherwise it raises `Conflict`. |
+
+Returns: `TableUpload`. The open upload.
+
+| Error | When |
+|---|---|
+| `lakana.NotFound` | If the table (without ``expected_snapshot_id="none"``) or a source does not exist. |
+| `lakana.PermissionDenied` | If you may not write the table or read a source. |
+| `lakana.Conflict` | If `expected_snapshot_id` no longer matches, or you hold 16 open uploads. |
+| `lakana.ValidationError` | For another write mode, or a malformed source or precondition. |
+
 ### `client.tables.upload_limit`
 
 Signature: `client.tables.upload_limit() -> int | None`

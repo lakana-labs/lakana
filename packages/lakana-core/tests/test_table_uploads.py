@@ -299,10 +299,12 @@ def test_parts_are_committed_as_one_snapshot(
 ) -> None:
     upload = _begin(service, principal, sources=("bronze.src",))
     for n in range(3):
-        service.add_part(principal, "dev", upload.id, n, _ids(n * 1000, 1000), now=NOW)
+        service.add_part(
+            principal, "dev", upload.table_name, upload.id, n, _ids(n * 1000, 1000), now=NOW
+        )
     assert len(_part_files(tmp_path)) == 3
     before = session.scalars(select(AuditEvent.id)).all()
-    result = service.commit(principal, "dev", upload.id, now=NOW)
+    result = service.commit(principal, "dev", upload.table_name, upload.id, now=NOW)
     assert (result.rows, result.snapshot_id is not None) == (3000, True)
     assert _rows(catalog, principal, "gold.t") == list(range(3000))
     events = session.scalars(select(AuditEvent).where(AuditEvent.id.not_in(before))).all()
@@ -321,9 +323,9 @@ def test_an_append_upload_adds_one_snapshot(
 ) -> None:
     before = _snapshot(catalog, principal, "gold.t")
     upload = _begin(service, principal, write="append", expected_snapshot_id=str(before))
-    service.add_part(principal, "dev", upload.id, 0, _ids(10, 2), now=NOW)
-    service.add_part(principal, "dev", upload.id, 1, _ids(20, 2), now=NOW)
-    result = service.commit(principal, "dev", upload.id, now=NOW)
+    service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(10, 2), now=NOW)
+    service.add_part(principal, "dev", upload.table_name, upload.id, 1, _ids(20, 2), now=NOW)
+    result = service.commit(principal, "dev", upload.table_name, upload.id, now=NOW)
     assert result.rows == 4
     assert _rows(catalog, principal, "gold.t") == [0, 10, 11, 20, 21]
     loaded = catalog.load_table(principal, _ref("gold.t"))
@@ -336,10 +338,10 @@ def test_a_first_run_creates_the_table_at_commit(
     principal: PrincipalRef, catalog: CatalogService, service: TableUploadService
 ) -> None:
     upload = _begin(service, principal, "gold.new", expected_snapshot_id="none")
-    service.add_part(principal, "dev", upload.id, 0, _ids(0, 5), now=NOW)
+    service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(0, 5), now=NOW)
     with pytest.raises(NotFoundError):
         catalog.load_table(principal, _ref("gold.new"))
-    result = service.commit(principal, "dev", upload.id, now=NOW)
+    result = service.commit(principal, "dev", upload.table_name, upload.id, now=NOW)
     assert _rows(catalog, principal, "gold.new") == [0, 1, 2, 3, 4]
     assert result.rows == 5
 
@@ -348,8 +350,8 @@ def test_a_first_append_run_creates_the_table_at_commit(
     principal: PrincipalRef, catalog: CatalogService, service: TableUploadService
 ) -> None:
     upload = _begin(service, principal, "gold.new", write="append", expected_snapshot_id="none")
-    service.add_part(principal, "dev", upload.id, 0, _ids(0, 2), now=NOW)
-    service.commit(principal, "dev", upload.id, now=NOW)
+    service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(0, 2), now=NOW)
+    service.commit(principal, "dev", upload.table_name, upload.id, now=NOW)
     assert _rows(catalog, principal, "gold.new") == [0, 1]
 
 
@@ -358,7 +360,7 @@ def test_nothing_is_visible_before_the_commit(
 ) -> None:
     before = _snapshot(catalog, principal, "gold.t")
     upload = _begin(service, principal)
-    service.add_part(principal, "dev", upload.id, 0, _ids(5, 3), now=NOW)
+    service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(5, 3), now=NOW)
     assert _snapshot(catalog, principal, "gold.t") == before
     assert _rows(catalog, principal, "gold.t") == [0]
 
@@ -370,10 +372,12 @@ def test_a_repeated_commit_returns_the_same_result(
     service: TableUploadService,
 ) -> None:
     upload = _begin(service, principal)
-    service.add_part(principal, "dev", upload.id, 0, _ids(0, 3), now=NOW)
-    first = service.commit(principal, "dev", upload.id, now=NOW)
+    service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(0, 3), now=NOW)
+    first = service.commit(principal, "dev", upload.table_name, upload.id, now=NOW)
     events = len(session.scalars(select(AuditEvent.id)).all())
-    again = service.commit(principal, "dev", upload.id, now=NOW + timedelta(seconds=5))
+    again = service.commit(
+        principal, "dev", upload.table_name, upload.id, now=NOW + timedelta(seconds=5)
+    )
     assert again == first
     assert _snapshot(catalog, principal, "gold.t") == first.snapshot_id
     assert len(session.scalars(select(AuditEvent.id)).all()) == events
@@ -383,11 +387,11 @@ def test_a_commit_in_progress_is_not_run_twice(
     session: Session, principal: PrincipalRef, service: TableUploadService
 ) -> None:
     upload = _begin(service, principal)
-    service.add_part(principal, "dev", upload.id, 0, _ids(0, 3), now=NOW)
+    service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(0, 3), now=NOW)
     session.execute(update(TableUpload).values(committed_at=NOW))
     session.commit()
     with pytest.raises(ConflictError) as caught:
-        service.commit(principal, "dev", upload.id, now=NOW)
+        service.commit(principal, "dev", upload.table_name, upload.id, now=NOW)
     assert str(caught.value) == UPLOAD_COMMITTING.format(upload_id=upload.id, table="gold.t")
 
 
@@ -395,10 +399,10 @@ def test_a_part_with_other_columns_is_refused(
     principal: PrincipalRef, service: TableUploadService
 ) -> None:
     upload = _begin(service, principal)
-    service.add_part(principal, "dev", upload.id, 0, _ids(0, 2), now=NOW)
+    service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(0, 2), now=NOW)
     other = pa.table({"id": pa.array(["a"], pa.string())})
     with pytest.raises(ValidationError) as caught:
-        service.add_part(principal, "dev", upload.id, 1, other, now=NOW)
+        service.add_part(principal, "dev", upload.table_name, upload.id, 1, other, now=NOW)
     assert str(caught.value) == (
         f"Part 1 of upload {upload.id} has other columns than part 0: id is string here, "
         "int64 in part 0. Every part must have the same columns, in the same order, with the "
@@ -406,10 +410,10 @@ def test_a_part_with_other_columns_is_refused(
     )
     extra = _ids(0, 1).append_column("score", pa.array([1.0]))
     with pytest.raises(ValidationError, match="score is new here"):
-        service.add_part(principal, "dev", upload.id, 1, extra, now=NOW)
+        service.add_part(principal, "dev", upload.table_name, upload.id, 1, extra, now=NOW)
     renamed = pa.table({"key": pa.array([1], pa.int64())})
     with pytest.raises(ValidationError, match="id is missing here; key is new here"):
-        service.add_part(principal, "dev", upload.id, 1, renamed, now=NOW)
+        service.add_part(principal, "dev", upload.table_name, upload.id, 1, renamed, now=NOW)
 
 
 def test_parts_in_another_column_order_are_refused(
@@ -417,9 +421,11 @@ def test_parts_in_another_column_order_are_refused(
 ) -> None:
     upload = _begin(service, principal, "gold.new", expected_snapshot_id="none")
     first = pa.table({"a": [1], "b": ["x"]})
-    service.add_part(principal, "dev", upload.id, 0, first, now=NOW)
+    service.add_part(principal, "dev", upload.table_name, upload.id, 0, first, now=NOW)
     with pytest.raises(ValidationError, match="the columns are in another order"):
-        service.add_part(principal, "dev", upload.id, 1, first.select(["b", "a"]), now=NOW)
+        service.add_part(
+            principal, "dev", upload.table_name, upload.id, 1, first.select(["b", "a"]), now=NOW
+        )
 
 
 def test_parts_out_of_order_are_refused(
@@ -427,7 +433,7 @@ def test_parts_out_of_order_are_refused(
 ) -> None:
     upload = _begin(service, principal)
     with pytest.raises(ConflictError) as caught:
-        service.add_part(principal, "dev", upload.id, 1, _ids(0, 2), now=NOW)
+        service.add_part(principal, "dev", upload.table_name, upload.id, 1, _ids(0, 2), now=NOW)
     assert str(caught.value) == UPLOAD_PART_ORDER.format(upload_id=upload.id, expected=0, number=1)
 
 
@@ -435,11 +441,11 @@ def test_a_repeated_last_part_is_answered_as_done(
     session: Session, principal: PrincipalRef, service: TableUploadService
 ) -> None:
     upload = _begin(service, principal)
-    service.add_part(principal, "dev", upload.id, 0, _ids(0, 2), now=NOW)
-    again = service.add_part(principal, "dev", upload.id, 0, _ids(0, 2), now=NOW)
+    service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(0, 2), now=NOW)
+    again = service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(0, 2), now=NOW)
     assert (again.parts, again.rows) == (1, 2)
     with pytest.raises(ConflictError):
-        service.add_part(principal, "dev", upload.id, 0, _ids(0, 3), now=NOW)
+        service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(0, 3), now=NOW)
 
 
 def test_rows_over_max_write_rows_are_refused(
@@ -447,9 +453,9 @@ def test_rows_over_max_write_rows_are_refused(
 ) -> None:
     service = _service(session, catalog, max_rows=5)
     upload = _begin(service, principal)
-    service.add_part(principal, "dev", upload.id, 0, _ids(0, 4), now=NOW)
+    service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(0, 4), now=NOW)
     with pytest.raises(ValidationError) as caught:
-        service.add_part(principal, "dev", upload.id, 1, _ids(4, 2), now=NOW)
+        service.add_part(principal, "dev", upload.table_name, upload.id, 1, _ids(4, 2), now=NOW)
     assert str(caught.value) == UPLOAD_TOO_MANY_ROWS.format(upload_id=upload.id, rows=6, limit=5)
 
 
@@ -476,14 +482,22 @@ def test_another_principal_sees_no_upload(
     session: Session, principal: PrincipalRef, service: TableUploadService
 ) -> None:
     upload = _begin(service, principal)
-    service.add_part(principal, "dev", upload.id, 0, _ids(0, 2), now=NOW)
+    service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(0, 2), now=NOW)
     other = _other_principal(session)
     unknown = uuid.uuid4()
     for upload_id, call in (
-        (upload.id, lambda: service.add_part(other, "dev", upload.id, 1, _ids(0, 2), now=NOW)),
-        (upload.id, lambda: service.commit(other, "dev", upload.id, now=NOW)),
-        (upload.id, lambda: service.abort(other, "dev", upload.id, now=NOW)),
-        (unknown, lambda: service.add_part(principal, "dev", unknown, 0, _ids(0, 2), now=NOW)),
+        (
+            upload.id,
+            lambda: service.add_part(
+                other, "dev", upload.table_name, upload.id, 1, _ids(0, 2), now=NOW
+            ),
+        ),
+        (upload.id, lambda: service.commit(other, "dev", upload.table_name, upload.id, now=NOW)),
+        (upload.id, lambda: service.abort(other, "dev", upload.table_name, upload.id, now=NOW)),
+        (
+            unknown,
+            lambda: service.add_part(principal, "dev", "gold.t", unknown, 0, _ids(0, 2), now=NOW),
+        ),
     ):
         with pytest.raises(NotFoundError) as caught:
             call()
@@ -497,7 +511,7 @@ def test_an_expired_upload_is_not_found(
     upload = _begin(service, principal)
     later = NOW + timedelta(seconds=TTL + 1)
     with pytest.raises(NotFoundError) as caught:
-        service.add_part(principal, "dev", upload.id, 0, _ids(0, 2), now=later)
+        service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(0, 2), now=later)
     assert str(caught.value) == UPLOAD_NOT_FOUND.format(upload_id=upload.id)
 
 
@@ -515,7 +529,7 @@ def test_an_upload_of_another_environment_is_not_found(
     )
     upload = _begin(service, principal)
     with pytest.raises(NotFoundError):
-        service.add_part(principal, "prod", upload.id, 0, _ids(0, 2), now=NOW)
+        service.add_part(principal, "prod", upload.table_name, upload.id, 0, _ids(0, 2), now=NOW)
 
 
 def _attempt(session: Session, principal: PrincipalRef) -> tuple[TaskRun, PrincipalRef]:
@@ -572,8 +586,8 @@ def test_a_task_attempt_commits_its_own_upload(
     task, actor = _attempt(session, principal)
     upload = _begin(service, actor)
     assert (upload.task_run_id, upload.claim) == (task.id, 1)
-    service.add_part(actor, "dev", upload.id, 0, _ids(0, 2), now=NOW)
-    service.commit(actor, "dev", upload.id, now=NOW)
+    service.add_part(actor, "dev", upload.table_name, upload.id, 0, _ids(0, 2), now=NOW)
+    service.commit(actor, "dev", upload.table_name, upload.id, now=NOW)
     assert _rows(catalog, principal, "gold.t") == [0, 1]
 
 
@@ -586,17 +600,17 @@ def test_a_superseded_claim_cannot_commit_its_upload(
 ) -> None:
     task, first = _attempt(session, principal)
     upload = _begin(service, first)
-    service.add_part(first, "dev", upload.id, 0, _ids(0, 2), now=NOW)
+    service.add_part(first, "dev", upload.table_name, upload.id, 0, _ids(0, 2), now=NOW)
     before = _snapshot(catalog, principal, "gold.t")
     _reclaim(session, task, first, 2)
     with pytest.raises(PermissionDenied) as caught:
-        service.commit(first, "dev", upload.id, now=NOW)
+        service.commit(first, "dev", upload.table_name, upload.id, now=NOW)
     assert str(caught.value) == SUPERSEDED_MESSAGE
     assert _snapshot(catalog, principal, "gold.t") == before
     row = session.get(TableUpload, upload.id)
     assert row is not None and row.committed_at is None
     with pytest.raises(PermissionDenied):
-        service.add_part(first, "dev", upload.id, 1, _ids(2, 2), now=NOW)
+        service.add_part(first, "dev", upload.table_name, upload.id, 1, _ids(2, 2), now=NOW)
 
 
 def test_another_attempt_of_the_same_principal_sees_no_upload(
@@ -606,9 +620,9 @@ def test_another_attempt_of_the_same_principal_sees_no_upload(
     upload = _begin(service, first)
     second = _reclaim(session, task, first, 2)
     with pytest.raises(NotFoundError):
-        service.add_part(second, "dev", upload.id, 0, _ids(0, 2), now=NOW)
+        service.add_part(second, "dev", upload.table_name, upload.id, 0, _ids(0, 2), now=NOW)
     with pytest.raises(NotFoundError):
-        service.add_part(principal, "dev", upload.id, 0, _ids(0, 2), now=NOW)
+        service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(0, 2), now=NOW)
 
 
 def test_a_new_claim_clears_the_old_claims_uploads(
@@ -620,15 +634,15 @@ def test_a_new_claim_clears_the_old_claims_uploads(
 ) -> None:
     task, first = _attempt(session, principal)
     old = _begin(service, first)
-    service.add_part(first, "dev", old.id, 0, _ids(0, 2), now=NOW)
+    service.add_part(first, "dev", old.table_name, old.id, 0, _ids(0, 2), now=NOW)
     mine = _begin(service, principal)
     second = _reclaim(session, task, first, 2)
     new = _begin(service, second)
     ids = set(session.scalars(select(TableUpload.id)).all())
     assert ids == {mine.id, new.id}
     assert _part_files(tmp_path) == []
-    service.add_part(second, "dev", new.id, 0, _ids(7, 1), now=NOW)
-    service.commit(second, "dev", new.id, now=NOW)
+    service.add_part(second, "dev", new.table_name, new.id, 0, _ids(7, 1), now=NOW)
+    service.commit(second, "dev", new.table_name, new.id, now=NOW)
     assert _rows(catalog, principal, "gold.t") == [7]
 
 
@@ -637,11 +651,11 @@ def test_a_changed_table_conflicts_at_commit(
 ) -> None:
     before = _snapshot(catalog, principal, "gold.t")
     upload = _begin(service, principal, write="append", expected_snapshot_id=str(before))
-    service.add_part(principal, "dev", upload.id, 0, _ids(5, 1), now=NOW)
+    service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(5, 1), now=NOW)
     catalog.append(principal, _ref("gold.t"), _ids(9, 1))
     moved = _snapshot(catalog, principal, "gold.t")
     with pytest.raises(ConflictError):
-        service.commit(principal, "dev", upload.id, now=NOW)
+        service.commit(principal, "dev", upload.table_name, upload.id, now=NOW)
     assert _snapshot(catalog, principal, "gold.t") == moved
     assert _rows(catalog, principal, "gold.t") == [0, 9]
 
@@ -653,7 +667,7 @@ def test_a_failed_commit_can_be_sent_again(
     service: TableUploadService,
 ) -> None:
     upload = _begin(service, principal, "gold.later", expected_snapshot_id="none")
-    service.add_part(principal, "dev", upload.id, 0, _ids(0, 2), now=NOW)
+    service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(0, 2), now=NOW)
     catalog.write_batches(
         principal,
         _ref("gold.later"),
@@ -662,7 +676,7 @@ def test_a_failed_commit_can_be_sent_again(
         batches=_ids(0, 1).to_batches(),
     )
     with pytest.raises(ConflictError):
-        service.commit(principal, "dev", upload.id, now=NOW)
+        service.commit(principal, "dev", upload.table_name, upload.id, now=NOW)
     row = session.get(TableUpload, upload.id)
     assert row is not None and row.committed_at is None
 
@@ -710,8 +724,8 @@ def test_an_abort_deletes_the_parts(
     session: Session, principal: PrincipalRef, service: TableUploadService, tmp_path: Path
 ) -> None:
     upload = _begin(service, principal)
-    service.add_part(principal, "dev", upload.id, 0, _ids(0, 2), now=NOW)
-    service.abort(principal, "dev", upload.id, now=NOW)
+    service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(0, 2), now=NOW)
+    service.abort(principal, "dev", upload.table_name, upload.id, now=NOW)
     assert _part_files(tmp_path) == []
     assert session.get(TableUpload, upload.id) is None
 
@@ -720,13 +734,13 @@ def test_a_committed_upload_cannot_be_aborted(
     principal: PrincipalRef, service: TableUploadService
 ) -> None:
     upload = _begin(service, principal)
-    service.add_part(principal, "dev", upload.id, 0, _ids(0, 2), now=NOW)
-    service.commit(principal, "dev", upload.id, now=NOW)
+    service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(0, 2), now=NOW)
+    service.commit(principal, "dev", upload.table_name, upload.id, now=NOW)
     with pytest.raises(ConflictError) as caught:
-        service.abort(principal, "dev", upload.id, now=NOW)
+        service.abort(principal, "dev", upload.table_name, upload.id, now=NOW)
     assert str(caught.value) == UPLOAD_COMMITTED.format(upload_id=upload.id)
     with pytest.raises(NotFoundError):
-        service.add_part(principal, "dev", upload.id, 1, _ids(0, 2), now=NOW)
+        service.add_part(principal, "dev", upload.table_name, upload.id, 1, _ids(0, 2), now=NOW)
 
 
 def test_an_empty_upload_cannot_commit(
@@ -734,7 +748,7 @@ def test_an_empty_upload_cannot_commit(
 ) -> None:
     upload = _begin(service, principal)
     with pytest.raises(ValidationError) as caught:
-        service.commit(principal, "dev", upload.id, now=NOW)
+        service.commit(principal, "dev", upload.table_name, upload.id, now=NOW)
     assert str(caught.value) == UPLOAD_EMPTY.format(upload_id=upload.id)
 
 
@@ -742,8 +756,8 @@ def test_a_part_without_rows_still_writes_the_columns(
     principal: PrincipalRef, catalog: CatalogService, service: TableUploadService
 ) -> None:
     upload = _begin(service, principal, "gold.empty", expected_snapshot_id="none")
-    service.add_part(principal, "dev", upload.id, 0, _ids(0, 0), now=NOW)
-    result = service.commit(principal, "dev", upload.id, now=NOW)
+    service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(0, 0), now=NOW)
+    result = service.commit(principal, "dev", upload.table_name, upload.id, now=NOW)
     assert result.rows == 0
     loaded = catalog.load_table(principal, _ref("gold.empty"))
     assert [f.name for f in loaded.metadata.schema().fields] == ["id"]
@@ -770,13 +784,13 @@ def test_expired_uploads_and_their_parts_are_swept(
     tmp_path: Path,
 ) -> None:
     open_one = _begin(service, principal)
-    service.add_part(principal, "dev", open_one.id, 0, _ids(0, 2), now=NOW)
+    service.add_part(principal, "dev", open_one.table_name, open_one.id, 0, _ids(0, 2), now=NOW)
     committed = _begin(service, principal)
-    service.add_part(principal, "dev", committed.id, 0, _ids(0, 2), now=NOW)
-    service.commit(principal, "dev", committed.id, now=NOW)
+    service.add_part(principal, "dev", committed.table_name, committed.id, 0, _ids(0, 2), now=NOW)
+    service.commit(principal, "dev", committed.table_name, committed.id, now=NOW)
     almost = NOW + timedelta(seconds=TTL - 1)
     fresh = _begin(service, principal, now=almost)
-    service.add_part(principal, "dev", fresh.id, 0, _ids(0, 2), now=almost)
+    service.add_part(principal, "dev", fresh.table_name, fresh.id, 0, _ids(0, 2), now=almost)
     swept = sweep_table_uploads(
         session, StorageResolver(session), now=NOW + timedelta(seconds=TTL + 1)
     )
@@ -803,9 +817,9 @@ def test_a_part_keeps_an_upload_alive(
     upload = _begin(service, principal)
     for n in range(3):
         at = NOW + timedelta(seconds=(n + 1) * (TTL - 10))
-        service.add_part(principal, "dev", upload.id, n, _ids(n, 1), now=at)
+        service.add_part(principal, "dev", upload.table_name, upload.id, n, _ids(n, 1), now=at)
     at = NOW + timedelta(seconds=4 * (TTL - 10))
-    result = service.commit(principal, "dev", upload.id, now=at)
+    result = service.commit(principal, "dev", upload.table_name, upload.id, now=at)
     assert result.rows == 3
 
 
@@ -821,19 +835,23 @@ def test_a_part_that_allows_missing_values_unlike_part_0_is_refused(
 ) -> None:
     upload = _begin(service, principal, "gold.new", expected_snapshot_id="none")
     strict = pa.schema([pa.field("id", pa.int64(), nullable=False)])
-    service.add_part(principal, "dev", upload.id, 0, _ids(0, 1).cast(strict), now=NOW)
+    service.add_part(
+        principal, "dev", upload.table_name, upload.id, 0, _ids(0, 1).cast(strict), now=NOW
+    )
     with pytest.raises(ValidationError, match="id allows missing values here, unlike part 0"):
-        service.add_part(principal, "dev", upload.id, 1, _ids(1, 1), now=NOW)
+        service.add_part(principal, "dev", upload.table_name, upload.id, 1, _ids(1, 1), now=NOW)
 
 
 def test_a_part_that_does_not_allow_missing_values_unlike_part_0_is_refused(
     principal: PrincipalRef, service: TableUploadService
 ) -> None:
     upload = _begin(service, principal, "gold.new", expected_snapshot_id="none")
-    service.add_part(principal, "dev", upload.id, 0, _ids(0, 1), now=NOW)
+    service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(0, 1), now=NOW)
     strict = pa.schema([pa.field("id", pa.int64(), nullable=False)])
     with pytest.raises(ValidationError, match="id does not allow missing values here"):
-        service.add_part(principal, "dev", upload.id, 1, _ids(1, 1).cast(strict), now=NOW)
+        service.add_part(
+            principal, "dev", upload.table_name, upload.id, 1, _ids(1, 1).cast(strict), now=NOW
+        )
 
 
 def test_an_upload_holds_at_most_the_most_parts(
@@ -841,9 +859,9 @@ def test_an_upload_holds_at_most_the_most_parts(
 ) -> None:
     monkeypatch.setattr("lakana_core.catalog.table_uploads.MAX_UPLOAD_PARTS", 1)
     upload = _begin(service, principal)
-    service.add_part(principal, "dev", upload.id, 0, _ids(0, 1), now=NOW)
+    service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(0, 1), now=NOW)
     with pytest.raises(ValidationError) as caught:
-        service.add_part(principal, "dev", upload.id, 1, _ids(1, 1), now=NOW)
+        service.add_part(principal, "dev", upload.table_name, upload.id, 1, _ids(1, 1), now=NOW)
     assert str(caught.value) == UPLOAD_TOO_MANY_PARTS.format(upload_id=upload.id)
 
 
@@ -867,7 +885,7 @@ def test_a_copy_of_a_part_that_lands_first_answers_the_part_as_done(
         return real(data)
 
     monkeypatch.setattr(table_uploads, "_ipc_file", first_copy_lands)
-    done = service.add_part(principal, "dev", upload.id, 0, _ids(0, 2), now=NOW)
+    done = service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(0, 2), now=NOW)
     assert (done.parts, done.rows) == (1, 2)
 
 
@@ -879,7 +897,7 @@ def test_two_commits_at_once_write_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     upload = _begin(service, principal)
-    service.add_part(principal, "dev", upload.id, 0, _ids(0, 2), now=NOW)
+    service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(0, 2), now=NOW)
     before = _snapshot(catalog, principal, "gold.t")
     real = catalog.resolve_lineage_sources
 
@@ -889,7 +907,7 @@ def test_two_commits_at_once_write_once(
 
     monkeypatch.setattr(catalog, "resolve_lineage_sources", other_commit_starts)
     with pytest.raises(ConflictError) as caught:
-        service.commit(principal, "dev", upload.id, now=NOW)
+        service.commit(principal, "dev", upload.table_name, upload.id, now=NOW)
     assert str(caught.value) == UPLOAD_COMMITTING.format(upload_id=upload.id, table="gold.t")
     assert _snapshot(catalog, principal, "gold.t") == before
 
@@ -909,10 +927,10 @@ def test_a_repeated_commit_returns_the_schema_change(
         now=NOW,
     )
     wider = _ids(0, 1).append_column("score", pa.array([1.5]))
-    service.add_part(principal, "dev", upload.id, 0, wider, now=NOW)
-    first = service.commit(principal, "dev", upload.id, now=NOW)
+    service.add_part(principal, "dev", upload.table_name, upload.id, 0, wider, now=NOW)
+    first = service.commit(principal, "dev", upload.table_name, upload.id, now=NOW)
     assert not first.schema_diff.is_empty()
-    assert service.commit(principal, "dev", upload.id, now=NOW) == first
+    assert service.commit(principal, "dev", upload.table_name, upload.id, now=NOW) == first
 
 
 def test_parts_that_cannot_be_deleted_after_the_commit_are_left_to_the_sweep(
@@ -925,13 +943,13 @@ def test_parts_that_cannot_be_deleted_after_the_commit_are_left_to_the_sweep(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     upload = _begin(service, principal)
-    service.add_part(principal, "dev", upload.id, 0, _ids(3, 1), now=NOW)
+    service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(3, 1), now=NOW)
 
     def unreachable(*args: object) -> None:
         raise StorageUnavailableError("the store is down")
 
     monkeypatch.setattr(table_uploads, "_delete_parts", unreachable)
-    result = service.commit(principal, "dev", upload.id, now=NOW)
+    result = service.commit(principal, "dev", upload.table_name, upload.id, now=NOW)
     assert result.rows == 1
     assert _rows(catalog, principal, "gold.t") == [3]
     assert f"committed table upload {upload.id} (StorageUnavailableError)" in caplog.text
@@ -952,7 +970,7 @@ def test_an_upload_whose_parts_cannot_be_deleted_expires_for_the_sweep(
 ) -> None:
     task, first = _attempt(session, principal)
     old = _begin(service, first)
-    service.add_part(first, "dev", old.id, 0, _ids(0, 2), now=NOW)
+    service.add_part(first, "dev", old.table_name, old.id, 0, _ids(0, 2), now=NOW)
     second = _reclaim(session, task, first, 2)
 
     def unreachable(*args: object) -> None:
@@ -988,3 +1006,27 @@ def test_a_bound_scope_without_a_run_context_is_refused(
     with pytest.raises(PermissionDenied) as caught:
         _begin(service, headless)
     assert str(caught.value) == SUPERSEDED_MESSAGE
+
+
+def test_an_upload_is_not_found_under_another_table(
+    principal: PrincipalRef, service: TableUploadService
+) -> None:
+    upload = _begin(service, principal)
+    with pytest.raises(NotFoundError) as caught:
+        service.add_part(principal, "dev", "bronze.src", upload.id, 0, _ids(0, 1), now=NOW)
+    assert str(caught.value) == UPLOAD_NOT_FOUND.format(upload_id=upload.id)
+
+
+def test_a_part_is_checked_before_its_body_is_read(
+    principal: PrincipalRef, service: TableUploadService
+) -> None:
+    upload = _begin(service, principal)
+    service.check_part(principal, "dev", "gold.t", upload.id, 0, now=NOW)
+    service.add_part(principal, "dev", "gold.t", upload.id, 0, _ids(0, 1), now=NOW)
+    service.check_part(principal, "dev", "gold.t", upload.id, 0, now=NOW)
+    service.check_part(principal, "dev", "gold.t", upload.id, 1, now=NOW)
+    with pytest.raises(ConflictError) as caught:
+        service.check_part(principal, "dev", "gold.t", upload.id, 3, now=NOW)
+    assert str(caught.value) == UPLOAD_PART_ORDER.format(upload_id=upload.id, expected=1, number=3)
+    with pytest.raises(NotFoundError):
+        service.check_part(principal, "dev", "gold.t", uuid.uuid4(), 0, now=NOW)

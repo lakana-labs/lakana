@@ -1212,6 +1212,74 @@ class ReplaceOut(BaseModel):
     schema_diff: dict[str, list[dict[str, str]]] | None = None
 
 
+class TableUploadIn(BaseModel):
+    """Request body that begins a table write sent in parts.
+
+    Parameters
+    ----------
+    write
+        ``replace`` (the default) or ``append``; a merge or a history write needs every row at
+        once and is refused.
+    expected_snapshot_id
+        The table's current snapshot as the caller read it, or ``none``; the commit writes only
+        while that still holds. ``none`` on a missing table creates it at the commit.
+    evolve_schema
+        Let the table adopt the parts' schema at the commit.
+    sources
+        Dotted names of the tables the rows came from; each must exist and be readable.
+    source_versions
+        The version of each source that is an artifact, by dotted name, when the rows were
+        computed from a specific one.
+    break_glass_reason
+        Write to a protected environment outside a run: 10-500 characters, needs
+        `MANAGE_ENVIRONMENT`, audited at the commit.
+    """
+
+    write: str = Field(default="replace", max_length=16)
+    expected_snapshot_id: str | None = Field(default=None, max_length=64)
+    evolve_schema: bool = False
+    sources: list[Annotated[str, Field(max_length=MAX_SOURCE_NAME)]] = Field(
+        default=[], max_length=MAX_SOURCE_VERSIONS
+    )
+    source_versions: dict[str, int] = Field(default={}, max_length=MAX_SOURCE_VERSIONS)
+    break_glass_reason: str | None = Field(default=None, max_length=500)
+
+    model_config = {"extra": "forbid"}
+
+
+class TableUploadOut(BaseModel):
+    """A table write sent in parts, just begun.
+
+    Parameters
+    ----------
+    upload_id
+        The upload's id, for its parts, its commit and its abort.
+    part_max_bytes
+        The largest body one part may have (`LAKANA_APPEND__MAX_BYTES`).
+    expires_at
+        When the upload expires unless another part arrives; each part moves it on.
+    """
+
+    upload_id: str
+    part_max_bytes: int
+    expires_at: datetime
+
+
+class TableUploadPartOut(BaseModel):
+    """An upload after one more part.
+
+    Parameters
+    ----------
+    parts
+        Parts stored so far.
+    rows
+        Rows stored so far.
+    """
+
+    parts: int
+    rows: int
+
+
 class TermRefOut(BaseModel):
     """A short reference to a term, as a table or column shows it.
 

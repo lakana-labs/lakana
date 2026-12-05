@@ -1174,7 +1174,7 @@ class TableUndoConfig(BaseModel):
         because of its retention, and the default window of `lakana table expiring` (default 7; 0
         to 3,650). 0 turns the warning off.
     upload_ttl_seconds
-        How long a table write sent in parts (`Tables.begin_upload` of the SDK) stays open after
+        How long a table write sent in parts (the SDK's `begin_upload`) stays open after
         its last part, and how long its commit can be repeated (default 3,600; 60 to 604,800).
         Each part starts the period again, so a long run that keeps sending parts keeps its
         upload. An upload that passes it is deleted with its parts by the worker's sweep, and
@@ -1211,7 +1211,7 @@ class QueryLimitsConfig(BaseModel):
         Some operations go beyond it. Keep it well below the memory limit of the worker.
     max_write_rows
         Most rows one write run may write. A run that passes it fails and removes every file it
-        wrote.
+        wrote. It also bounds a table write sent in parts: a part that would pass it is refused.
     timeout_seconds
         Longest one query may run, in seconds. For a write it includes the time to store the
         result, so a slow object store can fail a write with the time-limit message. At the limit

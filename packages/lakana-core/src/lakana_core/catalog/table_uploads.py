@@ -492,6 +492,7 @@ class TableUploadService:
         self,
         p: PrincipalRef,
         environment: str,
+        table: str,
         upload_id: uuid.UUID,
         now: datetime,
         *,
@@ -505,6 +506,8 @@ class TableUploadService:
             The caller.
         environment
             The environment the request names.
+        table
+            The table's dotted name, as the request names it.
         upload_id
             The upload the request names.
         now
@@ -536,6 +539,7 @@ class TableUploadService:
         if (
             found is None
             or found[1] != environment
+            or found[0].table_name != TableRef.from_dotted(environment, table).dotted()
             or found[0].principal_id != p.id
             or found[0].expires_at <= now
             or (found[0].task_run_id, found[0].claim) != attempt
@@ -562,10 +566,55 @@ class TableUploadService:
         """
         return dataclasses.replace(p, break_glass_reason=upload.break_glass_reason)
 
+    def check_part(
+        self,
+        p: PrincipalRef,
+        environment: str,
+        table: str,
+        upload_id: uuid.UUID,
+        number: int,
+        *,
+        now: datetime,
+    ) -> None:
+        """Refuse a part before its body is read: an upload the caller may not use, or out of order.
+
+        A repeat of the last part passes; `add_part` answers it.
+
+        Parameters
+        ----------
+        p
+            The caller.
+        environment
+            The environment the request names.
+        table
+            The table's dotted name, as the request names it.
+        upload_id
+            The upload.
+        number
+            The part's number.
+        now
+            The time.
+
+        Raises
+        ------
+        NotFoundError
+            `UPLOAD_NOT_FOUND`.
+        ConflictError
+            `UPLOAD_PART_ORDER`.
+        """
+        upload = self._open(p, environment, table, upload_id, now)
+        expected = upload.parts
+        self._session.rollback()
+        if number not in (expected, expected - 1):
+            raise ConflictError(
+                UPLOAD_PART_ORDER.format(upload_id=upload_id, expected=expected, number=number)
+            )
+
     def add_part(
         self,
         p: PrincipalRef,
         environment: str,
+        table: str,
         upload_id: uuid.UUID,
         number: int,
         data: pa.Table,
@@ -588,6 +637,8 @@ class TableUploadService:
             The caller, who must have begun the upload (the same attempt, for a task).
         environment
             The environment the request names.
+        table
+            The table's dotted name, as the request names it.
         upload_id
             The upload.
         number
@@ -613,7 +664,7 @@ class TableUploadService:
         PermissionDenied
             If the guard refuses the write now (a superseded attempt, a lost break glass).
         """
-        upload = self._open(p, environment, upload_id, now)
+        upload = self._open(p, environment, table, upload_id, now)
         if number == upload.parts - 1 and data.num_rows == upload.last_part_rows:
             self._session.rollback()
             return upload
@@ -674,11 +725,11 @@ class TableUploadService:
         )
         self._session.commit()
         if rowcount(moved) != 1:
-            return self.add_part(p, environment, upload_id, number, data, now=now)
-        return self._open(p, environment, upload_id, now)
+            return self.add_part(p, environment, table, upload_id, number, data, now=now)
+        return self._open(p, environment, table, upload_id, now)
 
     def commit(
-        self, p: PrincipalRef, environment: str, upload_id: uuid.UUID, *, now: datetime
+        self, p: PrincipalRef, environment: str, table: str, upload_id: uuid.UUID, *, now: datetime
     ) -> WriteResult:
         """Write every part of an upload to its table as one snapshot.
 
@@ -696,6 +747,8 @@ class TableUploadService:
             The caller, who must have begun the upload (the same attempt, for a task).
         environment
             The environment the request names.
+        table
+            The table's dotted name, as the request names it.
         upload_id
             The upload.
         now
@@ -717,7 +770,7 @@ class TableUploadService:
         PermissionDenied
             If the write is refused (grants, the guard, a superseded attempt).
         """
-        upload = self._open(p, environment, upload_id, now, committed=True)
+        upload = self._open(p, environment, table, upload_id, now, committed=True)
         if upload.committed_at is not None:
             self._session.rollback()
             if upload.committed_rows is None or upload.table_id is None:
@@ -831,7 +884,7 @@ class TableUploadService:
                 yield reader.get_batch(index)
 
     def abort(
-        self, p: PrincipalRef, environment: str, upload_id: uuid.UUID, *, now: datetime
+        self, p: PrincipalRef, environment: str, table: str, upload_id: uuid.UUID, *, now: datetime
     ) -> None:
         """Withdraw an open upload: delete its parts and its row.
 
@@ -841,6 +894,8 @@ class TableUploadService:
             The caller, who must have begun the upload (the same attempt, for a task).
         environment
             The environment the request names.
+        table
+            The table's dotted name, as the request names it.
         upload_id
             The upload.
         now
@@ -853,7 +908,7 @@ class TableUploadService:
         ConflictError
             `UPLOAD_COMMITTED` once its commit has started.
         """
-        upload = self._open(p, environment, upload_id, now, committed=True)
+        upload = self._open(p, environment, table, upload_id, now, committed=True)
         if upload.committed_at is not None:
             self._session.rollback()
             raise ConflictError(UPLOAD_COMMITTED.format(upload_id=upload_id))

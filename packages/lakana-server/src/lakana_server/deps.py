@@ -26,6 +26,7 @@ from lakana_core.catalog.saved_queries import SavedQueryService
 from lakana_core.catalog.search import CatalogSearch
 from lakana_core.catalog.service import CatalogService
 from lakana_core.catalog.table_listing import TableListing
+from lakana_core.catalog.table_uploads import TableUploadService
 from lakana_core.ci_oidc.exchange import TOKEN_PREFIX as CI_TOKEN_PREFIX
 from lakana_core.ci_oidc.exchange import CiTokenService
 from lakana_core.ci_oidc.rules import CiTrustRuleService
@@ -1155,6 +1156,45 @@ def get_graph_service(
         fields_of=lambda table_id, seconds: current_fields(
             session, storage, table_id, timeout=seconds
         ),
+    )
+
+
+def get_table_upload_service(
+    request: Request,
+    session: Session = Depends(get_session),
+    catalog: CatalogService = Depends(get_catalog),
+    authz: AuthorizationService = Depends(get_grant_authorization),
+    key_provider: KeyProvider = Depends(get_key_provider),
+) -> TableUploadService:
+    """Build the service of table writes sent in parts, for the current request.
+
+    Parameters
+    ----------
+    request
+        The current request, for `LAKANA_TABLES__UPLOAD_TTL_SECONDS` and
+        `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS`.
+    session
+        The request's session, which `catalog` shares.
+    catalog
+        The request's catalog service, which runs the checks and the write.
+    authz
+        The request's authorization service.
+    key_provider
+        Decrypts a secret-backed environment's storage credentials.
+
+    Returns
+    -------
+    TableUploadService
+        The service.
+    """
+    settings = request.app.state.settings
+    return TableUploadService(
+        session,
+        catalog,
+        StorageResolver(session, key_provider),
+        authz,
+        ttl_seconds=settings.tables.upload_ttl_seconds,
+        max_rows=settings.query_limits.max_write_rows,
     )
 
 
