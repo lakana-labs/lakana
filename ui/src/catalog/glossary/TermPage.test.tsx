@@ -55,7 +55,9 @@ describe("TermPage", () => {
     expect(scope.getByText("finance")).toBeInTheDocument();
     expect(scope.getByText("sales-project")).toBeInTheDocument();
     expect(scope.getByText("Related terms").parentElement).toHaveClass("fact-list");
-    expect(document.title).toBe("Net revenue · Lakana");
+    await waitFor(() => {
+      expect(document.title).toBe("Net revenue · Lakana");
+    });
   });
 
   it("says None for a term without synonyms", async () => {

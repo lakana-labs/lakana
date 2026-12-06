@@ -82,7 +82,9 @@ describe("the Jobs screen", () => {
 
     await router.navigate("/jobs/runs");
     expect(await screen.findByRole("heading", { level: 1, name: "Runs" })).toBeInTheDocument();
-    expect(document.title).toBe("Runs · Lakana");
+    await waitFor(() => {
+      expect(document.title).toBe("Runs · Lakana");
+    });
     expect(
       within(screen.getByRole("navigation", { name: "Jobs views" })).getByRole("link", {
         name: "Runs",

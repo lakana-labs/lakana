@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { areasFor } from "../shell/areas";
@@ -184,7 +184,9 @@ describe("ConnectRepository", () => {
       "aria-current",
       "page",
     );
-    expect(document.title).toBe("Connect a repository · Lakana");
+    await waitFor(() => {
+      expect(document.title).toBe("Connect a repository · Lakana");
+    });
   });
 
   it("is not available to a person who is not an administrator", async () => {
