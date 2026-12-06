@@ -53,7 +53,12 @@ from lakana_core.policy.resolver import PolicyResolver
 from lakana_core.projects.browse import browse_url
 from lakana_core.projects.credential_scan import ScanRecord, hidden_message, text_key
 from lakana_core.projects.credential_texts import TextHider, stored_spans
-from lakana_core.projects.manifest import VERSIONED_OUTPUTS, entry_output, manifest_assets
+from lakana_core.projects.manifest import (
+    VERSIONED_OUTPUTS,
+    entry_output,
+    manifest_assets,
+    manifest_tracking,
+)
 from lakana_core.projects.source_map import (
     GATE_VERSION,
     SOURCE_FILE_MAX_BYTES,
@@ -316,11 +321,13 @@ def _manifest_path(manifest: object, dotted: str) -> str | None:
     Returns
     -------
     str or None
-        The asset's path, or `None` when no well-formed entry names the table.
+        The asset's path, or `None` when no well-formed entry names the table. A model's table
+        of params or metrics has the path of the model's asset.
     """
     assets = manifest.get("assets") if isinstance(manifest, Mapping) else None
+    model = manifest_tracking(manifest).get(dotted)
     for entry in assets if isinstance(assets, list) else []:
-        if isinstance(entry, Mapping) and entry.get("table") == dotted:
+        if isinstance(entry, Mapping) and entry.get("table") in (dotted, model):
             path = entry.get("path")
             return path if isinstance(path, str) else None
     return None
@@ -344,6 +351,31 @@ class DefiningFile(NamedTuple):
     output: Literal["table", "view", "artifact"]
 
 
+def _current_manifests(session: Session, environment_id: uuid.UUID) -> list[tuple[object, str]]:
+    """Read the manifest of every current deployment of an environment, by repository name.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    environment_id
+        The environment.
+
+    Returns
+    -------
+    list of tuple
+        Each current project version's manifest and its repository's name, by name.
+    """
+    rows = session.execute(
+        select(JobVersion.manifest_json, Repository.name)
+        .join(EnvironmentDeployment, EnvironmentDeployment.current_job_version_id == JobVersion.id)
+        .join(Repository, Repository.id == EnvironmentDeployment.repository_id)
+        .where(EnvironmentDeployment.environment_id == environment_id)
+        .order_by(Repository.name)
+    ).all()
+    return [(row.manifest_json, row.name) for row in rows]
+
+
 def deployed_entries(
     session: Session, environment_id: uuid.UUID
 ) -> dict[str, tuple[DefiningFile, Mapping[str, object]]]:
@@ -364,16 +396,27 @@ def deployed_entries(
     dict
         Dotted asset name to its `DefiningFile` and the manifest entry it came from.
     """
-    versions = session.execute(
-        select(JobVersion.manifest_json, Repository.name)
-        .join(EnvironmentDeployment, EnvironmentDeployment.current_job_version_id == JobVersion.id)
-        .join(Repository, Repository.id == EnvironmentDeployment.repository_id)
-        .where(EnvironmentDeployment.environment_id == environment_id)
-        .order_by(Repository.name)
-    ).all()
+    return _entries_of(_current_manifests(session, environment_id))
+
+
+def _entries_of(
+    manifests: list[tuple[object, str]],
+) -> dict[str, tuple[DefiningFile, Mapping[str, object]]]:
+    """Index the assets of current deployments' manifests (`deployed_entries`).
+
+    Parameters
+    ----------
+    manifests
+        `_current_manifests`.
+
+    Returns
+    -------
+    dict
+        Dotted asset name to its `DefiningFile` and entry; the first repository wins.
+    """
     found: dict[str, tuple[DefiningFile, Mapping[str, object]]] = {}
-    for version in versions:
-        for dotted, entry in manifest_assets(version.manifest_json).items():
+    for manifest, repository in manifests:
+        for dotted, entry in manifest_assets(manifest).items():
             path = entry.get("path")
             if dotted in found or not isinstance(path, str):
                 continue
@@ -384,12 +427,56 @@ def deployed_entries(
                 if entry.get("materialize") == "view"
                 else "table"
             )
-            found[dotted] = (DefiningFile(version.name, path, output), entry)
+            found[dotted] = (DefiningFile(repository, path, output), entry)
+    return found
+
+
+def deployed_tracking(session: Session, environment_id: uuid.UUID) -> dict[str, str]:
+    """Map the tables the environment's deployed models write their params and metrics to.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    environment_id
+        The environment.
+
+    Returns
+    -------
+    dict
+        Dotted tracking table (``<model>__params``, ``<model>__metrics``) to its dotted model,
+        for every model asset a current deployment declares; repositories by name, the first
+        wins.
+    """
+    return _tracking_of(_current_manifests(session, environment_id))
+
+
+def _tracking_of(manifests: list[tuple[object, str]]) -> dict[str, str]:
+    """Map the tracking tables of current deployments' manifests (`deployed_tracking`).
+
+    Parameters
+    ----------
+    manifests
+        `_current_manifests`.
+
+    Returns
+    -------
+    dict
+        Dotted tracking table to its dotted model; the first repository wins.
+    """
+    found: dict[str, str] = {}
+    for manifest, _ in manifests:
+        for name, model in manifest_tracking(manifest).items():
+            found.setdefault(name, model)
     return found
 
 
 def deployed_definitions(session: Session, environment_id: uuid.UUID) -> dict[str, DefiningFile]:
     """Map every declared asset name to the file that declares it.
+
+    A model's tables of params and metrics (`deployed_tracking`) are declared by the model's
+    file, as tables: so a deployed project owns them (`owned_by_git`), only git drops them, and
+    when the model leaves the project they are orphans.
 
     Parameters
     ----------
@@ -403,7 +490,14 @@ def deployed_definitions(session: Session, environment_id: uuid.UUID) -> dict[st
     dict
         Dotted asset name to its `DefiningFile`.
     """
-    return {name: file for name, (file, _) in deployed_entries(session, environment_id).items()}
+    manifests = _current_manifests(session, environment_id)
+    entries = _entries_of(manifests)
+    found = {name: file for name, (file, _) in entries.items()}
+    for name, model in _tracking_of(manifests).items():
+        declared = entries.get(model)
+        if name not in found and declared is not None:
+            found[name] = declared[0]._replace(output="table")
+    return found
 
 
 def defining_file(session: Session, environment_id: uuid.UUID, dotted: str) -> DefiningFile | None:

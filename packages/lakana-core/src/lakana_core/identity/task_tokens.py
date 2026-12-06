@@ -60,6 +60,7 @@ from lakana_core.pagination import (
 from lakana_core.projects.manifest import (
     entry_keep_versions,
     entry_output,
+    entry_tracking,
     entry_training_sets,
     python_entry,
     read_entry_connections,
@@ -443,6 +444,7 @@ def _resolve_bound(
         connections=connections.names if connections.readable else (),
         connections_readable=connections.readable,
         repository="" if repository is None else repository.name,
+        tracking=entry_tracking(entry),
     )
 
 

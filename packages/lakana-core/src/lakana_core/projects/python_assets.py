@@ -36,6 +36,7 @@ from lakana_core.projects.asset_model import (
     key_issues,
     model_issues,
     stores_artifact,
+    tracking_names,
     write_choice_message,
     write_rule_issues,
 )
@@ -47,6 +48,7 @@ from lakana_core.projects.frontmatter import (
     unsafe_identifier,
 )
 from lakana_core.projects.issues import ProjectIssue
+from lakana_core.projects.layers import layer_of
 from lakana_core.projects.project_config import AssetDefaults, pydantic_issues
 
 PYTHON_SOURCE_PREFIX = "python:sha256:"
@@ -187,6 +189,11 @@ _YIELDS_WRITE = (
 _YIELDS_ARTIFACT = (
     "an artifact asset returns one path; it cannot yield. Return the path, or write a table"
 )
+MODEL_OUTSIDE_LAYERS = (
+    "a model's params and metrics are written to the tables {params} and {metrics}, and tables "
+    "live under bronze, silver or gold; put the model under one of them, such as gold.{name}"
+)
+"""The refusal of a model asset whose namespace could hold no table (`lakana_core.ml.tracking`)."""
 _YIELDS_MODEL = (
     "a model asset returns one lakana.Model; it cannot yield. Return the model, or write a table"
 )
@@ -1711,6 +1718,17 @@ def parse_python_asset(
                 line,
                 f"an artifact asset cannot read its own artifact ({asset.table}); "
                 "remove it from inputs",
+            )
+        )
+    if output == "model" and layer_of(asset.table) is None:
+        params, metrics = tracking_names(asset.table)
+        issues.append(
+            ProjectIssue(
+                path,
+                line,
+                MODEL_OUTSIDE_LAYERS.format(
+                    params=params, metrics=metrics, name=asset.table.rpartition(".")[2]
+                ),
             )
         )
     if own is not None:

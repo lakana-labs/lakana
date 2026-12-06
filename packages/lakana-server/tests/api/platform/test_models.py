@@ -343,6 +343,23 @@ def test_a_model_version_is_shown_with_its_record(trained: TestClient) -> None:
     )
 
 
+def test_an_untracked_version_says_so(trained: TestClient) -> None:
+    """A version whose params and metrics are not rows in SQL says so.
+
+    `models.churn` is in no layer, so no table can hold them; the version is stored all the same.
+    """
+    body = trained.get(f"{_MODELS}/versions/1", headers=AUTH_HEADER).json()
+    assert body["tracked"] is False
+    (listed,) = trained.get(f"{_MODELS}/versions", headers=AUTH_HEADER).json()
+    assert listed["tracked"] is False
+    assert (
+        trained.get(
+            f"{_ENV}/namespaces/models/tables/churn__params", headers=AUTH_HEADER
+        ).status_code
+        == 404
+    )
+
+
 def test_a_reader_sees_only_the_tables_it_may_read(trained: TestClient) -> None:
     """A table is named only to its readers; a policy is told only to those who may see policies."""
     for namespace, table in (("silver", "rows"), ("silver", "customers"), ("gold", "base")):

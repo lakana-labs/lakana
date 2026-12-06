@@ -122,7 +122,10 @@ def model_version_from_json(data: dict[str, Any]) -> ModelVersion:
         If a field a model version always has is missing or has the wrong type.
     """
     artifact = version_from_json(data)
-    if not isinstance(data.get("runs_code"), bool):
+    tracked = data.get("tracked")
+    if not isinstance(data.get("runs_code"), bool) or not (
+        tracked is None or isinstance(tracked, bool)
+    ):
         raise InvalidResponse(_ODD.format(what="a model version"))
     try:
         return ModelVersion(
@@ -149,6 +152,7 @@ def model_version_from_json(data: dict[str, Any]) -> ModelVersion:
             restricted=tuple(str(name) for name in data.get("restricted", [])),
             params=dict(data.get("params", {})),
             metrics={str(k): float(v) for k, v in data.get("metrics", {}).items()},
+            tracked=tracked,
         )
     except (KeyError, TypeError, ValueError, AttributeError):
         raise InvalidResponse(_ODD.format(what="a model version")) from None
@@ -412,7 +416,10 @@ class Models:
         harness does, after the asset's function returned the model. Anyone else is refused.
         The file goes up as an artifact upload does (begin, the files the store lacks, then the
         model's commit, retried while its answer is lost); an upload the server refused to
-        commit is withdrawn before the error is raised.
+        commit is withdrawn before the error is raised. When the commit answers that the
+        version's params and metrics are not in their tables yet (`ModelVersion.tracked` is
+        `False`), the same commit is sent once more, which writes what is missing; check
+        `tracked` on the version this returns.
 
         Parameters
         ----------
@@ -458,6 +465,7 @@ class Models:
             commit_body={"record": dict(record)},
             sources=sources,
             dir_fd=dir_fd,
+            commit_again=lambda answer: answer.get("tracked") is False,
         )
         stored = model_version_from_json(body)
         artifact = dataclasses.replace(stored.artifact, files_sent=sent, files_reused=reused)

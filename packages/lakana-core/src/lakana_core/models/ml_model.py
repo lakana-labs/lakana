@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Uuid
+from sqlalchemy import JSON, BigInteger, Boolean, ForeignKey, Integer, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from lakana_core.models.base import Base, UTCDateTime
@@ -57,3 +57,9 @@ class MlModelVersion(Base):
     params_json: Mapped[dict] = mapped_column(JSON)
     metrics_json: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    params_snapshot_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, default=None)
+    """The snapshot of ``<model>__params`` that added this version's params; ``0`` when it had
+    none to add; `None` until written (`lakana_core.ml.tracking.write_tracking`)."""
+    metrics_snapshot_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, default=None)
+    """As `params_snapshot_id`, for ``<model>__metrics``. A version is *tracked* when both are
+    set."""

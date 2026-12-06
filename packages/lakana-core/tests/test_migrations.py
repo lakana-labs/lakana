@@ -7434,3 +7434,38 @@ def test_0098_creates_and_drops_the_model_versions_table(migrated_db: MigratedDb
         assert "ml_model_versions" not in inspect(engine).get_table_names()
     finally:
         engine.dispose()
+
+
+_REVISION_0099 = "3d8f1a6c9b27"
+
+
+def test_0099_adds_and_drops_the_tracking_snapshots(migrated_db: MigratedDb) -> None:
+    """Revision `0099`: a version's two tracking snapshots, nullable; the downgrade drops them.
+
+    A record stored before keeps null in both: its params and metrics were not written to tables.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0098)
+    config = Config(str(ALEMBIC_INI))
+    engine = create_engine(f"sqlite:///{db_path}")
+
+    def columns() -> dict[str, dict[str, Any]]:
+        return {c["name"]: dict(c) for c in inspect(engine).get_columns("ml_model_versions")}
+
+    try:
+        assert "params_snapshot_id" not in columns()
+        command.upgrade(config, _REVISION_0099)
+        for name in ("params_snapshot_id", "metrics_snapshot_id"):
+            assert columns()[name]["nullable"]
+            assert isinstance(columns()[name]["type"], sa.BigInteger)
+        uniques = inspect(engine).get_unique_constraints("ml_model_versions")
+        assert [u["column_names"] for u in uniques] == [["artifact_version_id"]]
+        command.downgrade(config, _REVISION_0098)
+        assert "params_snapshot_id" not in columns()
+        assert "metrics_snapshot_id" not in columns()
+    finally:
+        engine.dispose()

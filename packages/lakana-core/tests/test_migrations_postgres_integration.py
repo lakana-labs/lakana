@@ -4657,3 +4657,33 @@ def test_0098_on_postgres() -> None:
         with engine.connect() as conn:
             assert conn.execute(constraints).all() == []
         engine.dispose()
+
+
+def test_0099_on_postgres() -> None:
+    """0099 adds two nullable tracking snapshots to `ml_model_versions`; a downgrade drops them."""
+    revision_0098 = "9e4b2c7a1f30"
+    revision_0099 = "3d8f1a6c9b27"
+    column = sqlalchemy.text(
+        "SELECT column_name, is_nullable, data_type FROM information_schema.columns"
+        " WHERE table_name = 'ml_model_versions'"
+        " AND column_name IN ('params_snapshot_id', 'metrics_snapshot_id')"
+        " ORDER BY column_name"
+    )
+    with PostgresContainer("postgres:16", driver="pg8000") as pg:
+        url = pg.get_connection_url()
+        migrate.upgrade(url, revision_0098)
+        engine = sqlalchemy.create_engine(url)
+        with engine.connect() as conn:
+            assert conn.execute(column).all() == []
+        migrate.upgrade(url, revision_0099)
+        assert _alembic_version(engine) == revision_0099
+        with engine.connect() as conn:
+            assert [tuple(r) for r in conn.execute(column)] == [
+                ("metrics_snapshot_id", "YES", "bigint"),
+                ("params_snapshot_id", "YES", "bigint"),
+            ]
+        migrate.downgrade(url, revision_0098)
+        assert _alembic_version(engine) == revision_0098
+        with engine.connect() as conn:
+            assert conn.execute(column).all() == []
+        engine.dispose()

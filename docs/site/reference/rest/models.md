@@ -13,6 +13,8 @@ Commit a model upload with its training record
 
 Turns an upload begun with the artifact routes into the model's next version, with its training record, in one transaction. Only the bound task token of a running attempt of the asset that trains the model (`@asset(output="model")`) may call it; anyone else is refused with 403 after the artifact's own write authorization. Answers 409 when the upload expired, does not exist or files of it are not stored yet; 422 when the record is malformed or over a limit, names a query run that is not a read of this attempt, or a training set that is not the deployed one. A repeated commit of the same upload returns the stored version.
 
+After the version is stored, its params and metrics are appended to the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``; when that fails, the version is stored all the same and answers ``tracked: false``, and a repeated commit writes what is missing.
+
 Parameters:
 
 | Name | In | Required | Type | Description |
@@ -71,6 +73,7 @@ Answer fields: `ModelVersionOut`
 | `restricted` | list of text | no | The tables on which a row filter or column mask applied to a training read; shown only to a reader who may see policies and read the table. |
 | `params` | mapping of text to text or true or false or whole number or number | no | Its params. |
 | `metrics` | mapping of text to number | no | Its metrics. |
+| `tracked` | true or false | no | Whether its params and metrics are rows of the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``; `false` until the model commit has written them (a repeated commit completes them). |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}`
 
@@ -189,6 +192,7 @@ Answer fields: `ModelVersionOut`
 | `restricted` | list of text | no | The tables on which a row filter or column mask applied to a training read; shown only to a reader who may see policies and read the table. |
 | `params` | mapping of text to text or true or false or whole number or number | no | Its params. |
 | `metrics` | mapping of text to number | no | Its metrics. |
+| `tracked` | true or false | no | Whether its params and metrics are rows of the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``; `false` until the model commit has written them (a repeated commit completes them). |
 
 ## `GET /api/v1/environments/{env}/models`
 

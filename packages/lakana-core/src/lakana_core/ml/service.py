@@ -18,6 +18,11 @@ own stored `read_snapshots` and `restricted_tables` reach the row and the lineag
 must name the tables the deployed project version records for it. `runs_code` is the server's
 word, from the format.
 
+**Params and metrics in SQL.** After the version's transaction, the commit appends the version's
+params and metrics to ``<model>__params`` and ``<model>__metrics`` (`lakana_core.ml.tracking`),
+as the model's task. A failure there leaves the version stored with ``tracked`` false; a repeated
+commit writes what is missing, and nothing twice.
+
 **What a reader sees.** A version's record names tables (the training sets, the inputs and the
 base tables behind a view an input read) and says where a row filter or column mask applied to
 the trainer. Every read filters it for its reader (`_Shown`): a table is named only to a reader
@@ -29,6 +34,7 @@ applied, so a reader never learns that a filter or mask exists.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -56,6 +62,7 @@ from lakana_core.catalog.identity import resolve_environment_id
 from lakana_core.catalog.service import CatalogService
 from lakana_core.errors import (
     ConflictError,
+    LakanaError,
     NotFoundError,
     PermissionDenied,
     StorageUnavailableError,
@@ -66,6 +73,7 @@ from lakana_core.identity.task_tokens import tables_behind
 from lakana_core.ml.formats import RUNS_CODE_FORMATS
 from lakana_core.ml.identity import declared_models, is_model, model_task
 from lakana_core.ml.record import FeatureColumn, ModelRecord, TrainingRecord, TrainingTable
+from lakana_core.ml.tracking import is_tracked, write_tracking
 from lakana_core.models import (
     ArtifactVersion,
     AuditEventType,
@@ -88,6 +96,8 @@ from lakana_core.projects.manifest import (
 )
 from lakana_core.projects.point_in_time import FeatureJoin, whole_table_columns
 from lakana_core.projects.training_sets import ResolvedTrainingSet
+
+logger = logging.getLogger(__name__)
 
 MODEL_COMMIT_TASK_ONLY = (
     'A model version is stored by a run of the asset that trains it (@asset(output="model")), '
@@ -236,6 +246,9 @@ class ModelVersionView:
         Its params.
     metrics
         Its metrics.
+    tracked
+        Whether its params and metrics are rows of ``<model>__params`` and
+        ``<model>__metrics``; `False` until the model commit has written them.
     """
 
     version: VersionView
@@ -250,6 +263,7 @@ class ModelVersionView:
     restricted: tuple[str, ...]
     params: Mapping[str, str | int | float | bool]
     metrics: Mapping[str, float]
+    tracked: bool = False
 
 
 def _table_names(row: MlModelVersion) -> set[str]:
@@ -773,7 +787,10 @@ class MlModelService:
 
         One transaction: the artifact version (every rule of an artifact commit: the lock, the
         numbering, the guard, `keep_versions`, `ARTIFACT_VERSION_ADDED`), the `MlModelVersion`
-        row and `MODEL_VERSION_ADDED`.
+        row and `MODEL_VERSION_ADDED`. Then, after the artifact's lock is released, the
+        version's params and metrics are appended to the model's two tables
+        (`lakana_core.ml.tracking.write_tracking`); when that fails, the version is stored all
+        the same and its record says it is not tracked yet.
 
         Parameters
         ----------
@@ -793,7 +810,8 @@ class MlModelService:
         -------
         ModelCommitResult
             The version, its record and the versions it pruned. A repeated commit of the same
-            upload returns the stored version and record and writes nothing.
+            upload returns the stored version and record and adds no version; it writes the
+            version's params and metrics to their tables when they are not there yet.
 
         Raises
         ------
@@ -844,9 +862,60 @@ class MlModelService:
                 MlModelVersion.version == result.version.version,
             )
         ).one()
+        if not is_tracked(model):
+            model = self._track(p, ref, model, result.version)
         return ModelCommitResult(
             version=result.version, model=model, deleted_versions=result.deleted_versions
         )
+
+    def _track(
+        self, p: PrincipalRef, ref: TableRef, model: MlModelVersion, version: VersionView
+    ) -> MlModelVersion:
+        """Write what is missing of a committed version's params and metrics, after its commit.
+
+        The version is stored whatever happens here: a refusal or a failure is logged and the
+        version stays untracked, for a repeated commit to complete.
+
+        Parameters
+        ----------
+        p
+            The model's task.
+        ref
+            The model.
+        model
+            The version's record.
+        version
+            The artifact version.
+
+        Returns
+        -------
+        MlModelVersion
+            The record as it is now.
+        """
+        model_id = model.id
+        try:
+            write_tracking(
+                self._session,
+                self._catalog,
+                p,
+                ref,
+                model,
+                run_id=version.run_id,
+                commit_sha=version.commit_sha,
+            )
+        except (LakanaError, OSError) as exc:
+            self._session.rollback()
+            logger.warning(
+                "Version %d of the model %s is stored, but its params and metrics could not be "
+                "written to their tables (%s: %s); a repeated commit writes them.",
+                version.version,
+                ref.dotted(),
+                type(exc).__name__,
+                exc,
+            )
+        stored = self._session.get(MlModelVersion, model_id, populate_existing=True)
+        assert stored is not None  # nosec B101 -- a version's record is never deleted
+        return stored
 
     def _add_record(
         self,
@@ -1203,6 +1272,7 @@ class MlModelService:
             restricted=shown_to.restricted(row),
             params=dict(row.params_json),
             metrics=dict(row.metrics_json),
+            tracked=is_tracked(row),
         )
 
     def commit_view(

@@ -87,6 +87,7 @@ from lakana_core.identity.named import principal_name
 from lakana_core.identity.sessions import require_step_up
 from lakana_core.jobs.audit import start_detail
 from lakana_core.jobs.cron import next_fire_after
+from lakana_core.ml.tracking import TRACKING_CLASH, TRACKING_EXISTS
 from lakana_core.models import (
     AuditEventType,
     DeployKind,
@@ -97,6 +98,7 @@ from lakana_core.models import (
     JobFire,
     JobSchedule,
     JobVersion,
+    LineageEdge,
     Namespace,
     Principal,
     PrincipalType,
@@ -125,9 +127,11 @@ from lakana_core.pagination import (
 )
 from lakana_core.projects.asset_model import (
     KEY_NONE,
+    PARAMS_SUFFIX,
     ResolvedReference,
     key_columns,
     stores_artifact,
+    tracking_names,
 )
 from lakana_core.projects.checks import (
     ParsedCheck,
@@ -191,6 +195,7 @@ from lakana_core.projects.manifest import (
     manifest_assets,
     manifest_jobs,
     manifest_tables,
+    manifest_tracking,
     read_entry_connections,
 )
 from lakana_core.projects.model import TargetInfo, resolve_references
@@ -525,6 +530,9 @@ _KIND_PHRASES = {
     TableType.EXTERNAL: "an external table",
 }
 """How a clash message names the existing object that an artifact asset would collide with."""
+
+_TRACKING_KIND_PHRASES = {**_KIND_PHRASES, TableType.ARTIFACT: "an artifact"}
+"""How `TRACKING_EXISTS` names the object that holds a model's tracking table's name."""
 
 ARTIFACT_PARAMETER = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
 """A parameter that reads an artifact: an ASCII identifier of at most 128 characters.
@@ -2064,10 +2072,13 @@ class DeployService:
         -------
         dict
             Table → (repository name, ``table`` or ``artifact``); the kind is the
-            producing manifest's, told by `entry_output`.
+            producing manifest's, told by `entry_output`. A model's tables of params and
+            metrics are its repository's tables.
         """
         produced: dict[str, tuple[str, str]] = {}
         for name, manifest in self._current_manifests(environment_id, repository_id):
+            for table in manifest_tracking(manifest):
+                produced[table] = (name, "table")
             for table, entry in manifest_assets(manifest).items():
                 produced[table] = (name, entry_output(entry))
         return produced
@@ -4278,8 +4289,126 @@ class DeployService:
         own = {asset.table for asset in assets if stores_artifact(asset.output)}
         for asset in ordered:
             issues.extend(self._kind_issues(p, environment, asset, artifacts, own))
+        issues.extend(self._tracking_issues(p, environment, ordered, elsewhere))
         issues.extend(self._new_name_issues(env, ordered))
         return issues
+
+    def _tracking_issues(
+        self,
+        p: PrincipalRef,
+        environment: str,
+        assets: Sequence[ParsedAsset],
+        elsewhere: Mapping[str, str],
+    ) -> list[ProjectIssue]:
+        """Refuse a model whose tables of params and metrics another object holds.
+
+        Parameters
+        ----------
+        p
+            The deploying principal.
+        environment
+            Environment name.
+        assets
+            The parsed assets, ordered by path.
+        elsewhere
+            Each table another repository's current project version produces, to that
+            repository (its models' tracking tables included).
+
+        Returns
+        -------
+        list of ProjectIssue
+            On an asset of the project whose name is a model's tracking table
+            (`TRACKING_CLASH`); on a model whose tracking table another repository produces, or
+            that exists in the environment as anything but the table this model's versions
+            wrote (`TRACKING_EXISTS`: a view, an external table, an artifact, or a table
+            without a lineage edge from the model). An object `p` may not read makes no issue,
+            as for an asset's own name.
+        """
+        issues: list[ProjectIssue] = []
+        by_name = {asset.table: asset for asset in assets}
+        for model in assets:
+            if model.output != "model":
+                continue
+            for name in tracking_names(model.table):
+                what = "params" if name.endswith(PARAMS_SUFFIX) else "metrics"
+                clash = by_name.get(name)
+                if clash is not None:
+                    issues.append(
+                        ProjectIssue(
+                            clash.path,
+                            clash.body_line,
+                            TRACKING_CLASH.format(name=name, what=what, model=model.table),
+                        )
+                    )
+                elif name in elsewhere:
+                    issues.append(
+                        ProjectIssue(
+                            model.path,
+                            model.body_line,
+                            f"table {name!r} is produced by repository {elsewhere[name]!r} "
+                            f"in {environment}",
+                        )
+                    )
+                elif not self._tracking_fits(p, environment, model.table, name):
+                    existing = self._readable_type(p, environment, name)
+                    assert existing is not None  # nosec B101 -- `_tracking_fits` found it
+                    issues.append(
+                        ProjectIssue(
+                            model.path,
+                            model.body_line,
+                            TRACKING_EXISTS.format(
+                                name=name,
+                                environment=environment,
+                                kind=_TRACKING_KIND_PHRASES[existing],
+                                what=what,
+                                model=model.table,
+                            ),
+                            targets=(name,),
+                        )
+                    )
+        return issues
+
+    def _tracking_fits(self, p: PrincipalRef, environment: str, model: str, name: str) -> bool:
+        """Say whether a model may take a name for its params or metrics in an environment.
+
+        Parameters
+        ----------
+        p
+            The deploying principal.
+        environment
+            Environment name.
+        model
+            The model's dotted name.
+        name
+            Its tracking table's dotted name.
+
+        Returns
+        -------
+        bool
+            `True` when no object `p` may read has the name, or it is a table this model's
+            versions wrote (a lineage edge from the model's artifact to it).
+        """
+        existing = self._readable_type(p, environment, name)
+        if existing is None:
+            return True
+        if existing is not TableType.ICEBERG:
+            return False
+        table_ref = TableRef.from_dotted(environment, name)
+        model_ref = TableRef.from_dotted(environment, model)
+        table_id = resolve_table_id(
+            self._session, environment, table_ref.namespace.joined(), table_ref.name
+        )
+        model_id = resolve_table_id(
+            self._session, environment, model_ref.namespace.joined(), model_ref.name
+        )
+        if model_id is None:
+            return False
+        edge = self._session.scalars(
+            select(LineageEdge.id)
+            .where(LineageEdge.source_table_id == model_id, LineageEdge.target_table_id == table_id)
+            .limit(1)
+        ).first()
+        return edge is not None
 
     def _new_name_issues(
         self, env: Environment, assets: Sequence[ParsedAsset]
@@ -4292,7 +4421,8 @@ class DeployService:
         is not new. The sentence is the one the run would give, so ``price$.sql`` fails here
         and an NFD file name is told its NFC form. Existence is read from the rows, whoever
         may read them: a deployer learns only that a name today's rules refuse exists.
-        Artifact names follow their own rules and are left out.
+        Artifact names follow their own rules and are left out; a model's tables of params and
+        metrics are created by its runs, and checked here as tables.
 
         Parameters
         ----------
@@ -4312,10 +4442,19 @@ class DeployService:
                 select(Namespace.path).where(Namespace.environment_id == env.id)
             ).all()
         )
-        for asset in assets:
-            if stores_artifact(asset.output):
-                continue
-            *parts, name = asset.table.split(".")
+        created = [
+            (asset, table)
+            for asset in assets
+            for table in (
+                tracking_names(asset.table)
+                if asset.output == "model"
+                else ()
+                if stores_artifact(asset.output)
+                else (asset.table,)
+            )
+        ]
+        for asset, table in created:
+            *parts, name = table.split(".")
             try:
                 namespace = NamespacePath.from_parts(parts, allow_dots=True)
                 if namespace.joined() in namespaces:

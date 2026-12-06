@@ -6457,6 +6457,7 @@ class CatalogService:
         after_swap: Callable[[], None] | None = None,
         own_data_files: bool = False,
         release_session: bool = False,
+        guard_as: WriteOperation | None = None,
     ) -> LoadedTable:
         """Apply Iceberg updates to a table and publish them atomically.
 
@@ -6541,6 +6542,9 @@ class CatalogService:
             ended before the field-id check reads manifests and footers, so that no pooled
             connection sits idle for up to a minute. The session must not have written anything
             in its transaction (see `_release_session`).
+        guard_as
+            The operation the protected-write guard judges the commit as; `None` for
+            `COMMIT`. Only `write_batches` passes one on (see there).
 
         Returns
         -------
@@ -6621,7 +6625,7 @@ class CatalogService:
             self._guard.check(
                 p,
                 ref.environment,
-                WriteOperation.COMMIT,
+                guard_as or WriteOperation.COMMIT,
                 table_target(ref),
                 rollback=internal_rollback,
             )
@@ -9603,6 +9607,7 @@ class CatalogService:
         watermark: str | None = None,
         pin: SnapshotPin | None = None,
         files_read: FilesReadReport | None = None,
+        guard_as: WriteOperation | None = None,
     ) -> WriteResult:
         """Write a stream of record batches into a managed table, committing once.
 
@@ -9657,6 +9662,11 @@ class CatalogService:
             The files a run of a deployed asset read for these rows (#344), recorded with the
             commit's snapshot in its transaction; nothing when no snapshot is committed. A
             `replace` deletes the table's earlier record in it, sent or not.
+        guard_as
+            The operation the protected-write guard judges every check of this write as;
+            `None` for the write's own (`WRITE`, then `COMMIT`). Only the server's own callers
+            set it, never from a request: the model commit appends a version's params and
+            metrics as `WriteOperation.MODEL_TRACKING`.
 
         Returns
         -------
@@ -9692,12 +9702,13 @@ class CatalogService:
                 sources=sources,
                 query_run_id=query_run_id,
                 files_read=files_read,
+                guard_as=guard_as,
             )
         if mode not in (WriteMode.REPLACE, WriteMode.APPEND):
             raise ValidationError(f"{mode.value} is not a data write.")
         securable = Securable.table_scope(ref.environment, ref.namespace, ref.name)
         self._authz.authorize(p, Action.WRITE_TABLE, securable)
-        self._guard.check(p, ref.environment, WriteOperation.WRITE, table_target(ref))
+        self._guard.check(p, ref.environment, guard_as or WriteOperation.WRITE, table_target(ref))
         ns, row = self._find_table(ref)
         if row.table_type is not TableType.ICEBERG:
             article = "an" if row.kind[0] in "AEIOU" else "a"
@@ -9816,6 +9827,7 @@ class CatalogService:
                 ],
                 updates=[*schema_updates, *snapshot_updates],
                 own_data_files=True,
+                guard_as=guard_as,
             )
         except Exception as exc:
             landed = self._settle_failed_write(
@@ -10557,6 +10569,7 @@ class CatalogService:
         query_run_id: uuid.UUID | None,
         properties: Mapping[str, str] | None = None,
         files_read: FilesReadReport | None = None,
+        guard_as: WriteOperation | None = None,
     ) -> WriteResult:
         """Create a table from a result and publish it with its first snapshot, atomically.
 
@@ -10590,6 +10603,8 @@ class CatalogService:
         files_read
             The files the write's run read, recorded with the first snapshot when the table's
             row is published (`_publish_table`); nothing for zero rows.
+        guard_as
+            As for `write_batches`.
 
         Returns
         -------
@@ -10613,7 +10628,7 @@ class CatalogService:
         self._commit_sent = False
         securable = Securable.table_scope(ref.environment, ref.namespace, ref.name)
         self._authz.authorize(p, Action.CREATE_TABLE, securable)
-        self._guard.check(p, ref.environment, WriteOperation.WRITE, table_target(ref))
+        self._guard.check(p, ref.environment, guard_as or WriteOperation.WRITE, table_target(ref))
         prepared = self._prepare_table(
             ref,
             schema=arrow_to_iceberg_schema(schema),

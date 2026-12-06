@@ -750,6 +750,35 @@ def test_a_bound_scope_carries_output_and_keep_versions(
     )
 
 
+@pytest.mark.parametrize(
+    ("extra", "tracking"),
+    [
+        ({"output": "model"}, ("gold.churn__params", "gold.churn__metrics")),
+        (
+            {"output": "model", "tracking": {"params": "gold.other", "metrics": "gold.x"}},
+            ("gold.churn__params", "gold.churn__metrics"),
+        ),
+        ({"output": "artifact"}, ()),
+        ({"output": "table", "tracking": {"params": "gold.churn__params"}}, ()),
+    ],
+)
+def test_a_bound_scope_names_a_model_tasks_tracking_tables(
+    session: Session,
+    dev: None,
+    principal: PrincipalRef,
+    extra: dict[str, object],
+    tracking: tuple[str, ...],
+) -> None:
+    """The tables are named from the model's own name, never from the stored `tracking`."""
+    ensure_table(session, "dev", "silver", "rows")
+    task = python_task_run(
+        session, principal.id, asset="gold.churn", inputs={"rows": "silver.rows"}, extra=extra
+    )
+    bound = _resolve_bound(session, task.id, 1, "dev")
+    assert bound is not None
+    assert bound.tracking == tracking
+
+
 def test_a_sql_entry_never_resolves_to_an_artifact_scope(
     session: Session, dev: None, principal: PrincipalRef
 ) -> None:

@@ -818,7 +818,9 @@ class GrantAuthorization:
             For anything but: reading the environment, listing its
             namespaces or submitting a query; reading a namespace that
             contains the own asset or a readable table; `READ_TABLE` on a
-            readable table; `CREATE_TABLE` or `WRITE_TABLE` on the own asset.
+            readable table; `CREATE_TABLE` or `WRITE_TABLE` on the own
+            asset, and for a model task on its tables of params and metrics
+            (`BoundTask.tracking`).
         """
         own = _table_parts(bound.asset)
         readable = {parts for name in bound.readable if (parts := _table_parts(name))}
@@ -859,7 +861,10 @@ class GrantAuthorization:
                 )
             return
         if action in _BOUND_WRITES:
-            if target != own:
+            # A model task's tables of params and metrics: the lockdown guard lets only the
+            # model commit's own write reach them (`WriteOperation.MODEL_TRACKING`).
+            tracking = {parts for name in bound.tracking if (parts := _table_parts(name))}
+            if target != own and target not in tracking:
                 if dotted == bound.asset:
                     raise PermissionDenied(
                         f"{principal.name!r}'s task may write only its own asset "

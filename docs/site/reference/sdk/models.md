@@ -135,7 +135,7 @@ Signature: `client.models.store(environment: str, qualified_name: str, path: str
 
 Store a model file as the next version of a model, with its training record.
 
-Only the task token of a run of the asset that trains the model may call it: the task harness does, after the asset's function returned the model. Anyone else is refused. The file goes up as an artifact upload does (begin, the files the store lacks, then the model's commit, retried while its answer is lost); an upload the server refused to commit is withdrawn before the error is raised.
+Only the task token of a run of the asset that trains the model may call it: the task harness does, after the asset's function returned the model. Anyone else is refused. The file goes up as an artifact upload does (begin, the files the store lacks, then the model's commit, retried while its answer is lost); an upload the server refused to commit is withdrawn before the error is raised. When the commit answers that the version's params and metrics are not in their tables yet (`ModelVersion.tracked` is `False`), the same commit is sent once more, which writes what is missing; check `tracked` on the version this returns.
 
 | Name | Type | Default | Description |
 |---|---|---|---|

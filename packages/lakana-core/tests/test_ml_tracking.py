@@ -1,0 +1,745 @@
+"""A model's params and metrics as rows of two tables: names, who writes them, what they hold."""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import secrets
+import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pyarrow as pa
+import pytest
+from core_test_helpers import (
+    _prepared_catalog,
+    artifact_document,
+    deploy_assets,
+    python_task_run,
+)
+from pyiceberg.table import StaticTable
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from lakana_core.artifacts.service import ArtifactService
+from lakana_core.auth import (
+    Action,
+    AllowAllAuthorization,
+    BoundTask,
+    PrincipalRef,
+    RunContext,
+    Securable,
+    TaskScope,
+)
+from lakana_core.catalog.git_owned import GIT_OWNED_DROP, refuse_owned_drop
+from lakana_core.catalog.service import CatalogService
+from lakana_core.errors import ConflictError, PermissionDenied, StorageUnavailableError
+from lakana_core.grants.authorization import GrantAuthorization
+from lakana_core.identifiers import NamespacePath, TableRef
+from lakana_core.ml.record import parse_model_record
+from lakana_core.ml.service import MlModelService
+from lakana_core.ml.tracking import METRICS_SCHEMA, PARAMS_SCHEMA, tracking_names
+from lakana_core.models import (
+    AuditEvent,
+    AuditEventType,
+    Environment,
+    LineageEdge,
+    MlModelVersion,
+    TaskToken,
+    WriteMode,
+)
+from lakana_core.projects.definition import defining_ref, deployed_definitions, deployed_tracking
+from lakana_core.projects.manifest import entry_tracking, manifest_tables, manifest_tracking
+from lakana_core.runs.lockdown import (
+    OTHER_ASSET_MESSAGE,
+    SUPERSEDED_MESSAGE,
+    TRACKING_MESSAGE,
+    TRACKING_REASON,
+    WriteOperation,
+)
+from lakana_core.storage.resolver import StorageResolver
+
+_GOLD = NamespacePath.from_parts(["gold"])
+_MODEL = TableRef("dev", _GOLD, "churn")
+_PARAMS = TableRef("dev", _GOLD, "churn__params")
+_METRICS = TableRef("dev", _GOLD, "churn__metrics")
+_FILES = {"model.pkl": b"\x80\x04K\x01."}
+_REPO = "analytics"
+
+
+def test_tracking_names() -> None:
+    assert tracking_names("gold.churn") == ("gold.churn__params", "gold.churn__metrics")
+    assert tracking_names("gold.sales.churn") == (
+        "gold.sales.churn__params",
+        "gold.sales.churn__metrics",
+    )
+
+
+@pytest.mark.parametrize(
+    ("entry", "names"),
+    [
+        (
+            {"table": "gold.churn", "kind": "python", "output": "model"},
+            ("gold.churn__params", "gold.churn__metrics"),
+        ),
+        ({"table": "gold.churn", "kind": "python", "output": "artifact"}, ()),
+        ({"table": "gold.churn", "kind": "sql", "output": "model"}, ()),
+        ({"table": 3, "kind": "python", "output": "model"}, ()),
+        ("gold.churn", ()),
+    ],
+)
+def test_entry_tracking_names_a_model_entrys_tables_only(
+    entry: object, names: tuple[str, ...]
+) -> None:
+    assert entry_tracking(entry) == names
+
+
+def test_a_manifest_produces_its_models_tracking_tables() -> None:
+    manifest = {
+        "assets": [
+            {"table": "gold.churn", "kind": "python", "output": "model"},
+            {"table": "gold.sales", "kind": "sql"},
+        ]
+    }
+    assert manifest_tracking(manifest) == {
+        "gold.churn__params": "gold.churn",
+        "gold.churn__metrics": "gold.churn",
+    }
+    assert manifest_tables(manifest) == {
+        "gold.churn",
+        "gold.sales",
+        "gold.churn__params",
+        "gold.churn__metrics",
+    }
+
+
+def _model_entry() -> dict[str, object]:
+    """Build the manifest entry of the model asset, as the deploy writes it.
+
+    Returns
+    -------
+    dict
+        The entry's fields over `deploy_assets`' defaults.
+    """
+    params, metrics = tracking_names(_MODEL.dotted())
+    return {
+        "kind": "python",
+        "output": "model",
+        "path": "assets/gold/churn.py",
+        "tracking": {"params": params, "metrics": metrics},
+    }
+
+
+def _env_id(session: Session) -> uuid.UUID:
+    """Read the id of `dev`.
+
+    Parameters
+    ----------
+    session
+        Database session.
+
+    Returns
+    -------
+    uuid.UUID
+        The id.
+    """
+    return session.scalars(select(Environment.id).where(Environment.name == "dev")).one()
+
+
+def test_the_tracking_tables_are_defined_by_the_models_file(
+    session: Session, tmp_path: Path
+) -> None:
+    _prepared_catalog(session, tmp_path, AllowAllAuthorization(), namespaces=[_GOLD])
+    deploy_assets(session, "dev", _REPO, {"gold.churn": _model_entry()})
+    env_id = _env_id(session)
+    assert deployed_tracking(session, env_id) == {
+        "gold.churn__params": "gold.churn",
+        "gold.churn__metrics": "gold.churn",
+    }
+    definitions = deployed_definitions(session, env_id)
+    assert definitions["gold.churn"].output == "artifact"
+    for ref in (_PARAMS, _METRICS):
+        found = defining_ref(session, env_id, ref)
+        assert found is not None
+        assert (found.repository, found.path, found.output) == (
+            _REPO,
+            "assets/gold/churn.py",
+            "table",
+        )
+    # An asset of that name, in a repository walked first, keeps its own definition.
+    deploy_assets(session, "dev", "aaa", {"gold.churn__params": {}})
+    found = defining_ref(session, env_id, _PARAMS)
+    assert found is not None
+    assert (found.repository, found.path) == ("aaa", "assets/gold/churn__params.sql")
+
+
+@dataclasses.dataclass
+class _Trainer:
+    """A running attempt of the asset that trains `gold.churn`."""
+
+    actor: PrincipalRef
+    task_id: uuid.UUID
+
+
+def _trainer(
+    session: Session, principal: PrincipalRef, *, asset: str = "gold.churn", output: str = "model"
+) -> _Trainer:
+    """Start an attempt of a Python asset, with its bound task token.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The run principal.
+    asset
+        The asset.
+    output
+        Its output.
+
+    Returns
+    -------
+    _Trainer
+        The attempt, as its token authenticates it.
+    """
+    task = python_task_run(session, principal.id, asset=asset, inputs={}, extra={"output": output})
+    token = TaskToken(
+        id=uuid.uuid4(),
+        principal_id=principal.id,
+        environment="dev",
+        asset_scope=[],
+        key_id=secrets.token_hex(8),
+        secret_hash="0" * 64,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+        task_run_id=task.id,
+        claim=1,
+    )
+    session.add(token)
+    session.commit()
+    bound = BoundTask(
+        task_run_id=task.id,
+        claim=1,
+        asset=asset,
+        inputs=(),
+        readable=(),
+        output=output,
+        tracking=tracking_names(asset) if output == "model" else (),
+    )
+    actor = dataclasses.replace(
+        principal,
+        task_scope=TaskScope(environment="dev", asset_scope=[], token_id=token.id, bound=bound),
+        run_context=RunContext(task_run_id=task.id, claim=1),
+    )
+    return _Trainer(actor, task.id)
+
+
+def _services(session: Session, tmp_path: Path) -> tuple[ArtifactService, MlModelService]:
+    """Build the artifact and model services on `dev` with the namespace `gold`.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    tmp_path
+        Storage directory.
+
+    Returns
+    -------
+    tuple
+        The two services, allowing everything.
+    """
+    _prepared_catalog(session, tmp_path, AllowAllAuthorization(), namespaces=[_GOLD])
+    authz = AllowAllAuthorization()
+    artifacts = ArtifactService(session, StorageResolver(session), authz)
+    return artifacts, MlModelService(session, artifacts, authz)
+
+
+def _commit(
+    artifacts: ArtifactService,
+    models: MlModelService,
+    trainer: _Trainer,
+    **fields: object,
+) -> MlModelVersion:
+    """Upload the model file and commit it with a record of params and metrics.
+
+    Parameters
+    ----------
+    artifacts
+        The artifact service.
+    models
+        The model service.
+    trainer
+        The attempt.
+    **fields
+        Record fields to override.
+
+    Returns
+    -------
+    MlModelVersion
+        The version's record.
+    """
+    upload = artifacts.begin_upload(trainer.actor, _MODEL, artifact_document(_FILES))
+    data = _FILES["model.pkl"]
+    for digest in upload.missing:
+        assert digest == hashlib.sha256(data).hexdigest()
+        artifacts.put_blob(trainer.actor, _MODEL, upload.upload_id, digest, [data])
+    record = parse_model_record(
+        {
+            "format": "pickle",
+            "features": [{"name": "minutes", "type": None}],
+            "params": {"C": 1.0, "penalty": "l2", "max_iter": 100, "balanced": True},
+            "metrics": {"auc": 0.9, "loss": 0.25},
+            **fields,
+        }
+    )
+    return models.commit_model(trainer.actor, _MODEL, upload.upload_id, record).model
+
+
+def _shape(schema: pa.Schema) -> list[tuple[str, str, bool]]:
+    """Describe a schema as Iceberg keeps it: without field ids, a string read as large.
+
+    Parameters
+    ----------
+    schema
+        The schema.
+
+    Returns
+    -------
+    list of tuple
+        Each field's name, type and nullability.
+    """
+    return [
+        (field.name, str(field.type).removeprefix("large_"), field.nullable) for field in schema
+    ]
+
+
+def _scan(catalog: CatalogService, principal: PrincipalRef, ref: TableRef) -> pa.Table:
+    """Read every row of a table.
+
+    Parameters
+    ----------
+    catalog
+        The catalog.
+    principal
+        The reader.
+    ref
+        The table.
+
+    Returns
+    -------
+    pyarrow.Table
+        Its rows, ordered by version and name.
+    """
+    loaded = catalog.load_table(principal, ref)
+    rows = StaticTable.from_metadata(loaded.metadata_location).scan().to_arrow()
+    return rows.sort_by([("version", "ascending"), ("name", "ascending")])
+
+
+def _events(session: Session, kind: AuditEventType) -> list[AuditEvent]:
+    """List the audit events of one type, oldest first.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    kind
+        The type.
+
+    Returns
+    -------
+    list of AuditEvent
+        The events.
+    """
+    return list(
+        session.scalars(
+            select(AuditEvent).where(AuditEvent.event_type == kind).order_by(AuditEvent.occurred_at)
+        )
+    )
+
+
+def _catalog(session: Session) -> CatalogService:
+    """Build an allow-all catalog on the session.
+
+    Parameters
+    ----------
+    session
+        Database session.
+
+    Returns
+    -------
+    CatalogService
+        The catalog.
+    """
+    return CatalogService(session, StorageResolver(session), AllowAllAuthorization())
+
+
+def test_a_commit_appends_params_and_metrics_rows(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    first = _commit(artifacts, models, trainer)
+    second = _commit(artifacts, models, trainer, metrics={"auc": 0.95})
+    assert first.params_snapshot_id and first.metrics_snapshot_id
+    assert second.params_snapshot_id and second.metrics_snapshot_id
+    catalog = _catalog(session)
+    params = _scan(catalog, principal, _PARAMS)
+    assert _shape(params.schema) == _shape(PARAMS_SCHEMA)
+    assert [
+        (r["version"], r["name"], r["value"], r["number"])
+        for r in params.to_pylist()
+        if r["version"] == 1
+    ] == [
+        (1, "C", "1.0", 1.0),
+        (1, "balanced", "true", None),
+        (1, "max_iter", "100", 100.0),
+        (1, "penalty", "l2", None),
+    ]
+    metrics = _scan(catalog, principal, _METRICS)
+    assert _shape(metrics.schema) == _shape(METRICS_SCHEMA)
+    assert [(r["version"], r["name"], r["value"]) for r in metrics.to_pylist()] == [
+        (1, "auc", 0.9),
+        (1, "loss", 0.25),
+        (2, "auc", 0.95),
+    ]
+    row = metrics.to_pylist()[0]
+    stored = session.get(MlModelVersion, first.id)
+    assert stored is not None
+    assert row["commit_sha"] == "a" * 40
+    assert row["recorded_at"] == stored.created_at
+    assert row["run_id"] is not None
+    # Lineage: each table has one edge per version, from the model at that version.
+    edges = sorted(
+        (e.target_name, e.source_name, e.source_snapshot_id)
+        for e in session.scalars(select(LineageEdge).where(LineageEdge.source_name == "gold.churn"))
+    )
+    assert edges == [
+        ("gold.churn__metrics", "gold.churn", 1),
+        ("gold.churn__metrics", "gold.churn", 2),
+        ("gold.churn__params", "gold.churn", 1),
+        ("gold.churn__params", "gold.churn", 2),
+    ]
+    writes = [e.detail for e in _events(session, AuditEventType.TABLE_WRITE)]
+    assert [(w["target"], w["mode"], w["rows"]) for w in writes] == [
+        ("gold.churn__params", "create", 4),
+        ("gold.churn__metrics", "create", 2),
+        ("gold.churn__params", "append", 4),
+        ("gold.churn__metrics", "append", 1),
+    ]
+    assert {e.principal_id for e in _events(session, AuditEventType.TABLE_WRITE)} == {principal.id}
+    assert models.get_version(principal, _MODEL, 1).tracked
+
+
+def test_a_version_without_params_records_that_nothing_was_added(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    first = _commit(artifacts, models, trainer, params={}, metrics={})
+    assert (first.params_snapshot_id, first.metrics_snapshot_id) == (0, 0)
+    # The tables exist all the same, empty, so SQL over them works from the first version on.
+    catalog = _catalog(session)
+    assert _scan(catalog, principal, _PARAMS).num_rows == 0
+    second = _commit(artifacts, models, trainer, params={}, metrics={"auc": 0.5})
+    assert second.params_snapshot_id == 0
+    assert second.metrics_snapshot_id
+    assert _scan(catalog, principal, _METRICS).num_rows == 1
+
+
+def test_a_repeated_commit_writes_missing_tracking_rows(
+    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    upload = artifacts.begin_upload(trainer.actor, _MODEL, artifact_document(_FILES))
+    data = _FILES["model.pkl"]
+    for digest in upload.missing:
+        artifacts.put_blob(trainer.actor, _MODEL, upload.upload_id, digest, [data])
+    record = parse_model_record({"format": "pickle", "params": {"C": 1}, "metrics": {"auc": 0.8}})
+    real = CatalogService.write_batches
+    calls: list[str] = []
+
+    def failing_metrics(
+        self: CatalogService,
+        p: PrincipalRef,
+        ref: TableRef,
+        **kw: Any,  # ruff: ignore[any-type]
+    ) -> object:
+        calls.append(ref.name)
+        if ref.name == "churn__metrics" and calls.count(ref.name) == 1:
+            raise StorageUnavailableError("the store is down")
+        return real(self, p, ref, **kw)
+
+    monkeypatch.setattr(CatalogService, "write_batches", failing_metrics)
+    first = models.commit_model(trainer.actor, _MODEL, upload.upload_id, record)
+    # The version is stored; its params went in, its metrics did not.
+    assert first.version.version == 1
+    assert first.model.params_snapshot_id
+    assert first.model.metrics_snapshot_id is None
+    assert not models.get_version(principal, _MODEL, 1).tracked
+    again = models.commit_model(trainer.actor, _MODEL, upload.upload_id, record)
+    assert again.version.version == 1
+    assert again.model.metrics_snapshot_id
+    assert again.model.params_snapshot_id == first.model.params_snapshot_id
+    assert calls == ["churn__params", "churn__metrics", "churn__metrics"]
+    # A write that landed but was not recorded (the server stopped in between) is found by its
+    # lineage edge, not appended again.
+    stored = session.get(MlModelVersion, first.model.id)
+    assert stored is not None
+    snapshot = stored.metrics_snapshot_id
+    stored.metrics_snapshot_id = None
+    session.commit()
+    third = models.commit_model(trainer.actor, _MODEL, upload.upload_id, record)
+    assert third.model.metrics_snapshot_id == snapshot
+    assert len(calls) == 3
+    catalog = _catalog(session)
+    assert _scan(catalog, principal, _METRICS).num_rows == 1
+    assert _scan(catalog, principal, _PARAMS).num_rows == 1
+
+
+def test_a_lost_race_reads_the_table_again(
+    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another version's write committed first: the append is tried again.
+
+    On the third loss the version stays untracked.
+    """
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    real = CatalogService.write_batches
+    losses = {"churn__params": 2, "churn__metrics": 3}
+
+    def racing(
+        self: CatalogService,
+        p: PrincipalRef,
+        ref: TableRef,
+        **kw: Any,  # ruff: ignore[any-type]
+    ) -> object:
+        if losses.get(ref.name, 0) > 0:
+            losses[ref.name] -= 1
+            raise ConflictError("another writer committed first")
+        return real(self, p, ref, **kw)
+
+    monkeypatch.setattr(CatalogService, "write_batches", racing)
+    record = _commit(artifacts, models, trainer)
+    assert record.params_snapshot_id
+    assert record.metrics_snapshot_id is None
+
+
+def test_a_deleted_version_keeps_its_rows(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """[D6] Deleting a version removes its files; its record and its rows stay."""
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    first = _commit(artifacts, models, trainer)
+    _commit(artifacts, models, trainer, metrics={"auc": 0.95})
+    artifacts.delete_version(principal, _MODEL, 1)
+    stored = session.get(MlModelVersion, first.id)
+    assert stored is not None
+    assert stored.params_snapshot_id == first.params_snapshot_id
+    assert stored.metrics_snapshot_id == first.metrics_snapshot_id
+    view = models.list_versions(principal, _MODEL)[-1]
+    assert (view.version.version, view.version.deleted_at is not None, view.tracked) == (
+        1,
+        True,
+        True,
+    )
+    metrics = _scan(_catalog(session), principal, _METRICS)
+    assert sorted({r["version"] for r in metrics.to_pylist()}) == [1, 2]
+
+
+def _deployed(session: Session, tmp_path: Path, principal: PrincipalRef) -> CatalogService:
+    """Deploy the model, store one version with its rows, and return an allow-all catalog.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    tmp_path
+        Storage directory.
+    principal
+        The run principal, and the person who then tries to write.
+
+    Returns
+    -------
+    CatalogService
+        The catalog.
+    """
+    artifacts, models = _services(session, tmp_path)
+    deploy_assets(session, "dev", _REPO, {"gold.churn": _model_entry()})
+    _commit(artifacts, models, _trainer(session, principal))
+    return _catalog(session)
+
+
+def _refusal(session: Session) -> dict[str, object]:
+    """Read the detail of the newest `PROTECTED_WRITE_DENIED`.
+
+    Parameters
+    ----------
+    session
+        Database session.
+
+    Returns
+    -------
+    dict
+        Its detail.
+    """
+    return _events(session, AuditEventType.PROTECTED_WRITE_DENIED)[-1].detail
+
+
+_TEXT = TRACKING_MESSAGE.format(name="gold.churn__metrics", what="metrics", model="gold.churn")
+
+
+def test_a_person_cannot_write_a_tracking_table(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    catalog = _deployed(session, tmp_path, principal)
+    rows = pa.RecordBatch.from_pylist([], schema=METRICS_SCHEMA)
+    for mode in (WriteMode.APPEND, WriteMode.REPLACE):
+        with pytest.raises(PermissionDenied) as caught:
+            catalog.write_batches(
+                principal, _METRICS, mode=mode, schema=METRICS_SCHEMA, batches=[rows]
+            )
+        assert str(caught.value) == _TEXT
+    assert _refusal(session) == {
+        "operation": "write",
+        "target": "gold.churn__metrics",
+        "in_run": False,
+        "protected": False,
+        "reason": TRACKING_REASON,
+    }
+    with pytest.raises(PermissionDenied) as caught:
+        catalog.drop_table(principal, _PARAMS)
+    assert str(caught.value) == TRACKING_MESSAGE.format(
+        name="gold.churn__params", what="params", model="gold.churn"
+    )
+    # Not even a break-glass write in a protected environment.
+    catalog.set_environment_protection(principal, "dev", protected=True)
+    breaking = dataclasses.replace(principal, break_glass_reason="fix the metrics by hand")
+    with pytest.raises(PermissionDenied) as caught:
+        catalog.write_batches(
+            breaking, _METRICS, mode=WriteMode.APPEND, schema=METRICS_SCHEMA, batches=[rows]
+        )
+    assert str(caught.value) == _TEXT
+    assert _events(session, AuditEventType.BREAK_GLASS_WRITE) == []
+    assert _scan(catalog, principal, _METRICS).num_rows == 2
+
+
+def test_another_task_cannot_write_a_tracking_table(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    catalog = _deployed(session, tmp_path, principal)
+    other = _trainer(session, principal, asset="gold.other", output="table")
+    rows = pa.RecordBatch.from_pylist([], schema=METRICS_SCHEMA)
+    with pytest.raises(PermissionDenied) as caught:
+        catalog.write_batches(
+            other.actor, _METRICS, mode=WriteMode.APPEND, schema=METRICS_SCHEMA, batches=[rows]
+        )
+    assert str(caught.value) == _TEXT
+    assert _refusal(session)["in_run"] is True
+    # Nor through the model commit's own operation: that is the model's task's alone.
+    with pytest.raises(PermissionDenied) as caught:
+        catalog.write_batches(
+            other.actor,
+            _METRICS,
+            mode=WriteMode.APPEND,
+            schema=METRICS_SCHEMA,
+            batches=[rows],
+            guard_as=WriteOperation.MODEL_TRACKING,
+        )
+    assert str(caught.value) == OTHER_ASSET_MESSAGE.format(
+        asset="gold.other", target="gold.churn__metrics", operation="model tracking"
+    )
+    another_model = _trainer(session, principal, asset="gold.other_model")
+    with pytest.raises(PermissionDenied):
+        catalog.write_batches(
+            another_model.actor,
+            _METRICS,
+            mode=WriteMode.APPEND,
+            schema=METRICS_SCHEMA,
+            batches=[rows],
+            guard_as=WriteOperation.MODEL_TRACKING,
+        )
+
+
+def test_the_model_task_itself_writes_them_only_through_the_commit(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    catalog = _deployed(session, tmp_path, principal)
+    trainer = _trainer(session, principal)
+    rows = pa.RecordBatch.from_pylist([], schema=METRICS_SCHEMA)
+    with pytest.raises(PermissionDenied) as caught:
+        catalog.write_batches(
+            trainer.actor, _METRICS, mode=WriteMode.APPEND, schema=METRICS_SCHEMA, batches=[rows]
+        )
+    assert str(caught.value) == _TEXT
+    # The commit's operation, without a task's run context, is refused too.
+    with pytest.raises(PermissionDenied) as caught:
+        catalog.write_batches(
+            principal,
+            _METRICS,
+            mode=WriteMode.APPEND,
+            schema=METRICS_SCHEMA,
+            batches=[rows],
+            guard_as=WriteOperation.MODEL_TRACKING,
+        )
+    assert str(caught.value) == SUPERSEDED_MESSAGE
+    assert _refusal(session)["reason"] == TRACKING_REASON
+
+
+def test_a_tracking_table_the_deployment_no_longer_declares_is_an_ordinary_table(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    catalog = _deployed(session, tmp_path, principal)
+    deploy_assets(session, "dev", _REPO, {})
+    catalog.drop_table(principal, _PARAMS)
+
+
+def test_a_drop_of_a_tracking_table_is_refused_as_git_owned(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    _deployed(session, tmp_path, principal)
+    with pytest.raises(Exception) as caught:
+        refuse_owned_drop(
+            session, AllowAllAuthorization(), principal, _PARAMS, _env_id(session), "ICEBERG"
+        )
+    assert str(caught.value) == GIT_OWNED_DROP.format(
+        name="gold.churn__params",
+        repository=_REPO,
+        path="assets/gold/churn.py",
+        environment="dev",
+    )
+
+
+@pytest.mark.parametrize(
+    ("bound_tracking", "target", "allowed"),
+    [
+        (("gold.churn__params", "gold.churn__metrics"), "churn__params", True),
+        (("gold.churn__params", "gold.churn__metrics"), "churn__metrics", True),
+        (("gold.churn__params", "gold.churn__metrics"), "other__params", False),
+        ((), "churn__params", False),
+    ],
+)
+def test_a_model_tasks_token_may_create_and_write_its_tracking_tables(
+    principal: PrincipalRef, bound_tracking: tuple[str, ...], target: str, allowed: bool
+) -> None:
+    bound = BoundTask(
+        task_run_id=uuid.uuid4(),
+        claim=1,
+        asset="gold.churn",
+        inputs=(),
+        readable=(),
+        output="model",
+        tracking=bound_tracking,
+    )
+    securable = Securable.table_scope("dev", _GOLD, target)
+    for action in (Action.CREATE_TABLE, Action.WRITE_TABLE):
+        if allowed:
+            GrantAuthorization._check_bound_scope(principal, bound, action, securable)
+        else:
+            with pytest.raises(PermissionDenied):
+                GrantAuthorization._check_bound_scope(principal, bound, action, securable)
+    with pytest.raises(PermissionDenied):
+        GrantAuthorization._check_bound_scope(principal, bound, Action.DROP_TABLE, securable)

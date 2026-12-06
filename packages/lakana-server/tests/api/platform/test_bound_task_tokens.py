@@ -28,6 +28,7 @@ from lakana_core.models import (
     AuditEvent,
     AuditEventType,
     Environment,
+    EnvironmentDeployment,
     IncrementalFileRead,
     JobVersion,
     Namespace,
@@ -1237,3 +1238,70 @@ def test_a_task_token_commits_only_its_own_model(client: TestClient) -> None:
         json={"record": {"format": "skops"}},
     )
     assert other.status_code == 403
+
+
+def test_a_task_token_cannot_write_a_tracking_table_itself(client: TestClient) -> None:
+    """The model commit writes a model's params and metrics; no request writes them.
+
+    The model's own token stores a version, and the server appends its rows as that task; the
+    same token's own append or replace is refused, and so is a person's once a deployment
+    declares the model.
+    """
+    from lakana_core.runs.lockdown import TRACKING_MESSAGE
+    from tests.server_test_helpers import bound_task_token
+
+    create_environment(client)
+    trainer = bound_task_token(client, "gold.churn", {"inputs": {}, "output": "model"})
+    base = "/api/v1/environments/dev/namespaces/gold"
+    document = {
+        "format": 1,
+        "is_directory": False,
+        "files": [{"path": "m", "size": 1, "sha256": hashlib.sha256(b"m").hexdigest()}],
+    }
+    begun = client.post(f"{base}/artifacts/churn/uploads", headers=trainer.headers, json=document)
+    upload_id = begun.json()["upload_id"]
+    for digest in begun.json()["missing"]:
+        client.put(
+            f"{base}/artifacts/churn/uploads/{upload_id}/blobs/{digest}",
+            headers=trainer.headers,
+            content=b"m",
+        )
+    stored = client.post(
+        f"{base}/models/churn/uploads/{upload_id}/commit",
+        headers=trainer.headers,
+        json={"record": {"format": "skops", "metrics": {"auc": 0.9}}},
+    )
+    assert stored.status_code == 201, stored.text
+    assert stored.json()["tracked"] is True
+    for method in ("POST", "PUT"):
+        written = client.request(
+            method,
+            f"{base}/tables/churn__metrics/data",
+            headers={**trainer.headers, "Content-Type": _ARROW},
+            content=_ipc([7]),
+        )
+        assert written.status_code == 403, written.text
+    with Session(client.app.state.engine) as session:
+        task = session.get(TaskRun, trainer.task_run_id)
+        assert task is not None
+        run = session.get(Run, task.run_id)
+        assert run is not None
+        session.add(
+            EnvironmentDeployment(
+                environment_id=run.environment_id,
+                repository_id=run.repository_id,
+                current_job_version_id=run.job_version_id,
+            )
+        )
+        session.commit()
+    refused = client.post(
+        f"{base}/tables/churn__metrics/data",
+        headers={**AUTH_HEADER, "Content-Type": _ARROW},
+        content=_ipc([7]),
+    )
+    assert refused.status_code == 403
+    assert refused.json()["detail"] == TRACKING_MESSAGE.format(
+        name="gold.churn__metrics", what="metrics", model="gold.churn"
+    )
+    rows = client.get(f"{base}/tables/churn__metrics", headers=AUTH_HEADER)
+    assert rows.status_code == 200
