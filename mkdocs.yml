@@ -194,6 +194,7 @@ nav:
               - reference/cli/lakana-table.md
               - reference/cli/lakana-raw.md
               - reference/cli/lakana-artifact.md
+              - reference/cli/lakana-model.md
               - reference/cli/lakana-query.md
               - reference/cli/lakana-principal.md
               - reference/cli/lakana-group.md

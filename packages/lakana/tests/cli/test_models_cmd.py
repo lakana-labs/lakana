@@ -1,0 +1,181 @@
+"""Tests for `lakana model *`."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from conftest import FakeApi, invoke, make_state
+
+_MODELS = "/api/v1/environments/dev/models"
+_CHURN = "/api/v1/environments/dev/namespaces/gold/models/churn_model"
+_MODEL: dict[str, Any] = {
+    "name": "churn_model",
+    "namespace": "gold",
+    "uuid": "0b8f6c1e-3e1f-4d6a-9a43-5d4f6e1f2a10",
+    "current_version": 2,
+    "versions": 3,
+    "latest_format": "pickle",
+    "runs_code_versions": 1,
+    "defined_by": {"repository": "analytics", "path": "assets/gold/churn_model.py"},
+}
+_VERSION: dict[str, Any] = {
+    "version": 2,
+    "manifest_sha256": "a" * 64,
+    "size_bytes": 5,
+    "file_count": 1,
+    "is_directory": False,
+    "task_run_id": None,
+    "run_id": "7d1b6f3a-0f2e-4c61-8f0a-2b3c4d5e6f70",
+    "project_version_id": None,
+    "commit_sha": "c" * 40,
+    "created_by": "etl",
+    "created_at": "2026-12-05T12:00:00Z",
+    "deleted_at": None,
+    "deleted_by": None,
+    "files": [{"path": "model.pkl", "size": 5, "sha256": "b" * 64}],
+    "deleted_versions": [],
+    "actions": [],
+    "format": "pickle",
+    "runs_code": True,
+    "library": "scikit-learn",
+    "library_version": "1.5.2",
+    "model_class": "sklearn.linear_model.LogisticRegression",
+    "features": [{"name": "tenure", "type": "long"}, {"name": "plan", "type": None}],
+    "training_sets": [
+        {
+            "parameter": "train",
+            "spine": "gold.churn_spine",
+            "time": "as_of",
+            "tables": [
+                {
+                    "table": "gold.customer_features",
+                    "key": ["customer_id"],
+                    "time": "day",
+                    "columns": ["tenure", "plan"],
+                }
+            ],
+        }
+    ],
+    "inputs": [],
+    "restricted": ["gold.customer_features"],
+    "params": {"C": 1.0},
+    "metrics": {"auc": 0.91},
+}
+
+
+def _flat(text: str) -> str:
+    """Join a table's wrapped lines into one line of words.
+
+    Parameters
+    ----------
+    text
+        The output.
+
+    Returns
+    -------
+    str
+        Its words, one space apart, without the lines of a table or a panel.
+    """
+    return " ".join(text.translate({ord(c): " " for c in "│┌┐└┘─┬┴├┤┼━┃┏┓┗┛┡┩╇"}).split())
+
+
+def test_model_list_shows_formats_and_code_and_pages(tmp_path: Path) -> None:
+    api = FakeApi()
+    api.on("GET", _MODELS, json={"items": [_MODEL], "next_cursor": "next-1"})
+    result = invoke(
+        make_state(tmp_path, api), "model", "list", "--env", "dev", "--namespace", "gold"
+    )
+    assert result.exit_code == 0, result.stderr
+    text = _flat(result.stdout)
+    assert "churn_model" in text and "pickle" in text
+    assert "analytics/assets/gold/churn_model.py" in text
+    assert "More results: lakana model list --env dev --namespace gold --cursor next-1" in text
+    assert api.requests[-1].url.params["namespace"] == "gold"
+    as_json = invoke(make_state(tmp_path, api), "--output", "json", "model", "list", "--env", "dev")
+    assert json.loads(as_json.stdout)[0]["runs_code_versions"] == 1
+
+
+def test_model_list_of_a_model_nobody_declares(tmp_path: Path) -> None:
+    api = FakeApi()
+    plain = {**_MODEL, "defined_by": None, "latest_format": None, "current_version": None}
+    api.on("GET", _MODELS, json={"items": [plain], "next_cursor": None})
+    result = invoke(make_state(tmp_path, api), "model", "list", "--env", "dev")
+    assert result.exit_code == 0, result.stderr
+    assert "More results" not in result.stdout
+    api.on("GET", _MODELS, json={"items": [], "next_cursor": None})
+    assert "(none)" in invoke(make_state(tmp_path, api), "model", "list", "--env", "dev").stdout
+
+
+def test_model_get_shows_one_model(tmp_path: Path) -> None:
+    api = FakeApi()
+    api.on("GET", _CHURN, json=_MODEL)
+    result = invoke(make_state(tmp_path, api), "model", "get", "gold.churn_model", "--env", "dev")
+    assert result.exit_code == 0, result.stderr
+    text = _flat(result.stdout)
+    assert "current_version 2" in text
+    assert "latest_format pickle" in text
+
+
+def test_model_versions_lists_each_version_with_its_metrics(tmp_path: Path) -> None:
+    api = FakeApi()
+    deleted = {
+        **_VERSION,
+        "version": 1,
+        "deleted_at": "2026-12-06T12:00:00Z",
+        "library": None,
+        "library_version": None,
+        "metrics": {},
+    }
+    api.on("GET", f"{_CHURN}/versions", json=[_VERSION, deleted])
+    result = invoke(
+        make_state(tmp_path, api), "model", "versions", "gold.churn_model", "--env", "dev"
+    )
+    assert result.exit_code == 0, result.stderr
+    text = _flat(result.stdout)
+    assert "scikit-learn 1.5.2" in text
+    assert "auc=0.91" in text
+    assert "2026-12-06T12:00:00Z" in text
+    as_json = invoke(
+        make_state(tmp_path, api),
+        "--output",
+        "json",
+        "model",
+        "versions",
+        "gold.churn_model",
+        "--env",
+        "dev",
+    )
+    assert [v["format"] for v in json.loads(as_json.stdout)] == ["pickle", "pickle"]
+
+
+def test_model_version_shows_what_it_was_trained_on(tmp_path: Path) -> None:
+    api = FakeApi()
+    api.on("GET", f"{_CHURN}/versions/current", json=_VERSION)
+    api.on("GET", f"{_CHURN}/versions/2", json={**_VERSION, "training_sets": []})
+    result = invoke(
+        make_state(tmp_path, api), "model", "version", "gold.churn_model", "--env", "dev"
+    )
+    assert result.exit_code == 0, result.stderr
+    text = _flat(result.stdout)
+    assert "tenure (long), plan" in text
+    assert "train: gold.churn_spine with gold.customer_features" in text
+    assert "C=1.0" in text and "auc=0.91" in text
+    assert "runs_code True" in text
+    numbered = invoke(
+        make_state(tmp_path, api), "model", "version", "gold.churn_model", "2", "--env", "dev"
+    )
+    assert numbered.exit_code == 0, numbered.stderr
+    assert api.requests[-1].url.path == f"{_CHURN}/versions/2"
+    as_json = invoke(
+        make_state(tmp_path, api),
+        "--output",
+        "json",
+        "model",
+        "version",
+        "gold.churn_model",
+        "--env",
+        "dev",
+    )
+    assert json.loads(as_json.stdout)["features"][0] == {"name": "tenure", "type": "long"}
