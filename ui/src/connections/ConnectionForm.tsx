@@ -335,11 +335,7 @@ function Identity({ connection }: IdentityProps): JSX.Element {
           <VisibleText text={connection.environment} />
         </Fact>
         <Fact term={t("connections.page.kind")}>
-          {isKnownKind(connection.kind) ? (
-            t(`connections.kinds.${connection.kind}.name`)
-          ) : (
-            <VisibleText text={connection.kind} />
-          )}
+          {t(`connections.kinds.${connection.kind}.name`)}
         </Fact>
         <Fact term={t("connections.form.name")}>
           <VisibleText text={connection.name} />
@@ -506,8 +502,9 @@ export default function ConnectionForm(props: ConnectionFormProps): JSX.Element 
 
 /**
  * The Edit page's content, under the heading the screen's chunk holds. Where the
- * connection's `actions` lack `update`, it says who may edit it and links back to it, with no
- * form.
+ * connection's `actions` lack `update`, it says who may edit it, and for a kind this version
+ * does not know (a newer release's), that it cannot be edited here; both link back to it, with
+ * no form.
  *
  * @param props - The connection.
  * @param props.connection - The connection as stored.
@@ -516,18 +513,20 @@ export default function ConnectionForm(props: ConnectionFormProps): JSX.Element 
 function EditConnection({ connection }: EditFormProps): JSX.Element {
   const { t } = useTranslation();
   const { environment, name } = connection;
+  const known = isKnownKind(connection.kind);
+  if (known && connection.actions.includes("update")) {
+    return <EditForm connection={connection} />;
+  }
   return (
     <>
-      {connection.actions.includes("update") ? (
-        <EditForm connection={connection} />
-      ) : (
-        <>
-          <p>{t("connections.form.noUpdate", { environment: markedText(environment) })}</p>
-          <Link className="button" to={connectionPath(environment, name)}>
-            {t("connections.form.backTo", { name: markedText(name) })}
-          </Link>
-        </>
-      )}
+      <p>
+        {known
+          ? t("connections.form.noUpdate", { environment: markedText(environment) })
+          : t("connections.form.unknownKind", { kind: markedText(connection.kind) })}
+      </p>
+      <Link className="button" to={connectionPath(environment, name)}>
+        {t("connections.form.backTo", { name: markedText(name) })}
+      </Link>
     </>
   );
 }

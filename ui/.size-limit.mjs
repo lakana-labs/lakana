@@ -171,7 +171,9 @@ const NAMED_LIMITS = [
   // Raised to the measured 10.13 kB (2026-11-20) + 10 %: the catalog cache hands a catalog an
   // editor still holds after a session ended to the next person's, and Try again on a saved query
   // moves the focus to Run once it opens and forgets that after a failed read (#753).
-  { name: "Queries", prefix: "QueriesScreen-", limit: "11.14 kB" },
+  // Raised to the measured 11.21 kB (2026-12-07) + 10 %: a run's state the interface does not
+  // know is drawn as other and named by its code (queries/runState.ts, #964).
+  { name: "Queries", prefix: "QueriesScreen-", limit: "12.33 kB" },
   // Measured 1.1 kB (2026-11-17) + 10 %: the Jobs area's screen, for now its routes (a job, a run and
   // a task, each a page of its own below), the area's page at /jobs and the screen's strings. The
   // lists, facts and logs come in the next changes.
@@ -349,7 +351,9 @@ const NAMED_LIMITS = [
   },
   // Measured 321 B (2026-11-21) + 10 %: the status glyph with its word as a pill, with the map of
   // each state's tint (#782), which the Queries screen shares with the screens that show a state.
-  { name: "the status label", prefix: "StatusLabel-", limit: "0.36 kB" },
+  // Raised to the measured 380 B (2026-12-07) + 10 %: the eighth state, other, names a value the
+  // interface does not know as the server sent it, its hidden characters marked (#964).
+  { name: "the status label", prefix: "StatusLabel-", limit: "0.42 kB" },
   // Measured 125.08 kB (2026-11-17) + 10 %: the SQL editor, almost all of it CodeMirror 6 (state,
   // view, commands, language, lang-sql's grammar and keywords, autocomplete, lint) with the
   // Still Water theme, the run keys, the error mark and the sources' registry. It loads only when

@@ -870,6 +870,21 @@ describe("ConnectionForm, edit", () => {
     expect(screen.queryByLabelText("password")).not.toBeInTheDocument();
   });
 
+  it("says a kind it does not know cannot be edited here, with no form", async () => {
+    renderEdit({ ...MANAGING, kind: "kafka" as never });
+
+    expect(
+      await screen.findByText(
+        "This connection is of kind kafka, which this version of Lakana does not know, so it cannot be edited here. Upgrade Lakana to edit it.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to crm" })).toHaveAttribute(
+      "href",
+      "/connections/prod/crm",
+    );
+    expect(screen.queryByRole("textbox", { name: "host" })).not.toBeInTheDocument();
+  });
+
   it("a host change without the right to manage secrets asks for the values and says why", async () => {
     const { user, server } = renderEdit(STORED, { [UPDATE]: saved() });
 

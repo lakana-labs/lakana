@@ -15,11 +15,10 @@ import type { ListSortSpec } from "../shell/listSort";
 import { SortHeader } from "../shell/SortHeader";
 import { useListSort } from "../shell/useListSort";
 import { useWhen } from "../shell/useWhen";
-import { statusGlyph } from "../catalog/table/usePreview";
-import { statusOf } from "../status/status";
 import { StatusLabel } from "../status/StatusLabel";
 import { runPath } from "./paths";
 import { useLibraryPages } from "./useLibraryPages";
+import { queryRunKind } from "./runState";
 import "./queryStrings";
 
 /**
@@ -102,7 +101,7 @@ export function RecentList({ me, filter, reloadKey }: RecentListProps): JSX.Elem
             )}
           </td>
           <td>
-            <StatusLabel kind={statusOf(statusGlyph, run.status)} value={run.status} />
+            <StatusLabel kind={queryRunKind(run.status)} value={run.status} />
           </td>
           <td>
             <span className="chevron" aria-hidden="true">

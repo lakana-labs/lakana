@@ -43,5 +43,6 @@ export function statusOf(
   glyphs: Readonly<Partial<Record<string, StatusKind>>>,
   value: string,
 ): StatusKind {
-  return Object.hasOwn(glyphs, value) ? (glyphs[value] ?? "other") : "other";
+  const state = Object.hasOwn(glyphs, value) ? glyphs[value] : undefined;
+  return state ?? "other";
 }

@@ -40,6 +40,7 @@
   "saving": "Saving the connection…",
   "nothing": "Nothing to save.",
   "noUpdate": "You may not edit connections in {{environment}}. Ask an administrator for MANAGE_CONNECTION there.",
+  "unknownKind": "This connection is of kind {{kind}}, which this version of Lakana does not know, so it cannot be edited here. Upgrade Lakana to edit it.",
   "backTo": "Back to {{name}}",
   "secretKeep": "Keep {{secret}}",
   "secretAnother": "Another secret of {{environment}}",
