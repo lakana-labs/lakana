@@ -48,6 +48,7 @@ import lakana
 from lakana._models import Deploy as SdkDeploy
 from lakana._models import Run as SdkRun
 from lakana.cli.app import build_app
+from lakana.errors import Conflict as SdkConflict
 from lakana.errors import DeployFailed, NotFound, QueryFailed
 from lakana.errors import PermissionDenied as SdkPermissionDenied
 from lakana_core.catalog.result_parts_sweep import sweep_task_result_parts
@@ -3108,3 +3109,135 @@ def test_a_batched_input_reads_as_the_run_principal(stack: _Stack, batched: _Bat
     assert len(_attempts(stack, refused.id, "gold.scores")) == 1
     assert admin.tables.get(env, "gold.scores").snapshot_id == snapshot
     assert _staged(stack, env) == []
+
+
+_CHURN_MODEL = '''\
+"""A churn model trained on the example's training set, stored as a model version."""
+
+import polars as pl
+
+import lakana
+from lakana import asset
+
+
+@asset(
+    inputs={
+        "train": lakana.training_set(spine="gold.churn_spine", features=["gold.customer_revenue"])
+    },
+    output="model",
+)
+def churn_model(train: pl.DataFrame) -> lakana.Model:
+    """A one-number model: the mean revenue seen; pickled, as no model library is installed."""
+    mean = float(train["revenue"].mean())
+    lakana.log_metrics(rows=train.height)
+    return lakana.Model({"mean": mean}, params={"kind": "mean"}, format="pickle")
+'''
+
+
+@pytest.fixture
+def models(stack: _Stack, wheelhouse: Path) -> _Project:
+    """Deploy the training-set example's project with a model trained on its training set.
+
+    Parameters
+    ----------
+    stack
+        The stack.
+    wheelhouse
+        The offline wheel directory.
+
+    Returns
+    -------
+    _Project
+        The deployed project, in an environment of its own, not run yet.
+    """
+    files = {
+        path.relative_to(_TRAINING_SET_EXAMPLE).as_posix(): path.read_text()
+        for path in sorted((_TRAINING_SET_EXAMPLE / "assets").rglob("*"))
+        if path.is_file()
+    }
+    files["assets/gold/churn_model.py"] = _CHURN_MODEL
+    return _deploy(stack, wheelhouse, files)
+
+
+@pytest.mark.integration
+def test_a_model_version_records_what_it_was_trained_on(
+    stack: _Stack, models: _Project
+) -> None:
+    """The run stores version 1 with its record: format, features, training data, run, commit."""
+    admin, env = stack.admin, models.environment
+    (deployment,) = [d for d in admin.deployments.list(env) if d.repository == models.repository]
+    manifest = admin.project_versions.get(env, deployment.project_version_id).manifest
+    assert manifest["version"] == 17
+    run = stack.succeed(env, admin.runs.start(env, models.repository).id)
+    spine = admin.tables.get(env, "gold.churn_spine").snapshot_id
+    revenue = admin.tables.get(env, "gold.customer_revenue").snapshot_id
+    assert spine is not None and revenue is not None
+
+    version = admin.models.version(env, "gold.churn_model", 1)
+    assert (version.version, version.format, version.runs_code) == (1, "pickle", True)
+    assert (version.library, version.model_class) == (None, "builtins.dict")
+    assert [feature.name for feature in version.features] == ["revenue"]
+    assert version.features[0].type is not None
+    (training,) = version.training_sets
+    assert (training.parameter, training.spine, training.time) == (
+        "train",
+        "gold.churn_spine",
+        "as_of",
+    )
+    assert [(t.table, t.key, t.time, t.columns) for t in training.tables] == [
+        ("gold.customer_revenue", ("customer_id",), "known_at", ("revenue",))
+    ]
+    (trained_on,) = version.inputs
+    assert (trained_on.parameter, trained_on.name, trained_on.kind) == (
+        "train",
+        "gold.churn_spine",
+        "training_set",
+    )
+    assert trained_on.snapshots == {"gold.churn_spine": spine, "gold.customer_revenue": revenue}
+    assert version.params == {"kind": "mean"}
+    assert version.metrics == {"rows": 3.0}
+    assert version.artifact.run_id == run.id
+    assert version.artifact.commit_sha is not None
+    assert admin.models.get(env, "gold.churn_model").current_version == 1
+
+    lineage = admin.tables.lineage(env, "gold.churn_model")
+    by_id = {node.id: node.name for node in lineage.nodes}
+    sources = {
+        by_id[edge.source_id]: edge.source_snapshot_id
+        for edge in lineage.edges
+        if edge.target_id == lineage.root_id
+    }
+    assert sources == {"gold.churn_spine": spine, "gold.customer_revenue": revenue}
+    with Session(stack.db) as session:
+        (event,) = session.scalars(
+            select(AuditEvent).where(
+                AuditEvent.event_type == AuditEventType.MODEL_VERSION_ADDED,
+                AuditEvent.securable_environment == env,
+            )
+        ).all()
+    assert (event.detail["artifact"], event.detail["version"], event.detail["format"]) == (
+        "gold.churn_model",
+        1,
+        "pickle",
+    )
+    assert event.detail["runs_code"] is True
+    assert event.detail["task_run_id"] is not None
+    assert event.detail["principal"] == run.run_as
+
+
+@pytest.mark.integration
+def test_a_person_cannot_upload_to_a_model(
+    stack: _Stack, models: _Project, tmp_path: Path
+) -> None:
+    """Only the asset's run stores a version: a person's upload is refused in words."""
+    admin, env = stack.admin, models.environment
+    stack.succeed(env, admin.runs.start(env, models.repository).id)
+    made = tmp_path / "model.pkl"
+    made.write_bytes(b"not a model")
+    with pytest.raises(SdkConflict) as refused:
+        admin.artifacts.upload(env, "gold.churn_model", made)
+    assert str(refused.value) == (
+        "`gold.churn_model` is a model: a run of the asset that trains it stores its versions, "
+        "with their training record. To store a file by hand, use another artifact name."
+    )
+    assert [v.version for v in admin.models.versions(env, "gold.churn_model")] == [1]
