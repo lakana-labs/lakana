@@ -1052,11 +1052,11 @@ def task_description(
         document["batched"] = dict(task.batched)
         document["yields"] = task.yields
     if task.output == "model":
-        _model_description(document, task, work_dir)
+        _model_description(document, task)
     return json.dumps(document).encode("utf-8")
 
 
-def _model_description(document: dict[str, object], task: PythonTask, work_dir: str) -> None:
+def _model_description(document: dict[str, object], task: PythonTask) -> None:
     """Make a description version `_ML_DESCRIPTION_VERSION`, for an asset that trains a model.
 
     Version 6's keys all present (the write keys, ``batched`` and ``yields``), each training set
@@ -1067,9 +1067,7 @@ def _model_description(document: dict[str, object], task: PythonTask, work_dir: 
     document
         The description so far; changed in place.
     task
-        The task.
-    work_dir
-        The attempt's private directory, as the process sees it.
+        The task. A model asset replaces, so it has no record of files read.
     """
     document["version"] = _ML_DESCRIPTION_VERSION
     document.setdefault("write", task.write)
@@ -1079,8 +1077,6 @@ def _model_description(document: dict[str, object], task: PythonTask, work_dir: 
     document.setdefault(
         "connections", {name: dict(routing) for name, routing in task.connections.items()}
     )
-    if task.files_read is not None:
-        document.setdefault("files_read_path", f"{work_dir}/{FILES_READ_FILE}")
     document.setdefault("batched", dict(task.batched))
     document.setdefault("yields", task.yields)
     if task.training_sets:

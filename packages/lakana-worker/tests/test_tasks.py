@@ -1653,12 +1653,12 @@ def test_a_sql_task_of_a_manifest_of_a_version_up_to_the_current_one_still_runs(
 
 @pytest.mark.parametrize(
     ("declared", "status"),
-    [(15, TaskStatus.SUCCEEDED), (16, TaskStatus.SUCCEEDED), (17, TaskStatus.FAILED)],
+    [(16, TaskStatus.SUCCEEDED), (17, TaskStatus.SUCCEEDED), (18, TaskStatus.FAILED)],
 )
-def test_a_manifest_of_version_16_is_accepted_and_17_is_refused(
+def test_a_manifest_of_version_17_is_accepted_and_18_is_refused(
     world: World, declared: int, status: TaskStatus
 ) -> None:
-    """Version 16 is what batched inputs or a yielding asset get; 17 is a future one's."""
+    """Version 17 is what a model asset or `models:` gets; 18 is a future one's."""
     _start(world)
     with world.session() as session:
         version = session.get(JobVersion, world.version_id)

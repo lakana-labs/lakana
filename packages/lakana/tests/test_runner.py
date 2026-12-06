@@ -6164,6 +6164,22 @@ def test_a_version_7_description_is_read(world: _World) -> None:
                         "tables": _TS_TABLES,
                         "spine": "gold.spine",
                         "time": "at",
+                        "features": [
+                            {"table": "gold.segments", "key": [], "time": None, "columns": ["a"]}
+                        ],
+                    }
+                }
+            },
+            "a version 7 training set must name its spine",
+        ),
+        (
+            {
+                "training_sets": {
+                    "train": {
+                        "sql": _TS_SQL,
+                        "tables": _TS_TABLES,
+                        "spine": "gold.spine",
+                        "time": "at",
                         "features": "x",
                     }
                 }
@@ -6458,3 +6474,31 @@ def test_logs_are_closed_outside_the_model_function(
     record = world.record()
     assert record["phase"] == "function"
     assert "available only while an asset declared with output=" in record["message"]
+
+
+def test_a_feature_type_is_none_when_the_read_does_not_say(monkeypatch: pytest.MonkeyPatch) -> None:
+    schema = pa.schema([pa.field("a", pa.int64())])
+    assert runner._feature_type(schema, "a") == "long"
+    assert runner._feature_type(None, "a") is None
+    assert runner._feature_type(schema, "b") is None
+
+    def refuse(_field: pa.Field) -> str:
+        raise NotImplementedError("no such type")
+
+    monkeypatch.setattr(runner, "_type_name", refuse)
+    assert runner._feature_type(schema, "a") is None
+
+
+def test_too_many_params_in_all_are_refused(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
+    _model_world(
+        world,
+        monkeypatch,
+        "lakana.log_params({f'l{i}': i for i in range(100)})\n"
+        "return lakana.Model(Pipeline(), params={f'p{i}': i for i in range(200)})",
+    )
+    assert world.run(**_v7()) == 1
+    record = world.record()
+    assert (record["phase"], record["message"]) == (
+        "validate",
+        "The version records 300 params; at most 256 can be stored with one version",
+    )
