@@ -4,7 +4,14 @@ This is a plan, not a promise. Order and content change as we learn. The issues 
 on GitHub are the source of detail; this page gives the shape. What Lakana is for, and what it
 will not do, is in [`scope.md`](scope.md).
 
-Releases before v1.0.0 may change the API. **v1.0.0 is the API freeze.**
+Releases before v1.0.0 may change the public surfaces. **v1.0.0 is the freeze of every public
+surface (#966):** the REST API, the SDK's public names, the CLI's commands, flags, JSON output and exit
+codes, the project files, the settings and their environment variables, the stored formats and
+the MCP tools. From v1.0.0 each of them is kept on the terms the
+[REST API](../reference/rest-api.md#the-promise) has: a breaking change waits for a major release,
+and what it removes is deprecated first. So breaking changes are made before v1.0.0, in M12. A
+security fix that refuses something that should never have worked may still come in a minor
+release, and its upgrade note says so.
 
 ## Done
 
@@ -121,15 +128,17 @@ with a recipe for SQL Server (#56), or from a whole star schema, `--template med
 M8d, data modelling (#249), shipped with 0.22.0 (see the
 [notes for 0.22.0](upgrades.md#notes-for-0220)), and M7, the web interface and sign-in, with 0.23.1
 (0.23.0 was tagged but never published; see the
-[notes for 0.23.0](upgrades.md#notes-for-0230)). The next elements are M8, M8b, M8c, M9, M11, M10
-and the release candidates that lead to v1.0.0.
+[notes for 0.23.0](upgrades.md#notes-for-0230)). The next elements are M8 with M12 beside it,
+M8b, M8c, M9, M11, M10, M13 and the release candidates that lead to v1.0.0.
 
 ## To v1.0.0
 
 The order up to v1.0.0 is: M6 ingestion (built), M8d data modelling (built), M7 web interface
-and sign-in (built), M8, M8b, M8c, M9, M11, M10, and then the release candidates. There is no public beta: the 0.x
-releases are on PyPI for anyone to try, but Lakana has no active users yet, so a beta would add
-nothing. Development stays on 0.x until v1.0.0.
+and sign-in (built), M8 (under way), M12 (its first phase beside M8, its second after it), M8b,
+M8c, M9, M11, M10, M13, and then the release candidates. The plan was changed on 2026-12-06:
+M12 and M13 are new, M10 is now security only, and v1.0.0 comes later than planned before.
+There is no public beta: the 0.x releases are on PyPI for anyone to try, but Lakana has no active
+users yet, so a beta would add nothing. Development stays on 0.x until v1.0.0.
 Dates follow the plan. The reasons: the first audience, teams without a senior data engineer, needs
 the web interface and real sign-in from the start; the strict data-model rules (a declared kind,
 grain, key and references, with generated checks, #250) should exist before anyone builds projects
@@ -190,35 +199,55 @@ ingestion helpers and named connections shipped before the web interface.
    around what the first audience needs. After M7 comes the rest of the plan; the release candidates
    test the interface with real teams before v1.0.0. The web interface ships with 0.23.1 and is off
    by default (`LAKANA_UI__ENABLED`).
-7. **M8, ML.** Experiment tracking, the model registry, and the offline feature store, all
+7. **M8, ML (under way).** Experiment tracking, the model registry, and the offline feature store, all
     queryable and tied to commits. The registry is the artifact store of M5c2b. It adds named
     pointers such as `production`, pinned versions that a consumer can name, and metrics on a
-    version. Done when a model can be traced to the
-    exact code, data and parameters that produced it. Built so far: feature tables and training
-    sets, batched inputs and outputs, and model versions with their training record, loaded by a
-    scoring asset with exactly their features (`lakana.scoring_set`) and pinned by number.
-8. **M8b, agents.** An MCP server so AI agents can operate Lakana under the same authorization
-    and audit as a person. The server exposes the graph queries of M8d (lineage, impact and
+    version. All its parts come before v1.0.0, with two additions: a safe model format for
+    forecasting libraries (#978) and public run metadata on `ctx` for task code (#979). Done when
+    a model can be traced to the exact code, data and parameters that produced it. Built so far:
+    feature tables and training sets, batched inputs and outputs, and model versions with their
+    training record, loaded by a scoring asset with exactly their features (`lakana.scoring_set`)
+    and pinned by number.
+8. **M12, stable contract.** The written stability promise for every public surface (#966), and
+    every surface brought to it before v1.0.0. The first phase runs beside M8: the rules, reserved
+    names, open value lists, the rule for a client and a server of different versions, and room
+    kept for later features. The second phase comes after M8 and before M8b: one shape for lists,
+    with paging, a stable error code, the SDK and the CLI made consistent, settings names,
+    deprecated forms removed, and the web interface on by default. Done when every surface
+    matches the promise and the freeze check (#977) finds nothing left to change.
+9. **M8b, agents.** An MCP server so AI agents can operate Lakana under the same authorization
+    and audit as a person. It is built on the SDK after M12, and its tools fall under the
+    stability promise. The server exposes the graph queries of M8d (lineage, impact and
     join paths) as tools. Done when an agent can run a deploy and a query and both appear in
     the audit log under its own identity.
-9. **M8c, BI tools.** A read-only governed SQL endpoint over the PostgreSQL wire protocol, with
+10. **M8c, BI tools.** A read-only governed SQL endpoint over the PostgreSQL wire protocol, with
     a token as the password. A service account is refused on a table that has a row filter or
     column mask; a dashboard on restricted data reads a table built for its audience. Done when
     each tool on the tested list connects and sees only what its identity may.
-10. **M9, performance and multi-host workers.** Measured query performance, and workers that
-    run on more than one host. Done when adding a host increases throughput as documented.
-11. **M11, ease of use.** A critical review of the web interface, the CLI and the SDK, then a
+11. **M9, performance, scale and operations.** Measured query performance under load, and
+    workers that run on more than one host. The benchmarks set the final default limits. It also
+    makes Lakana easier to operate: several server processes (#392), the worker's memory limit
+    (#84), a metrics endpoint (#47), upgrades of running instances (#161), and usage collection,
+    the first part of #955. Done when adding a host increases throughput as documented.
+12. **M11, ease of use.** A critical review of the web interface, the CLI and the SDK, then a
     private, closed test round: test users the maintainer picks work through realistic tasks on a
     hosted instance and answer a structured questionnaire, and give free feedback. The findings,
     ranked by how many people they hit and how badly, are worked through in all three, and part of
-    the group tries the tasks again. Comes before M10, so its security review and documentation
-    pass cover the final product (#884). Done when every finding is fixed or ruled out with a reason
-    and the repeated tasks are easier.
-12. **M10, hardening and v1.0.0.** Security review, upgrade paths, documentation pass, and the API
-    settled for the freeze at v1.0.0. Done when the release criteria are met and the first release candidate is tagged.
-13. **Release candidates, then v1.0.0.** The last step before v1.0.0: 1.0.0-rcN, published as
+    the group tries the tasks again. It also takes the remaining screens (#832) and every other
+    follow-up of the web interface. It is the last window for renames, which follow M12's rules.
+    Comes before M10 and M13, so the security audit and the documentation pass cover the final
+    product (#884). Done when every finding is fixed or ruled out with a reason and the repeated
+    tasks are easier.
+13. **M10, security.** Security features first, custom roles (#443) among them, then the full
+    security audit of the final product, with the sign-in guides checked against real identity
+    providers. Done when every finding of the audit is fixed or ruled out with a reason.
+14. **M13, release readiness.** The final documentation pass and tutorials, the upgrade and
+    backup documentation, the support policy (#400), and the freeze check, which compares every
+    public surface with the stability promise (#977). Done when the first release candidate can be
+    tagged.
+15. **Release candidates, then v1.0.0.** The last step before v1.0.0: 1.0.0-rcN, published as
     pre-releases on PyPI and tested on real work by two or three friendly teams. It checks ease
-    of use and the documentation before the API, the CLI and the project-file formats are frozen at v1.0.0.
+    of use and the documentation before every public surface is frozen at v1.0.0.
     It is testing only, with no scope decisions (those are made in M11); findings are fixed in the
     next release candidate.
     Done when a release candidate has no open findings and v1.0.0 is tagged.
@@ -226,7 +255,7 @@ ingestion helpers and named connections shipped before the web interface.
 ## After v1.0.0
 
 - Spatial data, first: a geometry type, spatial SQL and spatial ingestion, and Iceberg geometry
-  columns. Anything it would break is settled before the freeze, in M10.
+  columns. Anything it would break is settled before the freeze, in M12.
 - Model serving, starting with a discussion of whether and how.
 - Kubernetes and a Helm chart.
 - Arrow Flight SQL, for Python, R and other clients.
@@ -240,6 +269,6 @@ ingestion helpers and named connections shipped before the web interface.
 ## Out of scope
 
 Distributed query execution, real-time streaming, AutoML and GPU scheduling, hosting notebooks,
-languages other than SQL and Python, custom roles, a plugin ecosystem and registry, an online
+languages other than SQL and Python, a plugin ecosystem and registry, an online
 feature store and a semantic layer. The reasons are in [`scope.md`](scope.md). Unstructured data
 is parked.

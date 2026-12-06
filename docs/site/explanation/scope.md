@@ -104,15 +104,20 @@ How the larger pieces are meant to work:
   page in the web interface. For people, the web interface (M7) brings
   OpenID Connect (OIDC), or an invite link and a passkey for small teams that have no identity
   provider. No passwords.
-- **Web interface.** Under way (M7) and off by default: sign-in, Home, the Catalog (tables,
-  artifacts and their actions), people and invites under Access, and sign-in and repositories
-  under Settings exist; queries, jobs and connections follow, and Access and Settings grow. It
-  is built after ingestion (M6, done) and data modelling (M8d), because the
+- **Custom roles.** A team can define its own roles, named sets of actions, and grant them to its
+  groups like a built-in role. They come before v1.0.0, in M10 (#443). This page promised a
+  review of them for when M7 designed its access screens; that review is closed, and on
+  2026-12-06 it brought them into scope.
+- **Web interface.** Built (M7, 0.23.1) and off by default (`LAKANA_UI__ENABLED`): sign-in, the
+  catalog and lineage, runs with logs and check results, deploys, a one-query SQL editor,
+  administration of users, groups, grants, tokens and connections, loading a file, and a
+  first-run tour. The remaining screens (#832) and the other follow-ups come in M11. It
+  was built after ingestion (M6) and data modelling (M8d), because the
   first audience, teams without a senior data engineer, needs it and real sign-in from the start,
-  and because it then shows model metadata from its first version. It is designed first (#66),
+  and because it then shows model metadata from its first version. It was designed first (#66),
   before any screen, around what that audience needs, and the release-candidate phase checks it
-  before v1.0.0. The interface (M7) is the project's first front-end code. A second security
-  review is due when it and sign-in arrive.
+  before v1.0.0. The interface (M7) is the project's first front-end code. It and sign-in are
+  reviewed for security with the rest of Lakana in M10.
 - **BI tools.** Before v1.0.0, a read-only SQL endpoint that speaks the PostgreSQL wire protocol,
   with a token as the password, and a tested list of tools. A BI tool that runs on a server
   connects with one stored identity, so a row filter could not apply to each viewer. The endpoint
@@ -150,10 +155,6 @@ These are choices, not gaps. Each keeps the platform small enough to understand 
 - **Hosting notebooks.** See the notebook rule below.
 - **Languages other than SQL and Python.** Two languages keep the tooling and the lineage
   tractable.
-- **Custom roles, before v1.0.0.** Users cannot define their own roles; the built-in roles and
-  single-action grants stay easy to audit. Custom roles are not built before v1.0.0. When M7
-  designs its access screens, a review either keeps them out or brings them into scope, and then
-  this page and the [roadmap](roadmap.md) change in the same pull request (#443).
 - **A plugin ecosystem and registry.** One proven way beats many unvetted ones. An extension is
   a separate package that talks to Lakana only through the public REST API, like any other
   client, under the same authorization and audit. There is no plugin registry, no in-process

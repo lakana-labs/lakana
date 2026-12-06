@@ -111,9 +111,12 @@ holds the newer release's name for the type (from the release that added `event_
 
 ## What v1.0.0 changes
 
-v1.0.0 is the API freeze, planned for the hardening milestone of the
-[roadmap](roadmap.md), which also lists upgrade paths. From then on the API stops changing in ways
-that break your code ([Support](support.md)). This page has nothing more to say about it yet.
+v1.0.0 is the freeze of every public surface (#966): the REST API, the SDK, the CLI, the project
+files, the settings, the stored formats and the MCP tools. The [roadmap](roadmap.md) plans it:
+the breaking changes are made before it, in the stable-contract milestone, and the upgrade and
+backup documentation is written in the release-readiness milestone. From then on these surfaces
+stop changing in ways that break your code ([Support](support.md)). This page has nothing more to
+say about it yet.
 
 ## Upgrade notes of the last releases
 
