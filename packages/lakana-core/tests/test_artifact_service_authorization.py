@@ -313,6 +313,14 @@ _CALLS: dict[str, tuple[str, Callable[[_Case], object]]] = {
         "commit_upload",
         lambda c: c.service.commit_upload(c.principal, c.ref, c.ids.upload),
     ),
+    "authorize_commit": (
+        "authorize_commit",
+        lambda c: c.service.authorize_commit(c.principal, c.ref),
+    ),
+    "readable_artifact": (
+        "readable_artifact",
+        lambda c: c.service.readable_artifact(c.principal, c.ref),
+    ),
     "commit_upload_unknown_upload": (
         "commit_upload",
         lambda c: c.service.commit_upload(c.principal, c.ref, uuid.uuid4()),
@@ -391,6 +399,8 @@ _EXPECTED: dict[str, list[tuple[Action, Securable]]] = {
     "receive_blob": [(Action.WRITE_TABLE, _table("churn"))],
     "put_blob": [(Action.WRITE_TABLE, _table("churn"))],
     "commit_upload": [(Action.WRITE_TABLE, _table("churn"))],
+    "authorize_commit": [(Action.WRITE_TABLE, _table("churn"))],
+    "readable_artifact": [(Action.READ_TABLE, _table("churn"))],
     "abort_upload": [(Action.WRITE_TABLE, _table("churn"))],
     "delete_version": [(Action.DROP_TABLE, _table("churn"))],
     "drop_artifact": [(Action.DROP_TABLE, _table("churn"))],

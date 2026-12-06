@@ -53,7 +53,7 @@ from lakana_core.policy.resolver import PolicyResolver
 from lakana_core.projects.browse import browse_url
 from lakana_core.projects.credential_scan import ScanRecord, hidden_message, text_key
 from lakana_core.projects.credential_texts import TextHider, stored_spans
-from lakana_core.projects.manifest import entry_output, manifest_assets
+from lakana_core.projects.manifest import VERSIONED_OUTPUTS, entry_output, manifest_assets
 from lakana_core.projects.source_map import (
     GATE_VERSION,
     SOURCE_FILE_MAX_BYTES,
@@ -379,7 +379,7 @@ def deployed_entries(
                 continue
             output: Literal["table", "view", "artifact"] = (
                 "artifact"
-                if entry_output(entry) == "artifact"
+                if entry_output(entry) in VERSIONED_OUTPUTS
                 else "view"
                 if entry.get("materialize") == "view"
                 else "table"

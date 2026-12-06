@@ -1979,3 +1979,20 @@ def test_a_yields_entry_reads_with_its_write() -> None:
     assert entry_yields({**_ENTRY, "yields": True, "write": "append"}) is True
     assert entry_yields({**_ENTRY, "yields": False, "write": "merge"}) is False
     assert entry_yields({"kind": "python", "yields": True}) is True
+
+
+@pytest.mark.parametrize(
+    ("entry", "output", "keep"),
+    [
+        ({"kind": "python", "output": "model"}, "model", None),
+        ({"kind": "python", "output": "model", "keep_versions": 4}, "model", 4),
+        ({"kind": "sql", "output": "model"}, "table", None),
+        ({"kind": "python", "output": "Model"}, "table", None),
+    ],
+)
+def test_entry_output_reads_model(entry: dict[str, object], output: str, keep: int | None) -> None:
+    """A model asset is an artifact asset that stores versions with a training record."""
+    assert entry_output(entry) == output
+    assert entry_keep_versions(entry) == keep
+    manifest = {"assets": [{"table": "models.churn", **entry}]}
+    assert manifest_artifacts(manifest) == ({"models.churn"} if output == "model" else set())

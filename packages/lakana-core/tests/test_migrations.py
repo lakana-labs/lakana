@@ -7401,3 +7401,36 @@ def test_0097_adds_the_read_snapshots_of_a_query_run(migrated_db: MigratedDb) ->
         assert "restricted_tables" not in columns()
     finally:
         engine.dispose()
+
+
+_REVISION_0098 = "9e4b2c7a1f30"
+
+
+def test_0098_creates_and_drops_the_model_versions_table(migrated_db: MigratedDb) -> None:
+    """Revision `0098`: the model versions table, empty; the downgrade drops it.
+
+    One record per artifact version: the table is unique on its artifact version.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0097)
+    config = Config(str(ALEMBIC_INI))
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        assert "ml_model_versions" not in inspect(engine).get_table_names()
+        command.upgrade(config, _REVISION_0098)
+        columns = {c["name"]: c for c in inspect(engine).get_columns("ml_model_versions")}
+        assert not columns["format"]["nullable"]
+        assert columns["library"]["nullable"]
+        assert isinstance(columns["features_json"]["type"], sa.JSON)
+        uniques = inspect(engine).get_unique_constraints("ml_model_versions")
+        assert [u["column_names"] for u in uniques] == [["artifact_version_id"]]
+        indexes = inspect(engine).get_indexes("ml_model_versions")
+        assert [i["column_names"] for i in indexes] == [["artifact_id"]]
+        command.downgrade(config, _REVISION_0097)
+        assert "ml_model_versions" not in inspect(engine).get_table_names()
+    finally:
+        engine.dispose()

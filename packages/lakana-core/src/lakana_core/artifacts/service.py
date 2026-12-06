@@ -164,6 +164,14 @@ from lakana_core.identifiers import (
 )
 from lakana_core.identity.sessions import require_step_up
 from lakana_core.log_events import LogEvent, log_event
+from lakana_core.ml.identity import (
+    IS_A_MODEL,
+    IS_A_MODEL_HIDDEN,
+    MODEL_NEEDS_RECORD,
+    has_model_versions,
+    is_declared_model,
+    model_task,
+)
 from lakana_core.models import (
     LIVE_ENVIRONMENT,
     ArtifactBlob,
@@ -778,6 +786,62 @@ def _recorded_files(row: ArtifactVersion) -> tuple[int, int]:
     return len(sizes), sum(sizes.values())
 
 
+def environment_artifacts(
+    session: Session,
+    authz: AuthorizationService,
+    p: PrincipalRef,
+    environment: str,
+    namespace: NamespacePath | None = None,
+) -> tuple[uuid.UUID, list[tuple[TableRef, Table]]]:
+    """Find every artifact of an environment, after the environment's read check.
+
+    The start of the artifact and model listings; the caller still decides, per artifact,
+    what the reader may see.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    authz
+        Authorization.
+    p
+        The reader.
+    environment
+        The environment.
+    namespace
+        Only this namespace; every namespace when `None`.
+
+    Returns
+    -------
+    tuple
+        The environment's id, and each artifact's name and row, whether or not `p` may read it.
+
+    Raises
+    ------
+    PermissionDenied
+        If the reader may not read the environment.
+    NotFoundError
+        If the environment does not exist.
+    """
+    authz.authorize(p, Action.READ_ENVIRONMENT, Securable.environment_scope(environment))
+    environment_id = resolve_environment_id(session, environment)
+    if environment_id is None:
+        raise NotFoundError(f"No environment named {environment!r}.")
+    query = (
+        select(Table, Namespace.path)
+        .join(Namespace, Table.namespace_id == Namespace.id)
+        .where(Namespace.environment_id == environment_id)
+        .where(Table.table_type == TableType.ARTIFACT)
+        .order_by(Namespace.path, Table.name)
+    )
+    if namespace is not None:
+        query = query.where(Namespace.path == namespace.joined())
+    return environment_id, [
+        (TableRef(environment, NamespacePath.parse(path), row.name), row)
+        for row, path in session.execute(query).all()
+    ]
+
+
 class ArtifactService:
     """Upload, commit, read and download artifact versions.
 
@@ -1174,24 +1238,14 @@ class ArtifactService:
         ValidationError
             If `limit` is out of range, or `cursor` is not one this list issued.
         """
-        self._authz.authorize(p, Action.READ_ENVIRONMENT, Securable.environment_scope(environment))
-        environment_id = resolve_environment_id(self._session, environment)
-        if environment_id is None:
-            raise NotFoundError(f"No environment named {environment!r}.")
-        query = (
-            select(Table, Namespace.path)
-            .join(Namespace, Table.namespace_id == Namespace.id)
-            .where(Namespace.environment_id == environment_id)
-            .where(Table.table_type == TableType.ARTIFACT)
-            .order_by(Namespace.path, Table.name)
+        environment_id, found = environment_artifacts(
+            self._session, self._authz, p, environment, namespace
         )
-        if namespace is not None:
-            query = query.where(Namespace.path == namespace.joined())
-        readable: list[tuple[TableRef, Table]] = []
-        for row, path in self._session.execute(query).all():
-            ref = TableRef(environment, NamespacePath.parse(path), row.name)
-            if self._authz.permits(p, Action.READ_TABLE, self._securable(ref)):
-                readable.append((ref, row))
+        readable = [
+            (ref, row)
+            for ref, row in found
+            if self._authz.permits(p, Action.READ_TABLE, self._securable(ref))
+        ]
         page = page_in_order(
             readable,
             kind="artifacts",
@@ -1239,6 +1293,33 @@ class ArtifactService:
         entries = deployed_entries(self._session, environment_id) if environment_id else {}
         (actions,) = drop_actions_each(self._authz, p, [ref], ARTIFACT_ACTIONS[0])
         return replace(self._view(ref, self._artifact(ref), entries), actions=actions)
+
+    def readable_artifact(self, p: PrincipalRef, ref: TableRef) -> Table:
+        """Find an artifact's row for a reader, authorizing first.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        ref
+            The artifact.
+
+        Returns
+        -------
+        Table
+            Its row.
+
+        Raises
+        ------
+        PermissionDenied
+            If the caller may not read the name, whether or not anything has it.
+        NotFoundError
+            If no artifact has this name.
+        ValidationError
+            If the name belongs to something that is not an artifact.
+        """
+        self._authz.authorize(p, Action.READ_TABLE, self._securable(ref))
+        return self._artifact(ref)
 
     def list_versions(self, p: PrincipalRef, ref: TableRef) -> list[VersionView]:
         """List an artifact's versions, newest first, deleted ones included.
@@ -1462,7 +1543,8 @@ class ArtifactService:
         ValidationError
             If the name belongs to a table, a view or an external table.
         ConflictError
-            If a person would create an artifact under a name a deployment declares.
+            If a person would create an artifact under a name a deployment declares, or anyone
+            but the task that trains it would add a version to a model (`IS_A_MODEL`).
         """
         securable = self._securable(ref)
         self._authz.authorize(p, Action.WRITE_TABLE, securable)
@@ -1483,6 +1565,7 @@ class ArtifactService:
                 "or choose another name."
             )
         self._refuse_declared_upload(p, ref, row)
+        self._refuse_model(p, ref, row)
         self._session.rollback()
 
     def _refuse_declared_upload(self, p: PrincipalRef, ref: TableRef, row: Table | None) -> None:
@@ -1517,6 +1600,39 @@ class ArtifactService:
                 environment_id,
                 hidden=GIT_OWNED_ARTIFACT_HIDDEN,
             )
+
+    def _refuse_model(self, p: PrincipalRef, ref: TableRef, row: Table | None) -> None:
+        """Refuse an upload or a plain commit to a model by anyone but the task that trains it.
+
+        Every model version carries its training record, so only a run of the asset that
+        declares ``output="model"`` stores one, through the model commit.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        ref
+            The artifact.
+        row
+            The artifact's row, or `None` when the name is new.
+
+        Raises
+        ------
+        ConflictError
+            If the name is a model (`lakana_core.ml.identity.is_model`) and `p` is not its
+            task: `IS_A_MODEL`, or `IS_A_MODEL_HIDDEN` to a caller who may not read the name.
+        """
+        if model_task(p, ref) is not None:
+            return
+        # The cheap question first; the current deployments are read only when it says no. A task
+        # of the asset's artifact output is asked like everyone else: its run may be of an older
+        # project version than the deployment that made the name a model.
+        recorded = row is not None and has_model_versions(self._session, row.id)
+        if not recorded and not is_declared_model(self._session, ref):
+            return
+        if not self._authz.permits(p, Action.READ_TABLE, self._securable(ref)):
+            raise ConflictError(IS_A_MODEL_HIDDEN)
+        raise ConflictError(IS_A_MODEL.format(name=ref.dotted()))
 
     def begin_upload(self, p: PrincipalRef, ref: TableRef, document: object) -> UploadView:
         """Start adding a version: validate the manifest, create the artifact on first use.
@@ -1553,7 +1669,8 @@ class ArtifactService:
             artifact already has `MAX_OPEN_UPLOADS` open uploads; or, for a person (no run),
             if the artifact is new and a deployed project declares its name
             (`lakana_core.catalog.git_owned.GIT_OWNED_CREATE`, or
-            `GIT_OWNED_ARTIFACT_HIDDEN` to a caller who may not read it).
+            `GIT_OWNED_ARTIFACT_HIDDEN` to a caller who may not read it); or, for anyone but
+            the task that trains it, if the name is a model (`IS_A_MODEL`).
         """
         securable = self._securable(ref)
         self._authz.authorize(p, Action.WRITE_TABLE, securable)
@@ -1570,6 +1687,7 @@ class ArtifactService:
                 "or choose another name."
             )
         self._refuse_declared_upload(p, ref, row)
+        self._refuse_model(p, ref, row)
         manifest = parse_manifest(document, self._limits)
         try:
             if row is None:
@@ -2035,18 +2153,108 @@ class ArtifactService:
         NotFoundError
             If the artifact or a source does not exist.
         ValidationError
-            If the name belongs to something that is not an artifact, or a
-            source's name or version is malformed.
+            If the name belongs to something that is not an artifact, a
+            source's name or version is malformed, or the caller is the task that trains this
+            model (`MODEL_NEEDS_RECORD`: its versions go through the model commit).
         ConflictError
             If the upload does not exist, is another caller's or expired, or
-            files of it are not stored yet.
+            files of it are not stored yet; or the artifact is a model (`IS_A_MODEL`).
         """
-        securable = self._securable(ref)
-        self._authz.authorize(p, Action.WRITE_TABLE, securable)
+        artifact = self.authorize_commit(p, ref, sources)
+        bound = model_task(p, ref)
+        if bound is not None:
+            raise ValidationError(MODEL_NEEDS_RECORD.format(name=bound.asset))
+        self._refuse_model(p, ref, artifact)
+        return self._commit_version(p, ref, artifact.id, upload_id, sources=sources)
+
+    def authorize_commit(
+        self, p: PrincipalRef, ref: TableRef, sources: Sequence[ArtifactSource] = ()
+    ) -> Table:
+        """Run a commit's checks that come before its guard: rights, the name, the sources.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        ref
+            The artifact.
+        sources
+            What the version was made from, as the request named it.
+
+        Returns
+        -------
+        Table
+            The artifact's row.
+
+        Raises
+        ------
+        PermissionDenied
+            If the caller may not write the name, or has a bound task scope without an attempt.
+        NotFoundError
+            If no artifact has the name.
+        ValidationError
+            If the name belongs to something that is not an artifact, or a source is malformed.
+        """
+        self._authz.authorize(p, Action.WRITE_TABLE, self._securable(ref))
         self._require_attempt(p)
         artifact = self._artifact(ref)
-        artifact_id = artifact.id
         self._check_sources(sources)
+        return artifact
+
+    def _commit_version(
+        self,
+        p: PrincipalRef,
+        ref: TableRef,
+        artifact_id: uuid.UUID,
+        upload_id: uuid.UUID,
+        *,
+        sources: Sequence[ArtifactSource] = (),
+        snapshots: Mapping[str, int | None] | None = None,
+        on_commit: Callable[[ArtifactVersion, datetime], None] | None = None,
+    ) -> CommitResult:
+        """Turn a complete upload into the next version, after `authorize_commit` passed.
+
+        The body both commits share: the plain one (`commit_upload`) and a model task's
+        (`lakana_core.ml.service.MlModelService.commit_model`).
+
+        Parameters
+        ----------
+        p
+            The acting principal, who must be the one that began the upload.
+        ref
+            The artifact.
+        artifact_id
+            Its id, from `authorize_commit`.
+        upload_id
+            The upload.
+        sources
+            What the version was made from, already checked.
+        snapshots
+            The snapshot each Iceberg source was read at, by dotted name; a lineage edge from
+            one of them records it instead of the table's current snapshot.
+        on_commit
+            Called with the new version's row and the commit's time, inside the transaction
+            and under the artifact's lock, after the version's own audit event and before the
+            pruning; whatever it adds commits with the version or not at all. Not called for a
+            repeated commit.
+
+        Returns
+        -------
+        CommitResult
+            As `commit_upload`.
+
+        Raises
+        ------
+        PermissionDenied
+            If a source may not be read, or the guard refuses.
+        NotFoundError
+            If the artifact or a source does not exist.
+        ValidationError
+            If a source names a version its artifact never had.
+        ConflictError
+            As `commit_upload`.
+        """
+        securable = self._securable(ref)
         self._guard.check(p, ref.environment, WriteOperation.ARTIFACT_VERSION, table_target(ref))
         environment_id = resolve_environment_id(self._session, ref.environment)
         assert environment_id is not None  # nosec B101 -- the artifact was just found in it
@@ -2067,6 +2275,7 @@ class ArtifactService:
                 ref.environment,
                 [source.name for source in sources],
                 versions={s.name: s.version for s in sources if s.version is not None},
+                snapshots=snapshots,
             )
             try:
                 manifest = parse_manifest(upload.manifest_json)
@@ -2157,6 +2366,8 @@ class ArtifactService:
                     "principal": p.name,
                 },
             )
+            if on_commit is not None:
+                on_commit(row, now)
             pruned = self._prune(p, ref, artifact_id, now, unknown_manifests=unknown_manifests)
             self._session.flush()
             self._guard.record_pending()

@@ -343,6 +343,28 @@ def _readable_tables(
     return tuple(sorted(seen))
 
 
+def tables_behind(session: Session, environment: str, tables: tuple[str, ...]) -> frozenset[str]:
+    """Name the tables a read of these tables may reach: themselves and every base behind a view.
+
+    The reach a bound token's `readable` is built from (`_readable_tables`), for one input.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    environment
+        Environment name.
+    tables
+        Dotted table or view names.
+
+    Returns
+    -------
+    frozenset of str
+        The tables and every table behind them, as `_readable_tables` bounds it.
+    """
+    return frozenset(_readable_tables(session, environment, tables))
+
+
 def _resolve_bound(
     session: Session,
     task_run_id: uuid.UUID | None,

@@ -1350,6 +1350,51 @@ A freshly minted task token, shown here exactly once.
 | `key_id` | `str` | The public lookup key. |
 | `token` | `str` | The full token value. `repr=False` so it never appears in a stray `repr()` or log line. |
 
+## `ModelFeature`
+
+One feature of a model: a column it was trained on, in the order it takes them.
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `str` | The column's name. |
+| `type` | `str | None` | Its type in the training data (``BIGINT``, ``VARCHAR``); `None` when not known. |
+
+## `ModelInfo`
+
+One model: an artifact whose versions carry the record of what they were trained on.
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `str` | The model's name. |
+| `namespace` | `str` | Dot-joined namespace path. |
+| `uuid` | `str` | Its artifact's id. |
+| `current_version` | `int | None` | The highest live model version; `None` while it has none. |
+| `versions` | `int` | How many model versions it has had, deleted ones included. |
+| `latest_format` | `str | None` | The format of its newest version (``skops``, ``lightgbm``, ``xgboost`` or ``pickle``); `None` before the first. |
+| `runs_code_versions` | `int` | How many of its live versions run code when loaded (format ``pickle``). |
+| `defined_by` | `DefinedBy | None` | The deployed project file that declares it; `None` when none does. |
+
+## `ModelInput`
+
+One input of the asset that trained a version.
+
+| Field | Type | Description |
+|---|---|---|
+| `parameter` | `str` | The function parameter. |
+| `name` | `str` | The input's dotted name: a table, an artifact, or a training set's spine. |
+| `kind` | `str` | ``table``, ``artifact`` or ``training_set``. |
+| `snapshots` | `dict[str, int | None]` | Each Iceberg table its reads saw (also behind a view), to the snapshot read; only tables you may read. |
+| `version` | `int | None` | The artifact version read, for an artifact input. |
+
+## `ModelPage`
+
+One page of the models of an environment, in namespace and name order.
+
+| Field | Type | Description |
+|---|---|---|
+| `items` | `list[ModelInfo]` | The models on this page. |
+| `next_cursor` | `str | None` | Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page. |
+
 ## `ModelReference`
 
 One reference a table's asset header declares (`references:`).
@@ -1363,6 +1408,61 @@ One reference a table's asset header declares (`references:`).
 | `target_column` | `str` | Which column of that table every non-null value must appear in. |
 | `target_exists` | `bool` | `True` while a table by the target's name exists. References to tables you may not read are counted on the model, never listed. |
 | `at` | `str | None` | Which column of the table says when each row happened, for a target that keeps history; `None` otherwise. |
+
+## `ModelTrainingSet`
+
+A training set a model version was trained on.
+
+| Field | Type | Description |
+|---|---|---|
+| `parameter` | `str` | The function parameter that received it. |
+| `spine` | `str` | The spine's dotted name. |
+| `time` | `str` | The spine's time column. |
+| `tables` | `tuple[ModelTrainingTable, ...]` | Its feature tables you may read. |
+
+## `ModelTrainingTable`
+
+A feature table of a training set.
+
+| Field | Type | Description |
+|---|---|---|
+| `table` | `str` | Its dotted name. |
+| `key` | `tuple[str, ...]` | The entity key columns it was joined on. |
+| `time` | `str | None` | Its event-time column; `None` for a table that keeps history. |
+| `columns` | `tuple[str, ...]` | The columns taken from it. |
+
+## `ModelVersion`
+
+One model version: the artifact version and what it was trained on.
+
+A table you may not read is not named anywhere in it, and `restricted` is empty unless you may see policies.
+
+| Field | Type | Description |
+|---|---|---|
+| `artifact` | `ArtifactVersion` | The artifact version: its number, files, run, commit and who stored it. |
+| `format` | `str` | How the file is stored: ``skops``, ``lightgbm``, ``xgboost`` or ``pickle``. |
+| `runs_code` | `bool` | Whether loading the file runs code it carries (``pickle``). Load such a version only when you trust everyone who may deploy the asset that trains it. |
+| `library` | `str | None` | The library that made it. |
+| `library_version` | `str | None` | That library's version. |
+| `model_class` | `str | None` | The model's class. |
+| `features` | `tuple[ModelFeature, ...]` | The columns it takes, in order; empty in a listing. |
+| `training_sets` | `tuple[ModelTrainingSet, ...]` | Its training sets you may see. |
+| `inputs` | `tuple[ModelInput, ...]` | The training asset's inputs you may see. |
+| `restricted` | `tuple[str, ...]` | The tables on which a row filter or column mask applied while it was trained. |
+| `params` | `dict[str, str | int | float | bool]` | Its params. |
+| `metrics` | `dict[str, float]` | Its metrics. |
+
+### `ModelVersion.version`
+
+Read-only attribute: `int`
+
+The version's number.
+
+### `ModelVersion.feature_names`
+
+Read-only attribute: `tuple[str, ...]`
+
+The names of the features, in the order the model takes them.
 
 ## `Namespace`
 

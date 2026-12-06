@@ -873,6 +873,8 @@ _ARTIFACT_HANDLING = {
         "receive_blob": "artifact-surface",
         "put_blob": "artifact-surface",
         "commit_upload": "artifact-surface",
+        "authorize_commit": "artifact-surface",
+        "readable_artifact": "artifact-surface",
         "abort_upload": "artifact-surface",
         "open_blob": "artifact-surface",
         "delete_version": "artifact-surface",

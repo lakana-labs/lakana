@@ -322,6 +322,51 @@ accepted for M5c2b.
 - **Two deployments on one storage root** would each treat the other's `artifacts/` as their own.
   Nothing detects it; the documentation says never to do it.
 
+## Models (M8)
+
+A model is an artifact whose versions each carry a training record (`ml_model_versions`): the
+format and whether loading the file runs code, the features, the training sets, the snapshots its
+training reads saw, the tables a row filter or column mask applied to, its params and its metrics.
+Everything in "Artifacts (M5c2b)" holds for its files. Agent-facing detail and the test of each
+control: `docs/agent/security.md`, "Models (M8)". User-facing statement:
+`docs/site/reference/models.md`.
+
+**Assets.** The integrity of the record (what a model claims it learned from, and whether it runs
+code when loaded), and what the record reveals: names of tables, including base tables behind a
+view, and the fact that a policy applied to the trainer.
+
+**Entry points.** The model commit (`POST …/models/{name}/uploads/{id}/commit`), the artifact upload
+and commit to a model's name, and the four read routes.
+
+### What is defended
+
+| Threat | Control | Pinned by |
+|---|---|---|
+| A person, a service account or another task stores a model version, or one without a record | Only the bound task token of a running attempt of the asset whose deployed manifest entry declares `output="model"` for exactly this name may call the model commit (`MODEL_COMMIT_TASK_ONLY`, after the artifact's own `WRITE_TABLE` check, so an unauthorized caller learns nothing more). The artifact upload and commit to a model's name, declared or with recorded versions, are refused to everyone but that task (`IS_A_MODEL`), and that task's plain artifact commit is refused (`MODEL_NEEDS_RECORD`). Who may store a version is exactly who may deploy the producer | `test_a_person_cannot_store_a_model_version`, `test_an_upload_to_a_model_name_is_refused`, `test_a_model_task_cannot_use_the_plain_commit`, `test_a_task_token_commits_only_its_own_model`, `test_an_older_runs_artifact_task_cannot_store_a_plain_version_of_a_model` |
+| A forged record: a read of another attempt, a read filed under an input it did not read, a policy hidden by leaving a read out, a training set other than the deployed one, `runs_code: false` on a pickle, an XGBoost class to import, unbounded params | The server reads every succeeded, non-writing `TASK` read of the attempt (its token's task run and claim, this principal) itself, whatever the record names: `restricted` is the union of all of them and the lineage takes their snapshots, so leaving a read out hides nothing. A run the record names must be one of them (`MODEL_READ_NOT_YOURS`) and may name only tables within the reach of the parameter it is filed under: a table input and the tables behind it, a training set's spine and feature tables and those behind them (`MODEL_READ_OUTSIDE_INPUT`); a read the record leaves out is filed under the one parameter whose reach holds every table it read. A training set must equal the deployed one, each feature table with its key and time. `runs_code` comes from the format. Every field is bounded and an unknown field is refused; the XGBoost class is one of a fixed list. A refused record stores nothing | `test_a_read_of_another_attempt_is_refused`, `test_a_read_the_record_leaves_out_still_counts`, `test_a_read_filed_under_another_input_is_refused`, `test_reads_through_a_view_are_filed_by_the_tables_behind_it`, `test_a_training_set_other_than_the_manifests_is_refused`, `test_a_feature_tables_key_or_time_other_than_the_manifests_is_refused`, `test_runs_code_is_the_servers_word`, `test_a_record_the_server_refuses_stores_nothing`, `test_ml_record.py` |
+| A reader learns a table it may not read, or that a policy exists, from a model's record | Every read filters the record for its reader in one authorization batch: a table (an input, a snapshot, a spine, a feature table) is named only to a reader with `READ_TABLE` on it, without a placeholder or a count; `restricted` lists a table only to a reader with `MANAGE_POLICY` and `READ_TABLE` on it, and is `[]` otherwise, the answer a model trained without any policy gets | `test_a_version_is_shown_only_with_what_its_reader_may_see`, `test_a_reader_sees_only_the_tables_it_may_read` |
+| Learning that a model exists without the right to read it | Every read route authorizes `READ_TABLE` on the name first, so a model and a missing name answer one 403; the listing leaves out what the caller may not read; the upload refusal to a writer without `READ_TABLE` does not say the name is a model (`IS_A_MODEL_HIDDEN`) | `test_a_reader_without_read_gets_the_same_answer_for_missing_and_existing`, `test_an_upload_to_a_model_name_is_refused` |
+
+### Residuals, stated as such
+
+- **A model reveals its training data.** Whoever may read a model may download its file, and a
+  model can be inverted or queried to learn about the rows it was trained on, including rows a
+  row filter hid from that reader but not from the trainer. Lakana does not measure this; grant
+  `READ_TABLE` on a model as on the data it was trained on.
+- **The features are shown to every reader of the model.** They are column names of the training
+  tables, possibly of a table the reader may not read; most formats hold them in the file anyway.
+- **`runs_code` warns, it does not protect.** A reader who downloads a pickle version and loads it
+  runs whatever its producer put in it. Who may store a version must be trusted by every reader.
+- **A deleted version's record stays** until the model is dropped, with its params, metrics and
+  the snapshots it named.
+- **What the record says beyond the reads is the task's word.** The features, params, metrics,
+  library and class are what the trainer's code reports; the server bounds them but cannot check
+  them against the file. A read that fits several inputs' reach, or none (one query that joins
+  tables of two inputs), is filed under no input when the record leaves it out, and cannot be
+  named under either (`MODEL_READ_OUTSIDE_INPUT`); it still counts for `restricted` and the
+  lineage. The training set's `columns` are checked only once the deploy resolves whole tables.
+
+## Table writes sent in parts (#22)
 ## Table writes sent in parts (#22)
 
 A table write too large for one request is sent as numbered parts and committed once

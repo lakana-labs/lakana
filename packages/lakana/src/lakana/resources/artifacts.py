@@ -830,6 +830,72 @@ class Artifacts:
             If `dir_fd` is given with a path that is not ``.`` or one name, or on a platform
             that cannot open files relative to a directory.
         """
+        body, sent = self._store_files(
+            environment,
+            qualified_name,
+            path,
+            commit_route="artifacts.commit_upload",
+            commit_body={},
+            sources=sources,
+            break_glass_reason=break_glass_reason,
+            limits=limits,
+            dir_fd=dir_fd,
+        )
+        return dataclasses.replace(
+            version_from_json(body), files_sent=sent[0], files_reused=sent[1]
+        )
+
+    def _store_files(
+        self,
+        environment: str,
+        qualified_name: str,
+        path: str | os.PathLike[str],
+        *,
+        commit_route: str,
+        commit_body: Mapping[str, object],
+        sources: Mapping[str, int | None] | None = None,
+        break_glass_reason: str | None = None,
+        limits: ScanLimits | None = None,
+        dir_fd: int | None = None,
+    ) -> tuple[dict[str, Any], tuple[int, int]]:
+        """Send a local file or directory as a new version and commit it through a given route.
+
+        The half of `upload` that a model's store shares (`lakana.resources.models.Models.store`):
+        the scan, the begin, the files the store lacks, the commit and every retry, with the
+        upload withdrawn when it is given up. Use `upload` for an artifact.
+
+        Parameters
+        ----------
+        environment
+            The environment name.
+        qualified_name
+            Dot-joined ``"namespace.name"``.
+        path
+            A regular file or a directory, as for `upload`.
+        commit_route
+            The `ROUTES` name of the commit.
+        commit_body
+            The commit's body besides ``sources``.
+        sources
+            What the version was made from, for lineage.
+        break_glass_reason
+            As for `upload`.
+        limits
+            As for `upload`.
+        dir_fd
+            As for `upload`.
+
+        Returns
+        -------
+        tuple
+            The commit's answer as decoded JSON, and how many files were sent and how many the
+            store already had.
+
+        Raises
+        ------
+        lakana.errors.Conflict
+            If the upload kept getting lost, as for `upload`.
+        """
         namespace, name = _split_namespace_table(qualified_name)
         local = scan(
             Path(path), limits if limits is not None else self._scan_limits(), dir_fd=dir_fd
@@ -839,18 +905,19 @@ class Artifacts:
             by_hash.setdefault(file.sha256, file)
         params = {"break_glass_reason": break_glass_reason} if break_glass_reason else None
         path_params = {"env": environment, "path": namespace, "name": name}
-        commit_body = {
-            "sources": [{"name": n, "version": v} for n, v in sorted((sources or {}).items())]
+        body = {
+            **commit_body,
+            "sources": [{"name": n, "version": v} for n, v in sorted((sources or {}).items())],
         }
 
-        def once() -> ArtifactVersion:
+        def once() -> tuple[dict[str, Any], tuple[int, int]]:
             return self._upload_once(
                 local.document(),
                 by_hash,
                 (environment, qualified_name, local.digest()),
                 path_params,
                 params,
-                commit_body,
+                (commit_route, body),
                 len(local.files),
             )
 
@@ -878,9 +945,9 @@ class Artifacts:
         identity: tuple[str, str, str],
         path_params: Mapping[str, str],
         params: Mapping[str, object] | None,
-        commit_body: Mapping[str, object],
+        commit: tuple[str, Mapping[str, object]],
         file_count: int,
-    ) -> ArtifactVersion:
+    ) -> tuple[dict[str, Any], tuple[int, int]]:
         """Begin an upload, send what is missing, commit.
 
         Parameters
@@ -895,15 +962,15 @@ class Artifacts:
             The route's path parameters.
         params
             Query parameters sent with every request.
-        commit_body
-            The commit request's body.
+        commit
+            The commit's `ROUTES` name and its request body.
         file_count
             How many files the manifest has.
 
         Returns
         -------
-        ArtifactVersion
-            The committed version.
+        tuple
+            The commit's answer as decoded JSON, and the files sent and reused.
 
         Raises
         ------
@@ -936,12 +1003,8 @@ class Artifacts:
             if not (isinstance(exc, Conflict) and str(exc) == _UPLOAD_GONE):
                 self._withdraw(upload_params)
             raise
-        response = self._commit(identity, upload_id, upload_params, params, commit_body)
-        return dataclasses.replace(
-            version_from_json(_object(response, "the commit")),
-            files_sent=len(missing),
-            files_reused=file_count - len(missing),
-        )
+        response = self._commit(identity, upload_id, upload_params, params, commit)
+        return _object(response, "the commit"), (len(missing), file_count - len(missing))
 
     def _begin(
         self,
@@ -1015,7 +1078,7 @@ class Artifacts:
         upload_id: str,
         upload_params: Mapping[str, str],
         params: Mapping[str, object] | None,
-        commit_body: Mapping[str, object],
+        commit: tuple[str, Mapping[str, object]],
     ) -> Any:  # ruff: ignore[any-type]
         """Send the commit, and the same commit again while its answer is lost.
 
@@ -1033,8 +1096,8 @@ class Artifacts:
             The route's path parameters, including the upload.
         params
             Query parameters.
-        commit_body
-            The request's body.
+        commit
+            The commit's `ROUTES` name and its request body.
 
         Returns
         -------
@@ -1056,13 +1119,14 @@ class Artifacts:
             since it proves that no version was stored; after a lost answer nothing is
             withdrawn.
         """
+        route, body = commit
 
         def send() -> Any:  # ruff: ignore[any-type]
             return self._transport.request(
-                ROUTES["artifacts.commit_upload"],
+                ROUTES[route],
                 path_params=upload_params,
                 params=params,
-                json=commit_body,
+                json=body,
                 timeout=_COMMIT_TIMEOUT_SECONDS,
             )
 

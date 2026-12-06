@@ -1365,6 +1365,19 @@ class _Prepared:
     bind_sql: str = ""
     bind_sources: Mapping[str, TableSource] = field(default_factory=dict)
 
+    def snapshots(self) -> dict[str, int | None]:
+        """Name the snapshot each table the query reads was pinned to.
+
+        The one reading of `pins` that a check's count (`ReadOutcome`) and a task's read
+        (`_record_task_read`) both report, so the two never drift apart.
+
+        Returns
+        -------
+        dict
+            Dotted base table to its snapshot id; `None` for a table without one.
+        """
+        return {ref.dotted(): pin.snapshot_id for ref, pin in self.pins.items()}
+
 
 @dataclass(frozen=True)
 class ReadOutcome:
@@ -3140,7 +3153,7 @@ def _record_task_read(run: QueryRun, prepared: _Prepared) -> None:
     """
     if run.origin != QueryOrigin.TASK:
         return
-    run.read_snapshots = {ref.dotted(): pin.snapshot_id for ref, pin in prepared.pins.items()}
+    run.read_snapshots = prepared.snapshots()
     run.restricted_tables = sorted(prepared.restricted)
 
 
@@ -3352,7 +3365,7 @@ def _run_one(
                     on_result(
                         ReadOutcome(
                             result,
-                            {ref.dotted(): pin.snapshot_id for ref, pin in prepared.pins.items()},
+                            prepared.snapshots(),
                             prepared.restricted,
                         )
                     )

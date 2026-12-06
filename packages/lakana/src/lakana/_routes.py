@@ -224,6 +224,18 @@ ROUTES: dict[str, Route] = {
         "/api/v1/environments/{env}/namespaces/{path}/artifacts/{name}"
         "/versions/{version}/blobs/{sha256}",
     ),
+    "models.commit": Route(
+        "POST",
+        "/api/v1/environments/{env}/namespaces/{path}/models/{name}/uploads/{upload_id}/commit",
+    ),
+    "models.list": Route("GET", "/api/v1/environments/{env}/models"),
+    "models.get": Route("GET", "/api/v1/environments/{env}/namespaces/{path}/models/{name}"),
+    "models.versions": Route(
+        "GET", "/api/v1/environments/{env}/namespaces/{path}/models/{name}/versions"
+    ),
+    "models.version": Route(
+        "GET", "/api/v1/environments/{env}/namespaces/{path}/models/{name}/versions/{version}"
+    ),
     "queries.submit": Route("POST", "/api/v1/environments/{env}/queries"),
     "queries.list": Route("GET", "/api/v1/environments/{env}/queries"),
     "queries.get": Route("GET", "/api/v1/environments/{env}/queries/{query_id}"),

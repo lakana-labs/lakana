@@ -471,6 +471,14 @@
     done: true,
     note: "one file at a time, up to 256 MiB; a whole version with the CLI",
   }
+"GET /api/v1/environments/{env}/models":
+  { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+"GET /api/v1/environments/{env}/namespaces/{path}/models/{name}":
+  { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+"GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/versions":
+  { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+"GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/versions/{version}":
+  { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
 "GET /api/v1/environments/{env}/namespaces/{path}/dropped-tables":
   { class: ui, part: 3, done: true }
 "GET /api/v1/environments/{env}/dropped-tables": { class: ui, part: 3, done: true }
@@ -712,6 +720,8 @@
   { class: git, reason: "artifact upload" }
 "POST /api/v1/environments/{env}/namespaces/{path}/artifacts/{name}/uploads/{upload_id}/commit":
   { class: git, reason: "artifact upload" }
+"POST /api/v1/environments/{env}/namespaces/{path}/models/{name}/uploads/{upload_id}/commit":
+  { class: git, reason: "a model version, stored by a run of the asset that trains it" }
 "POST /api/v1/environments/{env}/namespaces/{path}/tables":
   {
     class: git,

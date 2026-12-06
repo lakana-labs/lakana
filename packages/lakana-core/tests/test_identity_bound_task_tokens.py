@@ -722,6 +722,9 @@ def test_verify_sets_the_claim_form_run_context(
         ({"output": "artifact", "keep_versions": 10**30}, "artifact", None),
         ({"output": "artifact", "keep_versions": [2]}, "artifact", None),
         ({"output": "artifact", "keep_versions": None}, "artifact", None),
+        ({"output": "model"}, "model", None),
+        ({"output": "model", "keep_versions": 3}, "model", 3),
+        ({"output": "MODEL", "keep_versions": 3}, "table", None),
     ],
 )
 def test_a_bound_scope_carries_output_and_keep_versions(

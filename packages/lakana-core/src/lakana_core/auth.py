@@ -48,12 +48,14 @@ class BoundTask:
         input that is a view (a view is read with the reader's own grants
         on its base tables).
     output
-        ``table`` or ``artifact``, from the project version manifest. A task of a
+        ``table``, ``artifact`` or ``model``, from the project version manifest. A task of a
         ``table`` asset may not add an artifact version, and one of an
-        ``artifact`` asset may not write a table; the lockdown guard
-        (`ProtectedWriteGuard`) enforces both from the manifest.
+        ``artifact`` or ``model`` asset may not write a table; the lockdown guard
+        (`ProtectedWriteGuard`) enforces both from the manifest. Only a ``model`` task may
+        store a model version, and only through the model commit
+        (`lakana_core.ml.service.MlModelService`).
     keep_versions
-        How many live versions an artifact asset keeps; `None` keeps all.
+        How many live versions an artifact or model asset keeps; `None` keeps all.
         Applied by the server at commit.
     connections
         The connections the asset declares in the project version manifest, in declared

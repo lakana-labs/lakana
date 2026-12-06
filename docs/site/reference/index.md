@@ -29,6 +29,7 @@ Reference states exact facts, to look up, and does not teach.
 - [Glossary](glossary.md): the files of a business glossary, the fields of a term, how terms link to tables and columns, commands, SDK and routes.
 - [Metadata graph](graph.md): the nodes and edges of the graph, lineage and neighbours by REST, SDK and command, who sees what, paging and limits.
 - [Artifacts](artifacts.md): the `@asset` options, limits, commands, SDK, REST routes, permissions and audit events of the artifact store.
+- [Models](models.md): what a model version records, who may store it, what a reader sees of it, and its REST routes, SDK methods and audit event.
 
 ## Data quality and runs
 

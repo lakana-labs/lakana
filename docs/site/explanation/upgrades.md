@@ -222,6 +222,18 @@ back to the release before, the parts of uploads open at that moment stay in sto
 `_artifacts/table-uploads/`, which it neither reads nor deletes: delete that directory. See
 [More rows than one request](../reference/load.md#more-rows-than-one-request).
 
+### Model versions in the artifact store
+
+Migration `0098` adds the empty table `ml_model_versions`, the record of each model version: its
+format, whether loading it runs code, its features, training sets and the snapshots its training
+read, its params and its metrics. Nothing has to be filled: no artifact from before is a model, and
+every artifact keeps working as it did. Five routes are new (`.../models`, see
+[Models](../reference/models.md)), with `client.models` in the SDK and the audit event
+`MODEL_VERSION_ADDED`. An artifact upload to a model's name is refused; only a run of the asset
+that trains it stores a version, and training a model in an asset comes in a later release. Going
+back drops the table and every record in it; the model versions stay as plain artifact versions
+that the release before can read and download.
+
 ### A task's read keeps the snapshots it read
 
 Migration `0097` adds two nullable columns to the query runs: for a task's read that succeeded,

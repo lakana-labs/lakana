@@ -15,6 +15,9 @@ from pydantic import (
     JsonValue,
     SecretStr,
     StrictBool,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
     field_validator,
     model_validator,
 )
@@ -6930,6 +6933,226 @@ class ArtifactUploadPage(BaseModel):
 
     items: list[ArtifactUploadItemOut]
     next_cursor: str | None
+
+
+class ModelCommitIn(BaseModel):
+    """Body of a model task's commit: the upload's training record and its sources.
+
+    Parameters
+    ----------
+    record
+        What the version was trained on and how it is stored: ``format`` (``skops``,
+        ``lightgbm``, ``xgboost`` or ``pickle``), ``library``, ``library_version``,
+        ``model_class``, ``features``, ``training_sets``, ``reads`` (each parameter to the query
+        runs of this attempt that read it), ``params`` and ``metrics``. Checked whole by the
+        server; whether the version runs code when loaded is the server's word, never the
+        record's.
+    sources
+        What the version was made from, for lineage, as an artifact commit names them.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    record: dict[str, Any]
+    sources: list[ArtifactSourceIn] = Field(default_factory=list, max_length=MAX_SOURCE_VERSIONS)
+
+    @model_validator(mode="after")
+    def _each_source_once(self) -> ModelCommitIn:
+        """Refuse a source named twice.
+
+        Returns
+        -------
+        ModelCommitIn
+            This model.
+
+        Raises
+        ------
+        ValueError
+            If two sources have one name.
+        """
+        names = [source.name for source in self.sources]
+        if len(set(names)) != len(names):
+            raise ValueError("name each source once, with at most one version")
+        return self
+
+
+class ModelOut(BaseModel):
+    """One model, as a listing or a lookup shows it.
+
+    Parameters
+    ----------
+    name
+        The model's name.
+    namespace
+        Dot-joined namespace path.
+    uuid
+        Its artifact's id.
+    current_version
+        The highest live model version; `None` while it has none.
+    versions
+        How many model versions it has had, deleted ones included.
+    latest_format
+        The format of its newest model version; `None` before the first.
+    runs_code_versions
+        How many live versions run code when loaded (format ``pickle``).
+    defined_by
+        The deployed project file that declares it; `None` when none does.
+    """
+
+    name: str
+    namespace: str
+    uuid: str
+    current_version: int | None
+    versions: int
+    latest_format: str | None
+    runs_code_versions: int
+    defined_by: DefinedByOut | None = None
+
+
+class ModelPage(BaseModel):
+    """One page of the models of an environment.
+
+    Parameters
+    ----------
+    items
+        The models on this page, by namespace and name.
+    next_cursor
+        Pass back as `?cursor=` to fetch the next page; `None` on the last page.
+    """
+
+    items: list[ModelOut]
+    next_cursor: str | None
+
+
+class ModelFeatureOut(BaseModel):
+    """One feature of a model.
+
+    Parameters
+    ----------
+    name
+        The column's name.
+    type
+        Its type in the training data; `None` when not known.
+    """
+
+    name: str
+    type: str | None
+
+
+class ModelTrainingTableOut(BaseModel):
+    """A feature table of a training set.
+
+    Parameters
+    ----------
+    table
+        Its dotted name.
+    key
+        The entity key columns it was joined on.
+    time
+        Its event-time column; `None` for a table that keeps history.
+    columns
+        The columns taken from it.
+    """
+
+    table: str
+    key: list[str]
+    time: str | None
+    columns: list[str]
+
+
+class ModelTrainingSetOut(BaseModel):
+    """A training set a model version was trained on.
+
+    Parameters
+    ----------
+    parameter
+        The function parameter that received it.
+    spine
+        The spine's dotted name.
+    time
+        The spine's time column.
+    tables
+        Its feature tables the reader may read.
+    """
+
+    parameter: str
+    spine: str
+    time: str
+    tables: list[ModelTrainingTableOut]
+
+
+class ModelInputOut(BaseModel):
+    """One input of the asset that trained a version.
+
+    Parameters
+    ----------
+    parameter
+        The function parameter.
+    name
+        The input's dotted name: a table, an artifact, or a training set's spine.
+    kind
+        ``table``, ``artifact`` or ``training_set``.
+    snapshots
+        Each Iceberg table its reads saw (also behind a view) to the snapshot read; only tables
+        the reader may read.
+    version
+        The artifact version read, for an artifact input.
+    """
+
+    parameter: str
+    name: str
+    kind: str
+    snapshots: dict[str, int | None]
+    version: int | None
+
+
+class ModelVersionOut(ArtifactVersionOut):
+    """One model version: the artifact version with its training record.
+
+    Everything that names a table is filtered for the reader: a table the reader may not read
+    is left out without a trace, and `restricted` is empty unless the reader may see policies.
+
+    Parameters
+    ----------
+    format
+        ``skops``, ``lightgbm``, ``xgboost`` or ``pickle``.
+    runs_code
+        Whether loading the file runs code it carries (``pickle``); load such a version only
+        when you trust whoever may deploy the asset that trains it.
+    library
+        The library that made it.
+    library_version
+        That library's version.
+    model_class
+        The model's class.
+    features
+        The columns it takes, in order; empty in a listing.
+    training_sets
+        Its training sets the reader may see.
+    inputs
+        The training asset's inputs the reader may see.
+    restricted
+        The tables on which a row filter or column mask applied to a training read; shown only
+        to a reader who may see policies and read the table.
+    params
+        Its params.
+    metrics
+        Its metrics.
+    """
+
+    format: str
+    runs_code: bool
+    library: str | None
+    library_version: str | None
+    model_class: str | None
+    features: list[ModelFeatureOut] = Field(default_factory=list)
+    training_sets: list[ModelTrainingSetOut] = Field(default_factory=list)
+    inputs: list[ModelInputOut] = Field(default_factory=list)
+    restricted: list[str] = Field(default_factory=list)
+    params: dict[str, StrictStr | StrictBool | StrictInt | StrictFloat] = Field(
+        default_factory=dict
+    )
+    metrics: dict[str, float] = Field(default_factory=dict)
 
 
 class SearchHitOut(BaseModel):

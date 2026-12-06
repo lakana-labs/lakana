@@ -57,6 +57,7 @@ from lakana.resources.grants import Grants
 from lakana.resources.graph import MetadataGraph
 from lakana.resources.groups import Groups
 from lakana.resources.jobs import Jobs
+from lakana.resources.models import Models
 from lakana.resources.namespaces import Namespaces
 from lakana.resources.package_indexes import PackageIndexes
 from lakana.resources.principals import Principals
@@ -128,6 +129,7 @@ class Client:
         self.tables = Tables(self._transport)
         self.catalog = Catalog(self._transport)
         self.artifacts = Artifacts(self._transport)
+        self.models = Models(self._transport, self.artifacts)
         self.queries = Queries(self._transport)
         self.saved_queries = SavedQueries(self._transport)
         self.principals = Principals(self._transport)

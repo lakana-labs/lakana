@@ -2848,6 +2848,107 @@ rights. Pins: `test_runner.py`
 `test_resources_artifacts.py`
 (`test_a_download_by_descriptor_lands_in_the_pinned_parent_even_when_its_name_is_a_link`).
 
+## Models (M8)
+
+User documentation: `docs/site/reference/models.md`. The threat model's section "Models (M8)" says
+what an attacker can and cannot do. This section is what a reviewer of `lakana_core.ml`,
+`lakana_server.api.platform.models` and `lakana.resources.models` has to know. Everything in "The
+artifact store (M5c2b)" holds for a model's files: a model is an artifact whose versions carry an
+`MlModelVersion` row.
+
+**The commit's checks, in order** (`MlModelService.commit_model`):
+
+1. `ArtifactService.authorize_commit`: `WRITE_TABLE` on the name, `_require_attempt`, the
+   artifact row (a missing name is `NotFoundError`), the sources' shape.
+2. `model_task(p, ref)` (`lakana_core.ml.identity`): the caller's `BoundTask` has
+   `output == "model"` (read from the deployed manifest at authentication, `entry_output`), its
+   `asset` is this name, and it has a run context. Anyone else gets
+   `PermissionDenied(MODEL_COMMIT_TASK_ONLY)`, after step 1, so it learns nothing step 1 did not
+   tell it.
+3. The record: the route parses it with `parse_model_record` (`lakana_core.ml.record`) before the
+   service sees it. Exactly the known fields; every text bounded and free of control, format,
+   surrogate, private-use and separator characters; counts bounded (`MAX_PARAMS`, `MAX_METRICS`,
+   `MAX_FEATURES`, `MAX_TRAINING_SETS`, `MAX_TRAINING_TABLES`, `MAX_READS`); names of params and
+   metrics match `NAME_PATTERN`; a metric is finite and not a boolean; an XGBoost `model_class` is
+   one of `XGBOOST_CLASSES`. No message echoes a value except through `shown`.
+4. The reads. `_attempt_reads` reads every succeeded, non-writing `TASK` query run of this
+   principal whose token's `(task_run_id, claim)` is the caller's run context, whatever the
+   record names. `restricted_json` is the union of all of their `restricted_tables`, and the
+   lineage edges' `source_snapshot_id` (`snapshots=` of `CatalogService.resolve_lineage_sources`)
+   comes from all of their `read_snapshots`, so leaving a read out of the record hides neither a
+   policy nor a snapshot. `_filed_reads` then files reads under parameters: a parameter must be a
+   declared input or training set (`MODEL_READ_NOT_AN_INPUT`); a named run must be one of the
+   attempt's reads (`MODEL_READ_NOT_YOURS`, one text for a missing run and a foreign one) and may
+   have read only tables within its parameter's reach (`_reach`: a table input and the tables
+   behind it, a training set's spine and feature tables and those behind them, via
+   `identity.task_tokens.tables_behind`, the bound token's own `readable` rule), else
+   `MODEL_READ_OUTSIDE_INPUT`; a read the record leaves out is filed under the one parameter
+   whose reach holds every table it read, and under none when zero or several do. Those filed
+   reads' snapshots become `inputs_json[parameter]["snapshots"]`. Nothing the record says about
+   snapshots or policies is read.
+5. The training sets: each recorded one must have the deployed spine, time and feature tables,
+   each feature table with the deployed key and time (`MODEL_TRAINING_SET_CHANGED`). Its
+   `columns` are bounded (`MAX_FEATURES`, keys `MAX_KEY_COLUMNS`) but compared only once the
+   deploy resolves whole tables.
+6. `ArtifactService._commit_version`: the guard, the lock, numbering, the manifest write,
+   `ARTIFACT_VERSION_ADDED`, then `on_commit` adds the `MlModelVersion` row and
+   `MODEL_VERSION_ADDED` in the same transaction, then `keep_versions` pruning. A repeated commit
+   of the same upload returns the stored version and row and writes nothing.
+
+`runs_code` is `record.format in RUNS_CODE_FORMATS`; the record has no such field and a request
+that sends one is refused as an unknown field. Pin: `test_runs_code_is_the_servers_word`.
+
+**Who may store a model version (D4).** `ArtifactService._refuse_model` refuses `begin_upload`,
+`check_can_upload` and `commit_upload` on a name for which `is_model` holds (a recorded model
+version, or a current deployment declaring `output="model"` for exactly this name) to everyone but
+the model's own task, with `IS_A_MODEL`, or `IS_A_MODEL_HIDDEN` to a caller without `READ_TABLE`
+on the name (it does not say "model"). The only exception is the model task itself
+(`model_task`: a bound token whose own manifest entry says `output="model"`); every other caller
+is asked both questions, an artifact task of the same asset included, because its run may be of
+an older project version than the deployment that made the name a model
+(`test_an_older_runs_artifact_task_cannot_store_a_plain_version_of_a_model`). A model task's plain `commit_upload` is refused with
+`MODEL_NEEDS_RECORD`, so no model version exists without its record. A model task is judged by
+the lockdown guard as an artifact task (`VERSIONED_OUTPUTS`): it adds versions to its own asset
+and writes no table. Pins: `test_a_person_cannot_store_a_model_version`,
+`test_an_upload_to_a_model_name_is_refused`, `test_a_model_task_cannot_use_the_plain_commit`,
+`test_a_model_task_adds_a_version_and_writes_no_table`, `test_a_task_token_commits_only_its_own_model`.
+
+**Reading a version: the record is filtered for its reader.** A record names tables (training
+sets, inputs, and in `snapshots` the base tables behind a view an input read) and, in `restricted`,
+the tables on which a row filter or column mask of the *trainer* applied. Shown as stored, the
+first would name tables a reader may not read, and the second would tell a reader that a policy
+exists, which the health-message rule ("Table health", "Health messages") forbids for anyone who
+could not otherwise learn it. So every read (`get_version`, `list_versions`, `commit_view`) goes
+through `MlModelService._shown`: one `permits_each` batch asks `MANAGE_POLICY` at instance scope
+and `READ_TABLE` on every table the records name, then
+
+- an input whose name the reader may not read is left out; a snapshot of an unreadable table is
+  left out; a training set whose spine is unreadable is left out, and an unreadable feature table
+  of a shown one is left out. No placeholder, no count;
+- `restricted` lists a table only when the reader has `MANAGE_POLICY` (the policy listings' and
+  the metadata graph's rule for policy nodes) and `READ_TABLE` on it; otherwise it is `[]`, the
+  same as for a model trained under no policy;
+- the features are shown to every reader of the model: they are the model's interface, which a
+  scorer needs, and the file holds them in most formats (a residual in the threat model).
+
+A task token reads with its own narrow scope through the same filter, and sees no run identifiers
+(`withhold_producer`, as for artifacts). A name that is an artifact but no model answers 404
+`NOT_A_MODEL` to a reader; every read route authorizes `READ_TABLE` before any lookup, so a model
+and a missing name answer one 403. Pins: `test_a_version_is_shown_only_with_what_its_reader_may_see`
+(core), `test_a_reader_sees_only_the_tables_it_may_read`,
+`test_a_reader_without_read_gets_the_same_answer_for_missing_and_existing`,
+`test_a_task_token_sees_no_run_ids` (server).
+
+**What deleting keeps (D6).** Deleting a version (by hand or by `keep_versions`) marks the
+artifact version and frees its files as for any artifact; its `MlModelVersion` row stays, so the
+listing shows it with `deleted_at`. Dropping the artifact deletes the row with it (`ON DELETE
+CASCADE`). Pin: `test_keep_versions_prunes_model_versions_and_keeps_their_record`.
+
+**The audit event.** `MODEL_VERSION_ADDED` carries `artifact`, `version`, `format`, `runs_code`,
+`library`, `task_run_id`, `commit_sha` and `principal`, all in `SHOWN_FIELDS`; never a table name,
+a feature, a param or a metric.
+
+## Table writes sent in parts (#22)
 ## Table writes sent in parts (#22)
 
 A writer with more rows than one request may carry (`LAKANA_APPEND__MAX_BYTES`) begins an upload

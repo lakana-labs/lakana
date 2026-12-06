@@ -1,0 +1,1057 @@
+"""Model versions in the artifact store: who stores one, what its record holds, who sees what."""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import secrets
+import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from core_test_helpers import (
+    ARTIFACT_REF,
+    artifact_document,
+    artifact_service,
+    deploy_assets,
+    ensure_table,
+    python_task_run,
+    store_version,
+)
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from lakana_core.artifacts.service import ArtifactService, ArtifactSource
+from lakana_core.auth import (
+    Action,
+    AllowAllAuthorization,
+    AuthorizationService,
+    BoundTask,
+    PrincipalRef,
+    RunContext,
+    Securable,
+    TaskScope,
+)
+from lakana_core.catalog.json_schema import ColumnSpec
+from lakana_core.catalog.service import CatalogService
+from lakana_core.errors import ConflictError, NotFoundError, PermissionDenied, ValidationError
+from lakana_core.identifiers import TableRef
+from lakana_core.ml.identity import IS_A_MODEL, IS_A_MODEL_HIDDEN, MODEL_NEEDS_RECORD
+from lakana_core.ml.record import ModelRecord, TrainingRecord, TrainingTable, parse_model_record
+from lakana_core.ml.service import (
+    MODEL_COMMIT_TASK_ONLY,
+    MODEL_READ_NOT_AN_INPUT,
+    MODEL_READ_NOT_YOURS,
+    MODEL_READ_OUTSIDE_INPUT,
+    MODEL_TRAINING_SET_CHANGED,
+    NO_MODEL_VERSION_YET,
+    NO_RECORD,
+    NOT_A_MODEL,
+    MlModelService,
+)
+from lakana_core.models import (
+    ArtifactBlob,
+    ArtifactVersion,
+    AuditEvent,
+    AuditEventType,
+    Environment,
+    LineageEdge,
+    MlModelVersion,
+    QueryRun,
+    TaskRun,
+    TaskToken,
+)
+from lakana_core.models.query_run import QueryOrigin, QueryRunStatus, WriteMode
+from lakana_core.storage.resolver import StorageResolver
+
+_FILES = {"model.pkl": b"\x80\x04K\x01."}
+_TRAINING = {
+    "train": {
+        "spine": "silver.customers",
+        "time": "as_of",
+        "features": [
+            {"table": "gold.usage", "key": ["customer_id"], "time": "day", "columns": None},
+            {"table": "gold.base", "key": ["customer_id"], "time": None, "columns": None},
+        ],
+    }
+}
+
+
+class _Reader:
+    """Permits reading the named tables (and seeing policies, when asked), nothing else.
+
+    Parameters
+    ----------
+    tables
+        Dotted names the reader may read; the model itself is always readable.
+    policies
+        Whether the reader may see policies (`MANAGE_POLICY`).
+    """
+
+    def __init__(self, tables: set[str], *, policies: bool = False) -> None:
+        self.tables = {*tables, ARTIFACT_REF.dotted()}
+        self.policies = policies
+
+    def permits(self, principal: PrincipalRef, action: Action, securable: Securable) -> bool:
+        """Answer one question.
+
+        Parameters
+        ----------
+        principal
+            The reader.
+        action
+            The action.
+        securable
+            The object.
+
+        Returns
+        -------
+        bool
+            The answer.
+        """
+        if action is Action.MANAGE_POLICY:
+            return self.policies
+        if action is Action.READ_ENVIRONMENT:
+            return True
+        if action is not Action.READ_TABLE or securable.table is None:
+            return False
+        if securable.namespace is None:
+            return False
+        dotted = f"{'.'.join(securable.namespace.parts)}.{securable.table}"
+        return dotted in self.tables
+
+    def authorize(self, principal: PrincipalRef, action: Action, securable: Securable) -> None:
+        """Refuse what `permits` refuses.
+
+        Parameters
+        ----------
+        principal
+            The reader.
+        action
+            The action.
+        securable
+            The object.
+
+        Raises
+        ------
+        PermissionDenied
+            If `permits` says no.
+        """
+        if not self.permits(principal, action, securable):
+            raise PermissionDenied("no")
+
+
+@dataclasses.dataclass
+class _Trainer:
+    """A running attempt of the asset that trains `models.churn`, and what it read."""
+
+    task: TaskRun
+    actor: PrincipalRef
+    token: TaskToken
+    reads: dict[str, list[uuid.UUID]]
+
+
+def _token(session: Session, principal: PrincipalRef, task: TaskRun, claim: int = 1) -> TaskToken:
+    """Mint a bound task token row for an attempt.
+
+    Parameters
+    ----------
+    session
+        Database session; commits.
+    principal
+        The run principal.
+    task
+        The task run.
+    claim
+        The attempt's claim.
+
+    Returns
+    -------
+    TaskToken
+        The row.
+    """
+    token = TaskToken(
+        id=uuid.uuid4(),
+        principal_id=principal.id,
+        environment="dev",
+        asset_scope=[],
+        key_id=secrets.token_hex(8),
+        secret_hash="0" * 64,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+        task_run_id=task.id,
+        claim=claim,
+    )
+    session.add(token)
+    session.commit()
+    return token
+
+
+def _read(
+    session: Session,
+    principal: PrincipalRef,
+    token: TaskToken | None,
+    snapshots: dict[str, int | None],
+    restricted: list[str] | None = None,
+    **fields: object,
+) -> uuid.UUID:
+    """Record a task's read that succeeded, as the worker leaves it.
+
+    Parameters
+    ----------
+    session
+        Database session; commits.
+    principal
+        Who submitted it.
+    token
+        The task token it was submitted with; `None` for a person's read.
+    snapshots
+        Its `read_snapshots`.
+    restricted
+        Its `restricted_tables`.
+    **fields
+        Columns to override.
+
+    Returns
+    -------
+    uuid.UUID
+        The query run's id.
+    """
+    env_id = session.scalars(select(Environment.id).where(Environment.name == "dev")).one()
+    run = QueryRun(
+        id=uuid.uuid4(),
+        environment_id=env_id,
+        principal_id=principal.id,
+        sql_text="SELECT 1",
+        origin=QueryOrigin.TASK if token is not None else QueryOrigin.WRITTEN,
+        status=QueryRunStatus.SUCCEEDED,
+        task_token_id=None if token is None else token.id,
+        read_snapshots=snapshots,
+        restricted_tables=restricted or [],
+    )
+    for name, value in fields.items():
+        setattr(run, name, value)
+    session.add(run)
+    session.commit()
+    return run.id
+
+
+def _trainer(session: Session, principal: PrincipalRef, **extra: object) -> _Trainer:
+    """Start an attempt of the model asset and record its two reads.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The run principal.
+    **extra
+        Manifest entry keys to override.
+
+    Returns
+    -------
+    _Trainer
+        The attempt.
+    """
+    for namespace, table in (("silver", "rows"), ("silver", "customers"), ("gold", "usage")):
+        ensure_table(session, "dev", namespace, table)
+    task = python_task_run(
+        session,
+        principal.id,
+        asset="models.churn",
+        inputs={"rows": "silver.rows"},
+        extra={"output": "model", "training_sets": _TRAINING, **extra},
+    )
+    token = _token(session, principal, task)
+    bound = BoundTask(
+        task_run_id=task.id,
+        claim=1,
+        asset="models.churn",
+        inputs=("gold.usage", "silver.customers", "silver.rows"),
+        readable=("gold.usage", "silver.customers", "silver.rows"),
+        output="model",
+    )
+    actor = dataclasses.replace(
+        principal,
+        task_scope=TaskScope(environment="dev", asset_scope=[], token_id=token.id, bound=bound),
+        run_context=RunContext(task_run_id=task.id, claim=1),
+    )
+    reads = {
+        "train": [
+            _read(
+                session,
+                principal,
+                token,
+                {"silver.customers": 11, "gold.usage": 22, "gold.base": 33},
+                ["gold.base"],
+            )
+        ],
+        "rows": [_read(session, principal, token, {"silver.rows": 44})],
+    }
+    return _Trainer(task, actor, token, reads)
+
+
+def _record(trainer: _Trainer, **fields: object) -> ModelRecord:
+    """Build the record the trainer's harness sends.
+
+    Parameters
+    ----------
+    trainer
+        The attempt.
+    **fields
+        Document fields to override.
+
+    Returns
+    -------
+    ModelRecord
+        The parsed record.
+    """
+    return parse_model_record(
+        {
+            "format": "pickle",
+            "library": "scikit-learn",
+            "library_version": "1.5.2",
+            "model_class": "sklearn.linear_model.LogisticRegression",
+            "features": [{"name": "minutes", "type": "BIGINT"}],
+            "training_sets": [
+                {
+                    "parameter": "train",
+                    "spine": "silver.customers",
+                    "time": "as_of",
+                    "tables": [
+                        {
+                            "table": "gold.usage",
+                            "key": ["customer_id"],
+                            "time": "day",
+                            "columns": ["minutes"],
+                        },
+                        {
+                            "table": "gold.base",
+                            "key": ["customer_id"],
+                            "time": None,
+                            "columns": ["plan"],
+                        },
+                    ],
+                }
+            ],
+            "reads": {k: [str(v) for v in ids] for k, ids in trainer.reads.items()},
+            "params": {"C": 1.0},
+            "metrics": {"auc": 0.9},
+            **fields,
+        }
+    )
+
+
+def _services(
+    session: Session, tmp_path: Path, authz: AuthorizationService | None = None
+) -> tuple[ArtifactService, MlModelService]:
+    """Build the artifact and model services on a `dev` environment with `models`.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    tmp_path
+        Storage directory.
+    authz
+        Authorization; allow-all when `None`.
+
+    Returns
+    -------
+    tuple
+        The two services.
+    """
+    rights = authz or AllowAllAuthorization()
+    artifacts = artifact_service(session, tmp_path, rights)
+    return artifacts, _reading(session, artifacts, rights)
+
+
+def _reading(
+    session: Session, artifacts: ArtifactService, authz: AuthorizationService
+) -> MlModelService:
+    """Build a model service whose artifact service shares its authorization.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    artifacts
+        An artifact service, for its storage.
+    authz
+        The authorization both use.
+
+    Returns
+    -------
+    MlModelService
+        The service.
+    """
+    shared = ArtifactService(session, artifacts._storage, authz)
+    return MlModelService(session, shared, authz)
+
+
+def _as_task(trainer: _Trainer, **changes: object) -> PrincipalRef:
+    """Give the trainer's token another bound task, as another manifest entry would.
+
+    Parameters
+    ----------
+    trainer
+        The attempt.
+    **changes
+        Fields of its `BoundTask` to change.
+
+    Returns
+    -------
+    PrincipalRef
+        The principal as that token authenticates it.
+    """
+    scope = trainer.actor.task_scope
+    assert scope is not None
+    assert scope.bound is not None
+    bound = dataclasses.replace(scope.bound, **changes)  # type: ignore[arg-type]
+    return dataclasses.replace(trainer.actor, task_scope=dataclasses.replace(scope, bound=bound))
+
+
+def _upload(artifacts: ArtifactService, actor: PrincipalRef) -> uuid.UUID:
+    """Begin an upload of the model file and send it.
+
+    Parameters
+    ----------
+    artifacts
+        The artifact service.
+    actor
+        Who uploads.
+
+    Returns
+    -------
+    uuid.UUID
+        The upload.
+    """
+    upload = artifacts.begin_upload(actor, ARTIFACT_REF, artifact_document(_FILES))
+    data = _FILES["model.pkl"]
+    for digest in upload.missing:
+        assert digest == hashlib.sha256(data).hexdigest()
+        artifacts.put_blob(actor, ARTIFACT_REF, upload.upload_id, digest, [data])
+    return upload.upload_id
+
+
+def _events(session: Session, kind: AuditEventType) -> list[AuditEvent]:
+    """List the audit events of one type.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    kind
+        The type.
+
+    Returns
+    -------
+    list of AuditEvent
+        Oldest first.
+    """
+    return list(
+        session.scalars(
+            select(AuditEvent).where(AuditEvent.event_type == kind).order_by(AuditEvent.occurred_at)
+        )
+    )
+
+
+def test_a_model_task_stores_a_version_with_its_record(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    upload_id = _upload(artifacts, trainer.actor)
+    result = models.commit_model(
+        trainer.actor,
+        ARTIFACT_REF,
+        upload_id,
+        _record(trainer),
+        sources=[ArtifactSource("silver.customers"), ArtifactSource("gold.usage")],
+    )
+    assert result.version.version == 1
+    assert result.version.task_run_id == trainer.task.id
+    row = session.scalars(select(MlModelVersion)).one()
+    assert row is not None
+    assert result.model.id == row.id
+    version_row = session.scalars(select(ArtifactVersion)).one()
+    assert (row.artifact_version_id, row.version, row.format) == (version_row.id, 1, "pickle")
+    assert row.runs_code is True
+    assert row.inputs_json == {
+        "rows": {
+            "name": "silver.rows",
+            "kind": "table",
+            "snapshots": {"silver.rows": 44},
+            "version": None,
+        },
+        "train": {
+            "name": "silver.customers",
+            "kind": "training_set",
+            "snapshots": {"silver.customers": 11, "gold.usage": 22, "gold.base": 33},
+            "version": None,
+        },
+    }
+    assert row.restricted_json == ["gold.base"]
+    assert row.features_json == [{"name": "minutes", "type": "BIGINT"}]
+    assert row.params_json == {"C": 1.0}
+    assert row.metrics_json == {"auc": 0.9}
+    edges = {
+        (edge.source_name, edge.source_snapshot_id) for edge in session.scalars(select(LineageEdge))
+    }
+    assert edges == {("silver.customers", 11), ("gold.usage", 22)}
+    (added,) = _events(session, AuditEventType.ARTIFACT_VERSION_ADDED)
+    (model_added,) = _events(session, AuditEventType.MODEL_VERSION_ADDED)
+    assert model_added.detail == {
+        "artifact": "models.churn",
+        "version": 1,
+        "format": "pickle",
+        "runs_code": True,
+        "library": "scikit-learn",
+        "task_run_id": str(trainer.task.id),
+        "commit_sha": "a" * 40,
+        "principal": principal.name,
+    }
+    assert added.occurred_at <= model_added.occurred_at
+
+
+def test_runs_code_is_the_servers_word(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    with pytest.raises(ValidationError, match="no field runs_code"):
+        _record(trainer, runs_code=False)
+    first = models.commit_model(
+        trainer.actor, ARTIFACT_REF, _upload(artifacts, trainer.actor), _record(trainer)
+    )
+    second = models.commit_model(
+        trainer.actor,
+        ARTIFACT_REF,
+        _upload(artifacts, trainer.actor),
+        _record(trainer, format="skops"),
+    )
+    assert (first.model.runs_code, second.model.runs_code) == (True, False)
+
+
+def test_a_read_of_another_attempt_is_refused(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    other_claim = _token(session, principal, trainer.task, claim=2)
+    other_task = python_task_run(session, principal.id, asset="gold.other")
+    other_task_token = _token(session, principal, other_task)
+    strangers = [
+        _read(session, principal, other_claim, {"silver.rows": 1}),
+        _read(session, principal, other_task_token, {"silver.rows": 1}),
+        _read(session, principal, None, {"silver.rows": 1}),
+        _read(session, principal, trainer.token, {"silver.rows": 1}, status=QueryRunStatus.FAILED),
+        _read(
+            session,
+            principal,
+            trainer.token,
+            {"silver.rows": 1},
+            write_mode=WriteMode.APPEND,
+        ),
+        uuid.uuid4(),
+    ]
+    upload_id = _upload(artifacts, trainer.actor)
+    for stranger in strangers:
+        record = _record(trainer, reads={"rows": [str(stranger)]})
+        with pytest.raises(ValidationError) as caught:
+            models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, record)
+        assert str(caught.value) == MODEL_READ_NOT_YOURS.format(run_id=stranger)
+    undeclared = _record(trainer, reads={"other": [str(trainer.reads["rows"][0])]})
+    with pytest.raises(ValidationError) as caught:
+        models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, undeclared)
+    assert str(caught.value) == MODEL_READ_NOT_AN_INPUT.format(parameter="other")
+    assert session.scalars(select(ArtifactVersion)).all() == []
+
+
+def test_a_record_the_server_refuses_stores_nothing(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    upload_id = _upload(artifacts, trainer.actor)
+    blobs = session.scalars(select(ArtifactBlob.sha256)).all()
+    record = _record(trainer, training_sets=[])
+    record = dataclasses.replace(
+        record,
+        training_sets=(
+            TrainingRecord(
+                "train", "silver.customers", "as_of", (TrainingTable("x.y", ("id",), None, ("a",)),)
+            ),
+        ),
+    )
+    with pytest.raises(ValidationError):
+        models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, record)
+    assert session.scalars(select(ArtifactVersion)).all() == []
+    assert session.scalars(select(MlModelVersion)).all() == []
+    assert session.scalars(select(ArtifactBlob.sha256)).all() == blobs
+    assert _events(session, AuditEventType.MODEL_VERSION_ADDED) == []
+    # The upload is still open: the same upload commits once the record is right.
+    assert models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, _record(trainer)).version
+
+
+def test_a_repeated_commit_returns_the_same_model_version(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    upload_id = _upload(artifacts, trainer.actor)
+    first = models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, _record(trainer))
+    again = models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, _record(trainer))
+    assert again.version == first.version
+    assert again.model.id == first.model.id
+    assert again.deleted_versions == ()
+    assert len(session.scalars(select(MlModelVersion)).all()) == 1
+    assert len(_events(session, AuditEventType.MODEL_VERSION_ADDED)) == 1
+
+
+def test_a_person_cannot_store_a_model_version(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    store_version(artifacts, principal, TableRef("dev", ARTIFACT_REF.namespace, "plain"), _FILES)
+    plain = TableRef("dev", ARTIFACT_REF.namespace, "plain")
+    upload = artifacts.begin_upload(principal, plain, artifact_document(_FILES))
+    with pytest.raises(PermissionDenied) as caught:
+        models.commit_model(principal, plain, upload.upload_id, _record(trainer))
+    assert str(caught.value) == MODEL_COMMIT_TASK_ONLY
+    # An artifact task's token is no model task either.
+    artifact_task = _as_task(trainer, output="artifact")
+    upload_id = _upload(artifacts, trainer.actor)
+    with pytest.raises(PermissionDenied) as caught:
+        models.commit_model(artifact_task, ARTIFACT_REF, upload_id, _record(trainer))
+    assert str(caught.value) == MODEL_COMMIT_TASK_ONLY
+    # Authorization comes first: a caller who may not write learns nothing more.
+    _, refused = _services(session, tmp_path, _Reader(set()))
+    with pytest.raises(PermissionDenied) as caught:
+        refused.commit_model(principal, ARTIFACT_REF, uuid.uuid4(), _record(trainer))
+    assert str(caught.value) == "no"
+
+
+def test_an_upload_to_a_model_name_is_refused(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    # Declared as a model by a current deployment, with no version yet.
+    deploy_assets(session, "dev", "repo", {"models.churn": {"kind": "python", "output": "model"}})
+    models.commit_model(
+        trainer.actor, ARTIFACT_REF, _upload(artifacts, trainer.actor), _record(trainer)
+    )
+    with pytest.raises(ConflictError) as caught:
+        artifacts.begin_upload(principal, ARTIFACT_REF, artifact_document(_FILES))
+    assert str(caught.value) == IS_A_MODEL.format(name="models.churn")
+    with pytest.raises(ConflictError) as caught:
+        artifacts.check_can_upload(principal, ARTIFACT_REF)
+    assert str(caught.value) == IS_A_MODEL.format(name="models.churn")
+    # A writer who may not read the artifact is not told that it is a model.
+    writer = AllowWriteOnly()
+    blind = ArtifactService(session, artifacts._storage, writer)
+    with pytest.raises(ConflictError) as caught:
+        blind.begin_upload(principal, ARTIFACT_REF, artifact_document(_FILES))
+    assert str(caught.value) == IS_A_MODEL_HIDDEN
+    # An upload begun before the name became a model cannot be committed by hand either.
+    other = TableRef("dev", ARTIFACT_REF.namespace, "next")
+    upload = artifacts.begin_upload(principal, other, artifact_document(_FILES))
+    deploy_assets(session, "dev", "repo", {"models.next": {"kind": "python", "output": "model"}})
+    with pytest.raises(ConflictError) as caught:
+        artifacts.commit_upload(principal, other, upload.upload_id)
+    assert str(caught.value) == IS_A_MODEL.format(name="models.next")
+    # With the deployment gone, recorded versions still make it a model.
+    deploy_assets(session, "dev", "repo", {})
+    with pytest.raises(ConflictError):
+        artifacts.begin_upload(principal, ARTIFACT_REF, artifact_document(_FILES))
+    assert artifacts.begin_upload(principal, other, artifact_document(_FILES)).upload_id
+
+
+class AllowWriteOnly(AllowAllAuthorization):
+    """Permits everything but reading a table."""
+
+    def permits(self, principal: PrincipalRef, action: Action, securable: Securable) -> bool:
+        """Answer one question.
+
+        Parameters
+        ----------
+        principal
+            The caller.
+        action
+            The action.
+        securable
+            The object.
+
+        Returns
+        -------
+        bool
+            `False` for `READ_TABLE`, `True` otherwise.
+        """
+        return action is not Action.READ_TABLE
+
+
+def test_a_model_task_cannot_use_the_plain_commit(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, _ = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    upload_id = _upload(artifacts, trainer.actor)
+    with pytest.raises(ValidationError) as caught:
+        artifacts.commit_upload(trainer.actor, ARTIFACT_REF, upload_id)
+    assert str(caught.value) == MODEL_NEEDS_RECORD.format(name="models.churn")
+    assert session.scalars(select(ArtifactVersion)).all() == []
+
+
+def test_a_training_set_other_than_the_manifests_is_refused(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    upload_id = _upload(artifacts, trainer.actor)
+    base = _record(trainer).training_sets[0]
+    for changed in (
+        dataclasses.replace(base, parameter="rows"),
+        dataclasses.replace(base, spine="silver.rows"),
+        dataclasses.replace(base, time="other"),
+        dataclasses.replace(base, tables=()),
+    ):
+        record = dataclasses.replace(_record(trainer), training_sets=(changed,))
+        with pytest.raises(ValidationError) as caught:
+            models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, record)
+        assert str(caught.value) == MODEL_TRAINING_SET_CHANGED.format(parameter=changed.parameter)
+    assert session.scalars(select(MlModelVersion)).all() == []
+
+
+def test_keep_versions_prunes_model_versions_and_keeps_their_record(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal, keep_versions=1)
+    actor = _as_task(trainer, keep_versions=1)
+    models.commit_model(actor, ARTIFACT_REF, _upload(artifacts, actor), _record(trainer))
+    second = models.commit_model(
+        actor, ARTIFACT_REF, _upload(artifacts, actor), _record(trainer, metrics={"auc": 0.95})
+    )
+    assert second.deleted_versions == (1,)
+    records = session.scalars(select(MlModelVersion).order_by(MlModelVersion.version)).all()
+    assert [(r.version, r.metrics_json) for r in records] == [(1, {"auc": 0.9}), (2, {"auc": 0.95})]
+    listed = models.list_versions(principal, ARTIFACT_REF)
+    assert [(v.version.version, v.version.deleted_at is not None) for v in listed] == [
+        (2, False),
+        (1, True),
+    ]
+    assert models.get_model(principal, ARTIFACT_REF).current_version == 2
+    assert models.get_version(principal, ARTIFACT_REF, 1).metrics == {"auc": 0.9}
+
+
+def test_a_version_is_shown_only_with_what_its_reader_may_see(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    models.commit_model(
+        trainer.actor, ARTIFACT_REF, _upload(artifacts, trainer.actor), _record(trainer)
+    )
+    everything = {"silver.rows", "silver.customers", "gold.usage", "gold.base"}
+    full = _reading(session, artifacts, _Reader(everything, policies=True))
+    shown = full.get_version(principal, ARTIFACT_REF)
+    assert shown.restricted == ("gold.base",)
+    assert [(i.parameter, dict(i.snapshots)) for i in shown.inputs] == [
+        ("rows", {"silver.rows": 44}),
+        ("train", {"gold.base": 33, "gold.usage": 22, "silver.customers": 11}),
+    ]
+    assert [t.table for t in shown.training_sets[0].tables] == ["gold.usage", "gold.base"]
+    assert [f.name for f in shown.features] == ["minutes"]
+
+    # A reader of every table who may not see policies never learns that one applied.
+    no_policies = _reading(session, artifacts, _Reader(everything))
+    assert no_policies.get_version(principal, ARTIFACT_REF).restricted == ()
+    # Seeing policies is not enough: the table itself must be readable.
+    blind_to_base = _reading(session, artifacts, _Reader(everything - {"gold.base"}, policies=True))
+    hidden_base = blind_to_base.get_version(principal, ARTIFACT_REF)
+    assert hidden_base.restricted == ()
+    assert "gold.base" not in hidden_base.inputs[1].snapshots
+    # A table the reader may not read is never named: not as an input, a snapshot, a spine or a
+    # feature table; nothing says something was left out.
+    narrow = _reading(session, artifacts, _Reader({"silver.rows"}, policies=True))
+    seen = narrow.get_version(principal, ARTIFACT_REF)
+    assert [(i.parameter, dict(i.snapshots)) for i in seen.inputs] == [
+        ("rows", {"silver.rows": 44})
+    ]
+    assert seen.training_sets == ()
+    assert seen.restricted == ()
+    spine_only = _reading(session, artifacts, _Reader({"silver.customers"}))
+    (training,) = spine_only.get_version(principal, ARTIFACT_REF).training_sets
+    assert (training.spine, training.tables) == ("silver.customers", ())
+    # The listing applies the same filter.
+    (listed,) = narrow.list_versions(principal, ARTIFACT_REF)
+    assert (listed.restricted, listed.training_sets, listed.features) == ((), (), ())
+
+
+def test_an_artifact_is_not_a_model(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    store_version(artifacts, principal, ARTIFACT_REF, _FILES)
+    for read in (models.get_model, models.list_versions, models.get_version):
+        with pytest.raises(NotFoundError) as caught:
+            read(principal, ARTIFACT_REF)
+        assert str(caught.value) == NOT_A_MODEL.format(name="models.churn")
+    assert models.list_models(principal, "dev").items == []
+    refused = _reading(session, artifacts, _NoRead())
+    missing = TableRef("dev", ARTIFACT_REF.namespace, "nothing")
+    for ref in (ARTIFACT_REF, missing):
+        with pytest.raises(PermissionDenied) as caught:
+            refused.get_model(principal, ref)
+        assert str(caught.value) == "no read"
+
+
+class _NoRead(AllowAllAuthorization):
+    """Refuses reading any table."""
+
+    def authorize(self, principal: PrincipalRef, action: Action, securable: Securable) -> None:
+        """Refuse `READ_TABLE`.
+
+        Parameters
+        ----------
+        principal
+            The caller.
+        action
+            The action.
+        securable
+            The object.
+
+        Raises
+        ------
+        PermissionDenied
+            For `READ_TABLE`.
+        """
+        if action is Action.READ_TABLE:
+            raise PermissionDenied("no read")
+
+    def permits(self, principal: PrincipalRef, action: Action, securable: Securable) -> bool:
+        """Answer as `authorize` would.
+
+        Parameters
+        ----------
+        principal
+            The caller.
+        action
+            The action.
+        securable
+            The object.
+
+        Returns
+        -------
+        bool
+            `False` for `READ_TABLE`.
+        """
+        return action is not Action.READ_TABLE
+
+
+def test_models_list_only_models_the_reader_may_read(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    models.commit_model(
+        trainer.actor, ARTIFACT_REF, _upload(artifacts, trainer.actor), _record(trainer)
+    )
+    store_version(artifacts, principal, TableRef("dev", ARTIFACT_REF.namespace, "plain"), _FILES)
+    page = models.list_models(principal, "dev")
+    assert [m.ref.dotted() for m in page.items] == ["models.churn"]
+    (churn,) = page.items
+    assert (
+        churn.current_version,
+        churn.versions,
+        churn.latest_format,
+        churn.runs_code_versions,
+    ) == (
+        1,
+        1,
+        "pickle",
+        1,
+    )
+    reader = _reading(session, artifacts, _Reader(set()))
+    assert [m.ref.dotted() for m in reader.list_models(principal, "dev").items] == ["models.churn"]
+    nobody = _reading(session, artifacts, _NoRead())
+    assert nobody.list_models(principal, "dev").items == []
+
+
+def test_a_model_without_a_version_or_a_record_says_so(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    _upload(artifacts, trainer.actor)  # creates the artifact, stores no version
+    store_version(artifacts, principal, TableRef("dev", ARTIFACT_REF.namespace, "old"), _FILES)
+    deploy_assets(
+        session,
+        "dev",
+        "repo",
+        {
+            "models.churn": {"kind": "python", "output": "model"},
+            "models.old": {"kind": "python", "output": "model"},
+        },
+    )
+    with pytest.raises(NotFoundError) as caught:
+        models.get_version(principal, ARTIFACT_REF)
+    assert str(caught.value) == NO_MODEL_VERSION_YET.format(name="models.churn")
+    old = TableRef("dev", ARTIFACT_REF.namespace, "old")
+    with pytest.raises(NotFoundError) as caught:
+        models.get_version(principal, old, 1)
+    assert str(caught.value) == NO_RECORD.format(version=1, name="models.old")
+    assert models.list_versions(principal, old) == []
+    assert models.get_model(principal, old).current_version is None
+
+
+def test_a_restricted_name_that_is_no_table_name_is_never_shown(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    _read(session, principal, trainer.token, {}, ["loose", "silver.rows"])
+    # A read of no declared input's tables is filed under none, and still counts for policies.
+    _read(session, principal, trainer.token, {"other.t": 5}, [])
+    models.commit_model(
+        trainer.actor, ARTIFACT_REF, _upload(artifacts, trainer.actor), _record(trainer)
+    )
+    row = session.scalars(select(MlModelVersion)).one()
+    assert row.restricted_json == ["gold.base", "loose", "silver.rows"]
+    everything = {"silver.rows", "silver.customers", "gold.usage", "gold.base"}
+    shown = _reading(session, artifacts, _Reader(everything, policies=True))
+    assert shown.get_version(principal, ARTIFACT_REF).restricted == ("gold.base", "silver.rows")
+
+
+def test_a_read_the_record_leaves_out_still_counts(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """What a policy applied to, and the snapshots, come from every read of the attempt."""
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    record = _record(trainer, reads={"rows": [str(trainer.reads["rows"][0])]})
+    models.commit_model(trainer.actor, ARTIFACT_REF, _upload(artifacts, trainer.actor), record)
+    row = session.scalars(select(MlModelVersion)).one()
+    assert row.restricted_json == ["gold.base"]
+    # The unnamed training read is filed under the one input whose tables it read.
+    assert row.inputs_json["train"]["snapshots"] == {
+        "silver.customers": 11,
+        "gold.usage": 22,
+        "gold.base": 33,
+    }
+
+
+def test_a_read_filed_under_another_input_is_refused(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    rows_read = trainer.reads["rows"][0]
+    record = _record(trainer, reads={"train": [str(rows_read)]})
+    with pytest.raises(ValidationError) as caught:
+        models.commit_model(trainer.actor, ARTIFACT_REF, _upload(artifacts, trainer.actor), record)
+    assert str(caught.value) == MODEL_READ_OUTSIDE_INPUT.format(
+        run_id=rows_read, table="silver.rows", parameter="train"
+    )
+    assert session.scalars(select(MlModelVersion)).all() == []
+
+
+def test_a_feature_tables_key_or_time_other_than_the_manifests_is_refused(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    upload_id = _upload(artifacts, trainer.actor)
+    base = _record(trainer).training_sets[0]
+    usage, rest = base.tables[0], base.tables[1:]
+    for changed in (
+        dataclasses.replace(usage, key=("other",)),
+        dataclasses.replace(usage, time=None),
+    ):
+        training = dataclasses.replace(base, tables=(changed, *rest))
+        record = dataclasses.replace(_record(trainer), training_sets=(training,))
+        with pytest.raises(ValidationError) as caught:
+            models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, record)
+        assert str(caught.value) == MODEL_TRAINING_SET_CHANGED.format(parameter="train")
+
+
+def test_an_older_runs_artifact_task_cannot_store_a_plain_version_of_a_model(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """An older run's artifact task is refused once a newer deployment makes the name a model.
+
+    Its run's project version still says output="artifact"; the current deployment decides.
+    """
+    artifacts, _ = _services(session, tmp_path)
+    trainer = _trainer(session, principal, output="artifact")
+    artifact_task = _as_task(trainer, output="artifact")
+    upload = artifacts.begin_upload(artifact_task, ARTIFACT_REF, artifact_document(_FILES))
+    deploy_assets(session, "dev", "repo", {"models.churn": {"kind": "python", "output": "model"}})
+    with pytest.raises(ConflictError) as caught:
+        artifacts.commit_upload(artifact_task, ARTIFACT_REF, upload.upload_id)
+    assert str(caught.value) == IS_A_MODEL.format(name="models.churn")
+    with pytest.raises(ConflictError) as caught:
+        artifacts.begin_upload(artifact_task, ARTIFACT_REF, artifact_document(_FILES))
+    assert str(caught.value) == IS_A_MODEL.format(name="models.churn")
+    assert session.scalars(select(ArtifactVersion)).all() == []
+
+
+def _view_over_x(session: Session, tmp_path: Path, principal: PrincipalRef) -> None:
+    """Create `gold.x` and the view `gold.v` over it.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    tmp_path
+        Storage directory.
+    principal
+        The creator.
+    """
+    ensure_table(session, "dev", "gold", "x")
+    catalog = CatalogService(session, StorageResolver(session), AllowAllAuthorization())
+    catalog.create_or_replace_view(
+        principal,
+        TableRef.from_dotted("dev", "gold.v"),
+        sql="SELECT id FROM gold.x",
+        references=catalog.resolve_lineage_sources(principal, "dev", ["gold.x"]),
+        columns=[ColumnSpec(name="id", type="long", nullable=True)],
+    )
+
+
+def test_reads_through_a_view_are_filed_by_the_tables_behind_it(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    _view_over_x(session, tmp_path, principal)
+    trainer = _trainer(
+        session,
+        principal,
+        inputs={"rows": "silver.rows", "v": "gold.v", "u": "gold.usage"},
+    )
+    through_view = _read(session, principal, trainer.token, {"gold.x": 7})
+    # A read of gold.usage alone fits both `u` and the training set; a join of two inputs fits
+    # neither. Both are left out of the record, filed under no input, and count for policies.
+    _read(session, principal, trainer.token, {"gold.usage": 8}, ["gold.usage"])
+    _read(session, principal, trainer.token, {"silver.rows": 9, "gold.x": 10}, ["gold.x"])
+    upload_id = _upload(artifacts, trainer.actor)
+    named = {parameter: [str(i) for i in ids] for parameter, ids in trainer.reads.items()}
+    misfiled = _record(trainer, reads={**named, "rows": [*named["rows"], str(through_view)]})
+    with pytest.raises(ValidationError) as caught:
+        models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, misfiled)
+    assert str(caught.value) == MODEL_READ_OUTSIDE_INPUT.format(
+        run_id=through_view, table="gold.x", parameter="rows"
+    )
+    filed = _record(trainer, reads={**named, "v": [str(through_view)]})
+    models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, filed)
+    row = session.scalars(select(MlModelVersion)).one()
+    assert row.inputs_json["v"]["snapshots"] == {"gold.x": 7}
+    assert row.inputs_json["u"]["snapshots"] == {}
+    assert row.inputs_json["train"]["snapshots"] == {
+        "silver.customers": 11,
+        "gold.usage": 22,
+        "gold.base": 33,
+    }
+    assert row.restricted_json == ["gold.base", "gold.usage", "gold.x"]
