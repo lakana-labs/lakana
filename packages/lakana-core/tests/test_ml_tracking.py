@@ -931,3 +931,14 @@ def test_a_rename_onto_a_tracking_name_is_refused(
         catalog.rename_table(principal, other, _METRICS)
     assert "gold.churn__metrics" in str(caught.value) or "deployed project" in str(caught.value)
     assert catalog.load_table(principal, other)
+
+
+def test_only_a_managed_table_has_a_pin(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """The model's artifact has no snapshot to pin; its written table has one."""
+    catalog = _deployed(session, tmp_path, principal)
+    assert catalog._current_pin(_MODEL) is None
+    pin = catalog._current_pin(_METRICS)
+    assert pin is not None
+    assert pin.snapshot_id is not None
