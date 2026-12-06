@@ -75,7 +75,7 @@ lakana run --env dev --select gold.churn_model --upstream > ~/untrusted.txt 2>&1
 test "$status" -eq 1
 run_id=$(grep -Eo 'Run [0-9a-f-]{36}' ~/untrusted.txt | head -1 | cut -d' ' -f2)
 lakana --output json runs show "$run_id" --env dev | grep -Fq "the model holds types that skops loads only when trusted: churn.clip.Clip."
-test "$(lakana --output json model list --env dev | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" = 0
+test "$(lakana --output json model list --env dev | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["items"]))')" = 0
 
 # docs:start trust
 cat >> lakana.yaml <<'EOF'
