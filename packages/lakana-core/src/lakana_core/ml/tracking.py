@@ -21,10 +21,13 @@ lost between the commit and its answer is not appended twice. Each append is pin
 snapshot the table had before the edge was looked for, so two commits of one version that write
 at the same time append once: the second fails its pin, tries again and finds the edge.
 
-**Whose table.** The record keeps the id of each table it was written to
-(`MlModelVersion.params_table_id`, `metrics_table_id`), set only here, also for a table created
-empty. That is what makes an existing table the model's own at its next deploy
-(`DeployService._tracking_fits`); nothing a user can write sets it.
+**Whose table.** A table the model commit creates carries the model's mark
+(`TRACKING_OF_PROPERTY`, the artifact's id, in the create's own commit), and the record keeps the
+id of each table it was written to (`MlModelVersion.params_table_id`, `metrics_table_id`). Either
+makes an existing table the model's own (`owns_table`), at the next write and at the next deploy
+(`DeployService._tracking_fits`); nothing a user can write sets either. A tracking write never
+records or appends to any other table under the name: it refuses (`TRACKING_NOT_OWN`), and the
+version stays untracked.
 
 **What deleting keeps.** Nothing here is ever deleted with a version: a version deleted by hand
 or by `keep_versions` keeps its rows, as it keeps its record.
@@ -39,14 +42,14 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 import pyarrow as pa
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.catalog.identity import resolve_table_id
 from lakana_core.catalog.writes import LineageSource
-from lakana_core.errors import AlreadyExistsError, ConflictError
-from lakana_core.identifiers import TableRef
+from lakana_core.errors import AlreadyExistsError, ConflictError, ValidationError
+from lakana_core.identifiers import TableRef, shown
 from lakana_core.models import LineageEdge, MlModelVersion
 from lakana_core.models.query_run import WriteMode
 from lakana_core.projects.asset_model import tracking_names
@@ -60,7 +63,11 @@ __all__ = [
     "PARAMS_SCHEMA",
     "TRACKING_CLASH",
     "TRACKING_EXISTS",
+    "TRACKING_NOT_OWN",
+    "TRACKING_OF_PROPERTY",
+    "TRACKING_TAKEN",
     "is_tracked",
+    "owns_table",
     "tracked_state",
     "tracking_names",
     "write_tracking",
@@ -100,6 +107,25 @@ TRACKING_EXISTS = (
     "model `{model}` there; drop it first, or rename the model."
 )
 """The deploy's refusal of a model whose table of params or metrics is taken by another object."""
+
+TRACKING_TAKEN = (
+    "`{name}` is taken in {environment}, and Lakana writes the {what} of the model `{model}` "
+    "there; rename the model, or ask whoever may read `{name}` to drop it."
+)
+"""`TRACKING_EXISTS` for a deployer who may not read the object: it says only that the name is
+taken."""
+
+TRACKING_OF_PROPERTY = "lakana.tracking-of"
+"""The property the model commit sets on a table it creates for a model: the model's artifact id.
+
+A ``lakana.*`` property is Lakana's own: no table is created with one through a route, and no
+commit sets or removes one, so the mark cannot be forged."""
+
+TRACKING_NOT_OWN = (
+    "{name} holds a table that the model {model} did not create; its params and metrics are "
+    "not written there. Drop or rename that table, then run the asset again."
+)
+"""Why a tracking write refuses a table under a model's tracking name that is not the model's."""
 
 _ATTEMPTS = 3
 """Appends tried per table when another writer committed first (the other version's rows)."""
@@ -339,15 +365,27 @@ def _write_once(
     tuple
         The snapshot that holds them, found by their lineage edge or made now (``0`` when there
         was nothing to add), and the table's id.
+
+    Raises
+    ------
+    ValidationError
+        `TRACKING_NOT_OWN` when a table holds the name that is not the model's (`owns_table`):
+        nothing is recorded or written.
     """
     table_id = resolve_table_id(session, ref.environment, ref.namespace.joined(), ref.name)
-    pin = None if table_id is None else catalog._current_pin(ref)
-    found = _written_at(session, version, table_id)
-    if found is not None:
-        assert table_id is not None  # nosec B101 -- an edge names an existing table
-        return found, table_id
-    if table_id is not None and not rows:
-        return 0, table_id
+    pin = None
+    if table_id is not None:
+        state = catalog._tracking_state(ref)
+        if state is None or not owns_table(session, version.artifact_id, table_id, state[1]):
+            raise ValidationError(
+                TRACKING_NOT_OWN.format(name=shown(ref.dotted()), model=shown(version.model))
+            )
+        pin = state[0]
+        found = _written_at(session, version, table_id)
+        if found is not None:
+            return found, table_id
+        if not rows:
+            return 0, table_id
     result = catalog.write_batches(
         p,
         ref,
@@ -357,8 +395,52 @@ def _write_once(
         sources=[LineageSource(version.artifact_id, version.model, version.version)],
         pin=pin,
         guard_as=WriteOperation.MODEL_TRACKING,
+        properties={TRACKING_OF_PROPERTY: str(version.artifact_id)},
     )
     return (0 if result.snapshot_id is None else result.snapshot_id), result.table_id
+
+
+def owns_table(
+    session: Session,
+    artifact_id: uuid.UUID,
+    table_id: uuid.UUID,
+    properties: Mapping[str, str],
+) -> bool:
+    """Say whether a table under a model's tracking name is that model's own.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    artifact_id
+        The model's artifact.
+    table_id
+        The table.
+    properties
+        The table's properties.
+
+    Returns
+    -------
+    bool
+        `True` when the table carries the model's mark (`TRACKING_OF_PROPERTY`, set only when
+        the model commit created it: no client sets or removes a ``lakana.*`` property), or a
+        version of the model records it as written (`params_table_id`, `metrics_table_id`).
+        Any other table, whoever made it, is not.
+    """
+    if properties.get(TRACKING_OF_PROPERTY) == str(artifact_id):
+        return True
+    recorded = session.scalars(
+        select(MlModelVersion.id)
+        .where(
+            MlModelVersion.artifact_id == artifact_id,
+            or_(
+                MlModelVersion.params_table_id == table_id,
+                MlModelVersion.metrics_table_id == table_id,
+            ),
+        )
+        .limit(1)
+    ).first()
+    return recorded is not None
 
 
 def write_tracking(

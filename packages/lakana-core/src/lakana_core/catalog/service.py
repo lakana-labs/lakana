@@ -9633,6 +9633,7 @@ class CatalogService:
         pin: SnapshotPin | None = None,
         files_read: FilesReadReport | None = None,
         guard_as: WriteOperation | None = None,
+        properties: Mapping[str, str] | None = None,
     ) -> WriteResult:
         """Write a stream of record batches into a managed table, committing once.
 
@@ -9692,6 +9693,11 @@ class CatalogService:
             `None` for the write's own (`WRITE`, then `COMMIT`). Only the server's own callers
             set it, never from a request: the model commit appends a version's params and
             metrics as `WriteOperation.MODEL_TRACKING`.
+        properties
+            Table properties of a table `create` makes, Lakana's own (`lakana.*`) included;
+            ignored by `replace` and `append`. Only the server's own callers set it, never from
+            a request: the model commit marks the table it creates as the model's
+            (`lakana_core.ml.tracking.TRACKING_OF_PROPERTY`).
 
         Returns
         -------
@@ -9728,6 +9734,7 @@ class CatalogService:
                 query_run_id=query_run_id,
                 files_read=files_read,
                 guard_as=guard_as,
+                properties=properties,
             )
         if mode not in (WriteMode.REPLACE, WriteMode.APPEND):
             raise ValidationError(f"{mode.value} is not a data write.")
@@ -9874,12 +9881,14 @@ class CatalogService:
                 raise
         return result
 
-    def _current_pin(self, ref: TableRef) -> SnapshotPin | None:
-        """Read a managed table's current snapshot as a pin, without authorization.
+    def _tracking_state(self, ref: TableRef) -> tuple[SnapshotPin, Mapping[str, str]] | None:
+        """Read a managed table's current snapshot and its properties, without authorization.
 
-        For the server's own writes only (`lakana_core.ml.tracking`, which writes a model's
-        tables as the model's task, a principal that may not read them): the pin then goes to
-        `write_batches`, which authorizes the write itself.
+        For the server's own use only: the model commit's write of a model's tables, as the
+        model's task, a principal that may not read them (`lakana_core.ml.tracking`), which
+        pins its append to the snapshot and looks for its own mark among the properties; and
+        the deploy's check of whose table a model's tracking name holds. Nothing is returned to
+        a caller; a write with the pin is authorized by `write_batches` itself.
 
         Parameters
         ----------
@@ -9888,8 +9897,9 @@ class CatalogService:
 
         Returns
         -------
-        SnapshotPin or None
-            The table's id and current snapshot; `None` when the name is not a managed table.
+        tuple or None
+            The table's id and current snapshot, and its properties; `None` when the name is
+            not a managed table.
 
         Raises
         ------
@@ -9899,7 +9909,8 @@ class CatalogService:
         _, row = self._find_table(ref)
         if row.table_type is not TableType.ICEBERG:
             return None
-        return SnapshotPin(row.id, self._to_loaded_table(ref, row).metadata.current_snapshot_id)
+        metadata = self._to_loaded_table(ref, row).metadata
+        return SnapshotPin(row.id, metadata.current_snapshot_id), dict(metadata.properties)
 
     def read_watermark(
         self, p: PrincipalRef, ref: TableRef, key: str

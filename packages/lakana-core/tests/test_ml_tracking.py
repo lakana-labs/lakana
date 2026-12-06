@@ -13,6 +13,7 @@ from typing import Any
 import pyarrow as pa
 import pytest
 from core_test_helpers import (
+    _minimal_schema,
     _prepared_catalog,
     artifact_document,
     deploy_assets,
@@ -33,14 +34,28 @@ from lakana_core.auth import (
     Securable,
     TaskScope,
 )
-from lakana_core.catalog.git_owned import GIT_OWNED_DROP, refuse_owned_drop
+from lakana_core.catalog.git_owned import GIT_OWNED_CREATE, GIT_OWNED_DROP, refuse_owned_drop
+from lakana_core.catalog.identity import resolve_table_id
 from lakana_core.catalog.service import CatalogService
-from lakana_core.errors import ConflictError, PermissionDenied, StorageUnavailableError
+from lakana_core.errors import (
+    ConflictError,
+    PermissionDenied,
+    StorageUnavailableError,
+    ValidationError,
+)
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.ml.record import parse_model_record
 from lakana_core.ml.service import MlModelService
-from lakana_core.ml.tracking import METRICS_SCHEMA, PARAMS_SCHEMA, tracking_names
+from lakana_core.ml.tracking import (
+    METRICS_SCHEMA,
+    PARAMS_SCHEMA,
+    TRACKING_EXISTS,
+    TRACKING_NOT_OWN,
+    TRACKING_OF_PROPERTY,
+    TRACKING_TAKEN,
+    tracking_names,
+)
 from lakana_core.models import (
     AuditEvent,
     AuditEventType,
@@ -780,9 +795,7 @@ def _fits(session: Session, principal: PrincipalRef, name: str) -> bool:
     bool
         `DeployService._tracking_fits`.
     """
-    return DeployService(session, AllowAllAuthorization())._tracking_fits(
-        principal, "dev", "gold.churn", name
-    )
+    return DeployService(session, AllowAllAuthorization())._tracking_fits("dev", "gold.churn", name)
 
 
 @pytest.mark.parametrize(
@@ -840,10 +853,13 @@ def test_two_writes_of_one_version_at_once_append_once(
     _commit(artifacts, models, trainer, metrics={"auc": 0.5})
     real = tracking._written_at
     raced: list[bool] = []
+    # The race is on the table being written: without the pin, the metrics would be twice.
+    metrics_id = resolve_table_id(session, "dev", _GOLD.joined(), _METRICS.name)
+    assert metrics_id is not None
 
     def racing(session_: Session, version: Any, table_id: Any) -> int | None:  # ruff: ignore[any-type]
         found = real(session_, version, table_id)
-        if found is None and table_id is not None and not raced and version.version == 2:
+        if found is None and table_id == metrics_id and not raced and version.version == 2:
             raced.append(True)
             # The other request's write of the same rows lands now, after this one's pin.
             other = tracking._write_once(
@@ -906,7 +922,7 @@ def test_an_unexpected_error_after_the_version_leaves_it_untracked(
 def test_renames_and_commits_cannot_reach_a_tracking_table(
     session: Session, tmp_path: Path, principal: PrincipalRef
 ) -> None:
-    """The Iceberg REST paths: a rename away, a rename onto the name, and a commit."""
+    """The Iceberg REST paths: a rename away from the name, and a commit."""
     catalog = _deployed(session, tmp_path, principal)
     text = TRACKING_MESSAGE.format(name="gold.churn__params", what="params", model="gold.churn")
     with pytest.raises(PermissionDenied) as caught:
@@ -927,18 +943,162 @@ def test_a_rename_onto_a_tracking_name_is_refused(
         session, tmp_path, AllowAllAuthorization(), namespaces=[_GOLD], tables=[other]
     )
     deploy_assets(session, "dev", _REPO, {"gold.churn": _model_entry()})
-    with pytest.raises((PermissionDenied, ConflictError)) as caught:
+    with pytest.raises(ConflictError) as caught:
         catalog.rename_table(principal, other, _METRICS)
-    assert "gold.churn__metrics" in str(caught.value) or "deployed project" in str(caught.value)
+    assert str(caught.value) == GIT_OWNED_CREATE.format(
+        name="gold.churn__metrics", repository=_REPO, path="assets/gold/churn.py"
+    )
     assert catalog.load_table(principal, other)
 
 
 def test_only_a_managed_table_has_a_pin(
     session: Session, tmp_path: Path, principal: PrincipalRef
 ) -> None:
-    """The model's artifact has no snapshot to pin; its written table has one."""
+    """The model's artifact has no snapshot to pin; its table has one, and the model's mark."""
     catalog = _deployed(session, tmp_path, principal)
-    assert catalog._current_pin(_MODEL) is None
-    pin = catalog._current_pin(_METRICS)
-    assert pin is not None
-    assert pin.snapshot_id is not None
+    assert catalog._tracking_state(_MODEL) is None
+    state = catalog._tracking_state(_METRICS)
+    assert state is not None
+    assert state[0].snapshot_id is not None
+    stored = session.scalars(select(MlModelVersion)).first()
+    assert stored is not None
+    assert state[1][TRACKING_OF_PROPERTY] == str(stored.artifact_id)
+
+
+def _validate(session: Session, principal: PrincipalRef, authz: Any = None) -> list[str]:  # ruff: ignore[any-type]
+    """Validate the project of the model alone against `dev`.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The deployer.
+    authz
+        The deployer's authorization; allow-all when `None`.
+
+    Returns
+    -------
+    list of str
+        The messages.
+    """
+    service = DeployService(session, authz or AllowAllAuthorization())
+    model = dataclasses.replace(
+        make_asset("gold.churn", (), columns=None),
+        path="assets/gold/churn.py",
+        sql="",
+        kind="python",
+        output="model",
+    )
+    repo = session.scalars(select(Repository).where(Repository.name == _REPO)).first()
+    repo_id = repo.id if repo is not None else uuid.uuid4()
+    graph = build_graph([model])
+    return [
+        i.message
+        for i in service.validate_against_environment(principal, "dev", repo_id, [model], graph)
+    ]
+
+
+class _NoReadOf(AllowAllAuthorization):
+    """Permits everything but reading one table."""
+
+    def __init__(self, table: str) -> None:
+        self.table = table
+
+    def permits(self, principal: PrincipalRef, action: Action, securable: Securable) -> bool:
+        """Answer one question.
+
+        Parameters
+        ----------
+        principal
+            The caller.
+        action
+            The action.
+        securable
+            The object.
+
+        Returns
+        -------
+        bool
+            `False` for `READ_TABLE` on the one table.
+        """
+        return not (action is Action.READ_TABLE and securable.table == self.table)
+
+
+def test_a_table_someone_else_made_under_the_name_never_becomes_the_models(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """The deploy refuses it, readable or not, and the tracking write never takes it."""
+    artifacts, models = _services(session, tmp_path)
+    _prepared_catalog(session, tmp_path, AllowAllAuthorization(), tables=[_PARAMS])
+    deploy_assets(session, "dev", _REPO, {"gold.churn": _model_entry()})
+    taken = TRACKING_EXISTS.format(
+        name="gold.churn__params",
+        environment="dev",
+        kind="a table",
+        what="params",
+        model="gold.churn",
+    )
+    assert _validate(session, principal) == [taken]
+    assert _validate(session, principal, _NoReadOf("churn__params")) == [
+        TRACKING_TAKEN.format(
+            name="gold.churn__params", environment="dev", what="params", model="gold.churn"
+        )
+    ]
+    # Deployed all the same (as the check above would refuse): the first version, without
+    # params, records nothing of the foreign table and stays untracked.
+    first = _commit(artifacts, models, _trainer(session, principal), params={})
+    assert (first.params_table_id, first.params_snapshot_id) == (None, None)
+    assert models.get_version(principal, _MODEL, 1).tracked is False
+    second = _commit(artifacts, models, _trainer(session, principal))
+    assert second.params_table_id is None
+    assert _validate(session, principal) == [taken]
+    loaded = _catalog(session).load_table(principal, _PARAMS)
+    assert StaticTable.from_metadata(loaded.metadata_location).scan().to_arrow().num_rows == 0
+
+
+def test_the_tracking_write_refuses_a_foreign_table_in_words(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    import lakana_core.ml.tracking as tracking
+
+    _services(session, tmp_path)
+    _prepared_catalog(session, tmp_path, AllowAllAuthorization(), tables=[_PARAMS])
+    version = tracking._Version("gold.churn", uuid.uuid4(), 1, None, None, datetime.now(UTC))
+    with pytest.raises(ValidationError) as caught:
+        tracking._write_once(
+            session, _catalog(session), principal, _PARAMS, PARAMS_SCHEMA, version, []
+        )
+    assert str(caught.value) == TRACKING_NOT_OWN.format(
+        name="gold.churn__params", model="gold.churn"
+    )
+
+
+def test_a_marked_table_is_the_models_even_when_no_version_records_it(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """A crash between the create and its record: the mark alone makes the table the model's."""
+    artifacts, models = _services(session, tmp_path)
+    deploy_assets(session, "dev", _REPO, {"gold.churn": _model_entry()})
+    first = _commit(artifacts, models, _trainer(session, principal), params={})
+    stored = session.get(MlModelVersion, first.id)
+    assert stored is not None
+    stored.params_table_id = None
+    stored.params_snapshot_id = None
+    session.commit()
+    assert _validate(session, principal) == []
+    second = _commit(artifacts, models, _trainer(session, principal))
+    assert second.params_table_id is not None
+
+
+def test_no_route_creates_a_table_with_the_models_mark(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    catalog = _prepared_catalog(session, tmp_path, AllowAllAuthorization(), namespaces=[_GOLD])
+    with pytest.raises(ValidationError, match="reserved for Lakana"):
+        catalog.create_table(
+            principal,
+            TableRef("dev", _GOLD, "forged"),
+            schema=_minimal_schema(),
+            properties={TRACKING_OF_PROPERTY: str(uuid.uuid4())},
+        )

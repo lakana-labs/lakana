@@ -403,17 +403,20 @@ the model's: they are defined by the model's file, only git drops them, and an a
 repository's asset, or an existing table, view or artifact with either name is refused at deploy
 (``` `gold.churn_model__params` holds the params of the model `gold.churn_model` and is written by Lakana; rename the asset that declares `gold.churn_model__params`, or the model.```,
 or ``` `gold.churn_model__params` already exists in dev as a view, and Lakana writes the params of the model `gold.churn_model` there; drop it first, or rename the model.```).
-A table that this model's own tracking write created or wrote to (the version records the
-table, also one created empty) is its own and deploys again; a table another write made from the
-model is not. Two commits of one version that write at the same time append its rows once. When
+A table that this model's own tracking write created (it carries the model's mark, which no
+client can set) or wrote to (a version records it) is its own and deploys again; any other table
+under either name is refused, also one the deployer may not read (then the deploy says only that
+the name is taken), and a tracking write never records or appends to one. Two commits of one version that write at the same time append its rows once. When
 the model leaves the
 project, the two tables are [orphans](cli/commands.md#lakana-orphans) like any table git no longer
 builds.
 
 Nobody else writes them: not a person, not another task, not the model's own task through the
 table routes, and not a break-glass write in a protected environment. Every such write, and a
-drop, a rename (away or onto either name), an Iceberg commit or a SQL write while the model is
-deployed, is refused and audited as `PROTECTED_WRITE_DENIED` with `reason: model_tracking`. The
+drop, a rename away from either name, an Iceberg commit or a SQL write while the model is
+deployed, is refused and audited as `PROTECTED_WRITE_DENIED` with `reason: model_tracking`. A
+create or a rename onto either name is refused as for any name a deployed project declares
+(``` `gold.churn_model__metrics` is declared by a deployed project. ...```). The
 `TABLE_WRITE` of Lakana's own append carries `reason: model_tracking` and the attempt's
 `task_run_id`. The refusal:
 `` `gold.churn_model__metrics` holds the metrics of the model `gold.churn_model` and is written only by Lakana, when a run of the asset that trains the model stores a version. Log metrics in that asset (lakana.log_metrics) and run it again.``
@@ -426,9 +429,8 @@ principal of the model's asset needs `CREATE_TABLE` and `WRITE_TABLE` on the two
 role on the namespace or the environment gives.
 
 **`tracked`.** A version says whether its rows are in both tables (`tracked`, in the REST answer
-and `ModelVersion.tracked`): `true` once written, `false` while not, and `null` for a version
-stored before params and metrics went to tables (an earlier release), whose rows are never
-written; its record still holds them.
+and `ModelVersion.tracked`): `true` once written and `false` while not. (`null` appears only for a
+version a development build stored before this was added; no release stores one.)
 
 The version is stored first; when the rows cannot be written (the run principal may not create
 or write a table, storage fails, any other error), the version is stored all the same and says
@@ -491,8 +493,8 @@ The file's begin, blobs and download are the [artifact routes](artifacts.md#rest
 
 A version has every field of an artifact version, the fields of [What a version
 records](#what-a-version-records), and `tracked` ([Params and metrics in
-SQL](#params-and-metrics-in-sql)): `true`, `false`, or `null` for a version stored before
-params and metrics went to tables. A commit answers the version; when it says `tracked: false`,
+SQL](#params-and-metrics-in-sql)): `true` or `false` (`null` only for a version a development build stored
+before this was added). A commit answers the version; when it says `tracked: false`,
 the same commit again writes what is missing. `current_version` of a model is its highest live version that
 carries a record. The request body is limited like every JSON body (1 MiB by default).
 

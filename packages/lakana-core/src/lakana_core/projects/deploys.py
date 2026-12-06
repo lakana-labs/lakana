@@ -63,6 +63,7 @@ from lakana_core.catalog.graph_service import GraphService
 from lakana_core.catalog.identity import live_table, resolve_table_id
 from lakana_core.catalog.model_metadata import clear_health_effects, clear_removed_models
 from lakana_core.catalog.row_actions import ORPHAN_ACTIONS, drop_actions_each
+from lakana_core.catalog.service import CatalogService
 from lakana_core.catalog.tombstones import (
     DroppedTable,
     find_tombstone,
@@ -88,7 +89,7 @@ from lakana_core.identity.sessions import require_step_up
 from lakana_core.jobs.audit import start_detail
 from lakana_core.jobs.cron import next_fire_after
 from lakana_core.ml.identity import is_model
-from lakana_core.ml.tracking import TRACKING_CLASH, TRACKING_EXISTS
+from lakana_core.ml.tracking import TRACKING_CLASH, TRACKING_EXISTS, TRACKING_TAKEN, owns_table
 from lakana_core.models import (
     ArtifactVersion,
     AuditEventType,
@@ -225,6 +226,7 @@ from lakana_core.runs.waiting import (
     with_work,
 )
 from lakana_core.secrets.uses import SecretUse, bind_command, describe_use
+from lakana_core.storage.resolver import StorageResolver
 
 CONFLICT_MESSAGE = "Another deploy or rollback moved this environment's deployment first; retry."
 
@@ -4663,32 +4665,38 @@ class DeployService:
                             f"in {environment}",
                         )
                     )
-                elif not self._tracking_fits(p, environment, model.table, name):
+                elif not self._tracking_fits(environment, model.table, name):
+                    taken = TRACKING_TAKEN.format(
+                        name=name, environment=environment, what=what, model=model.table
+                    )
                     existing = self._readable_type(p, environment, name)
-                    assert existing is not None  # nosec B101 -- `_tracking_fits` found it
                     issues.append(
                         ProjectIssue(
                             model.path,
                             model.body_line,
-                            TRACKING_EXISTS.format(
+                            taken
+                            if existing is None
+                            else TRACKING_EXISTS.format(
                                 name=name,
                                 environment=environment,
                                 kind=_TRACKING_KIND_PHRASES[existing],
                                 what=what,
                                 model=model.table,
                             ),
-                            targets=(name,),
+                            targets=() if existing is None else (name,),
+                            withheld=None if existing is None else taken,
                         )
                     )
         return issues
 
-    def _tracking_fits(self, p: PrincipalRef, environment: str, model: str, name: str) -> bool:
+    def _tracking_fits(self, environment: str, model: str, name: str) -> bool:
         """Say whether a model may take a name for its params or metrics in an environment.
+
+        Read from the rows and the table's metadata, whoever deploys: a table the deployer may
+        not read counts as much as one it may.
 
         Parameters
         ----------
-        p
-            The deploying principal.
         environment
             Environment name.
         model
@@ -4699,38 +4707,32 @@ class DeployService:
         Returns
         -------
         bool
-            `True` when no object `p` may read has the name, or it is the table this model's
-            own tracking write wrote to: a version of the model's artifact records its id
-            (`MlModelVersion.params_table_id` or `metrics_table_id`, which only that write sets,
-            also for a table it created empty). A table some other write made from the model
-            (a lineage edge alone) is not its own.
+            `True` when no object has the name, or it is the model's own table
+            (`lakana_core.ml.tracking.owns_table`: the model's mark, or a version of the model
+            that records it). A view, an external table, an artifact, and any other table,
+            also one some other write made from the model, are not.
         """
-        existing = self._readable_type(p, environment, name)
-        if existing is None:
-            return True
-        if existing is not TableType.ICEBERG:
-            return False
         table_ref = TableRef.from_dotted(environment, name)
         model_ref = TableRef.from_dotted(environment, model)
         table_id = resolve_table_id(
             self._session, environment, table_ref.namespace.joined(), table_ref.name
         )
+        if table_id is None:
+            return True
         model_id = resolve_table_id(
             self._session, environment, model_ref.namespace.joined(), model_ref.name
         )
-        if model_id is None:
+        catalog = CatalogService(self._session, StorageResolver(self._session), self._authz)
+        try:
+            state = catalog._tracking_state(table_ref)
+        except NotFoundError:
+            # A row without metadata (a create that never finished) is nobody's tracking table.
             return False
-        column = (
-            MlModelVersion.params_table_id
-            if name.endswith(PARAMS_SUFFIX)
-            else MlModelVersion.metrics_table_id
+        return (
+            model_id is not None
+            and state is not None
+            and owns_table(self._session, model_id, table_id, state[1])
         )
-        written = self._session.scalars(
-            select(MlModelVersion.id)
-            .where(MlModelVersion.artifact_id == model_id, column == table_id)
-            .limit(1)
-        ).first()
-        return written is not None
 
     def _new_name_issues(
         self, env: Environment, assets: Sequence[ParsedAsset]

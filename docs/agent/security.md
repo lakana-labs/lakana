@@ -2972,10 +2972,17 @@ the guard apply as to any write. What makes the two tables special, and who may 
   them as the model's repository's tables (ownership clashes, Orphans), `deployed_definitions`
   says the model's file defines them (`defined_by`, `refuse_owned_drop`, `refuse_declared_name`),
   and `DeployService._tracking_issues` refuses an asset, another repository's asset or an
-  existing object of either name (`TRACKING_CLASH`, `TRACKING_EXISTS`). A table is the model's
-  own only when a version of its artifact records the table's id (`params_table_id`,
-  `metrics_table_id`, set only by `write_tracking`, also for a table created empty); a lineage
-  edge from the model is not enough, since any write that read the model leaves one. A model outside `bronze`/`silver`/`gold` is refused at parse
+  existing object of either name (`TRACKING_CLASH`, `TRACKING_EXISTS`, or `TRACKING_TAKEN` to a
+  deployer who may not read it: the check reads the rows and the metadata whoever deploys). A
+  table is the model's own only when it carries the model's mark (`TRACKING_OF_PROPERTY`,
+  `lakana.tracking-of` = the artifact id, set by `write_tracking` in the create's own commit;
+  `create_table` refuses a `lakana.*` property and `commit_table` refuses setting or removing
+  one, so no client forges it) or a version of its artifact records the table's id
+  (`params_table_id`, `metrics_table_id`): `owns_table`. A lineage edge from the model is not
+  enough, since any write that read the model leaves one. `write_tracking` applies the same test
+  before it records or appends: any other table under the name is refused (`TRACKING_NOT_OWN`)
+  and the version stays untracked. The mark also covers a crash between the create and its
+  record. A model outside `bronze`/`silver`/`gold` is refused at parse
   (`MODEL_OUTSIDE_LAYERS`): no table could hold its rows.
 - **The token may write them, the guard lets only the commit through.** `BoundTask.tracking`
   (from `entry_tracking` of the attempt's own manifest entry) widens `_check_bound_scope` by
@@ -2997,10 +3004,12 @@ the guard apply as to any write. What makes the two tables special, and who may 
   `tracked` is both set. Each append is pinned (`SnapshotPin`, read by
   `CatalogService._current_pin` *before* the edge is looked for), so a concurrent write of the
   same rows that commits in between makes it fail and the retry finds the edge: two commits of
-  one version at once append once. The `TABLE_WRITE` of the append carries
+  one version at once append once. The internal `CatalogService._tracking_state` reads the pin
+  and the properties without authorization and returns them only to server code. The `TABLE_WRITE` of the append carries
   `reason: model_tracking` and the attempt's `task_run_id`.
-- **Versions from before 0099** get `tracking_due` false: they are never written and answer
-  `tracked: null`, not "pending".
+- **Rows from before 0099** (only in a database built from unreleased sources) get
+  `tracking_due` false from the migration: never written, `tracked: null`. The ORM defaults it
+  to true, so a new version is never silently left unwritten.
 - **Failure leaves the version stored.** Any exception of the tracking write is logged (one
   Lakana does not expect, with its traceback) and the session rolled back; the answer says
   `tracked: false`, never a 500. `Models.store` repeats
@@ -3023,7 +3032,11 @@ Pins: `test_ml_tracking.py` (`test_a_commit_appends_params_and_metrics_rows`,
 `test_two_writes_of_one_version_at_once_append_once`,
 `test_a_version_stored_before_the_tables_is_neither_tracked_nor_pending`,
 `test_an_unexpected_error_after_the_version_leaves_it_untracked`,
-`test_renames_and_commits_cannot_reach_a_tracking_table`, `test_a_rename_onto_a_tracking_name_is_refused`.
+`test_renames_and_commits_cannot_reach_a_tracking_table`, `test_a_rename_onto_a_tracking_name_is_refused`,
+`test_a_table_someone_else_made_under_the_name_never_becomes_the_models`,
+`test_the_tracking_write_refuses_a_foreign_table_in_words`,
+`test_a_marked_table_is_the_models_even_when_no_version_records_it`,
+`test_no_route_creates_a_table_with_the_models_mark`.
 
 **Loading a model in a consumer (D3, `lakana._model_formats.load_model`, `lakana.runner`).** A
 model input's version comes from the worker (`resolve_version`, the only place a selector becomes a

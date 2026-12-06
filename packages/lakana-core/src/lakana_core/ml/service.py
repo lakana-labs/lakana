@@ -917,15 +917,17 @@ class MlModelService:
             )
         except Exception as exc:  # the version is stored: never a 500 here
             self._session.rollback()
-            logger.warning(
+            expected = isinstance(exc, (LakanaError, OSError))
+            # An error Lakana does not expect here is an ERROR, logged with its traceback.
+            logger.log(
+                logging.WARNING if expected else logging.ERROR,
                 "Version %d of the model %s is stored, but its params and metrics could not be "
-                "written to their tables (%s: %s); a repeated commit writes them.",
+                "written to their tables (%s: %s); a repeated commit tries again.",
                 version.version,
                 shown(ref.dotted()),
                 type(exc).__name__,
                 exc,
-                # An error Lakana does not expect here is logged with its traceback.
-                exc_info=not isinstance(exc, (LakanaError, OSError)),
+                exc_info=not expected,
             )
         stored = self._session.get(MlModelVersion, model_id, populate_existing=True)
         assert stored is not None  # nosec B101 -- a version's record is never deleted

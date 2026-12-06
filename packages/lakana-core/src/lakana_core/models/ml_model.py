@@ -68,7 +68,7 @@ class MlModelVersion(Base):
     model's own ``<model>__params``, created empty or not."""
     metrics_table_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True, default=None)
     """As `params_table_id`, for ``<model>__metrics``."""
-    tracking_due: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    tracking_due: Mapped[bool] = mapped_column(Boolean, default=True, server_default=false())
     """Whether this version's params and metrics are to be written to tables: true for every
-    version the model commit stores; false for one stored before migration 0099, which is never
-    written and reads as neither tracked nor untracked."""
+    version stored now (the default); false only for a row that migration 0099 found, from a
+    database built from unreleased sources, which is never written and answers `tracked: null`."""

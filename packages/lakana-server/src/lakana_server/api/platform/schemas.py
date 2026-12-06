@@ -7142,7 +7142,8 @@ class ModelVersionOut(ArtifactVersionOut):
         Whether its params and metrics are rows of the model's tables ``<model>__params`` and
         ``<model>__metrics``: `true` once written; `false` while the model commit has not
         written them (a repeated commit of the version's upload writes what is missing);
-        `null` for a version stored before they went to tables, whose rows are never written.
+        `null` only for a version a development build stored before this was added, whose rows
+        are never written.
     """
 
     format: str
