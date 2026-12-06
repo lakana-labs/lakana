@@ -13,6 +13,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException
 
 import lakana_core
 import lakana_server
@@ -355,6 +356,20 @@ def test_a_framework_error_carries_a_code_and_no_type(
     assert "type" not in response.json()
     if status == 405:
         assert response.headers["allow"] == "GET"
+
+
+def test_a_framework_answer_without_a_body_keeps_none() -> None:
+    """A 304 raised as an `HTTPException` stays a bodiless answer, with its headers."""
+    app = FastAPI()
+    install_exception_handlers(app)
+
+    @app.get("/same")
+    def same() -> None:
+        raise HTTPException(status_code=304, headers={"ETag": '"v1"'})
+
+    with TestClient(app) as client:
+        response = client.get("/same")
+    assert (response.status_code, response.content, response.headers["etag"]) == (304, b"", '"v1"')
 
 
 @pytest.mark.parametrize(
