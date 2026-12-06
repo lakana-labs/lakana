@@ -497,7 +497,8 @@ class _Models:
         artifact = self.artifacts.upload(
             environment, qualified_name, path, dir_fd=dir_fd, **options
         )
-        return SimpleNamespace(artifact=artifact, version=artifact.version, tracked=self.tracked)
+        version = getattr(artifact, "version", None)
+        return SimpleNamespace(artifact=artifact, version=version, tracked=self.tracked)
 
 
 class _Client:
