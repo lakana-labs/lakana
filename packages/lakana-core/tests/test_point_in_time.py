@@ -6,13 +6,14 @@ These tests check the SQL text and the arguments only; the worker's
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
 from lakana_core.errors import ValidationError
 from lakana_core.projects.point_in_time import (
     MAX_WITHIN,
+    RUN_TIME_COLUMN,
     FeatureJoin,
     outcome_window_sql,
     point_in_time_sql,
@@ -260,3 +261,58 @@ def test_an_outcome_named_like_a_spine_column_is_refused(
         f"the outcome column churned_at has the name of the spine gold.s's column {column}: "
         "give the outcome another name"
     )
+
+
+def test_point_in_time_at_the_runs_time() -> None:
+    """With `at`, every spine row is joined as of one UTC instant; the spine's time is unused."""
+    at = datetime(2026, 12, 6, 11, 30, 5, 123456, tzinfo=timezone(timedelta(hours=1)))
+    sql = point_in_time_sql(
+        "gold.customers",
+        "ignored",
+        [
+            FeatureJoin("gold.f", ("customer_id",), "day", ("revenue",)),
+            FeatureJoin("gold.seg", ("customer_id",), None, ("segment",)),
+        ],
+        at=at,
+    )
+    assert sql == (
+        'SELECT s.* EXCLUDE ("__lakana_run_time"), f0."revenue", f1."segment"\n'
+        "FROM (SELECT *, TIMESTAMPTZ '2026-12-06 10:30:05.123456+00' AS \"__lakana_run_time\" "
+        'FROM "gold"."customers") AS s\n'
+        'ASOF LEFT JOIN "gold"."f" AS f0\n'
+        '  ON s."customer_id" = f0."customer_id"'
+        ' AND epoch_us(s."__lakana_run_time") >= epoch_us(f0."day")\n'
+        'LEFT JOIN "gold"."seg" AS f1\n'
+        '  ON s."customer_id" = f1."customer_id"'
+        ' AND epoch_us(f1."valid_from") <= epoch_us(s."__lakana_run_time")\n'
+        '  AND (f1."valid_to" IS NULL OR epoch_us(s."__lakana_run_time") < '
+        'epoch_us(f1."valid_to"))\n'
+        "ORDER BY ALL"
+    )
+    assert RUN_TIME_COLUMN == "__lakana_run_time"
+    naive = point_in_time_sql(
+        "gold.c", "t", [FeatureJoin("gold.f", ("id",), "day")], at=datetime(2026, 1, 2)
+    )
+    assert "TIMESTAMPTZ '2026-01-02 00:00:00.000000+00'" in naive
+    utc = point_in_time_sql(
+        "gold.c", "t", [FeatureJoin("gold.f", ("id",), "day")], at=datetime(2026, 1, 2, tzinfo=UTC)
+    )
+    assert utc == naive
+
+
+def test_a_spine_column_named_like_the_unused_time_is_no_clash() -> None:
+    """Joined as of the run's time, a feature column may share the name `spine_time` has."""
+    sql = point_in_time_sql(
+        "gold.c", "day", [FeatureJoin("gold.f", ("id",), "t", ("day",))], at=datetime(2026, 1, 2)
+    )
+    assert 'SELECT s.* EXCLUDE ("__lakana_run_time"), f0."day"' in sql
+
+
+def test_a_hostile_feature_name_is_quoted() -> None:
+    """A recorded column such as `a"; DROP` stays one identifier."""
+    hostile = 'a"; DROP TABLE x; --'
+    sql = point_in_time_sql(
+        "gold.c", "t", [FeatureJoin("gold.f", ("id",), "day", (hostile,))], at=datetime(2026, 1, 2)
+    )
+    assert f"f0.{quote_identifier(hostile)}" in sql
+    assert 'f0."a""; DROP TABLE x; --"' in sql

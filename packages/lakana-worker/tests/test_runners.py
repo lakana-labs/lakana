@@ -39,6 +39,7 @@ from lakana_worker.runners import (
     PythonTask,
     RunningTask,
     RunOutcome,
+    ScoringSetRead,
     StopReason,
     StopSignal,
     TaskRegistry,
@@ -2711,3 +2712,65 @@ def test_reap_after_another_reap_does_not_reap_twice() -> None:
     first = handle.usage
     assert handle.reap() == 0
     assert handle.usage is first
+
+
+_SCORE_READ = ScoringSetRead(
+    'SELECT 1 AS "a""b"', ("gold.c", "gold.f"), "model", ("tenure", "plan")
+)
+
+
+def test_a_scoring_task_gets_description_version_7(harness: Harness) -> None:
+    """A table asset that reads a model or scores with one gets version 7, its output kept."""
+    description = _description(
+        harness,
+        inputs={"model": "gold.m"},
+        input_kinds={"model": "model"},
+        input_versions={"model": 3},
+        scoring_sets={"rows": _SCORE_READ},
+        load_pickle=("gold.m",),
+        skops_trusted=("mine.Clip",),
+    )
+    assert description["version"] == 7
+    assert description["output"] == "table"
+    assert description["input_kinds"] == {"model": "model"}
+    assert description["input_versions"] == {"model": 3}
+    assert description["scoring_sets"] == {
+        "rows": {
+            "sql": 'SELECT 1 AS "a""b"',
+            "tables": ["gold.c", "gold.f"],
+            "model": "model",
+            "columns": ["tenure", "plan"],
+        }
+    }
+    assert description["load_pickle"] == ["gold.m"]
+    assert description["skops_trusted"] == ["mine.Clip"]
+    plain_model = _description(harness, inputs={"model": "gold.m"}, input_kinds={"model": "model"})
+    assert plain_model["version"] == 7
+    assert (plain_model["scoring_sets"], plain_model["load_pickle"]) == ({}, [])
+    assert _description(harness, output="model")["scoring_sets"] == {}
+
+
+def test_the_sdk_parses_a_scoring_description(harness: Harness) -> None:
+    harness.fields = {
+        "inputs": {"model": "gold.m"},
+        "input_kinds": {"model": "model"},
+        "input_versions": {"model": 3},
+        "scoring_sets": {"rows": _SCORE_READ},
+        "load_pickle": ("gold.m",),
+        "batched": {"rows": 1000},
+    }
+    parsed = _real_parse(harness)
+    assert (parsed.output, parsed.load_pickle, parsed.batched) == (
+        "table",
+        ("gold.m",),
+        {"rows": 1000},
+    )
+    assert parsed.input_kinds == {"model": "model"}
+    assert parsed.input_versions == {"model": 3}
+    (read,) = parsed.scoring_sets.values()
+    assert (read.sql, read.tables, read.model, read.columns) == (
+        _SCORE_READ.sql,
+        _SCORE_READ.tables,
+        "model",
+        ("tenure", "plan"),
+    )

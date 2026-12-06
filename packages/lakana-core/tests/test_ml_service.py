@@ -19,6 +19,7 @@ from core_test_helpers import (
     ensure_table,
     python_task_run,
     store_version,
+    stored_model_version,
 )
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -58,6 +59,8 @@ from lakana_core.ml.service import (
     NO_RECORD,
     NOT_A_MODEL,
     MlModelService,
+    model_record,
+    resolve_version,
 )
 from lakana_core.models import (
     ArtifactBlob,
@@ -1324,3 +1327,27 @@ def test_a_scoring_set_read_of_a_model_task_is_filed_under_it(
         "version": None,
     }
     assert row.inputs_json["rows"]["kind"] == "model"
+
+
+def test_a_model_input_resolves_its_own_runs_version_else_current(session: Session) -> None:
+    """Without a pin: the highest live version (no task of this run stored one)."""
+    stored_model_version(session, "dev", "gold.m", 1)
+    stored_model_version(session, "dev", "gold.m", 2)
+    stored_model_version(session, "dev", "gold.m", 3, deleted=True)
+    assert resolve_version(session, "dev", "gold.m", pin=None, run_id=uuid.uuid4()) == 2
+    assert resolve_version(session, "dev", "gold.none", pin=None, run_id=uuid.uuid4()) is None
+
+
+def test_a_pinned_input_reads_that_version(session: Session) -> None:
+    artifact = stored_model_version(session, "dev", "gold.m", 1)
+    stored_model_version(session, "dev", "gold.m", 2)
+    stored_model_version(session, "dev", "gold.m", 3, deleted=True)
+    stored_model_version(session, "dev", "gold.m", 4, record=False)
+    run = uuid.uuid4()
+    assert resolve_version(session, "dev", "gold.m", pin=1, run_id=run) == 1
+    assert resolve_version(session, "dev", "gold.m", pin=3, run_id=run) is None
+    assert resolve_version(session, "dev", "gold.m", pin=9, run_id=run) is None
+    assert resolve_version(session, "dev", "gold.none", pin=1, run_id=run) is None
+    record = model_record(session, artifact, 1)
+    assert record is not None and record.version == 1
+    assert model_record(session, artifact, 4) is None

@@ -312,3 +312,41 @@ def test_two_event_time_features_each_hold_from_their_own_time(tmp_path: Path) -
         (1, 10.0, 3),
         (2, 30.0, None),
     ]
+
+
+@pytest.mark.parametrize("time_zone", ["UTC", "America/Los_Angeles", "Asia/Tokyo"])
+def test_a_scoring_set_joins_every_row_as_of_the_runs_time(tmp_path: Path, time_zone: str) -> None:
+    """A spine without a time is joined as of one instant, in every session time zone."""
+    spine = pa.table({"customer_id": [1, 2, 3]})
+    feature = pa.table(
+        {
+            "customer_id": [1, 1, 2],
+            "event_time": pa.array(
+                [_at(2026, 1, 1), _at(2026, 1, 10, microsecond=1), _at(2026, 1, 10)], TZ
+            ),
+            "spend": [10.0, 20.0, 30.0],
+        }
+    )
+    history = _history(
+        [(1, "a", _at(2025, 1, 1), _at(2026, 1, 10)), (1, "b", _at(2026, 1, 10), None)]
+    )
+    sql = point_in_time_sql(
+        "gold.customers",
+        "",
+        [
+            FeatureJoin("gold.f", ("customer_id",), "event_time", ("spend",)),
+            FeatureJoin("gold.seg", ("customer_id",), None, ("segment",)),
+        ],
+        at=_at(2026, 1, 10),
+    )
+    rows = _run(
+        tmp_path,
+        sql,
+        {"gold.customers": spine, "gold.f": feature, "gold.seg": history},
+        time_zone,
+    )
+    assert [(r["customer_id"], r["spend"], r["segment"]) for r in rows] == [
+        (1, 10.0, "b"),
+        (2, 30.0, None),
+        (3, None, None),
+    ]
