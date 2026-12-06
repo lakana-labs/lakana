@@ -25,7 +25,7 @@ files, the settings, the stored formats and the tools for AI agents.
 | REST API | every route under `/api/` | [The REST API as a contract](rest-api.md) |
 | Python SDK | the names the SDK reference documents | [Python SDK](sdk/index.md) |
 | Command line | commands, options, `--output json` shapes and exit codes | [Command line](cli.md) |
-| Project files | `lakana.yaml`, asset headers and decorators, checks, access files, templates | [Project layout](project-layout.md) |
+| Project files | `lakana.yaml`, asset headers and decorators, checks, access files, templates | [Project layout](project-layout.md), [The access file](access-file.md) |
 | Settings | every `LAKANA_*` setting and its environment variable name | [Settings](settings.md) |
 | Stored formats | what Lakana writes that a client can read | below |
 | Tools for AI agents | the tools of Lakana's MCP server, once it ships | below |
@@ -42,7 +42,7 @@ the Apache Iceberg specification, not this page.
 **Promised:** the names the [SDK reference](sdk/index.md) documents. That is every name the
 `lakana` package exports, the client with the resource objects reached through it and their
 methods, the data classes those methods return and take, and the documented modules
-`lakana.errors`, `lakana.ingest`, `lakana.ml` and `lakana.assets`.
+`lakana.errors`, `lakana.ml`, `lakana.assets` and `lakana.ingest` ([The ingest helpers](ingest.md)).
 
 **Not promised:**
 
@@ -78,11 +78,12 @@ json` in a script.
 
 ### Project files
 
-**Promised:** what a deploy reads from a project: `lakana.yaml`, the header of an asset and the
-decorators of a Python asset, check files, the access file and the templates of `lakana init`.
+**Promised:** what Lakana reads from a project and writes into one: `lakana.yaml`, the header of
+an asset and the decorators of a Python asset and check files (read by a deploy), [the access
+file](access-file.md) (read by `lakana access apply`) and the templates `lakana init` writes.
 
-**Breaking:** a key, a value or a file that a deploy accepted is refused or means something else; a
-default changes.
+**Breaking:** a key, a value or a file that Lakana accepted is refused or means something else; a
+default changes; a template is removed or renamed.
 
 **Additive:** a new optional key or value; a new kind of project file, read only when
 `lakana.yaml` asks for it ([Reserved for Lakana](#reserved-for-lakana)).
@@ -97,6 +98,10 @@ a way that changes what an instance does.
 
 **Additive:** a new setting whose default keeps the behaviour of an instance that does not set it.
 
+**Before v1.0.0** each setting gets one name, used everywhere, and the web interface is turned on by
+default (`LAKANA_UI__ENABLED` becomes `true`; an operator can still turn it off). Both come in a
+later release, with an upgrade note.
+
 ### Stored formats
 
 **Promised:** what Lakana writes that a client or another engine can read: table properties named
@@ -106,6 +111,9 @@ major version wrote.
 
 **Breaking:** such a name is renamed or removed, or its value means something else; a release can
 no longer read what an earlier one of the same major version wrote.
+
+**Additive:** a new `lakana.*` table property, a new column that Lakana adds to a table, a new
+field in a catalog row.
 
 ### Tools for AI agents
 
@@ -186,7 +194,7 @@ your project:
 
 Additive changes arrive in minor releases, so code that keeps working across releases:
 
-- ignores fields and JSON keys it does not know;
+- ignores fields and JSON keys it does not know, and table properties and columns it does not know;
 - accepts a value it does not know in a list of values that grows (statuses, kinds, event types,
   reasons and codes), for example by treating it as "other";
 - treats an error status it does not know by its class (`4xx`: the request, `5xx`: the server), and

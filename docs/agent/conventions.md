@@ -555,7 +555,7 @@ One status per situation *(ratchet)*:
 | The server cannot serve at all | `503` |
 | A client that disconnected mid-body | `400` |
 
-Example: `DELETE /api/v1/environments/{environment}/secrets/{name}` answers 204; a per-principal
+Example: `DELETE /api/v1/environments/{environment_name}/secrets/{secret_name}` answers 204; a per-principal
 concurrency limit answers 429, not 503 (today's 503s move in #970).
 
 ### SDK
@@ -597,7 +597,7 @@ concurrency limit answers 429, not 503 (today's 503s move in #970).
   `show` or a mutation prints the object it read or changed, or `{"status": "ok"}` without a
   message when there is none. Everything for people, a deprecation notice and the "more results"
   hint included, goes to stderr and is not part of the contract; stdout always parses.
-- **Exit codes:** one meaning each, documented in the generated CLI reference.
+- **Exit codes:** one meaning each. The target table:
 
   | Code | Meaning |
   |---|---|
@@ -621,8 +621,11 @@ concurrency limit answers 429, not 503 (today's 503s move in #970).
   | 17 | a download did not match its manifest |
   | 130 | Ctrl-C |
 
-  13 to 17 are not on `main` yet: until phase 2 (#971) moves them, those cases still exit 1, 9 or
-  11 as `packages/lakana/README.md` says. A new command uses the table above, never a new
+  Not on `main` yet: rows 1, 6, 7, 8 and 11 as written, 13 to 17, and the table's place in the
+  generated CLI reference come with phase 2 (#971). Today a 400, a 410, `InvalidResponse`,
+  `ArtifactCorrupt`, "maintenance not applied", a failed deploy, rollback or run, and a
+  `--timeout` exit 1, 9 or 11; the table in `packages/lakana/README.md` (`EXIT_CODES` in
+  `cli/app.py`) is what the CLI does until then. A new command uses the target table, never a new
   meaning for an existing number.
 
 ### Settings

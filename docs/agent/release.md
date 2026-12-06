@@ -110,9 +110,9 @@ diffed in the `conventional` check the same way, and pinned lists in tests for t
 and the exit codes; PR D adds the house-rules ratchet. Until then a reviewer judges whether a
 change to another surface is breaking, by the lists on `docs/site/reference/stability.md`.
 
-### Changelog sections
+## Changelog sections
 
-**Changelog sections** follow the Conventional Commits preset, set explicitly as
+The sections follow the Conventional Commits preset, set explicitly as
 `changelog-sections` in `release-please-config.json` (the same `{type, section, hidden}`
 schema conventional-changelog uses):
 

@@ -1221,7 +1221,7 @@ def test_a_malformed_entry_that_names_a_connection_refuses_its_delete(world: Wor
 
 
 def test_list_is_paged(world: World) -> None:
-    """`limit` and `cursor` follow "Paginated list endpoints"."""
+    """`limit` and `cursor` follow "Public surfaces: house rules", "Lists"."""
     for name in ("first", "second", "third"):
         world.postgres(world.data_engineer, name=name, secret_values=None)
     world.connections().create(
