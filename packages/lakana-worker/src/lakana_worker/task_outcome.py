@@ -264,6 +264,8 @@ class TaskOutcome:
     artifact_version
         The version of its artifact an artifact attempt committed, as the worker
         found it on the server (this task run, this claim).
+    version_of
+        What that version is of, for the log: ``artifact``, or ``model`` for a model task.
     written
         What a successful Python table attempt did to its table: from the task run's
         baseline (or, without checks, what the worker read before the process) to what it read
@@ -318,6 +320,7 @@ class TaskOutcome:
     output: str | None = None
     snapshot_id: int | None = None
     artifact_version: int | None = None
+    version_of: str = "artifact"
     written: Written | None = None
     checks: tuple[str, ...] = ()
     kept_table: KeptTable | None = None

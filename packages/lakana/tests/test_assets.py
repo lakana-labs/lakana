@@ -180,10 +180,13 @@ def test_an_artifact_asset_stores_output_and_retention() -> None:
             {"output": "artifact", "keep_versions": -(10**5000)},
             "keep_versions must be an integer of at least 1, got a negative number",
         ),
-        ({"keep_versions": 2}, 'keep_versions applies only to an asset with output="artifact"'),
+        (
+            {"keep_versions": 2},
+            'keep_versions applies only to an asset with output="artifact" or output="model"',
+        ),
         (
             {"keep_versions": 10**5000},
-            'keep_versions applies only to an asset with output="artifact"',
+            'keep_versions applies only to an asset with output="artifact" or output="model"',
         ),
     ],
 )

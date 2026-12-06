@@ -930,7 +930,7 @@ def _output(
                     path,
                     line,
                     "argument 'keep_versions' applies only to an asset with "
-                    'output="artifact"; remove it or set output="artifact"',
+                    'output="artifact" or output="model"; remove it or set one of them',
                 )
             )
         else:

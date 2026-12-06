@@ -141,7 +141,13 @@ from lakana._artifact_manifest import (
     StoredManifestInvalid,
     shown,
 )
-from lakana._model_formats import MAX_PARAMS, SavedModel, choose_format, save_model
+from lakana._model_formats import (
+    MAX_FEATURES,
+    MAX_PARAMS,
+    SavedModel,
+    choose_format,
+    save_model,
+)
 from lakana.assets import (
     ASSET_ATTRIBUTE,
     DECIMALS_MODES,
@@ -2462,9 +2468,10 @@ def _store_model(
     ------
     Failure
         Phase ``validate`` for a value that is no `lakana.Model`, features no training set
-        gives, a param given twice, a model without a safe format or a format whose library is
-        missing, or types skops does not trust (`InvalidResult`); phase ``upload`` for a commit
-        the server refuses (`UploadRefused`) or any other SDK error.
+        gives or more than 2,000 of them, a param given twice, a model without a safe format
+        or a format whose library is missing, or types skops does not trust (`InvalidResult`);
+        phase ``upload`` for a commit the server refuses (`UploadRefused`, which repeats) or
+        any other SDK error (a 409 or a 503 of the commit: another attempt may succeed).
     InvalidResult
         Raised for a refused value and wrapped in a `Failure` of phase ``validate``.
     UploadRefused
@@ -2477,6 +2484,10 @@ def _store_model(
                 NOT_A_MODEL.format(type=f"{getattr(kind, '__module__', '?')}.{kind.__qualname__}")
             )
         features = _chosen_features(result, _feature_columns(description))
+        if len(features) > MAX_FEATURES:
+            raise InvalidResult(
+                TOO_MANY.format(count=len(features), what="features", limit=MAX_FEATURES)
+            )
         for name in logged.params:
             if name in result.params:
                 raise InvalidResult(LOGGED_TWICE.format(what="param", name=name))

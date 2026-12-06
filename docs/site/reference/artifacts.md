@@ -32,10 +32,11 @@ Options that do not apply to an artifact asset:
   artifact asset; remove it`), except `write="replace"` and `key=[]`, which change nothing: each
   run stores a new version of the artifact. `incremental_key` is not an `@asset` argument at all,
   so a deploy refuses it as `unknown argument 'incremental_key'`.
-- `keep_versions` on an asset without `output="artifact"` is refused. The decorator raises
-  `keep_versions applies only to an asset with output="artifact"`. A deploy says `argument
-  'keep_versions' applies only to an asset with output="artifact"; remove it or set
-  output="artifact"`, naming the file and line.
+- `keep_versions` on an asset without `output="artifact"` or `output="model"` is refused. The
+  decorator raises
+  `keep_versions applies only to an asset with output="artifact" or output="model"`. A deploy
+  says `argument 'keep_versions' applies only to an asset with output="artifact" or
+  output="model"; remove it or set one of them`, naming the file and line.
 - `decimals` other than `"float"` or `"exact"` is refused. The decorator raises `decimals must be
   'float' (Python floats, the default) or 'exact' (decimal.Decimal values), got 'fixed'`. A deploy
   says `argument 'decimals' must be 'float' or 'exact', got 'fixed'`, naming the file and line.

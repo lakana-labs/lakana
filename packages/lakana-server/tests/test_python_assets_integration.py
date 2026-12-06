@@ -3197,6 +3197,8 @@ def test_a_model_version_records_what_it_was_trained_on(stack: _Stack, models: _
     assert version.artifact.run_id == run.id
     assert version.artifact.commit_sha is not None
     assert admin.models.get(env, "gold.churn_model").current_version == 1
+    log = admin.runs.log(env, run.id, "gold.churn_model").text
+    assert "  model version: 1" in log and "artifact version" not in log
 
     lineage = admin.tables.lineage(env, "gold.churn_model")
     by_id = {node.id: node.name for node in lineage.nodes}

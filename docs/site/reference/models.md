@@ -113,7 +113,7 @@ names exactly those columns.
 |---|---|---|
 | `an asset with output="model" returns lakana.Model(...), got <type>` | `validate` | Return `lakana.Model(model, ...)`. |
 | `Lakana has no safe format for a <type> (from <module>); convert it to a scikit-learn, LightGBM or XGBoost model, or store it with lakana.Model(model, format="pickle"), which marks the version as code that runs when it is loaded` | `validate` | Use a model of one of those libraries, or opt into pickle. |
-| `format '<format>' needs the package <package>, which the task environment cannot import; add <package> to the project's dependencies and run `uv lock`` | `validate` | Add the package and lock again. |
+| ``format '<format>' needs the package <package>, which the task environment cannot import; add <package> to the project's dependencies and run `uv lock` `` | `validate` | Add the package and lock again. |
 | `format '<format>' stores a <library> model, but the asset returned a <type> (from <module>); return the <library> model itself, or choose another format` | `validate` | Return the model the format stores, or leave `format` out. |
 | `the model holds types that skops loads only when trusted: <types>. If you trust them, add them to models.skops_trusted in lakana.yaml and deploy; otherwise build the model from types skops knows` | `validate` | List the types, or use types skops knows. |
 | `features= names <names>, which training set '<parameter>' does not give; name columns of its feature tables: <columns>` | `validate` | Name columns of the training set's feature tables. |
@@ -121,7 +121,7 @@ names exactly those columns.
 | `the asset has <count> training sets; say which columns the model uses with lakana.Model(model, features=[...])` | `validate` | Name the features. |
 | `param '<name>' is given twice; log each param once per run` | `validate` (or `function`, from `log_params`) | Give each param once. |
 | `lakana.log_metrics() and lakana.log_params() are available only while an asset declared with output="model" runs as a task` | `function` | Log only inside a model asset. |
-| A refusal of the server ([Who may store a version](#who-may-store-a-version)) | `upload` | Deploy again and rerun when it says the training set changed. |
+| A refusal of the server ([Who may store a version](#who-may-store-a-version)) | `upload` | As the refusal says. A refusal that another attempt may not meet (the columns of a read not found, storage not reachable) is retried; the others fail the run. |
 
 The upload phase follows the rules of an artifact's upload (the commit is retried while its answer
 is lost, and a refused upload is withdrawn).
@@ -178,8 +178,10 @@ input whose tables it read. A single query across two inputs (a join of both) ca
 under either; it is counted only for `restricted` and the lineage, as is a left-out read that fits
 several inputs. A training set must name the tables, and each feature table the key
 and time column, that the deployed project version records for it, and the columns the read took:
-those the training set names, in that order, or for a feature table taken whole every column it
-has now but its key and time.
+those the training set names, in that order, or for a feature table taken whole every column but
+its key and time that the table had at the snapshot the run's read saw. A column added to the
+table after the read does not count, so a table that grows during a long training is no reason
+to refuse the version.
 The refusals:
 
 | Refusal | When |
@@ -187,7 +189,10 @@ The refusals:
 | `Query run <id> is not a read of this task attempt; a model records only what its own task read.` | A query run that does not exist, failed, wrote, or was submitted by another attempt or by a person. |
 | ``Parameter `<name>` is not an input or a training set the deployed asset declares; a model records only the reads of its own inputs.`` | The record names reads of a parameter the asset does not declare. |
 | ``Query run <id> read <table>, which input `<parameter>` does not read; record each read under the input it read.`` | A read is recorded under an input whose tables it did not read. |
-| ``Training set `<parameter>` names other tables than the deployed project version records for it; deploy again and rerun.`` | The spine, the time column, the feature tables, or a feature table's key, time column or columns differ from the deployed ones; a feature table taken whole changed its columns since the read, or the task may not describe it. |
+| ``Training set `<parameter>` names other tables than the deployed project version records for it; deploy again and rerun.`` | The spine, the time column, the feature tables, or a feature table's key or time column differ from the deployed ones. |
+| ``Training set `<parameter>`: feature table `<table>` gave its read other columns than the record names for it; a model records the columns its training read took.`` | A feature table's columns differ, in names or order, from those the training set names, or for a table taken whole from those it had at the read's snapshot. |
+| ``Training set `<parameter>`: the columns feature table `<table>` had when this task read it cannot be found (its snapshot is gone, or no read of this task saw it); run the asset again.`` | 409. The snapshot the read saw has been expired since, no read of the run saw the table, or the run may no longer read it. The harness retries the task. |
+| ``The columns of feature table `<table>` could not be read (storage error); run the asset again.`` | 503. The table's metadata could not be read; the harness retries the task. |
 | ``Task '<asset>' trains a model and stores its versions with their training record; this task's lakana package is older than the server. Lock the project with the lakana of the server's release and deploy again.`` | A model task used the plain artifact commit. |
 | `format must be one of skops, lightgbm, xgboost or pickle, not <value>.` | An unknown format. |
 | `model_class <value> is not one Lakana restores for format xgboost; it restores xgboost.Booster, xgboost.XGBClassifier, xgboost.XGBRegressor and xgboost.XGBRanker.` | An XGBoost class outside that list. |

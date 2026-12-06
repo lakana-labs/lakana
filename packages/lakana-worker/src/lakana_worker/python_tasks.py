@@ -1520,6 +1520,7 @@ class PythonRuntime:
                 output=_safe_output(buffer),
                 snapshot_id=snapshot_id,
                 artifact_version=artifact_version,
+                version_of="model" if shown.output == "model" else "artifact",
                 written=written,
                 kept_table=kept_table,
                 in_transaction=in_transaction,

@@ -1568,6 +1568,22 @@ def test_an_artifact_outcome_logs_its_version_and_no_rows_or_snapshot(world: Wor
     assert "None" not in log
 
 
+def test_a_model_outcome_logs_a_model_version(world: World) -> None:
+    _start(world)
+    claimed = _claim(world)
+    engine = _engine(world)
+    with world.session() as session:
+        tasks_module._finish(
+            session,
+            engine,
+            claimed,
+            TaskOutcome(None, None, "dev", None, artifact_version=4, version_of="model"),
+        )
+    log = _log(world, claimed.run_id, "silver.clean")
+    assert "  model version: 4" in log
+    assert "artifact version" not in log
+
+
 def test_a_sql_asset_whose_name_is_an_artifact_is_refused_with_the_next_step(world: World) -> None:
     """Point 8, the SQL path (`tasks._prepare` bypasses `submit_write`): the catalog refuses."""
     with world.session() as session:

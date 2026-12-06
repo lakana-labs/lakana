@@ -779,8 +779,8 @@ _TOO_MANY = "argument 'keep_versions' must be at most 2147483647; remove it to k
         (
             'output="artifact", ',
             "",
-            "argument 'keep_versions' applies only to an asset with output=\"artifact\"; "
-            'remove it or set output="artifact"',
+            "argument 'keep_versions' applies only to an asset with output=\"artifact\" or "
+            'output="model"; remove it or set one of them',
         ),
         (
             "keep_versions=2",

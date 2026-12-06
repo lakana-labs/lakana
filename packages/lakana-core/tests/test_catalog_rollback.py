@@ -3016,3 +3016,23 @@ def test_a_claim_that_is_not_a_number_never_matches_and_never_fails_the_landed_c
     # SQLite casts 'abc' to 0, PostgreSQL refuses the cast: neither may decide the answer.
     assert catalog._rollback_landed(_ref(), task.id, 0, written.table_id) is None
     assert catalog._rollback_landed(_ref(), task.id, 1, written.table_id) is None
+
+
+def test_columns_at_snapshot_names_the_columns_a_snapshot_was_written_with(
+    session: Session, principal: PrincipalRef, tmp_path: Path
+) -> None:
+    """A model's training read is judged by the schema of the snapshot it read, not today's."""
+    catalog = _catalog(session, principal, tmp_path)
+    before = _write(catalog, principal, _orders([1], ["eu"]), WriteMode.CREATE).snapshot_id
+    wider = pa.table(
+        {
+            "id": pa.array([2], pa.int64()),
+            "region": pa.array(["us"], pa.string()),
+            "note": pa.array(["x"], pa.string()),
+        }
+    )
+    after = _write(catalog, principal, wider, WriteMode.APPEND, evolve_schema=True).snapshot_id
+    assert before is not None and after is not None
+    assert catalog.columns_at_snapshot(principal, _ref(), before) == ["id", "region"]
+    assert catalog.columns_at_snapshot(principal, _ref(), after) == ["id", "region", "note"]
+    assert catalog.columns_at_snapshot(principal, _ref(), 123456789) is None

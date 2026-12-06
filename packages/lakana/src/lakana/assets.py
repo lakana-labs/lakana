@@ -1773,7 +1773,9 @@ def asset(
                 raise ValueError(f"{name} does not apply to an artifact asset; remove it")
         _check_keep_versions(keep_versions)
     elif keep_versions is not None:
-        raise ValueError('keep_versions applies only to an asset with output="artifact"')
+        raise ValueError(
+            'keep_versions applies only to an asset with output="artifact" or output="model"'
+        )
     elif materialize == "incremental":
         raise ValueError(
             'a Python asset appends with write="append" and watermark="<column>", '

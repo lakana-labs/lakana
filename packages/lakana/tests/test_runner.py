@@ -6502,3 +6502,44 @@ def test_too_many_params_in_all_are_refused(world: _World, monkeypatch: pytest.M
         "validate",
         "The version records 300 params; at most 256 can be stored with one version",
     )
+
+
+def test_more_features_than_a_version_records_fail_at_validate(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A whole feature table of 2,001 columns fails before the model is saved or sent."""
+    dumped = _model_world(world, monkeypatch, "return lakana.Model(Pipeline())")
+    wide = [{**_MODEL_FEATURES[0], "columns": [f"c{i}" for i in range(2001)]}]
+    training = {
+        "train": {
+            "sql": _TS_SQL,
+            "tables": _TS_TABLES,
+            "spine": "gold.spine",
+            "time": "at",
+            "features": wide,
+        }
+    }
+    assert world.run(**_v7(training_sets=training)) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"], record["message"]) == (
+        "validate",
+        False,
+        "The version records 2001 features; at most 2000 can be stored with one version",
+    )
+    assert dumped == []
+    assert world.client.models.records == []
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [Conflict("Training set `train`: the columns ... cannot be found"), ServerError("busy")],
+)
+def test_a_model_commit_another_attempt_may_pass_is_retried(
+    world: _World, monkeypatch: pytest.MonkeyPatch, refusal: Exception
+) -> None:
+    """A 409 (a read's snapshot not found) or a 503 (storage) of the commit is retryable."""
+    _model_world(world, monkeypatch, "return lakana.Model(Pipeline())")
+    world.client.models.refusal = refusal
+    assert world.run(**_v7()) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("upload", True)

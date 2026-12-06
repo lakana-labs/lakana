@@ -4621,6 +4621,46 @@ class CatalogService:
         )
         return replace(described, defined_by=defined_by, actions=actions)
 
+    def columns_at_snapshot(
+        self, p: PrincipalRef, ref: TableRef, snapshot_id: int
+    ) -> list[str] | None:
+        """Name the top-level columns a table had at one of its snapshots.
+
+        For a reader that must judge what a read of that snapshot returned (a model's training
+        read), not the table as it is now: the columns come from the schema the snapshot was
+        written with.
+
+        Parameters
+        ----------
+        p
+            The acting principal; needs `READ_TABLE`.
+        ref
+            The table.
+        snapshot_id
+            The snapshot.
+
+        Returns
+        -------
+        list of str or None
+            The columns in order; `None` for a row without Iceberg metadata (a view, an external
+            table) and when the metadata no longer holds the snapshot or its schema.
+
+        Raises
+        ------
+        NotFoundError
+            If the table does not exist.
+        PermissionDenied
+            If `p` may not read it.
+        """
+        self._authz.authorize(
+            p, Action.READ_TABLE, Securable.table_scope(ref.environment, ref.namespace, ref.name)
+        )
+        _, _, row = self._find_table_in(ref)
+        if row.table_type is not TableType.ICEBERG or row.metadata_location is None:
+            return None
+        schema = _schema_of(self._to_loaded_table(ref, row).metadata, snapshot_id)
+        return None if schema is None else [field.name for field in schema.fields]
+
     def describe_tables(
         self,
         p: PrincipalRef,
