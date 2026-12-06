@@ -716,7 +716,7 @@ What a poll of a device sign-in answered.
 
 | Field | Type | Description |
 |---|---|---|
-| `state` | `Literal['pending', 'approved', 'denied', 'expired', 'slow_down']` | ``pending`` while nobody decided, ``approved`` with the token, ``denied``, ``expired``, or ``slow_down`` when asked too soon or too often (wait longer: 5 seconds more, and at least `retry_after`). |
+| `state` | `str` | ``pending`` while nobody decided, ``approved`` with the token, ``denied``, ``expired``, or ``slow_down`` when asked too soon or too often (wait longer: 5 seconds more, and at least `retry_after`). The list is open: wait through a state you do not know, as through ``pending``. |
 | `token` | `IssuedToken | None` | The new token, only with ``approved``. |
 | `retry_after` | `float | None` | With ``slow_down``, the whole seconds the server asked to wait (its `Retry-After`, at most 60), when it named them. |
 
@@ -2979,7 +2979,7 @@ One way a job starts.
 
 | Field | Type | Description |
 |---|---|---|
-| `kind` | `str` | ``schedule`` (the job starts at the times a cron expression names), ``deploy`` (it starts after each deploy that changes the project version) or ``on_demand`` (a start through the API, the SDK or the CLI, which every job has). A newer server may add kinds; the SDK leaves out one it does not know. |
+| `kind` | `str` | ``schedule`` (the job starts at the times a cron expression names), ``deploy`` (it starts after each deploy that changes the project version) or ``on_demand`` (a start through the API, the SDK or the CLI, which every job has). The list is open: a newer server may add kinds, and the SDK keeps one it does not know as it was sent. |
 | `cron` | `str | None` | For ``schedule``, the cron expression; `None` otherwise. |
 | `timezone` | `str | None` | For ``schedule``, the IANA zone; `None` otherwise. |
 | `paused` | `bool | None` | For ``schedule``, whether it is paused; `None` otherwise. |

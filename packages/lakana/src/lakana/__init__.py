@@ -1,4 +1,13 @@
-"""Lakana SDK: a typed Python client for the Lakana platform API."""
+"""Lakana SDK: a typed Python client for the Lakana platform API.
+
+Some fields hold a value from a list that grows: run, task and query statuses, the reasons a run
+or task waits (`waiting_for`), table kinds and states, job states and trigger kinds, audit and
+notification event types, connection kinds, model formats and input kinds, health signals and
+their words, and failure codes. These lists are open: a newer server may send a value this SDK
+does not know. The SDK keeps such a value as the server sent it, a plain string, and never fails
+on it; the data class fields are typed `str` for that reason. Treat a value you do not know as
+"other", as the [stability promise](../stability.md#open-lists) asks of every client.
+"""
 
 from __future__ import annotations
 

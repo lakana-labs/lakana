@@ -20,7 +20,7 @@ List audit events, newest first (oldest first with --order asc).
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `--event-type` | text | none | e.g. GRANT_CREATED |
-| `--kind` | one of `connection` | none | Only events of this kind: connection is every CONNECTION_*. |
+| `--kind` | text | none | Only events of this kind: connection is every CONNECTION_*; a newer server may add kinds. |
 | `--env` | text | none | Only this environment. |
 | `--principal-id` | text | none | Only this principal's events. |
 | `--since` | text | none | ISO 8601; UTC if no offset. |

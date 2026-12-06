@@ -147,6 +147,18 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 ## Notes for the next release
 
+### Clients keep values they do not know
+
+Statuses, kinds, event types, reasons and formats are [open lists](../reference/stability.md#open-lists):
+a newer server may add a value, and Lakana's own clients now keep it instead of failing or
+dropping it. `Job.triggers` in the Python SDK now also holds a trigger of a kind the SDK does not
+know (it used to be left out), so code that reads every trigger should allow for a kind besides
+`schedule`, `deploy` and `on_demand`. `lakana search --kind` and `--model-kind`, `lakana audit
+list --kind` and `lakana connection create --kind` pass a value they do not list on to the server,
+which refuses one it does not know; `lakana connection create` and `update` send the options of
+such a kind as given. `lakana login --device` waits through a sign-in state it does not know, up
+to the code's expiry. The web interface shows such a value by its code, beside a new neutral glyph.
+
 ### A deploy warns of a project file that looks like it holds a credential
 
 Migration `0093` adds a column to the deploys and one to the project versions (both empty) and

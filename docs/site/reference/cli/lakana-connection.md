@@ -20,7 +20,7 @@ Give the kind's address and settings options, and its secret one of three ways: 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `NAME` | text | required |  |
-| `--kind` | one of `postgresql`, `mariadb`, `sqlite-file`, `http`, `s3`, `gcs`, `azure`, `directory`, `tcp` | required | The kind of source. |
+| `--kind` | text | required | The kind of source: postgresql, mariadb, sqlite-file, http, s3, gcs, azure, directory or tcp, or a kind a newer server adds. |
 | `--env` | text | none | Environment (default: the profile's). |
 | `--host` | text | none | postgresql, mariadb, tcp: host name. |
 | `--port` | whole number | none | postgresql (5432), mariadb (3306), tcp (required): port. |

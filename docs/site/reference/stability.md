@@ -196,11 +196,39 @@ Additive changes arrive in minor releases, so code that keeps working across rel
 
 - ignores fields and JSON keys it does not know, and table properties and columns it does not know;
 - accepts a value it does not know in a list of values that grows (statuses, kinds, event types,
-  reasons and codes), for example by treating it as "other";
+  reasons and codes), for example by treating it as "other" ([Open lists](#open-lists));
 - treats an error status it does not know by its class (`4xx`: the request, `5xx`: the server), and
   an exit code it does not know as a failure;
 - passes optional SDK arguments by keyword, and builds data classes by keyword;
 - relies on the documented defaults for what it does not set.
+
+## Open lists
+
+These lists of values grow in minor releases. A new value in one of them is additive, so code that
+reads them keeps a value it does not know instead of failing on it:
+
+| List | Where you meet it |
+|---|---|
+| Run and task statuses | `status` of a run and of its tasks; a query's `status` |
+| Why a run, task or job waits | `waiting_for.code` |
+| Why a task failed | `failure.code` |
+| Kinds of run and of task | `kind` of a run and of its tasks |
+| Job states and trigger kinds | `state` of a job; `kind` of each of its `triggers` |
+| Table kinds and states | `kind` and `state` of a table (`state` is `published`, `not_published` or `kept` today) |
+| Audit event types | `event_type` of an audit event |
+| Notification event types and states | `event` and `state` of a job's notification |
+| Connection kinds | `kind` of a connection |
+| Model formats and input kinds | `format` of a model version; `kind` of each of its `inputs` |
+| Health signals and their words | `signal` and `state` of a health signal; `state` of a health summary |
+| Needs your attention | `kind` of an item of the home page's attention list |
+
+Lakana's own clients keep to it: the [Python SDK](sdk/index.md) keeps such a value as the server
+sent it, a plain string; the command line prints it as sent, in table and JSON output, and passes
+a value of an open list it does not know on to the server (`lakana search --kind`, `lakana audit
+list --kind`, `lakana connection create --kind`); the web interface shows it by its code, beside a
+neutral glyph, or as the fallback a list documents (a failure code it does not know reads as
+`internal`, [Why did it fail](why-did-it-fail.md)). A value a client sends (a new kind of connection, say) is still checked by the
+server, which refuses one it does not know in words.
 
 ## How Lakana keeps the promise
 
