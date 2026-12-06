@@ -3285,13 +3285,14 @@ def test_metrics_are_rows_queryable_in_sql(stack: _Stack, models: _Project) -> N
     ]
     with pytest.raises((SdkPermissionDenied, QueryFailed)):
         _sql_as(stack, model_only, sql, env)
+    # The lineage of the table's current snapshot names the model at the version that added it.
     lineage = admin.tables.lineage(env, "gold.churn_model__metrics")
     by_id = {node.id: node.name for node in lineage.nodes}
     assert {
         (by_id[edge.source_id], edge.source_snapshot_id)
         for edge in lineage.edges
         if edge.target_id == lineage.root_id
-    } == {("gold.churn_model", 1), ("gold.churn_model", 2)}
+    } == {("gold.churn_model", 2)}
     # Nobody writes them by hand, not even the admin.
     with pytest.raises(SdkPermissionDenied, match="is written only by Lakana"):
         admin.tables.append(
