@@ -150,6 +150,7 @@ def model_version_out(
         restricted=list(view.restricted),
         params=dict(view.params),
         metrics=dict(view.metrics),
+        tracked=view.tracked,
     )
 
 
@@ -177,6 +178,10 @@ def commit_model(
     does not exist or files of it are not stored yet; 422 when the record is malformed or over
     a limit, names a query run that is not a read of this attempt, or a training set that is
     not the deployed one. A repeated commit of the same upload returns the stored version.
+
+    After the version is stored, its params and metrics are appended to the model's tables
+    ``<model>__params`` and ``<model>__metrics``; when that fails, the version is stored all the
+    same and answers ``tracked: false``, and a repeated commit writes what is missing.
 
     Parameters
     ----------

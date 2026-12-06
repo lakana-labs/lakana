@@ -24,7 +24,11 @@ from lakana_core.projects.frontmatter import parse_front_matter
 from lakana_core.projects.issues import ProjectIssue, ProjectValidationError
 from lakana_core.projects.parse import ParsedAsset as ReExported
 from lakana_core.projects.project_config import AssetDefaults
-from lakana_core.projects.python_assets import PYTHON_SOURCE_PREFIX, parse_python_asset
+from lakana_core.projects.python_assets import (
+    MODEL_OUTSIDE_LAYERS,
+    PYTHON_SOURCE_PREFIX,
+    parse_python_asset,
+)
 from lakana_core.projects.run_policy import RunCaps, run_policy_issues
 
 _PATH = "assets/gold/station_scores.py"
@@ -673,6 +677,27 @@ def test_a_model_asset_is_read() -> None:
     assert (parsed.output, parsed.keep_versions, parsed.kind) == ("model", 2, "python")
     assert parsed.inputs == (("train", "gold.training_set"),)
     assert _parsed(_TRAINED.replace(", keep_versions=2", "")).keep_versions is None
+
+
+def test_a_model_outside_the_layers_is_refused() -> None:
+    """Its params and metrics are tables in its namespace, which only a layer can hold."""
+    found = parse_python_asset(
+        DiscoveredAsset(
+            path=_PATH, table="models.churn", text=textwrap.dedent(_TRAINED), kind="python"
+        ),
+        AssetDefaults(),
+    )
+    assert isinstance(found, list)
+    assert [issue.message for issue in found] == [
+        MODEL_OUTSIDE_LAYERS.format(
+            params="models.churn__params", metrics="models.churn__metrics", name="churn"
+        )
+    ]
+    # An artifact may stay where it is.
+    artifact = DiscoveredAsset(
+        path=_PATH, table="models.churn", text=textwrap.dedent(_MODEL), kind="python"
+    )
+    assert isinstance(parse_python_asset(artifact, AssetDefaults()), ParsedAsset)
 
 
 @pytest.mark.parametrize(

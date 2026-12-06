@@ -358,6 +358,20 @@ class UploadRefused(Exception):
     """The server refused the upload as invalid. Not retryable: the same bytes fail again."""
 
 
+class TrackingIncomplete(Exception):
+    """A model version is stored, but its params and metrics are not rows of their tables yet.
+
+    Retryable: another attempt stores another version, whose rows the server writes again.
+    """
+
+
+NOT_TRACKED = (
+    "version {version} of {table} is stored, but the server could not write its params and "
+    "metrics to the tables {table}__params and {table}__metrics, also when asked again; another "
+    "attempt stores a new version. The server's log says why"
+)
+
+
 _PERMANENT_REFUSALS = (PermissionDenied, NotFound, AuthenticationError, PayloadTooLarge)
 """SDK errors that repeat on every attempt. A 413 is the operator's size limit (a manifest of
 too many files, an append over its cap): the same request is refused again."""
@@ -2768,12 +2782,17 @@ def _store_model(
         Phase ``validate`` for a value that is no `lakana.Model`, features no training set
         gives or more than 2,000 of them, a param given twice, a model without a safe format
         or a format whose library is missing, or types skops does not trust (`InvalidResult`);
-        phase ``upload`` for a commit the server refuses (`UploadRefused`, which repeats) or
-        any other SDK error (a 409 or a 503 of the commit: another attempt may succeed).
+        phase ``upload`` for a commit the server refuses (`UploadRefused`, which repeats),
+        a version whose params and metrics are still not in their tables after the store
+        repeated its commit once (`TrackingIncomplete`: another attempt may succeed), or any
+        other SDK error (a 409 or a 503 of the commit: another attempt may succeed).
     InvalidResult
         Raised for a refused value and wrapped in a `Failure` of phase ``validate``.
     UploadRefused
         Raised for a refused commit and wrapped in a `Failure` of phase ``upload``.
+    TrackingIncomplete
+        Raised for a version that stays untracked and wrapped in a `Failure` of phase
+        ``upload``.
     """
     with _Phase("validate"):
         if not isinstance(result, Model):
@@ -2809,11 +2828,15 @@ def _store_model(
             )
         except ValidationError as exc:
             raise UploadRefused(str(exc)) from exc
+        if stored.tracked is False:
+            raise TrackingIncomplete(
+                NOT_TRACKED.format(version=stored.version, table=description.table)
+            )
     return {
         "status": "succeeded",
         "output": "model",
         "version": stored.version,
-        "manifest_sha256": stored.manifest_sha256,
+        "manifest_sha256": stored.artifact.manifest_sha256,
     }
 
 

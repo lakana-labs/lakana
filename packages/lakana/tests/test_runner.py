@@ -64,6 +64,7 @@ from lakana.resources import tables as tables_module
 from lakana.runner import (
     DESCRIPTION_VERSIONS,
     MAX_ERROR_MESSAGE_CHARS,
+    NOT_TRACKED,
     TRAINING_SET_DUPLICATE,
     AssetLoadError,
     FeatureColumns,
@@ -454,6 +455,7 @@ class _Models:
         self.artifacts = artifacts
         self.records: list[dict[str, Any]] = []
         self.refusal: Exception | None = None
+        self.tracked: bool | None = True
         self.stored: dict[tuple[str, int], object] = {}
         self.asked: list[tuple[str, str, int | None]] = []
 
@@ -515,7 +517,8 @@ class _Models:
         Returns
         -------
         SimpleNamespace
-            A model version whose `artifact` is what the fake upload returns.
+            A model version whose `artifact` is what the fake upload returns, with `tracked`
+            as configured.
 
         Raises
         ------
@@ -528,7 +531,8 @@ class _Models:
         artifact = self.artifacts.upload(
             environment, qualified_name, path, dir_fd=dir_fd, **options
         )
-        return SimpleNamespace(artifact=artifact)
+        version = getattr(artifact, "version", None)
+        return SimpleNamespace(artifact=artifact, version=version, tracked=self.tracked)
 
 
 class _Client:
@@ -6433,6 +6437,27 @@ def test_a_batched_training_set_records_its_one_query_run(
     assert record["reads"]["train"] == ["00000000-0000-4000-8000-000000000001"]
     assert record["params"] == {"rows": 2}
     assert record["features"] == [{"name": "segment", "type": "string"}]
+
+
+@pytest.mark.parametrize("tracked", [True, None])
+def test_a_tracked_version_or_an_older_servers_succeeds(
+    world: _World, monkeypatch: pytest.MonkeyPatch, tracked: bool | None
+) -> None:
+    _model_world(world, monkeypatch, "return lakana.Model(Pipeline())")
+    world.client.models.tracked = tracked
+    assert world.run(**_v7()) == 0, world.record()
+
+
+def test_the_harness_fails_a_version_that_stays_untracked(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The store repeated its commit once; still untracked, the attempt fails and may retry."""
+    _model_world(world, monkeypatch, "lakana.log_metrics(auc=0.9)\nreturn lakana.Model(Pipeline())")
+    world.client.models.tracked = False
+    assert world.run(**_v7()) == 1
+    record = world.record()
+    assert (record["status"], record["phase"], record["retryable"]) == ("failed", "upload", True)
+    assert record["message"] == NOT_TRACKED.format(version=7, table="models.churn")
 
 
 def test_pickle_is_stored_only_when_asked_for(

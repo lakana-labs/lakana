@@ -2037,9 +2037,21 @@ def test_a_model_project_deploys_manifest_17() -> None:
     assert entry["keep_versions"] == 2
     assert entry["materialize"] == entry["write_mode"] == entry["first_write_mode"] == "artifact"
     assert entry_output(entry) == "model"
+    assert entry["tracking"] == {
+        "params": "gold.churn_model__params",
+        "metrics": "gold.churn_model__metrics",
+    }
+    assert manifest_tables(manifest) == {
+        "gold.churn_model",
+        "gold.churn_model__params",
+        "gold.churn_model__metrics",
+    }
     assert "models" not in manifest
     assert "models" not in manifest["config"]
     assert manifest_models_config(manifest) == ModelsConfig()
+    artifact = dataclasses.replace(asset, output="artifact")
+    stored = build_manifest([artifact], build_graph([artifact]), ResolvedProjectConfig())
+    assert "tracking" not in stored["assets"][0]
 
 
 def test_models_config_is_recorded_only_when_declared() -> None:

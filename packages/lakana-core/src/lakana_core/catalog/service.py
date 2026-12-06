@@ -1682,6 +1682,31 @@ def _not_an_artifact_source(name: str) -> str:
     return f"source_version names {name}, which is not an artifact among the sources."
 
 
+def _tracking_detail(p: PrincipalRef, guard_as: WriteOperation | None) -> dict[str, object] | None:
+    """Name, in a write's `TABLE_WRITE`, the model commit and its attempt that made it.
+
+    Parameters
+    ----------
+    p
+        The writer.
+    guard_as
+        The operation the write is judged as (`write_batches`).
+
+    Returns
+    -------
+    dict or None
+        ``reason: model_tracking`` and the attempt's ``task_run_id`` for the model commit's
+        write of a model's params or metrics; `None` for every other write.
+    """
+    if guard_as is not WriteOperation.MODEL_TRACKING:
+        return None
+    context = p.run_context
+    return {
+        "reason": WriteOperation.MODEL_TRACKING.value,
+        "task_run_id": None if context is None else str(context.task_run_id),
+    }
+
+
 class CatalogService:
     """Domain operations over the catalog.
 
@@ -6457,6 +6482,7 @@ class CatalogService:
         after_swap: Callable[[], None] | None = None,
         own_data_files: bool = False,
         release_session: bool = False,
+        guard_as: WriteOperation | None = None,
     ) -> LoadedTable:
         """Apply Iceberg updates to a table and publish them atomically.
 
@@ -6541,6 +6567,9 @@ class CatalogService:
             ended before the field-id check reads manifests and footers, so that no pooled
             connection sits idle for up to a minute. The session must not have written anything
             in its transaction (see `_release_session`).
+        guard_as
+            The operation the protected-write guard judges the commit as; `None` for
+            `COMMIT`. Only `write_batches` passes one on (see there).
 
         Returns
         -------
@@ -6621,7 +6650,7 @@ class CatalogService:
             self._guard.check(
                 p,
                 ref.environment,
-                WriteOperation.COMMIT,
+                guard_as or WriteOperation.COMMIT,
                 table_target(ref),
                 rollback=internal_rollback,
             )
@@ -9603,6 +9632,7 @@ class CatalogService:
         watermark: str | None = None,
         pin: SnapshotPin | None = None,
         files_read: FilesReadReport | None = None,
+        guard_as: WriteOperation | None = None,
     ) -> WriteResult:
         """Write a stream of record batches into a managed table, committing once.
 
@@ -9657,6 +9687,11 @@ class CatalogService:
             The files a run of a deployed asset read for these rows (#344), recorded with the
             commit's snapshot in its transaction; nothing when no snapshot is committed. A
             `replace` deletes the table's earlier record in it, sent or not.
+        guard_as
+            The operation the protected-write guard judges every check of this write as;
+            `None` for the write's own (`WRITE`, then `COMMIT`). Only the server's own callers
+            set it, never from a request: the model commit appends a version's params and
+            metrics as `WriteOperation.MODEL_TRACKING`.
 
         Returns
         -------
@@ -9692,12 +9727,13 @@ class CatalogService:
                 sources=sources,
                 query_run_id=query_run_id,
                 files_read=files_read,
+                guard_as=guard_as,
             )
         if mode not in (WriteMode.REPLACE, WriteMode.APPEND):
             raise ValidationError(f"{mode.value} is not a data write.")
         securable = Securable.table_scope(ref.environment, ref.namespace, ref.name)
         self._authz.authorize(p, Action.WRITE_TABLE, securable)
-        self._guard.check(p, ref.environment, WriteOperation.WRITE, table_target(ref))
+        self._guard.check(p, ref.environment, guard_as or WriteOperation.WRITE, table_target(ref))
         ns, row = self._find_table(ref)
         if row.table_type is not TableType.ICEBERG:
             article = "an" if row.kind[0] in "AEIOU" else "a"
@@ -9768,6 +9804,7 @@ class CatalogService:
                     environment_id,
                     snapshot_before=current.current_snapshot_id,
                     publishes=unpublished,
+                    detail=_tracking_detail(p, guard_as),
                 )
                 self._guard.record_pending()
                 self._session.commit()
@@ -9800,6 +9837,7 @@ class CatalogService:
                 environment_id,
                 snapshot_before=current.current_snapshot_id,
                 publishes=unpublished,
+                detail=_tracking_detail(p, guard_as),
                 policy_warnings=broken,
                 columns_changed=bool(changed),
                 retype_impact=impact,
@@ -9816,6 +9854,7 @@ class CatalogService:
                 ],
                 updates=[*schema_updates, *snapshot_updates],
                 own_data_files=True,
+                guard_as=guard_as,
             )
         except Exception as exc:
             landed = self._settle_failed_write(
@@ -9834,6 +9873,33 @@ class CatalogService:
                     raise ConflictError(target_changed_message(ref.dotted())) from exc
                 raise
         return result
+
+    def _current_pin(self, ref: TableRef) -> SnapshotPin | None:
+        """Read a managed table's current snapshot as a pin, without authorization.
+
+        For the server's own writes only (`lakana_core.ml.tracking`, which writes a model's
+        tables as the model's task, a principal that may not read them): the pin then goes to
+        `write_batches`, which authorizes the write itself.
+
+        Parameters
+        ----------
+        ref
+            The table.
+
+        Returns
+        -------
+        SnapshotPin or None
+            The table's id and current snapshot; `None` when the name is not a managed table.
+
+        Raises
+        ------
+        NotFoundError
+            If no table has the name.
+        """
+        _, row = self._find_table(ref)
+        if row.table_type is not TableType.ICEBERG:
+            return None
+        return SnapshotPin(row.id, self._to_loaded_table(ref, row).metadata.current_snapshot_id)
 
     def read_watermark(
         self, p: PrincipalRef, ref: TableRef, key: str
@@ -10557,6 +10623,7 @@ class CatalogService:
         query_run_id: uuid.UUID | None,
         properties: Mapping[str, str] | None = None,
         files_read: FilesReadReport | None = None,
+        guard_as: WriteOperation | None = None,
     ) -> WriteResult:
         """Create a table from a result and publish it with its first snapshot, atomically.
 
@@ -10590,6 +10657,8 @@ class CatalogService:
         files_read
             The files the write's run read, recorded with the first snapshot when the table's
             row is published (`_publish_table`); nothing for zero rows.
+        guard_as
+            As for `write_batches`.
 
         Returns
         -------
@@ -10613,7 +10682,7 @@ class CatalogService:
         self._commit_sent = False
         securable = Securable.table_scope(ref.environment, ref.namespace, ref.name)
         self._authz.authorize(p, Action.CREATE_TABLE, securable)
-        self._guard.check(p, ref.environment, WriteOperation.WRITE, table_target(ref))
+        self._guard.check(p, ref.environment, guard_as or WriteOperation.WRITE, table_target(ref))
         prepared = self._prepare_table(
             ref,
             schema=arrow_to_iceberg_schema(schema),
@@ -10658,6 +10727,7 @@ class CatalogService:
                 prepared.environment_id,
                 snapshot_before=None,
                 publishes=True,
+                detail=_tracking_detail(p, guard_as),
             )
             self._publish_table(
                 prepared, metadata, owner_id=p.id, run=p.run_context, files_read=files_read

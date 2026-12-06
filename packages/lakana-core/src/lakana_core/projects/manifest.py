@@ -26,6 +26,7 @@ from lakana_core.projects.asset_model import (
     key_columns,
     normalized_write,
     stores_artifact,
+    tracking_names,
 )
 from lakana_core.projects.dag import ProjectGraph
 from lakana_core.projects.health import resolve_effects
@@ -102,7 +103,9 @@ function yields its result in batches (`BATCHES_VERSION`); such an entry carries
 `entry_yields`), each only when used, and the manifest has a `checks` list.
 Version 17 is written only when a Python asset declares ``output="model"`` or `lakana.yaml`'s
 `models:` is not empty (`ML_MODELS_VERSION`); such an entry carries ``output: "model"`` (read with
-`entry_output`), the manifest has a top-level `models` when `models:` is not empty (read with
+`entry_output`) and `tracking` (``{"params": "<model>__params", "metrics": "<model>__metrics"}``,
+the two tables Lakana writes the model's params and metrics to, read with `entry_tracking`), the
+manifest has a top-level `models` when `models:` is not empty (read with
 `manifest_models_config`) and a `checks` list. A Python asset that reads a model is version 17
 too: its `input_kinds` say ``model`` for the model input (read with `entry_input_kinds`), a
 pinned one has `model_pins` (``{"<parameter>": <version>}``, read with `entry_model_pins`), and
@@ -377,6 +380,9 @@ def _entry(
             entry["scoring_sets"] = {s.parameter: _scoring_set_entry(s) for s in scoring_sets}
         if stores_artifact(asset.output):
             entry["materialize"] = entry["write_mode"] = entry["first_write_mode"] = "artifact"
+        if asset.output == "model":
+            params, metrics = tracking_names(asset.table)
+            entry["tracking"] = {"params": params, "metrics": metrics}
         if training_sets:
             entry["training_sets"] = {t.parameter: _training_set_entry(t) for t in training_sets}
         if asset.batched is not None:
@@ -992,9 +998,10 @@ def manifest_tables(manifest: object) -> set[str]:
     Returns
     -------
     set of str
-        Dotted table names.
+        Dotted table names: each asset's, and the tables its models write their params and
+        metrics to (`manifest_tracking`).
     """
-    return set(manifest_assets(manifest))
+    return set(manifest_assets(manifest)) | set(manifest_tracking(manifest))
 
 
 def manifest_artifacts(manifest: object) -> set[str]:
@@ -1103,6 +1110,48 @@ def entry_output(entry: object) -> str:
     if asset_kind(entry) == "python" and isinstance(output, str) and output in VERSIONED_OUTPUTS:
         return output
     return "table"
+
+
+def entry_tracking(entry: object) -> tuple[str, ...]:
+    """Read the tables a model asset's params and metrics are written to.
+
+    Parameters
+    ----------
+    entry
+        One element of `manifest_json["assets"]`; untrusted.
+
+    Returns
+    -------
+    tuple of str
+        ``<model>__params`` and ``<model>__metrics`` for a Python asset declared with
+        ``output="model"``, named from its `table` (`tracking_names`), never from its stored
+        `tracking`; empty for every other entry.
+    """
+    if entry_output(entry) != "model":
+        return ()
+    assert isinstance(entry, Mapping)  # nosec B101 -- `entry_output` read a mapping
+    table = entry.get("table")
+    return tracking_names(table) if isinstance(table, str) else ()
+
+
+def manifest_tracking(manifest: object) -> dict[str, str]:
+    """Map the tables a manifest's models write their params and metrics to, to the model.
+
+    Parameters
+    ----------
+    manifest
+        A manifest; untrusted.
+
+    Returns
+    -------
+    dict
+        Dotted tracking table to the dotted model; empty for a manifest without a model.
+    """
+    return {
+        name: table
+        for table, entry in manifest_assets(manifest).items()
+        for name in entry_tracking(entry)
+    }
 
 
 def entry_keep_versions(entry: object) -> int | None:

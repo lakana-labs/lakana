@@ -45,7 +45,7 @@ import dataclasses
 import hashlib
 import os
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -857,6 +857,7 @@ class Artifacts:
         break_glass_reason: str | None = None,
         limits: ScanLimits | None = None,
         dir_fd: int | None = None,
+        commit_again: Callable[[Mapping[str, Any]], bool] | None = None,
     ) -> tuple[dict[str, Any], tuple[int, int]]:
         """Send a local file or directory as a new version and commit it through a given route.
 
@@ -884,6 +885,10 @@ class Artifacts:
             As for `upload`.
         dir_fd
             As for `upload`.
+        commit_again
+            Asked with the commit's answer; when it says so, the same commit is sent once more
+            and its answer kept (a model commit that has not written everything yet completes
+            it when repeated). `None` never repeats.
 
         Returns
         -------
@@ -919,6 +924,7 @@ class Artifacts:
                 params,
                 (commit_route, body),
                 len(local.files),
+                commit_again,
             )
 
         for _ in range(_UPLOAD_ROUNDS - 1):
@@ -947,6 +953,7 @@ class Artifacts:
         params: Mapping[str, object] | None,
         commit: tuple[str, Mapping[str, object]],
         file_count: int,
+        commit_again: Callable[[Mapping[str, Any]], bool] | None = None,
     ) -> tuple[dict[str, Any], tuple[int, int]]:
         """Begin an upload, send what is missing, commit.
 
@@ -966,6 +973,8 @@ class Artifacts:
             The commit's `ROUTES` name and its request body.
         file_count
             How many files the manifest has.
+        commit_again
+            As for `_store_files`.
 
         Returns
         -------
@@ -1003,8 +1012,14 @@ class Artifacts:
             if not (isinstance(exc, Conflict) and str(exc) == _UPLOAD_GONE):
                 self._withdraw(upload_params)
             raise
-        response = self._commit(identity, upload_id, upload_params, params, commit)
-        return _object(response, "the commit"), (len(missing), file_count - len(missing))
+        answer = _object(
+            self._commit(identity, upload_id, upload_params, params, commit), "the commit"
+        )
+        if commit_again is not None and commit_again(answer):
+            answer = _object(
+                self._commit(identity, upload_id, upload_params, params, commit), "the commit"
+            )
+        return answer, (len(missing), file_count - len(missing))
 
     def _begin(
         self,

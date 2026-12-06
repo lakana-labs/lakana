@@ -3262,6 +3262,83 @@ def test_a_model_version_records_what_it_was_trained_on(stack: _Stack, models: _
     assert event.detail["principal"] == run.run_as
 
 
+def _sql_as(stack: _Stack, token: str, sql: str, environment: str) -> list[dict[str, object]]:
+    """Run a query as another principal; the one worker serves it.
+
+    Parameters
+    ----------
+    stack
+        The stack.
+    token
+        The principal's token.
+    sql
+        The query.
+    environment
+        Environment name.
+
+    Returns
+    -------
+    list of dict
+        The rows.
+    """
+    with lakana.Client(stack.url, token, timeout=60.0) as client:
+        query = client.queries.submit(sql, environment)
+        stack.work()
+        query.wait(timeout=30)
+        return query.result().to_pylist()
+
+
+@pytest.mark.integration
+def test_metrics_are_rows_queryable_in_sql(stack: _Stack, models: _Project) -> None:
+    """Each version's metrics are rows of `<model>__metrics`, governed like any table."""
+    admin, env = stack.admin, models.environment
+    stack.succeed(env, admin.runs.start(env, models.repository).id)
+    stack.succeed(env, admin.runs.start(env, models.repository).id)
+    assert [v.tracked for v in admin.models.versions(env, "gold.churn_model")] == [True, True]
+    sql = (
+        "SELECT version, value FROM gold.churn_model__metrics WHERE name = 'rows' ORDER BY version"
+    )
+    assert stack.sql(sql, env) == [{"version": 1, "value": 3.0}, {"version": 2, "value": 3.0}]
+    assert stack.sql(
+        "SELECT version, name, value, number FROM gold.churn_model__params ORDER BY version", env
+    ) == [
+        {"version": 1, "name": "kind", "value": "mean", "number": None},
+        {"version": 2, "name": "kind", "value": "mean", "number": None},
+    ]
+    # A grant on the namespace covers the tables; a grant on the model alone does not.
+    for name, grant in (
+        ("reader-" + env, {"kind": "NAMESPACE", "namespace": "gold"}),
+        ("model-only-" + env, {"kind": "TABLE", "namespace": "gold", "table": "churn_model"}),
+    ):
+        admin.principals.create(name, "SERVICE_ACCOUNT")
+        for action in ("READ_ENVIRONMENT", "SUBMIT_QUERY"):
+            admin.grants.grant(principal=name, action=action, kind="ENVIRONMENT", environment=env)
+        admin.grants.grant(principal=name, action="READ_TABLE", environment=env, **grant)
+    reader = admin.tokens.issue("reader-" + env, "pat").token
+    model_only = admin.tokens.issue("model-only-" + env, "pat").token
+    assert _sql_as(stack, reader, sql, env) == [
+        {"version": 1, "value": 3.0},
+        {"version": 2, "value": 3.0},
+    ]
+    with pytest.raises((SdkPermissionDenied, QueryFailed)):
+        _sql_as(stack, model_only, sql, env)
+    # The lineage of the table's current snapshot names the model at the version that added it.
+    lineage = admin.tables.lineage(env, "gold.churn_model__metrics")
+    by_id = {node.id: node.name for node in lineage.nodes}
+    assert {
+        (by_id[edge.source_id], edge.source_snapshot_id)
+        for edge in lineage.edges
+        if edge.target_id == lineage.root_id
+    } == {("gold.churn_model", 2)}
+    # Nobody writes them by hand, not even the admin.
+    with pytest.raises(SdkPermissionDenied, match="is written only by Lakana"):
+        admin.tables.append(
+            env,
+            "gold.churn_model__metrics",
+            pa.table({"version": pa.array([3], pa.int32())}),
+        )
+
+
 @pytest.mark.integration
 def test_a_person_cannot_upload_to_a_model(stack: _Stack, models: _Project, tmp_path: Path) -> None:
     """Only the asset's run stores a version: a person's upload is refused in words."""
