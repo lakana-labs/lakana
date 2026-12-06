@@ -235,10 +235,10 @@ _TRIGGERS = [
 ]
 
 
-def test_a_job_reads_its_triggers_and_ignores_a_kind_it_does_not_know() -> None:
+def test_a_job_reads_its_triggers_and_keeps_a_kind_it_does_not_know() -> None:
     body = {**_JOB, "triggers": [*_TRIGGERS, {"kind": "after_deploy", "repository": "x"}]}
     job = _jobs(200, [body]).list("dev")[0]
-    schedule, on_demand = job.triggers
+    schedule, on_demand, later = job.triggers
     assert (schedule.kind, schedule.cron, schedule.timezone, schedule.paused) == (
         "schedule",
         "0 3 * * *",
@@ -247,7 +247,7 @@ def test_a_job_reads_its_triggers_and_ignores_a_kind_it_does_not_know() -> None:
     )
     assert schedule.next_run_at is not None and schedule.next_run_at.hour == 1
     assert (on_demand.kind, on_demand.cron, on_demand.next_run_at) == ("on_demand", None, None)
-    assert len(job.triggers) == 2
+    assert (later.kind, later.cron, later.paused) == ("after_deploy", None, None)
 
 
 def test_a_job_reads_the_deploy_trigger() -> None:

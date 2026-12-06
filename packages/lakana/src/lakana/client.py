@@ -421,8 +421,8 @@ class Client:
         environment: str,
         q: str,
         *,
-        kind: Literal["table", "column", "run", "principal", "term"] | None = None,
-        model_kind: Literal["fact", "dimension", "wide", "staging", "feature"] | None = None,
+        kind: str | None = None,
+        model_kind: str | None = None,
         limit: int = 20,
         offset: int = 0,
         lang: str | None = None,
@@ -449,10 +449,13 @@ class Client:
         q
             The text, 1 to 200 characters after trimming.
         kind
-            Only this kind of hit: ``table``, ``column``, ``run``, ``principal`` or ``term``.
+            Only this kind of hit: ``table``, ``column``, ``run``, ``principal`` or ``term``
+            today. The list is open: a newer server may add kinds, and this method passes any
+            value on.
         model_kind
             Only tables whose asset header declares this ``kind``: ``fact``, ``dimension``,
-            ``wide``, ``staging`` or ``feature``; other hits are left out.
+            ``wide``, ``staging`` or ``feature`` today (an open list too); other hits are left
+            out.
         limit
             Hits per page, 1 to 100.
         offset

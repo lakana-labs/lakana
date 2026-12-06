@@ -972,6 +972,20 @@ def test_device_ends_on_a_refusal_or_expiry(tmp_path: Path, state_name: str, sen
     assert sentence in result.stderr
 
 
+def test_device_keeps_waiting_through_a_state_it_does_not_know(tmp_path: Path) -> None:
+    """A newer server's state (#964) is waited through like ``pending``, up to the deadline."""
+    api = _device_api(
+        {"state": "confirming", "token": None}, {"state": "approved", "token": _ISSUED}
+    )
+    state = _browser_state(tmp_path, api, _Browser(None))
+    state.sleep = lambda seconds: None
+
+    result = invoke(state, "login", "--url", "http://p", "--device")
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == _TODAY
+
+
 def test_the_token_is_never_printed(tmp_path: Path) -> None:
     for output in ("table", "json"):
         state = _browser_state(tmp_path / output, _oidc_api(), _Browser({"code": "c0de"}))

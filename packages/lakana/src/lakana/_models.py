@@ -10,7 +10,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field, fields
 from datetime import date, datetime
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
@@ -2031,7 +2031,8 @@ class DeviceSignInPoll:
     state
         ``pending`` while nobody decided, ``approved`` with the token, ``denied``, ``expired``,
         or ``slow_down`` when asked too soon or too often (wait longer: 5 seconds more, and at
-        least `retry_after`).
+        least `retry_after`). The list is open: wait through a state you do not know, as through
+        ``pending``.
     token
         The new token, only with ``approved``.
     retry_after
@@ -2039,7 +2040,7 @@ class DeviceSignInPoll:
         most 60), when it named them.
     """
 
-    state: Literal["pending", "approved", "denied", "expired", "slow_down"]
+    state: str
     token: IssuedToken | None = field(default=None, repr=False)
     retry_after: float | None = None
 
@@ -4450,8 +4451,8 @@ class Trigger:
     kind
         ``schedule`` (the job starts at the times a cron expression names), ``deploy`` (it
         starts after each deploy that changes the project version) or ``on_demand`` (a start
-        through the API, the SDK or the CLI, which every job has). A newer server may add
-        kinds; the SDK leaves out one it does not know.
+        through the API, the SDK or the CLI, which every job has). The list is open: a newer
+        server may add kinds, and the SDK keeps one it does not know as it was sent.
     cron
         For ``schedule``, the cron expression; `None` otherwise.
     timezone
