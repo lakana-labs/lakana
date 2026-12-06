@@ -493,6 +493,16 @@ def test_a_repeated_commit_writes_missing_tracking_rows(
     third = models.commit_model(trainer.actor, _MODEL, upload.upload_id, record)
     assert third.model.metrics_snapshot_id == snapshot
     assert len(calls) == 3
+    # The same for the params alone, the metrics' record standing.
+    stored = session.get(MlModelVersion, first.model.id)
+    assert stored is not None
+    stored.params_snapshot_id = None
+    session.commit()
+    fourth = models.commit_model(trainer.actor, _MODEL, upload.upload_id, record)
+    assert fourth.model.params_snapshot_id == first.model.params_snapshot_id
+    # A tracked version's repeat writes nothing at all.
+    models.commit_model(trainer.actor, _MODEL, upload.upload_id, record)
+    assert len(calls) == 3
     catalog = _catalog(session)
     assert _scan(catalog, principal, _METRICS).num_rows == 1
     assert _scan(catalog, principal, _PARAMS).num_rows == 1

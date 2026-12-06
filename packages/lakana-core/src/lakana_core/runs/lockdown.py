@@ -1121,12 +1121,10 @@ class ProtectedWriteGuard:
             return False
         if operation is WriteOperation.MODEL_TRACKING:
             # Only a model task, on the two tables its own deployed entry names; any other is
-            # refused below, as an operation a task may not do.
-            if not by_claim:
-                return False
+            # refused below, as an operation a task may not do; never in the worker's form.
             version = self._session.get(JobVersion, run.job_version_id)
             entry = None if version is None else python_entry(version.manifest_json, task.asset)
-            if any(tuple(name.split(".")) == target for name in entry_tracking(entry)):
+            if by_claim and any(tuple(name.split(".")) == target for name in entry_tracking(entry)):
                 return True
         if operation in _MATERIALIZING and target == asset:
             version = self._session.get(JobVersion, run.job_version_id)
@@ -1139,7 +1137,7 @@ class ProtectedWriteGuard:
                     return _KindRefusal(WORKER_VERSION_MESSAGE.format(asset=task.asset))
             elif produces_artifact:
                 return _KindRefusal(ARTIFACT_TASK_MESSAGE.format(asset=task.asset))
-        if not own_asset_only and not by_claim:
+        if not own_asset_only and not by_claim and operation is not WriteOperation.MODEL_TRACKING:
             return True
         if operation in _MATERIALIZING:
             covered = target == asset
