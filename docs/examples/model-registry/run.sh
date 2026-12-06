@@ -116,7 +116,9 @@ capture_end
 out=$(lakana --output json model list --env dev)
 python3 -c '
 import json, sys
-models = {m["name"]: m for m in json.loads(sys.argv[1])}
+page = json.loads(sys.argv[1])
+assert page["next_cursor"] is None, page
+models = {m["name"]: m for m in page["items"]}
 assert {name: m["latest_format"] for name, m in models.items()} == {
     "churn_model": "skops",
     "churn_model_gbm": "lightgbm",
@@ -127,10 +129,10 @@ assert all(m["runs_code_versions"] == 0 and m["current_version"] == 1 for m in m
 
 capture_start
 # docs:start version
-lakana model version gold.churn_model --env dev
+lakana model version show gold.churn_model --env dev
 # docs:end version
 capture_end
-out=$(lakana --output json model version gold.churn_model --env dev)
+out=$(lakana --output json model version show gold.churn_model --env dev)
 python3 -c '
 import json, sys
 v = json.loads(sys.argv[1])
@@ -149,7 +151,7 @@ out=$(lakana --output json sql "SELECT DISTINCT model_version FROM gold.churn_sc
 python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [{"model_version": 2}]' "$out"
 
 # The XGBoost scorer loaded its own class (predict_proba works); the LightGBM scorer a Booster.
-out=$(lakana --output json model version gold.churn_model_xgb --env dev)
+out=$(lakana --output json model version show gold.churn_model_xgb --env dev)
 python3 -c 'import json,sys; v=json.loads(sys.argv[1]); assert v["model_class"] == "xgboost.XGBClassifier", v' "$out"
-out=$(lakana --output json model version gold.churn_model_gbm --env dev)
+out=$(lakana --output json model version show gold.churn_model_gbm --env dev)
 python3 -c 'import json,sys; v=json.loads(sys.argv[1]); assert v["model_class"] == "lightgbm.Booster", v' "$out"

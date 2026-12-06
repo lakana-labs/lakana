@@ -3042,7 +3042,7 @@ Pins: `test_ml_tracking.py` (`test_a_commit_appends_params_and_metrics_rows`,
 model input's version comes from the worker (`resolve_version`, the only place a selector becomes a
 version: a live pin, else the run's own version, else the current one) and must have an
 `MlModelVersion` row (`VERSION_NOT_A_MODEL`). The harness reads the record first
-(`client.models.version`) and decides by its `format`, which the server took from the record it
+(`client.models.versions.get`) and decides by its `format`, which the server took from the record it
 checked and never from the file:
 
 - `pickle` is refused (`ModelRefused`, not retried) unless the consuming project's

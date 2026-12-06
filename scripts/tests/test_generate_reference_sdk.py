@@ -232,11 +232,31 @@ class Alphas:
         yield Alpha("a")
 
 
+class Gammas:
+    """The gammas of a beta."""
+
+    def __init__(self, transport: _Transport) -> None:
+        self._transport = transport
+
+    def count_all(self) -> int:
+        """Count the gammas.
+
+        Returns
+        -------
+        int
+            How many.
+        """
+        return 0
+
+
 class Betas:
     """Betas for tasks."""
 
     def __init__(self, transport: _Transport) -> None:
         self._transport = transport
+        self.gammas = Gammas(transport)
+        """A beta's gammas."""
+        self.label = str(transport)
 
     def put(self, value: object, keep=_Opaque()) -> None:  # ruff: ignore[missing-type-function-argument, function-call-in-default-argument]
         """Store a value."""
@@ -373,6 +393,7 @@ def helper(path: str) -> str:
 
 Alphas.__module__ = "fake.resources.alpha"
 Betas.__module__ = "fake.resources.beta_gamma"
+Gammas.__module__ = "fake.resources.beta_gamma"
 helper.__module__ = "fake.helpers"
 
 FAKE = types.ModuleType("lakana")
@@ -587,6 +608,21 @@ def test_a_resource_with_a_note_and_no_parameters_or_members() -> None:
     )
     assert "| `keep` |  | `…` | (not documented) |" in beta
     assert "| Error |" not in beta
+
+
+def test_a_resource_of_a_resource_has_its_section_on_the_same_page() -> None:
+    """`client.models.versions` is documented beside `client.models`, with its own methods."""
+    pages = render_sdk_pages(FAKE, FakeClient, "fake.resources")
+    beta = pages["reference/sdk/beta-gamma.md"]
+    assert "## `client.betas.gammas`\n\nA beta's gammas.\n\nThe gammas of a beta.\n" in beta
+    assert "### `client.betas.gammas.count_all`\n" in beta
+    assert beta.index("## `client.betas`") < beta.index("## `client.betas.gammas`")
+    assert (
+        "| `client.betas.gammas` | [Beta gamma](beta-gamma.md) | The gammas of a beta. |"
+        in (pages["reference/sdk/index.md"])
+    )
+    assert "client.betas.label" not in beta
+    assert client_resources(Gammas, "fake.resources") == []
 
 
 def test_a_signature_spells_out_private_aliases_and_leaves_out_a_sentinel_s_type() -> None:

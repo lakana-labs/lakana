@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -9,8 +10,8 @@ import typer
 
 from lakana._models import ModelInfo, ModelVersion
 from lakana.cli import _output
-from lakana.cli._paging import CURSOR, LIMIT, more_results
-from lakana.cli._state import resolve_environment, state_of
+from lakana.cli._paging import CURSOR, PAGE_LIMIT, more_results
+from lakana.cli._state import CliState, resolve_environment, state_of
 
 model_app = typer.Typer(
     help=(
@@ -19,6 +20,11 @@ model_app = typer.Typer(
     ),
     no_args_is_help=True,
 )
+version_app = typer.Typer(
+    help="List a model's versions, or show one with what it was trained on.",
+    no_args_is_help=True,
+)
+model_app.add_typer(version_app, name="version")
 
 _ENV = Annotated[str | None, typer.Option("--env", help="Environment (default: the profile's).")]
 _NAME = Annotated[str, typer.Argument(help="The model, as namespace.name: gold.churn_model.")]
@@ -88,7 +94,7 @@ def list_models(
         str | None, typer.Option("--namespace", help="Only this namespace, e.g. gold.")
     ] = None,
     env: _ENV = None,
-    limit: LIMIT = None,
+    limit: PAGE_LIMIT = None,
     cursor: CURSOR = None,
 ) -> None:
     """List the models you may read, one page at a time.
@@ -96,7 +102,7 @@ def list_models(
     Shows the current version, how many versions there were, the newest version's format, how
     many live versions run code when they are loaded (`runs_code`: stored with pickle) and the
     file that declares the model. The last line names the command for the next page when there
-    is one.
+    is one. `--output json` prints the page: `{"items": [...], "next_cursor": ...}`.
 
     Parameters
     ----------
@@ -113,9 +119,9 @@ def list_models(
     """
     state = state_of(ctx)
     environment = resolve_environment(state, env)
-    page = state.client().models.list_page(environment, namespace, limit=limit, cursor=cursor)
+    page = state.client().models.list(environment, namespace=namespace, limit=limit, cursor=cursor)
     if state.output == "json":
-        _output.emit(state, page.items)
+        _output.print_json(page)
     else:
         _output.emit(
             state,
@@ -140,8 +146,8 @@ def list_models(
     )
 
 
-@model_app.command("get")
-def get(ctx: typer.Context, name: _NAME, env: _ENV = None) -> None:
+@model_app.command("show")
+def show(ctx: typer.Context, name: _NAME, env: _ENV = None) -> None:
     """Show model NAME (namespace.name): its current version and its newest version's format.
 
     Parameters
@@ -159,7 +165,7 @@ def get(ctx: typer.Context, name: _NAME, env: _ENV = None) -> None:
 
 @dataclass(frozen=True)
 class _VersionRow:
-    """One line of `lakana model versions`.
+    """One line of `lakana model version list`.
 
     Parameters
     ----------
@@ -207,14 +213,22 @@ def _library(version: ModelVersion) -> str:
     return " ".join(part for part in (version.library, version.library_version) if part)
 
 
-@model_app.command("versions")
-def versions(ctx: typer.Context, name: _NAME, env: _ENV = None) -> None:
+@version_app.command("list")
+def list_versions(
+    ctx: typer.Context,
+    name: _NAME,
+    env: _ENV = None,
+    limit: PAGE_LIMIT = None,
+    cursor: CURSOR = None,
+) -> None:
     """List the versions of model NAME (namespace.name), newest first, deleted ones too.
 
     Each line shows the format, whether loading the version runs code (`runs_code`: stored with
     pickle; load it only if you trust everyone who may deploy the asset that trains it), the
-    library that made it, its metrics and when it was deleted. `lakana model version NAME
-    NUMBER` shows one version with its features and training data.
+    library that made it, its metrics and when it was deleted. `lakana model version show NAME
+    NUMBER` shows one version with its features and training data. The last line names the
+    command for the next page when there is one. `--output json` prints the page: `{"items":
+    [...], "next_cursor": ...}`.
 
     Parameters
     ----------
@@ -224,12 +238,37 @@ def versions(ctx: typer.Context, name: _NAME, env: _ENV = None) -> None:
         The qualified model name, such as `gold.churn_model`.
     env
         The environment.
+    limit
+        `--limit`: the most versions on the page.
+    cursor
+        `--cursor`: the page to continue from.
     """
     state = state_of(ctx)
-    found = state.client().models.versions(resolve_environment(state, env), name)
+    page = state.client().models.versions.list(
+        resolve_environment(state, env), name, limit=limit, cursor=cursor
+    )
     if state.output == "json":
-        _output.emit(state, found)
-        return
+        _output.print_json(page)
+    else:
+        _version_rows(state, page.items)
+    more_results(
+        state,
+        ["lakana", "model", "version", "list", shlex.quote(_output.inline(name))],
+        {"--env": env, "--limit": limit},
+        page.next_cursor,
+    )
+
+
+def _version_rows(state: CliState, found: list[ModelVersion]) -> None:
+    """Print a page of versions as a table, one line each.
+
+    Parameters
+    ----------
+    state
+        The CLI state.
+    found
+        The versions.
+    """
     rows = [
         _VersionRow(
             v.version,
@@ -253,7 +292,7 @@ def versions(ctx: typer.Context, name: _NAME, env: _ENV = None) -> None:
 
 @dataclass(frozen=True)
 class _VersionPanel:
-    """What `lakana model version` shows of one version.
+    """What `lakana model version show` shows of one version.
 
     Parameters
     ----------
@@ -304,7 +343,7 @@ class _VersionPanel:
 
 
 def _panel(version: ModelVersion) -> _VersionPanel:
-    """Turn a model version into the fields `lakana model version` shows.
+    """Turn a model version into the fields `lakana model version show` shows.
 
     Parameters
     ----------
@@ -342,8 +381,8 @@ def _panel(version: ModelVersion) -> _VersionPanel:
     )
 
 
-@model_app.command("version")
-def version(
+@version_app.command("show")
+def show_version(
     ctx: typer.Context,
     name: _NAME,
     number: Annotated[
@@ -370,7 +409,9 @@ def version(
         The environment.
     """
     state = state_of(ctx)
-    found = state.client().models.version(resolve_environment(state, env), name, number)
+    found = state.client().models.versions.get(
+        resolve_environment(state, env), name, version=number
+    )
     if state.output == "json":
         _output.emit(state, found)
         return

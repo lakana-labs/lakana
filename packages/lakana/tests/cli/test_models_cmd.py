@@ -94,7 +94,20 @@ def test_model_list_shows_formats_and_code_and_pages(tmp_path: Path) -> None:
     assert "More results: lakana model list --env dev --namespace gold --cursor next-1" in text
     assert api.requests[-1].url.params["namespace"] == "gold"
     as_json = invoke(make_state(tmp_path, api), "--output", "json", "model", "list", "--env", "dev")
-    assert json.loads(as_json.stdout)[0]["runs_code_versions"] == 1
+    page = json.loads(as_json.stdout)
+    assert (page["items"][0]["runs_code_versions"], page["next_cursor"]) == (1, "next-1")
+
+
+def test_model_lists_take_a_limit_up_to_1000(tmp_path: Path) -> None:
+    api = FakeApi()
+    api.on("GET", _MODELS, json={"items": [], "next_cursor": None})
+    api.on("GET", f"{_CHURN}/versions", json={"items": [], "next_cursor": None})
+    for command in (["model", "list"], ["model", "version", "list", "gold.churn_model"]):
+        taken = invoke(make_state(tmp_path, api), *command, "--env", "dev", "--limit", "1000")
+        assert taken.exit_code == 0, taken.stderr
+        assert api.requests[-1].url.params["limit"] == "1000"
+        refused = invoke(make_state(tmp_path, api), *command, "--env", "dev", "--limit", "1001")
+        assert refused.exit_code == 2
 
 
 def test_model_list_of_a_model_nobody_declares(tmp_path: Path) -> None:
@@ -108,17 +121,17 @@ def test_model_list_of_a_model_nobody_declares(tmp_path: Path) -> None:
     assert "(none)" in invoke(make_state(tmp_path, api), "model", "list", "--env", "dev").stdout
 
 
-def test_model_get_shows_one_model(tmp_path: Path) -> None:
+def test_model_show_shows_one_model(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", _CHURN, json=_MODEL)
-    result = invoke(make_state(tmp_path, api), "model", "get", "gold.churn_model", "--env", "dev")
+    result = invoke(make_state(tmp_path, api), "model", "show", "gold.churn_model", "--env", "dev")
     assert result.exit_code == 0, result.stderr
     text = _flat(result.stdout)
     assert "current_version 2" in text
     assert "latest_format pickle" in text
 
 
-def test_model_versions_lists_each_version_with_its_metrics(tmp_path: Path) -> None:
+def test_cli_version_list_prints_the_page_as_json(tmp_path: Path) -> None:
     api = FakeApi()
     deleted = {
         **_VERSION,
@@ -128,34 +141,38 @@ def test_model_versions_lists_each_version_with_its_metrics(tmp_path: Path) -> N
         "library_version": None,
         "metrics": {},
     }
-    api.on("GET", f"{_CHURN}/versions", json=[_VERSION, deleted])
+    api.on("GET", f"{_CHURN}/versions", json={"items": [_VERSION, deleted], "next_cursor": "v-1"})
     result = invoke(
-        make_state(tmp_path, api), "model", "versions", "gold.churn_model", "--env", "dev"
+        make_state(tmp_path, api), "model", "version", "list", "gold.churn_model", "--env", "dev"
     )
     assert result.exit_code == 0, result.stderr
     text = _flat(result.stdout)
     assert "scikit-learn 1.5.2" in text
     assert "auc=0.91" in text
     assert "2026-12-06T12:00:00Z" in text
+    assert "More results: lakana model version list gold.churn_model --env dev --cursor v-1" in text
     as_json = invoke(
         make_state(tmp_path, api),
         "--output",
         "json",
         "model",
-        "versions",
+        "version",
+        "list",
         "gold.churn_model",
         "--env",
         "dev",
     )
-    assert [v["format"] for v in json.loads(as_json.stdout)] == ["pickle", "pickle"]
+    page = json.loads(as_json.stdout)
+    assert [v["format"] for v in page["items"]] == ["pickle", "pickle"]
+    assert page["next_cursor"] == "v-1"
 
 
-def test_model_version_shows_what_it_was_trained_on(tmp_path: Path) -> None:
+def test_model_version_show_shows_what_it_was_trained_on(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", f"{_CHURN}/versions/current", json=_VERSION)
     api.on("GET", f"{_CHURN}/versions/2", json={**_VERSION, "training_sets": []})
     result = invoke(
-        make_state(tmp_path, api), "model", "version", "gold.churn_model", "--env", "dev"
+        make_state(tmp_path, api), "model", "version", "show", "gold.churn_model", "--env", "dev"
     )
     assert result.exit_code == 0, result.stderr
     text = _flat(result.stdout)
@@ -164,7 +181,14 @@ def test_model_version_shows_what_it_was_trained_on(tmp_path: Path) -> None:
     assert "C=1.0" in text and "auc=0.91" in text
     assert "runs_code True" in text
     numbered = invoke(
-        make_state(tmp_path, api), "model", "version", "gold.churn_model", "2", "--env", "dev"
+        make_state(tmp_path, api),
+        "model",
+        "version",
+        "show",
+        "gold.churn_model",
+        "2",
+        "--env",
+        "dev",
     )
     assert numbered.exit_code == 0, numbered.stderr
     assert api.requests[-1].url.path == f"{_CHURN}/versions/2"
@@ -174,6 +198,7 @@ def test_model_version_shows_what_it_was_trained_on(tmp_path: Path) -> None:
         "json",
         "model",
         "version",
+        "show",
         "gold.churn_model",
         "--env",
         "dev",

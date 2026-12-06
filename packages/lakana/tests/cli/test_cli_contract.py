@@ -50,21 +50,25 @@ def resolve_sdk_method(key: str) -> object:
     Parameters
     ----------
     key
-        `"client.sql"`, `"query_run.status"`, or `"<resource>.<method>"`.
+        `"client.sql"`, `"query_run.status"`, `"<resource>.<method>"`, or
+        `"<resource>.<sub-resource>.<method>"` (`"models.versions.list"`).
 
     Returns
     -------
     object
         The bound or unbound callable.
     """
-    owner, method = key.split(".")
+    owner, *path = key.split(".")
     client = lakana.Client(url="http://x", token="lakana_pat_k_s")
     try:
         if owner == "client":
-            return getattr(client, method)
+            return getattr(client, path[0])
         if owner == "query_run":
-            return getattr(QueryRun, method)
-        return getattr(getattr(client, owner), method)
+            return getattr(QueryRun, path[0])
+        found: object = getattr(client, owner)
+        for part in path:
+            found = getattr(found, part)
+        return found
     finally:
         client.close()
 
@@ -101,12 +105,21 @@ def _public_sdk_methods() -> set[str]:
     try:
         keys = {"client.sql", "client.whoami"}
         keys |= {f"query_run.{m}" for m in ("status", "wait", "result", "cancel", "page")}
-        for attr, resource in vars(client).items():
-            if attr.startswith("_"):
+        resources = [(attr, value) for attr, value in vars(client).items()]
+        while resources:
+            attr, resource = resources.pop()
+            if attr.startswith("_") or not type(resource).__module__.startswith("lakana."):
                 continue
             for method in dir(type(resource)):
                 if not method.startswith("_") and callable(getattr(resource, method)):
                     keys.add(f"{attr}.{method}")
+            # A resource's own resources (`client.models.versions`), by their dotted path.
+            resources += [
+                (f"{attr}.{name}", value)
+                for name, value in vars(resource).items()
+                if not name.startswith("_")
+                and type(value).__module__.startswith("lakana.resources")
+            ]
         return keys
     finally:
         client.close()

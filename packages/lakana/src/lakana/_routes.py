@@ -230,10 +230,10 @@ ROUTES: dict[str, Route] = {
     ),
     "models.list": Route("GET", "/api/v1/environments/{env}/models"),
     "models.get": Route("GET", "/api/v1/environments/{env}/namespaces/{path}/models/{name}"),
-    "models.versions": Route(
+    "models.versions.list": Route(
         "GET", "/api/v1/environments/{env}/namespaces/{path}/models/{name}/versions"
     ),
-    "models.version": Route(
+    "models.versions.get": Route(
         "GET", "/api/v1/environments/{env}/namespaces/{path}/models/{name}/versions/{version}"
     ),
     "queries.submit": Route("POST", "/api/v1/environments/{env}/queries"),

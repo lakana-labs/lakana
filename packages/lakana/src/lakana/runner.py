@@ -2166,7 +2166,7 @@ def _load_model_input(
     """
     number = description.input_versions[parameter]
     try:
-        record = client.models.version(description.environment, name, number)
+        record = client.models.versions.get(description.environment, name, version=number)
     except (LakanaError, OSError) as exc:
         reason = str(exc) or type(exc).__name__
         raise InputError(
