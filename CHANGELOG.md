@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.25.0](https://github.com/lakana-labs/lakana/compare/v0.24.0...v0.25.0) (2026-12-06)
+
+
+### Features
+
+* **core:** model versions in the artifact store, with their training record ([#957](https://github.com/lakana-labs/lakana/issues/957)) ([e42abd9](https://github.com/lakana-labs/lakana/commit/e42abd9a4ac3d56bc2efdc448b2cce0052892d53))
+* **core:** write a table in parts and commit once ([#941](https://github.com/lakana-labs/lakana/issues/941)) ([83c0fd4](https://github.com/lakana-labs/lakana/commit/83c0fd4a3433cd9c8dabe13ea5f819f5645ca61a))
+* **query:** read a task's query result in parts ([#940](https://github.com/lakana-labs/lakana/issues/940)) ([1d0b34a](https://github.com/lakana-labs/lakana/commit/1d0b34a05975e1194eac876493a6d456945b689d))
+* **sdk:** batched inputs and yielded outputs for Python assets ([#944](https://github.com/lakana-labs/lakana/issues/944)) ([9bcb90d](https://github.com/lakana-labs/lakana/commit/9bcb90dbe00facb6cd95c8dc947fb02369c66ea8))
+* **sdk:** load a model and score with its features ([f356921](https://github.com/lakana-labs/lakana/commit/f3569210ee1242e688e54613bb18b800a0069329))
+* **sdk:** output="model", lakana.Model and logged metrics ([#960](https://github.com/lakana-labs/lakana/issues/960)) ([f17ce9a](https://github.com/lakana-labs/lakana/commit/f17ce9a751c4526359c4547fa2eae4edc2922540))
+* **worker:** a task's read records the snapshots it read ([#946](https://github.com/lakana-labs/lakana/issues/946)) ([efb6835](https://github.com/lakana-labs/lakana/commit/efb68355dbc587b124b194345817ef9980276711))
+
+
+### Bug Fixes
+
+* **core:** hide a project version's training sets from a reader who may not read their tables ([f356921](https://github.com/lakana-labs/lakana/commit/f3569210ee1242e688e54613bb18b800a0069329))
+* **worker:** record a refused input read as permission_denied, not build_failed ([#954](https://github.com/lakana-labs/lakana/issues/954)) ([317ed17](https://github.com/lakana-labs/lakana/commit/317ed1782c176bd872401edcb355b670d2150354)), closes [#897](https://github.com/lakana-labs/lakana/issues/897)
+
+
+### Documentation
+
+* the new plan to v1.0.0, with a stable contract for every public surface ([#986](https://github.com/lakana-labs/lakana/issues/986)) ([08eeae2](https://github.com/lakana-labs/lakana/commit/08eeae2f3ed516b90a78046a9f97304626a67958))
+
 ## [0.24.0](https://github.com/lakana-labs/lakana/compare/v0.23.1...v0.24.0) (2026-12-05)
 
 
