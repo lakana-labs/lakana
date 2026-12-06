@@ -1292,3 +1292,35 @@ def test_reads_through_a_view_are_filed_by_the_tables_behind_it(
         "gold.base": 33,
     }
     assert row.restricted_json == ["gold.base", "gold.usage", "gold.x"]
+
+
+def test_a_scoring_set_read_of_a_model_task_is_filed_under_it(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """A model trained on another model's scores reads them through a scoring set."""
+    artifacts, models = _services(session, tmp_path)
+    scoring = {
+        "scored": {
+            "spine": "silver.customers",
+            "time": None,
+            "model": "rows",
+            "features": [
+                {"table": "gold.usage", "key": ["customer_id"], "time": "day", "columns": None}
+            ],
+        }
+    }
+    trainer = _trainer(session, principal, input_kinds={"rows": "model"}, scoring_sets=scoring)
+    scored = _read(session, principal, trainer.token, {"silver.customers": 12, "gold.usage": 23})
+    reads = {"train": trainer.reads["train"], "scored": [scored]}
+    record = _record(trainer, reads={k: [str(v) for v in ids] for k, ids in reads.items()})
+    models.commit_model(
+        trainer.actor, ARTIFACT_REF, _upload(artifacts, trainer.actor), record, sources=[]
+    )
+    row = session.scalars(select(MlModelVersion)).one()
+    assert row.inputs_json["scored"] == {
+        "name": "silver.customers",
+        "kind": "scoring_set",
+        "snapshots": {"silver.customers": 12, "gold.usage": 23},
+        "version": None,
+    }
+    assert row.inputs_json["rows"]["kind"] == "model"

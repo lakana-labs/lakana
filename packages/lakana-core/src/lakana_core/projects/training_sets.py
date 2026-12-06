@@ -29,6 +29,12 @@ from lakana_core.projects.model import (
 )
 from lakana_core.projects.point_in_time import FeatureJoin
 
+OWN_PREDICTIONS = (
+    "Training set `{parameter}` of `{model}` reads `{table}`, which scores with this model; a "
+    "model's own predictions cannot be its features: remove `{table}` from the training set."
+)
+"""The refusal of a model whose training set reads a table that scores with that model."""
+
 
 @dataclass(frozen=True)
 class ResolvedTrainingSet:
@@ -193,10 +199,13 @@ def _own_table(asset: ParsedAsset, name: str) -> bool:
     return name == asset.table or name.rpartition(".")[0] == asset.table
 
 
-def _own_output_issues(asset: ParsedAsset, parameter: str, declared: TrainingSetDecl) -> list[str]:
-    """Refuse a training set that reads the table its own asset writes.
-
-    The hook a later slice extends to the predictions of the model the asset trains.
+def _own_output_issues(
+    asset: ParsedAsset,
+    parameter: str,
+    declared: TrainingSetDecl,
+    scorers: Mapping[str, frozenset[str]],
+) -> list[str]:
+    """Refuse a training set that reads the table its own asset writes, or the model's scores.
 
     Parameters
     ----------
@@ -206,11 +215,15 @@ def _own_output_issues(asset: ParsedAsset, parameter: str, declared: TrainingSet
         The training set's parameter.
     declared
         The training set.
+    scorers
+        A model's dotted name → the tables whose asset reads it (a model input or a scoring
+        set), in this project and one hop into other repositories' current manifests.
 
     Returns
     -------
     list of str
-        One message when the spine or a feature reads the asset's table; empty otherwise.
+        One message when the spine or a feature reads the asset's table; for a model asset, one
+        per table that scores with the model; empty otherwise.
     """
     if any(_own_table(asset, name) for name in (declared.spine, *declared.features)):
         return [
@@ -218,7 +231,15 @@ def _own_output_issues(asset: ParsedAsset, parameter: str, declared: TrainingSet
             "asset's own output can be neither its spine nor its feature: remove "
             f"`{asset.table}` from the training set."
         ]
-    return []
+    readers = scorers.get(asset.table, frozenset()) if asset.output == "model" else frozenset()
+    told: list[str] = []
+    for name in (declared.spine, *declared.features):
+        table = next((t for t in (name, name.rpartition(".")[0]) if t in readers), None)
+        if table is not None:
+            message = OWN_PREDICTIONS.format(parameter=parameter, model=asset.table, table=table)
+            if message not in told:
+                told.append(message)
+    return told
 
 
 def _spine(
@@ -538,6 +559,7 @@ def _resolve_one(
     lookup: Callable[[str], TargetInfo | None],
     is_table: Callable[[str], bool],
     environment: str,
+    scorers: Mapping[str, frozenset[str]],
 ) -> tuple[ResolvedTrainingSet | None, list[_Told]]:
     """Resolve one training set of an asset.
 
@@ -555,16 +577,18 @@ def _resolve_one(
         Whether a dotted name is a table the training set may read.
     environment
         The environment's name.
+    scorers
+        A model → the tables that score with it (`_own_output_issues`).
 
     Returns
     -------
     tuple
         The resolved training set (`None` when it has a problem) and its problems: the asset's
-        own table, then the spine, then each feature name in order (each table judged once),
-        then a spine that is also a feature table, the tables listed whole and by column, the
-        tables too many, and what the tables give together.
+        own table (or a model's own predictions), then the spine, then each feature name in
+        order (each table judged once), then a spine that is also a feature table, the tables
+        listed whole and by column, the tables too many, and what the tables give together.
     """
-    told = [_Told(message) for message in _own_output_issues(asset, parameter, declared)]
+    told = [_Told(message) for message in _own_output_issues(asset, parameter, declared, scorers)]
     spine: tuple[TargetInfo, str] | None = None
     if not _own_table(asset, declared.spine):
         found = _spine(parameter, declared, lookup, environment)
@@ -654,6 +678,7 @@ def resolve_training_sets(
     *,
     environment: str,
     is_table: Callable[[str], bool] | None = None,
+    scorers: Mapping[str, frozenset[str]] | None = None,
 ) -> tuple[dict[str, tuple[ResolvedTrainingSet, ...]], list[ProjectIssue]]:
     """Resolve every asset's training sets against what `lookup` knows.
 
@@ -669,6 +694,10 @@ def resolve_training_sets(
     is_table
         Whether a dotted name is a table a training set may read; by default, whether `lookup`
         finds it.
+    scorers
+        A model's dotted name → the tables whose asset reads it, in this project and in other
+        repositories' current manifests; a model asset's training set that reads one is
+        refused. `None` knows none.
 
     Returns
     -------
@@ -687,7 +716,7 @@ def resolve_training_sets(
         found: list[ResolvedTrainingSet] = []
         for parameter, declared in asset.training_sets:
             training_set, problems = _resolve_one(
-                asset, parameter, declared, lookup, test, environment
+                asset, parameter, declared, lookup, test, environment, scorers or {}
             )
             shown: set[str] = set()
             for told in problems:

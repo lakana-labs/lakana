@@ -83,6 +83,7 @@ from lakana_core.projects.definition import DefiningFile, deployed_entries, owne
 from lakana_core.projects.manifest import (
     entry_input_kinds,
     entry_inputs,
+    entry_scoring_sets,
     entry_training_sets,
     python_entry,
 )
@@ -537,20 +538,23 @@ class MlModelService:
         Returns
         -------
         dict
-            A table input: itself and the tables behind it; an artifact input: nothing; a
-            training set: its spine and feature tables and the tables behind them.
+            A table input: itself and the tables behind it; an artifact or a model input:
+            nothing; a training or a scoring set: its spine and feature tables and the tables
+            behind them.
         """
         kinds = entry_input_kinds(entry)
         reach = {
             parameter: (
                 frozenset()
-                if kinds[parameter] == "artifact"
+                if kinds[parameter] in ("artifact", "model")
                 else tables_behind(self._session, environment, (table,))
             )
             for parameter, table in entry_inputs(entry).items()
         }
         for parameter, training in deployed.items():
             reach[parameter] = tables_behind(self._session, environment, training.tables())
+        for parameter, scoring in (entry_scoring_sets(entry) or {}).items():
+            reach[parameter] = tables_behind(self._session, environment, scoring.tables())
         return reach
 
     @staticmethod
@@ -739,6 +743,10 @@ class MlModelService:
                 for parameter, table in entry_inputs(entry).items()
             },
             **{parameter: (t.spine, "training_set") for parameter, t in deployed.items()},
+            **{
+                parameter: (scoring.spine, "scoring_set")
+                for parameter, scoring in (entry_scoring_sets(entry) or {}).items()
+            },
         }
         inputs: dict[str, dict[str, object]] = {}
         restricted: set[str] = set()
@@ -756,7 +764,7 @@ class MlModelService:
                 "name": name,
                 "kind": kind,
                 "snapshots": snapshots,
-                "version": versions.get(name) if kind == "artifact" else None,
+                "version": versions.get(name) if kind in ("artifact", "model") else None,
             }
         return inputs, sorted(restricted), every
 
