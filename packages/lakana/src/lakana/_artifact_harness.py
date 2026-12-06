@@ -93,7 +93,7 @@ class Workspace:
         That descriptor: every download goes into the directory it names, never
         into whatever the path names by then.
     output
-        The output directory of an artifact asset.
+        The output directory of an artifact or a model asset.
     """
 
     inputs: Path | None = None
@@ -208,9 +208,8 @@ def make_workspace(description: TaskDescription) -> Generator[Workspace]:
     try:
         inputs = identity = pinned = output = None
         work = Path(os.path.realpath(description.work_dir))
-        if not BY_DESCRIPTOR and (
-            "artifact" in description.input_kinds.values() or description.output == "artifact"
-        ):
+        stores = description.output in ("artifact", "model")
+        if not BY_DESCRIPTOR and ("artifact" in description.input_kinds.values() or stores):
             raise WorkspaceError(
                 "an artifact asset needs a platform that opens files relative to a "
                 "directory without following links (Linux or macOS); run the worker there"
@@ -223,12 +222,14 @@ def make_workspace(description: TaskDescription) -> Generator[Workspace]:
             # after an rmdir never has the same identity.
             pinned = os.open(inputs, DIR_FLAGS)
             identity = _identity_of(pinned, held)
-        if description.output == "artifact":
+        if stores:
             path = work / "output"
             _make_directory(path)
             descriptor = os.open(path, DIR_FLAGS)
             output = Output(path, descriptor, _identity_of(descriptor, held))
-            assets._set_output_dir(path)
+            if description.output == "artifact":
+                # A model task's directory is the harness's own: the function returns a model.
+                assets._set_output_dir(path)
         yield Workspace(inputs, identity, pinned, output)
     finally:
         assets._set_output_dir(None)
@@ -547,6 +548,8 @@ def upload_pinned(
     sources: Mapping[str, int | None],
     directory: int,
     entry: str,
+    *,
+    record: Mapping[str, object] | None = None,
 ) -> ArtifactVersion:
     """Upload ``entry`` of a pinned directory, by its descriptor.
 
@@ -567,11 +570,14 @@ def upload_pinned(
         An open descriptor of the directory; closed here.
     entry
         ``"."`` or the name of a file in the directory.
+    record
+        A model's training record: the file is then stored as a model version
+        (`client.models.store`), not a plain artifact version.
 
     Returns
     -------
     ArtifactVersion
-        The stored version.
+        The stored version (of a model: its artifact version).
 
     Raises
     ------
@@ -589,6 +595,15 @@ def upload_pinned(
                 "permissions of the output directory in the asset's code, then run the "
                 "task again"
             ) from exc
+        if record is not None:
+            return client.models.store(
+                description.environment,
+                description.table,
+                Path(entry),
+                record=record,
+                sources=dict(sources),
+                dir_fd=directory,
+            ).artifact
         return client.artifacts.upload(
             description.environment,
             description.table,

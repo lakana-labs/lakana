@@ -1057,6 +1057,26 @@ def test_the_sdk_parses_a_version_4_description(harness: Harness) -> None:
     )
 
 
+def test_the_sdk_parses_a_version_7_description(harness: Harness) -> None:
+    harness.fields = {
+        "output": "model",
+        "training_sets": _MODEL_TRAIN,
+        "skops_trusted": ("mine.Clip",),
+        "batched": {"train": 1000},
+    }
+    parsed = _real_parse(harness)
+    assert (parsed.output, parsed.skops_trusted, parsed.batched) == (
+        "model",
+        ("mine.Clip",),
+        {"train": 1000},
+    )
+    (read,) = parsed.training_sets.values()
+    assert (read.spine, read.time) == ("gold.s", "at")
+    assert [(f.table, f.key, f.time, f.columns) for f in read.features] == [
+        ("gold.f", ("id",), "day", ("tenure", "plan"))
+    ]
+
+
 def test_the_sdk_parses_the_evolve_schema_of_a_task(harness: Harness) -> None:
     assert _real_parse(harness).evolve_schema is False
     harness.fields = {"evolve_schema": True}
