@@ -19,7 +19,7 @@ from dataclasses import dataclass
 
 from lakana_core.projects.asset_model import ParsedAsset
 from lakana_core.projects.model import TargetInfo
-from lakana_core.projects.point_in_time import FeatureJoin
+from lakana_core.projects.point_in_time import FeatureJoin, whole_table_columns
 from lakana_core.projects.training_sets import OWN_PREDICTIONS, ResolvedTrainingSet
 
 NOT_A_MODEL = (
@@ -51,6 +51,17 @@ SPINE_NO_KEY = (
     "Scoring set `{parameter}`: `{spine}` has no column `{column}`, the key of the feature table "
     "`{table}` that `{model}` was trained on; give the spine the column."
 )
+FEATURES_UNREADABLE = (
+    "Scoring set `{parameter}`: you may not read every feature table `{model}` was trained on; "
+    "ask for READ_TABLE on the tables of its training set."
+)
+"""Refuses a scoring set whose model's feature tables the deployer may not all read; names none."""
+SPINE_CLASH = (
+    "Scoring set `{parameter}`: `{spine}` has a column `{column}`, and so do the features of "
+    "`{model}`; the scoring set would hold it twice: rename the column in the spine's asset, or "
+    "score from a spine without it."
+)
+"""Refuses a spine that has a column named like one of the model's features, ignoring case."""
 PIN_NOT_A_MODEL = (
     "Input `{parameter}` pins version {version} of `{name}`, which is not a model; only a model "
     'input may be pinned: remove "@{version}".'
@@ -139,6 +150,77 @@ def _spine_problem(
     return tuple(columns)
 
 
+def _clash(
+    spine: Sequence[str],
+    features: Sequence[FeatureJoin],
+    lookup: Callable[[str], TargetInfo | None],
+) -> str | None:
+    """Find a spine column that a feature table would give again, ignoring case.
+
+    Parameters
+    ----------
+    spine
+        The spine's columns; empty when not known.
+    features
+        The feature tables, each readable by the deployer.
+    lookup
+        Finds a table's info, for the columns of a table taken whole.
+
+    Returns
+    -------
+    str or None
+        The first spine column a feature table gives too; `None` when there is none or the
+        columns are not known.
+    """
+    given: set[str] = set()
+    for feature in features:
+        columns = feature.columns
+        if columns is None:
+            info = lookup(feature.table)
+            known = None if info is None else info.columns
+            columns = () if known is None else whole_table_columns(feature, known)
+        given.update(column.casefold() for column in columns)
+    return next((column for column in spine if column.casefold() in given), None)
+
+
+def own_prediction_issues(
+    asset: ParsedAsset,
+    is_model: Callable[[str], bool],
+    producer_training_sets: Callable[[str], Sequence[ResolvedTrainingSet] | None],
+) -> list[str]:
+    """Refuse an asset that reads a model whose training set reads this asset's own table.
+
+    The consumer's side of the own-predictions rule, for every model input (a plain one or the
+    model of a scoring set); the producer's side is in `training_sets`.
+
+    Parameters
+    ----------
+    asset
+        The asset.
+    is_model
+        Whether a dotted name is a model.
+    producer_training_sets
+        A model's declared training sets; `None` when the deploy knows none.
+
+    Returns
+    -------
+    list of str
+        One message per such model input, in parameter order.
+    """
+    problems: list[str] = []
+    for _, model in asset.inputs:
+        if not is_model(model):
+            continue
+        for training in producer_training_sets(model) or ():
+            if asset.table in training.tables():
+                problems.append(
+                    OWN_PREDICTIONS.format(
+                        parameter=training.parameter, model=model, table=asset.table
+                    )
+                )
+    return problems
+
+
 def resolve_scoring_sets(
     asset: ParsedAsset,
     lookup: Callable[[str], TargetInfo | None],
@@ -165,9 +247,10 @@ def resolve_scoring_sets(
     -------
     tuple
         The resolved scoring sets in parameter order, and one message per problem: a model input
-        that is not a model, a producer without exactly one training set, a training set that
-        reads this asset's own table (its predictions), a spine that is missing, an artifact or
-        lacks the time column or a feature table's key column.
+        that is not a model, a producer without exactly one training set, a feature table the
+        deployer may not read (checked before any text names one), a spine that is missing, an
+        artifact or lacks the time column or a feature table's key column, and a spine column a
+        feature table gives too.
     """
     inputs = dict(asset.inputs)
     found: list[ResolvedScoringSet] = []
@@ -189,11 +272,9 @@ def resolve_scoring_sets(
             problems.append(TRAINED_TWICE.format(parameter=parameter, model=model, count=len(sets)))
             continue
         (training,) = sets
-        own = [table for table in training.tables() if table == asset.table]
-        if own:
-            problems.append(
-                OWN_PREDICTIONS.format(parameter=training.parameter, model=model, table=own[0])
-            )
+        # Before any check whose text names a feature table, its key or its columns.
+        if any(lookup(feature.table) is None for feature in training.features):
+            problems.append(FEATURES_UNREADABLE.format(parameter=parameter, model=model))
             continue
         spine = _spine_problem(parameter, declared.spine, declared.time, lookup, environment)
         if isinstance(spine, str):
@@ -215,6 +296,14 @@ def resolve_scoring_sets(
                     column=column,
                     table=table,
                     model=model,
+                )
+            )
+            continue
+        clash = _clash(spine, training.features, lookup)
+        if clash is not None:
+            problems.append(
+                SPINE_CLASH.format(
+                    parameter=parameter, spine=declared.spine, column=clash, model=model
                 )
             )
             continue

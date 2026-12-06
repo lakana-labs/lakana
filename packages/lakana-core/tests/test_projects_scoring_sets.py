@@ -34,6 +34,7 @@ from lakana_core.projects.point_in_time import FeatureJoin
 from lakana_core.projects.project_config import ResolvedProjectConfig
 from lakana_core.projects.scoring_sets import (
     ResolvedScoringSet,
+    own_prediction_issues,
     resolve_scoring_sets,
     with_scoring_set_reads,
 )
@@ -45,6 +46,7 @@ _JOIN = FeatureJoin("gold.f", ("customer_id",), "day", None)
 _TRAINED = ResolvedTrainingSet("train", "gold.s", "as_of", (_JOIN,))
 _SCORED = ResolvedScoringSet("rows", "gold.c", None, "model", "gold.m", (_JOIN,))
 _SPINE = TargetInfo(None, (), False, ("customer_id", "as_of"))
+_FEATURES = TargetInfo("feature", ("customer_id",), False, ("customer_id", "day", "revenue"))
 
 
 def _scorer(
@@ -109,6 +111,7 @@ def _resolve(
     sets: tuple[ResolvedTrainingSet, ...] | None = (_TRAINED,),
     model: bool = True,
     spine: TargetInfo | None = _SPINE,
+    features: TargetInfo | None = _FEATURES,
 ) -> tuple[tuple[ResolvedScoringSet, ...], list[str]]:
     """Resolve a scoring asset against fixed answers.
 
@@ -122,6 +125,9 @@ def _resolve(
         Whether its model input is a model.
     spine
         What the lookup knows of the spine.
+    features
+        What the lookup knows of the feature table `gold.f`; `None` when the deployer may not
+        read it.
 
     Returns
     -------
@@ -130,7 +136,7 @@ def _resolve(
     """
     return resolve_scoring_sets(
         asset,
-        lambda name: spine if name == "gold.c" else None,
+        lambda name: {"gold.c": spine, "gold.f": features}.get(name),
         lambda name: sets,
         lambda name: model,
         "dev",
@@ -206,19 +212,59 @@ def test_a_spine_of_unknown_columns_is_left_to_the_run() -> None:
     )
 
 
-def test_scoring_with_a_model_trained_on_these_predictions_is_refused() -> None:
-    """The consumer's side of the one hop: the model's training set reads this asset's table."""
+@pytest.mark.parametrize("scoring", [True, False])
+def test_reading_a_model_trained_on_these_predictions_is_refused(scoring: bool) -> None:
+    """The consumer's side of the one hop: a plain model input, or a scoring set's model."""
     trained = dataclasses.replace(
         _TRAINED, features=(_JOIN, FeatureJoin("gold.scores", ("customer_id",), None, None))
     )
-    assert _resolve(_scorer(), sets=(trained,)) == (
-        (),
-        [
-            "Training set `train` of `gold.m` reads `gold.scores`, which scores with this "
-            "model; a model's own predictions cannot be its features: remove `gold.scores` "
-            "from the training set."
-        ],
+    asset = _scorer() if scoring else dataclasses.replace(_scorer(), scoring_sets=())
+    assert own_prediction_issues(asset, lambda name: name == "gold.m", lambda name: (trained,)) == [
+        "Training set `train` of `gold.m` reads `gold.scores`, which scores with this model; a "
+        "model's own predictions cannot be its features: remove `gold.scores` from the training "
+        "set."
+    ]
+    assert own_prediction_issues(asset, lambda name: False, lambda name: (trained,)) == []
+    assert own_prediction_issues(asset, lambda name: True, lambda name: None) == []
+
+
+def test_an_unreadable_feature_table_is_refused_before_its_name_or_key_is_told() -> None:
+    """A spine without the key gets the same words as one with it: neither is named."""
+    keyless = TargetInfo(None, (), False, ("id", "as_of"))
+    unreadable = (
+        "Scoring set `rows`: you may not read every feature table `gold.m` was trained on; ask "
+        "for READ_TABLE on the tables of its training set."
     )
+    for spine in (_SPINE, keyless):
+        found, problems = _resolve(_scorer(), spine=spine, features=None)
+        assert (found, problems) == ((), [unreadable])
+        assert "gold.f" not in problems[0] and "customer_id" not in problems[0]
+
+
+@pytest.mark.parametrize(
+    ("joins", "spine"),
+    [
+        ((_JOIN,), ("customer_id", "Revenue")),
+        ((dataclasses.replace(_JOIN, columns=("revenue",)),), ("customer_id", "REVENUE")),
+    ],
+)
+def test_a_spine_column_a_feature_gives_too_is_refused(
+    joins: tuple[FeatureJoin, ...], spine: tuple[str, ...]
+) -> None:
+    trained = dataclasses.replace(_TRAINED, features=joins)
+    found, problems = _resolve(_scorer(), sets=(trained,), spine=TargetInfo(None, (), False, spine))
+    assert found == ()
+    assert problems == [
+        f"Scoring set `rows`: `gold.c` has a column `{spine[1]}`, and so do the features of "
+        "`gold.m`; the scoring set would hold it twice: rename the column in the spine's asset, "
+        "or score from a spine without it."
+    ]
+
+
+def test_a_feature_table_of_unknown_columns_is_left_to_the_run() -> None:
+    unknown = TargetInfo("feature", ("customer_id",), False, None)
+    spine = TargetInfo(None, (), False, ("customer_id", "revenue"))
+    assert _resolve(_scorer(), spine=spine, features=unknown)[1] == []
 
 
 def test_the_scoring_tables_are_read_before_the_asset() -> None:
@@ -513,3 +559,33 @@ def test_a_scoring_set_whose_model_input_is_gone_is_skipped() -> None:
     """The parser refuses such an asset; a hand-built one resolves to nothing, without an error."""
     asset = dataclasses.replace(_scorer(), inputs=())
     assert _resolve(asset) == ((), [])
+
+
+def test_a_plain_model_input_trained_on_these_predictions_is_refused_one_hop_away(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """Another repository's model trains on `gold.scores`; this project reads it plainly."""
+    trains = dataclasses.replace(
+        _model(), training_sets=_trains("gold.s", "gold.scores.score").training_sets
+    )
+    trained = dataclasses.replace(
+        _TRAINED, features=(FeatureJoin("gold.scores", ("customer_id",), None, ("score",)),)
+    )
+    other = build_manifest(
+        [_spine_fact(), trains],
+        build_graph([_spine_fact(), trains]),
+        ResolvedProjectConfig(),
+        training_sets={"gold.m": (trained,)},
+    )
+    _deployed_manifest(session, principal, _repo(session, "other"), other)
+    service = DeployService(session, AllowAllAuthorization())
+    plain = _python("gold.scores", {"model": "gold.m"})
+    resolved, issues = service.resolve_scoring_sets(
+        principal, "dev", _repo(session).id, [plain], training_sets={}, models=frozenset({"gold.m"})
+    )
+    assert resolved == {}
+    assert [i.message for i in issues] == [
+        "Training set `train` of `gold.m` reads `gold.scores`, which scores with this model; a "
+        "model's own predictions cannot be its features: remove `gold.scores` from the training "
+        "set."
+    ]

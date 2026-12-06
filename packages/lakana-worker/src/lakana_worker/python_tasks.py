@@ -319,6 +319,12 @@ SCORING_TABLE_NOT_DEPLOYED = (
     "version"
 )
 """Why a scoring set whose model version was trained on another table fails (code changed)."""
+SCORING_TABLE_HIDDEN = (
+    "{name} version {version} was trained on a table this deploy of {asset} does not read; "
+    "deploy the repository of {asset} again so that its scoring set reads the features of this "
+    "version"
+)
+"""`SCORING_TABLE_NOT_DEPLOYED` for a table the run principal may not read: it is not named."""
 SCORING_COLUMN_GONE = (
     "{name} version {version} was trained on {table}.{column}, which {table} no longer has; "
     "restore the column, or train the model again without it"
@@ -2901,7 +2907,8 @@ class PythonRuntime:
         Raises
         ------
         TaskFailure
-            Permanent with `SCORING_TABLE_NOT_DEPLOYED`, `SCORING_COLUMN_GONE` or
+            Permanent with `SCORING_TABLE_NOT_DEPLOYED` (`SCORING_TABLE_HIDDEN` for a table the
+            run principal may not read), `SCORING_COLUMN_GONE` or
             `SCORING_FEATURE_UNKNOWN` (code changed), or the text `point_in_time_sql` refuses;
             transient when a feature table cannot be read from storage.
         """
@@ -2915,11 +2922,12 @@ class PythonRuntime:
             for table, (key, time, columns) in placed.items():
                 join = deployed.get(table)
                 if join is None or join.key != key or join.time != time:
-                    raise TaskFailure(
-                        FailureKind.PERMANENT,
-                        SCORING_TABLE_NOT_DEPLOYED.format(**said, table=table, asset=asset),
-                        FailureCode.CODE_CHANGED,
+                    text = (
+                        SCORING_TABLE_NOT_DEPLOYED.format(**said, table=table, asset=asset)
+                        if may_read(table)
+                        else SCORING_TABLE_HIDDEN.format(**said, asset=asset)
                     )
+                    raise TaskFailure(FailureKind.PERMANENT, text, FailureCode.CODE_CHANGED)
                 _check_columns_kept(catalog, principal, environment, table, columns, said, may_read)
                 joins.append(FeatureJoin(table, key, time, tuple(columns)))
             try:

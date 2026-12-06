@@ -6853,3 +6853,22 @@ def test_another_library_version_warns_once_in_the_log(
     assert (
         err.count("gold.m version 3 was trained with scikit-learn 1.5.2; this task has 1.6.0") == 1
     )
+
+
+@pytest.mark.parametrize("second", ["tenure", "TENURE"])
+def test_a_scoring_set_column_given_twice_is_refused_for_good(world: _World, second: str) -> None:
+    """A spine column named like a feature fails in words, never in Polars', and for good."""
+    overrides = _scoring_world(world, "return rows")
+    world.client.queries.results[_SCORE_SQL] = pa.Table.from_arrays(
+        [pa.array(["c"]), pa.array([1.0]), pa.array([2.0]), pa.array([3.0])],
+        names=["customer_id", "tenure", "plan", second],
+    )
+    assert world.run(**overrides) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("inputs", False)
+    assert record["message"] == (
+        f"Scoring set `rows`: column `{second}` appears more than once (from the spine and the "
+        "model's features); rename the column in the spine's asset, or score from a spine "
+        "without it"
+    )
+    assert world.client.tables.calls == []

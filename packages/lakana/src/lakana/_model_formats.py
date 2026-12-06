@@ -390,6 +390,11 @@ LIBRARY_DIFFERS = (
 """The warning when the task's library version is not the one the version was trained with."""
 LOAD_FAILED = "loading {name} version {version} ({format}) failed: {reason}"
 """Why a version the library could not read is not loaded."""
+FORMAT_NOT_KNOWN = (
+    "{name} version {version} is stored in a format this lakana does not know ({format}); lock "
+    "the project with the lakana of the server's release and deploy again"
+)
+"""Why a version of a format outside `MODEL_FORMATS` is not loaded; nothing is imported for it."""
 NOT_ONE_FILE = "{name} version {version} is not one model file; it cannot be loaded as a model"
 """Why a version that is a directory is not loaded."""
 
@@ -488,10 +493,13 @@ def load_model(
     Raises
     ------
     ValueError
-        `PICKLE_NOT_ALLOWED`, `NOT_ONE_FILE`, `LOAD_NEEDS_PACKAGE`, `UNTRUSTED_TYPES` (after
+        `FORMAT_NOT_KNOWN` before anything is imported, `PICKLE_NOT_ALLOWED`, `NOT_ONE_FILE`,
+        `LOAD_NEEDS_PACKAGE`, `UNTRUSTED_TYPES` (after
         ``loading <name> version <version>: ``) or `LOAD_FAILED` with the library's reason.
     """
     said = {"name": name, "version": version}
+    if format not in MODEL_FORMATS:
+        raise ValueError(FORMAT_NOT_KNOWN.format(**said, format=ascii(format)[:40]))
     if format == "pickle" and not allow_pickle:
         raise ValueError(PICKLE_NOT_ALLOWED.format(**said))
     if not path.is_file():
@@ -512,6 +520,7 @@ def load_model(
             return importlib.import_module("lightgbm").Booster(model_file=str(path))
         if format == "xgboost":
             return _load_xgboost(path, model_class)
+        # Only "pickle" is left: every other value was refused before anything was imported.
         with path.open("rb") as file:
             return pickle.load(file)  # nosec B301 -- only with the project's models.load_pickle
     except ValueError as exc:

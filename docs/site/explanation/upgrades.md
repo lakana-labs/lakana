@@ -233,6 +233,15 @@ server and every worker first, and lock the project with the `lakana` of this re
 whose `lakana.yaml` declares the new `models:` section deploys version 17 too. `output="artifact"`
 is unchanged, and so is every other project's manifest and every other task's description.
 
+### A project version no longer shows a training set's tables to a reader who may not read them
+
+A reader of a project version who may not read one of an asset's tables got the asset's entry
+without its SQL, references and inputs, but with its `training_sets`, which name the same tables.
+From 0.24.0, which added training sets, until this release such a reader could see the names of the
+spine and feature tables there. The entry now leaves out `training_sets`, `scoring_sets` and
+`model_pins` with the references. Nothing to do; a reader who may read every table sees them as
+before.
+
 ### Score with a model's features
 
 A Python asset can read a model as an input (`inputs={"model": "gold.churn_model"}`, or pinned to

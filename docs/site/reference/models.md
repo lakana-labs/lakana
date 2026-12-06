@@ -190,6 +190,7 @@ says so once and the model is loaded: ``gold.churn_model version 3 was trained w
 | `loading <name> version <version>: the model holds types that skops loads only when trusted: <types>. ...` | List the types in this project's `models.skops_trusted`. |
 | `loading <name> version <version> (<format>) failed: <reason>` | The library could not read the file; train the model again. |
 | `<name> version <version> is not one model file; it cannot be loaded as a model` | A version of a model is one file; train the model again. |
+| `<name> version <version> is stored in a format this lakana does not know (<format>); lock the project with the lakana of the server's release and deploy again` | Nothing is imported for it; lock with the server's release. |
 
 Before the task starts, the worker fails it for good (`upstream_missing` or `code_changed`) with:
 
@@ -254,8 +255,9 @@ builds the join with exactly those columns.
 | ``Scoring set `<parameter>`: `<name>` is trained from <n> training sets, so Lakana cannot tell which features to join; read the rows to score as a plain input and select model.feature_names.`` | The model asset declares several. |
 | ``Scoring set `<parameter>`: spine `<spine>` does not exist in environment `<env>`, or you may not read it; build it first, or ask for READ_TABLE on it.`` | The spine is missing or unreadable. |
 | ``Scoring set `<parameter>`: `<spine>` has no column `<column>`, the key of the feature table `<table>` that `<name>` was trained on; give the spine the column.`` | The spine lacks a key column. |
-| ``Scoring set `<parameter>`: you may not read every feature table `<name>` was trained on; ask for READ_TABLE on the tables of its training set.`` | A feature table the deployer may not read; it is not named. |
-| ``Training set `<parameter>` of `<model>` reads `<table>`, which scores with this model; a model's own predictions cannot be its features: remove `<table>` from the training set.`` | A model trained on its own scores: in this project, or one hop into another repository, from either side. |
+| ``Scoring set `<parameter>`: you may not read every feature table `<name>` was trained on; ask for READ_TABLE on the tables of its training set.`` | A feature table the deployer may not read; it is not named, nor is its key. Checked before any message that names a feature table. |
+| ``Scoring set `<parameter>`: `<spine>` has a column `<column>`, and so do the features of `<name>`; the scoring set would hold it twice: rename the column in the spine's asset, or score from a spine without it.`` | A spine column named like a feature column, ignoring case, when the deploy knows both tables' columns. |
+| ``Training set `<parameter>` of `<model>` reads `<table>`, which scores with this model; a model's own predictions cannot be its features: remove `<table>` from the training set.`` | A model trained on its own scores: in this project, or one hop into another repository, from either side (the model's deploy, or the deploy of an asset that reads the model, plainly or through a scoring set). |
 
 `model=` that is no input of the asset, and the spine and time rules of `training_set`, are
 refused by `lakana.scoring_set` and `@asset` themselves, with the same words at deploy.
@@ -265,9 +267,14 @@ what the deploy froze:
 
 | Message | What to do |
 |---|---|
-| `<name> version <version> was trained on <table>, which this deploy of <asset> does not read; deploy the repository of <asset> again so that its scoring set reads the features of this version` | Deploy the scoring repository again after the model's training set changed. |
+| `<name> version <version> was trained on <table>, which this deploy of <asset> does not read; deploy the repository of <asset> again so that its scoring set reads the features of this version` | Deploy the scoring repository again after the model's training set changed. A table the run principal may not read is not named: `... was trained on a table this deploy of <asset> does not read; ...`. |
 | `<name> version <version> was trained on <table>.<column>, which <table> no longer has; restore the column, or train the model again without it` | As it says. |
 | `<name> version <version> takes the feature <column>, which no table of its training set gives, so Lakana cannot join it; train the model again from a training set` | The version was trained without a training set. |
+
+A spine column that the version's features hold too (a column added since the deploy, or one the
+deploy could not see) fails the task for good at phase `inputs`: ``Scoring set `<parameter>`:
+column `<column>` appears more than once (from the spine and the model's features); rename the
+column in the spine's asset, or score from a spine without it``.
 
 A failed read names the scoring set's tables:
 `reading input 'rows' (scoring set of gold.customer_features, silver.customers) failed: ...`. The

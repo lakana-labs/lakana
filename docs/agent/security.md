@@ -3002,9 +3002,14 @@ mint and invalidates a running token. Pins: `test_a_hostile_feature_name_is_quot
 `resolve_scoring_sets`).** A pin is checked against the environment's live model versions only
 when the deployer may read the model; otherwise the same text is given, so it reveals nothing. A
 scoring set takes another repository's training set only when the deployer may read the model, and
-refuses (without naming it) a feature table the deployer may not read. A model whose training set
-reads a table that scores with it is refused, in the project and one hop into another repository's
-current manifest, from both sides (`OWN_PREDICTIONS`).
+refuses (without naming it or its key) a feature table the deployer may not read, before any check
+whose text names a feature table, its key or its columns. A model whose training set reads a table
+that scores with it is refused, in the project and one hop into another repository's current
+manifest, from both sides (`OWN_PREDICTIONS`): at the model's deploy, and at the deploy of an asset
+that reads the model, plainly or through a scoring set (`own_prediction_issues`). The worker names
+a version's table only to a run principal who may read it (`SCORING_TABLE_HIDDEN`). A spine column
+named like a feature is refused at deploy when both tables' columns are known, and by the harness
+for good (`ScoringSetRefused`) otherwise.
 
 ## Table writes sent in parts (#22)
 ## Table writes sent in parts (#22)

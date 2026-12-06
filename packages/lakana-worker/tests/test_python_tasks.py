@@ -10102,3 +10102,21 @@ def test_a_scoring_set_the_join_refuses_fails_in_words(py: PyWorld) -> None:
     task, message = _fails(py, py.engine(_refused))
     assert task.failure_code == "query_invalid"
     assert "comes from both the spine" in message
+
+
+def test_a_version_trained_on_a_table_the_run_principal_may_not_read_does_not_name_it(
+    py: PyWorld,
+) -> None:
+    moved = [{**_TRAINED_ON[0], "tables": [{**_TRAINED_ON[0]["tables"][0], "table": "bronze.new"}]}]
+    _model_version(py, training=moved)
+    _scoring(py)
+    engine = py.engine(_refused)
+    denier = _DenyRead("new")
+    engine.authz_factory = lambda _session: denier
+    task, message = _fails(py, engine)
+    assert (task.status, task.failure_code) == (TaskStatus.FAILED, "code_changed")
+    assert message == (
+        "models.churn version 1 was trained on a table this deploy of gold.scores does not read; "
+        "deploy the repository of gold.scores again so that its scoring set reads the features of "
+        "this version"
+    )

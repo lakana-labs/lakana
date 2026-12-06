@@ -280,6 +280,11 @@ _TRAINING_SET_SIZE_HINTS = {
     "out_of_memory": _TRAINING_SET_MEMORY_HINT,
 }
 """The hint for a training-set read that was too large or ran out of memory, by its cause."""
+SCORING_SET_DUPLICATE = (
+    "Scoring set `{parameter}`: column `{column}` appears more than once (from the spine and the "
+    "model's features); rename the column in the spine's asset, or score from a spine without it"
+)
+"""Why a scoring set's rows that hold a column twice are refused."""
 TRAINING_SET_DUPLICATE = (
     "Training set `{parameter}`: column `{column}` appears more than once (from the spine and a "
     "feature table, or from two feature tables); take the columns you need by name "
@@ -339,6 +344,10 @@ class AssetLoadError(Exception):
 
 class TrainingSetRefused(InputError):
     """A training set's read gave a result the function cannot get. Not retryable."""
+
+
+class ScoringSetRefused(InputError):
+    """A scoring set's read gave a column twice: every attempt repeats it. Not retryable."""
 
 
 class ModelRefused(InputError):
@@ -401,6 +410,7 @@ def _retryable(phase: str, cause: BaseException) -> bool:
         UploadRefused,
         WorkspaceError,
         TrainingSetRefused,
+        ScoringSetRefused,
         ModelRefused,
     )
     if isinstance(cause, permanent) or phase == "validate":
@@ -1818,7 +1828,8 @@ def _frame(
         Whether the read is a training set's: a column name it holds twice (ignoring case) is
         refused in words.
     ordered
-        A scoring set's feature columns: they come last, in this order, after the spine's.
+        A scoring set's feature columns: they come last, in this order, after the spine's. A
+        column the rows hold twice (ignoring case) is refused in words.
 
     Returns
     -------
@@ -1829,13 +1840,19 @@ def _frame(
     ------
     TrainingSetRefused
         If a training set's rows hold a column name twice.
+    ScoringSetRefused
+        If a scoring set's rows hold a column name twice.
     """
     import polars as pl  # lazy: the SDK works without the assets extra
 
-    if training_set:
+    if training_set or ordered:
         seen: set[str] = set()
         for name in arrow.column_names:
             if name.casefold() in seen:
+                if ordered:
+                    raise ScoringSetRefused(
+                        SCORING_SET_DUPLICATE.format(parameter=parameter, column=name)
+                    )
                 raise TrainingSetRefused(
                     TRAINING_SET_DUPLICATE.format(parameter=parameter, column=name)
                 )

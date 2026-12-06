@@ -542,3 +542,21 @@ def test_another_library_version_warns_once(monkeypatch: pytest.MonkeyPatch) -> 
     assert library_warning("gold.m", 3, "lightgbm", "4.5.0") is None
     assert library_warning("gold.m", 3, None, "1.0") is None
     assert library_warning("gold.m", 3, "scikit-learn", None) is None
+
+
+@pytest.mark.parametrize("format", ["os", "pickle5", "PICKLE", "", "skops.io"])
+def test_a_format_outside_the_list_is_refused_before_anything_is_imported(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, format: str
+) -> None:
+    _never_unpickled(monkeypatch)
+    imported: list[str] = []
+    monkeypatch.setattr("importlib.import_module", lambda name: imported.append(name))
+    path = tmp_path / "model.bin"
+    path.write_bytes(pickle.dumps({"weights": [1]}))
+    with pytest.raises(ValueError) as refused:
+        _load(path, format, allow_pickle=True)
+    assert str(refused.value) == (
+        f"gold.m version 3 is stored in a format this lakana does not know ({format!a}); "
+        "lock the project with the lakana of the server's release and deploy again"
+    )
+    assert imported == []

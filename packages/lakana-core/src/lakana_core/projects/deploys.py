@@ -204,6 +204,7 @@ from lakana_core.projects.scoring_sets import (
     PIN_MISSING,
     PIN_NOT_A_MODEL,
     ResolvedScoringSet,
+    own_prediction_issues,
     resolve_scoring_sets,
 )
 from lakana_core.projects.source_map import GATE_VERSION, ProjectFileRecord, write_source_map
@@ -4360,7 +4361,9 @@ class DeployService:
 
         A model of the project gives the training set this deploy resolved; another
         repository's model gives the one its current manifest records, and only when `p` may
-        read the model. Every feature table must be one `p` may read.
+        read the model. Every feature table must be one `p` may read. An asset that reads
+        another repository's model (plainly or through a scoring set) whose training set reads
+        the asset's own table is refused (`own_prediction_issues`).
 
         Parameters
         ----------
@@ -4383,7 +4386,7 @@ class DeployService:
             Table → its resolved scoring sets (only tables that have one), and one issue per
             problem, at the asset's decorator.
         """
-        if not any(asset.scoring_sets for asset in assets):
+        if not models:
             return {}, []
         env = self._environment(environment)
         elsewhere = self._elsewhere_entries(env.id, repository_id)
@@ -4423,6 +4426,22 @@ class DeployService:
             """
             if name in own:
                 return training_sets.get(name, ())
+            return elsewhere_producer(name)
+
+        def elsewhere_producer(name: str) -> Sequence[ResolvedTrainingSet] | None:
+            """Find the training sets another repository's current deploy records for a model.
+
+            Parameters
+            ----------
+            name
+                The model's dotted name.
+
+            Returns
+            -------
+            sequence or None
+                Its recorded training sets; `None` when no other repository produces it, or its
+                entry cannot be read.
+            """
             entry = elsewhere.get(name)
             stored = entry_training_sets(entry) if entry is not None else None
             return None if stored is None else tuple(stored.values())
@@ -4433,13 +4452,8 @@ class DeployService:
             found, problems = resolve_scoring_sets(
                 asset, lookup, producer, readable_model, environment
             )
-            for scoring in found:
-                if any(lookup(feature.table) is None for feature in scoring.features):
-                    problems.append(
-                        f"Scoring set `{scoring.parameter}`: you may not read every feature "
-                        f"table `{scoring.model}` was trained on; ask for READ_TABLE on the "
-                        "tables of its training set."
-                    )
+            # In this project the producer's side refuses the loop (`resolve_training_sets`).
+            problems += own_prediction_issues(asset, readable_model, elsewhere_producer)
             line = asset.block_line or asset.body_line
             issues.extend(ProjectIssue(asset.path, line, message) for message in problems)
             if found and not problems:
