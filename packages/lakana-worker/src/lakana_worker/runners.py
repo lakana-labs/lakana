@@ -821,7 +821,7 @@ def _outcome_from(
         The outcome.
     """
     if record is not None and record["status"] == "succeeded" and (code == 0 or stopped):
-        if record.get("output") == "artifact":
+        if record.get("output") in ("artifact", "model"):
             return RunOutcome(succeeded=True)
         snapshot, rows = record.get("snapshot_id"), record["rows"]
         return RunOutcome(

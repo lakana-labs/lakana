@@ -2410,6 +2410,13 @@ def test_an_artifact_outcome_claims_no_row_count_or_snapshot() -> None:
     assert not hasattr(outcome, "version")  # the worker reads the version from the catalog
 
 
+def test_a_model_outcome_claims_no_row_count_or_snapshot() -> None:
+    outcome = _outcome(
+        {"status": "succeeded", "output": "model", "version": 3, "manifest_sha256": _DIGEST}
+    )
+    assert (outcome.succeeded, outcome.rows, outcome.snapshot_id) == (True, None, None)
+
+
 def test_a_table_record_with_artifact_fields_claims_no_version() -> None:
     outcome = _outcome(
         {
