@@ -8,6 +8,7 @@ import errno
 import io
 import json
 import os
+import pickle  # nosec B403 -- writes the test's own model files
 import re
 import shutil
 import signal
@@ -21,7 +22,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import polars as pl
 import pyarrow as pa
@@ -43,6 +44,8 @@ from lakana._models import (
     ArtifactVersion,
     HistoryResult,
     MergeResult,
+    ModelFeature,
+    ModelVersion,
     WriteResult,
 )
 from lakana.errors import (
@@ -64,6 +67,7 @@ from lakana.runner import (
     TRAINING_SET_DUPLICATE,
     AssetLoadError,
     FeatureColumns,
+    ScoringSetRead,
     TaskDescription,
     TrainingSetRead,
     _import_dependencies,
@@ -450,6 +454,36 @@ class _Models:
         self.artifacts = artifacts
         self.records: list[dict[str, Any]] = []
         self.refusal: Exception | None = None
+        self.stored: dict[tuple[str, int], object] = {}
+        self.asked: list[tuple[str, str, int | None]] = []
+
+    def version(self, environment: str, qualified_name: str, version: int | None = None) -> object:
+        """Hand back a stored model version's record, or raise the stored error.
+
+        Parameters
+        ----------
+        environment
+            The environment.
+        qualified_name
+            The model.
+        version
+            The version.
+
+        Returns
+        -------
+        object
+            The scripted `ModelVersion`.
+
+        Raises
+        ------
+        Exception
+            The scripted error.
+        """
+        self.asked.append((environment, qualified_name, version))
+        found = self.stored[qualified_name, cast("int", version)]
+        if isinstance(found, Exception):
+            raise found
+        return found
 
     def store(
         self,
@@ -3360,7 +3394,10 @@ _ARTIFACT_INPUT = {
         ({"version": 2.0}, "expected a version 2, 3, 4, 5, 6 or 7 document"),
         ({"version": True}, "expected a version 2, 3, 4, 5, 6 or 7 document"),
         ({"version": "2"}, "expected a version 2, 3, 4, 5, 6 or 7 document"),
-        ({"output": "model"}, "output 'model' comes in a version 7 document, and only it"),
+        ({"output": "model"}, "output 'model' comes in a version 7 document only"),
+        ({"input_kinds": {"obs": "model"}}, "input_kinds must map each input"),
+        ({"scoring_sets": {}}, "scoring_sets is for a version 7 document only"),
+        ({"load_pickle": []}, "load_pickle is for a version 7 document only"),
         ({"output": "models"}, "output must be 'table', 'artifact' or 'model'"),
         ({"output": None}, "output must be 'table', 'artifact' or 'model'"),
         ({"output": ["table"]}, "output must be 'table', 'artifact' or 'model'"),
@@ -6044,6 +6081,8 @@ def _v7(**overrides: object) -> dict[str, object]:
         "output": "model",
         "table": "models.churn",
         "skops_trusted": [],
+        "scoring_sets": {},
+        "load_pickle": [],
         "training_sets": {
             "train": {
                 "sql": _TS_SQL,
@@ -6129,8 +6168,7 @@ def test_a_version_7_description_is_read(world: _World) -> None:
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
-        ({"version": 6}, "output 'model' comes in a version 7 document, and only it"),
-        ({"output": "artifact"}, "output 'model' comes in a version 7 document, and only it"),
+        ({"version": 6}, "output 'model' comes in a version 7 document only"),
         ({"skops_trusted": "mine.Clip"}, "skops_trusted must be a list of type names"),
         ({"skops_trusted": [""]}, "skops_trusted must be a list of type names"),
         ({"skops_trusted": 3}, "skops_trusted must be a list of type names"),
@@ -6543,3 +6581,275 @@ def test_a_model_commit_another_attempt_may_pass_is_retried(
     assert world.run(**_v7()) == 1
     record = world.record()
     assert (record["phase"], record["retryable"]) == ("upload", True)
+
+
+_SCORE_SQL = 'SELECT s.*, f0."plan", f0."tenure"\nFROM "gold"."customers" AS s'
+"""The scoring set's read, as the worker would have built it."""
+_SCORE_ROWS = pa.table(
+    {
+        "customer_id": pa.array([1, 2], pa.int64()),
+        "plan": pa.array([1.0, 2.0]),
+        "tenure": pa.array([10.0, 20.0]),
+    }
+)
+
+
+def _model_version(**changes: object) -> ModelVersion:
+    """Build the record of `gold.m` version 3, stored with pickle.
+
+    Parameters
+    ----------
+    **changes
+        Fields to replace.
+
+    Returns
+    -------
+    ModelVersion
+        The record.
+    """
+    artifact = ArtifactVersion(
+        version=3,
+        manifest_sha256="a" * 64,
+        size_bytes=1,
+        file_count=1,
+        is_directory=False,
+        task_run_id=None,
+        run_id=None,
+        project_version_id=None,
+        commit_sha=None,
+        created_by=None,
+        created_at="2026-12-06T10:00:00Z",
+        deleted_at=None,
+        deleted_by=None,
+    )
+    fields: dict[str, Any] = {
+        "artifact": artifact,
+        "format": "pickle",
+        "runs_code": True,
+        "library": None,
+        "library_version": None,
+        "features": (ModelFeature("tenure", "double"), ModelFeature("plan", "double")),
+        "params": {"C": 1.0},
+        "metrics": {"auc": 0.9},
+    }
+    fields.update(changes)
+    return ModelVersion(**fields)
+
+
+def _scoring_world(
+    world: _World, body: str, *, load_pickle: bool = True, batched: int | None = None
+) -> dict[str, object]:
+    """Write an asset that scores `rows` with `model`; script the model and the read.
+
+    Parameters
+    ----------
+    world
+        The world.
+    body
+        The function's body.
+    load_pickle
+        Whether the project lets the task load `gold.m` when stored with pickle.
+    batched
+        The rows of one batch of `rows`, or `None` to read it whole.
+
+    Returns
+    -------
+    dict
+        The description overrides: version 7, a model input and a scoring set.
+    """
+    rows = "lakana.scoring_set(spine='gold.customers', model='model')"
+    if batched is not None:
+        rows = f"lakana.batched({rows}, rows={batched})"
+    _write_asset(
+        world,
+        body,
+        signature="model, rows",
+        inputs=f"inputs={{'model': 'gold.m', 'rows': {rows}}}",
+    )
+    path = world.root / "assets" / "gold" / "scores.py"
+    path.write_text("import lakana\n" + path.read_text())
+    world.client.artifacts.files["model"] = pickle.dumps({"weights": [1, 2]})
+    world.client.models.stored["gold.m", 3] = _model_version()
+    world.client.queries.results[_SCORE_SQL] = _SCORE_ROWS
+    return {
+        **_v6("replace", batched={} if batched is None else {"rows": batched}, yields=False),
+        "version": 7,
+        "inputs": {"model": "gold.m"},
+        "input_kinds": {"model": "model"},
+        "input_versions": {"model": 3},
+        "skops_trusted": [],
+        "load_pickle": ["gold.m"] if load_pickle else [],
+        "scoring_sets": {
+            "rows": {
+                "sql": _SCORE_SQL,
+                "tables": ["gold.customers", "gold.f"],
+                "model": "model",
+                "columns": ["tenure", "plan"],
+            }
+        },
+    }
+
+
+def test_a_scoring_description_is_read(world: _World) -> None:
+    overrides = _scoring_world(world, "return rows")
+    description = parse_description(world.description(**overrides))
+    assert description.output == "table"
+    assert description.scoring_sets == {
+        "rows": ScoringSetRead(
+            _SCORE_SQL, ("gold.customers", "gold.f"), "model", ("tenure", "plan")
+        )
+    }
+    assert description.load_pickle == ("gold.m",)
+    assert description.input_versions == {"model": 3}
+
+
+_SS_SHAPE = "scoring_sets must map each scoring set's parameter"
+
+
+@pytest.mark.parametrize(
+    ("change", "fragment"),
+    [
+        ({"scoring_sets": None}, _SS_SHAPE),
+        ({"scoring_sets": []}, _SS_SHAPE),
+        ({"scoring_sets": {"rows": "SELECT 1"}}, _SS_SHAPE),
+        ({"scoring_sets": {"rows": {"sql": _SCORE_SQL}}}, _SS_SHAPE),
+        ({"scoring_sets": {"model": None}}, _SS_SHAPE),
+        ("sql", _SS_SHAPE),
+        ("tables", _SS_SHAPE),
+        ("columns", _SS_SHAPE),
+        ("model", _SS_SHAPE),
+        ("parameter", _SS_SHAPE),
+        ({"load_pickle": None}, "load_pickle must be a list of model names"),
+        ({"load_pickle": [""]}, "load_pickle must be a list of model names"),
+        ({"input_versions": {}}, "input_versions must give a version for each artifact and model"),
+    ],
+)
+def test_a_scoring_description_checks_its_fields(
+    world: _World, change: dict[str, object] | str, fragment: str
+) -> None:
+    overrides = _scoring_world(world, "return rows")
+    read = cast("dict[str, dict[str, object]]", overrides["scoring_sets"])["rows"]
+    if change == "sql":
+        overrides["scoring_sets"] = {"rows": {**read, "sql": ""}}
+    elif change == "tables":
+        overrides["scoring_sets"] = {"rows": {**read, "tables": []}}
+    elif change == "columns":
+        overrides["scoring_sets"] = {"rows": {**read, "columns": "tenure"}}
+    elif change == "model":
+        overrides["scoring_sets"] = {"rows": {**read, "model": "other"}}
+    elif change == "parameter":
+        overrides["scoring_sets"] = {"model": read}
+    else:
+        overrides.update(cast("dict[str, object]", change))
+    with pytest.raises(ValueError, match=fragment) as caught:
+        parse_description(world.description(**overrides))
+    assert "SELECT" not in str(caught.value)
+
+
+def test_a_model_input_arrives_loaded_with_its_features(world: _World) -> None:
+    body = (
+        "assert isinstance(model, lakana.Model)\n"
+        "assert model.model == {'weights': [1, 2]}\n"
+        "assert model.feature_names == ('tenure', 'plan')\n"
+        "assert (model.version, model.format, model.runs_code) == (3, 'pickle', True)\n"
+        "assert (model.params, model.metrics) == ({'C': 1.0}, {'auc': 0.9})\n"
+        "assert model.features[0] == lakana.Feature('tenure', 'double')\n"
+        "return rows.select('customer_id')"
+    )
+    overrides = _scoring_world(world, body)
+    assert world.run(**overrides) == 0, world.record()
+    assert world.client.models.asked == [("dev", "gold.m", 3)]
+    (download,) = world.client.artifacts.downloads
+    assert (download["artifact"], download["version"], download["read_only"]) == (
+        "gold.m",
+        3,
+        True,
+    )
+
+
+def test_a_scoring_set_reaches_the_function_with_the_feature_columns(world: _World) -> None:
+    """The spine's columns, then the version's features in its order (not the read's)."""
+    body = (
+        "assert rows.columns == ['customer_id', 'tenure', 'plan'], rows.columns\n"
+        "return rows.select('customer_id', score=pl.col('tenure') * 2)"
+    )
+    overrides = _scoring_world(world, body)
+    assert world.run(**overrides) == 0, world.record()
+    assert (_SCORE_SQL, "dev") in world.client.queries.submitted
+    (call,) = world.client.tables.calls
+    assert call["data"].to_pydict() == {"customer_id": [1, 2], "score": [20.0, 40.0]}  # ty: ignore[missing-attribute]
+
+
+def test_a_batched_scoring_set_arrives_in_parts(world: _World) -> None:
+    body = (
+        "seen = [frame.columns for frame in rows]\n"
+        "assert seen == [['customer_id', 'tenure', 'plan']] * 2, seen\n"
+        "return pl.DataFrame({'parts': [len(seen)]})"
+    )
+    overrides = _scoring_world(world, body, batched=1000)
+    world.client.queries.results[_SCORE_SQL] = [_SCORE_ROWS, _SCORE_ROWS]
+    assert world.run(**overrides) == 0, world.record()
+    assert world.client.queries.batch_rows[-1] == 1000
+
+
+def test_lineage_names_the_model_version_and_the_scoring_tables(world: _World) -> None:
+    overrides = _scoring_world(world, "return rows")
+    assert world.run(**overrides) == 0, world.record()
+    (call,) = world.client.tables.calls
+    assert call["sources"] == ["gold.customers", "gold.f", "gold.m"]
+    assert call["source_versions"] == {"gold.m": 3}
+
+
+def test_a_pickle_is_not_fetched_without_the_projects_opt_in(world: _World) -> None:
+    overrides = _scoring_world(world, "return rows", load_pickle=False)
+    assert world.run(**overrides) == 1
+    record = world.record()
+    assert record["phase"] == "inputs"
+    assert record["retryable"] is False
+    assert record["message"] == (
+        "gold.m version 3 is stored with pickle, which runs code when it is loaded. If you "
+        "trust everyone who can deploy the asset that trains it, add gold.m to "
+        "models.load_pickle in this project's lakana.yaml and deploy"
+    )
+    assert world.client.artifacts.downloads == []
+    assert world.client.tables.calls == []
+
+
+def test_a_model_that_cannot_be_loaded_fails_at_inputs(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    overrides = _scoring_world(world, "return rows")
+    world.client.models.stored["gold.m", 3] = _model_version(format="lightgbm", runs_code=False)
+    monkeypatch.setitem(sys.modules, "lightgbm", None)
+    assert world.run(**overrides) == 1
+    record = world.record()
+    assert record["retryable"] is False
+    assert record["phase"] == "inputs"
+    assert record["message"] == (
+        "loading gold.m version 3 (lightgbm) needs the package lightgbm; add it to the "
+        "project's dependencies and run `uv lock`"
+    )
+
+
+def test_a_model_record_that_cannot_be_read_fails_at_inputs(world: _World) -> None:
+    overrides = _scoring_world(world, "return rows")
+    world.client.models.stored["gold.m", 3] = NotFound("no such version", status=404)
+    assert world.run(**overrides) == 1
+    record = world.record()
+    assert record["phase"] == "inputs"
+    assert record["message"] == "reading input 'model' (gold.m, version 3) failed: no such version"
+
+
+def test_another_library_version_warns_once_in_the_log(
+    world: _World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    overrides = _scoring_world(world, "return rows")
+    world.client.models.stored["gold.m", 3] = _model_version(
+        library="scikit-learn", library_version="1.5.2"
+    )
+    monkeypatch.setattr("importlib.metadata.version", lambda name: "1.6.0")
+    assert world.run(**overrides) == 0, world.record()
+    err = capsys.readouterr().err
+    assert (
+        err.count("gold.m version 3 was trained with scikit-learn 1.5.2; this task has 1.6.0") == 1
+    )
