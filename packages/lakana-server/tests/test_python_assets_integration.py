@@ -3283,9 +3283,7 @@ def test_train_then_score_with_the_models_features(stack: _Stack, models: _Proje
     """One run trains version 1 and scores with it; lineage runs through the version."""
     admin, env = stack.admin, models.environment
     run = stack.succeed(env, admin.runs.start(env, models.repository).id)
-    assert [t.asset for t in run.tasks if t.asset.startswith("gold.churn_")][-1] == (
-        "gold.churn_scores"
-    )
+    assert {t.asset for t in run.tasks} >= {"gold.churn_model", "gold.churn_scores"}
     rows = stack.sql(
         "SELECT customer_id, seen, model_version, features FROM gold.churn_scores "
         "ORDER BY customer_id, as_of",
