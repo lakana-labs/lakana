@@ -183,6 +183,8 @@ nav:
           - reference/compose-bundle.md
           - reference/network-settings.md
           - reference/log-events.md
+      - Compatibility:
+          - reference/stability.md
       - API reference:
           # generated:begin api-nav — written by scripts/generate_reference.py; do not edit by hand
           - Command line:

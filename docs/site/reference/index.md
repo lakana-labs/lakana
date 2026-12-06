@@ -53,10 +53,14 @@ Reference states exact facts, to look up, and does not teach.
 - [Network settings of the worker](network-settings.md): git and webhook proxies and CA files.
 - [Log events](log-events.md): the stable codes (`event=<code>`) of the log lines worth an alert, what each means and what to do.
 
+## Compatibility
+
+- [The stability promise](stability.md): what Lakana promises about the REST API, the SDK, the command line, the project files, the settings and the stored formats from v1.0.0, what counts as breaking on each, how a removal is announced, which versions work together and which names are reserved.
+
 ## API reference
 
 - [Command line](cli.md): every `lakana` command and sub-command with its arguments and options. Generated from the code.
 - [Python SDK](sdk/index.md): every name the `lakana` package exports and every resource of the client, with the signature, parameters, return value and errors of each method. Generated from the code.
-- [The REST API as a contract](rest-api.md): the platform API and the Iceberg REST catalog, what Lakana promises, what counts as breaking, how deprecations are announced, the page of each area of the API, and where to get the [OpenAPI document](openapi.json) (the area pages and the document are generated from the code).
+- [The REST API as a contract](rest-api.md): the platform API and the Iceberg REST catalog, what Lakana promises about the API (the other surfaces: [The stability promise](stability.md)), what counts as breaking, how deprecations are announced, the page of each area of the API, and where to get the [OpenAPI document](openapi.json) (the area pages and the document are generated from the code).
 
 Pages are added here as they are written.
