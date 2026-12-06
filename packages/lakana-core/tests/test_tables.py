@@ -1842,6 +1842,8 @@ def test_no_new_catalog_method_builds_a_loaded_table_without_a_decision() -> Non
     assert callers == [
         # `describe_table` reads through it, then adds the descriptions.
         "_describe_row",
+        # A writer's: the model commit's pin of a model's tracking table; returns the snapshot id.
+        "_current_pin",
         # Reads only the schemas' column names, to know which health values a masked reader may
         # see; returns no metadata.
         "_health_visibility",
