@@ -133,8 +133,13 @@ is lost, and a refused upload is withdrawn).
 
 A Python asset that names a model as an input gets it loaded, as `lakana.Model`:
 
-<!-- not tested: a fragment; the tested example is docs/examples/model-registry -->
 ```python
+import polars as pl
+
+import lakana
+from lakana import asset
+
+
 @asset(inputs={"model": "gold.churn_model", "customers": "silver.customers"})
 def churn_scores(model: lakana.Model, customers: pl.DataFrame) -> pl.DataFrame:
     x = customers.select(model.feature_names).to_numpy()

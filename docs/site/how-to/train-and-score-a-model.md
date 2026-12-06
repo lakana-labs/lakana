@@ -98,12 +98,10 @@ class Clip(TransformerMixin, BaseEstimator):
 ```
 
 skops loads only the types it knows. Until `lakana.yaml` trusts `churn.clip.Clip`, the run of
-`gold.churn_model` fails before the version is stored, with this message:
-
-<!-- output -->
-```text
-the model holds types that skops loads only when trusted: churn.clip.Clip. If you trust them, add them to models.skops_trusted in lakana.yaml and deploy; otherwise build the model from types skops knows
-```
+`gold.churn_model` fails before the version is stored, with the message ``the model holds types
+that skops loads only when trusted: churn.clip.Clip. If you trust them, add them to
+models.skops_trusted in lakana.yaml and deploy; otherwise build the model from types skops
+knows``.
 
 Trust it, commit and deploy:
 
