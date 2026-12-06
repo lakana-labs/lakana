@@ -42,6 +42,7 @@ from lakana_core.models import (
     TableType,
     WriteMode,
 )
+from lakana_core.runs.lockdown import WriteOperation
 from lakana_core.storage.resolver import StorageResolver
 
 
@@ -315,6 +316,7 @@ def test_a_writer_landing_between_the_precheck_and_the_commit_is_a_conflict(
         requirements: Sequence[TableRequirement],
         updates: Sequence[TableUpdate],
         own_data_files: bool = False,
+        guard_as: WriteOperation | None = None,
     ) -> LoadedTable:
         if not fired:
             fired.append(True)
@@ -326,7 +328,12 @@ def test_a_writer_landing_between_the_precheck_and_the_commit_is_a_conflict(
                 batches=_ids([5]).to_batches(),
             )
         return real_commit(
-            p, ref, requirements=requirements, updates=updates, own_data_files=own_data_files
+            p,
+            ref,
+            requirements=requirements,
+            updates=updates,
+            own_data_files=own_data_files,
+            guard_as=guard_as,
         )
 
     monkeypatch.setattr(catalog, "commit_table", racing)
@@ -367,6 +374,7 @@ def test_a_writer_landing_in_the_commit_of_an_empty_table_is_a_conflict(
         requirements: Sequence[TableRequirement],
         updates: Sequence[TableUpdate],
         own_data_files: bool = False,
+        guard_as: WriteOperation | None = None,
     ) -> LoadedTable:
         if not fired:
             fired.append(True)
@@ -378,7 +386,12 @@ def test_a_writer_landing_in_the_commit_of_an_empty_table_is_a_conflict(
                 batches=_ids([5]).to_batches(),
             )
         return real_commit(
-            p, ref, requirements=requirements, updates=updates, own_data_files=own_data_files
+            p,
+            ref,
+            requirements=requirements,
+            updates=updates,
+            own_data_files=own_data_files,
+            guard_as=guard_as,
         )
 
     monkeypatch.setattr(catalog, "commit_table", racing)

@@ -909,7 +909,7 @@ class MlModelService:
                 "Version %d of the model %s is stored, but its params and metrics could not be "
                 "written to their tables (%s: %s); a repeated commit writes them.",
                 version.version,
-                ref.dotted(),
+                shown(ref.dotted()),
                 type(exc).__name__,
                 exc,
             )
