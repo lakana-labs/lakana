@@ -549,3 +549,27 @@ def test_the_manifest_names_skip_what_is_not_a_name() -> None:
     }
     assert _manifest_names(manifest) == ["silver.a", "gold.d", "silver.b", "bronze.raw", "silver.c"]
     assert _manifest_names({}) == []
+
+
+def test_a_training_or_scoring_set_of_an_unreadable_table_is_hidden(session: Session) -> None:
+    """The tables a training set, a scoring set or a pin name are hidden with the references."""
+    _world(session)
+    version = _with_sql(session)
+    [asset] = version.manifest_json["assets"]
+    named = {
+        "training_sets": {"train": {"spine": "silver.secret", "time": "t", "features": []}},
+        "scoring_sets": {"rows": {"spine": "silver.secret", "time": None, "features": []}},
+        "model_pins": {"model": 7},
+    }
+    version.manifest_json = {
+        **version.manifest_json,
+        "assets": [{**asset, "references": ["silver.a", "silver.secret"], **named}],
+    }
+    session.commit()
+
+    reader = _person(session, "reader", "gold.f", environment=True)
+    [entry] = _version(session, reader).manifest["assets"]
+    assert entry["hidden_references"] == 2
+    assert not set(named) & set(entry)
+    [shown] = _version(session, _analyst(session)).manifest["assets"]
+    assert named.items() <= shown.items()

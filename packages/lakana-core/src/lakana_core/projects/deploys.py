@@ -544,7 +544,19 @@ The task stores the copy of an artifact in a directory named like the parameter,
 harness (`lakana.runner`, which keeps the same pattern) refuses any other name with exit
 status 2. A parameter that reads a table may be any Python name."""
 
-_HIDDEN_KEYS = ("sql", "normalized_sql", "references", "lineage", "inputs", "input_kinds")
+_HIDDEN_KEYS = (
+    "sql",
+    "normalized_sql",
+    "references",
+    "lineage",
+    "inputs",
+    "input_kinds",
+    "training_sets",
+    "scoring_sets",
+    "model_pins",
+)
+"""The keys of an entry that name the tables it reads, left out for a reader who may not read
+one of them."""
 _CONTENT_KEYS = ("sql", "normalized_sql")
 """The keys of a project version's entry that hold a file's text (or its digest)."""
 
