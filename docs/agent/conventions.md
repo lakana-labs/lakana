@@ -539,7 +539,11 @@ in phase 2; `cert-authority` stays, as OpenSSH's own word.
 
 A list of values that will grow (statuses, kinds, event types, reasons, codes, model formats,
 connection kinds, health signals, `waiting_for` reasons) is open: a client keeps a value it does
-not know (#964).
+not know (#964). A new open list gets its row in `docs/site/reference/stability.md` ("Open lists")
+and a case in each client's test (`packages/lakana/tests/test_open_values.py`,
+`packages/lakana/tests/cli/test_open_values_cmd.py`, `ui/src/status/unknownValues.test.tsx`); the
+SDK types it `str`, the CLI takes it as a plain string option, and the interface maps it with
+`statusOf` or shows the value as sent.
 
 ### Status codes
 
