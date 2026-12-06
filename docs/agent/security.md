@@ -2887,9 +2887,15 @@ artifact store (M5c2b)" holds for a model's files: a model is an artifact whose 
    reads' snapshots become `inputs_json[parameter]["snapshots"]`. Nothing the record says about
    snapshots or policies is read.
 5. The training sets: each recorded one must have the deployed spine, time and feature tables,
-   each feature table with the deployed key and time (`MODEL_TRAINING_SET_CHANGED`). Its
-   `columns` are bounded (`MAX_FEATURES`, keys `MAX_KEY_COLUMNS`) but compared only once the
-   deploy resolves whole tables.
+   each feature table with the deployed key and time (`MODEL_TRAINING_SET_CHANGED`). Then
+   `_check_training_columns`: each feature table's `columns` must equal, in order, the columns
+   the deployed `FeatureJoin` names, or for a table taken whole the columns the catalog describes
+   to the task now without its key, time or a history table's added columns
+   (`whole_table_columns`, the function the worker builds the model task's read with); a table the
+   task may not describe refuses the commit. Same text. Pins:
+   `test_a_feature_tables_columns_other_than_the_manifests_are_refused`,
+   `test_a_whole_feature_table_records_the_columns_it_has`,
+   `test_a_whole_feature_table_the_task_cannot_describe_is_refused`.
 6. `ArtifactService._commit_version`: the guard, the lock, numbering, the manifest write,
    `ARTIFACT_VERSION_ADDED`, then `on_commit` adds the `MlModelVersion` row and
    `MODEL_VERSION_ADDED` in the same transaction, then `keep_versions` pruning. A repeated commit

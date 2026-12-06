@@ -364,7 +364,9 @@ and commit to a model's name, and the four read routes.
   them against the file. A read that fits several inputs' reach, or none (one query that joins
   tables of two inputs), is filed under no input when the record leaves it out, and cannot be
   named under either (`MODEL_READ_OUTSIDE_INPUT`); it still counts for `restricted` and the
-  lineage. The training set's `columns` are checked only once the deploy resolves whole tables.
+  lineage. A training set's `columns` are checked against the deployed training set; for a
+  feature table taken whole, against the columns it has at the commit, so a column added between
+  the read and the commit refuses the commit (the run is retried and records the new columns).
 
 ## Table writes sent in parts (#22)
 ## Table writes sent in parts (#22)

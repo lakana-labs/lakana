@@ -15,10 +15,12 @@ Every name the `lakana` package exports and every resource of its client, with t
 | `lakana.ConfigError` | error | [Errors](errors.md) |
 | `lakana.Conflict` | error | [Errors](errors.md) |
 | `lakana.DeployFailed` | error | [Errors](errors.md) |
+| `lakana.Feature` | class | [Data classes](data-classes.md) |
 | `lakana.InvalidResponse` | error | [Errors](errors.md) |
 | `lakana.JobStartsNotRecorded` | error | [Errors](errors.md) |
 | `lakana.LakanaConnectionError` | error | [Errors](errors.md) |
 | `lakana.LakanaError` | error | [Errors](errors.md) |
+| `lakana.Model` | class | [Data classes](data-classes.md) |
 | `lakana.NotFound` | error | [Errors](errors.md) |
 | `lakana.PayloadTooLarge` | error | [Errors](errors.md) |
 | `lakana.PermissionDenied` | error | [Errors](errors.md) |
@@ -31,6 +33,8 @@ Every name the `lakana` package exports and every resource of its client, with t
 | `lakana.__version__` | version text |  |
 | `lakana.asset` | function | [Assets](assets.md) |
 | `lakana.batched` | function | [Assets](assets.md) |
+| `lakana.log_metrics` | function | [ML](ml.md) |
+| `lakana.log_params` | function | [ML](ml.md) |
 | `lakana.output_dir` | function | [Assets](assets.md) |
 | `lakana.training_set` | function | [Assets](assets.md) |
 
@@ -84,4 +88,4 @@ Every name the `lakana` package exports and every resource of its client, with t
 
 ## Data classes
 
-[Data classes](data-classes.md): the 214 classes the methods return or take besides plain values, with their fields.
+[Data classes](data-classes.md): the 216 classes the methods return or take besides plain values, with their fields.

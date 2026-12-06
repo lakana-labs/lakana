@@ -24,6 +24,8 @@ health:                      # see "Health"
   volume: block              # warn (the default), block or off, per signal
 secrets_scan:                # see "secrets_scan"
   allow: [assets/examples/]  # files whose matches are no credentials
+models:                      # see "models"
+  skops_trusted: [analytics.transformers.Clip]
 jobs:                        # see "Jobs"
   daily_gold:
     select: ["gold.*"]
@@ -343,6 +345,21 @@ comment in the file's syntax that says `lakana: not-a-secret` (`-- lakana: not-a
 `# lakana: not-a-secret` in Python, YAML and TOML). An excused match, by a comment or by `allow`,
 is recorded with the deploy (`credentials` of `lakana deploys show`) but neither warns, nor is
 refused, nor is shown as `••••`.
+
+## `models`
+
+What the project trusts when it stores or loads a trained [model](models.md):
+
+| Key | Default | What it does |
+|---|---|---|
+| `skops_trusted` | `[]` | Dotted Python type names, such as `analytics.transformers.Clip`, that skops may load beyond the types it knows. A model asset whose scikit-learn model holds a type outside skops's own and this list fails at phase `validate`, naming the types. List a type only when you trust its code: loading the model runs it. At most 200 names of 256 characters. |
+| `load_pickle` | `[]` | Dotted names of models this project may load when a version is stored with `format="pickle"`, such as `gold.churn_model`. Used by scoring assets, which come in a later release. At most 200. |
+
+A name that is not a dotted type name is refused at deploy:
+``models.skops_trusted.0: lists 'Clip', which is not a dotted Python type name such as "mypackage.transformers.Clip"``.
+An `environments:` override may set `models:` too; a list in it replaces the top level's. A
+project whose `models:` is not empty, or that has a model asset, deploys manifest version 17:
+upgrade the server and every worker first.
 
 ## Retries and timeouts
 

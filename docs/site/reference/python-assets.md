@@ -57,7 +57,8 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
   version in which an asset declares connections has manifest version 7 (8 when an asset also
   appends or merges, 9 when an asset declares a model field, 10 when an asset declares
   measures, 12 when an asset keeps history, 14 when an asset declares `health`, 15 when an asset
-  declares `kind="feature"` or `time`, 16 when an asset reads or yields batches), so a worker of an earlier release refuses its runs instead
+  declares `kind="feature"` or `time`, 16 when an asset reads or yields batches, 17 when an asset
+  trains a model), so a worker of an earlier release refuses its runs instead
   of running the asset without them: upgrade the workers first. The kinds of connection and the commands that manage them are in
   [Connections](connections.md).
 - **Model fields.** `kind` (`fact`, `dimension`, `wide`, `staging` or `feature`), `grain`, `key`,
@@ -172,7 +173,10 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
   Zero rows are fine: a replace empties the table, and an append, a merge or a history write whose source had
   nothing new writes nothing and succeeds. With `output="artifact"` it returns a `pathlib.Path` inside
   `lakana.output_dir()` instead, and each run stores a new version of the artifact (see the
-  [reference](artifacts.md)).
+  [reference](artifacts.md)). With `output="model"` it returns `lakana.Model(model, ...)`, and
+  each run stores the trained model in a safe format as a new version of the model, with what it
+  was trained on; `lakana.log_metrics` and `lakana.log_params` record metrics and params while it
+  runs. A model asset follows every rule of an artifact asset ([Models](models.md#storing-a-version)).
 - **Metadata.** `description` (default: the first paragraph of the docstring), `label` (a short name,
   one line of at most 100 characters; not for an artifact asset), `owner`, `tags`,
   `columns` (not for an artifact asset; a description, or `{"label": "Store", "description": "The store that sold."}`), `retries`, `retry_delay` and `timeout` work as in SQL front-matter, with the same
@@ -466,7 +470,7 @@ there is one, the line, as `path:line: message`. Fix the cause and deploy again.
 | `` `x.y` already exists in dev as an artifact; drop it first (`lakana artifact drop x.y`), or choose another name. `` | A table asset has the name of an artifact. | Choose another name, or drop the artifact. |
 | `parameter 'x' reads the artifact …, which the task stores in a directory of that name: rename the parameter …` | The parameter that reads an artifact is not letters, digits and underscores, or is longer than 128 characters. | Rename it in the function and in `inputs`. Two such parameters may not differ only in case. |
 | `an artifact asset cannot read its own artifact (x.y); remove it from inputs` | An artifact asset lists itself as an input. | Remove it. |
-| `argument 'output' must be 'table' or 'artifact', got …`, `argument 'keep_versions' must be an integer of at least 1`, `argument 'materialize' does not apply to an artifact asset; remove it` | A wrong value for an artifact option. | See the [reference](artifacts.md). |
+| `argument 'output' must be 'table', 'artifact' or 'model', got …`, `argument 'keep_versions' must be an integer of at least 1`, `argument 'materialize' does not apply to an artifact asset; remove it` | A wrong value for an artifact option. | See the [reference](artifacts.md). |
 | `` `output` applies only to a Python asset, not to a SQL file; declare the asset in a `.py` file with … `` | `output`, `keep_versions`, `decimals` or `connections` in the front matter of a SQL file. | Declare the asset in a `.py` file, or remove the key. |
 | ``Asset `x.y` declares connection `c`, which environment `e` does not have. Create it: `lakana connection create c --env e --kind <kind> …` `` | The environment has no connection of that name: it was never created there, or was deleted. A rollback says the same. | Create it with the command the message shows (`lakana connection create --help` lists the kinds), or remove the name from `connections`, then deploy again. |
 | ``Asset `x.y`: the connections this project version declares cannot be read, so they cannot be checked against environment `e`. Deploy the repository again to record a new version.`` | The stored record of a project version was damaged or edited by hand. A rollback to such a version says the same. | Deploy the repository again; roll back only to a version recorded intact. |

@@ -840,6 +840,17 @@ The code is a stable string; the sentences may be reworded. A newer server may s
 | `connection` | `str | None` | The connection the failure concerns: the task's code ended with an error of `lakana.ingest` that names one the asset declares. `None` when it names none (or the server does not say). |
 | `error_type` | `str | None` | The class name of the exception a Python task's code ended with, such as ``SourceRefused``; `None` for any other failure (or when the server does not say). |
 
+## `Feature`
+
+Import: `lakana.Feature`
+
+One feature of a model: a column it was trained on.
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `str` | The column's name. |
+| `type` | `str | None` | Its type as the training data had it (``long``, ``string``, ``double``); `None` when not known. |
+
 ## `Grant`
 
 A grant of a role or a raw action to a principal or a group.
@@ -1349,6 +1360,24 @@ A freshly minted task token, shown here exactly once.
 |---|---|---|
 | `key_id` | `str` | The public lookup key. |
 | `token` | `str` | The full token value. `repr=False` so it never appears in a stray `repr()` or log line. |
+
+## `Model`
+
+Import: `lakana.Model`
+
+A trained model, as an asset declared ``@asset(output="model")`` returns it.
+
+Lakana stores it in a safe format as the next version of the model, and records, without further code, what it was trained on: the training set's input snapshots, the feature list (names and types), the commit, the run, and its params. A model asset's function ends with ``return lakana.Model(model, params={"C": 1.0})``, and may call ``lakana.log_metrics(auc=0.91)`` before it.
+
+``lakana.Model(model, *, params=None, format=None, features=None)``: `model` is the trained model; `params` its training settings by name (a text of at most 1,000 characters, a whole number, a finite number or `True`/`False` each, at most 256 with those `log_params` adds); `format` one of ``skops``, ``lightgbm``, ``xgboost`` or ``pickle``, chosen by the model's type when left out; `features` the columns the model takes, in order, which by default are every feature column of the asset's one training set.
+
+The format follows the model's type: skops for scikit-learn, LightGBM's text format, XGBoost's JSON. Anything else needs ``format="pickle"``, which marks the version as code that runs when it is loaded.
+
+### `Model.feature_names`
+
+Read-only attribute: `tuple[str, ...]`
+
+Name the features in order.
 
 ## `ModelFeature`
 

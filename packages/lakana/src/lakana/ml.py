@@ -56,6 +56,9 @@ _SIGNED_64 = 2**63
 _MAX_COLUMN = 255
 
 
+# The copy of `lakana_core.ml.record._visible`: the SDK cannot import lakana_core, and refusing
+# here exactly what the server refuses needs the same test.
+# jscpd:ignore-start
 def _visible(text: str) -> bool:
     """Say whether a text holds no control, format, surrogate, private-use or separator mark.
 
@@ -70,6 +73,7 @@ def _visible(text: str) -> bool:
         `True` when every character can be shown as it is.
     """
     return not any(unicodedata.category(char) in _HIDDEN for char in text)
+    # jscpd:ignore-end
 
 
 def _check_name(what: str, name: object) -> str:
@@ -275,16 +279,16 @@ class Model:
 
     Lakana stores it in a safe format as the next version of the model, and records, without
     further code, what it was trained on: the training set's input snapshots, the feature list
-    (names and types), the commit, the run, and its params::
+    (names and types), the commit, the run, and its params. A model asset's function ends with
+    ``return lakana.Model(model, params={"C": 1.0})``, and may call ``lakana.log_metrics(auc=0.91)``
+    before it.
 
-        @asset(inputs={"train": lakana.training_set(spine="gold.churn_spine",
-                                                    features=["gold.customer_features"])},
-               output="model")
-        def churn_model(train: pl.DataFrame) -> lakana.Model:
-            features = train.select(["tenure", "plan_price"])
-            model = LogisticRegression(C=1.0).fit(features, train["churned"])
-            lakana.log_metrics(auc=0.91)
-            return lakana.Model(model, params={"C": 1.0}, features=["tenure", "plan_price"])
+    ``lakana.Model(model, *, params=None, format=None, features=None)``: `model` is the trained
+    model; `params` its training settings by name (a text of at most 1,000 characters, a whole
+    number, a finite number or `True`/`False` each, at most 256 with those `log_params` adds);
+    `format` one of ``skops``, ``lightgbm``, ``xgboost`` or ``pickle``, chosen by the model's type
+    when left out; `features` the columns the model takes, in order, which by default are every
+    feature column of the asset's one training set.
 
     The format follows the model's type: skops for scikit-learn, LightGBM's text format,
     XGBoost's JSON. Anything else needs ``format="pickle"``, which marks the version as code that
