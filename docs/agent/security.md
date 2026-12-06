@@ -2959,6 +2959,56 @@ CASCADE`). Pin: `test_keep_versions_prunes_model_versions_and_keeps_their_record
 `library`, `task_run_id`, `commit_sha` and `principal`, all in `SHOWN_FIELDS`; never a table name,
 a feature, a param or a metric.
 
+**Params and metrics as tables (D5, `lakana_core.ml.tracking`).** After step 6, outside the
+version's transaction and after the artifact's lock is released, `MlModelService._track` appends
+the version's params and metrics to `<model>__params` and `<model>__metrics`
+(`write_tracking`). The rows come from the stored `MlModelVersion` row (the checked record), never
+from the request; the write goes through `CatalogService.write_batches` as the model task `p`,
+so grants, the audit (`TABLE_WRITE`), the lineage (one edge from the model at this version) and
+the guard apply as to any write. What makes the two tables special, and who may write them:
+
+- **The names are the deploy's.** `entry_tracking` names them from the model entry's `table`
+  (never from its stored `tracking`), `manifest_tables` and `_produced_elsewhere_outputs` count
+  them as the model's repository's tables (ownership clashes, Orphans), `deployed_definitions`
+  says the model's file defines them (`defined_by`, `refuse_owned_drop`, `refuse_declared_name`),
+  and `DeployService._tracking_issues` refuses an asset, another repository's asset or an
+  existing object of either name (`TRACKING_CLASH`, `TRACKING_EXISTS`; a table with a lineage
+  edge from the model is its own). A model outside `bronze`/`silver`/`gold` is refused at parse
+  (`MODEL_OUTSIDE_LAYERS`): no table could hold its rows.
+- **The token may write them, the guard lets only the commit through.** `BoundTask.tracking`
+  (from `entry_tracking` of the attempt's own manifest entry) widens `_check_bound_scope` by
+  exactly `CREATE_TABLE` and `WRITE_TABLE` on those two tables. `ProtectedWriteGuard.check` then
+  refuses, before any run-context or break-glass logic, every operation but
+  `WriteOperation.MODEL_TRACKING` on a table a *current deployment* names as a model's tracking
+  table (`_tracking_refusal`, `TRACKING_MESSAGE`, audited `PROTECTED_WRITE_DENIED` with
+  `reason: model_tracking`): a person, another task, the model's own task through the table or
+  Iceberg routes, a break-glass write, a drop or a rename. `MODEL_TRACKING` is passed only by
+  `write_tracking` (`write_batches(..., guard_as=...)`, which `commit_table` inherits; no route
+  sets it), and `_run_allows` allows it only for a claim-form run context of a live attempt whose
+  own manifest entry is a model naming that table; without a claim-form context it is refused
+  outright. Maintenance (`MAINTAIN_TABLE`) and governance never reach the guard and are unchanged.
+  A tracking write does not move the task run's own chain of writes (`_advance_own_tip`).
+- **Exactly once.** A version's rows are in a table when a lineage edge from the model's artifact
+  at that version to the table exists (`_written_at`), which commits with the snapshot. A
+  repeated commit appends only what is missing; the record's `params_snapshot_id` and
+  `metrics_snapshot_id` (migration 0099; `0` for nothing to add) say what is done, and
+  `tracked` is both set. Two concurrent first commits of one upload can still both append (no
+  lock spans the two transactions); the harness sends its commits one after the other.
+- **Failure leaves the version stored.** A `LakanaError` or `OSError` of the tracking write is
+  logged and the session rolled back; the answer says `tracked: false`. `Models.store` repeats
+  the same commit once; the harness then fails the attempt at phase `upload`, retryable
+  (`TrackingIncomplete`).
+- **D6.** Nothing deletes tracking rows: a deleted version keeps them, as it keeps its record.
+
+Pins: `test_ml_tracking.py` (`test_a_commit_appends_params_and_metrics_rows`,
+`test_a_repeated_commit_writes_missing_tracking_rows`, `test_a_deleted_version_keeps_its_rows`,
+`test_a_person_cannot_write_a_tracking_table`, `test_another_task_cannot_write_a_tracking_table`,
+`test_the_model_task_itself_writes_them_only_through_the_commit`,
+`test_a_drop_of_a_tracking_table_is_refused_as_git_owned`,
+`test_a_model_tasks_token_may_create_and_write_its_tracking_tables`),
+`test_a_task_token_cannot_write_a_tracking_table_itself` (server),
+`test_a_clash_with_a_tracking_name_is_refused`, `test_a_tracking_name_taken_in_the_environment_is_refused`.
+
 ## Table writes sent in parts (#22)
 ## Table writes sent in parts (#22)
 

@@ -9,10 +9,11 @@ so that a scoring asset can load it later and so that you can answer "what was t
 on?" months after the run. The file alone cannot answer that; the record beside it can.
 
 A **model** is an [artifact](artifacts.md) whose versions each carry that record. There is no
-separate store: its name is a catalog name like `models.churn_model`, its versions are artifact
+separate store: its name is a catalog name like `gold.churn_model`, its versions are artifact
 versions with numbers, files, a run and a commit, and its file is downloaded with
 `lakana artifact download` like any artifact's. What makes it a model is the record, and who may
-store it.
+store it. Its params and metrics are also rows of two tables beside it, which you query in SQL
+([Params and metrics in SQL](#params-and-metrics-in-sql)).
 
 A Python asset trains a model with `@asset(output="model")` and returns `lakana.Model`
 ([Storing a version](#storing-a-version)). Loading a model in a scoring asset, and scoring with
@@ -53,7 +54,10 @@ A model asset follows every rule of an [artifact asset](artifacts.md): no table 
 (`write`, `key`, `kind`, `columns` and the rest are refused with the artifact's words),
 `keep_versions` allowed, the same layer rules, and no `yield`. Its name is the model's name. What
 is different: the function returns `lakana.Model(...)` instead of a path, `lakana.output_dir()`
-is not available in it, and the version is stored with its record.
+is not available in it, the version is stored with its record, and the model lives under
+`bronze`, `silver` or `gold`, because its params and metrics are tables in its namespace. A model
+elsewhere is refused at deploy:
+`a model's params and metrics are written to the tables models.churn__params and models.churn__metrics, and tables live under bronze, silver or gold; put the model under one of them, such as gold.churn`.
 
 **`lakana.Model(model, *, params=None, format=None, features=None)`**
 
@@ -158,7 +162,7 @@ that one attempt, sends the file through the artifact upload and then the model'
 the record. Everyone else is refused:
 
 - `lakana artifact upload` to a model's name, and the artifact commit route, answer
-  ``` `models.churn_model` is a model: a run of the asset that trains it stores its versions, with their training record. To store a file by hand, use another artifact name.```
+  ``` `gold.churn_model` is a model: a run of the asset that trains it stores its versions, with their training record. To store a file by hand, use another artifact name.```
   To someone who may not read the model, the answer does not say that it is one:
   `Versions of this artifact are stored only by a run of the asset that produces it. To store a file by hand, use another artifact name.`
 - The model commit route answers anyone but that task
@@ -205,6 +209,57 @@ The refusals:
 A refused commit stores nothing, and the upload stays open, so a corrected commit can still use it.
 A commit that is repeated after its answer was lost returns the version the first one stored.
 
+## Params and metrics in SQL
+
+Every version's params and metrics are also rows of two tables in the model's namespace, so you
+compare runs with SQL, and grant, filter, audit and trace them like any table:
+
+| Table | One row per | Columns |
+|---|---|---|
+| `<model>__params` (`gold.churn_model__params`) | param of a version | `version` (integer), `run_id`, `commit_sha`, `name`, `value` (the value as text: `true`/`false` for a boolean), `number` (the value as a number; `null` for a text or a boolean), `recorded_at` (when the version was stored, UTC) |
+| `<model>__metrics` (`gold.churn_model__metrics`) | metric of a version | `version`, `run_id`, `commit_sha`, `name`, `value` (a number), `recorded_at` |
+
+<!-- not tested: the tables exist only after a run of a model asset, and no example on the site trains one yet -->
+```sql
+SELECT version, value
+FROM gold.churn_model__metrics
+WHERE name = 'auc'
+ORDER BY version
+```
+
+**Who writes them.** Only Lakana, when a run of the model's asset stores a version: right after
+the version, as that run's task, one append per table with the version's rows, and one lineage
+edge from the model at that version to the table. A table that does not exist yet is created
+with its first rows (or empty, for a version with no params). The deploy declares both names as
+the model's: they are defined by the model's file, only git drops them, and an asset, another
+repository's asset, or an existing table, view or artifact with either name is refused at deploy
+(``` `gold.churn_model__params` holds the params of the model `gold.churn_model` and is written by Lakana; rename the asset that declares `gold.churn_model__params`, or the model.```,
+or ``` `gold.churn_model__params` already exists in dev as a view, and Lakana writes the params of the model `gold.churn_model` there; drop it first, or rename the model.```).
+A table that this model's versions wrote is its own and deploys again. When the model leaves the
+project, the two tables are [orphans](cli/commands.md#lakana-orphans) like any table git no longer
+builds.
+
+Nobody else writes them: not a person, not another task, not the model's own task through the
+table routes, and not a break-glass write in a protected environment. Every such write, and a
+drop while the model is deployed, is refused and audited as `PROTECTED_WRITE_DENIED` with
+`reason: model_tracking`:
+`` `gold.churn_model__metrics` holds the metrics of the model `gold.churn_model` and is written only by Lakana, when a run of the asset that trains the model stores a version. Log metrics in that asset (lakana.log_metrics) and run it again.``
+Reading them, granting on them, row filters, column masks and maintenance are unchanged.
+
+**Who reads them.** Whoever may read the table, as for any table. A grant on the model's
+namespace covers the model and both tables; a grant on the model alone (`READ_TABLE` on
+`gold.churn_model`) covers neither table, so grant the tables too, or the namespace. The run
+principal of the model's asset needs `CREATE_TABLE` and `WRITE_TABLE` on the two tables, which a
+role on the namespace or the environment gives.
+
+**`tracked`.** A version says whether its rows are in both tables (`tracked`, in the REST answer
+and `ModelVersion.tracked`). The version is stored first; when the rows cannot be written (the
+run principal may not write a table, storage fails), the version is stored all the same and says
+`tracked: false`, and the server's log says why. The task harness then sends the same commit once
+more, which writes what is missing and nothing twice; if the version is still not tracked, the
+task fails at phase `upload` and may be retried, which stores a new version:
+`version <n> of <model> is stored, but the server could not write its params and metrics to the tables <model>__params and <model>__metrics, also when asked again; another attempt stores a new version. The server's log says why`.
+
 ## What a reader sees
 
 `READ_TABLE` on the model lets you list it and read its versions with their records; its file is
@@ -233,8 +288,9 @@ A model version is deleted like an artifact version: by hand with `lakana artifa
 delete`, or by the asset's `keep_versions` when a run stores a new one. The file goes, and the
 record stays: what the model learned from and how it scored is history that later versions are
 compared against. A deleted version still appears in the version list with its `deleted_at`, and
-its record can be read, but its file can no longer be downloaded. Dropping the model removes its
-records with it.
+its record can be read, but its file can no longer be downloaded. Its rows in
+`<model>__params` and `<model>__metrics` stay too: nothing deletes them with a version. Dropping
+the model removes its records with it; the two tables stay until they are dropped as orphans.
 
 ## REST
 
@@ -249,8 +305,10 @@ The file's begin, blobs and download are the [artifact routes](artifacts.md#rest
 | `GET /namespaces/{path}/models/{name}/versions` | List the versions with their records, newest first, deleted ones included, without files and features. | `READ_TABLE` |
 | `GET /namespaces/{path}/models/{name}/versions/{version}` | Show one version with its files, features and record; `{version}` is a number or `current` (the highest live model version). | `READ_TABLE` |
 
-A version has every field of an artifact version and the fields of [What a version
-records](#what-a-version-records). `current_version` of a model is its highest live version that
+A version has every field of an artifact version, the fields of [What a version
+records](#what-a-version-records), and `tracked` ([Params and metrics in
+SQL](#params-and-metrics-in-sql)). A commit answers the version; when it says `tracked: false`,
+the same commit again writes what is missing. `current_version` of a model is its highest live version that
 carries a record. The request body is limited like every JSON body (1 MiB by default).
 
 ## SDK
@@ -263,11 +321,11 @@ carries a record. The request body is limited like every JSON body (1 MiB by def
 | `get(environment, qualified_name)` | One model, as `ModelInfo`. |
 | `versions(environment, qualified_name)` | The versions, newest first, as `ModelVersion` without features and files. |
 | `version(environment, qualified_name, version=None)` | One version with its files, features and record; the current one when `version` is `None`. |
-| `store(environment, qualified_name, path, *, record, sources=None)` | Store a model file with its record. Only the task harness of a model asset calls it; anyone else is refused. |
+| `store(environment, qualified_name, path, *, record, sources=None)` | Store a model file with its record. Only the task harness of a model asset calls it; anyone else is refused. When the commit answers `tracked: false`, it sends the same commit once more. |
 
 A `ModelVersion` has `artifact` (the `ArtifactVersion`, with its files and run), `version`,
 `format`, `runs_code`, `library`, `library_version`, `model_class`, `features`,
-`feature_names`, `training_sets`, `inputs`, `restricted`, `params` and `metrics`. Every method is
+`feature_names`, `training_sets`, `inputs`, `restricted`, `params`, `metrics` and `tracked`. Every method is
 listed with its parameters and errors in the [SDK reference](sdk/models.md).
 
 ## Audit events
@@ -280,4 +338,6 @@ Storing a version records two events in one transaction: the artifact's own
 | `MODEL_VERSION_ADDED` | A model version is stored. | `artifact`, `version`, `format`, `runs_code`, `library`, `task_run_id`, `commit_sha`, `principal` |
 
 `runs_code` and `principal` say who stored a version that runs code when loaded. Deleting a
-version or dropping the model records the artifact's events.
+version or dropping the model records the artifact's events. Each append of a version's params
+or metrics is a `TABLE_WRITE` of its table by the run principal, and every refused write to the
+two tables a `PROTECTED_WRITE_DENIED` with `reason: model_tracking`.

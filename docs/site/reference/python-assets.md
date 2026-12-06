@@ -176,7 +176,10 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
   [reference](artifacts.md)). With `output="model"` it returns `lakana.Model(model, ...)`, and
   each run stores the trained model in a safe format as a new version of the model, with what it
   was trained on; `lakana.log_metrics` and `lakana.log_params` record metrics and params while it
-  runs. A model asset follows every rule of an artifact asset ([Models](models.md#storing-a-version)).
+  runs, and Lakana also writes them to the tables `<model>__params` and `<model>__metrics`
+  ([Params and metrics in SQL](models.md#params-and-metrics-in-sql)). A model asset follows every
+  rule of an artifact asset and lives under `bronze`, `silver` or `gold`
+  ([Models](models.md#storing-a-version)).
 - **Metadata.** `description` (default: the first paragraph of the docstring), `label` (a short name,
   one line of at most 100 characters; not for an artifact asset), `owner`, `tags`,
   `columns` (not for an artifact asset; a description, or `{"label": "Store", "description": "The store that sold."}`), `retries`, `retry_delay` and `timeout` work as in SQL front-matter, with the same
