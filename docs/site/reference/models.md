@@ -219,13 +219,8 @@ compare runs with SQL, and grant, filter, audit and trace them like any table:
 | `<model>__params` (`gold.churn_model__params`) | param of a version | `version` (integer), `run_id`, `commit_sha`, `name`, `value` (the value as text: `true`/`false` for a boolean), `number` (the value as a number; `null` for a text or a boolean), `recorded_at` (when the version was stored, UTC) |
 | `<model>__metrics` (`gold.churn_model__metrics`) | metric of a version | `version`, `run_id`, `commit_sha`, `name`, `value` (a number), `recorded_at` |
 
-<!-- not tested: the tables exist only after a run of a model asset, and no example on the site trains one yet -->
-```sql
-SELECT version, value
-FROM gold.churn_model__metrics
-WHERE name = 'auc'
-ORDER BY version
-```
+To follow one metric across versions, for example:
+`SELECT version, value FROM gold.churn_model__metrics WHERE name = 'auc' ORDER BY version`.
 
 **Who writes them.** Only Lakana, when a run of the model's asset stores a version: right after
 the version, as that run's task, one append per table with the version's rows, and one lineage
