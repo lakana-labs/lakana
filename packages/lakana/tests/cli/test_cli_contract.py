@@ -147,26 +147,10 @@ terminal is one `lakana load` or `lakana table append`. It is documented in the 
 the asset that trains it (`models.store`), with its training record."""
 
 
-_NOT_YET = frozenset(
-    {
-        "models.list",
-        "models.list_page",
-        "models.iter",
-        "models.get",
-        "models.versions",
-        "models.version",
-    }
-)
-"""SDK methods without a command until M8 slice 3 PR E (#13), which adds the `lakana model`
-commands: the model registry's reads land before any asset can train a model, so the group would
-list nothing yet. A model's file and its versions' numbers are already shown by `lakana artifact`.
-Remove each entry when its command lands; this set is no general exemption."""
-
-
 def test_every_public_sdk_method_has_a_command() -> None:
     """Completeness: no SDK capability is missing from the CLI (plan ruling 2)."""
     covered = {key for keys in COMMANDS.values() for key in keys}
-    missing = _public_sdk_methods() - covered - _TASK_ONLY - _ASSET_ONLY - _UI_ONLY - _NOT_YET
+    missing = _public_sdk_methods() - covered - _TASK_ONLY - _ASSET_ONLY - _UI_ONLY
     assert not missing, f"SDK methods with no CLI command: {sorted(missing)}"
 
 

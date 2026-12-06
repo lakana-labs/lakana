@@ -209,12 +209,13 @@ def make_workspace(description: TaskDescription) -> Generator[Workspace]:
         inputs = identity = pinned = output = None
         work = Path(os.path.realpath(description.work_dir))
         stores = description.output in ("artifact", "model")
-        if not BY_DESCRIPTOR and ("artifact" in description.input_kinds.values() or stores):
+        downloads = not {"artifact", "model"}.isdisjoint(description.input_kinds.values())
+        if not BY_DESCRIPTOR and (downloads or stores):
             raise WorkspaceError(
                 "an artifact asset needs a platform that opens files relative to a "
                 "directory without following links (Linux or macOS); run the worker there"
             )
-        if "artifact" in description.input_kinds.values():
+        if downloads:
             inputs = work / "inputs"
             _make_directory(inputs)
             # Held open until the attempt ends: while it is, the file system cannot give

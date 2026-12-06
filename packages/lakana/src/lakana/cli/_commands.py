@@ -82,6 +82,10 @@ COMMANDS: dict[str, tuple[str, ...]] = {
     "artifact drop": ("artifacts.get", "artifacts.versions", "artifacts.drop"),
     "artifact uploads list": ("artifacts.list_uploads", "artifacts.iter_uploads"),
     "artifact uploads abort": ("artifacts.abort_upload",),
+    "model list": ("models.list", "models.list_page", "models.iter"),
+    "model get": ("models.get",),
+    "model versions": ("models.versions",),
+    "model version": ("models.version",),
     "sql": (
         "client.sql",
         "queries.submit",

@@ -32,7 +32,7 @@ from datetime import UTC, datetime, timedelta
 from importlib.metadata import version as package_version
 from pathlib import Path
 from types import SimpleNamespace
-from typing import NoReturn, cast
+from typing import Any, NoReturn, cast
 from unittest import mock
 
 import pyarrow as pa
@@ -128,6 +128,7 @@ from lakana_core.models import (
     EnvironmentDeployment,
     IncrementalFileRead,
     JobVersion,
+    MlModelVersion,
     Namespace,
     PackageIndex,
     Principal,
@@ -206,6 +207,7 @@ from lakana_worker.runners import (
     LocalProcessRunner,
     PythonTask,
     RunOutcome,
+    ScoringSetRead,
     StopReason,
     StopSignal,
     TrainingSetRead,
@@ -9765,3 +9767,356 @@ def test_a_model_task_without_a_version_is_a_forged_success(py: PyWorld) -> None
     task, message = _fails(py, py.engine(_claims_a_version))
     assert (task.status, task.attempt) == (TaskStatus.FAILED, 1)
     assert message.startswith(_NO_VERSION)
+
+
+_SCORING_ENTRY: dict[str, object] = {
+    "inputs": {"model": "models.churn", "clean": "silver.clean"},
+    "input_kinds": {"model": "model", "clean": "table"},
+}
+_FEATS_JOIN = {"table": "bronze.feats", "key": ["customer_id"], "time": "day", "columns": None}
+_TRAINED_ON: list[dict[str, Any]] = [
+    {
+        "parameter": "train",
+        "spine": "bronze.spine",
+        "time": "at",
+        "tables": [
+            {
+                "table": "bronze.feats",
+                "key": ["customer_id"],
+                "time": "day",
+                "columns": ["score", "plan_price"],
+            }
+        ],
+    }
+]
+
+
+def _model_version(
+    py: PyWorld,
+    *,
+    count: int = 1,
+    record: bool = True,
+    features: tuple[str, ...] = ("score", "plan_price"),
+    training: list[dict[str, Any]] | None = None,
+) -> int:
+    """Store versions of `models.churn`, with a training record unless `record` is false.
+
+    Parameters
+    ----------
+    py
+        The world.
+    count
+        How many versions; each gets the same record.
+    record
+        Whether the version gets a model record.
+    features
+        The record's features, in order.
+    training
+        The record's `training_json`; `_TRAINED_ON` when `None`.
+
+    Returns
+    -------
+    int
+        The last version.
+    """
+    with py.world.session() as session:
+        if session.scalars(select(Namespace).where(Namespace.path == "models")).first() is None:
+            environment_id = session.scalars(
+                select(Environment.id).where(Environment.name == "dev")
+            ).one()
+            session.add(
+                Namespace(
+                    id=uuid.uuid4(), environment_id=environment_id, path="models", properties={}
+                )
+            )
+            session.commit()
+    # Every plain version first: once a version has a record, the name is a model, which no one
+    # but its task may store a version of.
+    versions = [
+        _commit_as_admin(py.world, "models.churn", f"v{uuid.uuid4()}".encode())
+        for _ in range(count)
+    ]
+    if not record:
+        return versions[-1]
+    with py.world.session() as session:
+        for row in session.scalars(select(ArtifactVersion)).all():
+            session.add(
+                MlModelVersion(
+                    id=uuid.uuid4(),
+                    artifact_version_id=row.id,
+                    artifact_id=row.artifact_id,
+                    version=row.version,
+                    format="pickle",
+                    runs_code=True,
+                    features_json=[{"name": name, "type": "double"} for name in features],
+                    training_json=_TRAINED_ON if training is None else training,
+                    inputs_json={},
+                    restricted_json=[],
+                    params_json={},
+                    metrics_json={},
+                    created_at=datetime.now(UTC),
+                )
+            )
+        session.commit()
+    return versions[-1]
+
+
+def _scoring(py: PyWorld, **entry: object) -> None:
+    """Deploy `gold.scores`, which reads `models.churn` and scores `bronze.spine` with it.
+
+    Parameters
+    ----------
+    py
+        The world.
+    **entry
+        More items of the entry.
+    """
+    scoring = {
+        "rows": {"spine": "bronze.spine", "time": None, "model": "model", "features": [_FEATS_JOIN]}
+    }
+    py.deploy(entry={**_SCORING_ENTRY, "scoring_sets": scoring, **entry})
+
+
+def _run_time(py: PyWorld) -> datetime:
+    """Read the time the claimed run scores as of.
+
+    Parameters
+    ----------
+    py
+        The world.
+
+    Returns
+    -------
+    datetime
+        When the run was scheduled, else when it started.
+    """
+    with py.world.session() as session:
+        (run,) = session.scalars(select(Run)).all()
+        at = run.scheduled_for or run.started_at or run.created_at
+        assert at is not None
+        return at
+
+
+def test_a_model_input_resolves_its_own_runs_version_else_current(py: PyWorld) -> None:
+    _model_version(py, count=2)
+    py.deploy(entry=_SCORING_ENTRY)
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert dict(task.input_kinds) == {"model": "model", "clean": "table"}
+    assert dict(task.input_versions) == {"model": 2}
+    assert task.scoring_sets == {}
+    assert task.load_pickle == ()
+
+
+def test_a_pinned_input_reads_that_version(py: PyWorld) -> None:
+    _model_version(py, count=2)
+    py.deploy(entry={**_SCORING_ENTRY, "model_pins": {"model": 1}})
+    with py.world.session() as session:
+        row = session.get(JobVersion, py.world.version_id)
+        assert row is not None
+        row.manifest_json = {
+            **row.manifest_json,
+            "models": {"skops_trusted": ["mine.Clip"], "load_pickle": ["models.churn"]},
+        }
+        session.commit()
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert dict(task.input_versions) == {"model": 1}
+    assert task.skops_trusted == ("mine.Clip",)
+    assert task.load_pickle == ("models.churn",)
+
+
+def test_a_deleted_pin_fails_in_words(py: PyWorld) -> None:
+    _model_version(py)
+    py.deploy(entry={**_SCORING_ENTRY, "model_pins": {"model": 5}})
+    task, message = _fails(py, py.engine(_refused))
+    assert (task.status, task.attempt, task.failure_code) == (TaskStatus.FAILED, 1, "code_changed")
+    assert message == (
+        "models.churn version 5, which input 'model' pins, does not exist or was deleted; pin a "
+        "version that exists and deploy"
+    )
+    assert py.runner.tasks == []
+
+
+def test_a_model_input_without_a_version_says_what_to_run(py: PyWorld) -> None:
+    py.deploy(entry=_SCORING_ENTRY)
+    task, message = _fails(py, py.engine(_refused))
+    assert task.failure_code == "upstream_missing"
+    assert message == "models.churn has no version yet; run the asset that produces it"
+
+
+def test_a_plain_artifact_version_is_not_loaded_as_a_model(py: PyWorld) -> None:
+    _model_version(py, record=False)
+    py.deploy(entry=_SCORING_ENTRY)
+    task, message = _fails(py, py.engine(_refused))
+    assert (task.status, task.failure_code) == (TaskStatus.FAILED, "upstream_missing")
+    assert message == (
+        "models.churn version 1 was stored as a plain artifact, not as a model; run the asset "
+        "that trains it again"
+    )
+
+
+def test_a_damaged_scoring_set_entry_makes_the_asset_unrunnable(py: PyWorld) -> None:
+    py.deploy(entry={**_SCORING_ENTRY, "scoring_sets": {"rows": "bronze.other"}})
+    task, message = _fails(py, py.engine(_refused))
+    assert task.failure_code == "code_changed"
+    assert message.startswith("the project version's inputs for gold.scores are not a mapping")
+
+
+def test_the_scoring_set_takes_exactly_the_versions_features(py: PyWorld) -> None:
+    """A version that takes a subset of its training set's columns is scored with those only."""
+    _spine(py, None)
+    _feature_table(py, "score", "plan_price", "extra")
+    _model_version(py, features=("plan_price",))
+    _scoring(py)
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    join = FeatureJoin("bronze.feats", ("customer_id",), "day", ("plan_price",))
+    assert task.scoring_sets == {
+        "rows": ScoringSetRead(
+            point_in_time_sql("bronze.spine", "", (join,), at=_run_time(py)),
+            ("bronze.feats", "bronze.spine"),
+            "model",
+            ("plan_price",),
+        )
+    }
+    assert '"score"' not in task.scoring_sets["rows"].sql
+
+
+def test_a_scoring_set_with_a_time_joins_each_row_as_of_it(py: PyWorld) -> None:
+    _model_version(py)
+    _scoring(
+        py,
+        scoring_sets={
+            "rows": {
+                "spine": "bronze.spine",
+                "time": "at",
+                "model": "model",
+                "features": [_FEATS_JOIN],
+            }
+        },
+    )
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    join = FeatureJoin("bronze.feats", ("customer_id",), "day", ("score", "plan_price"))
+    assert task.scoring_sets["rows"].sql == point_in_time_sql("bronze.spine", "at", (join,))
+
+
+def test_a_version_with_a_feature_table_the_deploy_does_not_read_fails_in_words(
+    py: PyWorld,
+) -> None:
+    moved = [{**_TRAINED_ON[0], "tables": [{**_TRAINED_ON[0]["tables"][0], "table": "bronze.new"}]}]
+    _model_version(py, training=moved)
+    _scoring(py)
+    task, message = _fails(py, py.engine(_refused))
+    assert (task.status, task.failure_code) == (TaskStatus.FAILED, "code_changed")
+    assert message == (
+        "models.churn version 1 was trained on bronze.new, which this deploy of gold.scores does "
+        "not read; deploy the repository of gold.scores again so that its scoring set reads the "
+        "features of this version"
+    )
+
+
+def test_a_feature_table_keyed_otherwise_than_deployed_fails_in_words(py: PyWorld) -> None:
+    rekeyed = [{**_TRAINED_ON[0], "tables": [{**_TRAINED_ON[0]["tables"][0], "key": ["id"]}]}]
+    _model_version(py, training=rekeyed)
+    _scoring(py)
+    _, message = _fails(py, py.engine(_refused))
+    assert message.startswith("models.churn version 1 was trained on bronze.feats, which this")
+
+
+def test_a_feature_column_gone_since_training_fails_in_words(py: PyWorld) -> None:
+    _feature_table(py, "score")
+    _model_version(py)
+    _scoring(py)
+    task, message = _fails(py, py.engine(_refused))
+    assert (task.status, task.failure_code) == (TaskStatus.FAILED, "code_changed")
+    assert message == (
+        "models.churn version 1 was trained on bronze.feats.plan_price, which bronze.feats no "
+        "longer has; restore the column, or train the model again without it"
+    )
+
+
+def test_a_feature_table_the_run_principal_may_not_read_is_left_to_the_read(
+    py: PyWorld,
+) -> None:
+    _feature_table(py, "score")
+    _model_version(py)
+    _scoring(py)
+    engine = py.engine(_refused)
+    denier = _DenyRead("feats")
+    engine.authz_factory = lambda _session: denier
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert '"plan_price"' in task.scoring_sets["rows"].sql
+
+
+def test_a_missing_feature_table_is_left_to_the_read(py: PyWorld) -> None:
+    _model_version(py)
+    _scoring(py)
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert task.scoring_sets["rows"].columns == ("score", "plan_price")
+
+
+def test_a_storage_error_reading_a_scoring_feature_table_is_retried(
+    py: PyWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _feature_table(py, "score", "plan_price")
+    _model_version(py)
+    _scoring(py)
+
+    def explode(
+        self: CatalogService, p: PrincipalRef, ref: TableRef, *, with_actions: bool
+    ) -> TableDescription:
+        raise OSError("connection reset")
+
+    monkeypatch.setattr(CatalogService, "describe_table", explode)
+    task, message = _fails(py, py.engine(_refused))
+    assert (task.status, task.attempt) == (TaskStatus.PENDING, 1)
+    assert message == "the feature table bronze.feats could not be read (storage error)"
+
+
+def test_a_feature_the_record_does_not_place_fails_in_words(py: PyWorld) -> None:
+    _model_version(py, features=("score", "tenure"))
+    _scoring(py)
+    _, message = _fails(py, py.engine(_refused))
+    assert message == (
+        "models.churn version 1 takes the feature tenure, which no table of its training set "
+        "gives, so Lakana cannot join it; train the model again from a training set"
+    )
+
+
+def test_a_scoring_set_the_join_refuses_fails_in_words(py: PyWorld) -> None:
+    """A version whose feature column has the name of a key column cannot be joined."""
+    clash = [
+        {**_TRAINED_ON[0], "tables": [{**_TRAINED_ON[0]["tables"][0], "columns": ["customer_id"]}]}
+    ]
+    _model_version(py, features=("customer_id",), training=clash)
+    _scoring(py)
+    task, message = _fails(py, py.engine(_refused))
+    assert task.failure_code == "query_invalid"
+    assert "comes from both the spine" in message
+
+
+def test_a_version_trained_on_a_table_the_run_principal_may_not_read_does_not_name_it(
+    py: PyWorld,
+) -> None:
+    moved = [{**_TRAINED_ON[0], "tables": [{**_TRAINED_ON[0]["tables"][0], "table": "bronze.new"}]}]
+    _model_version(py, training=moved)
+    _scoring(py)
+    engine = py.engine(_refused)
+    denier = _DenyRead("new")
+    engine.authz_factory = lambda _session: denier
+    task, message = _fails(py, engine)
+    assert (task.status, task.failure_code) == (TaskStatus.FAILED, "code_changed")
+    assert message == (
+        "models.churn version 1 was trained on a table this deploy of gold.scores does not read; "
+        "deploy the repository of gold.scores again so that its scoring set reads the features of "
+        "this version"
+    )

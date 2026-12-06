@@ -371,3 +371,198 @@ def save_model(
         with path.open("xb") as file:
             pickle.dump(model, file, protocol=_PICKLE_PROTOCOL)
     return SavedModel(path.name, format, library, version, model_class)
+
+
+PICKLE_NOT_ALLOWED = (
+    "{name} version {version} is stored with pickle, which runs code when it is loaded. If you "
+    "trust everyone who can deploy the asset that trains it, add {name} to models.load_pickle in "
+    "this project's lakana.yaml and deploy"
+)
+"""Why a pickled version is not loaded without the consuming project's opt-in."""
+LOAD_NEEDS_PACKAGE = (
+    "loading {name} version {version} ({format}) needs the package {package}; add it to the "
+    "project's dependencies and run `uv lock`"
+)
+"""Why a version whose library the task environment lacks is not loaded."""
+LIBRARY_DIFFERS = (
+    "{name} version {version} was trained with {library} {trained}; this task has {installed}"
+)
+"""The warning when the task's library version is not the one the version was trained with."""
+LOAD_FAILED = "loading {name} version {version} ({format}) failed: {reason}"
+"""Why a version the library could not read is not loaded."""
+FORMAT_NOT_KNOWN = (
+    "{name} version {version} is stored in a format this lakana does not know ({format}); lock "
+    "the project with the lakana of the server's release and deploy again"
+)
+"""Why a version of a format outside `MODEL_FORMATS` is not loaded; nothing is imported for it."""
+NOT_ONE_FILE = "{name} version {version} is not one model file; it cannot be loaded as a model"
+"""Why a version that is a directory is not loaded."""
+
+
+def _load_skops(path: Path, trusted: Sequence[str], said: str) -> object:
+    """Read a skops file, refusing types neither skops nor this project trusts.
+
+    Parameters
+    ----------
+    path
+        The file.
+    trusted
+        This project's `models.skops_trusted`.
+    said
+        ``<name> version <version>``, for the message.
+
+    Returns
+    -------
+    object
+        The model.
+
+    Raises
+    ------
+    ValueError
+        With `UNTRUSTED_TYPES` after ``loading <said>: `` when the file holds a type outside
+        skops's defaults and `trusted`; nothing is loaded then.
+    """
+    io = importlib.import_module("skops.io")
+    untrusted = sorted(set(io.get_untrusted_types(file=path)) - set(trusted))
+    if untrusted:
+        raise ValueError(f"loading {said}: " + UNTRUSTED_TYPES.format(types=", ".join(untrusted)))
+    return io.load(path, trusted=list(trusted))
+
+
+def _load_xgboost(path: Path, model_class: str | None) -> object:
+    """Read an XGBoost JSON file as the class the record names, when it is one of the map.
+
+    Parameters
+    ----------
+    path
+        The file.
+    model_class
+        The recorded class.
+
+    Returns
+    -------
+    object
+        The model: one of `XGBOOST_CLASSES`, ``xgboost.Booster`` for any other recorded class.
+    """
+    xgboost = importlib.import_module("xgboost")
+    name = model_class if model_class in XGBOOST_CLASSES else "xgboost.Booster"
+    model = getattr(xgboost, name.split(".")[1])()
+    model.load_model(str(path))
+    return model
+
+
+def load_model(
+    path: Path,
+    name: str,
+    version: int,
+    format: str,
+    *,
+    model_class: str | None,
+    skops_trusted: Sequence[str],
+    allow_pickle: bool,
+) -> object:
+    """Read a model file with its format's own reader, never with another.
+
+    The reader is the recorded format's: skops for ``skops``, ``lightgbm.Booster`` for
+    ``lightgbm``, a class of `XGBOOST_CLASSES` for ``xgboost``. A ``pickle`` version is read only
+    with `allow_pickle` (the consuming project's ``models.load_pickle``); without it the file is
+    never opened.
+
+    Parameters
+    ----------
+    path
+        The downloaded file.
+    name
+        The model's dotted name, for the messages.
+    version
+        The version, for the messages.
+    format
+        The recorded format.
+    model_class
+        The recorded class (an XGBoost model's).
+    skops_trusted
+        This project's `models.skops_trusted`.
+    allow_pickle
+        Whether this project lets the task load the model when stored with pickle.
+
+    Returns
+    -------
+    object
+        The model.
+
+    Raises
+    ------
+    ValueError
+        `FORMAT_NOT_KNOWN` before anything is imported, `PICKLE_NOT_ALLOWED`, `NOT_ONE_FILE`,
+        `LOAD_NEEDS_PACKAGE`, `UNTRUSTED_TYPES` (after
+        ``loading <name> version <version>: ``) or `LOAD_FAILED` with the library's reason.
+    """
+    said = {"name": name, "version": version}
+    if format not in MODEL_FORMATS:
+        raise ValueError(FORMAT_NOT_KNOWN.format(**said, format=ascii(format)[:40]))
+    if format == "pickle" and not allow_pickle:
+        raise ValueError(PICKLE_NOT_ALLOWED.format(**said))
+    if not path.is_file():
+        raise ValueError(NOT_ONE_FILE.format(**said))
+    root = "skops.io" if format == "skops" else format
+    if format != "pickle":
+        try:
+            importlib.import_module(root)
+        except ImportError as exc:
+            package = _PACKAGES[format]
+            raise ValueError(
+                LOAD_NEEDS_PACKAGE.format(**said, format=format, package=package)
+            ) from exc
+    try:
+        if format == "skops":
+            return _load_skops(path, skops_trusted, f"{name} version {version}")
+        if format == "lightgbm":
+            return importlib.import_module("lightgbm").Booster(model_file=str(path))
+        if format == "xgboost":
+            return _load_xgboost(path, model_class)
+        # Only "pickle" is left: every other value was refused before anything was imported.
+        with path.open("rb") as file:
+            return pickle.load(file)  # nosec B301 -- only with the project's models.load_pickle
+    except ValueError as exc:
+        if str(exc).startswith(f"loading {name} version {version}: "):
+            raise
+        raise ValueError(LOAD_FAILED.format(**said, format=format, reason=exc)) from exc
+    except Exception as exc:  # a library's error on a bad file, said in words
+        raise ValueError(
+            LOAD_FAILED.format(**said, format=format, reason=str(exc) or type(exc).__name__)
+        ) from exc
+
+
+def library_warning(
+    name: str, version: int, library: str | None, trained: str | None
+) -> str | None:
+    """Say when the task's version of a model's library is not the one it was trained with.
+
+    Parameters
+    ----------
+    name
+        The model's dotted name.
+    version
+        The model version.
+    library
+        The recorded library (a distribution's name).
+    trained
+        The recorded library version.
+
+    Returns
+    -------
+    str or None
+        `LIBRARY_DIFFERS`; `None` when the record names no library or version, the task has the
+        same version, or it does not have the library at all.
+    """
+    if library is None or trained is None:
+        return None
+    try:
+        installed = importlib.metadata.version(library)
+    except (importlib.metadata.PackageNotFoundError, ValueError):
+        return None
+    if installed == trained:
+        return None
+    return LIBRARY_DIFFERS.format(
+        name=name, version=version, library=library, trained=trained, installed=installed
+    )

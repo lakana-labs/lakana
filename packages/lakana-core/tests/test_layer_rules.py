@@ -8,8 +8,10 @@ from lakana_core.projects.issues import error_for_reader, withheld_lines
 from lakana_core.projects.layer_rules import asset_write, layer_hints, layer_issues
 from lakana_core.projects.layers import LAYER_WRITES, MEDALLION_LAYERS, LayerRules, LayersConfig
 from lakana_core.projects.parse import file_references, parse_assets
+from lakana_core.projects.point_in_time import FeatureJoin
 from lakana_core.projects.project_config import AssetDefaults
 from lakana_core.projects.python_assets import parse_python_asset
+from lakana_core.projects.scoring_sets import ResolvedScoringSet, with_scoring_set_reads
 
 _HEAD = "import lakana\nfrom lakana import asset\n\n\n"
 """Four lines before the decorator, so a Python asset's `block_line` is 5."""
@@ -842,3 +844,46 @@ def test_a_model_asset_is_judged_like_an_artifact_by_the_layer_rules() -> None:
     assert _issues(model, layers=closed) == _issues(
         _artifact("gold.churn_model", "silver.training_set"), layers=closed
     )
+
+
+def test_a_scoring_set_read_is_judged_like_an_input() -> None:
+    """The spine, and the feature tables the deploy resolved into `references`, are reads."""
+    asset = _python(
+        "gold.churn_scores",
+        'inputs={"model": "gold.churn_model", "rows": lakana.scoring_set(spine="bronze.customers", '
+        'model="model")}, kind="wide", grain="One row per customer.", key="none"',
+        "model, rows: DataFrame",
+    )
+    resolved = ResolvedScoringSet(
+        "rows",
+        "bronze.customers",
+        None,
+        "model",
+        "gold.churn_model",
+        (FeatureJoin("bronze.features", ("customer_id",), "day", None),),
+    )
+    (widened,) = with_scoring_set_reads([asset], {"gold.churn_scores": (resolved,)})
+
+    def bronze(table: str) -> str:
+        """Word the refusal of a bronze read through the scoring set.
+
+        Parameters
+        ----------
+        table
+            The bronze table.
+
+        Returns
+        -------
+        str
+            The message.
+        """
+        return (
+            f"`gold.churn_scores` reads `{table}` (input `rows`), which is in bronze, but "
+            "layers.gold.reads allows only silver and gold. Read the data from silver or gold "
+            "instead, or add bronze to layers.gold.reads in lakana.yaml"
+        )
+
+    assert _issues(widened) == [
+        ("assets/gold/churn_scores.py", 5, bronze("bronze.customers")),
+        ("assets/gold/churn_scores.py", 5, bronze("bronze.features")),
+    ]

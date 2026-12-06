@@ -25,9 +25,14 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
   may also be a training set, `lakana.training_set(spine=..., features=[...])`: its parameter
   receives a spine joined to feature tables "as of" each spine row's time, as one
   `polars.DataFrame` ([Training sets](features.md#training-sets),
-  [Build a training set](../how-to/build-a-training-set.md)). One input, a table, a view or a
-  training set, may be wrapped in `lakana.batched(...)`: its parameter then gets the input one
-  batch at a time, for an input larger than the task's memory ([Batches](#batches)). An asset
+  [Build a training set](../how-to/build-a-training-set.md)). A parameter that names a
+  [model](models.md#loading-a-model) receives it loaded, as `lakana.Model`; it may be pinned to
+  a version, `"gold.churn_model@7"` ([Pinned versions](models.md#pinned-versions)). An entry may
+  be a scoring set, `lakana.scoring_set(spine=..., model=...)`: its parameter receives the spine
+  joined to exactly the features of the model input `model=` names ([Scoring
+  sets](models.md#scoring-sets)). One input, a table, a view, a training set or a scoring set,
+  may be wrapped in `lakana.batched(...)`: its parameter then gets the input one batch at a time,
+  for an input larger than the task's memory ([Batches](#batches)). An asset
   that reads its own table declares it as an input. The table must exist before such an asset
   runs: the first run of an asset that reads itself fails at once, before its environment is
   built and without retries, with
@@ -217,7 +222,7 @@ example.
 
 | Argument | What it is |
 |---|---|
-| `source` | A table or view, such as `"gold.customers"`, or a `lakana.training_set(...)`. |
+| `source` | A table or view, such as `"gold.customers"`, a `lakana.training_set(...)` or a `lakana.scoring_set(...)`. |
 | `rows` | The most rows of one batch, from 1,000 to 1,000,000; 100,000 when left out. A batch of wide rows may hold fewer, so that a batch stays at most 64 MiB. |
 
 The function's parameter is an iterable: each turn of a `for` loop over it gets the next batch as a
@@ -267,7 +272,7 @@ Each is one issue of the deploy (and the same `ValueError` when the file is impo
 | Refused | The deploy says |
 |---|---|
 | The call written in a way the deploy cannot read | ``input 'rows': batches are written `lakana.batched("<table>", rows=<n>)` or `lakana.batched(lakana.training_set(...))` with `import lakana`, or `batched(...)` with `from lakana import batched`; aliases, variables and positional rows are not resolved`` |
-| A source that is not a table name or a training set | ``input 'rows': batched() takes a table or view name, such as "gold.customers", or lakana.training_set(...)`` |
+| A source that is not a table name, a training set or a scoring set | ``input 'rows': batched() takes a table or view name, such as "gold.customers", lakana.training_set(...) or lakana.scoring_set(...)`` |
 | `rows` out of range | ``input 'rows': rows= must be from 1000 to 1000000, not 500`` |
 | Two batched inputs | ``inputs 'a' and 'b' are both batched; only one input can arrive in batches, read the others whole`` |
 | A batched artifact | ``input 'model': models.churn is an artifact; only a table, a view or a training set can arrive in batches`` |

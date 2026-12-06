@@ -14,7 +14,9 @@ import lakana_core.projects.python_assets as python_assets_module
 from lakana_core.projects.asset_model import (
     MAX_FEATURE_NAMES,
     BatchedDecl,
+    ModelPin,
     ParsedAsset,
+    ScoringSetDecl,
     TrainingSetDecl,
 )
 from lakana_core.projects.discovery import DiscoveredAsset
@@ -1877,7 +1879,8 @@ def test_a_batched_input_the_deploy_cannot_read_is_refused_in_words(
 
 
 _SOURCE = (
-    'batched() takes a table or view name, such as "gold.customers", or lakana.training_set(...)'
+    'batched() takes a table or view name, such as "gold.customers", lakana.training_set(...) or '
+    "lakana.scoring_set(...)"
 )
 
 
@@ -1889,6 +1892,7 @@ _SOURCE = (
         ('"gold/x.c"', _SOURCE),
         ("3", _SOURCE),
         ('["gold.c"]', _SOURCE),
+        ('"gold.m@7"', _SOURCE),
         ('"gold.c", rows=999', "rows= must be from 1000 to 1000000, not 999"),
         ('"gold.c", rows=1000001', "rows= must be from 1000 to 1000000, not 1000001"),
         ('"gold.c", rows=-5', "rows= must be from 1000 to 1000000, not -5"),
@@ -1967,3 +1971,129 @@ def test_a_generator_may_append() -> None:
         "return rows", "yield rows"
     )
     assert _parsed(text).yields is True
+
+
+_SCORER = """\
+import lakana
+
+
+@lakana.asset(inputs={"model": MODEL, "rows": ROWS})
+def scores(model, rows):
+    return rows
+"""
+
+
+def _scorer(model: str = '"gold.churn_model"', rows: str = '"gold.c"') -> str:
+    """Write a scoring asset.
+
+    Parameters
+    ----------
+    model
+        The model input's literal.
+    rows
+        The rows input's literal.
+
+    Returns
+    -------
+    str
+        The file.
+    """
+    return _SCORER.replace("MODEL", model).replace("ROWS", rows)
+
+
+def test_a_model_input_is_a_plain_input() -> None:
+    parsed = _parsed(_scorer())
+    assert parsed.inputs == (("model", "gold.churn_model"), ("rows", "gold.c"))
+    assert parsed.model_pins == ()
+    assert parsed.scoring_sets == ()
+
+
+def test_a_pinned_model_input_is_read() -> None:
+    parsed = _parsed(_scorer('"gold.churn_model@7"'))
+    assert parsed.inputs == (("model", "gold.churn_model"), ("rows", "gold.c"))
+    assert parsed.model_pins == (ModelPin("model", 7),)
+    assert "gold.churn_model" in parsed.references
+
+
+@pytest.mark.parametrize(
+    "value", ["gold.churn_model@champion", "gold.churn_model@0", "gold.m@2147483648", "m@7"]
+)
+def test_a_pin_that_is_not_a_number_is_refused_at_deploy(value: str) -> None:
+    issues = _issues(_scorer(f'"{value}"'))
+    assert [i.message for i in issues] == [
+        f"input 'model': a version is pinned as \"<model>@<number>\", such as "
+        f'"gold.churn_model@7"; {value!r} is not'
+    ]
+
+
+def test_a_scoring_set_is_read() -> None:
+    parsed = _parsed(
+        _scorer(rows='lakana.scoring_set(spine="gold.customers", model="model", time="as_of")')
+    )
+    assert parsed.inputs == (("model", "gold.churn_model"),)
+    assert parsed.scoring_sets == (("rows", ScoringSetDecl("gold.customers", "model", "as_of")),)
+    assert parsed.references == ("gold.churn_model", "gold.customers")
+
+
+def test_a_batched_scoring_set_is_read() -> None:
+    parsed = _parsed(
+        _scorer(
+            rows='lakana.batched(lakana.scoring_set(spine="gold.customers", model="model"), '
+            "rows=5000)"
+        )
+    )
+    assert parsed.scoring_sets == (("rows", ScoringSetDecl("gold.customers", "model")),)
+    assert parsed.batched == BatchedDecl("rows", 5000)
+
+
+def test_a_scoring_set_from_an_import_is_read() -> None:
+    text = (
+        "from lakana import asset, scoring_set\n\n\n"
+        '@asset(inputs={"model": "gold.m", "rows": scoring_set(spine="gold.c", model="model")})\n'
+        "def scores(model, rows):\n    return rows\n"
+    )
+    assert _parsed(text).scoring_sets == (("rows", ScoringSetDecl("gold.c", "model")),)
+
+
+@pytest.mark.parametrize(
+    ("rows", "message"),
+    [
+        (
+            'lakana.scoring_set(spine="gold.c", model="other")',
+            'model= names the parameter of the model input, such as model="model"; '
+            "'other' is not an input of this asset",
+        ),
+        (
+            'lakana.scoring_set(spine="c", model="model")',
+            "input 'rows': spine= must name a table or view, such as \"gold.churn_spine\"",
+        ),
+        (
+            'lakana.scoring_set(spine="gold.c", model="model", time="")',
+            "input 'rows': time= must not be empty; name the spine's column that holds each "
+            "row's time, or leave time= out to score every row as of the run's time",
+        ),
+        *(
+            (
+                call,
+                "input 'rows': write a scoring set as `lakana.scoring_set(spine=..., model=...)` "
+                "with `import lakana`, or as `scoring_set(...)` with `from lakana import "
+                "scoring_set`; aliases, variables and positional arguments are not resolved",
+            )
+            for call in (
+                'lakana.scoring_set(spine="gold.c", model="model", other=1)',
+                'lakana.scoring_set(spine=SPINE, model="model")',
+                'lakana.scoring_set(spine="gold.c")',
+                'lakana.batched(lakana.scoring_set(spine="gold.c"))',
+            )
+        ),
+        (
+            'lakana.scoring_set("gold.c", model="model")',
+            "input 'rows': write a scoring set as `lakana.scoring_set(spine=..., model=...)` with "
+            "`import lakana`, or as `scoring_set(...)` with `from lakana import scoring_set`; "
+            "aliases, variables and positional arguments are not resolved",
+        ),
+    ],
+)
+def test_a_malformed_scoring_set_is_refused(rows: str, message: str) -> None:
+    issues = _issues(_scorer(rows=rows))
+    assert message in [i.message for i in issues]

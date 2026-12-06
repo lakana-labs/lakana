@@ -121,11 +121,12 @@ _BATCHES_DESCRIPTION_VERSION = 6
 an earlier release refuses it, so a project that pins an older `lakana` fails with the harness's
 own message instead of handing the function a whole DataFrame or uploading a generator."""
 _ML_DESCRIPTION_VERSION = 7
-"""The description version of an asset that trains a model: version 6's keys (``training_sets``
-only for an asset with one, each with its ``spine``, ``time`` and the ``features`` the read takes),
-``output: "model"`` and ``skops_trusted``. A harness of an earlier release refuses it, so a project
-that pins an older `lakana` fails with the harness's own message instead of storing a model
-without its record."""
+"""The description version of an asset that trains or reads a model: version 6's keys
+(``training_sets`` only for an asset with one, each with its ``spine``, ``time`` and the
+``features`` the read takes), ``output`` (``"model"`` for one that trains), ``skops_trusted``,
+``scoring_sets`` and ``load_pickle``; ``input_kinds`` may say ``"model"``. A harness of an earlier
+release refuses it, so a project that pins an older `lakana` fails with the harness's own message
+instead of storing a model without its record, or handing a scoring function a path."""
 _DESCRIPTION_REFUSED = 2
 """The exit status with which the harness refuses a task description it cannot use."""
 _DESCRIPTION_MESSAGE = (
@@ -236,6 +237,28 @@ class TrainingSetRead:
 
 
 @dataclass(frozen=True)
+class ScoringSetRead:
+    """The point-in-time read of one scoring set, as the worker built it for one model version.
+
+    Parameters
+    ----------
+    sql
+        The read query (`point_in_time_sql`), which the harness runs as the task's token.
+    tables
+        Every table it reads (the spine and the feature tables of the version), sorted.
+    model
+        The parameter of the model input whose features it joins.
+    columns
+        The feature columns, in the version's feature order.
+    """
+
+    sql: str
+    tables: tuple[str, ...]
+    model: str
+    columns: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class PythonTask:
     """Everything a runner needs to run one attempt of a Python asset.
 
@@ -268,11 +291,11 @@ class PythonTask:
     output
         ``table``, ``artifact`` or ``model``: what the asset produces.
     input_kinds
-        Parameter name to ``table`` or ``artifact``; a parameter missing here is
+        Parameter name to ``table``, ``artifact`` or ``model``; a parameter missing here is
         sent as ``table``.
     input_versions
-        Parameter name to the version of an artifact input, resolved by the
-        worker before the process starts; exactly the artifact inputs.
+        Parameter name to the version of an artifact or a model input, resolved by the
+        worker before the process starts; exactly those inputs.
     decimals
         ``float`` or ``exact``: how a SQL decimal reaches the function, from the
         manifest entry (an entry without the key means ``float``).
@@ -339,7 +362,12 @@ class PythonTask:
         Whether the asset's function yields its result in batches.
     skops_trusted
         The project's `models.skops_trusted`: the types skops may load beyond its defaults,
-        sent to a model asset only.
+        sent to an asset that trains or reads a model only.
+    scoring_sets
+        Parameter → the read of each scoring set, built for the model version the task loads.
+    load_pickle
+        The models among the asset's inputs that the project lets it load when stored with
+        pickle (`models.load_pickle`).
     """
 
     code_dir: Path
@@ -380,6 +408,8 @@ class PythonTask:
     batched: Mapping[str, int] = field(default_factory=dict)
     yields: bool = False
     skops_trusted: tuple[str, ...] = ()
+    scoring_sets: Mapping[str, ScoringSetRead] = field(default_factory=dict)
+    load_pickle: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -985,7 +1015,8 @@ def task_description(
     Returns
     -------
     bytes
-        The JSON document: version `_ML_DESCRIPTION_VERSION` for an asset that trains a model
+        The JSON document: version `_ML_DESCRIPTION_VERSION` for an asset that trains or reads a
+        model
         (`_model_description`), else version `_BATCHES_DESCRIPTION_VERSION` for an asset that
         reads an input in batches or yields, else version `_TRAINING_SET_DESCRIPTION_VERSION` for an
         asset with a training set, else version `_HISTORY_DESCRIPTION_VERSION` for a history
@@ -1051,23 +1082,26 @@ def task_description(
         document["version"] = _BATCHES_DESCRIPTION_VERSION
         document["batched"] = dict(task.batched)
         document["yields"] = task.yields
-    if task.output == "model":
+    if task.output == "model" or task.scoring_sets or "model" in task.input_kinds.values():
         _model_description(document, task)
     return json.dumps(document).encode("utf-8")
 
 
 def _model_description(document: dict[str, object], task: PythonTask) -> None:
-    """Make a description version `_ML_DESCRIPTION_VERSION`, for an asset that trains a model.
+    """Make a description version `_ML_DESCRIPTION_VERSION`, for an asset that uses models.
 
     Version 6's keys all present (the write keys, ``batched`` and ``yields``), each training set
-    with its spine, time and the feature columns its read takes, and ``skops_trusted``.
+    with its spine, time and the feature columns its read takes, ``skops_trusted``,
+    ``scoring_sets`` (each scoring set's read: ``sql``, ``tables``, ``model``, ``columns``) and
+    ``load_pickle``.
 
     Parameters
     ----------
     document
         The description so far; changed in place.
     task
-        The task. A model asset replaces, so it has no record of files read.
+        The task. A model asset replaces, so it has no record of files read; a scoring asset
+        may append, and keeps the record version 3 gave it.
     """
     document["version"] = _ML_DESCRIPTION_VERSION
     document.setdefault("write", task.write)
@@ -1099,6 +1133,16 @@ def _model_description(document: dict[str, object], task: PythonTask) -> None:
             for parameter, read in task.training_sets.items()
         }
     document["skops_trusted"] = list(task.skops_trusted)
+    document["scoring_sets"] = {
+        parameter: {
+            "sql": read.sql,
+            "tables": list(read.tables),
+            "model": read.model,
+            "columns": list(read.columns),
+        }
+        for parameter, read in task.scoring_sets.items()
+    }
+    document["load_pickle"] = list(task.load_pickle)
 
 
 def _has_module(venv: Path, module: str) -> bool:

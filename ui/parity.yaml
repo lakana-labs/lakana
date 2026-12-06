@@ -160,6 +160,10 @@
 "logout": { class: ui, part: 1, done: true }
 "me set":
   { class: ui, part: 1, done: true, note: "the user menu's Language of table and column texts" }
+"model get": { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+"model list": { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+"model version": { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+"model versions": { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
 "ns create": { class: ui, part: 3, done: true, note: "properties are set from the CLI" }
 "ns delete": { class: ui, part: 3, done: true }
 "ns rename":

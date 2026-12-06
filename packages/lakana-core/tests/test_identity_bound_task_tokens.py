@@ -901,7 +901,7 @@ def test_a_bound_token_reads_only_its_training_set_tables(
         GrantAuthorization._check_task_scope(p, scope, Action.READ_TABLE, _table(dotted))
     with pytest.raises(
         PermissionDenied,
-        match=r"may read only its declared inputs and the tables of its training sets, "
+        match=r"may read only its declared inputs and the tables of its training and scoring sets, "
         r"not 'gold\.other'",
     ):
         GrantAuthorization._check_task_scope(p, scope, Action.READ_TABLE, _table("gold.other"))
@@ -978,3 +978,71 @@ def test_a_malformed_training_set_entry_widens_nothing(
     with pytest.raises(ValidationError, match=r"training sets for 'gold\.m'"):
         _service(session).mint_for_task(task.id, 1, ttl_seconds=60)
     assert [row.key_id for row in session.execute(select(TaskToken)).scalars()] == [minted.key_id]
+
+
+SCORING_SETS: dict[str, Any] = {
+    "rows": {
+        "spine": "gold.customers",
+        "time": None,
+        "model": "model",
+        "features": TRAINING_SETS["train"]["features"],
+    }
+}
+"""The manifest's `scoring_sets` of an asset that scores `gold.customers` with input `model`."""
+_SCORER: dict[str, Any] = {"scoring_sets": SCORING_SETS, "input_kinds": {"model": "model"}}
+
+
+def test_a_bound_token_reads_only_its_scoring_set_tables(
+    session: Session, dev: None, principal: PrincipalRef
+) -> None:
+    """The model, the spine and the model's feature tables are read as inputs are; no more."""
+    task = python_task_run(
+        session, principal.id, asset="gold.scores", inputs={"model": "gold.m"}, extra=_SCORER
+    )
+    minted = _service(session).mint_for_task(task.id, 1, ttl_seconds=60)
+    tables = ("gold.customer_features", "gold.customer_segments", "gold.customers", "gold.m")
+    p = _verify(session, minted.token)
+    scope = p.task_scope
+    assert scope is not None and scope.bound is not None
+    assert scope.bound.inputs == tables
+    for dotted in tables:
+        GrantAuthorization._check_task_scope(p, scope, Action.READ_TABLE, _table(dotted))
+    with pytest.raises(PermissionDenied):
+        GrantAuthorization._check_task_scope(
+            p, scope, Action.READ_TABLE, _table("gold.churn_spine")
+        )
+    with pytest.raises(PermissionDenied, match="may write only its own asset"):
+        GrantAuthorization._check_task_scope(p, scope, Action.WRITE_TABLE, _table("gold.customers"))
+
+
+@pytest.mark.parametrize(
+    "tampered",
+    [
+        "gold.other",
+        {"rows": "gold.other"},
+        {"rows": {**SCORING_SETS["rows"], "features": []}},
+        {"rows": {**SCORING_SETS["rows"], "model": "other"}},
+        {"rows": {**SCORING_SETS["rows"], "extra": "gold.other"}},
+    ],
+)
+def test_a_malformed_scoring_set_entry_widens_nothing(
+    session: Session, dev: None, principal: PrincipalRef, tampered: object
+) -> None:
+    """Minting refuses it as a tampered manifest; a running token stops working at once."""
+    task = python_task_run(
+        session, principal.id, asset="gold.scores", inputs={"model": "gold.m"}, extra=_SCORER
+    )
+    minted = _service(session).mint_for_task(task.id, 1, ttl_seconds=60)
+    run = session.get(Run, task.run_id)
+    assert run is not None
+    version = session.get(JobVersion, run.job_version_id)
+    assert version is not None
+    manifest = dict(version.manifest_json)
+    manifest["assets"] = [{**manifest["assets"][0], "scoring_sets": tampered}]
+    version.manifest_json = manifest
+    session.commit()
+    with pytest.raises(AuthenticationError, match="no longer valid"):
+        _verify(session, minted.token)
+    assert _resolve_bound(session, task.id, 1, "dev") is None
+    with pytest.raises(ValidationError, match=r"scoring sets for 'gold\.scores'"):
+        _service(session).mint_for_task(task.id, 1, ttl_seconds=60)

@@ -11,7 +11,9 @@ from test_projects_dag import make_asset
 
 from lakana_core.projects.asset_model import (
     BatchedDecl,
+    ModelPin,
     ResolvedReference,
+    ScoringSetDecl,
     TrainingSetDecl,
     deploy_hints,
 )
@@ -52,7 +54,9 @@ from lakana_core.projects.manifest import (
     entry_inputs,
     entry_keep_versions,
     entry_model,
+    entry_model_pins,
     entry_output,
+    entry_scoring_sets,
     entry_training_sets,
     entry_translations,
     entry_write,
@@ -78,6 +82,7 @@ from lakana_core.projects.project_config import (
     ResolvedProjectConfig,
     parse_project_config,
 )
+from lakana_core.projects.scoring_sets import ResolvedScoringSet
 from lakana_core.projects.training_sets import ResolvedTrainingSet
 
 
@@ -2087,3 +2092,140 @@ def test_models_outrank_batches() -> None:
 )
 def test_a_damaged_models_section_reads_as_none(manifest: object) -> None:
     assert manifest_models_config(manifest) is None
+
+
+_SCORE_JOIN = FeatureJoin("gold.f", ("customer_id",), "day", None)
+_SCORE = ResolvedScoringSet("rows", "gold.c", None, "model", "gold.churn_model", (_SCORE_JOIN,))
+
+
+def _scoring_asset(**changes: object) -> ParsedAsset:
+    """Build a Python asset that scores with `gold.churn_model`, pinned to version 7.
+
+    Parameters
+    ----------
+    **changes
+        Fields to replace.
+
+    Returns
+    -------
+    ParsedAsset
+        The asset `gold.scores`.
+    """
+    return dataclasses.replace(
+        _python_asset(),
+        table="gold.scores",
+        inputs=(("model", "gold.churn_model"),),
+        references=("gold.c", "gold.churn_model", "gold.f"),
+        scoring_sets=(("rows", ScoringSetDecl("gold.c", "model")),),
+        model_pins=(ModelPin("model", 7),),
+        **changes,
+    )
+
+
+def test_a_model_input_is_recorded_as_a_model() -> None:
+    asset = _scoring_asset()
+    manifest = build_manifest(
+        [asset],
+        build_graph([asset]),
+        ResolvedProjectConfig(),
+        models=frozenset({"gold.churn_model"}),
+        scoring_sets={"gold.scores": (_SCORE,)},
+    )
+    entry = manifest["assets"][0]
+    assert manifest["version"] == ML_MODELS_VERSION
+    assert entry["input_kinds"] == {"model": "model"}
+    assert entry_input_kinds(entry) == {"model": "model"}
+    assert entry["model_pins"] == {"model": 7}
+    assert entry_model_pins(entry) == {"model": 7}
+    assert entry["scoring_sets"] == {
+        "rows": {
+            "spine": "gold.c",
+            "time": None,
+            "model": "model",
+            "features": [
+                {"table": "gold.f", "key": ["customer_id"], "time": "day", "columns": None}
+            ],
+        }
+    }
+    assert entry_scoring_sets(entry) == {"rows": _SCORE}
+
+
+def test_a_model_input_alone_makes_manifest_17() -> None:
+    """A model input is a model even without a pin or a scoring set; a project's own counts."""
+    plain = dataclasses.replace(_scoring_asset(), scoring_sets=(), model_pins=())
+    for models, assets in (
+        (frozenset({"gold.churn_model"}), [plain]),
+        (frozenset(), [plain, _model_asset()]),
+    ):
+        manifest = build_manifest(
+            assets, build_graph(assets), ResolvedProjectConfig(), models=models
+        )
+        assert manifest["version"] == ML_MODELS_VERSION
+        entry = next(e for e in manifest["assets"] if e["table"] == "gold.scores")
+        assert entry["input_kinds"] == {"model": "model"}
+        assert "model_pins" not in entry and "scoring_sets" not in entry
+        assert entry_model_pins(entry) == {} and entry_scoring_sets(entry) == {}
+
+
+def test_a_batched_scoring_set_is_read() -> None:
+    asset = _scoring_asset(batched=BatchedDecl("rows", 5000))
+    manifest = build_manifest(
+        [asset],
+        build_graph([asset]),
+        ResolvedProjectConfig(),
+        models=frozenset({"gold.churn_model"}),
+        scoring_sets={"gold.scores": (_SCORE,)},
+    )
+    assert entry_batched(manifest["assets"][0]) == {"rows": 5000}
+
+
+def _scoring_entry() -> dict[str, Any]:
+    """Build the manifest entry of `_scoring_asset`.
+
+    Returns
+    -------
+    dict
+        The entry.
+    """
+    asset = _scoring_asset()
+    return build_manifest(
+        [asset],
+        build_graph([asset]),
+        ResolvedProjectConfig(),
+        models=frozenset({"gold.churn_model"}),
+        scoring_sets={"gold.scores": (_SCORE,)},
+    )["assets"][0]
+
+
+@pytest.mark.parametrize(
+    "tampered",
+    [
+        "gold.other",
+        {"rows": "gold.other"},
+        {"model": {"spine": "gold.c", "time": None, "model": "model", "features": []}},
+        {"rows": {"spine": "gold.c", "time": None, "model": "other", "features": []}},
+        {"rows": {"spine": "", "time": None, "model": "model", "features": [1]}},
+        {"rows": {"spine": "gold.c", "time": "", "model": "model", "features": [1]}},
+        {"rows": {"spine": "gold.c", "time": None, "model": "model", "features": [{"x": 1}]}},
+        {"rows": {"spine": "gold.c", "time": None, "model": "model"}},
+        {7: {"spine": "gold.c", "time": None, "model": "model", "features": []}},
+    ],
+)
+def test_a_malformed_scoring_set_entry_reads_as_none(tampered: object) -> None:
+    entry = {**_scoring_entry(), "scoring_sets": tampered}
+    assert entry_scoring_sets(entry) is None
+    assert entry_batched({**entry, "batched": {"rows": {"rows": 5000}}}) is None
+
+
+@pytest.mark.parametrize(
+    "tampered", ["7", {"model": 0}, {"model": True}, {"model": 2**31}, {"rows": 7}, [7]]
+)
+def test_a_malformed_pin_entry_reads_as_none(tampered: object) -> None:
+    assert entry_model_pins({**_scoring_entry(), "model_pins": tampered}) is None
+
+
+def test_a_pin_on_a_table_input_reads_as_none() -> None:
+    entry = {**_scoring_entry(), "input_kinds": {"model": "table"}}
+    assert entry_model_pins(entry) is None
+    assert entry_scoring_sets(entry) is None
+    assert entry_input_kinds({**entry, "input_kinds": {"model": "view"}}) == {"model": "table"}

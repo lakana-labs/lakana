@@ -1463,3 +1463,111 @@ def scanned_descriptions(session: Session, environment_id: uuid.UUID, manifest: 
     """
     store_spans(session, version_spans(version_texts(manifest, []))[0])
     sync_project_descriptions(session, environment_id, manifest)
+
+
+def stored_model_version(
+    session: Session,
+    environment: str,
+    dotted: str,
+    version: int,
+    *,
+    deleted: bool = False,
+    record: bool = True,
+    features: Sequence[str] = ("revenue",),
+    training: Sequence[Mapping[str, object]] | None = None,
+    format: str = "pickle",
+) -> uuid.UUID:
+    """Store a model version's rows directly: the artifact, its version and its record.
+
+    Parameters
+    ----------
+    session
+        Database session; committed here.
+    environment
+        The environment's name (it must exist).
+    dotted
+        The model's ``namespace.name``.
+    version
+        The version's number.
+    deleted
+        Whether the version is deleted.
+    record
+        Whether it has a model record; without one it is a plain artifact version.
+    features
+        The record's feature names, in order.
+    training
+        The record's `training_json`; one training set of ``gold.f`` keyed on ``customer_id``
+        with the column ``revenue`` by default.
+    format
+        The record's format.
+
+    Returns
+    -------
+    uuid.UUID
+        The artifact's id.
+    """
+    from lakana_core.models import ArtifactVersion, MlModelVersion, Table, TableType
+
+    namespace, name = dotted.split(".")
+    _, artifact_id = ensure_table(session, environment, namespace, name)
+    row = session.get(Table, artifact_id)
+    assert row is not None
+    row.table_type = TableType.ARTIFACT
+    now = datetime.now(UTC)
+    version_id = uuid.uuid4()
+    session.add(
+        ArtifactVersion(
+            id=version_id,
+            artifact_id=artifact_id,
+            version=version,
+            manifest_sha256="0" * 64,
+            manifest_json={},
+            size_bytes=1,
+            file_count=1,
+            is_directory=False,
+            created_at=now,
+            deleted_at=now if deleted else None,
+        )
+    )
+    session.flush()
+    if record:
+        session.add(
+            MlModelVersion(
+                id=uuid.uuid4(),
+                artifact_version_id=version_id,
+                artifact_id=artifact_id,
+                version=version,
+                format=format,
+                runs_code=format == "pickle",
+                library=None,
+                library_version=None,
+                model_class=None,
+                features_json=[{"name": feature, "type": None} for feature in features],
+                training_json=list(
+                    training
+                    if training is not None
+                    else [
+                        {
+                            "parameter": "train",
+                            "spine": "gold.s",
+                            "time": "as_of",
+                            "tables": [
+                                {
+                                    "table": "gold.f",
+                                    "key": ["customer_id"],
+                                    "time": "day",
+                                    "columns": ["revenue"],
+                                }
+                            ],
+                        }
+                    ]
+                ),
+                inputs_json={},
+                restricted_json=[],
+                params_json={},
+                metrics_json={},
+                created_at=now,
+            )
+        )
+    session.commit()
+    return artifact_id

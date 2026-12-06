@@ -247,7 +247,7 @@ An input that arrives in batches, as `batched` returns it.
 
 | Field | Type | Description |
 |---|---|---|
-| `source` | `str | TrainingSet` | The dotted name of the table or view, or the `TrainingSet`, read in batches. |
+| `source` | `str | TrainingSet | ScoringSet` | The dotted name of the table or view, or the `TrainingSet` or `ScoringSet`, read in batches. |
 | `rows` | `int` | The most rows of one batch. |
 
 ## `BrowserSession`
@@ -2287,6 +2287,18 @@ The object a permission or a grant is on.
 | `environment` | `str | None` | The environment, below the instance. |
 | `namespace` | `str | None` | The dot-joined namespace, for a namespace or a table. |
 | `table` | `str | None` | The table, for a table. |
+
+## `ScoringSet`
+
+Import: `lakana.assets.ScoringSet`
+
+A scoring set, as `scoring_set` returns it: the rows a model scores, with its features.
+
+| Field | Type | Description |
+|---|---|---|
+| `spine` | `str` | The dotted name of the table or view with one row to score per row. |
+| `model` | `str` | The parameter of the asset's model input, whose features the rows are joined with. |
+| `time` | `str | None` | The spine's column that holds each row's time; `None` scores every row as of the run's time. |
 
 ## `SearchHit`
 

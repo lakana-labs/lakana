@@ -227,7 +227,7 @@ def test_messages_name_the_rule() -> None:
     assert scope is not None
     with pytest.raises(
         PermissionDenied,
-        match=r"may read only its declared inputs and the tables of its training sets, "
+        match=r"may read only its declared inputs and the tables of its training and scoring sets, "
         r"not 'silver\.other'",
     ):
         GrantAuthorization._check_task_scope(p, scope, Action.READ_TABLE, _table("silver.other"))
@@ -519,9 +519,9 @@ def test_a_lookalike_of_an_input_is_not_refused_as_itself() -> None:
     message = _refusal(Action.READ_TABLE, read)
     assert "not 'bronze.raw.stations'" not in message
     assert message == (
-        "'runner''s task may read only its declared inputs and the tables of its training sets; "
-        "'bronze.raw.stations' has a dot inside one of its names, which makes it another table "
-        "than the input of that name."
+        "'runner''s task may read only its declared inputs and the tables of its training and "
+        "scoring sets; 'bronze.raw.stations' has a dot inside one of its names, which makes it "
+        "another table than the input of that name."
     )
     write = Securable.table_scope(
         "dev", NamespacePath.from_parts(["gold"], allow_dots=True), "scores.daily"
@@ -612,7 +612,7 @@ def test_a_training_set_widens_the_reads_to_its_tables_and_nothing_more(session:
     authz.authorize(p, Action.READ_TABLE, _table("gold.customer_features"))
     with pytest.raises(
         PermissionDenied,
-        match=r"may read only its declared inputs and the tables of its training sets, "
+        match=r"may read only its declared inputs and the tables of its training and scoring sets, "
         r"not 'gold\.other'",
     ):
         authz.authorize(p, Action.READ_TABLE, _table("gold.other"))

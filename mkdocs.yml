@@ -125,6 +125,7 @@ nav:
       - Models and artifacts:
           - how-to/models-with-scikit-learn.md
           - how-to/build-a-training-set.md
+          - how-to/train-and-score-a-model.md
           - how-to/score-a-large-table.md
           - how-to/inspect-and-download-artifact-versions.md
           - how-to/limit-artifact-versions.md
@@ -194,6 +195,7 @@ nav:
               - reference/cli/lakana-table.md
               - reference/cli/lakana-raw.md
               - reference/cli/lakana-artifact.md
+              - reference/cli/lakana-model.md
               - reference/cli/lakana-query.md
               - reference/cli/lakana-principal.md
               - reference/cli/lakana-group.md

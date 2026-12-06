@@ -55,7 +55,9 @@ from lakana_core.projects.asset_model import (
     TIME_WITH_HISTORY,
     WRITE_CHOICES,
     BatchedDecl,
+    ModelPin,
     ParsedAsset,
+    ScoringSetDecl,
     TrainingSetDecl,
     key_issues,
 )
@@ -1270,3 +1272,91 @@ def test_the_formats_are_the_same_in_core_and_the_sdk() -> None:
     assert sdk_ml.METRIC_NOT_FINITE + "." == core_record.METRIC_NOT_FINITE
     assert sdk_ml.PARAM_VALUE + "." == core_record.PARAM_VALUE
     assert sdk_ml.TOO_MANY + "." == core_record.TOO_MANY
+
+
+_SCORING = """\
+import lakana
+
+
+@lakana.asset(inputs={"model": MODEL, "rows": ROWS})
+def scores(model, rows):
+    return None
+"""
+"""A scoring asset; MODEL and ROWS stand for its two inputs' literals."""
+
+
+def _scoring(model: str = '"gold.churn_model"', rows: str = '"gold.c"') -> str:
+    """Write a scoring asset.
+
+    Parameters
+    ----------
+    model
+        The model input's literal.
+    rows
+        The rows input's literal.
+
+    Returns
+    -------
+    str
+        The file.
+    """
+    return _SCORING.replace("MODEL", model).replace("ROWS", rows)
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        'lakana.scoring_set(spine="gold.c", model="model")',
+        'lakana.scoring_set(spine="gold.c", model="model", time="as_of")',
+        'lakana.batched(lakana.scoring_set(spine="gold.c", model="model"), rows=2000)',
+    ],
+)
+def test_a_scoring_set_is_read_alike_by_deploy_and_the_decorator(rows: str) -> None:
+    source = _scoring('"gold.churn_model@7"', rows)
+    parsed = _discovered(source)
+    assert parsed is not None
+    namespace: dict[str, object] = {"__name__": "parity"}
+    exec(compile(source, _PATH, "exec"), namespace)  # nosec B102 -- the test's own literal
+    spec = getattr(namespace["scores"], ASSET_ATTRIBUTE)
+    declared = spec.inputs["rows"]
+    if isinstance(declared, sdk_assets.Batched):
+        assert parsed.batched == BatchedDecl("rows", declared.rows)
+        declared = declared.source
+    assert parsed.scoring_sets == (
+        ("rows", ScoringSetDecl(declared.spine, declared.model, declared.time)),
+    )
+    name, version = sdk_assets.pinned(cast("str", spec.inputs["model"]))
+    assert version is not None
+    assert parsed.inputs == (("model", name),)
+    assert parsed.model_pins == (ModelPin("model", version),)
+
+
+_SCORING_REFUSALS = {
+    "spine-one-part": ('"gold.m"', 'lakana.scoring_set(spine="c", model="model")', True),
+    "spine-number": ('"gold.m"', 'lakana.scoring_set(spine=3, model="model")', True),
+    "model-not-a-name": ('"gold.m"', 'lakana.scoring_set(spine="gold.c", model="a b")', True),
+    "model-number": ('"gold.m"', 'lakana.scoring_set(spine="gold.c", model=3)', True),
+    "time-number": ('"gold.m"', 'lakana.scoring_set(spine="gold.c", model="model", time=3)', True),
+    "time-empty": ('"gold.m"', 'lakana.scoring_set(spine="gold.c", model="model", time="")', True),
+    "time-format": (
+        '"gold.m"',
+        'lakana.scoring_set(spine="gold.c", model="model", time="a\\u200bb")',
+        True,
+    ),
+    "model-not-an-input": ('"gold.m"', 'lakana.scoring_set(spine="gold.c", model="x")', False),
+    "pin-word": ('"gold.m@champion"', '"gold.c"', False),
+    "pin-zero": ('"gold.m@0"', '"gold.c"', False),
+    "pin-large": ('"gold.m@2147483648"', '"gold.c"', False),
+    "pin-one-part": ('"m@7"', '"gold.c"', False),
+    "batched-pin": ('"gold.m"', 'lakana.batched("gold.c@7")', True),
+}
+"""Each refusal of a scoring set or a pin, and whether deploy names the input first."""
+
+
+@pytest.mark.parametrize("name", sorted(_SCORING_REFUSALS))
+def test_deploy_refuses_a_scoring_set_or_a_pin_with_the_sdk_s_words(name: str) -> None:
+    model, rows, prefixed = _SCORING_REFUSALS[name]
+    source = _scoring(model, rows)
+    refusal = _call(source)
+    assert refusal is not None
+    assert _deploy_messages(source) == [f"input 'rows': {refusal}" if prefixed else refusal]

@@ -87,6 +87,7 @@ from lakana_core.projects.package_sources import KnownSources, RegisteredIndex
 from lakana_core.projects.parse import ParsedAsset, parse_assets
 from lakana_core.projects.project_config import normalize_source, parse_project_config
 from lakana_core.projects.run_policy import RunCaps, run_policy_issues
+from lakana_core.projects.scoring_sets import with_scoring_set_reads
 from lakana_core.projects.source_map import source_map_records
 from lakana_core.projects.training_sets import with_training_set_reads
 from lakana_core.projects.translations import (
@@ -926,6 +927,20 @@ def _deploy(
             default_on_failure=config.checks.on_failure,
         )
         assets = with_training_set_reads(assets, training_sets)
+        # A scoring set's feature tables are the model's training set's: resolved once the
+        # training sets are, and added to the references before the DAG is read, like theirs.
+        models = service.model_inputs(
+            principal, environment_name, build_graph(assets), repository_id=repository_id
+        ) | {asset.table for asset in assets if asset.output == "model"}
+        scoring_sets, scoring_set_issues = service.resolve_scoring_sets(
+            principal,
+            environment_name,
+            repository_id,
+            assets,
+            training_sets=training_sets,
+            models=models,
+        )
+        assets = with_scoring_set_reads(assets, scoring_sets)
         graph = build_graph(assets)
         current = service.current_job_version(environment_id, repository_id)
         resolved, reference_issues = service.resolve_model_references(
@@ -979,6 +994,8 @@ def _deploy(
             + translation_issues(project, assets, translations, translatable)
             + reference_issues
             + training_set_issues
+            + scoring_set_issues
+            + service.pin_issues(principal, environment_name, assets, models)
             + layer_issues(project.layers, assets)
             + service.validate_glossary(
                 principal, environment_name, repository_id, glossary, assets, check_time=check_time
@@ -999,6 +1016,8 @@ def _deploy(
             checks=every_check,
             references=resolved,
             training_sets=training_sets,
+            models=models,
+            scoring_sets=scoring_sets,
             main_language=project.main_language,
             translations=translation_entries(translations),
             glossary=glossary_entries(glossary, translations) if glossary is not None else None,

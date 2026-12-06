@@ -309,8 +309,14 @@ class Model:
         `None` takes every feature column of the asset's one training set. An asset without a
         training set names them here, and their types are recorded as unknown.
 
+    A scoring asset that names the model as an input (``inputs={"model": "gold.churn_model"}``)
+    receives it loaded, as a `Model` whose `model` is the trained model and whose `features`,
+    `version`, `params`, `metrics`, `format` and `runs_code` are those of the version it loaded.
+
     Attributes
     ----------
+    features : tuple of Feature
+        The columns the model takes, in order: for a loaded model, those it was trained on.
     feature_names : tuple of str
         The names of `features`, in order.
     version : int or None
@@ -348,6 +354,53 @@ class Model:
         self.version: int | None = None
         self.metrics: dict[str, float] = {}
         self.runs_code = False
+
+    @classmethod
+    def _loaded(
+        cls,
+        model: object,
+        *,
+        format: str,
+        version: int,
+        features: tuple[Feature, ...],
+        params: Mapping[str, str | int | float | bool],
+        metrics: Mapping[str, float],
+        runs_code: bool,
+    ) -> Model:
+        """Build the `Model` a scoring asset's model input receives, from a stored version.
+
+        The record was checked by the server when it was stored, so it is not checked again.
+
+        Parameters
+        ----------
+        model
+            The loaded model.
+        format
+            The version's format.
+        version
+            The version's number.
+        features
+            Its features, in order.
+        params
+            Its params.
+        metrics
+            Its metrics.
+        runs_code
+            Whether loading it ran code it carries (``pickle``).
+
+        Returns
+        -------
+        Model
+            The model with its record.
+        """
+        loaded = cls(model)
+        loaded.format = format
+        loaded.version = version
+        loaded.features = features
+        loaded.params = dict(params)
+        loaded.metrics = dict(metrics)
+        loaded.runs_code = runs_code
+        return loaded
 
     @property
     def feature_names(self) -> tuple[str, ...]:

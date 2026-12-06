@@ -87,8 +87,10 @@ from lakana_core.identity.named import principal_name
 from lakana_core.identity.sessions import require_step_up
 from lakana_core.jobs.audit import start_detail
 from lakana_core.jobs.cron import next_fire_after
+from lakana_core.ml.identity import is_model
 from lakana_core.ml.tracking import TRACKING_CLASH, TRACKING_EXISTS
 from lakana_core.models import (
+    ArtifactVersion,
     AuditEventType,
     DeployKind,
     DeployRun,
@@ -99,6 +101,7 @@ from lakana_core.models import (
     JobSchedule,
     JobVersion,
     LineageEdge,
+    MlModelVersion,
     Namespace,
     Principal,
     PrincipalType,
@@ -187,8 +190,10 @@ from lakana_core.projects.lookups import (
 )
 from lakana_core.projects.manifest import (
     entry_history,
+    entry_inputs,
     entry_model,
     entry_output,
+    entry_training_sets,
     entry_write,
     job_notify,
     job_schedule,
@@ -200,6 +205,13 @@ from lakana_core.projects.manifest import (
 )
 from lakana_core.projects.model import TargetInfo, resolve_references
 from lakana_core.projects.parse import ParsedAsset, file_references, sql_file_references
+from lakana_core.projects.scoring_sets import (
+    PIN_MISSING,
+    PIN_NOT_A_MODEL,
+    ResolvedScoringSet,
+    own_prediction_issues,
+    resolve_scoring_sets,
+)
 from lakana_core.projects.source_map import GATE_VERSION, ProjectFileRecord, write_source_map
 from lakana_core.projects.training_sets import ResolvedTrainingSet, resolve_training_sets
 from lakana_core.runs.failed import run_environments
@@ -541,7 +553,19 @@ The task stores the copy of an artifact in a directory named like the parameter,
 harness (`lakana.runner`, which keeps the same pattern) refuses any other name with exit
 status 2. A parameter that reads a table may be any Python name."""
 
-_HIDDEN_KEYS = ("sql", "normalized_sql", "references", "lineage", "inputs", "input_kinds")
+_HIDDEN_KEYS = (
+    "sql",
+    "normalized_sql",
+    "references",
+    "lineage",
+    "inputs",
+    "input_kinds",
+    "training_sets",
+    "scoring_sets",
+    "model_pins",
+)
+"""The keys of an entry that name the tables it reads, left out for a reader who may not read
+one of them."""
 _CONTENT_KEYS = ("sql", "normalized_sql")
 """The keys of a project version's entry that hold a file's text (or its digest)."""
 
@@ -2506,6 +2530,131 @@ class DeployService:
                 found.add(name)
         return frozenset(found)
 
+    def model_inputs(
+        self,
+        p: PrincipalRef,
+        environment: str,
+        graph: ProjectGraph,
+        *,
+        repository_id: uuid.UUID | None = None,
+    ) -> frozenset[str]:
+        """Find the external inputs that are models.
+
+        Parameters
+        ----------
+        p
+            The deploying principal.
+        environment
+            Environment name.
+        graph
+            The project's DAG.
+        repository_id
+            The repository being deployed, whose own current deploy is not "another repository".
+
+        Returns
+        -------
+        frozenset of str
+            External inputs that are models: a catalog artifact `p` may read that has a model
+            version or that a current deployment declares with ``output="model"``; or, when `p`
+            may not read a row of the name, one that another repository's current deploy
+            produces with ``output="model"``.
+        """
+        elsewhere = self._produced_elsewhere_outputs(
+            self._environment(environment).id, repository_id
+        )
+        found = set()
+        for name in graph.external_inputs:
+            existing = self._readable_type(p, environment, name)
+            if existing is TableType.ARTIFACT:
+                ref = TableRef.from_dotted(environment, name)
+                row = resolve_table_id(self._session, environment, ref.namespace.joined(), ref.name)
+                if is_model(self._session, ref, row):
+                    found.add(name)
+            elif existing is None and elsewhere.get(name, ("", "table"))[1] == "model":
+                found.add(name)
+        return frozenset(found)
+
+    def _live_model_version(self, environment: str, name: str, version: int) -> bool:
+        """Say whether a model has a live version of this number with its training record.
+
+        Parameters
+        ----------
+        environment
+            Environment name.
+        name
+            The model's dotted name.
+        version
+            The version.
+
+        Returns
+        -------
+        bool
+            Whether the version exists, is not deleted and is a model version.
+        """
+        ref = TableRef.from_dotted(environment, name)
+        table_id = resolve_table_id(self._session, environment, ref.namespace.joined(), ref.name)
+        found = self._session.scalar(
+            select(ArtifactVersion.id)
+            .join(MlModelVersion, MlModelVersion.artifact_version_id == ArtifactVersion.id)
+            .where(
+                ArtifactVersion.artifact_id == table_id,
+                ArtifactVersion.version == version,
+                ArtifactVersion.deleted_at.is_(None),
+            )
+        )
+        return found is not None
+
+    def pin_issues(
+        self,
+        p: PrincipalRef,
+        environment: str,
+        assets: Sequence[ParsedAsset],
+        models: frozenset[str],
+    ) -> list[ProjectIssue]:
+        """Refuse a pin that is not on a model, or names no live model version here.
+
+        Version numbers belong to one environment, so a pin copied from another environment
+        either names a version this one has or fails the deploy.
+
+        Parameters
+        ----------
+        p
+            The deploying principal.
+        environment
+            Environment name.
+        assets
+            The parsed assets.
+        models
+            Every model the project may read: its own model assets and `model_inputs`.
+
+        Returns
+        -------
+        list of ProjectIssue
+            One per pin on an input that is no model, and per pin to a version the environment
+            does not have as a live model version (or a model `p` may not read: the same text).
+        """
+        issues: list[ProjectIssue] = []
+        for asset in sorted(assets, key=lambda a: a.path):
+            inputs = dict(asset.inputs)
+            line = asset.block_line or asset.body_line
+            for pin in asset.model_pins:
+                name = inputs[pin.parameter]
+                said = {"parameter": pin.parameter, "version": pin.version, "name": name}
+                if name not in models:
+                    issues.append(ProjectIssue(asset.path, line, PIN_NOT_A_MODEL.format(**said)))
+                elif not (
+                    self._readable_table(p, environment, name)
+                    and self._live_model_version(environment, name, pin.version)
+                ):
+                    issues.append(
+                        ProjectIssue(
+                            asset.path,
+                            line,
+                            PIN_MISSING.format(**said, environment=environment),
+                        )
+                    )
+        return issues
+
     def _may_read(self, p: PrincipalRef, environment: str, dotted: str) -> bool:
         """Report whether `p` would be allowed to read `dotted`, existing or not.
 
@@ -4103,6 +4252,59 @@ class DeployService:
         if not any(asset.training_sets for asset in assets):
             return {}, []
         env = self._environment(environment)
+        lookup = self._feature_lookup(
+            p, environment, repository_id, assets, default_on_failure=default_on_failure
+        )
+        scorers: dict[str, set[str]] = {}
+        readers = [
+            (asset.table, dict(asset.inputs).values()) for asset in assets if asset.kind == "python"
+        ]
+        readers += [
+            (table, entry_inputs(entry).values())
+            for table, entry in self._elsewhere_entries(env.id, repository_id).items()
+        ]
+        for table, names in readers:
+            for name in names:
+                scorers.setdefault(name, set()).add(table)
+        return resolve_training_sets(
+            assets,
+            lookup,
+            environment=environment,
+            scorers={name: frozenset(tables) for name, tables in scorers.items()},
+        )
+
+    def _feature_lookup(
+        self,
+        p: PrincipalRef,
+        environment: str,
+        repository_id: uuid.UUID,
+        assets: Sequence[ParsedAsset],
+        *,
+        default_on_failure: str | None,
+    ) -> Callable[[str], TargetInfo | None]:
+        """Build the lookup training and scoring sets resolve their tables with.
+
+        Parameters
+        ----------
+        p
+            The deploying principal.
+        environment
+            Environment name.
+        repository_id
+            The repository being deployed.
+        assets
+            The parsed assets.
+        default_on_failure
+            The project's `checks.on_failure` for the environment (`resolve_training_sets`).
+
+        Returns
+        -------
+        callable
+            Dotted name → its info: a table references' targets know (`_reference_lookup`), or
+            one another repository's current project version produces before its first run,
+            once `p` may read a table of its name; `None` otherwise.
+        """
+        env = self._environment(environment)
         elsewhere = self._elsewhere_entries(env.id, repository_id)
         key_modes = self._elsewhere_key_modes(env.id, repository_id)
         ours = {asset.table for asset in assets}
@@ -4154,7 +4356,120 @@ class DeployService:
                 return TargetInfo(None, (), False, None, artifact=True)
             return with_default(name, _entry_info(name, entry, None))
 
-        return resolve_training_sets(assets, lookup, environment=environment)
+        return lookup
+
+    def resolve_scoring_sets(
+        self,
+        p: PrincipalRef,
+        environment: str,
+        repository_id: uuid.UUID,
+        assets: Sequence[ParsedAsset],
+        *,
+        training_sets: Mapping[str, Sequence[ResolvedTrainingSet]],
+        models: frozenset[str],
+    ) -> tuple[dict[str, tuple[ResolvedScoringSet, ...]], list[ProjectIssue]]:
+        """Resolve each Python asset's scoring sets, freezing the producer's feature tables.
+
+        A model of the project gives the training set this deploy resolved; another
+        repository's model gives the one its current manifest records, and only when `p` may
+        read the model. Every feature table must be one `p` may read. An asset that reads
+        another repository's model (plainly or through a scoring set) whose training set reads
+        the asset's own table is refused (`own_prediction_issues`).
+
+        Parameters
+        ----------
+        p
+            The deploying principal.
+        environment
+            Environment name.
+        repository_id
+            The repository being deployed.
+        assets
+            The parsed assets.
+        training_sets
+            Table → its resolved training sets (`resolve_training_sets`).
+        models
+            Every model the project may read: its own model assets and `model_inputs`.
+
+        Returns
+        -------
+        tuple
+            Table → its resolved scoring sets (only tables that have one), and one issue per
+            problem, at the asset's decorator.
+        """
+        if not models:
+            return {}, []
+        env = self._environment(environment)
+        elsewhere = self._elsewhere_entries(env.id, repository_id)
+        lookup = self._feature_lookup(
+            p, environment, repository_id, assets, default_on_failure=None
+        )
+        own = {asset.table for asset in assets}
+
+        def readable_model(name: str) -> bool:
+            """Say whether a name is a model the deployer may read.
+
+            Parameters
+            ----------
+            name
+                Dotted name.
+
+            Returns
+            -------
+            bool
+                The answer.
+            """
+            return name in models and (name in own or self._may_read(p, environment, name))
+
+        def producer(name: str) -> Sequence[ResolvedTrainingSet] | None:
+            """Find a model's declared training sets.
+
+            Parameters
+            ----------
+            name
+                The model's dotted name.
+
+            Returns
+            -------
+            sequence or None
+                The project's own resolved ones, or another repository's recorded ones; `None`
+                when neither knows the model, or its entry cannot be read.
+            """
+            if name in own:
+                return training_sets.get(name, ())
+            return elsewhere_producer(name)
+
+        def elsewhere_producer(name: str) -> Sequence[ResolvedTrainingSet] | None:
+            """Find the training sets another repository's current deploy records for a model.
+
+            Parameters
+            ----------
+            name
+                The model's dotted name.
+
+            Returns
+            -------
+            sequence or None
+                Its recorded training sets; `None` when no other repository produces it, or its
+                entry cannot be read.
+            """
+            entry = elsewhere.get(name)
+            stored = entry_training_sets(entry) if entry is not None else None
+            return None if stored is None else tuple(stored.values())
+
+        resolved: dict[str, tuple[ResolvedScoringSet, ...]] = {}
+        issues: list[ProjectIssue] = []
+        for asset in sorted(assets, key=lambda a: a.path):
+            found, problems = resolve_scoring_sets(
+                asset, lookup, producer, readable_model, environment
+            )
+            # In this project the producer's side refuses the loop (`resolve_training_sets`).
+            problems += own_prediction_issues(asset, readable_model, elsewhere_producer)
+            line = asset.block_line or asset.body_line
+            issues.extend(ProjectIssue(asset.path, line, message) for message in problems)
+            if found and not problems:
+                resolved[asset.table] = found
+        return resolved, issues
 
     def _may_read_unbuilt(self, p: PrincipalRef, environment: str, dotted: str) -> bool:
         """Report whether `p` may read a table that does not exist yet, once it does.

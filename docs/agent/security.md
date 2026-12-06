@@ -3009,6 +3009,58 @@ Pins: `test_ml_tracking.py` (`test_a_commit_appends_params_and_metrics_rows`,
 `test_a_task_token_cannot_write_a_tracking_table_itself` (server),
 `test_a_clash_with_a_tracking_name_is_refused`, `test_a_tracking_name_taken_in_the_environment_is_refused`.
 
+**Loading a model in a consumer (D3, `lakana._model_formats.load_model`, `lakana.runner`).** A
+model input's version comes from the worker (`resolve_version`, the only place a selector becomes a
+version: a live pin, else the run's own version, else the current one) and must have an
+`MlModelVersion` row (`VERSION_NOT_A_MODEL`). The harness reads the record first
+(`client.models.version`) and decides by its `format`, which the server took from the record it
+checked and never from the file:
+
+- `pickle` is refused (`ModelRefused`, not retried) unless the consuming project's
+  `models.load_pickle` names the model; the refusal comes **before the file is fetched**, so no
+  byte of it is on the task's disk. Only the description's `load_pickle` counts, which the worker
+  takes from the consuming project version's manifest, filtered to the asset's model inputs.
+- `skops`: `get_untrusted_types` first, then `skops.io.load(path, trusted=<this project's
+  skops_trusted>)`; a type outside the consumer's own list is refused before `load`. The
+  producer's list is not trusted by the consumer.
+- `lightgbm`: `lightgbm.Booster(model_file=)`. `xgboost`: the class from `XGBOOST_CLASSES` when
+  the record names one, else `xgboost.Booster`; a recorded class is never imported by its path.
+- The reader never falls back to another format: a `skops` record on pickle bytes fails in
+  skops, and pickle is never tried.
+
+Every failure is an `InputError` at phase `inputs` naming the model and version; a library error is
+wrapped (`LOAD_FAILED`), never a traceback of the library. Pins:
+`test_a_pickle_is_never_opened_without_opt_in`, `test_a_pickle_is_not_fetched_without_the_projects_opt_in`,
+`test_a_skops_label_on_pickle_bytes_never_unpickles`, `test_a_consumer_checks_skops_trust_itself`,
+`test_an_xgboost_class_outside_the_map_loads_as_a_booster`.
+
+**A scoring set's SQL is built from a record (`lakana_worker.python_tasks._scoring_set_reads`).**
+The record's feature names and training tables are the trainer's word. The worker places each
+feature in the table the record names, requires that table to be one the consumer's deploy froze
+for the scoring set with the same key and time (`SCORING_TABLE_NOT_DEPLOYED`), so the read never
+names a table outside the bound token's scope or the lineage the deploy decided, and builds the
+join with `point_in_time_sql`, which quotes every identifier (`quote_identifier`, `quote_table`);
+the run's time is a `TIMESTAMPTZ` literal of digits only. A hostile column name stays one quoted
+identifier. The bound token's `_declared_inputs` adds the scoring sets' tables from
+`entry_scoring_sets`, read all or nothing like `entry_training_sets`; a malformed entry refuses the
+mint and invalidates a running token. Pins: `test_a_hostile_feature_name_is_quoted`,
+`test_a_version_with_a_feature_table_the_deploy_does_not_read_fails_in_words`,
+`test_a_bound_token_reads_only_its_scoring_set_tables`,
+`test_a_malformed_scoring_set_entry_widens_nothing`.
+
+**Deploy: model inputs, pins and cycles (`DeployService.model_inputs`, `pin_issues`,
+`resolve_scoring_sets`).** A pin is checked against the environment's live model versions only
+when the deployer may read the model; otherwise the same text is given, so it reveals nothing. A
+scoring set takes another repository's training set only when the deployer may read the model, and
+refuses (without naming it or its key) a feature table the deployer may not read, before any check
+whose text names a feature table, its key or its columns. A model whose training set reads a table
+that scores with it is refused, in the project and one hop into another repository's current
+manifest, from both sides (`OWN_PREDICTIONS`): at the model's deploy, and at the deploy of an asset
+that reads the model, plainly or through a scoring set (`own_prediction_issues`). The worker names
+a version's table only to a run principal who may read it (`SCORING_TABLE_HIDDEN`). A spine column
+named like a feature is refused at deploy when both tables' columns are known, and by the harness
+for good (`ScoringSetRefused`) otherwise.
+
 ## Table writes sent in parts (#22)
 ## Table writes sent in parts (#22)
 
@@ -4374,8 +4426,8 @@ a task-token-authenticated principal is checked:
 - **The existing table asset-pattern check**, unchanged, for `TABLE`-kind securables.
 
 A token the worker mints for one Python task attempt is **bound** (M5c2a) and narrower still:
-no `DROP_TABLE`; `READ_TABLE` only on the asset's declared inputs, the tables of its training sets,
-and the tables behind an input that is a view; `CREATE_TABLE` and `WRITE_TABLE` only on the asset's own table or artifact, whether
+no `DROP_TABLE`; `READ_TABLE` only on the asset's declared inputs, the tables of its training and
+scoring sets, and the tables behind an input that is a view; `CREATE_TABLE` and `WRITE_TABLE` only on the asset's own table or artifact, whether
 or not the environment is protected (a token belongs to one environment); no table listing. It
 keeps `READ_ENVIRONMENT`, so it can read the deploys and runs of its environment. Its inputs are
 read from the project version manifest on every request, never from the token's `asset_scope` strings. Tables are compared as tuples of parts,
