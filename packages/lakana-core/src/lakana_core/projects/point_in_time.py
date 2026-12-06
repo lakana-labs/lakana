@@ -32,7 +32,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from lakana_core.errors import ValidationError
 from lakana_core.identifiers import shown
@@ -131,7 +131,7 @@ def _check_columns(spine: str, spine_time: str, features: Sequence[FeatureJoin])
     spine
         The spine's dotted name.
     spine_time
-        The spine's time column.
+        The spine's time column; empty for a join as of one instant.
     features
         The feature tables.
 
@@ -141,7 +141,7 @@ def _check_columns(spine: str, spine_time: str, features: Sequence[FeatureJoin])
         If two sources give a column of the same name, ignoring case.
     """
     the_spine = f"the spine {shown(spine)}"
-    sources = {spine_time.casefold(): (spine_time, the_spine)}
+    sources = {spine_time.casefold(): (spine_time, the_spine)} if spine_time else {}
     for feature in features:
         sources.update({c.casefold(): (c, the_spine) for c in feature.key})
     for feature in features:
@@ -239,7 +239,29 @@ def whole_table_columns(feature: FeatureJoin, columns: Sequence[str]) -> tuple[s
     return tuple(column for column in columns if column.casefold() not in left_out)
 
 
-def _join(alias: str, feature: FeatureJoin, spine_time: str) -> str:
+RUN_TIME_COLUMN = "__lakana_run_time"
+"""The column a join as of one instant gives each spine row for that instant, then leaves out:
+DuckDB's ``ASOF`` join needs a column on each side of its inequality."""
+
+
+def _instant(at: datetime) -> str:
+    """Write a fixed instant as a UTC timestamp literal.
+
+    Parameters
+    ----------
+    at
+        The instant; a naive value is taken as UTC.
+
+    Returns
+    -------
+    str
+        ``TIMESTAMPTZ '<UTC time>'``: only digits and separators in the quotes.
+    """
+    utc = at.replace(tzinfo=UTC) if at.tzinfo is None else at.astimezone(UTC)
+    return f"TIMESTAMPTZ '{utc.strftime('%Y-%m-%d %H:%M:%S.%f')}+00'"
+
+
+def _join(alias: str, feature: FeatureJoin, at: str) -> str:
     """Write the join of one feature table to the spine.
 
     Parameters
@@ -248,8 +270,8 @@ def _join(alias: str, feature: FeatureJoin, spine_time: str) -> str:
         The feature table's alias.
     feature
         The feature table.
-    spine_time
-        The spine's time column.
+    at
+        Each spine row's instant, ``epoch_us(s."<time column>")``.
 
     Returns
     -------
@@ -258,11 +280,7 @@ def _join(alias: str, feature: FeatureJoin, spine_time: str) -> str:
         table. A history table's open version has ``valid_to IS NULL``, as the history write
         stores it; a version whose ``valid_to`` were ``infinity`` would never match.
     """
-    table, keys, at = (
-        quote_table(feature.table),
-        _key_match("s", alias, feature.key),
-        _epoch("s", spine_time),
-    )
+    table, keys = quote_table(feature.table), _key_match("s", alias, feature.key)
     if feature.time is not None:
         return (
             f"ASOF LEFT JOIN {table} AS {alias}\n"
@@ -276,17 +294,27 @@ def _join(alias: str, feature: FeatureJoin, spine_time: str) -> str:
     )
 
 
-def point_in_time_sql(spine: str, spine_time: str, features: Sequence[FeatureJoin]) -> str:
-    """Join feature tables to a spine as of each spine row's time.
+def point_in_time_sql(
+    spine: str,
+    spine_time: str,
+    features: Sequence[FeatureJoin],
+    *,
+    at: datetime | None = None,
+) -> str:
+    """Join feature tables to a spine as of each spine row's time, or as of one instant.
 
     Parameters
     ----------
     spine
         The spine's dotted name.
     spine_time
-        The spine's time column.
+        The spine's time column; ignored when `at` is given.
     features
         The feature tables, aliased ``f0``, ``f1``, … in this order.
+    at
+        One instant every spine row is joined as of (a scoring run's time): a UTC timestamp
+        literal the spine gets as the column `RUN_TIME_COLUMN`, which the result leaves out;
+        `None` joins each row as of its own `spine_time`.
 
     Returns
     -------
@@ -313,13 +341,20 @@ def point_in_time_sql(spine: str, spine_time: str, features: Sequence[FeatureJoi
                 f"the feature table {shown(feature.table)} takes no column: name at least one "
                 "column to take, or leave the columns out to take them all"
             )
-    _check_columns(spine, spine_time, features)
+    _check_columns(spine, spine_time if at is None else "", features)
+    source, kept = f"{quote_table(spine)} AS s", "s.*"
+    if at is not None:
+        spine_time, hidden = RUN_TIME_COLUMN, quote_identifier(RUN_TIME_COLUMN)
+        instant_sql, table = _instant(at), quote_table(spine)
+        source = f"(SELECT *, {instant_sql} AS {hidden} FROM {table}) AS s"  # nosec B608
+        kept = f"s.* EXCLUDE ({hidden})"
+    instant = _epoch("s", spine_time)
     aliases = [f"f{index}" for index in range(len(features))]
     taken = ", ".join(_taken(a, f) for a, f in zip(aliases, features, strict=True))
-    joins = "\n".join(_join(a, f, spine_time) for a, f in zip(aliases, features, strict=True))
+    joins = "\n".join(_join(a, f, instant) for a, f in zip(aliases, features, strict=True))
     return (
-        f"SELECT s.*, {taken}\n"  # nosec B608 -- identifiers quoted
-        f"FROM {quote_table(spine)} AS s\n"
+        f"SELECT {kept}, {taken}\n"  # nosec B608 -- identifiers quoted
+        f"FROM {source}\n"
         f"{joins}\n"
         "ORDER BY ALL"
     )

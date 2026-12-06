@@ -41,6 +41,7 @@ from lakana_core.projects.project_config import (
     ResolvedProjectConfig,
 )
 from lakana_core.projects.run_policy import RunCaps, resolve_run_policy
+from lakana_core.projects.scoring_sets import ResolvedScoringSet
 from lakana_core.projects.training_sets import ResolvedTrainingSet
 
 if TYPE_CHECKING:
@@ -102,7 +103,11 @@ function yields its result in batches (`BATCHES_VERSION`); such an entry carries
 Version 17 is written only when a Python asset declares ``output="model"`` or `lakana.yaml`'s
 `models:` is not empty (`ML_MODELS_VERSION`); such an entry carries ``output: "model"`` (read with
 `entry_output`), the manifest has a top-level `models` when `models:` is not empty (read with
-`manifest_models_config`) and a `checks` list.
+`manifest_models_config`) and a `checks` list. A Python asset that reads a model is version 17
+too: its `input_kinds` say ``model`` for the model input (read with `entry_input_kinds`), a
+pinned one has `model_pins` (``{"<parameter>": <version>}``, read with `entry_model_pins`), and
+a scoring set is in `scoring_sets` (``{"<parameter>": {"spine", "time", "model",
+"features"}}``, read with `entry_scoring_sets`).
 """
 
 VERSION_WITHOUT_CHECKS = 3
@@ -169,10 +174,11 @@ DataFrame, or upload a generator. Only a project that uses batches needs the wor
 first."""
 
 ML_MODELS_VERSION = 17
-"""The version of a manifest in which a Python asset trains a model (``output="model"``) or
-`lakana.yaml` says what models the project trusts (`models:`); a worker of an earlier release
-refuses it, because it would run a model asset without storing its training record. Only a
-project that trains or configures models needs the workers upgraded first."""
+"""The version of a manifest in which a Python asset trains a model (``output="model"``) or reads
+one (a model input, a pin or a scoring set), or `lakana.yaml` says what models the project trusts
+(`models:`); a worker of an earlier release refuses it, because it would run a model asset
+without storing its training record, or hand a scoring asset a path instead of its model. Only
+a project that trains, reads or configures models needs the workers upgraded first."""
 
 LISTS_CHECKS = (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17)
 """The versions whose manifest always carries a `checks` list (version 4 a non-empty one). A
@@ -277,6 +283,8 @@ def _entry(
     translations: Mapping[str, Any] | None = None,
     health: Mapping[str, str] | None = None,
     training_sets: Sequence[ResolvedTrainingSet] = (),
+    models: frozenset[str] = frozenset(),
+    scoring_sets: Sequence[ResolvedScoringSet] = (),
 ) -> dict[str, Any]:
     """Serialize one asset.
 
@@ -297,6 +305,11 @@ def _entry(
         The asset's resolved `health:` (`resolve_effects`); recorded as `health` when not empty.
     training_sets
         The asset's resolved training sets, in parameter order; recorded as `training_sets` on a
+        Python entry that has any.
+    models
+        Names of every model the asset may read: its input of one is of kind ``model``.
+    scoring_sets
+        The asset's resolved scoring sets, in parameter order; recorded as `scoring_sets` on a
         Python entry that has any.
 
     Returns
@@ -355,9 +368,13 @@ def _entry(
         entry["decimals"] = asset.decimals
         entry["connections"] = list(asset.connections)
         entry["input_kinds"] = {
-            parameter: "artifact" if table in artifacts else "table"
+            parameter: "model" if table in models else "artifact" if table in artifacts else "table"
             for parameter, table in asset.inputs
         }
+        if asset.model_pins:
+            entry["model_pins"] = {pin.parameter: pin.version for pin in asset.model_pins}
+        if scoring_sets:
+            entry["scoring_sets"] = {s.parameter: _scoring_set_entry(s) for s in scoring_sets}
         if stores_artifact(asset.output):
             entry["materialize"] = entry["write_mode"] = entry["first_write_mode"] = "artifact"
         if training_sets:
@@ -392,6 +409,52 @@ def _entry(
     return entry
 
 
+def _feature_entries(features: Sequence[FeatureJoin]) -> list[dict[str, Any]]:
+    """Serialize the feature tables of a training or a scoring set.
+
+    Parameters
+    ----------
+    features
+        The joins.
+
+    Returns
+    -------
+    list of dict
+        One ``{table, key, time, columns}`` per feature table.
+    """
+    return [
+        {
+            "table": feature.table,
+            "key": list(feature.key),
+            "time": feature.time,
+            "columns": list(feature.columns) if feature.columns is not None else None,
+        }
+        for feature in features
+    ]
+
+
+def _scoring_set_entry(scoring: ResolvedScoringSet) -> dict[str, Any]:
+    """Serialize one resolved scoring set, without its parameter (the entry's key).
+
+    Parameters
+    ----------
+    scoring
+        The resolved scoring set.
+
+    Returns
+    -------
+    dict
+        ``spine``, ``time`` (null for the run's time), ``model`` (the model input's parameter)
+        and the producer's feature tables, frozen.
+    """
+    return {
+        "spine": scoring.spine,
+        "time": scoring.time,
+        "model": scoring.model_parameter,
+        "features": _feature_entries(scoring.features),
+    }
+
+
 def _training_set_entry(training_set: ResolvedTrainingSet) -> dict[str, Any]:
     """Serialize one resolved training set, without its parameter (the entry's key).
 
@@ -408,15 +471,7 @@ def _training_set_entry(training_set: ResolvedTrainingSet) -> dict[str, Any]:
     return {
         "spine": training_set.spine,
         "time": training_set.time,
-        "features": [
-            {
-                "table": feature.table,
-                "key": list(feature.key),
-                "time": feature.time,
-                "columns": list(feature.columns) if feature.columns is not None else None,
-            }
-            for feature in training_set.features
-        ],
+        "features": _feature_entries(training_set.features),
     }
 
 
@@ -615,6 +670,8 @@ def build_manifest(
     layers: LayersConfig | None = None,
     glossary: Mapping[str, Mapping[str, Any]] | None = None,
     training_sets: Mapping[str, Sequence[ResolvedTrainingSet]] | None = None,
+    models: frozenset[str] = frozenset(),
+    scoring_sets: Mapping[str, Sequence[ResolvedScoringSet]] | None = None,
 ) -> dict[str, Any]:
     """Build the manifest stored on a project version.
 
@@ -666,6 +723,13 @@ def build_manifest(
         Table → its resolved training sets (`resolve_training_sets`); `None` when there are
         none. Recorded as `training_sets` on each Python entry that has any, which makes the
         manifest `FEATURES_VERSION`.
+    models
+        Inputs from the catalog or another repository that are models; the project's own model
+        assets are added to it. An input of one is of kind ``model``, which makes the manifest
+        `ML_MODELS_VERSION`, as a pin does.
+    scoring_sets
+        Table → its resolved scoring sets (`resolve_scoring_sets`); `None` when there are none.
+        Recorded as `scoring_sets` on each Python entry that has any (`ML_MODELS_VERSION`).
 
     Returns
     -------
@@ -685,6 +749,15 @@ def build_manifest(
     # Only a Python asset reads a training set; a set handed in for any other table is dropped.
     sets = training_sets or {}
     trained = {a.table: tuple(sets.get(a.table, ())) for a in assets if a.kind == "python"}
+    scored = {
+        a.table: tuple((scoring_sets or {}).get(a.table, ())) for a in assets if a.kind == "python"
+    }
+    known_models = models | {a.table for a in assets if a.kind == "python" and a.output == "model"}
+    reads_models = any(
+        a.model_pins or scored.get(a.table) or any(t in known_models for _, t in a.inputs)
+        for a in assets
+        if a.kind == "python"
+    )
     version = _version(
         config,
         has_checks=bool(checks),
@@ -706,6 +779,7 @@ def build_manifest(
             for asset in assets
         ),
         uses_ml_models=not config.models.is_default()
+        or reads_models
         or any(asset.kind == "python" and asset.output == "model" for asset in assets),
     )
     manifest: dict[str, Any] = {
@@ -719,6 +793,8 @@ def build_manifest(
                 texts.get(asset.table),
                 health[asset.table],
                 trained.get(asset.table, ()),
+                known_models,
+                scored.get(asset.table, ()),
             )
             for asset in sorted(assets, key=lambda a: a.table)
         ],
@@ -1309,14 +1385,14 @@ def entry_input_kinds(entry: object) -> dict[str, str]:
     Returns
     -------
     dict
-        Parameter to ``table`` or ``artifact``, for exactly the parameters
-        of `entry_inputs`. Anything but the string ``artifact`` reads as
+        Parameter to ``table``, ``artifact`` or ``model``, for exactly the parameters
+        of `entry_inputs`. Anything but the string ``artifact`` or ``model`` reads as
         ``table``.
     """
     raw = entry.get("input_kinds") if isinstance(entry, Mapping) else None
     kinds = raw if isinstance(raw, dict) else {}
     return {
-        parameter: "artifact" if kinds.get(parameter) == "artifact" else "table"
+        parameter: kind if (kind := kinds.get(parameter)) in ("artifact", "model") else "table"
         for parameter in entry_inputs(entry)
     }
 
@@ -1441,6 +1517,115 @@ def entry_training_sets(entry: object) -> dict[str, ResolvedTrainingSet] | None:
     return read
 
 
+def entry_model_pins(entry: object) -> dict[str, int] | None:
+    """Read the model inputs a Python asset pins to one version.
+
+    Parameters
+    ----------
+    entry
+        One element of `manifest_json["assets"]`; untrusted.
+
+    Returns
+    -------
+    dict or None
+        Parameter → the version it pins; `{}` for an entry without the key (and for anything that
+        is not a mapping); `None` when the key is there but is not exactly a mapping of model
+        inputs of the entry (`entry_input_kinds` says ``model``) to versions from 1 to
+        2147483647, so a damaged entry never reads another version than it says.
+    """
+    if not isinstance(entry, Mapping) or "model_pins" not in entry:
+        return {}
+    raw = entry["model_pins"]
+    kinds = entry_input_kinds(entry)
+    if not isinstance(raw, dict):
+        return None
+    for parameter, version in raw.items():
+        if (
+            kinds.get(parameter) != "model"
+            or isinstance(version, bool)
+            or not isinstance(version, int)
+            or not 1 <= version <= bounds.MAX_INT32
+        ):
+            return None
+    return dict(raw)
+
+
+_SCORING_SET_KEYS = frozenset({"spine", "time", "model", "features"})
+
+
+def _stored_scoring_set(
+    parameter: object, raw: object, entry: Mapping[str, object]
+) -> ResolvedScoringSet | None:
+    """Read one stored scoring set.
+
+    Parameters
+    ----------
+    parameter
+        Its key in `scoring_sets`; untrusted.
+    raw
+        Its value; untrusted.
+    entry
+        The entry, whose `inputs` and `input_kinds` name the model.
+
+    Returns
+    -------
+    ResolvedScoringSet or None
+        The scoring set; `None` unless `parameter` is a string that is no input of the entry and
+        `raw` a mapping of exactly `spine` (a non-empty string), `time` (one or null), `model`
+        (an input of kind ``model``) and `features` (a non-empty list of stored features).
+    """
+    if not isinstance(parameter, str) or not isinstance(raw, dict):
+        return None
+    inputs = entry_inputs(entry)
+    if raw.keys() != _SCORING_SET_KEYS or parameter in inputs:
+        return None
+    spine, time, model, stored = raw["spine"], raw["time"], raw["model"], raw["features"]
+    if not isinstance(spine, str) or not spine or not (time is None or isinstance(time, str)):
+        return None
+    if time == "" or not isinstance(model, str) or entry_input_kinds(entry).get(model) != "model":
+        return None
+    if not isinstance(stored, list) or not stored:
+        return None
+    features = tuple(_stored_feature(item) for item in stored)
+    if any(feature is None for feature in features):
+        return None
+    return ResolvedScoringSet(
+        parameter, spine, time, model, inputs[model], cast("tuple[FeatureJoin, ...]", features)
+    )
+
+
+def entry_scoring_sets(entry: object) -> dict[str, ResolvedScoringSet] | None:
+    """Read a Python asset's scoring sets from a stored manifest entry.
+
+    What the task's token may read is decided from this, so it reads all or nothing, as
+    `entry_training_sets` does.
+
+    Parameters
+    ----------
+    entry
+        One element of `manifest_json["assets"]`; untrusted.
+
+    Returns
+    -------
+    dict or None
+        Parameter → its scoring set; `{}` for an entry without the key (and for anything that
+        is not a mapping); `None` when the key is there but not exactly the shape
+        `build_manifest` writes.
+    """
+    if not isinstance(entry, Mapping) or "scoring_sets" not in entry:
+        return {}
+    raw = entry["scoring_sets"]
+    if not isinstance(raw, dict):
+        return None
+    read: dict[str, ResolvedScoringSet] = {}
+    for parameter, stored in raw.items():
+        scoring = _stored_scoring_set(parameter, stored, entry)
+        if scoring is None:
+            return None
+        read[scoring.parameter] = scoring
+    return read
+
+
 def entry_batched(entry: object) -> dict[str, int] | None:
     """Read the input a Python asset reads in batches from a stored manifest entry.
 
@@ -1461,12 +1646,13 @@ def entry_batched(entry: object) -> dict[str, int] | None:
         return {}
     raw = entry["batched"]
     training_sets = entry_training_sets(entry)
-    if not isinstance(raw, dict) or len(raw) != 1 or training_sets is None:
+    scoring_sets = entry_scoring_sets(entry)
+    if not isinstance(raw, dict) or len(raw) != 1 or training_sets is None or scoring_sets is None:
         return None
     ((parameter, stored),) = raw.items()
     rows = stored.get("rows") if isinstance(stored, dict) and stored.keys() == {"rows"} else None
     if (
-        parameter not in {*entry_inputs(entry), *training_sets}
+        parameter not in {*entry_inputs(entry), *training_sets, *scoring_sets}
         or isinstance(rows, bool)
         or not isinstance(rows, int)
         or not MIN_BATCH_ROWS <= rows <= MAX_BATCH_ROWS

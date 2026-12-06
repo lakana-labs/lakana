@@ -15,9 +15,12 @@ versions with numbers, files, a run and a commit, and its file is downloaded wit
 store it.
 
 A Python asset trains a model with `@asset(output="model")` and returns `lakana.Model`
-([Storing a version](#storing-a-version)). Loading a model in a scoring asset, and scoring with
-its features, comes in a later release; until then a model's file is read with
-`lakana artifact download`.
+([Storing a version](#storing-a-version)). A scoring asset names the model as an input and gets it
+loaded ([Loading a model](#loading-a-model)), with the rows to score joined to exactly its
+features ([Scoring sets](#scoring-sets)), and may pin a version ([Pinned
+versions](#pinned-versions)). `lakana model list`, `get`, `versions` and `version` show the
+models and their records. A walk-through: [Train a model and score with its
+features](../how-to/train-and-score-a-model.md).
 
 ## Storing a version
 
@@ -125,6 +128,176 @@ names exactly those columns.
 
 The upload phase follows the rules of an artifact's upload (the commit is retried while its answer
 is lost, and a refused upload is withdrawn).
+
+## Loading a model
+
+A Python asset that names a model as an input gets it loaded, as `lakana.Model`:
+
+```python
+import polars as pl
+
+import lakana
+from lakana import asset
+
+
+@asset(inputs={"model": "gold.churn_model", "customers": "silver.customers"})
+def churn_scores(model: lakana.Model, customers: pl.DataFrame) -> pl.DataFrame:
+    x = customers.select(model.feature_names).to_numpy()
+    return customers.select("customer_id").with_columns(
+        churn_score=pl.Series(model.model.predict_proba(x)[:, 1])
+    )
+```
+
+An input is a model when the asset it names declares `output="model"` (in this project, or in
+another repository's current deploy) or the name has a model version; the deploy records its kind
+as `model` and the project deploys manifest version 17. The parameter receives:
+
+| Attribute | What it is |
+|---|---|
+| `model` | The loaded model, as its library builds it. |
+| `features` | The version's features, in the order the model takes them, as `lakana.Feature(name, type)`. |
+| `feature_names` | Their names. |
+| `version` | The version loaded. |
+| `params`, `metrics` | The version's params and metrics. |
+| `format` | `skops`, `lightgbm`, `xgboost` or `pickle`. |
+| `runs_code` | `True` for a version stored with pickle. |
+
+**Which version.** Without a pin, the version a task of the same run stored, else the current one
+(the highest live model version), as for an [artifact input](artifacts.md). A version stored as a
+plain artifact (before the name was a model) is not loaded.
+
+**How it is loaded.** The reader is the version's recorded format, never another: skops for
+`skops`, `lightgbm.Booster(model_file=...)` for `lightgbm` (a LightGBM scikit-learn wrapper comes
+back as a `Booster`), the recorded class for `xgboost` when it is `Booster`, `XGBClassifier`,
+`XGBRegressor` or `XGBRanker` (any other recorded class loads as a `Booster`), and pickle for
+`pickle`. A skops file is checked first against the reading project's own
+[`models.skops_trusted`](lakana-yaml.md#models), whatever the trainer's project trusted. A pickle
+version is loaded only when the reading project's `lakana.yaml` lists the model under
+[`models.load_pickle`](lakana-yaml.md#models); without it the task fails before the file is
+fetched.
+
+The reading project lists the library in its own dependencies, as the training one does. When
+the installed version of the library is not the one the version was trained with, the task's log
+says so once and the model is loaded: ``gold.churn_model version 3 was trained with scikit-learn
+1.5.2; this task has 1.6.0``.
+
+**What fails, and how.** Each message is the task's error, at phase `inputs`; none is retried:
+
+| Message | What to do |
+|---|---|
+| `<name> version <version> is stored with pickle, which runs code when it is loaded. If you trust everyone who can deploy the asset that trains it, add <name> to models.load_pickle in this project's lakana.yaml and deploy` | Opt in, or train the model in a safe format. |
+| ``loading <name> version <version> (<format>) needs the package <package>; add it to the project's dependencies and run `uv lock` `` | Add the package and lock again. |
+| `loading <name> version <version>: the model holds types that skops loads only when trusted: <types>. ...` | List the types in this project's `models.skops_trusted`. |
+| `loading <name> version <version> (<format>) failed: <reason>` | The library could not read the file; train the model again. |
+| `<name> version <version> is not one model file; it cannot be loaded as a model` | A version of a model is one file; train the model again. |
+| `<name> version <version> is stored in a format this lakana does not know (<format>); lock the project with the lakana of the server's release and deploy again` | Nothing is imported for it; lock with the server's release. |
+
+Before the task starts, the worker fails it for good (`upstream_missing` or `code_changed`) with:
+
+| Message | Code |
+|---|---|
+| `<name> has no version yet; run the asset that produces it` | `upstream_missing` |
+| `<name> version <version> was stored as a plain artifact, not as a model; run the asset that trains it again` | `upstream_missing` |
+| `<name> version <version>, which input '<parameter>' pins, does not exist or was deleted; pin a version that exists and deploy` | `code_changed` |
+
+## Scoring sets
+
+`lakana.scoring_set(spine=..., model=..., time=None)` is an input that joins the rows to score to
+exactly the features of the model version the task loads, with the [point-in-time
+join](features.md#the-joins-rules) of a training set:
+
+<!-- source: docs/examples/model-registry/project/assets/gold/churn_scores.py -->
+```python
+import polars as pl
+
+import lakana
+from lakana import asset
+
+
+@asset(
+    inputs={
+        "model": "gold.churn_model",
+        "rows": lakana.scoring_set(spine="silver.customers", model="model"),
+    }
+)
+def churn_scores(model: lakana.Model, rows: pl.DataFrame) -> pl.DataFrame:
+    """Each customer's chance to stop ordering, by the current churn model."""
+    x = rows.select(model.feature_names).to_numpy()
+    return rows.select("customer_id").with_columns(
+        churn_score=pl.Series(model.model.predict_proba(x)[:, 1]),
+        model_version=pl.lit(model.version),
+    )
+```
+
+| Argument | What it is |
+|---|---|
+| `spine` | The table or view with one row to score per row. It has the key columns of the model's feature tables. |
+| `model` | The parameter of the asset's model input. |
+| `time` | The spine's column that holds each row's time; leave it out to score every row as of the run's time (when the run was scheduled, else when it started). |
+
+The function's parameter receives every column of the spine and then the version's feature
+columns, in the model's order. It may be wrapped in `lakana.batched(...)` to arrive in batches.
+
+**Frozen at deploy.** The deploy takes the feature tables of the model's declared training set
+(this project's, or the one another repository's current deploy records) and writes them into the
+scoring asset's manifest entry. The DAG runs them first, the [layer rules](lakana-yaml.md#layers)
+judge them as inputs, and the task's token reads them and nothing else. At run time the worker
+places each feature of the loaded version in the table its record names, checks that the table
+is one the deploy froze (with the same key and time) and that the column is still in it, and
+builds the join with exactly those columns.
+
+**The deploy refuses:**
+
+| Message | Why |
+|---|---|
+| ``Scoring set `<parameter>`: input `<model parameter>` reads `<name>`, which is not a model, or you may not read it; name the input of an asset declared with output="model" in model=, or ask for READ_TABLE on it.`` | `model=` names an input that is no model. |
+| ``Scoring set `<parameter>`: `<name>` is not trained from a training set, so Lakana cannot join its features; read the rows to score as a plain input and select model.feature_names.`` | The model asset declares no training set. |
+| ``Scoring set `<parameter>`: `<name>` is trained from <n> training sets, so Lakana cannot tell which features to join; read the rows to score as a plain input and select model.feature_names.`` | The model asset declares several. |
+| ``Scoring set `<parameter>`: spine `<spine>` does not exist in environment `<env>`, or you may not read it; build it first, or ask for READ_TABLE on it.`` | The spine is missing or unreadable. |
+| ``Scoring set `<parameter>`: `<spine>` has no column `<column>`, the key of the feature table `<table>` that `<name>` was trained on; give the spine the column.`` | The spine lacks a key column. |
+| ``Scoring set `<parameter>`: you may not read every feature table `<name>` was trained on; ask for READ_TABLE on the tables of its training set.`` | A feature table the deployer may not read; it is not named, nor is its key. Checked before any message that names a feature table. |
+| ``Scoring set `<parameter>`: `<spine>` has a column `<column>`, and so do the features of `<name>`; the scoring set would hold it twice: rename the column in the spine's asset, or score from a spine without it.`` | A spine column named like a feature column, ignoring case, when the deploy knows both tables' columns. |
+| ``Training set `<parameter>` of `<model>` reads `<table>`, which scores with this model; a model's own predictions cannot be its features: remove `<table>` from the training set.`` | A model trained on its own scores: in this project, or one hop into another repository, from either side (the model's deploy, or the deploy of an asset that reads the model, plainly or through a scoring set). |
+
+`model=` that is no input of the asset, and the spine and time rules of `training_set`, are
+refused by `lakana.scoring_set` and `@asset` themselves, with the same words at deploy.
+
+**At run time** the task fails for good (`code_changed`) when the loaded version does not fit
+what the deploy froze:
+
+| Message | What to do |
+|---|---|
+| `<name> version <version> was trained on <table>, which this deploy of <asset> does not read; deploy the repository of <asset> again so that its scoring set reads the features of this version` | Deploy the scoring repository again after the model's training set changed. A table the run principal may not read is not named: `... was trained on a table this deploy of <asset> does not read; ...`. |
+| `<name> version <version> was trained on <table>.<column>, which <table> no longer has; restore the column, or train the model again without it` | As it says. |
+| `<name> version <version> takes the feature <column>, which no table of its training set gives, so Lakana cannot join it; train the model again from a training set` | The version was trained without a training set. |
+
+A spine column that the version's features hold too (a column added since the deploy, or one the
+deploy could not see) fails the task for good at phase `inputs`: ``Scoring set `<parameter>`:
+column `<column>` appears more than once (from the spine and the model's features); rename the
+column in the spine's asset, or score from a spine without it``.
+
+A failed read names the scoring set's tables:
+`reading input 'rows' (scoring set of gold.customer_features, silver.customers) failed: ...`. The
+written table's lineage names the model at its version and every table of the scoring set.
+
+## Pinned versions
+
+A model input may name one version: `inputs={"model": "gold.churn_model@7"}`. The deploy refuses
+a number that is not a live model version in the environment it deploys to:
+
+``Input `model` pins version 7 of `gold.churn_model`, which `prod` does not have as a live model
+version; `lakana artifact versions list gold.churn_model --env prod` shows which exist. Version
+numbers belong to one environment.``
+
+Version numbers count per environment: version 7 in `dev` and version 7 in `prod` are two
+different models, so a pin copied from one environment to another either names a version that
+environment has or fails the deploy. Only a model input may be pinned (``Input `<parameter>` pins
+version <n> of `<name>`, which is not a model; only a model input may be pinned: remove
+"@<n>".``), and only by number: `"gold.churn_model@champion"` is refused by `@asset` and the
+deploy with ``input 'model': a version is pinned as "<model>@<number>", such as
+"gold.churn_model@7"; 'gold.churn_model@champion' is not``. Named pointers that a project sets
+per environment come in a later release. A pinned version deleted after the deploy fails the task
+(see [Loading a model](#loading-a-model)).
 
 ## What a version records
 

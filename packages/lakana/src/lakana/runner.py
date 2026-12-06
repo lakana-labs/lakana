@@ -129,6 +129,7 @@ from lakana._artifact_harness import (
     InputError,
     InvalidResult,
     Output,
+    Workspace,
     WorkspaceError,
     fetch_artifact,
     make_workspace,
@@ -144,8 +145,11 @@ from lakana._artifact_manifest import (
 from lakana._model_formats import (
     MAX_FEATURES,
     MAX_PARAMS,
+    PICKLE_NOT_ALLOWED,
     SavedModel,
     choose_format,
+    library_warning,
+    load_model,
     save_model,
 )
 from lakana.assets import (
@@ -180,7 +184,7 @@ from lakana.errors import (
 from lakana.ingest import _connections
 from lakana.ingest._errors import IngestError
 from lakana.ingest._read_set import MAX_NAME_LENGTH
-from lakana.ml import LOGGED_TWICE, TOO_MANY, Model
+from lakana.ml import LOGGED_TWICE, TOO_MANY, Feature, Model
 from lakana.resources.tables import TableUpload, _sending_files_read
 
 if TYPE_CHECKING:
@@ -201,7 +205,7 @@ MAX_INPUT_VERSION = 2**31 - 1
 """The largest artifact version a description may name (the catalog stores a 32-bit integer)."""
 _PARAMETER = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
 """A parameter name that may become a directory name: an ASCII identifier."""
-_KINDS = ("table", "artifact")
+_KINDS = ("table", "artifact", "model")
 _OUTPUTS = ("table", "artifact", "model")
 _NOTHING_TO_CREATE = (
     "the asset returned no columns, so there is nothing to create {table} from; its source had "
@@ -276,6 +280,11 @@ _TRAINING_SET_SIZE_HINTS = {
     "out_of_memory": _TRAINING_SET_MEMORY_HINT,
 }
 """The hint for a training-set read that was too large or ran out of memory, by its cause."""
+SCORING_SET_DUPLICATE = (
+    "Scoring set `{parameter}`: column `{column}` appears more than once (from the spine and the "
+    "model's features); rename the column in the spine's asset, or score from a spine without it"
+)
+"""Why a scoring set's rows that hold a column twice are refused."""
 TRAINING_SET_DUPLICATE = (
     "Training set `{parameter}`: column `{column}` appears more than once (from the spine and a "
     "feature table, or from two feature tables); take the columns you need by name "
@@ -337,6 +346,14 @@ class TrainingSetRefused(InputError):
     """A training set's read gave a result the function cannot get. Not retryable."""
 
 
+class ScoringSetRefused(InputError):
+    """A scoring set's read gave a column twice: every attempt repeats it. Not retryable."""
+
+
+class ModelRefused(InputError):
+    """A model input this task may not, or cannot, load: every attempt repeats it."""
+
+
 class UploadRefused(Exception):
     """The server refused the upload as invalid. Not retryable: the same bytes fail again."""
 
@@ -368,7 +385,8 @@ def _retryable(phase: str, cause: BaseException) -> bool:
     -------
     bool
         `False` for a failure that repeats: an invalid result, a file that is
-        not one asset or does not compile, a missing module, a refused request, an
+        not one asset or does not compile, a missing module, a model input that may not or cannot
+        be loaded (`ModelRefused`), a refused request, an
         input query the server says failed for good (`_PERMANENT_QUERY_CAUSES`), an artifact
         whose stored manifest the client rejects (`_STORED_MANIFEST_REFUSALS`), a 413 (the
         operator's size limit).
@@ -386,7 +404,15 @@ def _retryable(phase: str, cause: BaseException) -> bool:
         return cause.retryable
     if isinstance(origin, MemoryError) or (phase == "function" and isinstance(cause, TypeError)):
         return False
-    permanent = (InvalidResult, AssetLoadError, UploadRefused, WorkspaceError, TrainingSetRefused)
+    permanent = (
+        InvalidResult,
+        AssetLoadError,
+        UploadRefused,
+        WorkspaceError,
+        TrainingSetRefused,
+        ScoringSetRefused,
+        ModelRefused,
+    )
     if isinstance(cause, permanent) or phase == "validate":
         return False
     if (
@@ -613,6 +639,29 @@ class TrainingSetRead:
 
 
 @dataclass(frozen=True)
+class ScoringSetRead:
+    """One scoring set's point-in-time read, as the worker built it for the model version loaded.
+
+    Parameters
+    ----------
+    sql
+        The read query, run through the query API with the task's token.
+    tables
+        Every table it reads (the spine and the version's feature tables).
+    model
+        The parameter of the model input whose features it joins.
+    columns
+        The version's feature columns, in its order: what the function receives after the
+        spine's columns.
+    """
+
+    sql: str
+    tables: tuple[str, ...]
+    model: str
+    columns: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class TaskDescription:
     """What the worker tells the harness on stdin.
 
@@ -645,10 +694,11 @@ class TaskDescription:
         into `lakana.output_dir()` and returns a path inside it) or ``model`` (it returns a
         `lakana.Model`; only a version 7 document).
     input_kinds
-        Parameter name → ``table`` or ``artifact``; every input has an entry.
+        Parameter name → ``table``, ``artifact`` or ``model`` (only a version 7 document); every
+        input has an entry.
     input_versions
-        Parameter name → the artifact version the worker resolved; exactly the
-        artifact inputs.
+        Parameter name → the artifact or model version the worker resolved; exactly the
+        artifact and model inputs.
     work_dir
         The attempt's private directory: ``inputs`` and ``output`` are created
         in it.
@@ -696,6 +746,11 @@ class TaskDescription:
     skops_trusted
         The types skops may load beyond its defaults (the project's `models.skops_trusted`);
         only a version 7 document has any.
+    scoring_sets
+        Each scoring set's parameter to its read; only a version 7 document has any.
+    load_pickle
+        The model inputs the project lets the task load when a version is stored with pickle
+        (`models.load_pickle`); only a version 7 document has any.
     """
 
     server_url: str
@@ -729,6 +784,8 @@ class TaskDescription:
     batched: dict[str, int] = field(default_factory=dict)
     yields: bool = False
     skops_trusted: tuple[str, ...] = ()
+    scoring_sets: dict[str, ScoringSetRead] = field(default_factory=dict)
+    load_pickle: tuple[str, ...] = ()
 
 
 def _text(document: dict[str, object], key: str) -> str:
@@ -777,21 +834,23 @@ def _input_fields(
     Raises
     ------
     ValueError
-        If a kind or version is missing, unknown or out of range, an artifact
-        parameter cannot be a directory name, or two parameters that read one
-        object disagree about it.
+        If a kind or version is missing, unknown or out of range (``model`` outside a version 7
+        document), an artifact or model parameter cannot be a directory name, or two parameters
+        that read one object disagree about it.
     """
     kinds = document.get("input_kinds")
+    allowed = _KINDS if document.get("version") == MODEL_DESCRIPTION_VERSION else _KINDS[:2]
     if (
         not isinstance(kinds, dict)
         or set(kinds) != set(inputs)
-        or not all(kind in _KINDS for kind in kinds.values())
+        or not all(isinstance(kind, str) and kind in allowed for kind in kinds.values())
     ):
         raise ValueError(
-            "task description: input_kinds must map each input to 'table' or 'artifact'"
+            "task description: input_kinds must map each input to 'table' or 'artifact' "
+            "('model' in a version 7 document)"
         )
     versions = document.get("input_versions")
-    artifacts = {parameter for parameter, kind in kinds.items() if kind == "artifact"}
+    artifacts = {parameter for parameter, kind in kinds.items() if kind in ("artifact", "model")}
     if (
         not isinstance(versions, dict)
         or set(versions) != artifacts
@@ -801,7 +860,7 @@ def _input_fields(
         )
     ):
         raise ValueError(
-            "task description: input_versions must give a version for each artifact input"
+            "task description: input_versions must give a version for each artifact and model input"
         )
     if not all(_PARAMETER.fullmatch(parameter) for parameter in artifacts):
         raise ValueError(
@@ -1267,10 +1326,104 @@ def _skops_trusted(document: dict[str, object]) -> tuple[str, ...]:
     return trusted
 
 
-def _batches(
+def _load_pickle(document: dict[str, object]) -> tuple[str, ...]:
+    """Read the ``load_pickle`` of a version 7 document.
+
+    Parameters
+    ----------
+    document
+        The decoded description.
+
+    Returns
+    -------
+    tuple of str
+        The model names the task may load when stored with pickle; empty for another version.
+
+    Raises
+    ------
+    ValueError
+        If a version 7 document lacks it or it is not a list of non-empty strings, or another
+        version carries it. The message never contains a value.
+    """
+    if document["version"] != MODEL_DESCRIPTION_VERSION:
+        if "load_pickle" in document:
+            raise ValueError("task description: load_pickle is for a version 7 document only")
+        return ()
+    names = _texts(document.get("load_pickle"), empty=True)
+    if names is None:
+        raise ValueError("task description: load_pickle must be a list of model names")
+    return names
+
+
+_SCORING_SETS_SHAPE = (
+    "task description: scoring_sets must map each scoring set's parameter to "
+    '{"sql": str, "tables": [str, ...], "model": <a model input>, "columns": [str, ...]}'
+)
+
+
+def _scoring_sets(
     document: dict[str, object],
     kinds: dict[str, str],
     training_sets: dict[str, TrainingSetRead],
+) -> dict[str, ScoringSetRead]:
+    """Read the ``scoring_sets`` of a version 7 document.
+
+    Parameters
+    ----------
+    document
+        The decoded description.
+    kinds
+        Each input's kind.
+    training_sets
+        Its training sets.
+
+    Returns
+    -------
+    dict
+        Each scoring set's parameter to its read; empty for another version.
+
+    Raises
+    ------
+    ValueError
+        If a version 7 document lacks it, or it is not an object of identifiers (none an input
+        or a training set) to ``{"sql", "tables", "model", "columns"}`` with a non-empty SQL, at
+        least one table and one column, and a model that is a model input; or another version
+        carries it. The message never contains a value.
+    """
+    if document["version"] != MODEL_DESCRIPTION_VERSION:
+        if "scoring_sets" in document:
+            raise ValueError("task description: scoring_sets is for a version 7 document only")
+        return {}
+    raw = document.get("scoring_sets")
+    if not isinstance(raw, dict):
+        raise ValueError(_SCORING_SETS_SHAPE)
+    reads: dict[str, ScoringSetRead] = {}
+    for parameter, read in raw.items():
+        if not isinstance(read, dict) or set(read) != {"sql", "tables", "model", "columns"}:
+            raise ValueError(_SCORING_SETS_SHAPE)
+        sql, model = read["sql"], read["model"]
+        tables = _texts(read["tables"], empty=False)
+        columns = _texts(read["columns"], empty=False)
+        if (
+            not isinstance(parameter, str)
+            or not parameter.isidentifier()
+            or parameter in kinds
+            or parameter in training_sets
+            or not isinstance(sql, str)
+            or not sql
+            or tables is None
+            or columns is None
+            or kinds.get(model) != "model"
+        ):
+            raise ValueError(_SCORING_SETS_SHAPE)
+        reads[parameter] = ScoringSetRead(sql, tables, cast("str", model), columns)
+    return reads
+
+
+def _batches(
+    document: dict[str, object],
+    kinds: dict[str, str],
+    training_sets: dict[str, TrainingSetRead] | dict[str, object],
     write: str,
 ) -> tuple[dict[str, int], bool]:
     """Check the ``batched`` and ``yields`` of a version 6 document.
@@ -1282,7 +1435,7 @@ def _batches(
     kinds
         Each input's kind.
     training_sets
-        Its training sets.
+        Its training sets and scoring sets: either may be read in batches.
     write
         Its write mode.
 
@@ -1379,10 +1532,8 @@ def parse_description(text: str) -> TaskDescription:
     output = document.get("output")
     if output not in _OUTPUTS or not isinstance(output, str):
         raise ValueError("task description: output must be 'table', 'artifact' or 'model'")
-    if (output == "model") != (document["version"] == MODEL_DESCRIPTION_VERSION):
-        raise ValueError(
-            "task description: output 'model' comes in a version 7 document, and only it"
-        )
+    if output == "model" and document["version"] != MODEL_DESCRIPTION_VERSION:
+        raise ValueError("task description: output 'model' comes in a version 7 document only")
     kinds, versions = _input_fields(document, inputs)
     decimals = document.get("decimals")
     if decimals is not None and decimals not in DECIMALS_MODES:
@@ -1391,7 +1542,8 @@ def parse_description(text: str) -> TaskDescription:
     # must never run as a replace.
     writes = _write_fields(document) if document["version"] in (3, 4, 5, 6, 7) else _Writes()
     training_sets = _training_sets(document, inputs)
-    batched, yields = _batches(document, kinds, training_sets, writes.write)
+    scoring_sets = _scoring_sets(document, kinds, training_sets)
+    batched, yields = _batches(document, kinds, {**training_sets, **scoring_sets}, writes.write)
     evolve_schema = document.get("evolve_schema", False)
     if not isinstance(evolve_schema, bool):
         raise ValueError("task description: evolve_schema must be true or false")
@@ -1427,6 +1579,8 @@ def parse_description(text: str) -> TaskDescription:
         batched=batched,
         yields=yields,
         skops_trusted=_skops_trusted(document),
+        scoring_sets=scoring_sets,
+        load_pickle=_load_pickle(document),
     )
 
 
@@ -1652,7 +1806,14 @@ def _raise_input_error(
     raise InputError(f"reading input {parameter!r} ({what}) failed: {reason}{hint}") from exc
 
 
-def _frame(arrow: pa.Table, parameter: str, decimals: str, *, training_set: bool) -> pl.DataFrame:
+def _frame(
+    arrow: pa.Table,
+    parameter: str,
+    decimals: str,
+    *,
+    training_set: bool,
+    ordered: tuple[str, ...] = (),
+) -> pl.DataFrame:
     """Convert a read's rows, or one part of them, into what the function gets.
 
     Parameters
@@ -1666,6 +1827,9 @@ def _frame(arrow: pa.Table, parameter: str, decimals: str, *, training_set: bool
     training_set
         Whether the read is a training set's: a column name it holds twice (ignoring case) is
         refused in words.
+    ordered
+        A scoring set's feature columns: they come last, in this order, after the spine's. A
+        column the rows hold twice (ignoring case) is refused in words.
 
     Returns
     -------
@@ -1676,19 +1840,28 @@ def _frame(arrow: pa.Table, parameter: str, decimals: str, *, training_set: bool
     ------
     TrainingSetRefused
         If a training set's rows hold a column name twice.
+    ScoringSetRefused
+        If a scoring set's rows hold a column name twice.
     """
     import polars as pl  # lazy: the SDK works without the assets extra
 
-    if training_set:
+    if training_set or ordered:
         seen: set[str] = set()
         for name in arrow.column_names:
             if name.casefold() in seen:
+                if ordered:
+                    raise ScoringSetRefused(
+                        SCORING_SET_DUPLICATE.format(parameter=parameter, column=name)
+                    )
                 raise TrainingSetRefused(
                     TRAINING_SET_DUPLICATE.format(parameter=parameter, column=name)
                 )
             seen.add(name.casefold())
     frame = pl.from_arrow(arrow)
     assert isinstance(frame, pl.DataFrame)  # nosec B101 -- a Table always converts to a DataFrame
+    if ordered:
+        last = [column for column in ordered if column in frame.columns]
+        frame = frame.select([c for c in frame.columns if c not in last] + last)
     if decimals == "exact":
         return frame
     floats: dict[str, Any] = {
@@ -1724,6 +1897,7 @@ def _read_query(
     *,
     training_set: bool = False,
     log: _ReadLog | None = None,
+    ordered: tuple[str, ...] = (),
 ) -> pl.DataFrame | _Batches:
     """Run one read through the query API, with the task's token, and convert the result.
 
@@ -1746,6 +1920,8 @@ def _read_query(
         check, and a column name the result holds twice (ignoring case) is refused in words.
     log
         Where to note the query run and the schema it gave; `None` notes nothing.
+    ordered
+        A scoring set's feature columns, put last in this order (`_frame`).
 
     Returns
     -------
@@ -1779,7 +1955,7 @@ def _read_query(
     if rows is None:
         if log is not None:
             log.schemas[parameter] = arrow.schema
-        return _frame(arrow, parameter, decimals, training_set=training_set)
+        return _frame(arrow, parameter, decimals, training_set=training_set, ordered=ordered)
 
     def parts() -> Iterator[pl.DataFrame]:
         """Fetch and convert each part in turn; a status without parts is one whole result.
@@ -1805,7 +1981,7 @@ def _read_query(
                 _raise_input_error(exc, parameter, what, training_set=training_set, batched=True)
             if log is not None:
                 log.schemas.setdefault(parameter, arrow.schema)
-            yield _frame(arrow, parameter, decimals, training_set=training_set)
+            yield _frame(arrow, parameter, decimals, training_set=training_set, ordered=ordered)
 
     return _Batches(parameter, parts())
 
@@ -1893,6 +2069,125 @@ def _read_training_set(
     )
 
 
+def _read_scoring_set(
+    client: Client,
+    description: TaskDescription,
+    parameter: str,
+    decimals: str,
+    log: _ReadLog | None = None,
+) -> pl.DataFrame | _Batches:
+    """Read one scoring set: the worker's point-in-time read, as the task's token.
+
+    The read joins exactly the features of the model version the task loads; the function gets
+    the spine's columns, then those features in the model's order.
+
+    Parameters
+    ----------
+    client
+        The SDK client holding the task's token.
+    description
+        The task description.
+    parameter
+        The scoring set's parameter.
+    decimals
+        ``float`` or ``exact``.
+    log
+        Where to note the read's query run and its schema; `None` notes nothing.
+
+    Returns
+    -------
+    pl.DataFrame or _Batches
+        One row per spine row, with the features as of its time; its parts when batched.
+
+    Raises
+    ------
+    InputError
+        If the query is refused, fails or times out.
+    """
+    read = description.scoring_sets[parameter]
+    what = "scoring set of " + ", ".join(read.tables)
+    return _read_query(
+        client, description, parameter, what, read.sql, decimals, log=log, ordered=read.columns
+    )
+
+
+def _load_model_input(
+    client: Client,
+    description: TaskDescription,
+    workspace: Workspace,
+    parameter: str,
+    name: str,
+) -> Model:
+    """Load one model input: its record first, then its file, under this project's trust rules.
+
+    A version stored with pickle is refused before its file is fetched unless this project's
+    ``models.load_pickle`` names the model; a skops file is checked against this project's
+    ``models.skops_trusted`` before it is read. A library version other than the record's is
+    one line on stderr.
+
+    Parameters
+    ----------
+    client
+        The SDK client holding the task's token.
+    description
+        The task description.
+    workspace
+        The attempt's directories.
+    parameter
+        The input's parameter.
+    name
+        The model's dotted name.
+
+    Returns
+    -------
+    Model
+        The loaded model with the version's features, params and metrics.
+
+    Raises
+    ------
+    InputError
+        For a record that cannot be read or a file that cannot be fetched.
+    ModelRefused
+        For a model that may not or cannot be loaded, in words.
+    """
+    number = description.input_versions[parameter]
+    try:
+        record = client.models.version(description.environment, name, number)
+    except (LakanaError, OSError) as exc:
+        reason = str(exc) or type(exc).__name__
+        raise InputError(
+            f"reading input {parameter!r} ({name}, version {number}) failed: {reason}"
+        ) from exc
+    allow_pickle = name in description.load_pickle
+    if record.format == "pickle" and not allow_pickle:
+        raise ModelRefused(PICKLE_NOT_ALLOWED.format(name=name, version=number))
+    path = fetch_artifact(client, description, workspace, parameter, name)
+    try:
+        model = load_model(
+            path,
+            name,
+            number,
+            record.format,
+            model_class=record.model_class,
+            skops_trusted=description.skops_trusted,
+            allow_pickle=allow_pickle,
+        )
+    except ValueError as exc:
+        raise ModelRefused(str(exc)) from exc
+    warning = library_warning(name, number, record.library, record.library_version)
+    if warning is not None:
+        _stderr(warning)
+    return Model._loaded(
+        model,
+        format=record.format,
+        version=number,
+        features=tuple(Feature(f.name, f.type) for f in record.features),
+        params=record.params,
+        metrics=record.metrics,
+        runs_code=record.runs_code,
+    )
+
+
 def _sources(description: TaskDescription) -> dict[str, int | None]:
     """Name what the task read, for lineage.
 
@@ -1904,17 +2199,20 @@ def _sources(description: TaskDescription) -> dict[str, int | None]:
     Returns
     -------
     dict
-        Each input's dotted name to the artifact version the worker resolved
+        Each input's dotted name to the artifact or model version the worker resolved
         for it, `None` for a table (the harness does not know its snapshot), and every table
-        a training set reads (its spine and each feature table), `None` too.
+        a training or a scoring set reads (its spine and each feature table), `None` too.
         The version is the description's, never one the function supplies.
     """
     sources: dict[str, int | None] = {
         name: description.input_versions.get(parameter)
         for parameter, name in description.inputs.items()
     }
-    for read in description.training_sets.values():
-        for table in read.tables:
+    for tables in (
+        *(read.tables for read in description.training_sets.values()),
+        *(read.tables for read in description.scoring_sets.values()),
+    ):
+        for table in tables:
             sources.setdefault(table, None)
     return sources
 
@@ -2638,8 +2936,13 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
         log = _ReadLog() if description.output == "model" else None
         for parameter, name in description.inputs.items():
             with _Phase("inputs"):
-                if description.input_kinds.get(parameter) == "artifact":
+                kind = description.input_kinds.get(parameter)
+                if kind == "artifact":
                     values[parameter] = fetch_artifact(
+                        client, description, workspace, parameter, name
+                    )
+                elif kind == "model":
+                    values[parameter] = _load_model_input(
                         client, description, workspace, parameter, name
                     )
                 else:
@@ -2651,6 +2954,9 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
                 values[parameter] = _read_training_set(
                     client, description, parameter, decimals, log
                 )
+        for parameter in description.scoring_sets:
+            with _Phase("inputs"):
+                values[parameter] = _read_scoring_set(client, description, parameter, decimals, log)
         logged = context.ModelLog() if description.output == "model" else None
         context._set_model_log(logged)
         try:

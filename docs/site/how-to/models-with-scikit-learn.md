@@ -12,6 +12,13 @@ The example uses these tables and columns:
 
 The asset that stores the model is the **producer**. The asset that reads it is the **consumer**.
 
+!!! tip "A model that remembers its training data"
+    This guide stores the model as a plain artifact, a file your code saves and loads. An asset
+    declared with `output="model"` stores it in a safe format instead, as a model version that
+    records what it was trained on, and a scoring asset then gets it loaded, with exactly its
+    features joined to the rows it scores: [Train a model and score with its
+    features](train-and-score-a-model.md).
+
 The model is an **artifact**: a file that Lakana stores and numbers for you. Each run stores a new
 **version**. What artifacts are and how they are governed is in
 [Artifacts: what they are and what they are not](../explanation/artifacts.md).

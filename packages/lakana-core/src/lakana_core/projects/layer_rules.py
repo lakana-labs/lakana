@@ -220,7 +220,9 @@ def _reads(asset: ParsedAsset) -> list[_Read]:
     list of _Read
         Its SQL tables (at the body) or Python inputs (at the decorator, the first parameter
         of a table), then each spine (a table) and feature name of its training sets not
-        already read (at the decorator, with its parameter), then each `references:` target
+        already read (at the decorator, with its parameter), then each scoring set's spine and
+        the feature tables the deploy resolved for it (in `references`) not already read (at the
+        decorator, with its parameter), then each `references:` target
         not already read (at the block), sorted by name. Left out: file reads and unqualified
         names, which the deploy already refuses as not found, and the asset's own table.
     """
@@ -241,6 +243,13 @@ def _reads(asset: ParsedAsset) -> list[_Read]:
                 if claimed.isdisjoint(tables):
                     claimed.update(tables)
                     reads.append(_Read(name, tables, block, parameter=parameter))
+        for parameter, scoring in asset.scoring_sets:
+            # The feature tables come from the model's training set, which the deploy added to
+            # `references` (`with_scoring_set_reads`); every reference left is one of them.
+            for table in (scoring.spine, *asset.references):
+                if table not in claimed:
+                    claimed.add(table)
+                    reads.append(_Read(table, (table,), block, parameter=parameter))
     else:
         files = file_references(asset)
         for table in asset.references:

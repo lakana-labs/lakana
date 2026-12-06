@@ -6,6 +6,7 @@ and asserts the calls it got and the file written.
 
 from __future__ import annotations
 
+import importlib.metadata
 import pickle  # nosec B403 -- reads back the test's own file
 import sys
 import types
@@ -17,10 +18,14 @@ import pytest
 from lakana._model_formats import (
     FILES,
     FORMAT_NEEDS_PACKAGE,
+    LOAD_NEEDS_PACKAGE,
     NO_SAFE_FORMAT,
+    PICKLE_NOT_ALLOWED,
     UNTRUSTED_TYPES,
     SavedModel,
     choose_format,
+    library_warning,
+    load_model,
     save_model,
 )
 
@@ -273,3 +278,285 @@ def test_the_library_version_is_read_when_installed(
     monkeypatch.setattr("importlib.metadata.version", version)
     saved = save_model(lightgbm.Booster(), "lightgbm", tmp_path, skops_trusted=())
     assert (saved.library, saved.library_version) == ("lightgbm", "4.5.0")
+
+
+def _load(path: Path, format: str, **kwargs: object) -> object:
+    """Load `gold.m` version 3 from a file.
+
+    Parameters
+    ----------
+    path
+        The file.
+    format
+        Its recorded format.
+    **kwargs
+        `model_class`, `skops_trusted` and `allow_pickle`, each defaulting to nothing.
+
+    Returns
+    -------
+    object
+        The model.
+    """
+    given: dict[str, Any] = {"model_class": None, "skops_trusted": (), "allow_pickle": False}
+    given.update(kwargs)
+    return load_model(path, "gold.m", 3, format, **given)
+
+
+class _Loads:
+    """A stand-in `skops.io` that loads: what it was asked, and what it returned."""
+
+    def __init__(self, untrusted: list[str]) -> None:
+        self.untrusted = untrusted
+        self.loaded: list[tuple[Path, list[str]]] = []
+
+    def module(self) -> types.ModuleType:
+        """Build the stand-in module.
+
+        Returns
+        -------
+        types.ModuleType
+            ``skops.io`` with `load` and `get_untrusted_types`.
+        """
+        io = types.ModuleType("skops.io")
+
+        def load(file: Path, *, trusted: list[str]) -> object:
+            if Path(file).read_bytes() != b"skops":
+                raise ValueError("File is not a zip file")
+            self.loaded.append((Path(file), trusted))
+            return "the pipeline"
+
+        io.load = load  # ty: ignore[missing-attribute]
+        io.get_untrusted_types = lambda *, file: list(self.untrusted)  # ty: ignore[missing-attribute]
+        return io
+
+
+@pytest.fixture
+def loads(monkeypatch: pytest.MonkeyPatch) -> _Loads:
+    """Register a stand-in `skops.io` that holds the type `mypackage.Clip`.
+
+    Parameters
+    ----------
+    monkeypatch
+        Pytest's monkeypatch.
+
+    Returns
+    -------
+    _Loads
+        Its record.
+    """
+    fake = _Loads(["mypackage.Clip"])
+    monkeypatch.setitem(sys.modules, "skops", types.ModuleType("skops"))
+    monkeypatch.setitem(sys.modules, "skops.io", fake.module())
+    return fake
+
+
+def _never_unpickled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make any unpickling fail the test.
+
+    Parameters
+    ----------
+    monkeypatch
+        Pytest's monkeypatch.
+    """
+
+    def refuse(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("pickle was used")
+
+    monkeypatch.setattr(pickle, "load", refuse)
+    monkeypatch.setattr(pickle, "loads", refuse)
+
+
+def test_a_consumer_checks_skops_trust_itself(loads: _Loads, tmp_path: Path) -> None:
+    path = tmp_path / "model.skops"
+    path.write_bytes(b"skops")
+    with pytest.raises(ValueError) as refused:
+        _load(path, "skops")
+    assert str(refused.value) == "loading gold.m version 3: " + UNTRUSTED_TYPES.format(
+        types="mypackage.Clip"
+    )
+    assert loads.loaded == []
+    assert _load(path, "skops", skops_trusted=("mypackage.Clip",)) == "the pipeline"
+    assert loads.loaded == [(path, ["mypackage.Clip"])]
+
+
+def test_a_skops_label_on_pickle_bytes_never_unpickles(
+    loads: _Loads, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A record that says skops on a pickle file is read by skops, which refuses it."""
+    _never_unpickled(monkeypatch)
+    path = tmp_path / "model.skops"
+    path.write_bytes(pickle.dumps(["not", "a", "model"]))
+    with pytest.raises(ValueError) as refused:
+        _load(path, "skops", skops_trusted=("mypackage.Clip",), allow_pickle=True)
+    assert str(refused.value) == ("loading gold.m version 3 (skops) failed: File is not a zip file")
+
+
+def test_a_pickle_is_never_opened_without_opt_in(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    path = tmp_path / "model.pkl"
+    path.write_bytes(pickle.dumps({"weights": [1, 2]}))
+    _never_unpickled(monkeypatch)
+    opened: list[Path] = []
+    real = Path.open
+
+    def watched(self: Path, *args: object, **kwargs: object) -> object:
+        opened.append(self)
+        return real(self, *args, **kwargs)  # ty: ignore[no-matching-overload]
+
+    monkeypatch.setattr(Path, "open", watched)
+    with pytest.raises(ValueError) as refused:
+        _load(path, "pickle")
+    assert str(refused.value) == PICKLE_NOT_ALLOWED.format(name="gold.m", version=3)
+    assert str(refused.value) == (
+        "gold.m version 3 is stored with pickle, which runs code when it is loaded. If you trust "
+        "everyone who can deploy the asset that trains it, add gold.m to models.load_pickle in "
+        "this project's lakana.yaml and deploy"
+    )
+    assert opened == []
+
+
+def test_a_pickle_with_opt_in_is_loaded(tmp_path: Path) -> None:
+    path = tmp_path / "model.pkl"
+    path.write_bytes(pickle.dumps({"weights": [1, 2]}))
+    assert _load(path, "pickle", allow_pickle=True) == {"weights": [1, 2]}
+
+
+def test_a_lightgbm_version_loads_as_a_booster(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    lightgbm = _lightgbm()
+    made: list[str] = []
+    lightgbm.Booster.__init__ = lambda self, *, model_file: made.append(model_file)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm)
+    path = tmp_path / "model.txt"
+    path.write_text("tree\n")
+    assert isinstance(_load(path, "lightgbm"), lightgbm.Booster)
+    assert made == [str(path)]
+
+
+def _xgboost_loads() -> tuple[types.ModuleType, list[tuple[str, str]]]:
+    """Build a stand-in `xgboost` whose classes load a JSON file.
+
+    Returns
+    -------
+    tuple
+        The module, and each load as ``(class, file)``.
+    """
+    module = types.ModuleType("xgboost")
+    loaded: list[tuple[str, str]] = []
+
+    class _Loads:
+        def load_model(self, fname: str) -> None:
+            loaded.append((type(self).__name__, fname))
+
+    for name in ("Booster", "XGBClassifier", "XGBRegressor", "XGBRanker"):
+        setattr(module, name, type(name, (_Loads,), {"__module__": "xgboost.core"}))
+    module.Evil = type("Evil", (_Loads,), {})  # ty: ignore[missing-attribute]
+    return module, loaded
+
+
+@pytest.mark.parametrize(
+    ("model_class", "loaded_as"),
+    [
+        ("xgboost.XGBClassifier", "XGBClassifier"),
+        ("xgboost.Booster", "Booster"),
+        ("xgboost.Evil", "Booster"),
+        ("os.system", "Booster"),
+        (None, "Booster"),
+    ],
+)
+def test_an_xgboost_class_outside_the_map_loads_as_a_booster(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, model_class: str | None, loaded_as: str
+) -> None:
+    module, loaded = _xgboost_loads()
+    monkeypatch.setitem(sys.modules, "xgboost", module)
+    path = tmp_path / "model.json"
+    path.write_text("{}")
+    model = _load(path, "xgboost", model_class=model_class)
+    assert type(model).__name__ == loaded_as
+    assert loaded == [(loaded_as, str(path))]
+
+
+@pytest.mark.parametrize(
+    ("format", "module", "package"),
+    [
+        ("skops", "skops.io", "skops"),
+        ("lightgbm", "lightgbm", "lightgbm"),
+        ("xgboost", "xgboost", "xgboost"),
+    ],
+)
+def test_a_missing_library_is_named_with_the_package_to_add(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, format: str, module: str, package: str
+) -> None:
+    monkeypatch.setitem(sys.modules, module, None)
+    path = tmp_path / "model"
+    path.write_bytes(b"x")
+    with pytest.raises(ValueError) as refused:
+        _load(path, format)
+    assert str(refused.value) == LOAD_NEEDS_PACKAGE.format(
+        name="gold.m", version=3, format=format, package=package
+    )
+    assert str(refused.value) == (
+        f"loading gold.m version 3 ({format}) needs the package {package}; add it to the "
+        "project's dependencies and run `uv lock`"
+    )
+
+
+def test_a_directory_is_no_model_file(tmp_path: Path) -> None:
+    with pytest.raises(ValueError) as refused:
+        _load(tmp_path, "pickle", allow_pickle=True)
+    assert str(refused.value) == (
+        "gold.m version 3 is not one model file; it cannot be loaded as a model"
+    )
+
+
+def test_a_library_error_is_said_in_words(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    lightgbm = _lightgbm()
+
+    def broken(self: object, *, model_file: str) -> None:
+        raise RuntimeError
+
+    lightgbm.Booster.__init__ = broken  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm)
+    path = tmp_path / "model.txt"
+    path.write_text("garbage")
+    with pytest.raises(ValueError) as refused:
+        _load(path, "lightgbm")
+    assert str(refused.value) == "loading gold.m version 3 (lightgbm) failed: RuntimeError"
+
+
+def test_another_library_version_warns_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    installed = {"scikit-learn": "1.6.0"}
+
+    def version(name: str) -> str:
+        if name not in installed:
+            raise importlib.metadata.PackageNotFoundError(name)
+        return installed[name]
+
+    monkeypatch.setattr("importlib.metadata.version", version)
+    assert library_warning("gold.m", 3, "scikit-learn", "1.5.2") == (
+        "gold.m version 3 was trained with scikit-learn 1.5.2; this task has 1.6.0"
+    )
+    assert library_warning("gold.m", 3, "scikit-learn", "1.6.0") is None
+    assert library_warning("gold.m", 3, "lightgbm", "4.5.0") is None
+    assert library_warning("gold.m", 3, None, "1.0") is None
+    assert library_warning("gold.m", 3, "scikit-learn", None) is None
+
+
+@pytest.mark.parametrize("format", ["os", "pickle5", "PICKLE", "", "skops.io"])
+def test_a_format_outside_the_list_is_refused_before_anything_is_imported(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, format: str
+) -> None:
+    _never_unpickled(monkeypatch)
+    imported: list[str] = []
+    monkeypatch.setattr("importlib.import_module", lambda name: imported.append(name))
+    path = tmp_path / "model.bin"
+    path.write_bytes(pickle.dumps({"weights": [1]}))
+    with pytest.raises(ValueError) as refused:
+        _load(path, format, allow_pickle=True)
+    assert str(refused.value) == (
+        f"gold.m version 3 is stored in a format this lakana does not know ({format!a}); "
+        "lock the project with the lakana of the server's release and deploy again"
+    )
+    assert imported == []

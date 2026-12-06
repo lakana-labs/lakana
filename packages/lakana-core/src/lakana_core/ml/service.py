@@ -43,6 +43,7 @@ from lakana_core.artifacts.service import (
     VersionView,
     environment_artifacts,
 )
+from lakana_core.artifacts.store import run_input_version
 from lakana_core.audit.service import AuditService
 from lakana_core.auth import (
     Action,
@@ -52,7 +53,7 @@ from lakana_core.auth import (
     Securable,
     permits_each,
 )
-from lakana_core.catalog.identity import resolve_environment_id
+from lakana_core.catalog.identity import resolve_environment_id, resolve_table_id
 from lakana_core.catalog.service import CatalogService
 from lakana_core.errors import (
     ConflictError,
@@ -83,6 +84,7 @@ from lakana_core.projects.definition import DefiningFile, deployed_entries, owne
 from lakana_core.projects.manifest import (
     entry_input_kinds,
     entry_inputs,
+    entry_scoring_sets,
     entry_training_sets,
     python_entry,
 )
@@ -537,20 +539,23 @@ class MlModelService:
         Returns
         -------
         dict
-            A table input: itself and the tables behind it; an artifact input: nothing; a
-            training set: its spine and feature tables and the tables behind them.
+            A table input: itself and the tables behind it; an artifact or a model input:
+            nothing; a training or a scoring set: its spine and feature tables and the tables
+            behind them.
         """
         kinds = entry_input_kinds(entry)
         reach = {
             parameter: (
                 frozenset()
-                if kinds[parameter] == "artifact"
+                if kinds[parameter] in ("artifact", "model")
                 else tables_behind(self._session, environment, (table,))
             )
             for parameter, table in entry_inputs(entry).items()
         }
         for parameter, training in deployed.items():
             reach[parameter] = tables_behind(self._session, environment, training.tables())
+        for parameter, scoring in (entry_scoring_sets(entry) or {}).items():
+            reach[parameter] = tables_behind(self._session, environment, scoring.tables())
         return reach
 
     @staticmethod
@@ -739,6 +744,10 @@ class MlModelService:
                 for parameter, table in entry_inputs(entry).items()
             },
             **{parameter: (t.spine, "training_set") for parameter, t in deployed.items()},
+            **{
+                parameter: (scoring.spine, "scoring_set")
+                for parameter, scoring in (entry_scoring_sets(entry) or {}).items()
+            },
         }
         inputs: dict[str, dict[str, object]] = {}
         restricted: set[str] = set()
@@ -756,7 +765,7 @@ class MlModelService:
                 "name": name,
                 "kind": kind,
                 "snapshots": snapshots,
-                "version": versions.get(name) if kind == "artifact" else None,
+                "version": versions.get(name) if kind in ("artifact", "model") else None,
             }
         return inputs, sorted(restricted), every
 
@@ -1315,3 +1324,73 @@ class MlModelService:
         return self._view(
             found, record, self._shown(p, ref.environment, [record]), with_features=True
         )
+
+
+def resolve_version(
+    session: Session, environment: str, name: str, *, pin: int | None, run_id: uuid.UUID
+) -> int | None:
+    """Turn a model input's selector into the version its task loads: the one place it happens.
+
+    Authorizes nothing and is for the worker only: it answers for any name, readable by the
+    caller or not. A caller must have asked the authorization first and must show nothing of the
+    answer to a principal that may not read the name.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    environment
+        Environment name.
+    name
+        The model's dotted name.
+    pin
+        The version the input pins (``"gold.churn_model@7"``); `None` for none.
+    run_id
+        The consumer's run.
+
+    Returns
+    -------
+    int or None
+        A pinned version while it is live; without a pin, the highest live version a task of
+        the same run stored, else the current one (`run_input_version`). `None` when there is no
+        such version, or the name is not an artifact.
+    """
+    if pin is None:
+        return run_input_version(session, environment, name, run_id)
+    ref = TableRef.from_dotted(environment, name)
+    table_id = resolve_table_id(session, environment, ref.namespace.joined(), ref.name)
+    if table_id is None:
+        return None
+    return session.scalar(
+        select(ArtifactVersion.version).where(
+            ArtifactVersion.artifact_id == table_id,
+            ArtifactVersion.version == pin,
+            ArtifactVersion.deleted_at.is_(None),
+        )
+    )
+
+
+def model_record(session: Session, artifact_id: uuid.UUID, version: int) -> MlModelVersion | None:
+    """Read the training record of one model version.
+
+    Authorizes nothing and is for the worker only, as `resolve_version`.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    artifact_id
+        The model's artifact.
+    version
+        The version.
+
+    Returns
+    -------
+    MlModelVersion or None
+        Its record; `None` for a version stored as a plain artifact.
+    """
+    return session.scalar(
+        select(MlModelVersion).where(
+            MlModelVersion.artifact_id == artifact_id, MlModelVersion.version == version
+        )
+    )

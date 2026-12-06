@@ -7,7 +7,7 @@ Part of the [Python SDK reference](index.md). The classes its methods return are
 
 ## `lakana.asset`
 
-Signature: `lakana.asset(function: object = None, /, *, inputs: Mapping[str, str | TrainingSet | Batched] | None = None, description: str | None = None, label: str | None = None, owner: str | None = None, tags: Iterable[str] = (), materialize: str | None = None, columns: Mapping[str, str | Mapping[str, str]] | None = None, retries: int | None = None, retry_delay: int | str | None = None, timeout: int | str | None = None, output: str = 'table', keep_versions: int | None = None, decimals: str = 'float', connections: Iterable[str] = (), write: str = 'replace', key: Iterable[str] | str = (), watermark: str | None = None, evolve_schema: bool | None = False, valid_from: str | None = None, close_missing: bool | None = None, kind: str | None = None, grain: str | None = None, time: str | None = None, references: Mapping[str, str | Mapping[str, str]] | None = None, checks: Mapping[str, str] | None = None, measures: Mapping[str, Mapping[str, object]] | None = None, health: str | bool | Mapping[str, object] | None = None) -> Callable[[F], F]`
+Signature: `lakana.asset(function: object = None, /, *, inputs: Mapping[str, str | TrainingSet | ScoringSet | Batched] | None = None, description: str | None = None, label: str | None = None, owner: str | None = None, tags: Iterable[str] = (), materialize: str | None = None, columns: Mapping[str, str | Mapping[str, str]] | None = None, retries: int | None = None, retry_delay: int | str | None = None, timeout: int | str | None = None, output: str = 'table', keep_versions: int | None = None, decimals: str = 'float', connections: Iterable[str] = (), write: str = 'replace', key: Iterable[str] | str = (), watermark: str | None = None, evolve_schema: bool | None = False, valid_from: str | None = None, close_missing: bool | None = None, kind: str | None = None, grain: str | None = None, time: str | None = None, references: Mapping[str, str | Mapping[str, str]] | None = None, checks: Mapping[str, str] | None = None, measures: Mapping[str, Mapping[str, object]] | None = None, health: str | bool | Mapping[str, object] | None = None) -> Callable[[F], F]`
 
 Declare a Python asset; returns the function unchanged with its metadata attached.
 
@@ -16,7 +16,7 @@ Every argument must be a literal in the source file: deploy reads the decorator 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `function` | `object` | `None` | Never pass this. It only catches a bare ``@asset``. |
-| `inputs` | `Mapping[str, str | TrainingSet | Batched] | None` | `None` | Parameter name → dotted table name, or a `training_set` joined point in time; either may be wrapped in `batched` to arrive in batches (one input at most). |
+| `inputs` | `Mapping[str, str | TrainingSet | ScoringSet | Batched] | None` | `None` | Parameter name → dotted table name, a `training_set` joined point in time, or a `scoring_set`; each but a model may be wrapped in `batched` to arrive in batches (one input at most). A model input (the name of an asset with ``output="model"``) arrives as a loaded `lakana.Model`; ``"gold.churn_model@7"`` pins its version 7, which must exist in the environment the asset is deployed to. |
 | `description` | `str | None` | `None` | Human description. |
 | `label` | `str | None` | `None` | A short name for the table in the project's main language: one line, at most 100 characters. |
 | `owner` | `str | None` | `None` | Owning team or person. |
@@ -49,11 +49,11 @@ Returns: `callable`. A decorator that sets `ASSET_ATTRIBUTE` on the function.
 | Error | When |
 |---|---|
 | `TypeError` | For ``@asset`` without parentheses. |
-| `ValueError` | For an `output` other than ``table``, ``artifact`` or ``model``, a `materialize` other than ``table``, `materialize` or `columns` on an artifact asset, and a `keep_versions` that is not an integer from 1 to 2147483647 or that is given without ``output="artifact"``, a `decimals` other than ``float`` or ``exact``, a `connections` that is not a list of valid, distinct names or holds more than 16, a `write`, `key` or `watermark` deploy would refuse (also any of them on an artifact asset), an `evolve_schema` that is not a boolean, or is ``True`` on an artifact asset or with an append, a merge or a history write, ``write="history"`` without ``kind="dimension"`` or ``kind="feature"``, a `valid_from` or `close_missing` that deploy would refuse, and a `kind`, `grain`, `time`, `references`, `checks`, `measures` or `health` deploy would refuse (also any of them on an artifact asset), and two `batched` inputs. The decorator it returns raises it for a generator function (one that yields) with ``output="artifact"`` or ``output="model"``, a write other than ``replace`` or ``append``, or `connections`. A model asset is refused what an artifact asset is. |
+| `ValueError` | For an `output` other than ``table``, ``artifact`` or ``model``, a `materialize` other than ``table``, `materialize` or `columns` on an artifact asset, and a `keep_versions` that is not an integer from 1 to 2147483647 or that is given without ``output="artifact"``, a `decimals` other than ``float`` or ``exact``, a `connections` that is not a list of valid, distinct names or holds more than 16, a `write`, `key` or `watermark` deploy would refuse (also any of them on an artifact asset), an `evolve_schema` that is not a boolean, or is ``True`` on an artifact asset or with an append, a merge or a history write, ``write="history"`` without ``kind="dimension"`` or ``kind="feature"``, a `valid_from` or `close_missing` that deploy would refuse, and a `kind`, `grain`, `time`, `references`, `checks`, `measures` or `health` deploy would refuse (also any of them on an artifact asset), two `batched` inputs, an input name with ``@`` not followed by a version number, and a `scoring_set` whose ``model=`` is not another input of the asset. The decorator it returns raises it for a generator function (one that yields) with ``output="artifact"`` or ``output="model"``, a write other than ``replace`` or ``append``, or `connections`. A model asset is refused what an artifact asset is. |
 
 ## `lakana.batched`
 
-Signature: `lakana.batched(source: str | TrainingSet, *, rows: int = 100000) -> Batched`
+Signature: `lakana.batched(source: str | TrainingSet | ScoringSet, *, rows: int = 100000) -> Batched`
 
 Declare an input that arrives in batches: for an input larger than the task's memory.
 
@@ -63,14 +63,14 @@ Write it as the value of an input of `asset`, with literals only, since deploy r
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `source` | `str | TrainingSet` | required | The table or view, such as ``"gold.customers"``, or a `training_set`. |
+| `source` | `str | TrainingSet | ScoringSet` | required | The table or view, such as ``"gold.customers"``, a `training_set` or a `scoring_set`. |
 | `rows` | `int` | `100000` | The most rows of one batch: from 1,000 to 1,000,000, 100,000 by default. A batch of wide rows may hold fewer, so that it stays at most 64 MiB. |
 
 Returns: `Batched`. What was given.
 
 | Error | When |
 |---|---|
-| `ValueError` | For a `source` that is neither a dotted name of two or more parts nor a `TrainingSet`, and for `rows` that is not an integer from 1,000 to 1,000,000. |
+| `ValueError` | For a `source` that is neither a dotted name of two or more parts (without ``@``) nor a `TrainingSet` or `ScoringSet`, and for `rows` that is not an integer from 1,000 to 1,000,000. |
 
 ## `lakana.output_dir`
 
@@ -87,6 +87,28 @@ Returns: `pathlib.Path`. An empty, private directory of this task attempt.
 | Error | When |
 |---|---|
 | `RuntimeError` | Outside a task, and in a task whose asset produces a table. |
+
+## `lakana.scoring_set`
+
+Signature: `lakana.scoring_set(*, spine: str, model: str, time: str | None = None) -> ScoringSet`
+
+Declare a scoring set: the rows a model input scores, joined with exactly its features.
+
+The function's parameter receives the spine's rows joined point in time to the feature columns the loaded model was trained on, in the model's feature order: the same join its training set used. Lakana reads the features from the model version the task loads, so a model trained again on other columns is scored with those.
+
+Write it as the value of an input of `asset`, with literals only, next to the model input it names: ``inputs={"model": "gold.churn_model", "rows": lakana.scoring_set(spine= "gold.customers", model="model")}``. It may be wrapped in `batched`.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `spine` | `str` | required | The table or view with one row to score per row, such as ``gold.customers``: it has the entity key columns of the model's feature tables. |
+| `model` | `str` | required | The parameter of the model input, such as ``"model"``. |
+| `time` | `str | None` | `None` | The spine's column that holds each row's time; leave it out to score every row as of the run's time (when it was scheduled, else when it started). |
+
+Returns: `ScoringSet`. What was given.
+
+| Error | When |
+|---|---|
+| `ValueError` | For a `spine` that is not a dotted name of two or more parts, a `model` that is not a parameter name, and a `time` that is not a string, is empty or holds a character deploy refuses. |
 
 ## `lakana.training_set`
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import re
 import threading
 import warnings
 from typing import NamedTuple, cast
@@ -31,7 +32,9 @@ from lakana_core.projects.asset_model import (
     WATERMARK_MESSAGE,
     WRITE_CHOICES,
     BatchedDecl,
+    ModelPin,
     ParsedAsset,
+    ScoringSetDecl,
     TrainingSetDecl,
     key_issues,
     model_issues,
@@ -174,8 +177,32 @@ _BATCHED_PREFIX = "input {p!r}: "
 """Put before each text `lakana.batched` raises, so the deploy says which input it is."""
 # `lakana.batched`'s and `lakana.asset`'s texts, word for word (a parity test runs both sides).
 _BATCHED_SOURCE = (
-    'batched() takes a table or view name, such as "gold.customers", or lakana.training_set(...)'
+    'batched() takes a table or view name, such as "gold.customers", lakana.training_set(...) or '
+    "lakana.scoring_set(...)"
 )
+_SCORING_SET_FORM = (
+    "input {p!r}: write a scoring set as `lakana.scoring_set(spine=..., model=...)` with "
+    "`import lakana`, or as `scoring_set(...)` with `from lakana import scoring_set`; aliases, "
+    "variables and positional arguments are not resolved"
+)
+_SCORING_SET_PREFIX = "input {p!r}: "
+"""Put before each text `lakana.scoring_set` raises, so the deploy says which input it is."""
+# `lakana.scoring_set`'s and `lakana.asset`'s texts, word for word (a parity test runs both).
+_SCORING_MODEL = (
+    'model= names the parameter of the model input, such as model="model"; {value} is not an '
+    "input of this asset"
+)
+_SCORING_TIME_EMPTY = (
+    "time= must not be empty; name the spine's column that holds each row's time, or leave time= "
+    "out to score every row as of the run's time"
+)
+_SCORING_SET_KEYWORDS = frozenset({"spine", "model", "time"})
+_PIN_REFUSED = (
+    'input {parameter!r}: a version is pinned as "<model>@<number>", such as '
+    '"gold.churn_model@7"; {value!r} is not'
+)
+_PIN = re.compile(r"\A(?P<name>[^@]+)@(?P<version>[1-9][0-9]{0,9})\Z")
+_MAX_PIN_VERSION = 2**31 - 1
 _TWO_BATCHED = (
     "inputs {first!r} and {second!r} are both batched; only one input can arrive in batches, "
     "read the others whole"
@@ -216,6 +243,11 @@ class _Bound(NamedTuple):
     batched_aliases
         The names ``from lakana import batched as <name>`` binds: never read as batches, but
         refused with words that say how to write them.
+    scoring_set
+        Whether ``from lakana import scoring_set`` binds `scoring_set` to `lakana.scoring_set`.
+    scoring_aliases
+        The names ``from lakana import scoring_set as <name>`` binds: never read as a scoring
+        set, but refused with words that say how to write one.
     """
 
     asset: bool = False
@@ -224,6 +256,8 @@ class _Bound(NamedTuple):
     aliases: frozenset[str] = frozenset()
     batched: bool = False
     batched_aliases: frozenset[str] = frozenset()
+    scoring_set: bool = False
+    scoring_aliases: frozenset[str] = frozenset()
 
 
 class _RawTrainingSet(NamedTuple):
@@ -241,6 +275,24 @@ class _RawTrainingSet(NamedTuple):
 
     spine: object
     features: object
+    time: object = None
+
+
+class _RawScoringSet(NamedTuple):
+    """The keywords of a `scoring_set` call, as literals, before the SDK's checks.
+
+    Parameters
+    ----------
+    spine
+        The value of ``spine=``.
+    model
+        The value of ``model=``.
+    time
+        The value of ``time=``; `None` when not given.
+    """
+
+    spine: object
+    model: object
     time: object = None
 
 
@@ -267,6 +319,9 @@ _UNREADABLE_TRAINING_SET = object()
 
 _UNREADABLE_BATCHED = object()
 """An input whose value is a call the deploy cannot read as `lakana.batched(...)`."""
+
+_UNREADABLE_SCORING_SET = object()
+"""An input whose value is a call the deploy cannot read as `lakana.scoring_set(...)`."""
 
 _Function = ast.FunctionDef | ast.AsyncFunctionDef
 
@@ -408,7 +463,11 @@ def _bindings(node: ast.stmt, bound: _Bound) -> _Bound:
     aliases = bound.aliases - rebound
     batched = bound.batched and "batched" not in rebound
     batched_aliases = bound.batched_aliases - rebound
+    scoring_set = bound.scoring_set and "scoring_set" not in rebound
+    scoring_aliases = bound.scoring_aliases - rebound
     if isinstance(node, ast.ImportFrom):
+        scoring_set = scoring_set or _imports_from_lakana(node, "scoring_set")
+        scoring_aliases |= _aliases_of(node, "scoring_set")
         asset = asset or _imports_from_lakana(node, "asset")
         training_set = training_set or _imports_from_lakana(node, "training_set")
         batched = batched or _imports_from_lakana(node, "batched")
@@ -425,6 +484,8 @@ def _bindings(node: ast.stmt, bound: _Bound) -> _Bound:
         aliases=aliases,
         batched=batched,
         batched_aliases=batched_aliases,
+        scoring_set=scoring_set,
+        scoring_aliases=scoring_aliases,
     )
 
 
@@ -561,6 +622,61 @@ def _names_batched(call: ast.Call, bound: _Bound) -> bool:
     return isinstance(function, ast.Attribute) and function.attr == "batched"
 
 
+def _names_scoring_set(call: ast.Call, bound: _Bound) -> bool:
+    """Say whether a call is meant as a scoring set: its callee is spelled `scoring_set`.
+
+    Parameters
+    ----------
+    call
+        An input's value, a call.
+    bound
+        How the module binds `lakana` and `scoring_set` where the decorator stands.
+
+    Returns
+    -------
+    bool
+        True for ``scoring_set(...)``, ``<anything>.scoring_set(...)`` and a call through a name
+        ``from lakana import scoring_set as <name>`` binds, whether or not the deploy can read it.
+    """
+    function = call.func
+    if isinstance(function, ast.Name):
+        return function.id == "scoring_set" or function.id in bound.scoring_aliases
+    return isinstance(function, ast.Attribute) and function.attr == "scoring_set"
+
+
+def _scoring_set_call(call: ast.Call, bound: _Bound) -> object:
+    """Read an input's call as `lakana.scoring_set(...)`, without evaluating code.
+
+    Parameters
+    ----------
+    call
+        The input's value, a call `_names_scoring_set` accepts.
+    bound
+        How the module binds `lakana` and `scoring_set` where the decorator stands.
+
+    Returns
+    -------
+    object
+        A `_RawScoringSet` of the keywords' literal values, which the SDK's checks have yet to
+        judge; `_UNREADABLE_SCORING_SET` for any other call: an alias or another function, a
+        positional or unpacked argument, a missing or unknown keyword, or a value that is not a
+        literal.
+    """
+    if not _is_lakana_call(call, "scoring_set", bound.scoring_set, bound) or call.args:
+        return _UNREADABLE_SCORING_SET
+    given: dict[str, object] = {}
+    for keyword in call.keywords:
+        if keyword.arg is None or keyword.arg not in _SCORING_SET_KEYWORDS:
+            return _UNREADABLE_SCORING_SET
+        try:
+            given[keyword.arg] = ast.literal_eval(keyword.value)
+        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+            return _UNREADABLE_SCORING_SET
+    if "spine" not in given or "model" not in given:
+        return _UNREADABLE_SCORING_SET
+    return _RawScoringSet(given["spine"], given["model"], given.get("time"))
+
+
 def _is_lakana_call(call: ast.Call, name: str, bound_name: bool, bound: _Bound) -> bool:
     """Say whether a call is ``lakana.<name>(...)`` or ``<name>(...)`` bound to it.
 
@@ -622,9 +738,12 @@ def _batched_call(call: ast.Call, bound: _Bound) -> object:
             return _UNREADABLE_BATCHED
     (node,) = call.args
     if isinstance(node, ast.Call):
-        if not _names_training_set(node, bound):
+        if _names_scoring_set(node, bound):
+            source = _scoring_set_call(node, bound)
+        elif _names_training_set(node, bound):
+            source = _training_set_call(node, bound)
+        else:
             return _UNREADABLE_BATCHED
-        source = _training_set_call(node, bound)
     else:
         try:
             source = ast.literal_eval(node)
@@ -697,6 +816,8 @@ def _inputs_literal(node: ast.expr, bound: _Bound) -> object:
             values.append(_batched_call(value, bound))
         elif isinstance(value, ast.Call) and _names_training_set(value, bound):
             values.append(_training_set_call(value, bound))
+        elif isinstance(value, ast.Call) and _names_scoring_set(value, bound):
+            values.append(_scoring_set_call(value, bound))
         elif isinstance(value, ast.Constant) and isinstance(value.value, str):
             values.append(value.value)
         else:
@@ -1371,18 +1492,20 @@ def _batched_problem(raw: _RawBatched) -> str | None:
     Parameters
     ----------
     raw
-        The call's literals; a training set's source is checked by `_training_set` instead.
+        The call's literals; a training set's or a scoring set's source is checked by
+        `_training_set` or `_scoring_set` instead.
 
     Returns
     -------
     str or None
         The first text `lakana.batched` would raise, or `None`.
     """
-    if not isinstance(raw.source, (_RawTrainingSet, str)) and raw.source is not (
-        _UNREADABLE_TRAINING_SET
+    if not isinstance(raw.source, (_RawTrainingSet, _RawScoringSet, str)) and raw.source not in (
+        _UNREADABLE_TRAINING_SET,
+        _UNREADABLE_SCORING_SET,
     ):
         return _BATCHED_SOURCE
-    if isinstance(raw.source, str) and not _dotted(raw.source):
+    if isinstance(raw.source, str) and (not _dotted(raw.source) or "@" in raw.source):
         return _BATCHED_SOURCE
     rows = raw.rows
     if (
@@ -1394,6 +1517,96 @@ def _batched_problem(raw: _RawBatched) -> str | None:
     return None
 
 
+class _Inputs(NamedTuple):
+    """A Python asset's inputs, checked and sorted by what they are.
+
+    Parameters
+    ----------
+    tables
+        Parameter → table (a pinned model input by its plain name).
+    training_sets
+        Parameter → training set.
+    scoring_sets
+        Parameter → scoring set.
+    batched
+        The input that arrives in batches, unwrapped into one of those (`None` when there is
+        none, or it has an issue).
+    pins
+        Parameter → the version a model input pins.
+    """
+
+    tables: dict[str, str]
+    training_sets: dict[str, TrainingSetDecl]
+    scoring_sets: dict[str, ScoringSetDecl]
+    batched: BatchedDecl | None
+    pins: dict[str, int]
+
+
+def _checked_scoring_set(raw: _RawScoringSet) -> ScoringSetDecl | str:
+    """Apply the checks of `lakana.scoring_set`, in its order and with its words.
+
+    Parameters
+    ----------
+    raw
+        The call's literal keywords.
+
+    Returns
+    -------
+    ScoringSetDecl or str
+        The declaration, or the first text `lakana.scoring_set` would raise for these values.
+    """
+    spine, model, time = raw
+    if not isinstance(spine, str) or not _dotted(spine):
+        return _SPINE_TEXT
+    if not isinstance(model, str) or not model.isidentifier():
+        return _SCORING_MODEL.format(value=_said(model))
+    if time is not None and not isinstance(time, str):
+        return 'time= must be a string: name the spine\'s time column, as in time="as_of"'
+    if time == "":
+        return _SCORING_TIME_EMPTY
+    if time is not None and unsafe_identifier(time):
+        return f"time= {IDENTIFIER_MESSAGE}"
+    return ScoringSetDecl(spine=spine, model=model, time=time)
+
+
+def _said(value: object) -> str:
+    """Show a refused ``model=`` as `lakana.scoring_set` does.
+
+    Parameters
+    ----------
+    value
+        The literal given.
+
+    Returns
+    -------
+    str
+        A text in quotes, ASCII-escaped and cut to 60 characters; the type's name otherwise.
+    """
+    return ascii(value[:60]) if isinstance(value, str) else type(value).__name__
+
+
+def _pinned(value: str) -> tuple[str, int | None] | None:
+    """Split an input name into the name and the version it pins, as `lakana.asset` does.
+
+    Parameters
+    ----------
+    value
+        The input's name, perhaps ending in ``@<number>``.
+
+    Returns
+    -------
+    tuple or None
+        The plain name and the version (`None` when nothing is pinned); `None` for an ``@`` not
+        followed by a version number from 1 to 2147483647 after a dotted name.
+    """
+    if "@" not in value:
+        return value, None
+    match = _PIN.match(value)
+    if match is None or int(match["version"]) > _MAX_PIN_VERSION or not _dotted(match["name"]):
+        return None
+    return match["name"], int(match["version"])
+
+
 def _inputs(
     values: dict[str, object],
     parameters: list[str],
@@ -1401,8 +1614,8 @@ def _inputs(
     path: str,
     line: int,
     issues: list[ProjectIssue],
-) -> tuple[dict[str, str], dict[str, TrainingSetDecl], BatchedDecl | None]:
-    """Check `inputs` against the parameters and validate each table name and training set.
+) -> _Inputs:
+    """Check `inputs` against the parameters and validate each name, training and scoring set.
 
     Parameters
     ----------
@@ -1421,10 +1634,8 @@ def _inputs(
 
     Returns
     -------
-    tuple
-        Parameter → table, and parameter → training set (an input with an issue is in neither),
-        and the input that arrives in batches, unwrapped into one of those two (`None` when
-        there is none, or it has an issue).
+    _Inputs
+        The inputs by what they are; an input with an issue is in none of them.
     """
     declared = values.get("inputs", {})
     inputs: dict[str, object] = declared if isinstance(declared, dict) else {}
@@ -1435,8 +1646,7 @@ def _inputs(
                     path, function.lineno, f"parameter {_quoted(name)} has no entry in inputs"
                 )
             )
-    tables: dict[str, str] = {}
-    training_sets: dict[str, TrainingSetDecl] = {}
+    found = _Inputs({}, {}, {}, None, {})
     wrapped = [
         name
         for name, value in inputs.items()
@@ -1463,24 +1673,78 @@ def _inputs(
             if problem is not None:
                 issues.append(ProjectIssue(path, line, _BATCHED_PREFIX.format(p=name) + problem))
                 continue
-            # `_batched_problem` accepted only an int `rows` and a string or training set.
+            # `_batched_problem` accepted only an int `rows` and a string or a call's source.
             batched = BatchedDecl(name, cast("int", value.rows))
             value = value.source
+        if isinstance(value, _RawScoringSet) or value is _UNREADABLE_SCORING_SET:
+            _scoring_set(name, value, path, line, found, issues)
+            continue
         if not isinstance(value, str):
             checked = _training_set(name, value, path, line)
             if isinstance(checked, ProjectIssue):
                 issues.append(checked)
             else:
-                training_sets[name] = checked
+                found.training_sets[name] = checked
             continue
-        problem = _table_problem(value)
+        split = _pinned(value)
+        if split is None:
+            issues.append(
+                ProjectIssue(path, line, _PIN_REFUSED.format(parameter=name, value=value))
+            )
+            continue
+        table, version = split
+        problem = _table_problem(table)
         if problem is not None:
             issues.append(ProjectIssue(path, line, f"input {name!r}: {problem}"))
-        else:
-            tables[name] = value
-    if batched is not None and batched.parameter not in {*tables, *training_sets}:
-        batched = None
-    return tables, training_sets, batched
+            continue
+        found.tables[name] = table
+        if version is not None:
+            found.pins[name] = version
+    for scoring in found.scoring_sets.values():
+        if scoring.model not in found.tables:
+            issues.append(
+                ProjectIssue(path, line, _SCORING_MODEL.format(value=_said(scoring.model)))
+            )
+    every = {*found.tables, *found.training_sets, *found.scoring_sets}
+    return found._replace(
+        batched=batched if batched is not None and batched.parameter in every else None
+    )
+
+
+def _scoring_set(
+    name: str,
+    value: object,
+    path: str,
+    line: int,
+    found: _Inputs,
+    issues: list[ProjectIssue],
+) -> None:
+    """Check one scoring set of `inputs` and file it.
+
+    Parameters
+    ----------
+    name
+        The input's parameter.
+    value
+        `_scoring_set_call`'s result.
+    path
+        Repository-relative path, for issues.
+    line
+        The decorator's line.
+    found
+        Where a scoring set that passes is filed.
+    issues
+        Collects the one issue: the form for a call the deploy cannot read, else the SDK's text
+        after ``input '<name>': ``.
+    """
+    if not isinstance(value, _RawScoringSet):
+        issues.append(ProjectIssue(path, line, _SCORING_SET_FORM.format(p=name)))
+        return
+    checked = _checked_scoring_set(value)
+    if isinstance(checked, str):
+        issues.append(ProjectIssue(path, line, _SCORING_SET_PREFIX.format(p=name) + checked))
+        return
+    found.scoring_sets[name] = checked
 
 
 def _yields_in(nodes: list[ast.AST]) -> bool:
@@ -1681,7 +1945,8 @@ def parse_python_asset(
         issues.append(ProjectIssue(path, function.lineno, "an asset function must not be async"))
     values, dropped = _arguments(decorator, path, issues, bound)
     parameters = _parameters(function, path, issues)
-    inputs, training_sets, batched = _inputs(values, parameters, function, path, line, issues)
+    found = _inputs(values, parameters, function, path, line, issues)
+    inputs, training_sets, scoring_sets = found.tables, found.training_sets, found.scoring_sets
     output, keep = _output(values, dropped, path, line, issues)
     decimals = _decimals(values, path, line, issues)
     connections = _connections(values, path, line, issues)
@@ -1729,7 +1994,11 @@ def parse_python_asset(
         sql="",
         normalized_sql=PYTHON_SOURCE_PREFIX + digest,
         references=tuple(
-            sorted(set(inputs.values()) | {declared.spine for declared in training_sets.values()})
+            sorted(
+                set(inputs.values())
+                | {declared.spine for declared in training_sets.values()}
+                | {declared.spine for declared in scoring_sets.values()}
+            )
         ),
         columns=None,
         lineage={},
@@ -1742,6 +2011,12 @@ def parse_python_asset(
         training_sets=tuple(
             (name, training_sets[name]) for name in parameters if name in training_sets
         ),
-        batched=batched,
+        batched=found.batched,
         yields=yields,
+        scoring_sets=tuple(
+            (name, scoring_sets[name]) for name in parameters if name in scoring_sets
+        ),
+        model_pins=tuple(
+            ModelPin(name, found.pins[name]) for name in parameters if name in found.pins
+        ),
     )

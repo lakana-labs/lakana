@@ -236,6 +236,29 @@ server and every worker first, and lock the project with the `lakana` of this re
 whose `lakana.yaml` declares the new `models:` section deploys version 17 too. `output="artifact"`
 is unchanged, and so is every other project's manifest and every other task's description.
 
+### A project version no longer shows a training set's tables to a reader who may not read them
+
+A reader of a project version who may not read one of an asset's tables got the asset's entry
+without its SQL, references and inputs, but with its `training_sets`, which name the same tables.
+From 0.24.0, which added training sets, until this release such a reader could see the names of the
+spine and feature tables there. The entry now leaves out `training_sets`, `scoring_sets` and
+`model_pins` with the references. Nothing to do; a reader who may read every table sees them as
+before.
+
+### Score with a model's features
+
+A Python asset can read a model as an input (`inputs={"model": "gold.churn_model"}`, or pinned to
+a version as `"gold.churn_model@7"`) and gets it loaded as `lakana.Model`, and
+`lakana.scoring_set(spine=..., model="model")` gives it the rows to score with exactly the features
+of the version it loads ([Models](../reference/models.md#loading-a-model)). Such a project deploys
+manifest version 17 and its tasks get task description version 7, as a model asset's do: upgrade
+the server and every worker first, and lock the project with the `lakana` of this release. A model
+stored with pickle is loaded only when the reading project lists it under `models.load_pickle` in
+its `lakana.yaml`. An asset that reads a plain artifact keeps its manifest and its description.
+A bound task token now also reads the tables of its scoring sets, and its refusal of another table
+says "the tables of its training and scoring sets". The new `lakana model` commands list models
+and show their versions.
+
 ### Model versions in the artifact store
 
 Migration `0098` adds the empty table `ml_model_versions`, the record of each model version: its

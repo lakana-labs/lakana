@@ -204,7 +204,10 @@ ingestion helpers and named connections shipped before the web interface.
     pointers such as `production`, pinned versions that a consumer can name, and metrics on a
     version. All its parts come before v1.0.0, with two additions: a safe model format for
     forecasting libraries (#978) and public run metadata on `ctx` for task code (#979). Done when
-    a model can be traced to the exact code, data and parameters that produced it.
+    a model can be traced to the exact code, data and parameters that produced it. Built so far:
+    feature tables and training sets, batched inputs and outputs, and model versions with their
+    training record, loaded by a scoring asset with exactly their features (`lakana.scoring_set`)
+    and pinned by number.
 8. **M12, stable contract.** The written stability promise for every public surface (#966), and
     every surface brought to it before v1.0.0. The first phase runs beside M8: the rules, reserved
     names, open value lists, the rule for a client and a server of different versions, and room

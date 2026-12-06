@@ -11,7 +11,7 @@ import pytest
 
 import lakana
 import lakana.assets
-from lakana.assets import ASSET_ATTRIBUTE, AssetSpec, Batched, TrainingSet, asset
+from lakana.assets import ASSET_ATTRIBUTE, AssetSpec, Batched, ScoringSet, TrainingSet, asset
 
 
 def test_decorator_returns_the_function_with_metadata() -> None:
@@ -1088,7 +1088,8 @@ def test_training_set_takes_keywords_only() -> None:
 
 
 _BATCHED_SOURCE = (
-    'batched() takes a table or view name, such as "gold.customers", or lakana.training_set(...)'
+    'batched() takes a table or view name, such as "gold.customers", lakana.training_set(...) or '
+    "lakana.scoring_set(...)"
 )
 
 
@@ -1127,6 +1128,7 @@ def test_batched_is_exported() -> None:
         (3, 1_000, _BATCHED_SOURCE),
         (None, 1_000, _BATCHED_SOURCE),
         (["gold.c"], 1_000, _BATCHED_SOURCE),
+        ("gold.c@7", 1_000, _BATCHED_SOURCE),
         ("gold.c", 999, "rows= must be from 1000 to 1000000, not 999"),
         ("gold.c", 1_000_001, "rows= must be from 1000 to 1000000, not 1000001"),
         ("gold.c", 0, "rows= must be from 1000 to 1000000, not 0"),
@@ -1247,3 +1249,113 @@ def test_output_model_follows_the_artifact_rules(arguments: dict[str, Any], mess
 
     spec = getattr(churn, ASSET_ATTRIBUTE)
     assert (spec.output, spec.keep_versions) == ("model", 2)
+
+
+_SCORING_MODEL = (
+    'model= names the parameter of the model input, such as model="model"; {value} is not an '
+    "input of this asset"
+)
+
+
+def test_scoring_set_keeps_what_it_was_given() -> None:
+    assert lakana.scoring_set(spine="gold.customers", model="model") == ScoringSet(
+        "gold.customers", "model", None
+    )
+    assert lakana.scoring_set(spine="gold.c", model="m", time="as_of").time == "as_of"
+    assert "scoring_set" in lakana.__all__
+    assert lakana.scoring_set is lakana.assets.scoring_set
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        (
+            {"spine": "customers", "model": "m"},
+            'spine= must name a table or view, such as "gold.churn_spine"',
+        ),
+        ({"spine": "gold.c", "model": "not a name"}, _SCORING_MODEL.format(value="'not a name'")),
+        ({"spine": "gold.c", "model": 3}, _SCORING_MODEL.format(value="int")),
+        (
+            {"spine": "gold.c", "model": "m", "time": 3},
+            'time= must be a string: name the spine\'s time column, as in time="as_of"',
+        ),
+        (
+            {"spine": "gold.c", "model": "m", "time": ""},
+            "time= must not be empty; name the spine's column that holds each row's time, or "
+            "leave time= out to score every row as of the run's time",
+        ),
+        (
+            {"spine": "gold.c", "model": "m", "time": "a\u200bb"},
+            "time= must not contain a control, format or surrogate character or a line separator",
+        ),
+    ],
+)
+def test_a_scoring_set_refuses_what_deploy_refuses(kwargs: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValueError, match=re.escape(message)) as caught:
+        lakana.scoring_set(**kwargs)
+    assert str(caught.value) == message
+
+
+def test_scoring_set_names_an_input_of_the_asset() -> None:
+    rows = lakana.scoring_set(spine="gold.customers", model="model")
+
+    @lakana.asset(inputs={"model": "gold.churn_model", "rows": rows})
+    def scores(model: object, rows: object) -> None:
+        return None
+
+    assert getattr(scores, ASSET_ATTRIBUTE).inputs["rows"] == rows
+    for inputs in (
+        {"rows": rows},
+        {"model": lakana.training_set(spine="gold.s", features=["gold.f"]), "rows": rows},
+        {"other": "gold.churn_model", "rows": rows},
+    ):
+        with pytest.raises(ValueError) as caught:
+            lakana.asset(inputs=cast("Any", inputs))
+        assert str(caught.value) == _SCORING_MODEL.format(value="'model'")
+
+
+def test_a_scoring_set_can_be_batched() -> None:
+    rows = lakana.batched(lakana.scoring_set(spine="gold.customers", model="model"), rows=5_000)
+    assert rows == Batched(ScoringSet("gold.customers", "model"), 5_000)
+
+    @lakana.asset(inputs={"model": "gold.churn_model", "rows": rows})
+    def scores(model: object, rows: object) -> None:
+        return None
+
+    assert getattr(scores, ASSET_ATTRIBUTE).inputs["rows"] == rows
+    with pytest.raises(ValueError) as caught:
+        lakana.asset(inputs={"rows": rows})
+    assert str(caught.value) == _SCORING_MODEL.format(value="'model'")
+
+
+def test_a_pinned_name_is_accepted() -> None:
+    @lakana.asset(inputs={"model": "gold.churn_model@7", "big": "gold.m@2147483647"})
+    def scores(model: object, big: object) -> None:
+        return None
+
+    assert getattr(scores, ASSET_ATTRIBUTE).inputs["model"] == "gold.churn_model@7"
+    assert lakana.assets.pinned("gold.churn_model@7") == ("gold.churn_model", 7)
+    assert lakana.assets.pinned("gold.churn_model") == ("gold.churn_model", None)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "gold.churn_model@champion",
+        "gold.churn_model@",
+        "gold.churn_model@0",
+        "gold.churn_model@07",
+        "gold.churn_model@-1",
+        "gold.churn_model@2147483648",
+        "gold.churn_model@7@8",
+        "churn_model@7",
+        "@7",
+    ],
+)
+def test_a_pin_that_is_not_a_number_is_refused(value: str) -> None:
+    with pytest.raises(ValueError) as caught:
+        lakana.asset(inputs={"model": value})
+    assert str(caught.value) == (
+        "input 'model': a version is pinned as \"<model>@<number>\", such as "
+        f'"gold.churn_model@7"; {value!r} is not'
+    )

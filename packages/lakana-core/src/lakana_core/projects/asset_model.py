@@ -590,6 +590,46 @@ class TrainingSetDecl:
     time: str | None = None
 
 
+# The deploy's reading of `lakana.assets.ScoringSet`: the SDK cannot import core, and the parity
+# test of `lakana-worker` keeps the two the same.
+# jscpd:ignore-start
+@dataclass(frozen=True)
+class ScoringSetDecl:
+    """A scoring set a Python asset declares as an input (`lakana.scoring_set`).
+
+    Parameters
+    ----------
+    spine
+        The dotted name of the table or view with one row to score per row.
+    model
+        The parameter of the asset's model input, whose features the rows are joined with.
+    time
+        The spine's column that holds each row's time; `None` scores every row as of the run's
+        time.
+    """
+
+    spine: str
+    model: str
+    time: str | None = None
+    # jscpd:ignore-end
+
+
+@dataclass(frozen=True)
+class ModelPin:
+    """A model input pinned to one version in code (``"gold.churn_model@7"``).
+
+    Parameters
+    ----------
+    parameter
+        The input's parameter; its plain name is in `ParsedAsset.inputs`.
+    version
+        The version it pins.
+    """
+
+    parameter: str
+    version: int
+
+
 @dataclass(frozen=True)
 class BatchedDecl:
     """The one input of a Python asset that arrives in batches (`lakana.batched`).
@@ -657,6 +697,11 @@ class ParsedAsset:
         A Python asset's input that arrives in batches; `None` when every input arrives whole.
     yields
         Whether a Python asset's function yields its result in batches (a generator).
+    scoring_sets
+        A Python asset's ``(parameter, scoring set)`` pairs in parameter order. Its spine is in
+        `references`; the feature tables are added once the deploy resolves them.
+    model_pins
+        The inputs pinned to a model version, in parameter order.
     """
 
     table: str
@@ -678,3 +723,5 @@ class ParsedAsset:
     training_sets: tuple[tuple[str, TrainingSetDecl], ...] = ()
     batched: BatchedDecl | None = None
     yields: bool = False
+    scoring_sets: tuple[tuple[str, ScoringSetDecl], ...] = ()
+    model_pins: tuple[ModelPin, ...] = ()

@@ -1,0 +1,12 @@
+[project]
+name = "churn"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+  "lakana[assets]==<version>",
+  "scikit-learn>=1.5,<2",
+  "skops>=0.10,<1",
+  "lightgbm>=4.3,<5",
+  "xgboost-cpu>=2.1,<4",
+]
+
