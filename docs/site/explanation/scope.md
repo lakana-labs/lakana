@@ -104,6 +104,10 @@ How the larger pieces are meant to work:
   page in the web interface. For people, the web interface (M7) brings
   OpenID Connect (OIDC), or an invite link and a passkey for small teams that have no identity
   provider. No passwords.
+- **Custom roles.** A team can define its own roles, named sets of actions, and grant them to its
+  groups like a built-in role. They come before v1.0.0, in M10 (#443). This page promised a
+  review of them for when M7 designed its access screens; that review is closed, and on
+  2026-12-06 it brought them into scope.
 - **Web interface.** Under way (M7) and off by default: sign-in, Home, the Catalog (tables,
   artifacts and their actions), people and invites under Access, and sign-in and repositories
   under Settings exist; queries, jobs and connections follow, and Access and Settings grow. It
@@ -150,10 +154,6 @@ These are choices, not gaps. Each keeps the platform small enough to understand 
 - **Hosting notebooks.** See the notebook rule below.
 - **Languages other than SQL and Python.** Two languages keep the tooling and the lineage
   tractable.
-- **Custom roles, before v1.0.0.** Users cannot define their own roles; the built-in roles and
-  single-action grants stay easy to audit. Custom roles are not built before v1.0.0. When M7
-  designs its access screens, a review either keeps them out or brings them into scope, and then
-  this page and the [roadmap](roadmap.md) change in the same pull request (#443).
 - **A plugin ecosystem and registry.** One proven way beats many unvetted ones. An extension is
   a separate package that talks to Lakana only through the public REST API, like any other
   client, under the same authorization and audit. There is no plugin registry, no in-process
