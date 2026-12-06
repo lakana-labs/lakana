@@ -100,7 +100,6 @@ from lakana_core.models import (
     JobFire,
     JobSchedule,
     JobVersion,
-    LineageEdge,
     MlModelVersion,
     Namespace,
     Principal,
@@ -4700,8 +4699,11 @@ class DeployService:
         Returns
         -------
         bool
-            `True` when no object `p` may read has the name, or it is a table this model's
-            versions wrote (a lineage edge from the model's artifact to it).
+            `True` when no object `p` may read has the name, or it is the table this model's
+            own tracking write wrote to: a version of the model's artifact records its id
+            (`MlModelVersion.params_table_id` or `metrics_table_id`, which only that write sets,
+            also for a table it created empty). A table some other write made from the model
+            (a lineage edge alone) is not its own.
         """
         existing = self._readable_type(p, environment, name)
         if existing is None:
@@ -4718,12 +4720,17 @@ class DeployService:
         )
         if model_id is None:
             return False
-        edge = self._session.scalars(
-            select(LineageEdge.id)
-            .where(LineageEdge.source_table_id == model_id, LineageEdge.target_table_id == table_id)
+        column = (
+            MlModelVersion.params_table_id
+            if name.endswith(PARAMS_SUFFIX)
+            else MlModelVersion.metrics_table_id
+        )
+        written = self._session.scalars(
+            select(MlModelVersion.id)
+            .where(MlModelVersion.artifact_id == model_id, column == table_id)
             .limit(1)
         ).first()
-        return edge is not None
+        return written is not None
 
     def _new_name_issues(
         self, env: Environment, assets: Sequence[ParsedAsset]

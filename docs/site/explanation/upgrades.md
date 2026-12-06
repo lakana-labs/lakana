@@ -241,8 +241,9 @@ is unchanged, and so is every other project's manifest and every other task's de
 Each version a model asset stores also appends its params and metrics to two tables beside the
 model, `<model>__params` and `<model>__metrics`, written only by Lakana
 ([Params and metrics in SQL](../reference/models.md#params-and-metrics-in-sql)). Migration `0099`
-adds two empty columns to `ml_model_versions` that say whether a version's rows are written;
-versions stored before keep them empty and their rows are not added. A model must now live under
+adds columns to `ml_model_versions` that say whether a version's rows are written and where;
+versions stored before are never written and answer `tracked: null`, while their records keep
+their params and metrics. A model must now live under
 `bronze`, `silver` or `gold`, where its tables can be created: a model asset elsewhere (such as
 `models.churn`) is refused at deploy, so move it (`gold.churn`) and deploy. The deploy also
 refuses an asset, or an existing table, view or artifact, that holds either name. Only projects

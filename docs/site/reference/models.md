@@ -403,14 +403,19 @@ the model's: they are defined by the model's file, only git drops them, and an a
 repository's asset, or an existing table, view or artifact with either name is refused at deploy
 (``` `gold.churn_model__params` holds the params of the model `gold.churn_model` and is written by Lakana; rename the asset that declares `gold.churn_model__params`, or the model.```,
 or ``` `gold.churn_model__params` already exists in dev as a view, and Lakana writes the params of the model `gold.churn_model` there; drop it first, or rename the model.```).
-A table that this model's versions wrote is its own and deploys again. When the model leaves the
+A table that this model's own tracking write created or wrote to (the version records the
+table, also one created empty) is its own and deploys again; a table another write made from the
+model is not. Two commits of one version that write at the same time append its rows once. When
+the model leaves the
 project, the two tables are [orphans](cli/commands.md#lakana-orphans) like any table git no longer
 builds.
 
 Nobody else writes them: not a person, not another task, not the model's own task through the
 table routes, and not a break-glass write in a protected environment. Every such write, and a
-drop while the model is deployed, is refused and audited as `PROTECTED_WRITE_DENIED` with
-`reason: model_tracking`:
+drop, a rename (away or onto either name), an Iceberg commit or a SQL write while the model is
+deployed, is refused and audited as `PROTECTED_WRITE_DENIED` with `reason: model_tracking`. The
+`TABLE_WRITE` of Lakana's own append carries `reason: model_tracking` and the attempt's
+`task_run_id`. The refusal:
 `` `gold.churn_model__metrics` holds the metrics of the model `gold.churn_model` and is written only by Lakana, when a run of the asset that trains the model stores a version. Log metrics in that asset (lakana.log_metrics) and run it again.``
 Reading them, granting on them, row filters, column masks and maintenance are unchanged.
 
@@ -421,12 +426,23 @@ principal of the model's asset needs `CREATE_TABLE` and `WRITE_TABLE` on the two
 role on the namespace or the environment gives.
 
 **`tracked`.** A version says whether its rows are in both tables (`tracked`, in the REST answer
-and `ModelVersion.tracked`). The version is stored first; when the rows cannot be written (the
-run principal may not write a table, storage fails), the version is stored all the same and says
+and `ModelVersion.tracked`): `true` once written, `false` while not, and `null` for a version
+stored before params and metrics went to tables (an earlier release), whose rows are never
+written; its record still holds them.
+
+The version is stored first; when the rows cannot be written (the run principal may not create
+or write a table, storage fails, any other error), the version is stored all the same and says
 `tracked: false`, and the server's log says why. The task harness then sends the same commit once
 more, which writes what is missing and nothing twice; if the version is still not tracked, the
-task fails at phase `upload` and may be retried, which stores a new version:
+task fails at phase `upload`:
 `version <n> of <model> is stored, but the server could not write its params and metrics to the tables <model>__params and <model>__metrics, also when asked again; another attempt stores a new version. The server's log says why`.
+What stays: the failed attempt's version is live, and is the model's current version for a
+scoring asset until a later one is stored. The task is retried like any failure that another
+attempt may not meet again, and **each retry stores another version** (with its own record, and
+under `keep_versions` pushing older ones out). When the cause repeats, such as a run principal
+without `CREATE_TABLE` and `WRITE_TABLE` on the model's namespace, every attempt ends the same
+way: give the run principal those rights (a role on the namespace or the environment) before the
+model's first run, and delete the untracked versions by hand if you do not want them.
 
 ## What a reader sees
 
@@ -475,7 +491,8 @@ The file's begin, blobs and download are the [artifact routes](artifacts.md#rest
 
 A version has every field of an artifact version, the fields of [What a version
 records](#what-a-version-records), and `tracked` ([Params and metrics in
-SQL](#params-and-metrics-in-sql)). A commit answers the version; when it says `tracked: false`,
+SQL](#params-and-metrics-in-sql)): `true`, `false`, or `null` for a version stored before
+params and metrics went to tables. A commit answers the version; when it says `tracked: false`,
 the same commit again writes what is missing. `current_version` of a model is its highest live version that
 carries a record. The request body is limited like every JSON body (1 MiB by default).
 

@@ -1480,7 +1480,7 @@ A table you may not read is not named anywhere in it, and `restricted` is empty 
 | `restricted` | `tuple[str, ...]` | The tables on which a row filter or column mask applied while it was trained. |
 | `params` | `dict[str, str | int | float | bool]` | Its params. |
 | `metrics` | `dict[str, float]` | Its metrics. |
-| `tracked` | `bool | None` | Whether its params and metrics are rows of the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``, which you query in SQL; `False` until the commit that stored it has written them; `None` from a server that does not say. |
+| `tracked` | `bool | None` | Whether its params and metrics are rows of the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``, which you query in SQL: `True` once written; `False` while the commit that stored it has not written them; `None` for a version stored before they went to tables (never written), and from a server that does not say. |
 
 ### `ModelVersion.version`
 

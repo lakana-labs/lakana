@@ -1303,5 +1303,16 @@ def test_a_task_token_cannot_write_a_tracking_table_itself(client: TestClient) -
     assert refused.json()["detail"] == TRACKING_MESSAGE.format(
         name="gold.churn__metrics", what="metrics", model="gold.churn"
     )
+    # Nor through a SQL write (the guard's SQL_WRITE, refused at submission).
+    inserted = client.post(
+        "/api/v1/environments/dev/queries",
+        headers=AUTH_HEADER,
+        json={
+            "sql": "SELECT * FROM gold.churn__metrics",
+            "target": {"table": "gold.churn__metrics", "mode": "append"},
+        },
+    )
+    assert inserted.status_code == 403, inserted.text
+    assert inserted.json()["detail"] == refused.json()["detail"]
     rows = client.get(f"{base}/tables/churn__metrics", headers=AUTH_HEADER)
     assert rows.status_code == 200

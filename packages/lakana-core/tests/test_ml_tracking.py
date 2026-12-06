@@ -21,6 +21,7 @@ from core_test_helpers import (
 from pyiceberg.table import StaticTable
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from test_projects_dag import make_asset
 
 from lakana_core.artifacts.service import ArtifactService
 from lakana_core.auth import (
@@ -46,10 +47,13 @@ from lakana_core.models import (
     Environment,
     LineageEdge,
     MlModelVersion,
+    Repository,
     TaskToken,
     WriteMode,
 )
+from lakana_core.projects.dag import build_graph
 from lakana_core.projects.definition import defining_ref, deployed_definitions, deployed_tracking
+from lakana_core.projects.deploys import DeployService
 from lakana_core.projects.manifest import entry_tracking, manifest_tables, manifest_tracking
 from lakana_core.runs.lockdown import (
     OTHER_ASSET_MESSAGE,
@@ -428,6 +432,10 @@ def test_a_commit_appends_params_and_metrics_rows(
         ("gold.churn__metrics", "append", 1),
     ]
     assert {e.principal_id for e in _events(session, AuditEventType.TABLE_WRITE)} == {principal.id}
+    # Each write names the model commit and the attempt that made it.
+    assert {(w["reason"], w["task_run_id"]) for w in writes} == {
+        ("model_tracking", str(trainer.task_id))
+    }
     assert models.get_version(principal, _MODEL, 1).tracked
 
 
@@ -753,3 +761,173 @@ def test_a_model_tasks_token_may_create_and_write_its_tracking_tables(
                 GrantAuthorization._check_bound_scope(principal, bound, action, securable)
     with pytest.raises(PermissionDenied):
         GrantAuthorization._check_bound_scope(principal, bound, Action.DROP_TABLE, securable)
+
+
+def _fits(session: Session, principal: PrincipalRef, name: str) -> bool:
+    """Ask the deploy whether the model may take one of its tracking names now.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The deployer.
+    name
+        The dotted tracking table.
+
+    Returns
+    -------
+    bool
+        `DeployService._tracking_fits`.
+    """
+    return DeployService(session, AllowAllAuthorization())._tracking_fits(
+        principal, "dev", "gold.churn", name
+    )
+
+
+@pytest.mark.parametrize(
+    ("fields", "empty"),
+    [({"params": {}}, "gold.churn__params"), ({"metrics": {}}, "gold.churn__metrics")],
+    ids=["no-params", "no-metrics"],
+)
+def test_a_model_deploys_again_after_a_version_with_nothing_to_add(
+    session: Session,
+    tmp_path: Path,
+    principal: PrincipalRef,
+    fields: dict[str, object],
+    empty: str,
+) -> None:
+    """A table created empty by a version with nothing to add is still the model's own.
+
+    The next deploy of the same project passes.
+    """
+    artifacts, models = _services(session, tmp_path)
+    deploy_assets(session, "dev", _REPO, {"gold.churn": _model_entry()})
+    record = _commit(artifacts, models, _trainer(session, principal), **fields)
+    assert record.params_table_id is not None and record.metrics_table_id is not None
+    assert _scan(_catalog(session), principal, TableRef.from_dotted("dev", empty)).num_rows == 0
+    assert _fits(session, principal, "gold.churn__params")
+    assert _fits(session, principal, "gold.churn__metrics")
+    service = DeployService(session, AllowAllAuthorization())
+    model = dataclasses.replace(
+        make_asset("gold.churn", (), columns=None),
+        path="assets/gold/churn.py",
+        sql="",
+        kind="python",
+        output="model",
+    )
+    repo = session.scalars(select(Repository).where(Repository.name == _REPO)).one()
+    assert (
+        service.validate_against_environment(
+            principal, "dev", repo.id, [model], build_graph([model])
+        )
+        == []
+    )
+
+
+def test_two_writes_of_one_version_at_once_append_once(
+    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two writes of one version's rows at the same time append them once.
+
+    A writer of the same rows that commits after the pin was read makes the append fail its
+    pin; the next try finds that writer's edge and appends nothing.
+    """
+    import lakana_core.ml.tracking as tracking
+
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    _commit(artifacts, models, trainer, metrics={"auc": 0.5})
+    real = tracking._written_at
+    raced: list[bool] = []
+
+    def racing(session_: Session, version: Any, table_id: Any) -> int | None:  # ruff: ignore[any-type]
+        found = real(session_, version, table_id)
+        if found is None and table_id is not None and not raced and version.version == 2:
+            raced.append(True)
+            # The other request's write of the same rows lands now, after this one's pin.
+            other = tracking._write_once(
+                session_,
+                _catalog(session_),
+                trainer.actor,
+                _METRICS,
+                METRICS_SCHEMA,
+                version,
+                [("auc", 0.6, None)],
+            )
+            assert other[0]
+        return found
+
+    monkeypatch.setattr(tracking, "_written_at", racing)
+    second = _commit(artifacts, models, trainer, metrics={"auc": 0.6})
+    assert raced
+    assert second.metrics_snapshot_id
+    rows = _scan(_catalog(session), principal, _METRICS).to_pylist()
+    assert [(r["version"], r["value"]) for r in rows] == [(1, 0.5), (2, 0.6)]
+
+
+def test_a_version_stored_before_the_tables_is_neither_tracked_nor_pending(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """A version from before migration 0099 answers `tracked: null` and is never written."""
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    record = _commit(artifacts, models, trainer)
+    stored = session.get(MlModelVersion, record.id)
+    assert stored is not None
+    stored.tracking_due = False
+    stored.params_snapshot_id = stored.metrics_snapshot_id = None
+    session.commit()
+    assert models.get_version(principal, _MODEL, 1).tracked is None
+    assert models.list_versions(principal, _MODEL)[0].tracked is None
+
+
+def test_an_unexpected_error_after_the_version_leaves_it_untracked(
+    session: Session,
+    tmp_path: Path,
+    principal: PrincipalRef,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Not a 500: the version is stored, answers untracked, and the error is logged in full."""
+
+    def broken(*args: object, **kwargs: object) -> object:
+        raise RuntimeError("something Lakana does not expect")
+
+    artifacts, models = _services(session, tmp_path)
+    monkeypatch.setattr(CatalogService, "write_batches", broken)
+    record = _commit(artifacts, models, _trainer(session, principal))
+    assert record.params_snapshot_id is None
+    assert models.get_version(principal, _MODEL, 1).tracked is False
+    (logged,) = [r for r in caplog.records if "could not be written" in r.getMessage()]
+    assert logged.exc_info is not None
+
+
+def test_renames_and_commits_cannot_reach_a_tracking_table(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """The Iceberg REST paths: a rename away, a rename onto the name, and a commit."""
+    catalog = _deployed(session, tmp_path, principal)
+    text = TRACKING_MESSAGE.format(name="gold.churn__params", what="params", model="gold.churn")
+    with pytest.raises(PermissionDenied) as caught:
+        catalog.rename_table(principal, _PARAMS, TableRef("dev", _GOLD, "elsewhere"))
+    assert str(caught.value) == text
+    with pytest.raises(PermissionDenied) as caught:
+        catalog.commit_table(principal, _PARAMS, requirements=[], updates=[])
+    assert str(caught.value) == text
+    assert _scan(catalog, principal, _METRICS).num_rows == 2
+
+
+def test_a_rename_onto_a_tracking_name_is_refused(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """Before the model's first version, its table's name is declared all the same."""
+    other = TableRef("dev", _GOLD, "other")
+    catalog = _prepared_catalog(
+        session, tmp_path, AllowAllAuthorization(), namespaces=[_GOLD], tables=[other]
+    )
+    deploy_assets(session, "dev", _REPO, {"gold.churn": _model_entry()})
+    with pytest.raises((PermissionDenied, ConflictError)) as caught:
+        catalog.rename_table(principal, other, _METRICS)
+    assert "gold.churn__metrics" in str(caught.value) or "deployed project" in str(caught.value)
+    assert catalog.load_table(principal, other)

@@ -2661,10 +2661,13 @@ def test_a_tracking_name_taken_in_the_environment_is_refused(
     ]
 
 
-def test_a_tracking_table_the_model_wrote_is_its_own(
+def test_a_lineage_edge_from_the_model_does_not_make_a_table_its_own(
     session: Session, env: None, principal: PrincipalRef
 ) -> None:
-    """The table this model's versions wrote (a lineage edge from it) deploys again."""
+    """A table some other write made from the model is not the model's tracking table.
+
+    Only the id the model's own tracking write records makes it so (`test_ml_tracking.py`).
+    """
     model_id = ensure_table(session, "dev", "gold", "churn")[1]
     _as_type(session, "gold", "churn", TableType.ARTIFACT)
     table_id = ensure_table(session, "dev", "gold", "churn__params")[1]
@@ -2683,10 +2686,15 @@ def test_a_tracking_table_the_model_wrote_is_its_own(
         )
     )
     session.commit()
-    assert _model_issues(session, principal, [_python("gold.churn", {}, output="model")]) == []
-    # Another table's edge does not make it the model's.
-    _as_type(session, "gold", "churn__metrics", TableType.ICEBERG)
-    assert len(_model_issues(session, principal, [_python("gold.churn", {}, output="model")])) == 1
+    assert _model_issues(session, principal, [_python("gold.churn", {}, output="model")]) == [
+        TRACKING_EXISTS.format(
+            name="gold.churn__params",
+            environment="dev",
+            kind="a table",
+            what="params",
+            model="gold.churn",
+        )
+    ]
 
 
 def test_a_tracking_name_the_run_could_not_create_is_refused(

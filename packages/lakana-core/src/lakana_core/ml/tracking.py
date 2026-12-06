@@ -17,7 +17,14 @@ record, which the server checked, never from the request.
 **Exactly once.** A version's rows are in a table when a lineage edge from the model at that
 version to the table exists: the edge commits in the same transaction as the Iceberg snapshot.
 A repeated commit (`write_tracking` again) therefore appends only what is missing, and a write
-lost between the commit and its answer is not appended twice.
+lost between the commit and its answer is not appended twice. Each append is pinned to the
+snapshot the table had before the edge was looked for, so two commits of one version that write
+at the same time append once: the second fails its pin, tries again and finds the edge.
+
+**Whose table.** The record keeps the id of each table it was written to
+(`MlModelVersion.params_table_id`, `metrics_table_id`), set only here, also for a table created
+empty. That is what makes an existing table the model's own at its next deploy
+(`DeployService._tracking_fits`); nothing a user can write sets it.
 
 **What deleting keeps.** Nothing here is ever deleted with a version: a version deleted by hand
 or by `keep_versions` keeps its rows, as it keeps its record.
@@ -54,6 +61,7 @@ __all__ = [
     "TRACKING_CLASH",
     "TRACKING_EXISTS",
     "is_tracked",
+    "tracked_state",
     "tracking_names",
     "write_tracking",
 ]
@@ -111,6 +119,23 @@ def is_tracked(row: MlModelVersion) -> bool:
         `True` when both tables were written for it (a snapshot id, or ``0`` for nothing to add).
     """
     return row.params_snapshot_id is not None and row.metrics_snapshot_id is not None
+
+
+def tracked_state(row: MlModelVersion) -> bool | None:
+    """Say what a reader is told about a version's rows in the two tables.
+
+    Parameters
+    ----------
+    row
+        The version's record.
+
+    Returns
+    -------
+    bool or None
+        `None` for a version stored before its params and metrics went to tables (migration
+        0099), which are never written; otherwise `is_tracked`.
+    """
+    return is_tracked(row) if row.tracking_due else None
 
 
 def _param_row(name: str, value: str | int | float | bool) -> tuple[str, str, float | None]:
@@ -236,7 +261,7 @@ def _write_table(
     schema: pa.Schema,
     version: _Version,
     rows: Sequence[tuple[str, object, object]],
-) -> int:
+) -> tuple[int, uuid.UUID]:
     """Append one version's rows to one table, unless they are there, creating the table.
 
     Another writer that committed first (another version's rows, or the table's creation) is
@@ -261,8 +286,8 @@ def _write_table(
 
     Returns
     -------
-    int
-        The snapshot that holds them; ``0`` when there was nothing to add.
+    tuple
+        The snapshot that holds them (``0`` when there was nothing to add) and the table's id.
 
     Raises
     ------
@@ -285,8 +310,12 @@ def _write_once(
     schema: pa.Schema,
     version: _Version,
     rows: Sequence[tuple[str, object, object]],
-) -> int:
+) -> tuple[int, uuid.UUID]:
     """Try once to append one version's rows to one table (`_write_table`).
+
+    The append is pinned to the snapshot the table had *before* its lineage was searched for
+    the version's edge: a writer of the same rows that commits in between makes the append
+    fail (`ConflictError`), and the next try finds its edge instead of writing them twice.
 
     Parameters
     ----------
@@ -307,16 +336,18 @@ def _write_once(
 
     Returns
     -------
-    int
-        The snapshot that holds them, found by their lineage edge or made now; ``0`` when there
-        was nothing to add.
+    tuple
+        The snapshot that holds them, found by their lineage edge or made now (``0`` when there
+        was nothing to add), and the table's id.
     """
     table_id = resolve_table_id(session, ref.environment, ref.namespace.joined(), ref.name)
+    pin = None if table_id is None else catalog._current_pin(ref)
     found = _written_at(session, version, table_id)
     if found is not None:
-        return found
+        assert table_id is not None  # nosec B101 -- an edge names an existing table
+        return found, table_id
     if table_id is not None and not rows:
-        return 0
+        return 0, table_id
     result = catalog.write_batches(
         p,
         ref,
@@ -324,9 +355,10 @@ def _write_once(
         schema=schema,
         batches=[_batch(schema, version, rows)] if rows else [],
         sources=[LineageSource(version.artifact_id, version.model, version.version)],
+        pin=pin,
         guard_as=WriteOperation.MODEL_TRACKING,
     )
-    return 0 if result.snapshot_id is None else result.snapshot_id
+    return (0 if result.snapshot_id is None else result.snapshot_id), result.table_id
 
 
 def write_tracking(
@@ -386,7 +418,7 @@ def write_tracking(
     params: Mapping[str, str | int | float | bool] = dict(row.params_json)
     metrics: Mapping[str, float] = dict(row.metrics_json)
     if row.params_snapshot_id is None:
-        snapshot = _write_table(
+        snapshot, table_id = _write_table(
             session,
             catalog,
             p,
@@ -395,11 +427,11 @@ def write_tracking(
             version,
             [_param_row(name, value) for name, value in sorted(params.items())],
         )
-        _record(session, row_id, params_snapshot_id=snapshot)
+        _record(session, row_id, params_snapshot_id=snapshot, params_table_id=table_id)
     stored = session.get(MlModelVersion, row_id)
     assert stored is not None  # nosec B101 -- a version's record is never deleted
     if stored.metrics_snapshot_id is None:
-        snapshot = _write_table(
+        snapshot, table_id = _write_table(
             session,
             catalog,
             p,
@@ -408,10 +440,10 @@ def write_tracking(
             version,
             [(name, float(value), None) for name, value in sorted(metrics.items())],
         )
-        _record(session, row_id, metrics_snapshot_id=snapshot)
+        _record(session, row_id, metrics_snapshot_id=snapshot, metrics_table_id=table_id)
 
 
-def _record(session: Session, row_id: uuid.UUID, **snapshot: int) -> None:
+def _record(session: Session, row_id: uuid.UUID, **snapshot: int | uuid.UUID) -> None:
     """Record on a version's record that one of its tables is written.
 
     Parameters
@@ -421,7 +453,8 @@ def _record(session: Session, row_id: uuid.UUID, **snapshot: int) -> None:
     row_id
         The record.
     **snapshot
-        ``params_snapshot_id`` or ``metrics_snapshot_id`` and its value.
+        ``params_snapshot_id`` and ``params_table_id``, or the two ``metrics_`` columns, and
+        their values.
     """
     stored = session.get(MlModelVersion, row_id, populate_existing=True)
     assert stored is not None  # nosec B101 -- a version's record is never deleted

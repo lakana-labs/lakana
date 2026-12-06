@@ -74,7 +74,7 @@ from lakana_core.identity.task_tokens import tables_behind
 from lakana_core.ml.formats import RUNS_CODE_FORMATS
 from lakana_core.ml.identity import declared_models, is_model, model_task
 from lakana_core.ml.record import FeatureColumn, ModelRecord, TrainingRecord, TrainingTable
-from lakana_core.ml.tracking import is_tracked, write_tracking
+from lakana_core.ml.tracking import is_tracked, tracked_state, write_tracking
 from lakana_core.models import (
     ArtifactVersion,
     AuditEventType,
@@ -250,7 +250,8 @@ class ModelVersionView:
         Its metrics.
     tracked
         Whether its params and metrics are rows of ``<model>__params`` and
-        ``<model>__metrics``; `False` until the model commit has written them.
+        ``<model>__metrics``: `False` until the model commit has written them, `None` for a
+        version stored before they went to tables, whose rows are never written.
     """
 
     version: VersionView
@@ -265,7 +266,7 @@ class ModelVersionView:
     restricted: tuple[str, ...]
     params: Mapping[str, str | int | float | bool]
     metrics: Mapping[str, float]
-    tracked: bool = False
+    tracked: bool | None = None
 
 
 def _table_names(row: MlModelVersion) -> set[str]:
@@ -871,7 +872,7 @@ class MlModelService:
                 MlModelVersion.version == result.version.version,
             )
         ).one()
-        if not is_tracked(model):
+        if model.tracking_due and not is_tracked(model):
             model = self._track(p, ref, model, result.version)
         return ModelCommitResult(
             version=result.version, model=model, deleted_versions=result.deleted_versions
@@ -882,8 +883,10 @@ class MlModelService:
     ) -> MlModelVersion:
         """Write what is missing of a committed version's params and metrics, after its commit.
 
-        The version is stored whatever happens here: a refusal or a failure is logged and the
-        version stays untracked, for a repeated commit to complete.
+        The version is stored whatever happens here: a refusal, a failure or any unexpected
+        error is logged (the last with its traceback), the session rolled back, and the version
+        answers untracked, so the harness repeats the commit and then retries the attempt; the
+        commit never answers 500 for it.
 
         Parameters
         ----------
@@ -912,7 +915,7 @@ class MlModelService:
                 run_id=version.run_id,
                 commit_sha=version.commit_sha,
             )
-        except (LakanaError, OSError) as exc:
+        except Exception as exc:  # the version is stored: never a 500 here
             self._session.rollback()
             logger.warning(
                 "Version %d of the model %s is stored, but its params and metrics could not be "
@@ -921,6 +924,8 @@ class MlModelService:
                 shown(ref.dotted()),
                 type(exc).__name__,
                 exc,
+                # An error Lakana does not expect here is logged with its traceback.
+                exc_info=not isinstance(exc, (LakanaError, OSError)),
             )
         stored = self._session.get(MlModelVersion, model_id, populate_existing=True)
         assert stored is not None  # nosec B101 -- a version's record is never deleted
@@ -993,6 +998,7 @@ class MlModelService:
                 params_json=dict(record.params),
                 metrics_json=dict(record.metrics),
                 created_at=now,
+                tracking_due=True,
             )
         )
         AuditService(self._session).record(
@@ -1281,7 +1287,7 @@ class MlModelService:
             restricted=shown_to.restricted(row),
             params=dict(row.params_json),
             metrics=dict(row.metrics_json),
-            tracked=is_tracked(row),
+            tracked=tracked_state(row),
         )
 
     def commit_view(

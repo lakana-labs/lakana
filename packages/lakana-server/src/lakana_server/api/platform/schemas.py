@@ -7140,8 +7140,9 @@ class ModelVersionOut(ArtifactVersionOut):
         Its metrics.
     tracked
         Whether its params and metrics are rows of the model's tables ``<model>__params`` and
-        ``<model>__metrics``; `false` until the model commit has written them (a repeated
-        commit completes them).
+        ``<model>__metrics``: `true` once written; `false` while the model commit has not
+        written them (a repeated commit of the version's upload writes what is missing);
+        `null` for a version stored before they went to tables, whose rows are never written.
     """
 
     format: str
@@ -7157,7 +7158,7 @@ class ModelVersionOut(ArtifactVersionOut):
         default_factory=dict
     )
     metrics: dict[str, float] = Field(default_factory=dict)
-    tracked: bool = False
+    tracked: bool | None = None
 
 
 class SearchHitOut(BaseModel):

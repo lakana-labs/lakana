@@ -73,7 +73,7 @@ Answer fields: `ModelVersionOut`
 | `restricted` | list of text | no | The tables on which a row filter or column mask applied to a training read; shown only to a reader who may see policies and read the table. |
 | `params` | mapping of text to text or true or false or whole number or number | no | Its params. |
 | `metrics` | mapping of text to number | no | Its metrics. |
-| `tracked` | true or false | no | Whether its params and metrics are rows of the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``; `false` until the model commit has written them (a repeated commit completes them). |
+| `tracked` | true or false or null | no | Whether its params and metrics are rows of the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``: `true` once written; `false` while the model commit has not written them (a repeated commit of the version's upload writes what is missing); `null` for a version stored before they went to tables, whose rows are never written. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}`
 
@@ -192,7 +192,7 @@ Answer fields: `ModelVersionOut`
 | `restricted` | list of text | no | The tables on which a row filter or column mask applied to a training read; shown only to a reader who may see policies and read the table. |
 | `params` | mapping of text to text or true or false or whole number or number | no | Its params. |
 | `metrics` | mapping of text to number | no | Its metrics. |
-| `tracked` | true or false | no | Whether its params and metrics are rows of the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``; `false` until the model commit has written them (a repeated commit completes them). |
+| `tracked` | true or false or null | no | Whether its params and metrics are rows of the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``: `true` once written; `false` while the model commit has not written them (a repeated commit of the version's upload writes what is missing); `null` for a version stored before they went to tables, whose rows are never written. |
 
 ## `GET /api/v1/environments/{env}/models`
 

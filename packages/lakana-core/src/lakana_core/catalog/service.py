@@ -1682,6 +1682,31 @@ def _not_an_artifact_source(name: str) -> str:
     return f"source_version names {name}, which is not an artifact among the sources."
 
 
+def _tracking_detail(p: PrincipalRef, guard_as: WriteOperation | None) -> dict[str, object] | None:
+    """Name, in a write's `TABLE_WRITE`, the model commit and its attempt that made it.
+
+    Parameters
+    ----------
+    p
+        The writer.
+    guard_as
+        The operation the write is judged as (`write_batches`).
+
+    Returns
+    -------
+    dict or None
+        ``reason: model_tracking`` and the attempt's ``task_run_id`` for the model commit's
+        write of a model's params or metrics; `None` for every other write.
+    """
+    if guard_as is not WriteOperation.MODEL_TRACKING:
+        return None
+    context = p.run_context
+    return {
+        "reason": WriteOperation.MODEL_TRACKING.value,
+        "task_run_id": None if context is None else str(context.task_run_id),
+    }
+
+
 class CatalogService:
     """Domain operations over the catalog.
 
@@ -9779,6 +9804,7 @@ class CatalogService:
                     environment_id,
                     snapshot_before=current.current_snapshot_id,
                     publishes=unpublished,
+                    detail=_tracking_detail(p, guard_as),
                 )
                 self._guard.record_pending()
                 self._session.commit()
@@ -9811,6 +9837,7 @@ class CatalogService:
                 environment_id,
                 snapshot_before=current.current_snapshot_id,
                 publishes=unpublished,
+                detail=_tracking_detail(p, guard_as),
                 policy_warnings=broken,
                 columns_changed=bool(changed),
                 retype_impact=impact,
@@ -9846,6 +9873,33 @@ class CatalogService:
                     raise ConflictError(target_changed_message(ref.dotted())) from exc
                 raise
         return result
+
+    def _current_pin(self, ref: TableRef) -> SnapshotPin | None:
+        """Read a managed table's current snapshot as a pin, without authorization.
+
+        For the server's own writes only (`lakana_core.ml.tracking`, which writes a model's
+        tables as the model's task, a principal that may not read them): the pin then goes to
+        `write_batches`, which authorizes the write itself.
+
+        Parameters
+        ----------
+        ref
+            The table.
+
+        Returns
+        -------
+        SnapshotPin or None
+            The table's id and current snapshot; `None` when the name is not a managed table.
+
+        Raises
+        ------
+        NotFoundError
+            If no table has the name.
+        """
+        _, row = self._find_table(ref)
+        if row.table_type is not TableType.ICEBERG:
+            return None
+        return SnapshotPin(row.id, self._to_loaded_table(ref, row).metadata.current_snapshot_id)
 
     def read_watermark(
         self, p: PrincipalRef, ref: TableRef, key: str
@@ -10673,6 +10727,7 @@ class CatalogService:
                 prepared.environment_id,
                 snapshot_before=None,
                 publishes=True,
+                detail=_tracking_detail(p, guard_as),
             )
             self._publish_table(
                 prepared, metadata, owner_id=p.id, run=p.run_context, files_read=files_read

@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, BigInteger, Boolean, ForeignKey, Integer, String, Uuid
+from sqlalchemy import JSON, BigInteger, Boolean, ForeignKey, Integer, String, Uuid, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from lakana_core.models.base import Base, UTCDateTime
@@ -63,3 +63,12 @@ class MlModelVersion(Base):
     metrics_snapshot_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, default=None)
     """As `params_snapshot_id`, for ``<model>__metrics``. A version is *tracked* when both are
     set."""
+    params_table_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True, default=None)
+    """The table the version's params were written to, set with `params_snapshot_id`: the
+    model's own ``<model>__params``, created empty or not."""
+    metrics_table_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True, default=None)
+    """As `params_table_id`, for ``<model>__metrics``."""
+    tracking_due: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    """Whether this version's params and metrics are to be written to tables: true for every
+    version the model commit stores; false for one stored before migration 0099, which is never
+    written and reads as neither tracked nor untracked."""

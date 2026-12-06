@@ -376,6 +376,9 @@ could reach a model's tables of params and metrics.
 - **A deleted version's record stays** until the model is dropped, with its params, metrics and
   the snapshots it named. Its rows in the model's two tables stay even then, until the tables are
   dropped as orphans.
+- **A failed tracking write leaves a live version.** When the rows cannot be written, the
+  version is stored and stays current; each retry of the task stores another. The deploy does
+  not check that the run principal may write the two tables.
 - **The tables of params and metrics are ordinary tables to read.** A grant on the model's
   namespace covers them; a grant on the model alone does not. A reader of the tables learns every
   version's params and metrics, deleted versions included.

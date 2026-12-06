@@ -5317,8 +5317,9 @@ class ModelVersion:
         Its metrics.
     tracked
         Whether its params and metrics are rows of the model's tables ``<model>__params`` and
-        ``<model>__metrics``, which you query in SQL; `False` until the commit that stored it
-        has written them; `None` from a server that does not say.
+        ``<model>__metrics``, which you query in SQL: `True` once written; `False` while the
+        commit that stored it has not written them; `None` for a version stored before they
+        went to tables (never written), and from a server that does not say.
     """
 
     artifact: ArtifactVersion
