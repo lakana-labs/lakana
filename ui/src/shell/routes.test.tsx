@@ -83,7 +83,9 @@ describe("appRoutes", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Ask an administrator if you need it.")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Jobs" })).not.toBeInTheDocument();
-    expect(document.title).toBe("You cannot use Jobs · Lakana");
+    await waitFor(() => {
+      expect(document.title).toBe("You cannot use Jobs · Lakana");
+    });
 
     await user.click(screen.getByRole("link", { name: "Go to Home" }));
     expect(router.state.location.pathname).toBe("/");

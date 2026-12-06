@@ -76,7 +76,9 @@ describe("TablePage", () => {
       expect(await screen.findByRole("alert")).toHaveTextContent(
         "There is no table fact_U+202Eselas in prU+2066od › goU+202Eld.",
       );
-      expect(document.title).toBe("fact_U+202Eselas · Lakana");
+      await waitFor(() => {
+        expect(document.title).toBe("fact_U+202Eselas · Lakana");
+      });
       expect(document.body.textContent).not.toMatch(/[\u202E\u2066]/u);
     });
 
