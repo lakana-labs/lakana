@@ -10,11 +10,11 @@ when you use it, and where to go with a question or a problem.
 - **No service level, no warranty, no response times.** Lakana is provided as is, under the
   Apache License 2.0 (sections 7 and 8: disclaimer of warranty and limitation of liability).
   This is true before v1.0.0 and stays true from v1.0.0 onwards.
-- **A stable API is not a support promise.** From v1.0.0 the API and the other public surfaces
-  (the SDK, the CLI, the project files, the settings, the stored formats and the MCP tools, #966)
-  stop changing in ways that break your code ([The REST API as a contract](../reference/rest-api.md)),
-  and that is a promise about compatibility only. It says nothing about how
-  fast anyone answers.
+- **A stable API is not a support promise.** From v1.0.0 the REST API and the other public
+  surfaces (the SDK, the CLI, the project files, the settings, the stored formats and the MCP
+  tools) are kept on the terms the REST API has: a breaking change waits for a major release, and
+  what it removes is deprecated first ([The stability promise](../reference/stability.md)). That is
+  a promise about compatibility only. It says nothing about how fast anyone answers.
 - **Words on the other pages are not promises.** "Governed", "audited" and "secure by default"
   describe what the software does. They are not a certification, a compliance claim or a
   guarantee that it fits your legal situation. Judge that yourself, or with an adviser.

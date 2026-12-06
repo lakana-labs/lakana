@@ -9,7 +9,8 @@ surface (#966):** the REST API, the SDK's public names, the CLI's commands, flag
 codes, the project files, the settings and their environment variables, the stored formats and
 the MCP tools. From v1.0.0 each of them is kept on the terms the
 [REST API](../reference/rest-api.md#the-promise) has: a breaking change waits for a major release,
-and what it removes is deprecated first. So breaking changes are made before v1.0.0, in M12. A
+and what it removes is deprecated first ([The stability promise](../reference/stability.md) says
+what that means for each surface). So breaking changes are made before v1.0.0, in M12. A
 security fix that refuses something that should never have worked may still come in a minor
 release, and its upgrade note says so.
 
@@ -139,12 +140,13 @@ M8c, M9, M11, M10, M13, and then the release candidates. The plan was changed on
 M12 and M13 are new, M10 is now security only, and v1.0.0 comes later than planned before.
 There is no public beta: the 0.x releases are on PyPI for anyone to try, but Lakana has no active
 users yet, so a beta would add nothing. Development stays on 0.x until v1.0.0.
-Dates follow the plan. The reasons: the first audience, teams without a senior data engineer, needs
-the web interface and real sign-in from the start; the strict data-model rules (a declared kind,
-grain, key and references, with generated checks, #250) should exist before anyone builds projects
-on Lakana; and the interface then shows model metadata from its first version. Ingestion (M6)
-came first, after task isolation (M7b): a new team's first job is getting its data in, so the
-ingestion helpers and named connections shipped before the web interface.
+The dates are on the milestones on GitHub. The reasons for this order: the first audience, teams
+without a senior data engineer, needs the web interface and real sign-in from the start; the
+strict data-model rules (a declared kind, grain, key and references, with generated checks, #250)
+should exist before anyone builds projects on Lakana; and the interface then shows model metadata
+from its first version. Ingestion (M6) came first, after task isolation (M7b): a new team's first
+job is getting its data in, so the ingestion helpers and named connections shipped before the web
+interface.
 
 1. **M5d, triggers, data quality checks and notifications (built).** Runs start by hand, on a schedule
    or through an API call. A check, a SQL file that must return no rows, can block, keep or
@@ -226,9 +228,11 @@ ingestion helpers and named connections shipped before the web interface.
     each tool on the tested list connects and sees only what its identity may.
 11. **M9, performance, scale and operations.** Measured query performance under load, and
     workers that run on more than one host. The benchmarks set the final default limits. It also
-    makes Lakana easier to operate: several server processes (#392), the worker's memory limit
-    (#84), a metrics endpoint (#47), upgrades of running instances (#161), and usage collection,
-    the first part of #955. Done when adding a host increases throughput as documented.
+    makes Lakana easier to operate: several server processes (#392), a bounded scratch area per
+    worker that a query can spill to (#82), a fix of how the worker's memory limit picks what to
+    end (#84), a metrics endpoint (#47), upgrades of running instances (#161), and usage
+    collection, the first part of #955. Done when a benchmark suite runs in CI, the limits and
+    defaults are documented, and the benchmarks show no regression against the baseline.
 12. **M11, ease of use.** A critical review of the web interface, the CLI and the SDK, then a
     private, closed test round: test users the maintainer picks work through realistic tasks on a
     hosted instance and answer a structured questionnaire, and give free feedback. The findings,

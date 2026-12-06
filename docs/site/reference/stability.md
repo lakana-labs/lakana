@@ -1,0 +1,202 @@
+# The stability promise
+
+This page says which parts of Lakana you can build on, what Lakana promises about each of them
+from v1.0.0, what counts as a breaking change, and how a removal is announced before it happens.
+It covers every public surface: the REST API, the Python SDK, the command line, the project
+files, the settings, the stored formats and the tools for AI agents.
+
+## When it applies
+
+- **Before v1.0.0**, Lakana is at 0.x and a minor release (0.N.0) may break any of these
+  surfaces, but only openly: the change is marked breaking, its `BREAKING CHANGE:` entry in the
+  changelog says what changed and how to migrate, and the release's [upgrade
+  notes](../explanation/upgrades.md) say what to do. The surfaces are being brought to one set of
+  rules before v1.0.0, so expect such changes until then.
+- **From v1.0.0**, a minor or a patch release never breaks a covered surface. A breaking change
+  waits for the next major release, and what it removes is deprecated first
+  ([Deprecations](#deprecations)).
+- **An additive change can come in any release.** Build your code so that it keeps working when a
+  surface grows ([What your code should allow for](#what-your-code-should-allow-for)).
+
+## The surfaces it covers
+
+| Surface | What is promised | Its reference |
+|---|---|---|
+| REST API | every route under `/api/` | [The REST API as a contract](rest-api.md) |
+| Python SDK | the names the SDK reference documents | [Python SDK](sdk/index.md) |
+| Command line | commands, options, `--output json` shapes and exit codes | [Command line](cli.md) |
+| Project files | `lakana.yaml`, asset headers and decorators, checks, access files, templates | [Project layout](project-layout.md) |
+| Settings | every `LAKANA_*` setting and its environment variable name | [Settings](settings.md) |
+| Stored formats | what Lakana writes that a client can read | below |
+| Tools for AI agents | the tools of Lakana's MCP server, once it ships | below |
+
+### REST API
+
+The platform API, everything under `/api/`, on the terms of [The REST API as a
+contract](rest-api.md): that page lists what counts as breaking and what counts as additive, and
+how a deprecated route announces itself in its answers. The Iceberg REST catalog (`/v1/`) follows
+the Apache Iceberg specification, not this page.
+
+### Python SDK
+
+**Promised:** the names the [SDK reference](sdk/index.md) documents. That is every name the
+`lakana` package exports, the client with the resource objects reached through it and their
+methods, the data classes those methods return and take, and the documented modules
+`lakana.errors`, `lakana.ingest`, `lakana.ml` and `lakana.assets`.
+
+**Not promised:**
+
+- Other names in the modules `lakana.cli`, `lakana.runner`, `lakana.context` and
+  `lakana.resources`. They are internal; reach the resources through the client.
+- Building a data class by position. Build one by keyword (`ModelFeature(name="amount", type="BIGINT")`,
+  not `ModelFeature("amount", "BIGINT")`): a new field may come in any position.
+- Where a data class is imported from, when the reference does not name a public module for it.
+
+**Breaking:** a documented name, method, parameter or field is removed or renamed; a parameter
+becomes required, changes position or changes its default; a method returns another type, or a
+field may now be missing or of another type; an exception that was raised for a case is replaced
+by one that is not a subclass of it.
+
+**Additive:** a new name, method or data class; a new keyword-only parameter with a default; a new
+field of a data class; a new exception class that is a subclass of the one raised before.
+
+### Command line
+
+**Promised:** the commands and sub-commands of the [command line reference](cli.md), their
+arguments and options, the shape of what `--output json` prints on standard output, and the exit
+codes.
+
+**Breaking:** a command, argument or option is removed or renamed; an argument or option becomes
+required, or its default changes; a key of the JSON output is removed or its value changes type;
+a situation exits with another code than before.
+
+**Additive:** a new command or option; a new key in the JSON output; a new exit code for a
+situation that had none of its own.
+
+Table output and messages are text for people and may change in any release; read `--output
+json` in a script.
+
+### Project files
+
+**Promised:** what a deploy reads from a project: `lakana.yaml`, the header of an asset and the
+decorators of a Python asset, check files, the access file and the templates of `lakana init`.
+
+**Breaking:** a key, a value or a file that a deploy accepted is refused or means something else; a
+default changes.
+
+**Additive:** a new optional key or value; a new kind of project file, read only when
+`lakana.yaml` asks for it ([Reserved for Lakana](#reserved-for-lakana)).
+
+### Settings
+
+**Promised:** every setting on the [settings reference](settings.md), by its environment variable
+name, its type, its accepted values and its default.
+
+**Breaking:** a setting is removed or renamed; it accepts less than before; its default changes in
+a way that changes what an instance does.
+
+**Additive:** a new setting whose default keeps the behaviour of an instance that does not set it.
+
+### Stored formats
+
+**Promised:** what Lakana writes that a client or another engine can read: table properties named
+`lakana.*`, the columns Lakana adds to a [history table](history.md), the layout of the artifact
+store and the catalog rows a client sees. A release reads what an earlier release of the same
+major version wrote.
+
+**Breaking:** such a name is renamed or removed, or its value means something else; a release can
+no longer read what an earlier one of the same major version wrote.
+
+### Tools for AI agents
+
+Lakana's MCP server, which lets an AI agent work under the same rights and audit as a person, is
+planned. Its tools, their parameters and the shape of their answers will be covered on the same
+terms from the release that brings them.
+
+## What is not covered
+
+- **Text for people:** messages, the wording of errors, table output on the command line, and log
+  lines. A log line's stable `event=<code>` ([Log events](log-events.md)) is covered; its wording is
+  not.
+- **Names that start with `_`,** in Python, in JSON and anywhere else.
+- **The physical files inside a table:** Parquet settings, file sizes and the sort order Lakana
+  chooses. Read a table through Iceberg, never by its files.
+- **Links into the web interface,** except deep links this documentation names as such.
+
+## Security fixes
+
+A change that refuses something that should never have worked may land in a minor release. The
+release notes and the upgrade note name it. Lakana uses this narrowly; the rest of the promise is
+unaffected.
+
+## Deprecations
+
+From v1.0.0, what is to be removed is deprecated first:
+
+- **It keeps working** for at least two minor releases and at least three months, whichever is
+  longer.
+- **It is removed only in a major release.**
+- **It is announced** in the changelog of the release that deprecates it and in its upgrade notes,
+  with what to use instead.
+
+Before v1.0.0 the same notice is given, but every deprecated form is removed before v1.0.0, so
+that v1.0.0 starts without any. A deprecation made before v1.0.0 says "removed in 1.0.0".
+
+A deprecated route of the REST API also says so in its answers ([Deprecations](rest-api.md#deprecations)).
+How the other surfaces show a deprecation where you meet it is added to this page with the release
+that brings it.
+
+## Versions that work together
+
+From v1.0.0, within one major version:
+
+- **An older SDK or command line works against a newer server.** You can upgrade the server first.
+- **A newer SDK or command line against an older server is refused in words,** naming both
+  versions and the way out (upgrade the server, or install the client's older release). Only the
+  major and minor version count: a patch release of either side passes both ways.
+- **A project locked to an older `lakana` runs on a newer worker.** A project whose lock names a
+  newer minor version than the worker's is refused at deploy, in words.
+
+Before v1.0.0 the server, the worker and the command line of one release belong together, and a
+project's lock must name the instance's minor version ([Upgrade
+policy](../explanation/upgrades.md#what-every-minor-release-asks-of-projects-with-python-assets)).
+The check that refuses a newer client in words comes before v1.0.0.
+
+## Reserved for Lakana
+
+These names and values are kept for Lakana, so that later features can be added without breaking
+your project:
+
+- **Table names that end in two underscores and a word,** such as `x__params` or `y__decisions`:
+  Lakana uses them for tables of its own. Names with `__` in the middle (`raw__orders_2024`) stay
+  yours. Do not create such a name; a later release refuses new ones.
+- **New kinds of project files.** A deploy today reads `lakana.yaml` and the folders `assets/`,
+  `checks/`, `translations/` and `glossary/`, and ignores other top-level folders. A later release
+  reads a new kind of file only when `lakana.yaml` asks for it, so a folder of your own never
+  changes what a deploy does.
+- **Template names.** Templates of `lakana init` with a bare word as name (`python`) are Lakana's.
+  A name with `:` or `/` is kept for templates that come from extensions.
+- **Role names.** The bare role names, the five built-in roles of today and any built-in role
+  added later, are Lakana's. A custom role will always carry a prefix with `:`, such as
+  `team:auditor`. A built-in role's permissions only ever grow.
+- **`429 Too Many Requests` with `Retry-After`** may be the answer of any route of the REST API,
+  for a limit an operator sets.
+
+## What your code should allow for
+
+Additive changes arrive in minor releases, so code that keeps working across releases:
+
+- ignores fields and JSON keys it does not know;
+- accepts a value it does not know in a list of values that grows (statuses, kinds, event types,
+  reasons and codes), for example by treating it as "other";
+- treats an error status it does not know by its class (`4xx`: the request, `5xx`: the server), and
+  an exit code it does not know as a failure;
+- passes optional SDK arguments by keyword, and builds data classes by keyword;
+- relies on the documented defaults for what it does not set.
+
+## How Lakana keeps the promise
+
+The REST API is checked on every change: its OpenAPI document is generated from the code, and a
+breaking difference cannot land unless the change is marked breaking ([How Lakana keeps the
+promise](rest-api.md#how-lakana-keeps-the-promise)). The same kind of check for the other surfaces
+is added before v1.0.0.
