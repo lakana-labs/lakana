@@ -477,8 +477,13 @@ def test_a_validation_error_says_what_it_means() -> None:
             How many.
         """
 
-    answer = _app_with(router)["paths"]["/x"]["get"]["responses"]["422"]
+    document = _app_with(router)
+    answer = document["paths"]["/x"]["get"]["responses"]["422"]
     assert answer["description"] == VALIDATION_MEANING
+    body = document["components"]["schemas"]["HTTPValidationError"]
+    assert body["properties"]["code"]["type"] == "string"
+    assert "code" in body["required"]
+    assert "invalid_request" in body["properties"]["code"]["description"]
 
 
 class BigThingOut(ThingIn):

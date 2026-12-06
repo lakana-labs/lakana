@@ -14,6 +14,8 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
+from starlette.responses import Response
 
 from lakana_core.errors import (
     AlreadyExistsError,
@@ -44,6 +46,43 @@ from lakana_core.secrets.uses import SecretBindingRefused
 
 REQUEST_INVALID = "invalid_request"
 """The `code` of a request that does not fit its route's schema (a 422 with a list of problems)."""
+
+UNEXPECTED = "The server failed unexpectedly; the cause is in the server's log."
+"""The `detail` of an error no handler knows: it says nothing of the error itself."""
+
+_HTTP_ERROR_CODES: dict[int, str] = {
+    400: "bad_request",
+    401: "not_authenticated",
+    403: "permission_denied",
+    404: "not_found",
+    405: "method_not_allowed",
+    406: "not_acceptable",
+    409: "conflict",
+    413: "payload_too_large",
+    415: "unsupported_media_type",
+    422: "invalid",
+    429: "too_many_requests",
+}
+"""The `code` of an error the web framework answers itself (an unknown path, a wrong method)."""
+
+
+def http_error_code(status: int) -> str:
+    """Name the code of an error the web framework answers itself, by its status.
+
+    Parameters
+    ----------
+    status
+        The HTTP status.
+
+    Returns
+    -------
+    str
+        The status's own code (``not_found``, ``method_not_allowed``, ...); ``internal_error``
+        for another 5xx and ``http_error`` for another status.
+    """
+    if status in _HTTP_ERROR_CODES:
+        return _HTTP_ERROR_CODES[status]
+    return "internal_error" if status >= 500 else "http_error"
 
 
 class PayloadTooLargeError(LakanaError):
@@ -345,5 +384,58 @@ def install_exception_handlers(app: FastAPI) -> None:
             content={"detail": jsonable_encoder(problems), "code": REQUEST_INVALID},
         )
 
+    def handle_http_error(request: Request, exc: Exception) -> Response:
+        """Answer an error the web framework raised itself (an unknown path, a wrong method).
+
+        The body is Starlette's ``{"detail": ...}`` with a `code` added and, on purpose, no
+        `type`: the SDK reads a 404 without `type` as a route that an older server does not
+        have. The headers the error carries (``Allow`` on a 405) are kept.
+
+        Parameters
+        ----------
+        request
+            The request. Unused; required by FastAPI's exception handler signature.
+        exc
+            The `HTTPException`; typed as `Exception` to match Starlette's `ExceptionHandler`
+            protocol, and registered only for that class.
+
+        Returns
+        -------
+        Response
+            The status with `{"detail": str, "code": str}`, or no body for 204 and 304.
+        """
+        assert isinstance(exc, HTTPException)  # nosec B101 -- registered for it only
+        if exc.status_code in {204, 304}:
+            return Response(status_code=exc.status_code, headers=exc.headers)
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail, "code": http_error_code(exc.status_code)},
+            headers=exc.headers,
+        )
+
+    def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        """Answer an error no other handler knows (a bug) without saying anything of it.
+
+        Starlette raises the error again once this answer is sent, so the server logs its
+        traceback; the client learns only that the server failed.
+
+        Parameters
+        ----------
+        request
+            The request. Unused; required by FastAPI's exception handler signature.
+        exc
+            The error. Unused: its text may hold anything, so it never reaches the client.
+
+        Returns
+        -------
+        JSONResponse
+            Status 500 with `{"detail": UNEXPECTED, "code": "internal_error"}`.
+        """
+        return JSONResponse(
+            status_code=500, content={"detail": UNEXPECTED, "code": LakanaError.code}
+        )
+
     app.add_exception_handler(LakanaError, handle_lakana_error)
     app.add_exception_handler(RequestValidationError, handle_validation_error)
+    app.add_exception_handler(HTTPException, handle_http_error)
+    app.add_exception_handler(Exception, handle_unexpected_error)

@@ -152,7 +152,10 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 An error answer of the platform API now has `code` beside `detail` and `type`: a stable name in
 lower snake case, such as `not_found`, `permission_denied` or `model_commit_task_only`, and
 `invalid_request` for a request that does not fit its route ([REST API](../reference/rest-api.md)).
-Nothing is removed and no status changes, so every client keeps working. The SDK's exceptions
+A path the API does not have and a wrong method answer `not_found` and `method_not_allowed`. A
+failure the server did not expect now answers JSON, 500 `internal_error`, instead of plain text,
+and its message names no detail of the failure. Nothing is removed and no status changes, so
+every client keeps working. The SDK's exceptions
 have it as `code`, and the CLI's `--output json` error shows it. Tell refusals apart by `code`
 from now on: `type` will be removed before v1.0.0.
 

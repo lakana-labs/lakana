@@ -3127,10 +3127,10 @@ rules, `max_write_rows`, the audit event and the lineage are that code's.
   while it runs gets `UPLOAD_COMMITTING` (409) and writes nothing. A commit refused or failed
   with an ordinary error (an `Exception`, which `write_batches` lets out only once nothing landed)
   clears the mark and can be sent again; one whose outcome is unknown (`WriteOutcomeUnknownError`)
-  keeps it and records `commit_unknown`, so a repeat is answered `UploadOutcomeUnknown` (409,
-  look at the table) and an append never lands twice. A cancellation or an exit keeps the mark
-  too. A repeat while the first still writes is answered `UploadCommitRunning` (409), the only
-  answer the SDK waits on, by its type. A part sent once the commit has begun gets 409
+  keeps it and records `commit_unknown`, so a repeat is answered `UploadOutcomeUnknown` (409, code
+  `upload_outcome_unknown`, look at the table) and an append never lands twice. A cancellation or an exit keeps the mark
+  too. A repeat while the first still writes is answered `UploadCommitRunning` (409, code
+  `upload_commit_running`), the only answer the SDK waits on, by its code. A part sent once the commit has begun gets 409
   (`UPLOAD_CLOSED`). Once committed, the
   result is recorded and a repeated commit returns it for one upload lifetime from when the
   commit finished. The SDK resends a commit once after a lost answer (after `Retry-After`) and

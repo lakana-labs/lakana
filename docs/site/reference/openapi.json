@@ -36676,10 +36676,18 @@
             },
             "type": "array",
             "title": "Detail"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "Always `invalid_request`: the request does not fit the route's parameters or body; `detail` lists each problem."
           }
         },
         "type": "object",
-        "title": "HTTPValidationError"
+        "title": "HTTPValidationError",
+        "required": [
+          "code"
+        ]
       },
       "HealthSignalOut": {
         "properties": {

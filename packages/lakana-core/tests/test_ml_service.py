@@ -579,6 +579,7 @@ def test_a_read_of_another_attempt_is_refused(
     with pytest.raises(ValidationError) as caught:
         models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, undeclared)
     assert str(caught.value) == MODEL_READ_NOT_AN_INPUT.format(parameter="other")
+    assert caught.value.code == "model_read_not_an_input"
     assert session.scalars(select(ArtifactVersion)).all() == []
 
 
@@ -1031,6 +1032,7 @@ def test_a_read_filed_under_another_input_is_refused(
     assert str(caught.value) == MODEL_READ_OUTSIDE_INPUT.format(
         run_id=rows_read, table="silver.rows", parameter="train"
     )
+    assert caught.value.code == "model_read_outside_input"
     assert session.scalars(select(MlModelVersion)).all() == []
 
 
@@ -1072,6 +1074,7 @@ def test_a_feature_tables_columns_other_than_the_manifests_are_refused(
         assert str(caught.value) == MODEL_FEATURE_COLUMNS.format(
             parameter="train", table="gold.usage"
         )
+        assert caught.value.code == "model_feature_columns"
     assert str(caught.value) == (
         "Training set `train`: feature table `gold.usage` gave its read other columns than the "
         "record names for it; a model records the columns its training read took."
@@ -1184,6 +1187,7 @@ def test_a_whole_feature_table_is_judged_by_the_snapshot_its_read_saw(
         assert str(caught.value) == MODEL_FEATURE_COLUMNS.format(
             parameter="train", table="gold.usage"
         )
+        assert caught.value.code == "model_feature_columns"
     stored = models.commit_model(
         trainer.actor, ARTIFACT_REF, upload_id, _whole_record(trainer, ("minutes", "calls"))
     )
@@ -1205,6 +1209,7 @@ def test_a_feature_table_whose_read_snapshot_is_gone_is_refused_for_another_atte
     assert str(caught.value) == MODEL_FEATURE_COLUMNS_UNKNOWN.format(
         parameter="train", table="gold.usage"
     )
+    assert caught.value.code == "model_feature_columns_unknown"
     assert str(caught.value) == (
         "Training set `train`: the columns feature table `gold.usage` had when this task read it "
         "cannot be found (its snapshot is gone, or no read of this task saw it); run the asset "
@@ -1350,6 +1355,7 @@ def test_reads_through_a_view_are_filed_by_the_tables_behind_it(
     assert str(caught.value) == MODEL_READ_OUTSIDE_INPUT.format(
         run_id=through_view, table="gold.x", parameter="rows"
     )
+    assert caught.value.code == "model_read_outside_input"
     filed = _record(trainer, reads={**named, "v": [str(through_view)]})
     models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, filed)
     row = session.scalars(select(MlModelVersion)).one()
