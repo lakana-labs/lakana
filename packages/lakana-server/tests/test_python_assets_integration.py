@@ -656,6 +656,7 @@ def _deploy(
     private_package: str = "team-utils",
     index_url_after_lock: str | None = None,
     existing: dict[str, list[int]] | None = None,
+    config: str = "",
 ) -> _Project:
     """Create an environment with its source tables; register, lock and deploy a project.
 
@@ -693,6 +694,8 @@ def _deploy(
         Tables a person creates before the deploy, dotted name to the ids they hold: the project
         then takes each over, as a deploy of a table a person built does. After the deploy a
         person may no longer create a name the project declares.
+    config
+        More of `lakana.yaml`, after the repository's name and the defaults.
 
     Returns
     -------
@@ -777,7 +780,10 @@ def _deploy(
                 (path / name).write_text(text.replace(old_base, new_base))
     commit_files(
         path,
-        {"lakana.yaml": f"repo: {repo}\ndefaults:\n  retry_delay: 0\n  timeout: 90s\n", **files},
+        {
+            "lakana.yaml": f"repo: {repo}\ndefaults:\n  retry_delay: 0\n  timeout: 90s\n{config}",
+            **files,
+        },
     )
     admin.repositories.create(repo, "local", str(path))
     deploy = admin.deploys.create(env, repo)
@@ -3134,6 +3140,36 @@ def churn_model(train: pl.DataFrame) -> lakana.Model:
 '''
 
 
+_CHURN_SCORES = '''\
+"""Each customer's churn score, from the churn model and exactly its features."""
+
+import polars as pl
+
+import lakana
+from lakana import asset
+
+
+@asset(
+    inputs={
+        "model": "gold.churn_model",
+        "rows": lakana.scoring_set(spine="gold.churn_spine", model="model"),
+    }
+)
+def churn_scores(model: lakana.Model, rows: pl.DataFrame) -> pl.DataFrame:
+    """Score each spine row; record which version and which columns the function saw."""
+    return rows.select(
+        "customer_id",
+        "as_of",
+        pl.lit(",".join(rows.columns)).alias("seen"),
+        pl.lit(model.version).alias("model_version"),
+        pl.lit(",".join(model.feature_names)).alias("features"),
+        (pl.col("revenue").fill_null(0.0) - model.model["mean"]).alias("score"),
+    )
+'''
+_LOAD_PICKLE = "models:\n  load_pickle: [gold.churn_model]\n"
+"""The scoring project's opt-in to load the pickled model: no model library is installed."""
+
+
 @pytest.fixture
 def models(stack: _Stack, wheelhouse: Path) -> _Project:
     """Deploy the training-set example's project with a model trained on its training set.
@@ -3156,7 +3192,8 @@ def models(stack: _Stack, wheelhouse: Path) -> _Project:
         if path.is_file()
     }
     files["assets/gold/churn_model.py"] = _CHURN_MODEL
-    return _deploy(stack, wheelhouse, files)
+    files["assets/gold/churn_scores.py"] = _CHURN_SCORES
+    return _deploy(stack, wheelhouse, files, config=_LOAD_PICKLE)
 
 
 @pytest.mark.integration
@@ -3239,3 +3276,135 @@ def test_a_person_cannot_upload_to_a_model(stack: _Stack, models: _Project, tmp_
         "with their training record. To store a file by hand, use another artifact name."
     )
     assert [v.version for v in admin.models.versions(env, "gold.churn_model")] == [1]
+
+
+@pytest.mark.integration
+def test_train_then_score_with_the_models_features(stack: _Stack, models: _Project) -> None:
+    """One run trains version 1 and scores with it; lineage runs through the version."""
+    admin, env = stack.admin, models.environment
+    run = stack.succeed(env, admin.runs.start(env, models.repository).id)
+    assert [t.asset for t in run.tasks if t.asset.startswith("gold.churn_")][-1] == (
+        "gold.churn_scores"
+    )
+    rows = stack.sql(
+        "SELECT customer_id, seen, model_version, features FROM gold.churn_scores "
+        "ORDER BY customer_id, as_of",
+        env,
+    )
+    assert {(r["seen"], r["model_version"], r["features"]) for r in rows} == {
+        ("customer_id,as_of,churned,revenue", 1, "revenue")
+    }
+    assert [r["customer_id"] for r in rows] == ["C-1", "C-1", "C-2"]
+    spine = admin.tables.get(env, "gold.churn_spine").snapshot_id
+    revenue = admin.tables.get(env, "gold.customer_revenue").snapshot_id
+    lineage = admin.tables.lineage(env, "gold.churn_scores")
+    by_id = {node.id: node.name for node in lineage.nodes}
+    sources = {
+        by_id[edge.source_id]: edge.source_snapshot_id
+        for edge in lineage.edges
+        if edge.target_id == lineage.root_id
+    }
+    assert set(sources) == {"gold.churn_model", "gold.churn_spine", "gold.customer_revenue"}
+    assert (sources["gold.churn_spine"], sources["gold.customer_revenue"]) == (spine, revenue)
+    log = admin.runs.log(env, run.id, "gold.churn_scores").text
+    assert "Traceback" not in log
+
+
+@pytest.mark.integration
+def test_a_scoring_run_reads_as_the_run_principal(stack: _Stack, models: _Project) -> None:
+    """A mask on a feature column arrives masked; without read on the feature table, inputs."""
+    admin, env, repo = stack.admin, models.environment, models.repository
+    stack.succeed(env, admin.runs.start(env, repo).id)  # a policy needs its table to exist
+    account = "scorer-" + env
+    admin.principals.create(account, "SERVICE_ACCOUNT")
+    everything = admin.grants.grant(
+        principal=account, role="DATA_ENGINEER", kind="ENVIRONMENT", environment=env
+    )
+    admin.column_masks.create(
+        principal=account,
+        environment=env,
+        namespace="gold",
+        table="customer_revenue",
+        column="revenue",
+        expression="NULL",
+    )
+    admin.deployments.set_run_as(env, repo, account)
+    try:
+        run = admin.runs.start(env, repo, select=["gold.churn_scores"])
+        stack.succeed(env, run.id)
+        # Every revenue arrives as NULL, so every row scores the same.
+        assert stack.sql(
+            "SELECT count(*) AS n, count(DISTINCT score) AS scores FROM gold.churn_scores", env
+        ) == [{"n": 3, "scores": 1}]
+
+        admin.grants.revoke(everything.id)
+        for table in ("churn_model", "churn_spine", "churn_scores"):
+            admin.grants.grant(
+                principal=account,
+                role="DATA_ENGINEER",
+                kind="TABLE",
+                environment=env,
+                namespace="gold",
+                table=table,
+            )
+        admin.grants.grant(
+            principal=account, action="SUBMIT_QUERY", kind="ENVIRONMENT", environment=env
+        )
+        refused = admin.runs.start(env, repo, select=["gold.churn_scores"])
+        finished = stack.finish(env, refused.id)
+    finally:
+        admin.deployments.clear_run_as(env, repo)
+    assert finished.status == "failed"
+    (task,) = finished.tasks
+    assert task.failure is not None and task.failure.error_type == "InputError", task.failure
+    assert (task.error_message or "").startswith("reading input 'rows' (scoring set of "), (
+        task.error_message
+    )
+
+
+@pytest.mark.integration
+def test_a_pinned_version_is_read_after_a_newer_one_exists(
+    stack: _Stack, models: _Project, wheelhouse: Path
+) -> None:
+    """Another repository pins version 1 after version 2 exists; it scores with version 1."""
+    admin, env = stack.admin, models.environment
+    for _ in range(2):
+        stack.succeed(env, admin.runs.start(env, models.repository).id)
+    assert admin.models.get(env, "gold.churn_model").current_version == 2
+    pinned = _CHURN_SCORES.replace('"gold.churn_model"', '"gold.churn_model@1"').replace(
+        "def churn_scores(", "def pinned_scores("
+    )
+    other = _deploy(
+        stack,
+        wheelhouse,
+        {"assets/gold/pinned_scores.py": pinned},
+        environment=env,
+        config=_LOAD_PICKLE,
+    )
+    assert other.deploy is not None and other.deploy.project_version_id is not None
+    manifest = admin.project_versions.get(env, other.deploy.project_version_id).manifest
+    (entry,) = manifest["assets"]
+    assert entry["model_pins"] == {"model": 1}
+    assert [f["table"] for f in entry["scoring_sets"]["rows"]["features"]] == [
+        "gold.customer_revenue"
+    ]
+    stack.succeed(env, admin.runs.start(env, other.repository).id)
+    assert stack.sql("SELECT DISTINCT model_version FROM gold.pinned_scores", env) == [
+        {"model_version": 1}
+    ]
+    missing = _deploy(
+        stack,
+        wheelhouse,
+        {
+            "assets/gold/missing_scores.py": pinned.replace("@1", "@9").replace(
+                "def pinned_scores(", "def missing_scores("
+            )
+        },
+        environment=env,
+        config=_LOAD_PICKLE,
+        status="failed",
+    )
+    assert (
+        f"Input `model` pins version 9 of `gold.churn_model`, which `{env}` does not have as a "
+        "live model version"
+    ) in (missing.deploy.error_message or "" if missing.deploy is not None else "")

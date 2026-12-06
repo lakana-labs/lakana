@@ -317,6 +317,14 @@ names the parameter and the tables:
 
 The written table's lineage names the spine and each feature table as its sources.
 
+## Scoring sets
+
+A scoring set (`lakana.scoring_set(spine=..., model=...)`) uses the same join as a training set,
+with the feature tables and columns of the model version a scoring asset loads instead of a list
+of its own. A spine without `time=` is joined as of the run's time: when the run was scheduled,
+else when it started, the same instant for every task of the run. Its rules, its messages and the
+deploy's checks are in [Models](models.md#scoring-sets).
+
 ## The manifest
 
 A project in which an asset declares `kind: feature`, `time:` or a training set deploys manifest

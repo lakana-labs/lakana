@@ -194,7 +194,9 @@ ingestion helpers and named connections shipped before the web interface.
     queryable and tied to commits. The registry is the artifact store of M5c2b. It adds named
     pointers such as `production`, pinned versions that a consumer can name, and metrics on a
     version. Done when a model can be traced to the
-    exact code, data and parameters that produced it.
+    exact code, data and parameters that produced it. Built so far: feature tables and training
+    sets, batched inputs and outputs, and model versions with their training record, loaded by a
+    scoring asset with exactly their features (`lakana.scoring_set`) and pinned by number.
 8. **M8b, agents.** An MCP server so AI agents can operate Lakana under the same authorization
     and audit as a person. The server exposes the graph queries of M8d (lineage, impact and
     join paths) as tools. Done when an agent can run a deploy and a query and both appear in

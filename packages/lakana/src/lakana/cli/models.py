@@ -103,18 +103,17 @@ def list_models(
     ctx
         The Typer context.
     namespace
-        Only this namespace.
+        List only the models of this namespace.
     env
-        The environment.
+        The environment the models are in.
     limit
-        `--limit`.
+        `--limit`: the most models on the page.
     cursor
-        `--cursor`.
+        `--cursor`: the page to continue from.
     """
     state = state_of(ctx)
-    page = state.client().models.list_page(
-        resolve_environment(state, env), namespace, limit=limit, cursor=cursor
-    )
+    environment = resolve_environment(state, env)
+    page = state.client().models.list_page(environment, namespace, limit=limit, cursor=cursor)
     if state.output == "json":
         _output.emit(state, page.items)
     else:

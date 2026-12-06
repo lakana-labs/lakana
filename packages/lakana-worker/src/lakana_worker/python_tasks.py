@@ -1011,13 +1011,13 @@ class _Prepared:
         The input read in batches to the rows of one batch (`entry_batched`).
     yields
         Whether the function yields its result in batches (`entry_yields`).
+    load_pickle
+        The model inputs the project lets the task load when stored with pickle.
     skops_trusted
         The project's `models.skops_trusted` (`manifest_models_config`), for an asset that trains
         or reads a model.
     scoring_sets
         Parameter → the read of each scoring set, for the model version the task loads.
-    load_pickle
-        The model inputs the project lets the task load when stored with pickle.
     """
 
     environment: str
@@ -1045,9 +1045,9 @@ class _Prepared:
     training_sets: dict[str, TrainingSetRead] = field(default_factory=dict)
     batched: dict[str, int] = field(default_factory=dict)
     yields: bool = False
+    load_pickle: tuple[str, ...] = ()
     skops_trusted: tuple[str, ...] = ()
     scoring_sets: dict[str, ScoringSetRead] = field(default_factory=dict)
-    load_pickle: tuple[str, ...] = ()
 
     @property
     def connections(self) -> dict[str, dict[str, object]]:

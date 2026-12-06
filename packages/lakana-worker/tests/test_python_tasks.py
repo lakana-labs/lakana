@@ -32,7 +32,7 @@ from datetime import UTC, datetime, timedelta
 from importlib.metadata import version as package_version
 from pathlib import Path
 from types import SimpleNamespace
-from typing import NoReturn, cast
+from typing import Any, NoReturn, cast
 from unittest import mock
 
 import pyarrow as pa
@@ -9774,7 +9774,7 @@ _SCORING_ENTRY: dict[str, object] = {
     "input_kinds": {"model": "model", "clean": "table"},
 }
 _FEATS_JOIN = {"table": "bronze.feats", "key": ["customer_id"], "time": "day", "columns": None}
-_TRAINED_ON = [
+_TRAINED_ON: list[dict[str, Any]] = [
     {
         "parameter": "train",
         "spine": "bronze.spine",
@@ -9797,7 +9797,7 @@ def _model_version(
     count: int = 1,
     record: bool = True,
     features: tuple[str, ...] = ("score", "plan_price"),
-    training: list[dict[str, object]] | None = None,
+    training: list[dict[str, Any]] | None = None,
 ) -> int:
     """Store versions of `models.churn`, with a training record unless `record` is false.
 
@@ -10009,7 +10009,7 @@ def test_a_scoring_set_with_a_time_joins_each_row_as_of_it(py: PyWorld) -> None:
 def test_a_version_with_a_feature_table_the_deploy_does_not_read_fails_in_words(
     py: PyWorld,
 ) -> None:
-    moved = [{**_TRAINED_ON[0], "tables": [{**_TRAINED_ON[0]["tables"][0], "table": "bronze.new"}]}]  # type: ignore[index]
+    moved = [{**_TRAINED_ON[0], "tables": [{**_TRAINED_ON[0]["tables"][0], "table": "bronze.new"}]}]
     _model_version(py, training=moved)
     _scoring(py)
     task, message = _fails(py, py.engine(_refused))
@@ -10022,7 +10022,7 @@ def test_a_version_with_a_feature_table_the_deploy_does_not_read_fails_in_words(
 
 
 def test_a_feature_table_keyed_otherwise_than_deployed_fails_in_words(py: PyWorld) -> None:
-    rekeyed = [{**_TRAINED_ON[0], "tables": [{**_TRAINED_ON[0]["tables"][0], "key": ["id"]}]}]  # type: ignore[index]
+    rekeyed = [{**_TRAINED_ON[0], "tables": [{**_TRAINED_ON[0]["tables"][0], "key": ["id"]}]}]
     _model_version(py, training=rekeyed)
     _scoring(py)
     _, message = _fails(py, py.engine(_refused))
@@ -10096,7 +10096,7 @@ def test_a_scoring_set_the_join_refuses_fails_in_words(py: PyWorld) -> None:
     """A version whose feature column has the name of a key column cannot be joined."""
     clash = [
         {**_TRAINED_ON[0], "tables": [{**_TRAINED_ON[0]["tables"][0], "columns": ["customer_id"]}]}
-    ]  # type: ignore[index]
+    ]
     _model_version(py, features=("customer_id",), training=clash)
     _scoring(py)
     task, message = _fails(py, py.engine(_refused))

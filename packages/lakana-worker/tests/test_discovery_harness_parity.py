@@ -1325,7 +1325,8 @@ def test_a_scoring_set_is_read_alike_by_deploy_and_the_decorator(rows: str) -> N
     assert parsed.scoring_sets == (
         ("rows", ScoringSetDecl(declared.spine, declared.model, declared.time)),
     )
-    name, version = sdk_assets.pinned(spec.inputs["model"])
+    name, version = sdk_assets.pinned(cast("str", spec.inputs["model"]))
+    assert version is not None
     assert parsed.inputs == (("model", name),)
     assert parsed.model_pins == (ModelPin("model", version),)
 

@@ -590,6 +590,9 @@ class TrainingSetDecl:
     time: str | None = None
 
 
+# The deploy's reading of `lakana.assets.ScoringSet`: the SDK cannot import core, and the parity
+# test of `lakana-worker` keeps the two the same.
+# jscpd:ignore-start
 @dataclass(frozen=True)
 class ScoringSetDecl:
     """A scoring set a Python asset declares as an input (`lakana.scoring_set`).
@@ -608,6 +611,7 @@ class ScoringSetDecl:
     spine: str
     model: str
     time: str | None = None
+    # jscpd:ignore-end
 
 
 @dataclass(frozen=True)

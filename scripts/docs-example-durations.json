@@ -25,6 +25,7 @@
  "layer-rules": 12.4,
  "let-tables-expire": 16.8,
  "medallion": 103.6,
+ "model-registry": 300,
  "move-a-sql-project": 47,
  "notice-a-broken-pipeline": 42.8,
  "organise-tables-in-namespaces": 19,

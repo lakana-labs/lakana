@@ -39,8 +39,8 @@ run where the producer comes first, the consumer reads what that producer just m
 reads only (the producer is not part of it) reads the current version, whoever stored it. The
 version a task read is recorded in the lineage of what it wrote.
 
-There are no named pointers yet, such as `production`, and no way to pin a version. The current
-version is the only pointer.
+There are no named pointers yet, such as `production`. A plain artifact input cannot pin a
+version; a [model](#models) input can (`"gold.churn_model@7"`).
 
 ## Who can produce an artifact you read
 
@@ -105,6 +105,33 @@ Formats that hold numbers and structure, not code, such as JSON, safetensors or 
 designed not to run code when their own readers open them. Prefer one of them when your library
 offers it. A bug in a reader is a separate matter, which Lakana cannot prevent.
 
+## Models
+
+A **model** is an artifact whose versions an asset declared with `output="model"` stores, each
+with a record of what it was trained on (see [Models](../reference/models.md)). It keeps every rule
+above, and changes three of them:
+
+- **Only safe formats by default.** A scikit-learn model is stored with skops, a LightGBM model in
+  LightGBM's text format, an XGBoost model in XGBoost's JSON; their readers build the model from
+  data and run no code the file carries. skops loads only the types it knows and those a project
+  trusts by name (`models.skops_trusted` in `lakana.yaml`), checked when a version is stored and
+  again by every project that loads it. Pickle is stored only when the asset asks for it
+  (`format="pickle"`), and such a version is marked `runs_code` wherever it is shown, and its
+  storing is audited with who stored it.
+- **Who may store a version is who may deploy the asset that trains it.** Only a run of that
+  asset stores a model version; `lakana artifact upload` to a model's name is refused, also to a
+  person who holds `WRITE_TABLE`. The second writer of "Who can produce an artifact you read" is
+  gone for models.
+- **Who may load a pickle decides for itself.** A scoring asset loads a version stored with
+  pickle only when its own project's `lakana.yaml` names the model under `models.load_pickle`.
+  Without it the task fails before a byte of the file is read. A producer that switches to pickle,
+  or a version stored with pickle by mistake, never runs code in a project that did not agree.
+
+A scoring asset receives a model loaded, as `lakana.Model`, and reads its rows through
+`lakana.scoring_set`, which joins exactly the features the loaded version was trained on. A model
+read this way reveals what it was trained on as a plain artifact does: grant read on it as on its
+training data.
+
 ## How it is stored
 
 Files are stored by their content hash, per artifact:
@@ -164,10 +191,11 @@ storage, as it leaves the data of tables.
 
 ## What is not there yet
 
-- **Named pointers and pinned versions.** There is no `production` alias, and an asset cannot
-  name the version it reads: it gets its own run's version or the current one. A person can
-  still download any live version with `--version`. Named pointers arrive with the model
-  registry, in a later release.
+- **Named pointers.** There is no `production` alias. A plain artifact input cannot name the
+  version it reads: it gets its own run's version or the current one, and a person can still
+  download any live version with `--version`. A model input may pin a version number
+  (`"gold.churn_model@7"`), which belongs to one environment. Named pointers that a project sets
+  per environment arrive in a later release.
 - **Experiment tracking for plain artifacts.** A [model](../reference/models.md) asset records
   its params and metrics with each version (`lakana.log_metrics`, `lakana.log_params`); a plain
   artifact's version carries none.
@@ -177,5 +205,5 @@ storage, as it leaves the data of tables.
   artifact that reads its own earlier version.
 - **Artifacts in the BI endpoint and in the Iceberg REST catalog.**
 
-The [roadmap](roadmap.md) plans the first two (named pointers and experiment tracking, with the model registry). The
-others are not scheduled.
+The [roadmap](roadmap.md) plans the first two (named pointers, and tracking for models as tables).
+The others are not scheduled.
