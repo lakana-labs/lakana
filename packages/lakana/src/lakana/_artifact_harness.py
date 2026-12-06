@@ -17,14 +17,14 @@ import stat
 from collections.abc import Generator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn, cast
+from typing import TYPE_CHECKING, NoReturn, cast, overload
 
 from lakana import assets
 from lakana._artifact_manifest import BY_DESCRIPTOR, DIR_FLAGS, shown
 from lakana.errors import LakanaError
 
 if TYPE_CHECKING:
-    from lakana._models import ArtifactVersion
+    from lakana._models import ArtifactVersion, ModelVersion
     from lakana.client import Client
     from lakana.runner import TaskDescription
 
@@ -543,6 +543,30 @@ def _refuse_unopenable(text: str, exc: OSError) -> NoReturn:
     ) from exc
 
 
+@overload
+def upload_pinned(
+    client: Client,
+    description: TaskDescription,
+    sources: Mapping[str, int | None],
+    directory: int,
+    entry: str,
+    *,
+    record: None = None,
+) -> ArtifactVersion: ...
+
+
+@overload
+def upload_pinned(
+    client: Client,
+    description: TaskDescription,
+    sources: Mapping[str, int | None],
+    directory: int,
+    entry: str,
+    *,
+    record: Mapping[str, object],
+) -> ModelVersion: ...
+
+
 def upload_pinned(
     client: Client,
     description: TaskDescription,
@@ -551,7 +575,7 @@ def upload_pinned(
     entry: str,
     *,
     record: Mapping[str, object] | None = None,
-) -> ArtifactVersion:
+) -> ArtifactVersion | ModelVersion:
     """Upload ``entry`` of a pinned directory, by its descriptor.
 
     The upload scans, and re-opens what it stores, relative to the descriptor
@@ -577,8 +601,8 @@ def upload_pinned(
 
     Returns
     -------
-    ArtifactVersion
-        The stored version (of a model: its artifact version).
+    ArtifactVersion or ModelVersion
+        The stored version; of a model, the model version with its record.
 
     Raises
     ------
@@ -604,7 +628,7 @@ def upload_pinned(
                 record=record,
                 sources=dict(sources),
                 dir_fd=directory,
-            ).artifact
+            )
         return client.artifacts.upload(
             description.environment,
             description.table,

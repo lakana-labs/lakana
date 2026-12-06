@@ -81,10 +81,13 @@ class _Api:
     ----------
     commit
         The status the model's commit answers; 201 answers the version.
+    tracked
+        What each commit answers for `tracked`, in turn; the field is left out when `None`.
     """
 
-    def __init__(self, commit: int = 201) -> None:
+    def __init__(self, commit: int = 201, tracked: list[bool] | None = None) -> None:
         self.commit = commit
+        self.tracked = tracked
         self.calls: list[tuple[str, str]] = []
         self.bodies: list[object] = []
 
@@ -121,7 +124,9 @@ class _Api:
                 return httpx.Response(
                     self.commit, json={"detail": "refused", "type": "PermissionDenied"}
                 )
-            return httpx.Response(201, json=_VERSION)
+            if self.tracked is None:
+                return httpx.Response(201, json=_VERSION)
+            return httpx.Response(201, json={**_VERSION, "tracked": self.tracked.pop(0)})
         if request.url.path == "/api/v1/environments/dev/models":
             return httpx.Response(
                 200,
@@ -176,6 +181,24 @@ def test_store_begins_sends_and_commits_once(tmp_path: Path) -> None:
     ]
     assert (stored.version, stored.runs_code, stored.format) == (2, True, "pickle")
     assert (stored.artifact.files_sent, stored.artifact.files_reused) == (1, 0)
+
+
+@pytest.mark.parametrize(
+    ("answers", "commits", "tracked"),
+    [([True], 1, True), ([False, True], 2, True), ([False, False], 2, False), (None, 1, None)],
+)
+def test_store_repeats_an_untracked_commit_once(
+    tmp_path: Path, answers: list[bool] | None, commits: int, tracked: bool | None
+) -> None:
+    """A version whose params and metrics are not in their tables yet: the commit, once more."""
+    (tmp_path / "model.pkl").write_bytes(b"model")
+    api = _Api(tracked=answers)
+    stored = api.models().store("dev", "models.churn", tmp_path, record={"format": "pickle"})
+    assert api.calls.count(("POST", f"{_MODELS}/uploads/u-1/commit")) == commits
+    assert len(api.bodies) == commits
+    assert len({json.dumps(body) for body in api.bodies}) == 1
+    assert api.calls.count(("POST", f"{_ARTIFACTS}/uploads")) == 1
+    assert stored.tracked is tracked
 
 
 def test_store_withdraws_its_upload_on_failure(tmp_path: Path) -> None:
@@ -239,6 +262,8 @@ def test_an_odd_answer_is_refused() -> None:
             return httpx.Response(200, json={"items": "x", "next_cursor": None})
         if request.url.path.endswith("/churn"):
             return httpx.Response(200, json={"name": "churn"})
+        if request.url.path.endswith("/versions/2"):
+            return httpx.Response(200, json={**_VERSION, "tracked": "yes"})
         return httpx.Response(200, json={**_VERSION, "runs_code": "yes"})
 
     http = httpx.Client(transport=httpx.MockTransport(odd), base_url=_CONFIG.url)
@@ -250,6 +275,8 @@ def test_an_odd_answer_is_refused() -> None:
         models.get("dev", "models.churn")
     with pytest.raises(InvalidResponse):
         models.version("dev", "models.churn", 1)
+    with pytest.raises(InvalidResponse):
+        models.version("dev", "models.churn", 2)
     broken = {**_VERSION, "features": [{"type": None}]}
 
     def broken_answer(request: httpx.Request) -> httpx.Response:

@@ -65,6 +65,32 @@ def stores_artifact(output: str) -> bool:
     return output in VERSIONED_OUTPUTS
 
 
+PARAMS_SUFFIX = "__params"
+"""What the name of the table of a model's params adds to the model's name."""
+
+METRICS_SUFFIX = "__metrics"
+"""What the name of the table of a model's metrics adds to the model's name."""
+
+
+def tracking_names(model: str) -> tuple[str, str]:
+    """Name the two tables Lakana writes a model's params and metrics to.
+
+    They live in the model's namespace, so a grant on the namespace covers them as it covers
+    the model; a grant on the model alone does not.
+
+    Parameters
+    ----------
+    model
+        The model's dotted name.
+
+    Returns
+    -------
+    tuple of str
+        ``<model>__params`` and ``<model>__metrics``.
+    """
+    return f"{model}{PARAMS_SUFFIX}", f"{model}{METRICS_SUFFIX}"
+
+
 def require_model_kind(value: str) -> None:
     """Refuse a model kind a reader asks for that no header can declare.
 

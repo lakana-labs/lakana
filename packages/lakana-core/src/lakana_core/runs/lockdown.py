@@ -25,6 +25,11 @@ environment is not affected by that.
 A write executed by a worker (a `PrincipalRef` with a `write_fence`) is also held to its query
 run: it commits only while that run is still `RUNNING` under that worker, and the same
 statement records what the commit wrote on the run.
+
+The tables a deployed model's params and metrics are written to (``<model>__params`` and
+``<model>__metrics``) take no write from anyone, in any environment, break-glass included: only
+the model commit's own write (`WriteOperation.MODEL_TRACKING`), made by the server as the model's
+running task, reaches them. Reading, governing and maintaining them is unchanged.
 """
 
 from __future__ import annotations
@@ -64,7 +69,14 @@ from lakana_core.models import (
     TaskStatus,
 )
 from lakana_core.policy.schema_change import merge_schema_change
-from lakana_core.projects.manifest import VERSIONED_OUTPUTS, entry_output, python_entry
+from lakana_core.projects.asset_model import METRICS_SUFFIX, PARAMS_SUFFIX
+from lakana_core.projects.definition import deployed_tracking
+from lakana_core.projects.manifest import (
+    VERSIONED_OUTPUTS,
+    entry_output,
+    entry_tracking,
+    python_entry,
+)
 
 PROTECTED_MESSAGE = (
     "Environment '{environment}' is protected: only runs of the deployed project version may "
@@ -94,9 +106,15 @@ OWN_ASSET_MESSAGE = (
 WORKER_VERSION_MESSAGE = (
     "Task '{asset}' adds artifact versions through its task token, not from the worker."
 )
+TRACKING_MESSAGE = (
+    "`{name}` holds the {what} of the model `{model}` and is written only by Lakana, when a run "
+    "of the asset that trains the model stores a version. Log {what} in that asset "
+    "(lakana.log_{what}) and run it again."
+)
 OUTPUT_KIND_REASON = "output_kind"
 OTHER_ASSET_REASON = "other_asset"
 OWN_ASSET_REASON = "own_asset_operation"
+TRACKING_REASON = "model_tracking"
 MIN_REASON_LENGTH = 10
 MAX_REASON_LENGTH = 500
 _REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Zl", "Zp"})
@@ -129,6 +147,8 @@ class WriteOperation(enum.StrEnum):
     ARTIFACT_VERSION = "artifact_version"
     DELETE_ARTIFACT_VERSION = "delete_artifact_version"
     DROP_ARTIFACT = "drop_artifact"
+    MODEL_TRACKING = "model_tracking"
+    """The model commit's append of a version's params and metrics to the model's two tables."""
 
 
 _DESTRUCTIVE = frozenset({WriteOperation.DELETE_ARTIFACT_VERSION, WriteOperation.DROP_ARTIFACT})
@@ -622,6 +642,17 @@ class ProtectedWriteGuard:
         if env is None:
             return
         protected = env.is_protected
+        refusal = self._tracking_refusal(p, env.id, operation, target)
+        if refusal is not None:
+            self._deny(
+                p,
+                environment,
+                operation,
+                target,
+                in_run=p.run_context is not None,
+                protected=protected,
+                refusal=refusal,
+            )
         if p.run_context is not None:
             verdict = self._run_allows(
                 p.run_context,
@@ -664,6 +695,52 @@ class ProtectedWriteGuard:
                 )
             return
         self._deny(p, environment, operation, target, in_run=False, protected=True)
+
+    def _tracking_refusal(
+        self,
+        p: PrincipalRef,
+        environment_id: uuid.UUID,
+        operation: WriteOperation,
+        target: Target,
+    ) -> _KindRefusal | None:
+        """Refuse a write to a deployed model's table of params or metrics, unless the model's.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        environment_id
+            The environment written to.
+        operation
+            What is being done.
+        target
+            The table or namespace, as parts.
+
+        Returns
+        -------
+        _KindRefusal or None
+            `TRACKING_MESSAGE` for any operation but `MODEL_TRACKING` on a table a current
+            deployment names as a model's params or metrics (whoever asks, with a run, a
+            break-glass or neither), and for `MODEL_TRACKING` outside a bound task's run
+            context; `None` otherwise. Which task may do `MODEL_TRACKING` on which table is
+            `_run_allows`'s to decide. A name without the suffix reads no manifest.
+        """
+        tracking = operation is WriteOperation.MODEL_TRACKING
+        if tracking and (p.run_context is None or p.run_context.claim is None):
+            return _KindRefusal(SUPERSEDED_MESSAGE, TRACKING_REASON)
+        if tracking or operation in _NAMESPACE_OPERATIONS:
+            return None
+        if not target[-1].endswith((PARAMS_SUFFIX, METRICS_SUFFIX)):
+            return None
+        for name, model in deployed_tracking(self._session, environment_id).items():
+            # Asset names are validated dot-free per component, so splitting is exact.
+            if tuple(name.split(".")) == target:
+                what = "params" if name.endswith(PARAMS_SUFFIX) else "metrics"
+                return _KindRefusal(
+                    TRACKING_MESSAGE.format(name=shown(name), what=what, model=shown(model)),
+                    TRACKING_REASON,
+                )
+        return None
 
     def record_pending(self) -> None:
         """Add the pending `BREAK_GLASS_WRITE` row to the caller's transaction.
@@ -734,7 +811,12 @@ class ProtectedWriteGuard:
                 and relied_on.context.query_run_id is not None
             ):
                 self._stamp_written(relied_on.context.task_run_id, noted)
-        if noted is not None and relied_on is not None and relied_on.context.claim is not None:
+        if (
+            noted is not None
+            and relied_on is not None
+            and relied_on.context.claim is not None
+            and relied_on.operation is not WriteOperation.MODEL_TRACKING
+        ):
             self._advance_own_tip(relied_on.context.task_run_id, noted)
         schema_change, self._schema_change = self._schema_change, None
         if (
@@ -1037,6 +1119,13 @@ class ProtectedWriteGuard:
             or run.run_as_principal_id != principal_id
         ):
             return False
+        if operation is WriteOperation.MODEL_TRACKING:
+            # Only a model task, on the two tables its own deployed entry names; any other is
+            # refused below, as an operation a task may not do; never in the worker's form.
+            version = self._session.get(JobVersion, run.job_version_id)
+            entry = None if version is None else python_entry(version.manifest_json, task.asset)
+            if by_claim and any(tuple(name.split(".")) == target for name in entry_tracking(entry)):
+                return True
         if operation in _MATERIALIZING and target == asset:
             version = self._session.get(JobVersion, run.job_version_id)
             entry = None if version is None else python_entry(version.manifest_json, task.asset)
@@ -1048,7 +1137,7 @@ class ProtectedWriteGuard:
                     return _KindRefusal(WORKER_VERSION_MESSAGE.format(asset=task.asset))
             elif produces_artifact:
                 return _KindRefusal(ARTIFACT_TASK_MESSAGE.format(asset=task.asset))
-        if not own_asset_only and not by_claim:
+        if not own_asset_only and not by_claim and operation is not WriteOperation.MODEL_TRACKING:
             return True
         if operation in _MATERIALIZING:
             covered = target == asset

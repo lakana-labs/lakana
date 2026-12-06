@@ -236,6 +236,16 @@ server and every worker first, and lock the project with the `lakana` of this re
 whose `lakana.yaml` declares the new `models:` section deploys version 17 too. `output="artifact"`
 is unchanged, and so is every other project's manifest and every other task's description.
 
+### A model's params and metrics in SQL
+
+Each version a model asset stores also appends its params and metrics to two tables beside the
+model, `<model>__params` and `<model>__metrics`, written only by Lakana
+([Params and metrics in SQL](../reference/models.md#params-and-metrics-in-sql)). Migration `0099`
+adds columns to `ml_model_versions` that say whether a version's rows are written and where. A
+model lives under `bronze`, `silver` or `gold`, where its tables can be created, and the deploy
+refuses an asset, or an existing table, view or artifact, that holds either name. Nothing changes
+for projects without a model, and manifest version 17 stays.
+
 ### A project version no longer shows a training set's tables to a reader who may not read them
 
 A reader of a project version who may not read one of an asset's tables got the asset's entry

@@ -68,6 +68,11 @@ class BoundTask:
     repository
         The name of the repository the run's project version was deployed from; empty when
         that row is gone.
+    tracking
+        For a ``model`` task, the two tables Lakana writes the model's params and metrics to
+        (`lakana_core.projects.manifest.entry_tracking`); empty for every other task. The token
+        may create and write them, but the lockdown guard lets only the model commit's own
+        write through (`WriteOperation.MODEL_TRACKING`), never a request of the task.
     """
 
     task_run_id: uuid.UUID
@@ -80,6 +85,7 @@ class BoundTask:
     connections: tuple[str, ...] = ()
     connections_readable: bool = True
     repository: str = ""
+    tracking: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

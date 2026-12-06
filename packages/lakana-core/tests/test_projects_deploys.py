@@ -13,7 +13,7 @@ from typing import cast
 
 import pyarrow as pa
 import pytest
-from core_test_helpers import _prepared_catalog, ensure_table
+from core_test_helpers import _prepared_catalog, deploy_assets, ensure_table
 from pyiceberg.schema import Schema
 from pyiceberg.types import LongType, NestedField
 from sqlalchemy import delete, select, update
@@ -33,6 +33,7 @@ from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.grants.service import GrantService
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.jobs.cron import next_fire_after
+from lakana_core.ml.tracking import TRACKING_CLASH, TRACKING_EXISTS
 from lakana_core.models import (
     AuditEvent,
     AuditEventType,
@@ -46,6 +47,7 @@ from lakana_core.models import (
     JobFire,
     JobSchedule,
     JobVersion,
+    LineageEdge,
     Principal,
     PrincipalType,
     Repository,
@@ -2581,6 +2583,127 @@ def test_a_model_asset_fits_an_existing_artifact(
         service.validate_against_environment(principal, "dev", repo_id, assets, build_graph(assets))
         == []
     )
+
+
+def _model_issues(
+    session: Session, principal: PrincipalRef, assets: list[ParsedAsset]
+) -> list[str]:
+    """Validate a project against `dev` as an allow-all deployer and list the messages.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The deployer.
+    assets
+        The project's assets.
+
+    Returns
+    -------
+    list of str
+        The messages.
+    """
+    service = DeployService(session, AllowAllAuthorization())
+    found = session.scalars(select(Repository).where(Repository.name == "analytics")).first()
+    repo = found if found is not None else _repo(session)
+    issues = service.validate_against_environment(
+        principal, "dev", repo.id, assets, build_graph(assets)
+    )
+    return [issue.message for issue in issues]
+
+
+def test_a_clash_with_a_tracking_name_is_refused(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """An asset of the project, another repository's asset, or an object in the environment."""
+    model = _python("gold.churn", {}, output="model")
+    assert _model_issues(session, principal, [model]) == []
+    # An asset of the project that takes the name.
+    params = dataclasses.replace(make_asset("gold.churn__params", ("bronze.events",)))
+    assert _model_issues(session, principal, [model, params]) == [
+        TRACKING_CLASH.format(name="gold.churn__params", what="params", model="gold.churn")
+    ]
+    # Another repository's asset of that name; and another repository's model, whose tables
+    # this project's asset would take.
+    deploy_assets(session, "dev", "other", {"gold.churn__metrics": {}})
+    assert _model_issues(session, principal, [model]) == [
+        "table 'gold.churn__metrics' is produced by repository 'other' in dev"
+    ]
+    deploy_assets(session, "dev", "other", {"gold.risk": {"kind": "python", "output": "model"}})
+    risk_params = make_asset("gold.risk__params", ("bronze.events",))
+    assert _model_issues(session, principal, [risk_params]) == [
+        "table 'gold.risk__params' is produced by repository 'other' in dev"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("existing", "phrase"),
+    [
+        (TableType.ICEBERG, "a table"),
+        (TableType.VIEW, "a view"),
+        (TableType.EXTERNAL, "an external table"),
+        (TableType.ARTIFACT, "an artifact"),
+    ],
+)
+def test_a_tracking_name_taken_in_the_environment_is_refused(
+    session: Session, env: None, principal: PrincipalRef, existing: TableType, phrase: str
+) -> None:
+    _as_type(session, "gold", "churn__metrics", existing)
+    assert _model_issues(session, principal, [_python("gold.churn", {}, output="model")]) == [
+        TRACKING_EXISTS.format(
+            name="gold.churn__metrics",
+            environment="dev",
+            kind=phrase,
+            what="metrics",
+            model="gold.churn",
+        )
+    ]
+
+
+def test_a_lineage_edge_from_the_model_does_not_make_a_table_its_own(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """A table some other write made from the model is not the model's tracking table.
+
+    Only the id the model's own tracking write records makes it so (`test_ml_tracking.py`).
+    """
+    model_id = ensure_table(session, "dev", "gold", "churn")[1]
+    _as_type(session, "gold", "churn", TableType.ARTIFACT)
+    table_id = ensure_table(session, "dev", "gold", "churn__params")[1]
+    environment_id = session.scalars(select(Environment.id).where(Environment.name == "dev")).one()
+    session.add(
+        LineageEdge(
+            id=uuid.uuid4(),
+            environment_id=environment_id,
+            source_table_id=model_id,
+            source_name="gold.churn",
+            source_snapshot_id=1,
+            target_table_id=table_id,
+            target_name="gold.churn__params",
+            target_snapshot_id=7,
+            created_at=datetime.now(UTC),
+        )
+    )
+    session.commit()
+    assert _model_issues(session, principal, [_python("gold.churn", {}, output="model")]) == [
+        TRACKING_EXISTS.format(
+            name="gold.churn__params",
+            environment="dev",
+            kind="a table",
+            what="params",
+            model="gold.churn",
+        )
+    ]
+
+
+def test_a_tracking_name_the_run_could_not_create_is_refused(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """A model's tables are checked as new table names, as the run would create them."""
+    issues = _model_issues(session, principal, [_python("gold.Churn\u0301", {}, output="model")])
+    assert issues
+    assert all("Table name" in issue for issue in issues)
 
 
 def test_a_sql_asset_on_an_artifact_name_is_a_clash(
