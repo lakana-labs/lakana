@@ -507,3 +507,9 @@ def test_a_pin_on_an_artifact_is_refused(
         "Input `model` pins version 7 of `gold.m`, which is not a model; only a model input may "
         'be pinned: remove "@7".'
     ]
+
+
+def test_a_scoring_set_whose_model_input_is_gone_is_skipped() -> None:
+    """The parser refuses such an asset; a hand-built one resolves to nothing, without an error."""
+    asset = dataclasses.replace(_scorer(), inputs=())
+    assert _resolve(asset) == ((), [])

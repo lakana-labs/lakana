@@ -2047,6 +2047,20 @@ def test_a_scoring_set_from_an_import_is_read() -> None:
             "input 'rows': time= must not be empty; name the spine's column that holds each "
             "row's time, or leave time= out to score every row as of the run's time",
         ),
+        *(
+            (
+                call,
+                "input 'rows': write a scoring set as `lakana.scoring_set(spine=..., model=...)` "
+                "with `import lakana`, or as `scoring_set(...)` with `from lakana import "
+                "scoring_set`; aliases, variables and positional arguments are not resolved",
+            )
+            for call in (
+                'lakana.scoring_set(spine="gold.c", model="model", other=1)',
+                'lakana.scoring_set(spine=SPINE, model="model")',
+                'lakana.scoring_set(spine="gold.c")',
+                'lakana.batched(lakana.scoring_set(spine="gold.c"))',
+            )
+        ),
         (
             'lakana.scoring_set("gold.c", model="model")',
             "input 'rows': write a scoring set as `lakana.scoring_set(spine=..., model=...)` with "

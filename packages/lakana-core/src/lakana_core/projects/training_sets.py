@@ -232,14 +232,15 @@ def _own_output_issues(
             f"`{asset.table}` from the training set."
         ]
     readers = scorers.get(asset.table, frozenset()) if asset.output == "model" else frozenset()
-    told: list[str] = []
-    for name in (declared.spine, *declared.features):
-        table = next((t for t in (name, name.rpartition(".")[0]) if t in readers), None)
-        if table is not None:
-            message = OWN_PREDICTIONS.format(parameter=parameter, model=asset.table, table=table)
-            if message not in told:
-                told.append(message)
-    return told
+    tables = (
+        next((t for t in (name, name.rpartition(".")[0]) if t in readers), None)
+        for name in (declared.spine, *declared.features)
+    )
+    found = dict.fromkeys(table for table in tables if table is not None)
+    return [
+        OWN_PREDICTIONS.format(parameter=parameter, model=asset.table, table=table)
+        for table in found
+    ]
 
 
 def _spine(

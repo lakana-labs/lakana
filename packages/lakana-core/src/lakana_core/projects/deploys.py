@@ -2581,8 +2581,6 @@ class DeployService:
         """
         ref = TableRef.from_dotted(environment, name)
         table_id = resolve_table_id(self._session, environment, ref.namespace.joined(), ref.name)
-        if table_id is None:
-            return False
         found = self._session.scalar(
             select(ArtifactVersion.id)
             .join(MlModelVersion, MlModelVersion.artifact_version_id == ArtifactVersion.id)

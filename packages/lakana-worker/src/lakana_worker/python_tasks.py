@@ -2374,21 +2374,21 @@ class PythonRuntime:
             return readable[name]
 
         require_upstreams(session, run, env.name, version, claimed.asset, may_read=may_read)
+        records: dict[str, MlModelVersion] = {}
         kinds, versions = self._resolve_inputs(
-            session, may_read, principal, env.name, run.id, inputs, entry, pins
+            session, may_read, principal, env.name, run.id, inputs, entry, pins, records
         )
         catalog = CatalogService(session, StorageResolver(session, engine.key_provider), authz)
         reads = self._training_set_reads(
             catalog, principal, env.name, training_sets, may_read, model=output == "model"
         )
         scored = self._scoring_set_reads(
-            session,
             catalog,
             principal,
             env.name,
             claimed.asset,
             scoring_sets,
-            versions,
+            records,
             may_read,
             run.scheduled_for or run.started_at or run.created_at,
         )
@@ -2626,7 +2626,8 @@ class PythonRuntime:
         run_id: uuid.UUID,
         inputs: dict[str, str],
         entry: Mapping[str, object],
-        pins: Mapping[str, int] | None = None,
+        pins: Mapping[str, int],
+        records: dict[str, MlModelVersion],
     ) -> tuple[dict[str, str], dict[str, int]]:
         """Check every input's kind against the catalog and pick the artifact and model versions.
 
@@ -2667,6 +2668,8 @@ class PythonRuntime:
             The manifest entry.
         pins
             Parameter → the version a model input pins (`entry_model_pins`).
+        records
+            Filled with each model input's parameter → the training record of its version.
 
         Returns
         -------
@@ -2685,7 +2688,6 @@ class PythonRuntime:
         versions: dict[str, int] = {}
         actual_kinds: dict[str, str | None] = {}
         found: dict[str, int | None] = {}
-        pinned = pins or {}
         for parameter, name in inputs.items():
             versioned = kinds[parameter] in ("artifact", "model")
             if not may_read(name):
@@ -2710,7 +2712,7 @@ class PythonRuntime:
                         "redeploy so that the asset reads it as a table",
                         FailureCode.CODE_CHANGED,
                     )
-                pin = pinned.get(parameter)
+                pin = pins.get(parameter)
                 if kinds[parameter] == "model":
                     version = resolve_version(session, environment, name, pin=pin, run_id=run_id)
                 else:
@@ -2729,15 +2731,15 @@ class PythonRuntime:
                         f"{name} has no version yet; run the asset that produces it",
                         FailureCode.UPSTREAM_MISSING,
                     )
-                if (
-                    kinds[parameter] == "model"
-                    and _record_of(session, environment, name, version) is None
-                ):
-                    raise TaskFailure(
-                        FailureKind.PERMANENT,
-                        VERSION_NOT_A_MODEL.format(name=name, version=version),
-                        FailureCode.UPSTREAM_MISSING,
-                    )
+                if kinds[parameter] == "model":
+                    record = _record_of(session, environment, name, version)
+                    if record is None:
+                        raise TaskFailure(
+                            FailureKind.PERMANENT,
+                            VERSION_NOT_A_MODEL.format(name=name, version=version),
+                            FailureCode.UPSTREAM_MISSING,
+                        )
+                    records[parameter] = record
                 versions[parameter] = version
             elif actual == "ARTIFACT":
                 raise TaskFailure(
@@ -2854,13 +2856,12 @@ class PythonRuntime:
 
     @staticmethod
     def _scoring_set_reads(
-        session: Session,
         catalog: CatalogService,
         principal: PrincipalRef,
         environment: str,
         asset: str,
         scoring_sets: Mapping[str, ResolvedScoringSet],
-        versions: Mapping[str, int],
+        records: Mapping[str, MlModelVersion],
         may_read: Callable[[str], bool],
         at: datetime,
     ) -> dict[str, ScoringSetRead]:
@@ -2874,8 +2875,6 @@ class PythonRuntime:
 
         Parameters
         ----------
-        session
-            The supervisor's session.
         catalog
             The catalog, as the run principal.
         principal
@@ -2886,8 +2885,9 @@ class PythonRuntime:
             The asset, for the messages.
         scoring_sets
             Parameter → the scoring set the manifest recorded.
-        versions
-            Parameter → the version of each model input (`_resolve_inputs`).
+        records
+            Model input's parameter → the training record of the version it loads
+            (`_resolve_inputs`).
         may_read
             Whether the run principal may read a name.
         at
@@ -2907,11 +2907,8 @@ class PythonRuntime:
         """
         reads: dict[str, ScoringSetRead] = {}
         for parameter, scoring in scoring_sets.items():
-            version = versions[scoring.model_parameter]
-            record = _record_of(session, environment, scoring.model, version)
-            if record is None:  # `_resolve_inputs` refused it already
-                continue
-            said = {"name": scoring.model, "version": version}
+            record = records[scoring.model_parameter]
+            said = {"name": scoring.model, "version": record.version}
             placed = _placed_features(record, said)
             deployed = {join.table: join for join in scoring.features}
             joins: list[FeatureJoin] = []
