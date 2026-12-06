@@ -222,6 +222,17 @@ back to the release before, the parts of uploads open at that moment stay in sto
 `_artifacts/table-uploads/`, which it neither reads nor deletes: delete that directory. See
 [More rows than one request](../reference/load.md#more-rows-than-one-request).
 
+### Train a model in a Python asset
+
+An asset can train a model with `@asset(output="model")` and return `lakana.Model(...)`; Lakana
+stores it in a safe format (skops, LightGBM's text, XGBoost's JSON, or pickle when the asset asks
+for it) as a new version of the model, with what it was trained on, and `lakana.log_metrics` and
+`lakana.log_params` record metrics and params ([Models](../reference/models.md#storing-a-version)).
+Its project deploys manifest version 17 and its tasks get task description version 7: upgrade the
+server and every worker first, and lock the project with the `lakana` of this release. A project
+whose `lakana.yaml` declares the new `models:` section deploys version 17 too. `output="artifact"`
+is unchanged, and so is every other project's manifest and every other task's description.
+
 ### Model versions in the artifact store
 
 Migration `0098` adds the empty table `ml_model_versions`, the record of each model version: its
@@ -230,7 +241,7 @@ read, its params and its metrics. Nothing has to be filled: no artifact from bef
 every artifact keeps working as it did. Five routes are new (`.../models`, see
 [Models](../reference/models.md)), with `client.models` in the SDK and the audit event
 `MODEL_VERSION_ADDED`. An artifact upload to a model's name is refused; only a run of the asset
-that trains it stores a version, and training a model in an asset comes in a later release. Going
+that trains it stores a version ([Train a model in a Python asset](#train-a-model-in-a-python-asset)). Going
 back drops the table and every record in it; the model versions stay as plain artifact versions
 that the release before can read and download.
 

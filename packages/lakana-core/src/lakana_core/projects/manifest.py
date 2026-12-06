@@ -21,9 +21,11 @@ from lakana_core.projects.asset_model import (
     KEY_NONE,
     MAX_KEEP_VERSIONS,
     MODEL_KINDS,
+    VERSIONED_OUTPUTS,
     ResolvedReference,
     key_columns,
     normalized_write,
+    stores_artifact,
 )
 from lakana_core.projects.dag import ProjectGraph
 from lakana_core.projects.health import resolve_effects
@@ -35,6 +37,7 @@ from lakana_core.projects.point_in_time import FeatureJoin
 from lakana_core.projects.project_config import (
     SUPPORTED_TASK_PYTHONS,
     JobConfig,
+    ModelsConfig,
     ResolvedProjectConfig,
 )
 from lakana_core.projects.run_policy import RunCaps, resolve_run_policy
@@ -44,7 +47,7 @@ if TYPE_CHECKING:
     from lakana_core.projects.checks import ParsedCheck
     from lakana_core.projects.frontmatter import AssetMetadata
 
-MANIFEST_VERSION = 16
+MANIFEST_VERSION = 17
 """Bumped when the manifest's shape changes. Version 2 adds `kind` per asset and
 `lock_sha256`; a version-1 manifest is read as all-SQL. Version 3 adds `output`,
 `keep_versions` and `input_kinds` per Python asset; versions 1 and 2 are read as all-table.
@@ -96,6 +99,10 @@ Version 16 is written only when a Python asset reads an input in batches (`lakan
 function yields its result in batches (`BATCHES_VERSION`); such an entry carries `batched`
 (``{"<parameter>": {"rows": int}}``, read with `entry_batched`) and `yields` (``true``, read with
 `entry_yields`), each only when used, and the manifest has a `checks` list.
+Version 17 is written only when a Python asset declares ``output="model"`` or `lakana.yaml`'s
+`models:` is not empty (`ML_MODELS_VERSION`); such an entry carries ``output: "model"`` (read with
+`entry_output`), the manifest has a top-level `models` when `models:` is not empty (read with
+`manifest_models_config`) and a `checks` list.
 """
 
 VERSION_WITHOUT_CHECKS = 3
@@ -161,7 +168,13 @@ in batches; a worker of an earlier release refuses it, because it would hand the
 DataFrame, or upload a generator. Only a project that uses batches needs the workers upgraded
 first."""
 
-LISTS_CHECKS = (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)
+ML_MODELS_VERSION = 17
+"""The version of a manifest in which a Python asset trains a model (``output="model"``) or
+`lakana.yaml` says what models the project trusts (`models:`); a worker of an earlier release
+refuses it, because it would run a model asset without storing its training record. Only a
+project that trains or configures models needs the workers upgraded first."""
+
+LISTS_CHECKS = (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17)
 """The versions whose manifest always carries a `checks` list (version 4 a non-empty one). A
 tuple, not a set: a stored version may be any JSON value, a list too, and must not raise."""
 
@@ -338,14 +351,14 @@ def _entry(
     if asset.kind == "python":
         entry["inputs"] = dict(asset.inputs)
         entry["output"] = asset.output
-        entry["keep_versions"] = asset.keep_versions if asset.output == "artifact" else None
+        entry["keep_versions"] = asset.keep_versions if stores_artifact(asset.output) else None
         entry["decimals"] = asset.decimals
         entry["connections"] = list(asset.connections)
         entry["input_kinds"] = {
             parameter: "artifact" if table in artifacts else "table"
             for parameter, table in asset.inputs
         }
-        if asset.output == "artifact":
+        if stores_artifact(asset.output):
             entry["materialize"] = entry["write_mode"] = entry["first_write_mode"] = "artifact"
         if training_sets:
             entry["training_sets"] = {t.parameter: _training_set_entry(t) for t in training_sets}
@@ -461,6 +474,7 @@ def _version(
     uses_health: bool = False,
     uses_features: bool = False,
     uses_batches: bool = False,
+    uses_ml_models: bool = False,
 ) -> int:
     """Pick the lowest manifest version that carries everything the project declares.
 
@@ -490,10 +504,13 @@ def _version(
         Whether an asset declares `kind: feature` or `time:`, or a training set.
     uses_batches
         Whether a Python asset reads an input in batches or yields its result.
+    uses_ml_models
+        Whether a Python asset trains a model, or `models:` is not empty.
 
     Returns
     -------
     int
+        `ML_MODELS_VERSION` when a Python asset trains a model or `models:` is not empty, else
         `BATCHES_VERSION` when a Python asset uses batches, else
         `FEATURES_VERSION` when an asset declares `kind: feature`, `time:` or a training set,
         else
@@ -508,6 +525,8 @@ def _version(
         `JOBS_VERSION` with jobs, `CHECKS_VERSION` with checks, `VERSION_WITHOUT_CHECKS`
         otherwise.
     """
+    if uses_ml_models:
+        return ML_MODELS_VERSION
     if uses_batches:
         return BATCHES_VERSION
     if uses_features:
@@ -655,7 +674,7 @@ def build_manifest(
     """
     caps = caps or RunCaps()
     resolved = references or {}
-    known = artifacts | {asset.table for asset in assets if asset.output == "artifact"}
+    known = artifacts | {asset.table for asset in assets if stores_artifact(asset.output)}
     texts = translations or {}
     uses_texts = (
         main_language is not None
@@ -686,6 +705,8 @@ def build_manifest(
             asset.kind == "python" and (asset.batched is not None or asset.yields)
             for asset in assets
         ),
+        uses_ml_models=not config.models.is_default()
+        or any(asset.kind == "python" and asset.output == "model" for asset in assets),
     )
     manifest: dict[str, Any] = {
         "version": version,
@@ -703,7 +724,9 @@ def build_manifest(
         ],
         "edges": [list(edge) for edge in graph.edges],
         "external_inputs": list(graph.external_inputs),
-        "config": config.model_dump(mode="json", exclude={"jobs", "health", "secrets_scan"}),
+        "config": config.model_dump(
+            mode="json", exclude={"jobs", "health", "secrets_scan", "models"}
+        ),
     }
     if config.jobs:
         manifest["jobs"] = {
@@ -723,6 +746,8 @@ def build_manifest(
         manifest["layers"] = layers.model_dump(mode="json")
     if glossary is not None:
         manifest["glossary"] = {k: dict(v) for k, v in sorted(glossary.items())}
+    if not config.models.is_default():
+        manifest["models"] = config.models.model_dump(mode="json")
     lists_empty = (
         CONNECTIONS_VERSION,
         WRITES_VERSION,
@@ -734,6 +759,7 @@ def build_manifest(
         HEALTH_VERSION,
         FEATURES_VERSION,
         BATCHES_VERSION,
+        ML_MODELS_VERSION,
     )
     if checks or config.jobs or version in lists_empty:
         manifest["checks"] = [_check_entry(check) for check in sorted(checks, key=lambda c: c.name)]
@@ -980,11 +1006,6 @@ def python_entry(manifest: object, asset: str) -> Mapping[str, object] | None:
         if isinstance(entry, dict) and entry.get("table") == asset:
             return entry if entry.get("kind") == "python" else None
     return None
-
-
-VERSIONED_OUTPUTS = frozenset({"artifact", "model"})
-"""What an asset produces when it adds versions to an artifact: a model is an artifact whose
-versions carry a training record, and every rule of an artifact asset holds for it."""
 
 
 def entry_output(entry: object) -> str:
@@ -1480,6 +1501,32 @@ def entry_yields(entry: object) -> bool | None:
     ):
         return None
     return yields
+
+
+def manifest_models_config(manifest: object) -> ModelsConfig | None:
+    """Read what a project trusts about models from a stored manifest.
+
+    Parameters
+    ----------
+    manifest
+        A manifest; untrusted.
+
+    Returns
+    -------
+    ModelsConfig or None
+        The top-level `models`, or the default (nothing trusted) when absent; `None` when the
+        manifest is not a mapping or its `models` does not validate, so a caller treats the
+        project version as damaged rather than trusting more than it declared.
+    """
+    if not isinstance(manifest, Mapping):
+        return None
+    raw = manifest.get("models")
+    if raw is None:
+        return ModelsConfig()
+    try:
+        return ModelsConfig.model_validate(raw)
+    except pydantic.ValidationError:
+        return None
 
 
 def manifest_lock_sha256(manifest: Mapping[str, object]) -> str | None:

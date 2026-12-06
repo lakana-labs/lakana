@@ -364,7 +364,13 @@ and commit to a model's name, and the four read routes.
   them against the file. A read that fits several inputs' reach, or none (one query that joins
   tables of two inputs), is filed under no input when the record leaves it out, and cannot be
   named under either (`MODEL_READ_OUTSIDE_INPUT`); it still counts for `restricted` and the
-  lineage. The training set's `columns` are checked only once the deploy resolves whole tables.
+  lineage. A training set's `columns` are checked against the deployed training set; for a
+  feature table taken whole, against the columns the table had at the snapshot the attempt's
+  read saw (`CatalogService.columns_at_snapshot`), so a column added later changes nothing. A
+  snapshot that cannot be found (expired since the read) answers 409 and a storage error 503,
+  both retried by the harness; the window left between the worker's prepare (which names the
+  columns) and the read is seconds, and a column added in it refuses the version as a record
+  that does not match its read.
 
 ## Table writes sent in parts (#22)
 ## Table writes sent in parts (#22)

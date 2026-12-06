@@ -27,11 +27,15 @@ from typing import Any, cast
 
 import pytest
 
+from lakana import _model_formats as sdk_formats
 from lakana import assets as sdk_assets
+from lakana import ml as sdk_ml
 from lakana import runner
 from lakana.assets import ASSET_ATTRIBUTE
 from lakana_core.batches import DEFAULT_BATCH_ROWS, MAX_BATCH_ROWS, MIN_BATCH_ROWS
 from lakana_core.connections.kinds import NAME
+from lakana_core.ml import formats as core_formats
+from lakana_core.ml import record as core_record
 from lakana_core.projects.asset_model import (
     EVOLVE_NEEDS_REPLACE,
     FEATURE_KEY_NONE,
@@ -305,7 +309,10 @@ _ARGUMENT_CASES: dict[str, str] = {
     "columns-long-description-blank": 'columns={"c": {"description": " "}}',
     "output-table": 'output="table"',
     "output-artifact": 'output="artifact"',
-    "output-other-string": 'output="model"',
+    "output-model": 'output="model"',
+    "output-model-keep-versions": 'output="model", keep_versions=2',
+    "output-model-kind": 'output="model", kind="feature"',
+    "output-other-string": 'output="models"',
     "output-number": "output=3",
     "output-variable": "output=KIND",
     "output-f-string": 'output=f"{KIND}"',
@@ -1248,3 +1255,18 @@ def test_deploy_refuses_a_generator_with_the_sdk_s_words(name: str) -> None:
     refusal = _call(source)
     assert refusal is not None
     assert _deploy_messages(source) == [refusal]
+
+
+def test_the_formats_are_the_same_in_core_and_the_sdk() -> None:
+    """The SDK keeps its own copy of the formats and limits of a model version's record."""
+    assert sdk_formats.MODEL_FORMATS == core_formats.MODEL_FORMATS
+    assert sdk_formats.RUNS_CODE_FORMATS == core_formats.RUNS_CODE_FORMATS
+    assert sdk_formats.XGBOOST_CLASSES == core_formats.XGBOOST_CLASSES
+    for name in ("MAX_PARAMS", "MAX_METRICS", "MAX_FEATURES", "MAX_PARAM_TEXT", "NAME_PATTERN"):
+        assert getattr(sdk_formats, name) == getattr(core_formats, name), name
+    assert set(sdk_formats.FILES) == set(core_formats.MODEL_FORMATS)
+    assert sdk_ml.FORMAT_UNKNOWN + "." == core_record.FORMAT_UNKNOWN
+    assert sdk_ml.NAME_REFUSED + "." == core_record.NAME_REFUSED
+    assert sdk_ml.METRIC_NOT_FINITE + "." == core_record.METRIC_NOT_FINITE
+    assert sdk_ml.PARAM_VALUE + "." == core_record.PARAM_VALUE
+    assert sdk_ml.TOO_MANY + "." == core_record.TOO_MANY

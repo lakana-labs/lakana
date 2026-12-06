@@ -168,8 +168,9 @@ storage, as it leaves the data of tables.
   name the version it reads: it gets its own run's version or the current one. A person can
   still download any live version with `--version`. Named pointers arrive with the model
   registry, in a later release.
-- **Experiment tracking.** Parameters and metrics of a run are not attached to a version. A
-  later release builds that on the artifact store.
+- **Experiment tracking for plain artifacts.** A [model](../reference/models.md) asset records
+  its params and metrics with each version (`lakana.log_metrics`, `lakana.log_params`); a plain
+  artifact's version carries none.
 - **Direct transfer to object storage.** Files go through the server.
 - **A download cache.** Each task downloads its inputs again.
 - **SQL assets that read an artifact,** an asset with both a table and an artifact output, and an

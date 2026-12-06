@@ -794,7 +794,7 @@ def _log_block(
     if outcome.snapshot_id is not None:
         lines.append(f"  snapshot: {outcome.snapshot_id}")
     if outcome.artifact_version is not None:
-        lines.append(f"  artifact version: {outcome.artifact_version}")
+        lines.append(f"  {outcome.version_of} version: {outcome.artifact_version}")
     lines.extend(outcome.checks)
     message = outcome.message
     if message and outcome.environment is not None:

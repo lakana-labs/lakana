@@ -35,6 +35,7 @@ from lakana_core.projects.asset_model import (
     TrainingSetDecl,
     key_issues,
     model_issues,
+    stores_artifact,
     write_choice_message,
     write_rule_issues,
 )
@@ -114,6 +115,8 @@ _DEFAULTS: dict[str, tuple[object, ...]] = {
     "evolve_schema": (False,),
 }
 """Values of the write model that an artifact asset may still give: they change nothing."""
+_OUTPUTS = ("table", "artifact", "model")
+"""What a Python asset may produce; `lakana.assets` accepts the same."""
 _NOT_FOR_ARTIFACTS = (
     "label",
     "materialize",
@@ -183,6 +186,9 @@ _YIELDS_WRITE = (
 )
 _YIELDS_ARTIFACT = (
     "an artifact asset returns one path; it cannot yield. Return the path, or write a table"
+)
+_YIELDS_MODEL = (
+    "a model asset returns one lakana.Model; it cannot yield. Return the model, or write a table"
 )
 _YIELDS_CONNECTIONS = (
     "an asset that declares connections returns one DataFrame (the files it read are recorded "
@@ -885,17 +891,18 @@ def _output(
     Returns
     -------
     tuple
-        ``table`` or ``artifact``, and `keep_versions` (`None` keeps all).
+        ``table``, ``artifact`` or ``model``, and `keep_versions` (`None` keeps all). A model
+        asset follows every rule of an artifact asset.
     """
     output = values.get("output", "table")
     # `_arguments` leaves out an `output` of the wrong shape and has already said so.
-    output_is_wrong = output not in ("table", "artifact") or "output" in dropped
-    if output not in ("table", "artifact"):
+    output_is_wrong = output not in _OUTPUTS or "output" in dropped
+    if output not in _OUTPUTS:
         issues.append(
             ProjectIssue(
                 path,
                 line,
-                f"argument 'output' must be 'table' or 'artifact', got {_quoted(output)}",
+                f"argument 'output' must be 'table', 'artifact' or 'model', got {_quoted(output)}",
             )
         )
         output = "table"
@@ -917,18 +924,18 @@ def _output(
                     "remove it to keep every version",
                 )
             )
-        elif output != "artifact" and not output_is_wrong:
+        elif not stores_artifact(str(output)) and not output_is_wrong:
             issues.append(
                 ProjectIssue(
                     path,
                     line,
                     "argument 'keep_versions' applies only to an asset with "
-                    'output="artifact"; remove it or set output="artifact"',
+                    'output="artifact" or output="model"; remove it or set one of them',
                 )
             )
         else:
             kept = keep
-    if output == "artifact":
+    if stores_artifact(str(output)):
         # `write="replace"` and `key=[]` say what an artifact asset does anyway.
         given = {
             name
@@ -1537,7 +1544,7 @@ def _yield_issues(
     Parameters
     ----------
     output
-        ``table`` or ``artifact``.
+        ``table``, ``artifact`` or ``model``.
     write
         The asset's own `write`; `None` when not given (a replace).
     connections
@@ -1550,10 +1557,12 @@ def _yield_issues(
     Returns
     -------
     list of ProjectIssue
-        For an artifact asset that one issue; otherwise one for a write other than replace or
-        append, and one for declared connections.
+        For an artifact or a model asset that one issue; otherwise one for a write other than
+        replace or append, and one for declared connections.
     """
-    if output == "artifact":
+    if output == "model":
+        return [ProjectIssue(path, line, _YIELDS_MODEL)]
+    if stores_artifact(output):
         return [ProjectIssue(path, line, _YIELDS_ARTIFACT)]
     messages = []
     if (write or "replace") not in ("replace", "append"):
@@ -1676,7 +1685,7 @@ def parse_python_asset(
     output, keep = _output(values, dropped, path, line, issues)
     decimals = _decimals(values, path, line, issues)
     connections = _connections(values, path, line, issues)
-    artifact = output == "artifact"
+    artifact = stores_artifact(output)
     write_model = (None, (), None) if artifact else _write_model(values, path, line, issues)
     yields = _function_yields(function)
     if yields:
@@ -1695,7 +1704,7 @@ def parse_python_asset(
         artifact=artifact,
         write_model=write_model,
     )
-    if output == "artifact" and asset.table in inputs.values():
+    if artifact and asset.table in inputs.values():
         issues.append(
             ProjectIssue(
                 path,

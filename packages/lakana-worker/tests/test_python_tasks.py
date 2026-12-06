@@ -90,7 +90,12 @@ from lakana_core.catalog.files_read import parse_files_read, split_files_read
 from lakana_core.catalog.json_schema import ColumnSpec
 from lakana_core.catalog.metadata import read_metadata
 from lakana_core.catalog.query_service import QueryService
-from lakana_core.catalog.service import ROLLBACK_NOT_KNOWN_REASON, CatalogService, Rollback
+from lakana_core.catalog.service import (
+    ROLLBACK_NOT_KNOWN_REASON,
+    CatalogService,
+    Rollback,
+    TableDescription,
+)
 from lakana_core.catalog.tombstones import drop_row
 from lakana_core.catalog.writes import ExpectedSnapshot, WriteResult
 from lakana_core.config import DatabaseConfig, StorageConfig
@@ -197,6 +202,7 @@ from lakana_worker.runners import (
     MAX_TASK_OUTPUT_BYTES,
     CodeUnpackFailed,
     DockerRunner,
+    FeatureColumns,
     LocalProcessRunner,
     PythonTask,
     RunOutcome,
@@ -3870,7 +3876,7 @@ def test_a_python_task_of_a_manifest_of_a_version_up_to_the_current_one_still_ru
     assert _task(py.world, "gold.scores").status is TaskStatus.SUCCEEDED
 
 
-@pytest.mark.parametrize("output", ["model", "", None, 3, ["artifact"], "Artifact"])
+@pytest.mark.parametrize("output", ["models", "", None, 3, ["artifact"], "Artifact", "Model"])
 def test_an_output_this_worker_does_not_know_fails_permanently_and_runs_nothing(
     py: PyWorld, output: object
 ) -> None:
@@ -9033,6 +9039,8 @@ _READ = TrainingSetRead(
         "bronze.spine", "at", (FeatureJoin("bronze.feats", ("customer_id",), "day", ("score",)),)
     ),
     ("bronze.feats", "bronze.spine"),
+    "bronze.spine",
+    "at",
 )
 
 
@@ -9590,3 +9598,170 @@ def test_a_malformed_batched_entry_fails_the_task_as_changed_code(
         "to tables; redeploy"
     )
     assert py.runner.tasks == [] and py.tokens() == []
+
+
+# --- Model tasks: the record's columns, the description and the evidence -------------------
+
+_MODEL_ENTRY: dict[str, object] = {"output": "model", "input_kinds": {"clean": "table"}}
+
+
+def _feature_table(py: PyWorld, *names: str) -> None:
+    """Create the feature table `bronze.feats`: `customer_id`, `day`, then `names` (doubles).
+
+    Parameters
+    ----------
+    py
+        The world.
+    *names
+        Its feature columns.
+    """
+    fields = [
+        NestedField(1, "customer_id", LongType(), required=False),
+        NestedField(2, "Day", DateType(), required=False),
+        *(NestedField(3 + i, name, DoubleType(), required=False) for i, name in enumerate(names)),
+    ]
+    with py.world.session() as session:
+        catalog = CatalogService(session, StorageResolver(session), AllowAllAuthorization())
+        catalog.create_table(
+            py.world.admin, TableRef.from_dotted("dev", "bronze.feats"), schema=Schema(*fields)
+        )
+
+
+_WHOLE = [{"table": "bronze.feats", "key": ["customer_id"], "time": "day", "columns": None}]
+
+
+def test_a_model_tasks_training_set_names_its_columns(py: PyWorld) -> None:
+    """A whole feature table is read with its columns named, without its key and time."""
+    _spine(py, TimestamptzType())
+    _feature_table(py, "score", "plan_price")
+    py.deploy(
+        table="models.churn", entry=_MODEL_ENTRY, training_sets=_training_entry(features=_WHOLE)
+    )
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    joined = FeatureJoin("bronze.feats", ("customer_id",), "day", ("score", "plan_price"))
+    assert task.output == "model"
+    assert task.training_sets == {
+        "train": TrainingSetRead(
+            point_in_time_sql("bronze.spine", "at", (joined,)),
+            ("bronze.feats", "bronze.spine"),
+            "bronze.spine",
+            "at",
+            (FeatureColumns("bronze.feats", ("customer_id",), "day", ("score", "plan_price")),),
+        )
+    }
+    assert '"plan_price"' in task.training_sets["train"].sql
+    assert "EXCLUDE" not in task.training_sets["train"].sql
+    assert task.skops_trusted == ()
+
+
+def test_a_table_assets_training_set_still_takes_a_whole_table(py: PyWorld) -> None:
+    _spine(py, TimestamptzType())
+    _feature_table(py, "score")
+    py.deploy(training_sets=_training_entry(features=_WHOLE))
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert "EXCLUDE" in task.training_sets["train"].sql
+    assert task.training_sets["train"].features == ()
+
+
+def test_a_whole_feature_table_the_task_cannot_describe_is_left_to_the_read(
+    py: PyWorld,
+) -> None:
+    """A missing or unreadable feature table keeps its whole join: the read refuses it."""
+    _spine(py, TimestamptzType())
+    py.deploy(
+        table="models.churn", entry=_MODEL_ENTRY, training_sets=_training_entry(features=_WHOLE)
+    )
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert "EXCLUDE" in task.training_sets["train"].sql
+    assert task.training_sets["train"].features == ()
+
+
+def test_a_feature_table_the_run_principal_may_not_read_is_not_described(py: PyWorld) -> None:
+    _spine(py, TimestamptzType())
+    _feature_table(py, "score")
+    py.deploy(
+        table="models.churn", entry=_MODEL_ENTRY, training_sets=_training_entry(features=_WHOLE)
+    )
+    engine = py.engine(_refused)
+    denier = _DenyRead("feats")
+    engine.authz_factory = lambda _session: denier
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert "EXCLUDE" in task.training_sets["train"].sql
+    assert "score" not in task.training_sets["train"].sql
+
+
+def test_a_storage_error_reading_a_feature_table_is_retried(
+    py: PyWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _feature_table(py, "score")
+    py.deploy(
+        table="models.churn", entry=_MODEL_ENTRY, training_sets=_training_entry(features=_WHOLE)
+    )
+    real = CatalogService.describe_table
+
+    def explode(
+        self: CatalogService, p: PrincipalRef, ref: TableRef, *, with_actions: bool
+    ) -> TableDescription:
+        if ref.name == "feats":
+            raise OSError("connection reset")
+        return real(self, p, ref, with_actions=with_actions)
+
+    monkeypatch.setattr(CatalogService, "describe_table", explode)
+    task, message = _fails(py, py.engine(_refused))
+    assert (task.status, task.attempt) == (TaskStatus.PENDING, 1)
+    assert message == "the feature table bronze.feats could not be read (storage error)"
+
+
+def test_a_model_task_gets_the_projects_skops_trusted(py: PyWorld) -> None:
+    py.deploy(table="models.churn", entry=_MODEL_ENTRY)
+    with py.world.session() as session:
+        row = session.get(JobVersion, py.world.version_id)
+        assert row is not None
+        row.manifest_json = {
+            **row.manifest_json,
+            "models": {"skops_trusted": ["mine.Clip"], "load_pickle": []},
+        }
+        session.commit()
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert task.skops_trusted == ("mine.Clip",)
+
+
+def test_a_damaged_models_section_fails_permanently(py: PyWorld) -> None:
+    py.deploy(table="models.churn", entry=_MODEL_ENTRY)
+    with py.world.session() as session:
+        row = session.get(JobVersion, py.world.version_id)
+        assert row is not None
+        row.manifest_json = {**row.manifest_json, "models": {"skops_trusted": "x"}}
+        session.commit()
+    task, message = _fails(py, py.engine(_refused))
+    assert (task.status, task.attempt, task.failure_code) == (TaskStatus.FAILED, 1, "code_changed")
+    assert message == (
+        "the project version's `models` section is damaged, so this worker cannot tell which "
+        "types the project trusts; deploy the project again"
+    )
+    assert py.runner.tasks == []
+
+
+def test_a_model_task_without_a_version_is_a_forged_success(py: PyWorld) -> None:
+    """A model task succeeds only with a version of its own attempt, as an artifact task."""
+    py.deploy(table="models.churn", entry=_MODEL_ENTRY)
+    with py.world.session() as session:
+        environment_id = session.scalars(
+            select(Environment.id).where(Environment.name == "dev")
+        ).one()
+        session.add(
+            Namespace(id=uuid.uuid4(), environment_id=environment_id, path="models", properties={})
+        )
+        session.commit()
+    task, message = _fails(py, py.engine(_claims_a_version))
+    assert (task.status, task.attempt) == (TaskStatus.FAILED, 1)
+    assert message.startswith(_NO_VERSION)

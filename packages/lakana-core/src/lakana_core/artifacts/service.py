@@ -880,6 +880,17 @@ class ArtifactService:
         self._monotonic = monotonic or time.monotonic
         self._guard = ProtectedWriteGuard(session, authz)
 
+    @property
+    def storage(self) -> StorageResolver:
+        """The storage the service reads and writes through.
+
+        Returns
+        -------
+        StorageResolver
+            The resolver it was built with.
+        """
+        return self._storage
+
     @staticmethod
     def _securable(ref: TableRef) -> Securable:
         """Name the object authorization is asked about.

@@ -393,6 +393,48 @@ def register_secret(value: str) -> None:
         _state.secrets.update(secret_forms(value))
 
 
+@dataclass
+class ModelLog:
+    """What `lakana.log_metrics` and `lakana.log_params` collected during one model task.
+
+    Parameters
+    ----------
+    params
+        Each logged param's name to its value, in the order logged.
+    metrics
+        Each logged metric's name to its value, in the order logged.
+    """
+
+    params: dict[str, str | int | float | bool] = field(default_factory=dict)
+    metrics: dict[str, float] = field(default_factory=dict)
+
+
+_model_log: ModelLog | None = None
+
+
+def model_log() -> ModelLog | None:
+    """Return the log of the running model task.
+
+    Returns
+    -------
+    ModelLog or None
+        The log; `None` outside a task of an asset declared with ``output="model"``.
+    """
+    return _model_log
+
+
+def _set_model_log(log: ModelLog | None) -> None:
+    """Open or close the log of a model task (the harness only).
+
+    Parameters
+    ----------
+    log
+        A new log while the asset's function runs, `None` once the harness has read it.
+    """
+    global _model_log
+    _model_log = log
+
+
 def _set(state: _TaskState | None) -> None:
     """Set or clear the state (the harness only).
 

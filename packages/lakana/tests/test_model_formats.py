@@ -1,0 +1,275 @@
+"""The model formats: chosen by type, written by the library's own writer, with stand-in modules.
+
+No model library is in the workspace: each test registers a stand-in module in `sys.modules`
+and asserts the calls it got and the file written.
+"""
+
+from __future__ import annotations
+
+import pickle  # nosec B403 -- reads back the test's own file
+import sys
+import types
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from lakana._model_formats import (
+    FILES,
+    FORMAT_NEEDS_PACKAGE,
+    NO_SAFE_FORMAT,
+    UNTRUSTED_TYPES,
+    SavedModel,
+    choose_format,
+    save_model,
+)
+
+
+def _instance(module: str, name: str = "Model") -> object:
+    """Make an object whose class claims to come from a module.
+
+    Parameters
+    ----------
+    module
+        The class's `__module__`.
+    name
+        The class's name.
+
+    Returns
+    -------
+    object
+        An instance.
+    """
+    return type(name, (), {"__module__": module})()
+
+
+@pytest.mark.parametrize(
+    ("module", "expected"),
+    [
+        ("sklearn.pipeline", "skops"),
+        ("sklearn.linear_model._logistic", "skops"),
+        ("lightgbm.sklearn", "lightgbm"),
+        ("lightgbm.basic", "lightgbm"),
+        ("xgboost.core", "xgboost"),
+        ("xgboost.sklearn", "xgboost"),
+    ],
+)
+def test_choose_format_by_type(module: str, expected: str) -> None:
+    assert choose_format(_instance(module)) == expected
+
+
+@pytest.mark.parametrize("module", ["torch.nn", "sklearnx", "__main__", "pandas"])
+def test_a_model_of_no_known_library_has_no_safe_format(module: str) -> None:
+    with pytest.raises(ValueError) as refused:
+        choose_format(_instance(module, "Net"))
+    assert str(refused.value) == NO_SAFE_FORMAT.format(type="Net", module=module)
+    assert str(refused.value).startswith("Lakana has no safe format for a Net (from ")
+
+
+class _Skops:
+    """The calls a stand-in `skops.io` got."""
+
+    def __init__(self, untrusted: list[str]) -> None:
+        self.untrusted = untrusted
+        self.dumped: list[tuple[object, Path]] = []
+        self.asked: list[Path] = []
+
+    def module(self) -> types.ModuleType:
+        """Build the stand-in module.
+
+        Returns
+        -------
+        types.ModuleType
+            ``skops.io`` with `dump` and `get_untrusted_types`.
+        """
+        io = types.ModuleType("skops.io")
+
+        def dump(model: object, file: Path) -> None:
+            self.dumped.append((model, file))
+            Path(file).write_bytes(b"skops")
+
+        def get_untrusted_types(*, file: Path) -> list[str]:
+            self.asked.append(file)
+            return list(self.untrusted)
+
+        io.dump = dump  # ty: ignore[missing-attribute]
+        io.get_untrusted_types = get_untrusted_types  # ty: ignore[missing-attribute]
+        return io
+
+
+@pytest.fixture
+def skops(monkeypatch: pytest.MonkeyPatch) -> _Skops:
+    """Register a stand-in `skops.io` that trusts everything but `mypackage.Clip`.
+
+    Parameters
+    ----------
+    monkeypatch
+        Pytest's monkeypatch.
+
+    Returns
+    -------
+    _Skops
+        Its record of calls.
+    """
+    fake = _Skops(["mypackage.Clip"])
+    monkeypatch.setitem(sys.modules, "skops", types.ModuleType("skops"))
+    monkeypatch.setitem(sys.modules, "skops.io", fake.module())
+    return fake
+
+
+def _lightgbm() -> types.ModuleType:
+    """Build a stand-in `lightgbm` whose `Booster` writes a text file.
+
+    Returns
+    -------
+    types.ModuleType
+        The module.
+    """
+    module = types.ModuleType("lightgbm")
+
+    class Booster:
+        __module__ = "lightgbm.basic"
+
+        def save_model(self, filename: str) -> None:
+            Path(filename).write_text("tree\n")
+
+    module.Booster = Booster  # ty: ignore[missing-attribute]
+    return module
+
+
+def _xgboost() -> types.ModuleType:
+    """Build a stand-in `xgboost` whose classes write a JSON file.
+
+    Returns
+    -------
+    types.ModuleType
+        The module, with `Booster`, `XGBClassifier`, `XGBRegressor` and `XGBRanker`.
+    """
+    module = types.ModuleType("xgboost")
+
+    class _Writes:
+        def save_model(self, fname: str) -> None:
+            Path(fname).write_text(f'{{"class": "{type(self).__name__}"}}')
+
+    for name in ("Booster", "XGBClassifier", "XGBRegressor", "XGBRanker"):
+        setattr(module, name, type(name, (_Writes,), {"__module__": "xgboost.core"}))
+    return module
+
+
+def test_save_model_calls_the_librarys_own_writer(
+    skops: _Skops, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    pipeline = _instance("sklearn.pipeline", "Pipeline")
+    saved = save_model(pipeline, "skops", tmp_path, skops_trusted=["mypackage.Clip"])
+    assert saved == SavedModel(
+        "model.skops", "skops", "scikit-learn", None, "sklearn.pipeline.Pipeline"
+    )
+    assert skops.dumped == [(pipeline, tmp_path / "model.skops")]
+    assert skops.asked == [tmp_path / "model.skops"]
+    assert (tmp_path / "model.skops").read_bytes() == b"skops"
+
+    lightgbm = _lightgbm()
+    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm)
+    booster = lightgbm.Booster()
+    wrapper = _instance("lightgbm.sklearn", "LGBMClassifier")
+    wrapper.booster_ = booster  # ty: ignore[missing-attribute]
+    for given, directory in ((booster, tmp_path / "a"), (wrapper, tmp_path / "b")):
+        directory.mkdir()
+        saved = save_model(given, "lightgbm", directory, skops_trusted=())
+        assert saved == SavedModel("model.txt", "lightgbm", "lightgbm", None, "lightgbm.Booster")
+        assert (directory / "model.txt").read_text() == "tree\n"
+
+    xgboost = _xgboost()
+    monkeypatch.setitem(sys.modules, "xgboost", xgboost)
+    for name in ("XGBClassifier", "XGBRegressor", "XGBRanker", "Booster"):
+        directory = tmp_path / name
+        directory.mkdir()
+        saved = save_model(getattr(xgboost, name)(), "xgboost", directory, skops_trusted=())
+        assert saved == SavedModel("model.json", "xgboost", "xgboost", None, f"xgboost.{name}")
+        assert (directory / "model.json").read_text() == f'{{"class": "{name}"}}'
+    subclass = type("MyClassifier", (xgboost.XGBClassifier,), {"__module__": "mine"})()
+    subclass.get_booster = lambda: xgboost.Booster()
+    (tmp_path / "sub").mkdir()
+    saved = save_model(subclass, "xgboost", tmp_path / "sub", skops_trusted=())
+    assert saved.model_class == "xgboost.Booster"
+    assert (tmp_path / "sub" / "model.json").read_text() == '{"class": "Booster"}'
+
+
+def test_pickle_is_written_with_protocol_5(tmp_path: Path) -> None:
+    model = {"weights": [1, 2, 3]}
+    saved = save_model(model, "pickle", tmp_path, skops_trusted=())
+    assert saved == SavedModel("model.pkl", "pickle", None, None, "builtins.dict")
+    data = (tmp_path / "model.pkl").read_bytes()
+    assert data[:2] == b"\x80\x05"
+    assert pickle.loads(data) == model  # nosec B301 -- the test's own file
+    assert FILES == {
+        "skops": "model.skops",
+        "lightgbm": "model.txt",
+        "xgboost": "model.json",
+        "pickle": "model.pkl",
+    }
+
+
+def test_untrusted_skops_types_are_refused_in_words(skops: _Skops, tmp_path: Path) -> None:
+    skops.untrusted = ["mypackage.Clip", "other.Scaler"]
+    with pytest.raises(ValueError) as refused:
+        save_model(
+            _instance("sklearn.pipeline"), "skops", tmp_path, skops_trusted=["mypackage.Clip"]
+        )
+    assert str(refused.value) == (
+        "the model holds types that skops loads only when trusted: other.Scaler. If you trust "
+        "them, add them to models.skops_trusted in lakana.yaml and deploy; otherwise build the "
+        "model from types skops knows"
+    )
+    assert str(refused.value) == UNTRUSTED_TYPES.format(types="other.Scaler")
+    assert not (tmp_path / "model.skops").exists()
+
+
+@pytest.mark.parametrize(
+    ("format", "module", "package"),
+    [
+        ("skops", "skops.io", "skops"),
+        ("lightgbm", "lightgbm", "lightgbm"),
+        ("xgboost", "xgboost", "xgboost"),
+    ],
+)
+def test_a_missing_library_is_named(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, format: str, module: str, package: str
+) -> None:
+    monkeypatch.setitem(sys.modules, module, None)
+    with pytest.raises(ValueError) as refused:
+        save_model(_instance("sklearn.pipeline"), format, tmp_path, skops_trusted=())
+    assert str(refused.value) == FORMAT_NEEDS_PACKAGE.format(format=format, package=package)
+    assert str(refused.value) == (
+        f"format {format!r} needs the package {package}, which the task environment cannot "
+        f"import; add {package} to the project's dependencies and run `uv lock`"
+    )
+
+
+@pytest.mark.parametrize(("format", "library"), [("lightgbm", "LightGBM"), ("xgboost", "XGBoost")])
+def test_a_booster_format_given_another_model_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, format: str, library: str
+) -> None:
+    monkeypatch.setitem(sys.modules, "lightgbm", _lightgbm())
+    monkeypatch.setitem(sys.modules, "xgboost", _xgboost())
+    with pytest.raises(ValueError) as refused:
+        save_model(_instance("sklearn.svm", "SVC"), format, tmp_path, skops_trusted=())
+    assert str(refused.value) == (
+        f"format {format!r} stores a {library} model, but the asset returned a SVC (from "
+        f"sklearn.svm); return the {library} model itself, or choose another format"
+    )
+
+
+def test_the_library_version_is_read_when_installed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    versions: dict[str, Any] = {"lightgbm": "4.5.0"}
+
+    def version(name: str) -> str:
+        return versions[name]
+
+    lightgbm = _lightgbm()
+    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm)
+    monkeypatch.setattr("importlib.metadata.version", version)
+    saved = save_model(lightgbm.Booster(), "lightgbm", tmp_path, skops_trusted=())
+    assert (saved.library, saved.library_version) == ("lightgbm", "4.5.0")

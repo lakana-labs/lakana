@@ -33,8 +33,8 @@ _TRAINING = {
         "spine": "silver.customers",
         "time": "as_of",
         "features": [
-            {"table": "gold.usage", "key": ["customer_id"], "time": "day", "columns": None},
-            {"table": "gold.base", "key": ["customer_id"], "time": None, "columns": None},
+            {"table": "gold.usage", "key": ["customer_id"], "time": "day", "columns": ["minutes"]},
+            {"table": "gold.base", "key": ["customer_id"], "time": None, "columns": ["plan"]},
         ],
     }
 }

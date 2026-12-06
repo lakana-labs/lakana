@@ -32,6 +32,7 @@ from lakana_core.projects.manifest import (
     LISTS_CHECKS,
     MANIFEST_VERSION,
     MEASURES_VERSION,
+    ML_MODELS_VERSION,
     MODEL_VERSION,
     NOTIFY_VERSION,
     TEXTS_VERSION,
@@ -63,6 +64,7 @@ from lakana_core.projects.manifest import (
     manifest_layers,
     manifest_lock_sha256,
     manifest_main_language,
+    manifest_models_config,
     manifest_python,
     manifest_tables,
     python_entry,
@@ -71,7 +73,11 @@ from lakana_core.projects.manifest import (
 from lakana_core.projects.model_checks import generated_checks
 from lakana_core.projects.parse import ParsedAsset
 from lakana_core.projects.point_in_time import FeatureJoin
-from lakana_core.projects.project_config import ResolvedProjectConfig, parse_project_config
+from lakana_core.projects.project_config import (
+    ModelsConfig,
+    ResolvedProjectConfig,
+    parse_project_config,
+)
 from lakana_core.projects.training_sets import ResolvedTrainingSet
 
 
@@ -191,7 +197,9 @@ def test_manifest_pins_every_field() -> None:
         ],
         "edges": [],
         "external_inputs": ["bronze.raw"],
-        "config": config.model_dump(mode="json", exclude={"jobs", "health", "secrets_scan"}),
+        "config": config.model_dump(
+            mode="json", exclude={"jobs", "health", "secrets_scan", "models"}
+        ),
     }
 
 
@@ -559,7 +567,8 @@ def test_a_python_entry_records_decimals_and_the_manifest_version_is_unchanged(
     asset = dataclasses.replace(_python_asset(), decimals=decimals)
     manifest = build_manifest([asset], build_graph([asset]), ResolvedProjectConfig())
     assert manifest["version"] == VERSION_WITHOUT_CHECKS == 3
-    assert MANIFEST_VERSION == BATCHES_VERSION == 16
+    assert MANIFEST_VERSION == ML_MODELS_VERSION == 17
+    assert BATCHES_VERSION == 16
     assert FEATURES_VERSION == 15
     assert HEALTH_VERSION == 14
     assert manifest["assets"][0]["decimals"] == decimals
@@ -1159,7 +1168,8 @@ def test_texts_raise_the_version_only_when_used() -> None:
         translations={"gold.a": {"fr": {"label": "A"}}},
     )
     assert translated["assets"][0]["metadata"]["translations"] == {"fr": {"label": "A"}}
-    assert MANIFEST_VERSION == BATCHES_VERSION == 16
+    assert MANIFEST_VERSION == ML_MODELS_VERSION == 17
+    assert BATCHES_VERSION == 16
     assert FEATURES_VERSION == 15
     assert HEALTH_VERSION == 14
     assert GLOSSARY_VERSION == 13
@@ -1870,7 +1880,7 @@ def test_a_batched_asset_is_recorded_and_read_back() -> None:
     asset = _batched_asset()
     manifest = build_manifest([asset], build_graph([asset]), ResolvedProjectConfig())
     entry = manifest["assets"][0]
-    assert manifest["version"] == BATCHES_VERSION == MANIFEST_VERSION == 16
+    assert manifest["version"] == BATCHES_VERSION == 16
     assert manifest["checks"] == []
     assert 16 in LISTS_CHECKS
     assert entry["batched"] == {"obs": {"rows": 5000}}
@@ -1996,3 +2006,72 @@ def test_entry_output_reads_model(entry: dict[str, object], output: str, keep: i
     assert entry_keep_versions(entry) == keep
     manifest = {"assets": [{"table": "models.churn", **entry}]}
     assert manifest_artifacts(manifest) == ({"models.churn"} if output == "model" else set())
+
+
+def _model_asset() -> ParsedAsset:
+    """Build `gold.churn_model`, trained on `silver.clean`.
+
+    Returns
+    -------
+    ParsedAsset
+        A Python asset with ``output="model"`` that keeps two versions.
+    """
+    return dataclasses.replace(
+        _python_asset(), table="gold.churn_model", output="model", keep_versions=2
+    )
+
+
+def test_a_model_project_deploys_manifest_17() -> None:
+    asset = _model_asset()
+    manifest = build_manifest([asset], build_graph([asset]), ResolvedProjectConfig())
+    entry = manifest["assets"][0]
+    assert manifest["version"] == ML_MODELS_VERSION == MANIFEST_VERSION == 17
+    assert 17 in LISTS_CHECKS
+    assert manifest["checks"] == []
+    assert entry["output"] == "model"
+    assert entry["keep_versions"] == 2
+    assert entry["materialize"] == entry["write_mode"] == entry["first_write_mode"] == "artifact"
+    assert entry_output(entry) == "model"
+    assert "models" not in manifest
+    assert "models" not in manifest["config"]
+    assert manifest_models_config(manifest) == ModelsConfig()
+
+
+def test_models_config_is_recorded_only_when_declared() -> None:
+    config = ResolvedProjectConfig(
+        models=ModelsConfig(skops_trusted=("mypackage.Clip",), load_pickle=("gold.m",))
+    )
+    assets = [make_asset("silver.a", ("bronze.events",))]
+    manifest = build_manifest(assets, build_graph(assets), config)
+    assert manifest["version"] == ML_MODELS_VERSION
+    assert manifest["models"] == {"skops_trusted": ["mypackage.Clip"], "load_pickle": ["gold.m"]}
+    assert "models" not in manifest["config"]
+    assert manifest_models_config(manifest) == config.models
+
+
+def test_a_project_without_models_keeps_its_version() -> None:
+    assets = [_python_asset(), make_asset("silver.clean")]
+    manifest = build_manifest(assets, build_graph(assets), ResolvedProjectConfig())
+    assert manifest["version"] == VERSION_WITHOUT_CHECKS
+    assert "models" not in manifest
+    assert "models" not in manifest["config"]
+    batched = _batched_asset()
+    assert (
+        build_manifest([batched], build_graph([batched]), ResolvedProjectConfig())["version"]
+        == BATCHES_VERSION
+    )
+
+
+def test_models_outrank_batches() -> None:
+    assets = [_batched_asset(), _model_asset()]
+    manifest = build_manifest(assets, build_graph(assets), ResolvedProjectConfig())
+    assert manifest["version"] == ML_MODELS_VERSION
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [None, "x", {"models": "x"}, {"models": {"skops_trusted": ["not a type"]}}, {"models": []}],
+    ids=repr,
+)
+def test_a_damaged_models_section_reads_as_none(manifest: object) -> None:
+    assert manifest_models_config(manifest) is None

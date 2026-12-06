@@ -14,9 +14,117 @@ versions with numbers, files, a run and a commit, and its file is downloaded wit
 `lakana artifact download` like any artifact's. What makes it a model is the record, and who may
 store it.
 
-Training a model in a Python asset, `@asset(output="model")` with `lakana.Model`, is being added
-in a later release, together with loading a model and scoring with it. Until then no model
-version exists, and the routes below list none.
+A Python asset trains a model with `@asset(output="model")` and returns `lakana.Model`
+([Storing a version](#storing-a-version)). Loading a model in a scoring asset, and scoring with
+its features, comes in a later release; until then a model's file is read with
+`lakana artifact download`.
+
+## Storing a version
+
+An asset declared with `output="model"` returns the trained model wrapped in `lakana.Model`. Each
+run stores it as the model's next version, with its record:
+
+```python
+import polars as pl
+from sklearn.linear_model import LogisticRegression
+
+import lakana
+from lakana import asset
+
+
+@asset(
+    inputs={
+        "train": lakana.training_set(
+            spine="gold.churn_spine", features=["gold.customer_features"]
+        )
+    },
+    output="model",
+    keep_versions=10,
+)
+def churn_model(train: pl.DataFrame) -> lakana.Model:
+    """Who is likely to stop ordering in the next 30 days."""
+    features = ["tenure_days", "orders_90d"]
+    model = LogisticRegression(C=1.0).fit(train.select(features), train["churned"])
+    lakana.log_metrics(train_accuracy=model.score(train.select(features), train["churned"]))
+    return lakana.Model(model, params={"C": 1.0}, features=features)
+```
+
+A model asset follows every rule of an [artifact asset](artifacts.md): no table arguments
+(`write`, `key`, `kind`, `columns` and the rest are refused with the artifact's words),
+`keep_versions` allowed, the same layer rules, and no `yield`. Its name is the model's name. What
+is different: the function returns `lakana.Model(...)` instead of a path, `lakana.output_dir()`
+is not available in it, and the version is stored with its record.
+
+**`lakana.Model(model, *, params=None, format=None, features=None)`**
+
+| Argument | What it is |
+|---|---|
+| `model` | The trained model. |
+| `params` | The training settings to record, by name. Each value is a text of at most 1,000 characters, a whole number, a finite number or `True`/`False`. |
+| `format` | `skops`, `lightgbm`, `xgboost` or `pickle`. Leave it out to choose by the model's type. |
+| `features` | The columns the model takes, in order. Leave it out to take every feature column of the asset's one training set; name them to take fewer, or with several training sets, or without one. |
+
+`lakana.Model` checks what the server would refuse (the format, each param's name and value, a
+list of distinct feature names) and raises `ValueError` inside the function, so the traceback
+points at the line.
+
+**Formats.** The format is chosen by the package the model's class was defined in, never by
+reading the model:
+
+| The model comes from | Format | The file of the version |
+|---|---|---|
+| scikit-learn (an estimator or a pipeline) | `skops` | `model.skops` |
+| LightGBM (a `Booster`, or a scikit-learn wrapper such as `LGBMClassifier`, stored as its booster) | `lightgbm` | `model.txt` |
+| XGBoost (a `Booster`, `XGBClassifier`, `XGBRegressor` or `XGBRanker`) | `xgboost` | `model.json` |
+| anything else, with `format="pickle"` | `pickle` | `model.pkl` |
+
+The file is exactly what the library reads back, so `lakana artifact download` gives a file you
+can load yourself. A LightGBM scikit-learn wrapper comes back as a `lightgbm.Booster` (`predict`
+works, `predict_proba` does not); an XGBoost scikit-learn class comes back as its own class.
+`pickle` marks the version `runs_code: true`: loading it runs code the file carries, so store a
+model as pickle only when no safe format fits.
+
+Lakana brings no model library: list `skops` (with `scikit-learn`), `lightgbm` or `xgboost` in
+your project's own dependencies, next to `lakana[assets]`. A format whose library the task cannot
+import fails the run, naming the package to add.
+
+**Types skops does not trust.** skops loads only the types it knows. A model that holds a type of
+your own (a transformer in your `src/`, for example) is refused when it is stored, unless your
+`lakana.yaml` lists it under [`models.skops_trusted`](lakana-yaml.md#models). The consumer checks
+the list of its own project again before it loads the file.
+
+**Metrics and params while the function runs.** `lakana.log_metrics({"auc": 0.91})` (or
+`lakana.log_metrics(auc=0.91)`) and `lakana.log_params(...)` record values on the version the task
+stores. Each name may be given once per run: a metric logged twice, or a param given both in
+`log_params` and in `Model(params=...)`, is refused. They are available only while a model
+asset's function runs as a task.
+
+**What is recorded without further code.** The record of [What a version
+records](#what-a-version-records): the training set's tables with the snapshots its reads saw, the
+feature list with each column's type as the training set's result had it (a feature without a
+training set has the type `null`), the format, library, version and class, the params and
+metrics, and the version's run and commit. A feature table taken whole (`features=["gold.t"]`)
+is read with its columns named, as the catalog lists them when the task starts, and the record
+names exactly those columns.
+
+**What fails, and how.** Each message is the task's error, at the phase shown:
+
+| Message | Phase | What to do |
+|---|---|---|
+| `an asset with output="model" returns lakana.Model(...), got <type>` | `validate` | Return `lakana.Model(model, ...)`. |
+| `Lakana has no safe format for a <type> (from <module>); convert it to a scikit-learn, LightGBM or XGBoost model, or store it with lakana.Model(model, format="pickle"), which marks the version as code that runs when it is loaded` | `validate` | Use a model of one of those libraries, or opt into pickle. |
+| ``format '<format>' needs the package <package>, which the task environment cannot import; add <package> to the project's dependencies and run `uv lock` `` | `validate` | Add the package and lock again. |
+| `format '<format>' stores a <library> model, but the asset returned a <type> (from <module>); return the <library> model itself, or choose another format` | `validate` | Return the model the format stores, or leave `format` out. |
+| `the model holds types that skops loads only when trusted: <types>. If you trust them, add them to models.skops_trusted in lakana.yaml and deploy; otherwise build the model from types skops knows` | `validate` | List the types, or use types skops knows. |
+| `features= names <names>, which training set '<parameter>' does not give; name columns of its feature tables: <columns>` | `validate` | Name columns of the training set's feature tables. |
+| `features= names <names>, which none of the training sets gives; name columns of their feature tables: <columns>` | `validate` | The same, with several training sets. |
+| `the asset has <count> training sets; say which columns the model uses with lakana.Model(model, features=[...])` | `validate` | Name the features. |
+| `param '<name>' is given twice; log each param once per run` | `validate` (or `function`, from `log_params`) | Give each param once. |
+| `lakana.log_metrics() and lakana.log_params() are available only while an asset declared with output="model" runs as a task` | `function` | Log only inside a model asset. |
+| A refusal of the server ([Who may store a version](#who-may-store-a-version)) | `upload` | As the refusal says. A refusal that another attempt may not meet (the columns of a read not found, storage not reachable) is retried; the others fail the run. |
+
+The upload phase follows the rules of an artifact's upload (the commit is retried while its answer
+is lost, and a refused upload is withdrawn).
 
 ## What a version records
 
@@ -69,7 +177,11 @@ training set, its spine and feature tables). A read the record leaves out is cou
 input whose tables it read. A single query across two inputs (a join of both) cannot be recorded
 under either; it is counted only for `restricted` and the lineage, as is a left-out read that fits
 several inputs. A training set must name the tables, and each feature table the key
-and time column, that the deployed project version records for it.
+and time column, that the deployed project version records for it, and the columns the read took:
+those the training set names, in that order, or for a feature table taken whole every column but
+its key and time that the table had at the snapshot the run's read saw. A column added to the
+table after the read does not count, so a table that grows during a long training is no reason
+to refuse the version.
 The refusals:
 
 | Refusal | When |
@@ -78,6 +190,9 @@ The refusals:
 | ``Parameter `<name>` is not an input or a training set the deployed asset declares; a model records only the reads of its own inputs.`` | The record names reads of a parameter the asset does not declare. |
 | ``Query run <id> read <table>, which input `<parameter>` does not read; record each read under the input it read.`` | A read is recorded under an input whose tables it did not read. |
 | ``Training set `<parameter>` names other tables than the deployed project version records for it; deploy again and rerun.`` | The spine, the time column, the feature tables, or a feature table's key or time column differ from the deployed ones. |
+| ``Training set `<parameter>`: feature table `<table>` gave its read other columns than the record names for it; a model records the columns its training read took.`` | A feature table's columns differ, in names or order, from those the training set names, or for a table taken whole from those it had at the read's snapshot. |
+| ``Training set `<parameter>`: the columns feature table `<table>` had when this task read it cannot be found (its snapshot is gone, or no read of this task saw it); run the asset again.`` | 409. The snapshot the read saw has been expired since, no read of the run saw the table, or the run may no longer read it. The harness retries the task. |
+| ``The columns of feature table `<table>` could not be read (storage error); run the asset again.`` | 503. The table's metadata could not be read; the harness retries the task. |
 | ``Task '<asset>' trains a model and stores its versions with their training record; this task's lakana package is older than the server. Lock the project with the lakana of the server's release and deploy again.`` | A model task used the plain artifact commit. |
 | `format must be one of skops, lightgbm, xgboost or pickle, not <value>.` | An unknown format. |
 | `model_class <value> is not one Lakana restores for format xgboost; it restores xgboost.Booster, xgboost.XGBClassifier, xgboost.XGBRegressor and xgboost.XGBRanker.` | An XGBoost class outside that list. |

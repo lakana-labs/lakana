@@ -150,7 +150,7 @@ def render_page(lines: list[str], source: str = "the Typer app") -> str:
     return "\n".join([*lines[:2], *_generated_note(source), *lines[2:]]).rstrip("\n") + "\n"
 
 
-ACRONYMS = {"ci": "CI", "api": "API", "sql": "SQL", "sdk": "SDK", "oidc": "OIDC"}
+ACRONYMS = {"ci": "CI", "api": "API", "sql": "SQL", "sdk": "SDK", "oidc": "OIDC", "ml": "ML"}
 """Words a title spells in capitals."""
 
 

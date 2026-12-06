@@ -1568,6 +1568,22 @@ def test_an_artifact_outcome_logs_its_version_and_no_rows_or_snapshot(world: Wor
     assert "None" not in log
 
 
+def test_a_model_outcome_logs_a_model_version(world: World) -> None:
+    _start(world)
+    claimed = _claim(world)
+    engine = _engine(world)
+    with world.session() as session:
+        tasks_module._finish(
+            session,
+            engine,
+            claimed,
+            TaskOutcome(None, None, "dev", None, artifact_version=4, version_of="model"),
+        )
+    log = _log(world, claimed.run_id, "silver.clean")
+    assert "  model version: 4" in log
+    assert "artifact version" not in log
+
+
 def test_a_sql_asset_whose_name_is_an_artifact_is_refused_with_the_next_step(world: World) -> None:
     """Point 8, the SQL path (`tasks._prepare` bypasses `submit_write`): the catalog refuses."""
     with world.session() as session:
@@ -1653,12 +1669,12 @@ def test_a_sql_task_of_a_manifest_of_a_version_up_to_the_current_one_still_runs(
 
 @pytest.mark.parametrize(
     ("declared", "status"),
-    [(15, TaskStatus.SUCCEEDED), (16, TaskStatus.SUCCEEDED), (17, TaskStatus.FAILED)],
+    [(16, TaskStatus.SUCCEEDED), (17, TaskStatus.SUCCEEDED), (18, TaskStatus.FAILED)],
 )
-def test_a_manifest_of_version_16_is_accepted_and_17_is_refused(
+def test_a_manifest_of_version_17_is_accepted_and_18_is_refused(
     world: World, declared: int, status: TaskStatus
 ) -> None:
-    """Version 16 is what batched inputs or a yielding asset get; 17 is a future one's."""
+    """Version 17 is what a model asset or `models:` gets; 18 is a future one's."""
     _start(world)
     with world.session() as session:
         version = session.get(JobVersion, world.version_id)

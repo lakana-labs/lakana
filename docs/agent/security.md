@@ -2887,9 +2887,20 @@ artifact store (M5c2b)" holds for a model's files: a model is an artifact whose 
    reads' snapshots become `inputs_json[parameter]["snapshots"]`. Nothing the record says about
    snapshots or policies is read.
 5. The training sets: each recorded one must have the deployed spine, time and feature tables,
-   each feature table with the deployed key and time (`MODEL_TRAINING_SET_CHANGED`). Its
-   `columns` are bounded (`MAX_FEATURES`, keys `MAX_KEY_COLUMNS`) but compared only once the
-   deploy resolves whole tables.
+   each feature table with the deployed key and time (`MODEL_TRAINING_SET_CHANGED`). Then
+   `_check_training_columns`: each feature table's `columns` must equal, in order, the columns
+   the deployed `FeatureJoin` names, or for a table taken whole the columns the table had at the
+   snapshot the attempt's read saw (`columns_at_snapshot`, the snapshot's schema; for a read that
+   saw no snapshot or a view, the table as described now), without its key, time or a history
+   table's added columns (`whole_table_columns`, the function the worker builds the model task's
+   read with). A mismatch is `MODEL_FEATURE_COLUMNS` (422); a snapshot not found, a table no read
+   saw or the task may no longer read is `MODEL_FEATURE_COLUMNS_UNKNOWN` (409); an `OSError`
+   reading metadata is `StorageUnavailableError` (503). The harness retries the last two. Pins:
+   `test_a_feature_tables_columns_other_than_the_manifests_are_refused`,
+   `test_a_whole_feature_table_is_judged_by_the_snapshot_its_read_saw`,
+   `test_a_feature_table_whose_read_snapshot_is_gone_is_refused_for_another_attempt`,
+   `test_a_feature_table_read_without_a_snapshot_is_judged_as_it_is_now`,
+   `test_a_feature_table_that_cannot_be_read_now_is_refused_for_another_attempt`.
 6. `ArtifactService._commit_version`: the guard, the lock, numbering, the manifest write,
    `ARTIFACT_VERSION_ADDED`, then `on_commit` adds the `MlModelVersion` row and
    `MODEL_VERSION_ADDED` in the same transaction, then `keep_versions` pruning. A repeated commit

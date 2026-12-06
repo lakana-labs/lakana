@@ -29,6 +29,7 @@ import pytest
 from descriptor_watch import watch_opened_descriptors
 
 from lakana import _artifact_harness, _usage, assets, runner
+from lakana import context as lakana_context
 from lakana._artifact_harness import InvalidResult, WorkspaceError
 from lakana._artifact_manifest import (
     ManifestError,
@@ -62,6 +63,7 @@ from lakana.runner import (
     MAX_ERROR_MESSAGE_CHARS,
     TRAINING_SET_DUPLICATE,
     AssetLoadError,
+    FeatureColumns,
     TaskDescription,
     TrainingSetRead,
     _import_dependencies,
@@ -97,6 +99,7 @@ class _Run:
 
     table: pa.Table | Exception | list[pa.Table | Exception]
     waited: list[float | None] = field(default_factory=list)
+    id: str = "00000000-0000-4000-8000-000000000000"
 
     def wait(self, timeout: float | None = None) -> SimpleNamespace:
         """Record the timeout; raise a scripted failure.
@@ -185,7 +188,7 @@ class _Queries:
         """
         self.submitted.append((sql, environment))
         self.batch_rows.append(batch_rows)
-        run = _Run(self.results[sql])
+        run = _Run(self.results[sql], id=f"00000000-0000-4000-8000-{len(self.runs):012d}")
         self.runs.append(run)
         return run
 
@@ -434,6 +437,66 @@ class _Tables:
         return result
 
 
+class _Models:
+    """A fake `client.models`: stores through the fake artifacts and keeps each record.
+
+    Parameters
+    ----------
+    artifacts
+        The fake artifacts resource, whose upload scans and records the file.
+    """
+
+    def __init__(self, artifacts: _Artifacts) -> None:
+        self.artifacts = artifacts
+        self.records: list[dict[str, Any]] = []
+        self.refusal: Exception | None = None
+
+    def store(
+        self,
+        environment: str,
+        qualified_name: str,
+        path: Path,
+        *,
+        record: Mapping[str, object],
+        dir_fd: int,
+        **options: object,
+    ) -> SimpleNamespace:
+        """Record the record and store the file as the fake artifact upload does.
+
+        Parameters
+        ----------
+        environment
+            The environment.
+        qualified_name
+            The model.
+        path
+            The file's name in the directory `dir_fd` names.
+        record
+            The training record.
+        dir_fd
+            The pinned directory.
+        **options
+            `sources`.
+
+        Returns
+        -------
+        SimpleNamespace
+            A model version whose `artifact` is what the fake upload returns.
+
+        Raises
+        ------
+        Exception
+            The configured refusal.
+        """
+        self.records.append(json.loads(json.dumps(record)))
+        if self.refusal is not None:
+            raise self.refusal
+        artifact = self.artifacts.upload(
+            environment, qualified_name, path, dir_fd=dir_fd, **options
+        )
+        return SimpleNamespace(artifact=artifact)
+
+
 class _Client:
     """A fake SDK client.
 
@@ -451,6 +514,7 @@ class _Client:
         self.queries = queries
         self.tables = tables
         self.artifacts = artifacts
+        self.models = _Models(artifacts)
         self.built_with: tuple[tuple[object, ...], dict[str, object]] | None = None
 
     def close(self) -> None:
@@ -3291,14 +3355,15 @@ _ARTIFACT_INPUT = {
 @pytest.mark.parametrize(
     ("overrides", "fragment"),
     [
-        ({"version": 1}, "expected a version 2, 3, 4, 5 or 6 document"),
-        ({"version": 7}, "expected a version 2, 3, 4, 5 or 6 document"),
-        ({"version": 2.0}, "expected a version 2, 3, 4, 5 or 6 document"),
-        ({"version": True}, "expected a version 2, 3, 4, 5 or 6 document"),
-        ({"version": "2"}, "expected a version 2, 3, 4, 5 or 6 document"),
-        ({"output": "model"}, "output must be 'table' or 'artifact'"),
-        ({"output": None}, "output must be 'table' or 'artifact'"),
-        ({"output": ["table"]}, "output must be 'table' or 'artifact'"),
+        ({"version": 1}, "expected a version 2, 3, 4, 5, 6 or 7 document"),
+        ({"version": 8}, "expected a version 2, 3, 4, 5, 6 or 7 document"),
+        ({"version": 2.0}, "expected a version 2, 3, 4, 5, 6 or 7 document"),
+        ({"version": True}, "expected a version 2, 3, 4, 5, 6 or 7 document"),
+        ({"version": "2"}, "expected a version 2, 3, 4, 5, 6 or 7 document"),
+        ({"output": "model"}, "output 'model' comes in a version 7 document, and only it"),
+        ({"output": "models"}, "output must be 'table', 'artifact' or 'model'"),
+        ({"output": None}, "output must be 'table', 'artifact' or 'model'"),
+        ({"output": ["table"]}, "output must be 'table', 'artifact' or 'model'"),
         ({"input_kinds": {"obs": "blob"}}, "input_kinds must map each input"),
         ({"input_kinds": {"obs": ["table"]}}, "input_kinds must map each input"),
         ({"input_kinds": {}}, "input_kinds must map each input"),
@@ -3611,15 +3676,15 @@ def test_a_description_may_leave_decimals_out(world: _World) -> None:
     assert parse_description(world.description(decimals=None)).decimals is None
 
 
-def test_the_harness_reads_versions_2_to_6() -> None:
+def test_the_harness_reads_versions_2_to_7() -> None:
     """`decimals`, read with a default on both sides, needed no new version; the write mode did.
 
     A worker sends version 3 only to an asset that uses its fields, version 4 only to a history
-    asset, version 5 only to an asset with a training set and version 6 only to an asset that
-    reads or writes in batches, so a harness of the previous release keeps running every other
-    asset.
+    asset, version 5 only to an asset with a training set, version 6 only to an asset that
+    reads or writes in batches and version 7 only to an asset that trains a model, so a harness
+    of the previous release keeps running every other asset.
     """
-    assert DESCRIPTION_VERSIONS == (2, 3, 4, 5, 6)
+    assert DESCRIPTION_VERSIONS == (2, 3, 4, 5, 6, 7)
 
 
 def _nested() -> pa.Table:
@@ -4708,7 +4773,7 @@ def test_a_version_3_description_is_parsed(world: _World) -> None:
         ({"connections": {"crm": "postgresql"}}, "connections must map each declared connection"),
         ({"connections": {"crm": {}}}, "connections must map each declared connection"),
         ({"connections": {"crm": {"kind": 3}}}, "connections must map each declared connection"),
-        ({"version": 7}, "expected a version 2, 3, 4, 5 or 6 document"),
+        ({"version": 8}, "expected a version 2, 3, 4, 5, 6 or 7 document"),
     ],
 )
 def test_a_version_3_description_checks_its_fields(
@@ -5319,7 +5384,7 @@ _TS_SHAPE = "training_sets must map each training set's parameter to its read"
             "a training set's parameter must not also be an input",
         ),
         ({"write": None}, "write must be 'replace', 'append', 'merge' or 'history'"),
-        ({"version": 4}, "training_sets is for a version 5 or 6 document only"),
+        ({"version": 4}, "training_sets is for a version 5, 6 or 7 document only"),
     ],
 )
 def test_a_version_5_description_checks_its_training_sets(
@@ -5577,7 +5642,7 @@ _BATCHED_SHAPE = "batched must map one input's parameter to the rows of one batc
         ({"yields": "yes"}, "yields must be true or false"),
         ({"yields": True, "write": "merge", "key": ["id"]}, "yields is for a replace or an append"),
         ({"yields": True, "output": "artifact"}, "yields is for a replace or an append"),
-        ({"version": 5}, "batched and yields are for a version 6 document only"),
+        ({"version": 5}, "batched and yields are for a version 6 or 7 document only"),
         ({"training_sets": None}, "training_sets must map"),
     ],
 )
@@ -5951,3 +6016,530 @@ def test_a_batched_read_that_fails_at_once_has_no_size_hint(world: _World) -> No
     record = world.record()
     assert (record["phase"], record["retryable"]) == ("inputs", False)
     assert record["message"] == "reading input 'obs' (silver.weather) failed: over 64 GiB"
+
+
+# --- Version 7: a model task ----------------------------------------------------------------
+
+_MODEL_FEATURES = [
+    {"table": "gold.segments", "key": ["customer_id"], "time": "day", "columns": ["segment"]}
+]
+
+
+def _v7(**overrides: object) -> dict[str, object]:
+    """Build a version 7 description of `models.churn`, training on `train`.
+
+    Parameters
+    ----------
+    **overrides
+        Keys to replace.
+
+    Returns
+    -------
+    dict
+        Overrides for `_World.run` and `_World.description`.
+    """
+    fields: dict[str, object] = {
+        **_v6("replace", batched={}, yields=False),
+        "version": 7,
+        "output": "model",
+        "table": "models.churn",
+        "skops_trusted": [],
+        "training_sets": {
+            "train": {
+                "sql": _TS_SQL,
+                "tables": _TS_TABLES,
+                "spine": "gold.spine",
+                "time": "at",
+                "features": _MODEL_FEATURES,
+            }
+        },
+    }
+    fields.update(overrides)
+    return {key: value for key, value in fields.items() if value is not None}
+
+
+_SKLEARN = """class Pipeline:
+    __module__ = "sklearn.pipeline"
+
+"""
+
+
+def _model_world(
+    world: _World,
+    monkeypatch: pytest.MonkeyPatch,
+    body: str,
+    *,
+    untrusted: tuple[str, ...] = (),
+) -> list[tuple[object, Path]]:
+    """Write a model asset reading `obs` and the training set `train`; stand in for skops.
+
+    Parameters
+    ----------
+    world
+        The world.
+    monkeypatch
+        Registers the stand-in `skops.io`.
+    body
+        The function's body.
+    untrusted
+        What the stand-in's `get_untrusted_types` reports.
+
+    Returns
+    -------
+    list
+        Each `skops.io.dump` call's model and file.
+    """
+    _training_world(world, body)
+    path = world.root / "assets" / "gold" / "scores.py"
+    text = path.read_text().replace("@asset(inputs=", "@asset(output='model', inputs=")
+    path.write_text(text.replace("\n\n\n@asset", "\n\n" + _SKLEARN + "\n@asset", 1))
+    world.client.artifacts = _Artifacts(_STORED)
+    world.client.models = _Models(world.client.artifacts)
+    dumped: list[tuple[object, Path]] = []
+    io_module = SimpleNamespace(
+        dump=lambda model, file: (
+            dumped.append((model, Path(file))),
+            Path(file).write_bytes(b"sk"),
+        ),
+        get_untrusted_types=lambda *, file: list(untrusted),
+    )
+    monkeypatch.setitem(sys.modules, "skops", SimpleNamespace(io=io_module))
+    monkeypatch.setitem(sys.modules, "skops.io", io_module)
+    return dumped
+
+
+def test_a_version_7_description_is_read(world: _World) -> None:
+    description = parse_description(world.description(**_v7(skops_trusted=["mine.Clip"])))
+    assert description.output == "model"
+    assert description.skops_trusted == ("mine.Clip",)
+    assert description.training_sets == {
+        "train": TrainingSetRead(
+            _TS_SQL,
+            tuple(_TS_TABLES),
+            "gold.spine",
+            "at",
+            (FeatureColumns("gold.segments", ("customer_id",), "day", ("segment",)),),
+        )
+    }
+    assert 7 in DESCRIPTION_VERSIONS
+    without = parse_description(world.description(**_v7(training_sets=None)))
+    assert without.training_sets == {}
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"version": 6}, "output 'model' comes in a version 7 document, and only it"),
+        ({"output": "artifact"}, "output 'model' comes in a version 7 document, and only it"),
+        ({"skops_trusted": "mine.Clip"}, "skops_trusted must be a list of type names"),
+        ({"skops_trusted": [""]}, "skops_trusted must be a list of type names"),
+        ({"skops_trusted": 3}, "skops_trusted must be a list of type names"),
+        (
+            {
+                "training_sets": {
+                    "train": {"sql": _TS_SQL, "tables": _TS_TABLES, "spine": "gold.spine"}
+                }
+            },
+            "a version 7 training set must name its spine",
+        ),
+        (
+            {
+                "training_sets": {
+                    "train": {
+                        "sql": _TS_SQL,
+                        "tables": _TS_TABLES,
+                        "spine": "gold.spine",
+                        "time": "at",
+                        "features": [{"table": "gold.segments", "key": [], "time": None}],
+                    }
+                }
+            },
+            "a version 7 training set must name its spine",
+        ),
+        (
+            {
+                "training_sets": {
+                    "train": {
+                        "sql": _TS_SQL,
+                        "tables": _TS_TABLES,
+                        "spine": "gold.spine",
+                        "time": "at",
+                        "features": [
+                            {"table": "gold.segments", "key": [], "time": None, "columns": ["a"]}
+                        ],
+                    }
+                }
+            },
+            "a version 7 training set must name its spine",
+        ),
+        (
+            {
+                "training_sets": {
+                    "train": {
+                        "sql": _TS_SQL,
+                        "tables": _TS_TABLES,
+                        "spine": "gold.spine",
+                        "time": "at",
+                        "features": "x",
+                    }
+                }
+            },
+            "a version 7 training set must name its spine",
+        ),
+    ],
+)
+def test_a_malformed_version_7_description_is_refused(
+    world: _World, overrides: dict[str, object], message: str
+) -> None:
+    fields = _v7(**overrides)
+    if fields["version"] == 6:
+        fields.pop("skops_trusted")
+    with pytest.raises(ValueError, match=re.escape(message)):
+        parse_description(world.description(**fields))
+
+
+def test_skops_trusted_belongs_to_version_7_only(world: _World) -> None:
+    with pytest.raises(ValueError, match="skops_trusted is for a version 7 document only"):
+        parse_description(world.description(skops_trusted=[]))
+
+
+def test_a_model_is_saved_and_stored_with_its_record(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dumped = _model_world(
+        world,
+        monkeypatch,
+        "lakana.log_metrics(auc=0.9)\n"
+        "lakana.log_params(depth=3)\n"
+        "return lakana.Model(Pipeline(), params={'C': 1.0})",
+    )
+    assert world.run(**_v7()) == 0, world.record()
+    assert world.record() == {
+        "status": "succeeded",
+        "output": "model",
+        "version": 7,
+        "manifest_sha256": "c" * 64,
+    }
+    ((model, file),) = dumped
+    assert type(model).__name__ == "Pipeline"
+    assert file.name == "model.skops"
+    assert file.parent.parent == _output(world)
+    (record,) = world.client.models.records
+    assert record == {
+        "format": "skops",
+        "library": "scikit-learn",
+        "library_version": None,
+        "model_class": "sklearn.pipeline.Pipeline",
+        "features": [{"name": "segment", "type": "string"}],
+        "training_sets": [
+            {
+                "parameter": "train",
+                "spine": "gold.spine",
+                "time": "at",
+                "tables": [
+                    {
+                        "table": "gold.segments",
+                        "key": ["customer_id"],
+                        "time": "day",
+                        "columns": ["segment"],
+                    }
+                ],
+            }
+        ],
+        "reads": {
+            "obs": ["00000000-0000-4000-8000-000000000000"],
+            "train": ["00000000-0000-4000-8000-000000000001"],
+        },
+        "params": {"C": 1.0, "depth": 3},
+        "metrics": {"auc": 0.9},
+    }
+    (upload,) = world.client.artifacts.uploads
+    assert (upload["path"], upload["files"]) == ("model.skops", ["model.skops"])
+    assert upload["sources"] == {"silver.weather": None, "gold.segments": None, "gold.spine": None}
+    assert lakana_context.model_log() is None
+    with pytest.raises(RuntimeError, match="available only while"):
+        assets.output_dir()
+
+
+def test_features_narrow_the_training_columns_in_their_order(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    features = [
+        {
+            "table": "gold.segments",
+            "key": ["customer_id"],
+            "time": "day",
+            "columns": ["spend", "segment"],
+        }
+    ]
+    _model_world(
+        world, monkeypatch, "return lakana.Model(Pipeline(), features=['segment', 'spend'])"
+    )
+    overrides = _v7(
+        training_sets={
+            "train": {
+                "sql": _TS_SQL,
+                "tables": _TS_TABLES,
+                "spine": "gold.spine",
+                "time": "at",
+                "features": features,
+            }
+        }
+    )
+    assert world.run(**overrides) == 0, world.record()
+    (record,) = world.client.models.records
+    assert record["features"] == [
+        {"name": "segment", "type": "string"},
+        {"name": "spend", "type": "decimal(10,2)"},
+    ]
+
+
+def test_features_not_in_the_training_set_are_refused(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _model_world(world, monkeypatch, "return lakana.Model(Pipeline(), features=['tenure', 'x'])")
+    assert world.run(**_v7()) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("validate", False)
+    assert record["message"] == (
+        "features= names `tenure`, `x`, which training set 'train' does not give; name columns "
+        "of its feature tables: `segment`"
+    )
+    assert world.client.models.records == []
+
+
+def test_two_training_sets_need_features(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
+    _model_world(world, monkeypatch, "return lakana.Model(Pipeline())")
+    overrides = _v7()
+    sets = overrides["training_sets"]
+    sets["other"] = dict(sets["train"])  # ty: ignore[invalid-assignment]
+    path = world.root / "assets" / "gold" / "scores.py"
+    path.write_text(
+        path.read_text()
+        .replace("def f(obs, train)", "def f(obs, train, other)")
+        .replace(
+            "features=['gold.segments'])}",
+            "features=['gold.segments']), 'other': lakana.training_set("
+            "spine='gold.spine', features=['gold.segments'])}",
+        )
+    )
+    assert world.run(**overrides) == 1
+    assert world.record()["message"] == (
+        "the asset has 2 training sets; say which columns the model uses with "
+        "lakana.Model(model, features=[...])"
+    )
+    path.write_text(
+        path.read_text().replace("Model(Pipeline())", "Model(Pipeline(), features=['nope'])")
+    )
+    shutil.rmtree(_output(world))
+    assert world.run(**overrides) == 1
+    assert world.record()["message"] == (
+        "features= names `nope`, which none of the training sets gives; name columns of their "
+        "feature tables: `segment`, `segment`"
+    )
+    path.write_text(path.read_text().replace("['nope']", "['segment']"))
+    shutil.rmtree(_output(world))
+    assert world.run(**overrides) == 0, world.record()
+    assert world.client.models.records[-1]["features"] == [{"name": "segment", "type": "string"}]
+
+
+def test_returning_something_else_fails_in_words(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _model_world(world, monkeypatch, "return Pipeline()")
+    assert world.run(**_v7()) == 1
+    record = world.record()
+    assert record["phase"] == "validate"
+    assert record["message"] == (
+        'an asset with output="model" returns lakana.Model(...), got sklearn.pipeline.Pipeline'
+    )
+
+
+def test_untrusted_skops_types_fail_at_validate(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _model_world(
+        world, monkeypatch, "return lakana.Model(Pipeline())", untrusted=("mine.Clip", "x.Y")
+    )
+    assert world.run(**_v7(skops_trusted=["x.Y"])) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("validate", False)
+    assert record["message"] == (
+        "the model holds types that skops loads only when trusted: mine.Clip. If you trust them, "
+        "add them to models.skops_trusted in lakana.yaml and deploy; otherwise build the model "
+        "from types skops knows"
+    )
+    assert world.client.models.records == []
+    shutil.rmtree(_output(world))
+    assert world.run(**_v7(skops_trusted=["x.Y", "mine.Clip"])) == 0, world.record()
+
+
+def test_a_batched_training_set_records_its_one_query_run(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _model_world(
+        world,
+        monkeypatch,
+        "rows = sum(part.height for part in train)\n"
+        "return lakana.Model(Pipeline(), params={'rows': rows})",
+    )
+    path = world.root / "assets" / "gold" / "scores.py"
+    path.write_text(
+        path.read_text()
+        .replace("'train': lakana.training_set(", "'train': lakana.batched(lakana.training_set(")
+        .replace("features=['gold.segments'])}", "features=['gold.segments']))}")
+    )
+    world.client.queries.results[_TS_SQL] = [_TRAIN.slice(0, 1), _TRAIN.slice(1)]
+    assert world.run(**_v7(batched={"train": 1000})) == 0, world.record()
+    (record,) = world.client.models.records
+    assert record["reads"]["train"] == ["00000000-0000-4000-8000-000000000001"]
+    assert record["params"] == {"rows": 2}
+    assert record["features"] == [{"name": "segment", "type": "string"}]
+
+
+def test_pickle_is_stored_only_when_asked_for(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _model_world(world, monkeypatch, "return lakana.Model({'w': [1, 2]})")
+    assert world.run(**_v7()) == 1
+    assert world.record()["message"].startswith(
+        "Lakana has no safe format for a dict (from builtins)"
+    )
+    path = world.root / "assets" / "gold" / "scores.py"
+    path.write_text(
+        path.read_text().replace("Model({'w': [1, 2]})", "Model({'w': [1, 2]}, format='pickle')")
+    )
+    shutil.rmtree(_output(world))
+    assert world.run(**_v7()) == 0, world.record()
+    (record,) = world.client.models.records
+    assert (record["format"], record["model_class"], record["library"]) == (
+        "pickle",
+        "builtins.dict",
+        None,
+    )
+    (upload,) = world.client.artifacts.uploads
+    assert upload["files"] == ["model.pkl"]
+
+
+def test_a_param_given_twice_is_refused(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
+    _model_world(
+        world,
+        monkeypatch,
+        "lakana.log_params(C=2.0)\nreturn lakana.Model(Pipeline(), params={'C': 1.0})",
+    )
+    assert world.run(**_v7()) == 1
+    record = world.record()
+    assert (record["phase"], record["message"]) == (
+        "validate",
+        "param 'C' is given twice; log each param once per run",
+    )
+
+
+def test_a_model_without_a_training_set_records_its_features_untyped(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _model_world(world, monkeypatch, "return lakana.Model(Pipeline(), features=['a', 'b'])")
+    path = world.root / "assets" / "gold" / "scores.py"
+    path.write_text(
+        path.read_text()
+        .replace("def f(obs, train)", "def f(obs)")
+        .replace(
+            ", 'train': lakana.training_set(spine='gold.spine', features=['gold.segments'])", ""
+        )
+    )
+    assert world.run(**_v7(training_sets=None)) == 0, world.record()
+    (record,) = world.client.models.records
+    assert record["features"] == [{"name": "a", "type": None}, {"name": "b", "type": None}]
+    assert record["training_sets"] == []
+    assert record["reads"] == {"obs": ["00000000-0000-4000-8000-000000000000"]}
+
+
+def test_a_refused_model_commit_fails_at_upload(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _model_world(world, monkeypatch, "return lakana.Model(Pipeline())")
+    world.client.models.refusal = ValidationError("Training set `train` names other tables")
+    assert world.run(**_v7()) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("upload", False)
+    assert "names other tables" in record["message"]
+
+
+def test_logs_are_closed_outside_the_model_function(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A table asset may not log: the log is open only while a model function runs."""
+    _write_asset(world, "import lakana\nlakana.log_metrics(auc=1)\nreturn obs")
+    assert world.run() == 1
+    record = world.record()
+    assert record["phase"] == "function"
+    assert "available only while an asset declared with output=" in record["message"]
+
+
+def test_a_feature_type_is_none_when_the_read_does_not_say(monkeypatch: pytest.MonkeyPatch) -> None:
+    schema = pa.schema([pa.field("a", pa.int64())])
+    assert runner._feature_type(schema, "a") == "long"
+    assert runner._feature_type(None, "a") is None
+    assert runner._feature_type(schema, "b") is None
+
+    def refuse(_field: pa.Field) -> str:
+        raise NotImplementedError("no such type")
+
+    monkeypatch.setattr(runner, "_type_name", refuse)
+    assert runner._feature_type(schema, "a") is None
+
+
+def test_too_many_params_in_all_are_refused(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
+    _model_world(
+        world,
+        monkeypatch,
+        "lakana.log_params({f'l{i}': i for i in range(100)})\n"
+        "return lakana.Model(Pipeline(), params={f'p{i}': i for i in range(200)})",
+    )
+    assert world.run(**_v7()) == 1
+    record = world.record()
+    assert (record["phase"], record["message"]) == (
+        "validate",
+        "The version records 300 params; at most 256 can be stored with one version",
+    )
+
+
+def test_more_features_than_a_version_records_fail_at_validate(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A whole feature table of 2,001 columns fails before the model is saved or sent."""
+    dumped = _model_world(world, monkeypatch, "return lakana.Model(Pipeline())")
+    wide = [{**_MODEL_FEATURES[0], "columns": [f"c{i}" for i in range(2001)]}]
+    training = {
+        "train": {
+            "sql": _TS_SQL,
+            "tables": _TS_TABLES,
+            "spine": "gold.spine",
+            "time": "at",
+            "features": wide,
+        }
+    }
+    assert world.run(**_v7(training_sets=training)) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"], record["message"]) == (
+        "validate",
+        False,
+        "The version records 2001 features; at most 2000 can be stored with one version",
+    )
+    assert dumped == []
+    assert world.client.models.records == []
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [Conflict("Training set `train`: the columns ... cannot be found"), ServerError("busy")],
+)
+def test_a_model_commit_another_attempt_may_pass_is_retried(
+    world: _World, monkeypatch: pytest.MonkeyPatch, refusal: Exception
+) -> None:
+    """A 409 (a read's snapshot not found) or a 503 (storage) of the commit is retryable."""
+    _model_world(world, monkeypatch, "return lakana.Model(Pipeline())")
+    world.client.models.refusal = refusal
+    assert world.run(**_v7()) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("upload", True)

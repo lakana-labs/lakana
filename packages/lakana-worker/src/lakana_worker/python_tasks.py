@@ -87,6 +87,7 @@ from lakana_core.models import (
     TableType,
     WriteMode,
 )
+from lakana_core.projects.asset_model import stores_artifact
 from lakana_core.projects.history_columns import HistorySpec
 from lakana_core.projects.issues import ProjectIssue
 from lakana_core.projects.limits import DeployLimits
@@ -113,11 +114,16 @@ from lakana_core.projects.manifest import (
     entry_training_sets,
     entry_yields,
     manifest_lock_sha256,
+    manifest_models_config,
     manifest_python,
 )
 from lakana_core.projects.package_indexes import registered_indexes
 from lakana_core.projects.package_sources import KnownSources, RegisteredIndex
-from lakana_core.projects.point_in_time import point_in_time_sql
+from lakana_core.projects.point_in_time import (
+    FeatureJoin,
+    point_in_time_sql,
+    whole_table_columns,
+)
 from lakana_core.projects.sql_names import quote_identifier
 from lakana_core.projects.training_sets import ResolvedTrainingSet
 from lakana_core.runs.checks import RUN_CANCELLED_MESSAGE
@@ -163,6 +169,7 @@ from lakana_worker.runners import (
     MISSING_ROOT,
     CodeUnpackError,
     CodeUnpackFailed,
+    FeatureColumns,
     PythonTask,
     Runner,
     RunOutcome,
@@ -527,6 +534,60 @@ def _check_spine_time(
         )
 
 
+def _named_columns(
+    catalog: CatalogService,
+    principal: PrincipalRef,
+    environment: str,
+    join: FeatureJoin,
+    may_read: Callable[[str], bool],
+) -> FeatureJoin:
+    """Name the columns a feature table taken whole gives, from the catalog, for a model task.
+
+    A table the run principal may not read, or that does not exist, keeps its join as it is:
+    the read refuses it as it refuses any input, and nothing about it reaches the attempt.
+
+    Parameters
+    ----------
+    catalog
+        The catalog, as the run principal.
+    principal
+        The run principal.
+    environment
+        Environment name.
+    join
+        The feature table as the manifest recorded it.
+    may_read
+        Whether the run principal may read a name.
+
+    Returns
+    -------
+    FeatureJoin
+        `join` with its columns named (`whole_table_columns`); `join` itself when it names its
+        columns already, or the catalog cannot describe the table to the run principal.
+
+    Raises
+    ------
+    TaskFailure
+        Transient when storage cannot be read.
+    """
+    if join.columns is not None or not may_read(join.table):
+        return join
+    try:
+        described = catalog.describe_table(
+            principal, TableRef.from_dotted(environment, join.table), with_actions=False
+        )
+    except (NotFoundError, PermissionDenied, ValidationError):
+        return join
+    except OSError as exc:
+        raise TaskFailure(
+            FailureKind.TRANSIENT,
+            f"the feature table {join.table} could not be read (storage error)",
+            FailureCode.INTERNAL,
+        ) from exc
+    columns = whole_table_columns(join, [column.name for column in described.columns])
+    return dataclasses.replace(join, columns=columns)
+
+
 def token_ttl(timeout: float, kill_grace: float) -> int:
     """Return the lifetime a task's bound token needs.
 
@@ -787,6 +848,8 @@ class _Prepared:
         The input read in batches to the rows of one batch (`entry_batched`).
     yields
         Whether the function yields its result in batches (`entry_yields`).
+    skops_trusted
+        The project's `models.skops_trusted` (`manifest_models_config`), for a model asset.
     """
 
     environment: str
@@ -814,6 +877,7 @@ class _Prepared:
     training_sets: dict[str, TrainingSetRead] = field(default_factory=dict)
     batched: dict[str, int] = field(default_factory=dict)
     yields: bool = False
+    skops_trusted: tuple[str, ...] = ()
 
     @property
     def connections(self) -> dict[str, dict[str, object]]:
@@ -827,6 +891,11 @@ class _Prepared:
         return self.plan.routing
 
 
+_BAD_MODELS = (
+    "the project version's `models` section is damaged, so this worker cannot tell which types "
+    "the project trusts; deploy the project again"
+)
+"""Why a project version whose `models` does not validate is not run."""
 _CANNOT_HIDE = (
     "this worker cannot decrypt the secret of connection `{name}`, so it could not hide the "
     "value in the task's log, which the server would hand the task; set "
@@ -1445,12 +1514,13 @@ class PythonRuntime:
                 kind,
                 _safe_message(message),
                 environment,
-                None if shown.output == "artifact" else _LOGGED_MODES.get(shown.write),
+                None if stores_artifact(shown.output) else _LOGGED_MODES.get(shown.write),
                 watermark=shown.watermark,
                 rows=rows,
                 output=_safe_output(buffer),
                 snapshot_id=snapshot_id,
                 artifact_version=artifact_version,
+                version_of="model" if shown.output == "model" else "artifact",
                 written=written,
                 kept_table=kept_table,
                 in_transaction=in_transaction,
@@ -1555,7 +1625,7 @@ class PythonRuntime:
             lock_sha256 = self._check_lock(
                 code_dir, prepared.lock_sha256, prepared.sources, prepared.named_python
             )
-            if claimed.asset in prepared.inputs.values() and prepared.output != "artifact":
+            if claimed.asset in prepared.inputs.values() and not stores_artifact(prepared.output):
                 # Checked again after the build; here so that a first run that can never
                 # succeed does not wait for an environment build first (#48).
                 self._refuse_missing_self(claimed, self._target_state(session, engine, prepared))
@@ -1581,7 +1651,7 @@ class PythonRuntime:
                 ) from None
             cleanup.callback(lease.release)
             baseline: Baseline | None = None
-            if prepared.output == "artifact":
+            if stores_artifact(prepared.output):
                 self._check_artifact_name(session, prepared, claimed)
                 before = _TargetState(None, None)
             else:
@@ -1649,6 +1719,7 @@ class PythonRuntime:
                     training_sets=prepared.training_sets,
                     batched=prepared.batched,
                     yields=prepared.yields,
+                    skops_trusted=prepared.skops_trusted,
                 ),
                 sink,
                 stop,
@@ -1768,7 +1839,7 @@ class PythonRuntime:
         """
         if keeper.lost:
             return None
-        if outcome.succeeded and prepared.output == "artifact":
+        if outcome.succeeded and stores_artifact(prepared.output):
             session.rollback()
             version = attempt_version(
                 session, prepared.environment, claimed.asset, claimed.task_run_id, claimed.claim
@@ -1831,12 +1902,12 @@ class PythonRuntime:
         if outcome.succeeded:
             return ended(
                 FailureKind.PERMANENT,
-                _NO_VERSION if prepared.output == "artifact" else _NO_WRITE,
+                _NO_VERSION if stores_artifact(prepared.output) else _NO_WRITE,
                 failure_code=FailureCode.BUILD_FAILED,
             )
         if outcome.timed_out:
             kind = FailureKind.TIMEOUT
-        elif outcome.conflict and prepared.output != "artifact":
+        elif outcome.conflict and not stores_artifact(prepared.output):
             kind = FailureKind.CONFLICT
         elif not outcome.retryable:
             kind = FailureKind.PERMANENT
@@ -2058,6 +2129,9 @@ class PythonRuntime:
                 FailureKind.PERMANENT, self._bad_inputs(claimed.asset), FailureCode.CODE_CHANGED
             )
         output = self._output_of(entry, claimed.asset)
+        models = manifest_models_config(version.manifest_json)
+        if models is None:
+            raise TaskFailure(FailureKind.PERMANENT, _BAD_MODELS, FailureCode.CODE_CHANGED)
         write, key, watermark_column = (
             checked_write(entry, claimed.asset) if output == "table" else ("replace", (), None)
         )
@@ -2092,7 +2166,7 @@ class PythonRuntime:
                 "rename the asset and redeploy",
                 FailureCode.CODE_CHANGED,
             ) from exc
-        if output == "artifact" and claimed.asset in inputs.values():
+        if stores_artifact(output) and claimed.asset in inputs.values():
             raise TaskFailure(
                 FailureKind.PERMANENT,
                 f"{claimed.asset} reads its own artifact as an input, which an artifact "
@@ -2131,7 +2205,9 @@ class PythonRuntime:
             session, may_read, principal, env.name, run.id, inputs, entry
         )
         catalog = CatalogService(session, StorageResolver(session, engine.key_provider), authz)
-        reads = self._training_set_reads(catalog, principal, env.name, training_sets, may_read)
+        reads = self._training_set_reads(
+            catalog, principal, env.name, training_sets, may_read, model=output == "model"
+        )
         ensure_namespaces(session, catalog, principal, env.name, ref.namespace.parts)
         try:
             tarball = _read_code(session, engine.key_provider, env, version)
@@ -2187,6 +2263,7 @@ class PythonRuntime:
             training_sets=reads,
             batched=batched,
             yields=yields,
+            skops_trusted=models.skops_trusted if output == "model" else (),
         )
         return prepared, tarball
 
@@ -2334,7 +2411,7 @@ class PythonRuntime:
         Returns
         -------
         str
-            ``table`` or ``artifact``.
+            ``table``, ``artifact`` or ``model``.
 
         Raises
         ------
@@ -2343,12 +2420,12 @@ class PythonRuntime:
             newer platform version would otherwise be run as a table write.
         """
         declared = entry.get("output", "table")
-        if declared not in ("table", "artifact"):
+        if declared not in ("table", "artifact", "model"):
             raise TaskFailure(
                 FailureKind.PERMANENT,
                 f"the project version declares an output of {_shown(declared)} for {asset}, which "
-                "this worker cannot run (it runs `table` and `artifact`); run the platform version "
-                "that deployed it on this worker, or fix the asset and redeploy",
+                "this worker cannot run (it runs `table`, `artifact` and `model`); run the "
+                "platform version that deployed it on this worker, or fix the asset and redeploy",
                 FailureCode.NO_RUNTIME,
             )
         return entry_output(entry)
@@ -2494,8 +2571,14 @@ class PythonRuntime:
         environment: str,
         training_sets: Mapping[str, ResolvedTrainingSet],
         may_read: Callable[[str], bool],
+        *,
+        model: bool = False,
     ) -> dict[str, TrainingSetRead]:
         """Build each training set's point-in-time read, after checking its spine's time.
+
+        For a model asset each feature table taken whole is read with its columns named, as the
+        catalog gives them now (`_named_columns`), so the read and the model's record name the
+        same columns.
 
         Parameters
         ----------
@@ -2509,31 +2592,49 @@ class PythonRuntime:
             Parameter → the training set the manifest recorded.
         may_read
             Whether the run principal may read a name; one answer per name for the attempt.
+        model
+            Whether the asset trains a model.
 
         Returns
         -------
         dict
-            Parameter → its read and the tables it reads.
+            Parameter → its read and the tables it reads; for a model asset, with each feature
+            table's columns.
 
         Raises
         ------
         TaskFailure
             Permanent when the spine's time column is missing or not a date or a timestamp
             (`_check_spine_time`), or `point_in_time_sql` refuses the training set, with its
-            text.
+            text; transient when a feature table cannot be read from storage.
         """
         reads: dict[str, TrainingSetRead] = {}
         for parameter, training_set in training_sets.items():
             _check_spine_time(catalog, principal, environment, training_set, may_read)
-            try:
-                sql = point_in_time_sql(
-                    training_set.spine, training_set.time, training_set.features
+            joins = training_set.features
+            if model:
+                joins = tuple(
+                    _named_columns(catalog, principal, environment, join, may_read)
+                    for join in joins
                 )
+            try:
+                sql = point_in_time_sql(training_set.spine, training_set.time, joins)
             except ValidationError as exc:
                 raise TaskFailure(
                     FailureKind.PERMANENT, str(exc), FailureCode.QUERY_INVALID
                 ) from exc
-            reads[parameter] = TrainingSetRead(sql, training_set.tables())
+            features = (
+                tuple(
+                    FeatureColumns(j.table, j.key, j.time, j.columns)
+                    for j in joins
+                    if j.columns is not None
+                )
+                if model
+                else ()
+            )
+            reads[parameter] = TrainingSetRead(
+                sql, training_set.tables(), training_set.spine, training_set.time, features
+            )
         return reads
 
     @staticmethod

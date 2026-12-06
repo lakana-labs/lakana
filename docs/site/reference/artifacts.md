@@ -18,8 +18,8 @@ stays as described in [Projects and deploys](../how-to/projects.md), "Python ass
 
 | Option | Values | Default | Meaning |
 |---|---|---|---|
-| `output` | `"table"` or `"artifact"` | `"table"` | `"table"`: the function returns a `polars.DataFrame` (or a `pyarrow.Table`) that becomes the table. `"artifact"`: the function writes files into `lakana.output_dir()` and returns a path, and each run stores one new version of the artifact. |
-| `keep_versions` | an integer from 1 to 2147483647 | not set: keep every version | Only with `output="artifact"`. After a run stores a new version, versions beyond the newest `keep_versions` are deleted. See [Limit how many versions are kept](../how-to/limit-artifact-versions.md). |
+| `output` | `"table"`, `"artifact"` or `"model"` | `"table"` | `"table"`: the function returns a `polars.DataFrame` (or a `pyarrow.Table`) that becomes the table. `"artifact"`: the function writes files into `lakana.output_dir()` and returns a path, and each run stores one new version of the artifact. `"model"`: the function returns `lakana.Model(...)`, and each run stores it as a version of the model with its training record; every rule of `"artifact"` holds for it ([Models](models.md#storing-a-version)). |
+| `keep_versions` | an integer from 1 to 2147483647 | not set: keep every version | Only with `output="artifact"` or `output="model"`. After a run stores a new version, versions beyond the newest `keep_versions` are deleted. See [Limit how many versions are kept](../how-to/limit-artifact-versions.md). |
 | `decimals` | `"float"` or `"exact"` | `"float"` | For every Python asset, table or artifact. `"float"`: a SQL decimal column of an input table reaches the function as a `Float64` column. `"exact"`: it arrives as a `Decimal` column of `decimal.Decimal` values. See [Python assets](../how-to/projects.md#python-assets). |
 
 Options that do not apply to an artifact asset:
@@ -32,10 +32,11 @@ Options that do not apply to an artifact asset:
   artifact asset; remove it`), except `write="replace"` and `key=[]`, which change nothing: each
   run stores a new version of the artifact. `incremental_key` is not an `@asset` argument at all,
   so a deploy refuses it as `unknown argument 'incremental_key'`.
-- `keep_versions` on an asset without `output="artifact"` is refused. The decorator raises
-  `keep_versions applies only to an asset with output="artifact"`. A deploy says `argument
-  'keep_versions' applies only to an asset with output="artifact"; remove it or set
-  output="artifact"`, naming the file and line.
+- `keep_versions` on an asset without `output="artifact"` or `output="model"` is refused. The
+  decorator raises
+  `keep_versions applies only to an asset with output="artifact" or output="model"`. A deploy
+  says `argument 'keep_versions' applies only to an asset with output="artifact" or
+  output="model"; remove it or set one of them`, naming the file and line.
 - `decimals` other than `"float"` or `"exact"` is refused. The decorator raises `decimals must be
   'float' (Python floats, the default) or 'exact' (decimal.Decimal values), got 'fixed'`. A deploy
   says `argument 'decimals' must be 'float' or 'exact', got 'fixed'`, naming the file and line.

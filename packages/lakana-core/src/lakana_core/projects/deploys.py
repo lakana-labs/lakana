@@ -123,7 +123,12 @@ from lakana_core.pagination import (
     parse_sort,
     sorted_page,
 )
-from lakana_core.projects.asset_model import KEY_NONE, ResolvedReference, key_columns
+from lakana_core.projects.asset_model import (
+    KEY_NONE,
+    ResolvedReference,
+    key_columns,
+    stores_artifact,
+)
 from lakana_core.projects.checks import (
     ParsedCheck,
     check_sql_references,
@@ -2485,7 +2490,7 @@ class DeployService:
             if existing is not None:
                 is_artifact = existing is TableType.ARTIFACT
             else:
-                is_artifact = elsewhere.get(name, ("", "table"))[1] == "artifact"
+                is_artifact = stores_artifact(elsewhere.get(name, ("", "table"))[1])
             if is_artifact:
                 found.add(name)
         return frozenset(found)
@@ -3904,7 +3909,7 @@ class DeployService:
                 key_columns(meta.key),
                 meta.key == KEY_NONE,
                 columns,
-                artifact=asset.output == "artifact",
+                artifact=stores_artifact(asset.output),
                 history=history,
                 time=meta.time,
                 key_checks=meta.checks.get("key"),
@@ -4134,7 +4139,7 @@ class DeployService:
             entry = elsewhere.get(name)
             if entry is None or not self._may_read_unbuilt(p, environment, name):
                 return None
-            if entry_output(entry) == "artifact":
+            if stores_artifact(entry_output(entry)):
                 return TargetInfo(None, (), False, None, artifact=True)
             return with_default(name, _entry_info(name, entry, None))
 
@@ -4268,9 +4273,9 @@ class DeployService:
                         f"in {environment}",
                     )
                 )
-        artifacts = {asset.table for asset in assets if asset.output == "artifact"}
+        artifacts = {asset.table for asset in assets if stores_artifact(asset.output)}
         artifacts |= self.artifact_inputs(p, environment, graph, repository_id=repository_id)
-        own = {asset.table for asset in assets if asset.output == "artifact"}
+        own = {asset.table for asset in assets if stores_artifact(asset.output)}
         for asset in ordered:
             issues.extend(self._kind_issues(p, environment, asset, artifacts, own))
         issues.extend(self._new_name_issues(env, ordered))
@@ -4308,7 +4313,7 @@ class DeployService:
             ).all()
         )
         for asset in assets:
-            if asset.output == "artifact":
+            if stores_artifact(asset.output):
                 continue
             *parts, name = asset.table.split(".")
             try:
@@ -4483,7 +4488,7 @@ class DeployService:
         built = {asset.table for asset in assets}
         ordered = sorted(checks, key=lambda c: c.path)
         outside = sorted({ref for check in ordered for ref in check.references} - built)
-        own = {asset.table for asset in assets if asset.output == "artifact"}
+        own = {asset.table for asset in assets if stores_artifact(asset.output)}
         artifacts = own | self.artifact_inputs(
             p,
             environment,
@@ -4580,7 +4585,7 @@ class DeployService:
                         () if name in own else (name,),
                         f"table {name!r} not found",
                     )
-        elif asset.output == "artifact" and asset.table in asset.references:
+        elif stores_artifact(asset.output) and asset.table in asset.references:
             issue(
                 f"an artifact asset cannot read its own artifact ({asset.table}); "
                 "remove it from inputs"
@@ -4599,13 +4604,13 @@ class DeployService:
                 issue(message, targets, f"table {targets[0]!r} not found" if single else "")
         # A missing object makes no clash, so a reader who may not read it is shown no line.
         existing = self._readable_type(p, environment, asset.table)
-        if asset.output == "artifact" and existing in _KIND_PHRASES:
+        if stores_artifact(asset.output) and existing in _KIND_PHRASES:
             issue(
                 f"`{asset.table}` already exists in {environment} as {_KIND_PHRASES[existing]}; "
                 "drop it first, or choose another name.",
                 (asset.table,),
             )
-        elif asset.output != "artifact" and existing is TableType.ARTIFACT:
+        elif not stores_artifact(asset.output) and existing is TableType.ARTIFACT:
             issue(
                 f"`{asset.table}` already exists in {environment} as an artifact; drop it "
                 f"first (`lakana artifact drop {asset.table}`), or choose another name.",

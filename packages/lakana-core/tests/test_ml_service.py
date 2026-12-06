@@ -8,6 +8,7 @@ import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from core_test_helpers import (
@@ -35,12 +36,20 @@ from lakana_core.auth import (
 )
 from lakana_core.catalog.json_schema import ColumnSpec
 from lakana_core.catalog.service import CatalogService
-from lakana_core.errors import ConflictError, NotFoundError, PermissionDenied, ValidationError
+from lakana_core.errors import (
+    ConflictError,
+    NotFoundError,
+    PermissionDenied,
+    StorageUnavailableError,
+    ValidationError,
+)
 from lakana_core.identifiers import TableRef
 from lakana_core.ml.identity import IS_A_MODEL, IS_A_MODEL_HIDDEN, MODEL_NEEDS_RECORD
 from lakana_core.ml.record import ModelRecord, TrainingRecord, TrainingTable, parse_model_record
 from lakana_core.ml.service import (
     MODEL_COMMIT_TASK_ONLY,
+    MODEL_FEATURE_COLUMNS,
+    MODEL_FEATURE_COLUMNS_UNKNOWN,
     MODEL_READ_NOT_AN_INPUT,
     MODEL_READ_NOT_YOURS,
     MODEL_READ_OUTSIDE_INPUT,
@@ -71,8 +80,8 @@ _TRAINING = {
         "spine": "silver.customers",
         "time": "as_of",
         "features": [
-            {"table": "gold.usage", "key": ["customer_id"], "time": "day", "columns": None},
-            {"table": "gold.base", "key": ["customer_id"], "time": None, "columns": None},
+            {"table": "gold.usage", "key": ["customer_id"], "time": "day", "columns": ["minutes"]},
+            {"table": "gold.base", "key": ["customer_id"], "time": None, "columns": ["plan"]},
         ],
     }
 }
@@ -975,6 +984,234 @@ def test_a_feature_tables_key_or_time_other_than_the_manifests_is_refused(
         with pytest.raises(ValidationError) as caught:
             models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, record)
         assert str(caught.value) == MODEL_TRAINING_SET_CHANGED.format(parameter="train")
+
+
+def test_a_feature_tables_columns_other_than_the_manifests_are_refused(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """The columns the training set names, in their order: never others, more or fewer."""
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    upload_id = _upload(artifacts, trainer.actor)
+    base = _record(trainer).training_sets[0]
+    usage, rest = base.tables[0], base.tables[1:]
+    for columns in (("seconds",), ("minutes", "seconds"), ()):
+        training = dataclasses.replace(
+            base, tables=(dataclasses.replace(usage, columns=columns), *rest)
+        )
+        record = dataclasses.replace(_record(trainer), training_sets=(training,))
+        with pytest.raises(ValidationError) as caught:
+            models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, record)
+        assert str(caught.value) == MODEL_FEATURE_COLUMNS.format(
+            parameter="train", table="gold.usage"
+        )
+    assert str(caught.value) == (
+        "Training set `train`: feature table `gold.usage` gave its read other columns than the "
+        "record names for it; a model records the columns its training read took."
+    )
+    assert session.scalars(select(MlModelVersion)).all() == []
+
+
+_WHOLE = {
+    "train": {
+        **_TRAINING["train"],
+        "features": [
+            {"table": "gold.usage", "key": ["customer_id"], "time": "day", "columns": None},
+            {"table": "gold.base", "key": ["customer_id"], "time": None, "columns": ["plan"]},
+        ],
+    }
+}
+
+
+class _Columns:
+    """A catalog stand-in: the columns of `gold.usage` at each snapshot and as it is now."""
+
+    def __init__(
+        self,
+        at: dict[int, list[str] | None],
+        now: list[str],
+        *,
+        kind: str = "TABLE",
+        fails: BaseException | None = None,
+    ) -> None:
+        self.at = at
+        self.now = now
+        self.kind = kind
+        self.fails = fails
+        self.asked: list[tuple[str, int | None]] = []
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Have the catalog answer from this stand-in.
+
+        Parameters
+        ----------
+        monkeypatch
+            Pytest's monkeypatch.
+        """
+        stand_in = self
+
+        def at_snapshot(
+            self: CatalogService, p: PrincipalRef, ref: TableRef, snapshot_id: int
+        ) -> list[str] | None:
+            assert p.run_context is not None
+            stand_in.asked.append((ref.dotted(), snapshot_id))
+            if stand_in.fails is not None:
+                raise stand_in.fails
+            return stand_in.at.get(snapshot_id)
+
+        def describe(
+            self: CatalogService, p: PrincipalRef, ref: TableRef, *, with_actions: bool
+        ) -> SimpleNamespace:
+            assert with_actions is False
+            stand_in.asked.append((ref.dotted(), None))
+            if stand_in.fails is not None:
+                raise stand_in.fails
+            return SimpleNamespace(
+                kind=stand_in.kind, columns=[SimpleNamespace(name=c) for c in stand_in.now]
+            )
+
+        monkeypatch.setattr(CatalogService, "columns_at_snapshot", at_snapshot)
+        monkeypatch.setattr(CatalogService, "describe_table", describe)
+
+
+def _whole_record(trainer: _Trainer, columns: tuple[str, ...]) -> ModelRecord:
+    """Build the trainer's record with `gold.usage` taken whole, naming `columns` for it.
+
+    Parameters
+    ----------
+    trainer
+        The attempt.
+    columns
+        The columns the record names for `gold.usage`.
+
+    Returns
+    -------
+    ModelRecord
+        The record.
+    """
+    base = _record(trainer).training_sets[0]
+    usage, rest = base.tables[0], base.tables[1:]
+    training = dataclasses.replace(
+        base, tables=(dataclasses.replace(usage, columns=columns), *rest)
+    )
+    return dataclasses.replace(_record(trainer), training_sets=(training,))
+
+
+def test_a_whole_feature_table_is_judged_by_the_snapshot_its_read_saw(
+    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A column added to the table after the read does not refuse the commit."""
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal, training_sets=_WHOLE)
+    catalog = _Columns(
+        {22: ["customer_id", "Day", "minutes", "calls"]},
+        ["customer_id", "Day", "minutes", "calls", "added_since"],
+    )
+    catalog.install(monkeypatch)
+    upload_id = _upload(artifacts, trainer.actor)
+    for columns in (("minutes",), ("calls", "minutes"), ("minutes", "calls", "added_since")):
+        with pytest.raises(ValidationError) as caught:
+            models.commit_model(
+                trainer.actor, ARTIFACT_REF, upload_id, _whole_record(trainer, columns)
+            )
+        assert str(caught.value) == MODEL_FEATURE_COLUMNS.format(
+            parameter="train", table="gold.usage"
+        )
+    stored = models.commit_model(
+        trainer.actor, ARTIFACT_REF, upload_id, _whole_record(trainer, ("minutes", "calls"))
+    )
+    assert stored.model.training_json[0]["tables"][0]["columns"] == ["minutes", "calls"]
+    assert set(catalog.asked) == {("gold.usage", 22)}
+
+
+def test_a_feature_table_whose_read_snapshot_is_gone_is_refused_for_another_attempt(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """The real catalog: `gold.usage` has no metadata, so snapshot 22 cannot be found."""
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal, training_sets=_WHOLE)
+    upload_id = _upload(artifacts, trainer.actor)
+    with pytest.raises(ConflictError) as caught:
+        models.commit_model(
+            trainer.actor, ARTIFACT_REF, upload_id, _whole_record(trainer, ("minutes",))
+        )
+    assert str(caught.value) == MODEL_FEATURE_COLUMNS_UNKNOWN.format(
+        parameter="train", table="gold.usage"
+    )
+    assert str(caught.value) == (
+        "Training set `train`: the columns feature table `gold.usage` had when this task read it "
+        "cannot be found (its snapshot is gone, or no read of this task saw it); run the asset "
+        "again."
+    )
+    assert session.scalars(select(MlModelVersion)).all() == []
+
+
+@pytest.mark.parametrize(
+    ("reads", "kind", "accepted"),
+    [
+        ({"silver.customers": 11, "gold.usage": None, "gold.base": 33}, "TABLE", True),
+        ({"silver.customers": 11, "gold.base": 33}, "VIEW", True),
+        ({"silver.customers": 11, "gold.base": 33}, "TABLE", False),
+    ],
+    ids=["read-without-a-snapshot", "a-view", "never-read"],
+)
+def test_a_feature_table_read_without_a_snapshot_is_judged_as_it_is_now(
+    session: Session,
+    tmp_path: Path,
+    principal: PrincipalRef,
+    monkeypatch: pytest.MonkeyPatch,
+    reads: dict[str, int | None],
+    kind: str,
+    accepted: bool,
+) -> None:
+    """An empty table and a view have no snapshot; a table no read saw cannot be judged."""
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal, training_sets=_WHOLE)
+    for run in session.scalars(select(QueryRun)).all():
+        if run.read_snapshots and "gold.usage" in run.read_snapshots:
+            run.read_snapshots = reads
+    session.commit()
+    _Columns({}, ["customer_id", "Day", "minutes"], kind=kind).install(monkeypatch)
+    upload_id = _upload(artifacts, trainer.actor)
+    record = _whole_record(trainer, ("minutes",))
+    if accepted:
+        models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, record)
+    else:
+        with pytest.raises(ConflictError, match="cannot be found"):
+            models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, record)
+
+
+@pytest.mark.parametrize(
+    ("fails", "refusal"),
+    [
+        (OSError("connection reset"), StorageUnavailableError),
+        (PermissionDenied("no"), ConflictError),
+        (NotFoundError("gone"), ConflictError),
+    ],
+)
+def test_a_feature_table_that_cannot_be_read_now_is_refused_for_another_attempt(
+    session: Session,
+    tmp_path: Path,
+    principal: PrincipalRef,
+    monkeypatch: pytest.MonkeyPatch,
+    fails: BaseException,
+    refusal: type[Exception],
+) -> None:
+    """A storage error is a 503, never a 500; a table gone or no longer readable is a 409."""
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal, training_sets=_WHOLE)
+    _Columns({}, [], fails=fails).install(monkeypatch)
+    upload_id = _upload(artifacts, trainer.actor)
+    with pytest.raises(refusal) as caught:
+        models.commit_model(
+            trainer.actor, ARTIFACT_REF, upload_id, _whole_record(trainer, ("minutes",))
+        )
+    if refusal is StorageUnavailableError:
+        assert str(caught.value) == (
+            "The columns of feature table `gold.usage` could not be read (storage error); run "
+            "the asset again."
+        )
+    assert session.scalars(select(MlModelVersion)).all() == []
 
 
 def test_an_older_runs_artifact_task_cannot_store_a_plain_version_of_a_model(

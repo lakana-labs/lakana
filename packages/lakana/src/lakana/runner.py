@@ -11,7 +11,7 @@ file or directory inside `lakana.output_dir()` that it returned, through
 `client.artifacts.upload`. It never touches the database or the object store,
 and it never prints the token.
 
-The description is version 2, 3, 4, 5 or 6. Version 2 is version 1's keys plus ``output``
+The description is version 2, 3, 4, 5, 6 or 7. Version 2 is version 1's keys plus ``output``
 (``"table"`` or ``"artifact"``), ``input_kinds`` (every input to ``"table"`` or
 ``"artifact"``), ``input_versions`` (exactly the artifact inputs, each to the
 version the worker resolved) and ``work_dir`` (the attempt's private directory:
@@ -40,7 +40,17 @@ the worker sends it only to an asset that uses one of them. A batched input is s
 at a time; a failure while fetching a later part is reported at phase ``inputs``. What a
 generator yields is sent part by part through `client.tables.begin_upload` (a replace, or an
 append to a table that exists) and committed once; a failure aborts the upload.
-A version 3, 4, 5 or 6 document may carry ``files_read_path``: the absolute path of a JSON file
+Version 7 is sent only to an asset that trains a model, and only it says ``output: "model"``:
+version 6's keys (``batched`` and ``yields`` always), each training set with its ``spine``,
+``time`` and ``features`` (each feature table's ``table``, ``key``, ``time`` and the ``columns``
+its read takes), and ``skops_trusted`` (the type names skops may load beyond its defaults). The
+function returns a `lakana.Model`; `lakana.log_metrics` and `lakana.log_params` collect into a log
+that is open only while it runs. The harness saves the model into a new directory inside
+``<work_dir>/output`` (which `lakana.output_dir()` does not hand out) in its format, and stores
+that one file with `client.models.store` and the training record: the features with the types of
+the training set's result, each training set's tables and columns, the query runs of each read,
+the params and the metrics.
+A version 3, 4, 5, 6 or 7 document may carry ``files_read_path``: the absolute path of a JSON file
 ``{"files": [...]}`` the worker wrote, the files the asset's table recorded as read within
 30 days of its watermark (`lakana.ingest.files.read` reads late files against it). An append
 or a merge sends what its `files.read` calls read with the upload, as the schema metadata
@@ -63,7 +73,7 @@ attempt's client and connections until the result record is written.
 The result record is one JSON object. ``{"status": "succeeded",
 "snapshot_id": int | null, "rows": int}`` after a table upload, ``{"status":
 "succeeded", "output": "artifact", "version": int, "manifest_sha256": str}`` after an
-artifact upload; otherwise
+artifact upload, the same with ``"output": "model"`` after a model's; otherwise
 ``{"status": "failed", "error_type": str, "message": str, "retryable": bool,
 "phase": "load" | "inputs" | "function" | "validate" | "upload", "conflict":
 bool, "permission_denied": bool}``. `phase` says where the failure came from. `message` is the
@@ -131,6 +141,13 @@ from lakana._artifact_manifest import (
     StoredManifestInvalid,
     shown,
 )
+from lakana._model_formats import (
+    MAX_FEATURES,
+    MAX_PARAMS,
+    SavedModel,
+    choose_format,
+    save_model,
+)
 from lakana.assets import (
     ASSET_ATTRIBUTE,
     DECIMALS_MODES,
@@ -163,6 +180,7 @@ from lakana.errors import (
 from lakana.ingest import _connections
 from lakana.ingest._errors import IngestError
 from lakana.ingest._read_set import MAX_NAME_LENGTH
+from lakana.ml import LOGGED_TWICE, TOO_MANY, Model
 from lakana.resources.tables import TableUpload, _sending_files_read
 
 if TYPE_CHECKING:
@@ -170,10 +188,12 @@ if TYPE_CHECKING:
 
     _DataType = pl.DataType | pl.datatypes.DataTypeClass
 
-DESCRIPTION_VERSIONS = (2, 3, 4, 5, 6)
-"""The task description versions this harness reads; the worker sends 3, 4, 5 or 6 only when
+DESCRIPTION_VERSIONS = (2, 3, 4, 5, 6, 7)
+"""The task description versions this harness reads; the worker sends 3, 4, 5, 6 or 7 only when
 needed (4 for a history asset, 5 for an asset with a training set, 6 for an asset that reads or
-writes in batches)."""
+writes in batches, 7 for an asset that trains a model)."""
+MODEL_DESCRIPTION_VERSION = 7
+"""The description version of an asset that trains a model (``output: "model"``)."""
 COMPOSITE_KEY_MAX_ROWS = 5_000
 """Most rows a merge on a key of several columns takes; the server refuses more, and this
 harness says so first, in words a Python asset can act on."""
@@ -182,6 +202,7 @@ MAX_INPUT_VERSION = 2**31 - 1
 _PARAMETER = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
 """A parameter name that may become a directory name: an ASCII identifier."""
 _KINDS = ("table", "artifact")
+_OUTPUTS = ("table", "artifact", "model")
 _NOTHING_TO_CREATE = (
     "the asset returned no columns, so there is nothing to create {table} from; its source had "
     "no data yet (check the pattern or the query); the first run must find data"
@@ -266,6 +287,11 @@ _TRAINING_SETS_SHAPE = (
     "(sql and the tables it reads)"
 )
 """Why a version 5 document's ``training_sets`` is refused; never contains a value."""
+_MODEL_TRAINING_SET_SHAPE = (
+    "task description: a version 7 training set must name its spine, its time and each feature "
+    "table with its key, time and columns"
+)
+"""Why a version 7 document's training set is refused; never contains a value."""
 _BATCHED_SHAPE = (
     "task description: batched must map one input's parameter to the rows of one batch "
     f"({MIN_BATCH_ROWS} to {MAX_BATCH_ROWS})"
@@ -539,6 +565,28 @@ class _UserCode(_Phase):
 
 
 @dataclass(frozen=True)
+class FeatureColumns:
+    """One feature table of a model task's training set, as the worker read it.
+
+    Parameters
+    ----------
+    table
+        Its dotted name.
+    key
+        Its entity key columns.
+    time
+        Its event-time column; `None` for a table that keeps history.
+    columns
+        The columns the read takes from it, in order.
+    """
+
+    table: str
+    key: tuple[str, ...]
+    time: str | None
+    columns: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class TrainingSetRead:
     """One training set's point-in-time read, as the worker built it.
 
@@ -548,10 +596,20 @@ class TrainingSetRead:
         The read query, run through the query API with the task's token.
     tables
         Every table it reads (the spine and each feature table), as the worker sent them.
+    spine
+        The spine's dotted name; only a version 7 document sends it.
+    time
+        The spine's time column; only a version 7 document sends it.
+    features
+        Each feature table with the columns the read takes; only a version 7 document sends
+        them.
     """
 
     sql: str
     tables: tuple[str, ...]
+    spine: str | None = None
+    time: str | None = None
+    features: tuple[FeatureColumns, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -583,8 +641,9 @@ class TaskDescription:
         process exits at once: the worker died before the kernel could be asked
         to kill the harness with it.
     output
-        ``table`` (the function returns a DataFrame) or ``artifact`` (it writes
-        into `lakana.output_dir()` and returns a path inside it).
+        ``table`` (the function returns a DataFrame), ``artifact`` (it writes
+        into `lakana.output_dir()` and returns a path inside it) or ``model`` (it returns a
+        `lakana.Model`; only a version 7 document).
     input_kinds
         Parameter name → ``table`` or ``artifact``; every input has an entry.
     input_versions
@@ -628,12 +687,15 @@ class TaskDescription:
         The connections with any file in the record's window, from the worker; `None` when it
         sent none.
     training_sets
-        Each training set's parameter to its read; only a version 5 or 6 document has any.
+        Each training set's parameter to its read; only a version 5, 6 or 7 document has any.
     batched
         The input (or training set) read in batches to the rows of one batch; only a version 6
         document has one.
     yields
         Whether the function yields its result in batches; only a version 6 document says so.
+    skops_trusted
+        The types skops may load beyond its defaults (the project's `models.skops_trusted`);
+        only a version 7 document has any.
     """
 
     server_url: str
@@ -666,6 +728,7 @@ class TaskDescription:
     training_sets: dict[str, TrainingSetRead] = field(default_factory=dict)
     batched: dict[str, int] = field(default_factory=dict)
     yields: bool = False
+    skops_trusted: tuple[str, ...] = ()
 
 
 def _text(document: dict[str, object], key: str) -> str:
@@ -1049,7 +1112,7 @@ def _write_fields(document: dict[str, object]) -> _Writes:
 def _training_sets(
     document: dict[str, object], inputs: dict[str, str]
 ) -> dict[str, TrainingSetRead]:
-    """Check the ``training_sets`` of a version 5 or 6 document.
+    """Check the ``training_sets`` of a version 5, 6 or 7 document.
 
     Parameters
     ----------
@@ -1071,13 +1134,13 @@ def _training_sets(
         string non-empty, at least one table), or a parameter is also an input; or another
         version carries the key. The message never contains a value.
     """
-    if document["version"] not in (5, 6):
+    if document["version"] not in (5, 6, 7):
         if "training_sets" in document:
             raise ValueError(
-                "task description: training_sets is for a version 5 or 6 document only"
+                "task description: training_sets is for a version 5, 6 or 7 document only"
             )
         return {}
-    if document["version"] == 6 and "training_sets" not in document:
+    if document["version"] in (6, 7) and "training_sets" not in document:
         return {}
     raw = document.get("training_sets")
     if not isinstance(raw, dict) or not raw:
@@ -1100,8 +1163,108 @@ def _training_sets(
             raise ValueError(
                 "task description: a training set's parameter must not also be an input"
             )
-        reads[parameter] = TrainingSetRead(sql, tuple(tables))
+        if document["version"] == MODEL_DESCRIPTION_VERSION:
+            reads[parameter] = _model_training_set(read, sql, tables)
+        else:
+            reads[parameter] = TrainingSetRead(sql, tuple(tables))
     return reads
+
+
+def _texts(value: object, *, empty: bool) -> tuple[str, ...] | None:
+    """Read a list of non-empty strings.
+
+    Parameters
+    ----------
+    value
+        The value; of any type.
+    empty
+        Whether an empty list is allowed.
+
+    Returns
+    -------
+    tuple of str or None
+        The strings; `None` unless `value` is such a list.
+    """
+    if not isinstance(value, list) or (not value and not empty):
+        return None
+    if not all(isinstance(item, str) and item for item in value):
+        return None
+    return tuple(value)
+
+
+def _model_training_set(read: dict[str, object], sql: str, tables: list[str]) -> TrainingSetRead:
+    """Read a version 7 training set: its read, its spine and time, and its feature columns.
+
+    Parameters
+    ----------
+    read
+        The training set's object.
+    sql
+        Its read query, already checked.
+    tables
+        The tables it reads, already checked.
+
+    Returns
+    -------
+    TrainingSetRead
+        The read with `spine`, `time` and `features`.
+
+    Raises
+    ------
+    ValueError
+        `_MODEL_TRAINING_SET_SHAPE` unless the spine and the time are non-empty strings and
+        each feature is an object of a table, a non-empty key, a time or null, and its columns.
+    """
+    spine, time, raw = read.get("spine"), read.get("time"), read.get("features")
+    if not isinstance(spine, str) or not spine or not isinstance(time, str) or not time:
+        raise ValueError(_MODEL_TRAINING_SET_SHAPE)
+    if not isinstance(raw, list):
+        raise ValueError(_MODEL_TRAINING_SET_SHAPE)
+    features: list[FeatureColumns] = []
+    for item in raw:
+        if not isinstance(item, dict) or set(item) != {"table", "key", "time", "columns"}:
+            raise ValueError(_MODEL_TRAINING_SET_SHAPE)
+        table, key, at = item["table"], _texts(item["key"], empty=False), item["time"]
+        columns = _texts(item["columns"], empty=False)
+        if (
+            not isinstance(table, str)
+            or not table
+            or key is None
+            or columns is None
+            or not (at is None or (isinstance(at, str) and at))
+        ):
+            raise ValueError(_MODEL_TRAINING_SET_SHAPE)
+        features.append(FeatureColumns(table, key, at, columns))
+    return TrainingSetRead(sql, tuple(tables), spine, time, tuple(features))
+
+
+def _skops_trusted(document: dict[str, object]) -> tuple[str, ...]:
+    """Read the ``skops_trusted`` of a version 7 document.
+
+    Parameters
+    ----------
+    document
+        The decoded description.
+
+    Returns
+    -------
+    tuple of str
+        The type names skops may load beyond its defaults; empty for another version.
+
+    Raises
+    ------
+    ValueError
+        If a version 7 document lacks it or it is not a list of non-empty strings, or another
+        version carries it. The message never contains a value.
+    """
+    if document["version"] != MODEL_DESCRIPTION_VERSION:
+        if "skops_trusted" in document:
+            raise ValueError("task description: skops_trusted is for a version 7 document only")
+        return ()
+    trusted = _texts(document.get("skops_trusted"), empty=True)
+    if trusted is None:
+        raise ValueError("task description: skops_trusted must be a list of type names")
+    return trusted
 
 
 def _batches(
@@ -1136,10 +1299,10 @@ def _batches(
         ``yields`` is not a boolean, or is true for an artifact or a write other than a replace
         or an append. The message never contains a value.
     """
-    if document["version"] != 6:
+    if document["version"] not in (6, 7):
         if "batched" in document or "yields" in document:
             raise ValueError(
-                "task description: batched and yields are for a version 6 document only"
+                "task description: batched and yields are for a version 6 or 7 document only"
             )
         return {}, False
     raw = document.get("batched")
@@ -1178,7 +1341,7 @@ def parse_description(text: str) -> TaskDescription:
     ------
     ValueError
         If the document is not JSON (an integer of thousands of digits and a
-        document nested too deeply are not), not version 2, 3, 4, 5 or 6, or a field has the
+        document nested too deeply are not), not version 2, 3, 4, 5, 6 or 7, or a field has the
         wrong type, value or relation to another. The message names the field
         and never contains a value.
     """
@@ -1191,7 +1354,7 @@ def parse_description(text: str) -> TaskDescription:
         or type(document.get("version")) is not int
         or document["version"] not in DESCRIPTION_VERSIONS
     ):
-        raise ValueError("task description: expected a version 2, 3, 4, 5 or 6 document")
+        raise ValueError("task description: expected a version 2, 3, 4, 5, 6 or 7 document")
     inputs = document.get("inputs")
     if not isinstance(inputs, dict) or not all(
         isinstance(key, str) and isinstance(value, str) for key, value in inputs.items()
@@ -1214,15 +1377,19 @@ def parse_description(text: str) -> TaskDescription:
     ):
         raise ValueError("task description: parent_pid must be a positive integer")
     output = document.get("output")
-    if output not in _KINDS or not isinstance(output, str):
-        raise ValueError("task description: output must be 'table' or 'artifact'")
+    if output not in _OUTPUTS or not isinstance(output, str):
+        raise ValueError("task description: output must be 'table', 'artifact' or 'model'")
+    if (output == "model") != (document["version"] == MODEL_DESCRIPTION_VERSION):
+        raise ValueError(
+            "task description: output 'model' comes in a version 7 document, and only it"
+        )
     kinds, versions = _input_fields(document, inputs)
     decimals = document.get("decimals")
     if decimals is not None and decimals not in DECIMALS_MODES:
         raise ValueError("task description: decimals must be 'float' or 'exact'")
     # Versions 5 and 6 carry the write keys too: a merge or a history asset with a training set
     # must never run as a replace.
-    writes = _write_fields(document) if document["version"] in (3, 4, 5, 6) else _Writes()
+    writes = _write_fields(document) if document["version"] in (3, 4, 5, 6, 7) else _Writes()
     training_sets = _training_sets(document, inputs)
     batched, yields = _batches(document, kinds, training_sets, writes.write)
     evolve_schema = document.get("evolve_schema", False)
@@ -1259,6 +1426,7 @@ def parse_description(text: str) -> TaskDescription:
         training_sets=training_sets,
         batched=batched,
         yields=yields,
+        skops_trusted=_skops_trusted(document),
     )
 
 
@@ -1529,6 +1697,23 @@ def _frame(arrow: pa.Table, parameter: str, decimals: str, *, training_set: bool
     return frame.cast(cast(Any, floats)) if floats else frame
 
 
+@dataclass
+class _ReadLog:
+    """What the harness's reads were: each parameter's query runs and the schema it received.
+
+    Parameters
+    ----------
+    runs
+        Each parameter to the ids of the query runs that read it, in order.
+    schemas
+        Each parameter to the Arrow schema of its result (of its first part, for a read in
+        parts), as the query API gave it.
+    """
+
+    runs: dict[str, list[str]] = field(default_factory=dict)
+    schemas: dict[str, pa.Schema] = field(default_factory=dict)
+
+
 def _read_query(
     client: Client,
     description: TaskDescription,
@@ -1538,6 +1723,7 @@ def _read_query(
     decimals: str,
     *,
     training_set: bool = False,
+    log: _ReadLog | None = None,
 ) -> pl.DataFrame | _Batches:
     """Run one read through the query API, with the task's token, and convert the result.
 
@@ -1558,6 +1744,8 @@ def _read_query(
     training_set
         Whether the read is a training set's: a failure in the query engine then says what to
         check, and a column name the result holds twice (ignoring case) is refused in words.
+    log
+        Where to note the query run and the schema it gave; `None` notes nothing.
 
     Returns
     -------
@@ -1579,6 +1767,8 @@ def _read_query(
             if rows is None
             else client.queries.submit(sql, description.environment, batch_rows=rows)
         )
+        if log is not None:
+            log.runs.setdefault(parameter, []).append(str(run.id))
         status = run.wait(timeout=description.request_timeout_seconds)
         if rows is None:
             arrow = run.result()
@@ -1587,6 +1777,8 @@ def _read_query(
             exc, parameter, what, training_set=training_set, batched=rows is not None
         )
     if rows is None:
+        if log is not None:
+            log.schemas[parameter] = arrow.schema
         return _frame(arrow, parameter, decimals, training_set=training_set)
 
     def parts() -> Iterator[pl.DataFrame]:
@@ -1611,13 +1803,20 @@ def _read_query(
                 arrow = run.result() if number is None else run.result_part(number)
             except (LakanaError, TimeoutError) as exc:
                 _raise_input_error(exc, parameter, what, training_set=training_set, batched=True)
+            if log is not None:
+                log.schemas.setdefault(parameter, arrow.schema)
             yield _frame(arrow, parameter, decimals, training_set=training_set)
 
     return _Batches(parameter, parts())
 
 
 def _read_input(
-    client: Client, description: TaskDescription, parameter: str, table: str, decimals: str
+    client: Client,
+    description: TaskDescription,
+    parameter: str,
+    table: str,
+    decimals: str,
+    log: _ReadLog | None = None,
 ) -> pl.DataFrame | _Batches:
     """Read one declared input through the query API.
 
@@ -1633,6 +1832,8 @@ def _read_input(
         The dotted table name.
     decimals
         ``float``: decimal columns are cast to ``Float64``; ``exact``: left as they are.
+    log
+        Where to note the read's query run; `None` notes nothing.
 
     Returns
     -------
@@ -1645,11 +1846,15 @@ def _read_input(
         If the query is refused, fails or times out.
     """
     sql = f"SELECT * FROM {_quoted(table)}"  # nosec B608 -- every component is quoted
-    return _read_query(client, description, parameter, table, sql, decimals)
+    return _read_query(client, description, parameter, table, sql, decimals, log=log)
 
 
 def _read_training_set(
-    client: Client, description: TaskDescription, parameter: str, decimals: str
+    client: Client,
+    description: TaskDescription,
+    parameter: str,
+    decimals: str,
+    log: _ReadLog | None = None,
 ) -> pl.DataFrame | _Batches:
     """Read one training set: run the point-in-time read the worker built, as the task's token.
 
@@ -1666,6 +1871,8 @@ def _read_training_set(
         The training set's parameter.
     decimals
         ``float``: decimal columns are cast to ``Float64``; ``exact``: left as they are.
+    log
+        Where to note the read's query run and its schema; `None` notes nothing.
 
     Returns
     -------
@@ -1681,7 +1888,9 @@ def _read_training_set(
     """
     read = description.training_sets[parameter]
     what = "training set of " + ", ".join(read.tables)
-    return _read_query(client, description, parameter, what, read.sql, decimals, training_set=True)
+    return _read_query(
+        client, description, parameter, what, read.sql, decimals, training_set=True, log=log
+    )
 
 
 def _sources(description: TaskDescription) -> dict[str, int | None]:
@@ -2018,6 +2227,298 @@ def _store_artifact(
     }
 
 
+NOT_A_MODEL = 'an asset with output="model" returns lakana.Model(...), got {type}'
+"""Why a model asset's return value is refused."""
+FEATURES_NOT_TRAINED = (
+    "features= names {names}, which training set {parameter!r} does not give; name columns of "
+    "its feature tables: {columns}"
+)
+"""Why `Model(features=...)` naming a column its one training set does not give is refused."""
+FEATURES_NOT_IN_SETS = (
+    "features= names {names}, which none of the training sets gives; name columns of their "
+    "feature tables: {columns}"
+)
+"""Why `Model(features=...)` naming a column no training set gives is refused."""
+FEATURES_WHICH_SET = (
+    "the asset has {count} training sets; say which columns the model uses with "
+    "lakana.Model(model, features=[...])"
+)
+"""Why a model asset with several training sets must name its features."""
+_MAX_CLASS = 255
+_MAX_LIBRARY_VERSION = 64
+
+
+def _feature_columns(description: TaskDescription) -> dict[str, list[str]]:
+    """Name each training set's feature columns, as the worker's read takes them.
+
+    Parameters
+    ----------
+    description
+        The task description.
+
+    Returns
+    -------
+    dict
+        Each training set's parameter to its feature tables' columns, in order.
+    """
+    return {
+        parameter: [column for feature in read.features for column in feature.columns]
+        for parameter, read in description.training_sets.items()
+    }
+
+
+def _chosen_features(model: Model, trained: dict[str, list[str]]) -> list[tuple[str, str | None]]:
+    """Decide the model's features and the training set each comes from.
+
+    Parameters
+    ----------
+    model
+        What the function returned.
+    trained
+        Each training set's feature columns (`_feature_columns`).
+
+    Returns
+    -------
+    list of tuple
+        Each feature's name and its training set's parameter (`None` without a training set),
+        in order.
+
+    Raises
+    ------
+    InvalidResult
+        With `FEATURES_WHICH_SET` when several training sets give columns and `features=` is
+        not given, `FEATURES_NOT_TRAINED` or `FEATURES_NOT_IN_SETS` for a name no training set
+        gives.
+    """
+    given = model._features_given
+    if not trained:
+        return [(name, None) for name in given or ()]
+    if given is None:
+        if len(trained) > 1:
+            raise InvalidResult(FEATURES_WHICH_SET.format(count=len(trained)))
+        ((parameter, columns),) = trained.items()
+        return [(column, parameter) for column in columns]
+    source = {
+        column: parameter
+        for parameter, columns in reversed(list(trained.items()))
+        for column in columns
+    }
+    missing = [name for name in given if name not in source]
+    if missing:
+        names = ", ".join(f"`{shown(name)}`" for name in missing)
+        if len(trained) == 1:
+            ((parameter, columns),) = trained.items()
+            raise InvalidResult(
+                FEATURES_NOT_TRAINED.format(
+                    names=names, parameter=parameter, columns=_listed(columns)
+                )
+            )
+        everything = [column for columns in trained.values() for column in columns]
+        raise InvalidResult(FEATURES_NOT_IN_SETS.format(names=names, columns=_listed(everything)))
+    return [(name, source[name]) for name in given]
+
+
+def _feature_type(schema: pa.Schema | None, name: str) -> str | None:
+    """Name a feature's type as the read's result had it.
+
+    Parameters
+    ----------
+    schema
+        The schema of the training set's result; `None` when the function never read it.
+    name
+        The column.
+
+    Returns
+    -------
+    str or None
+        Its type in the table's terms (`_type_name`); `None` when the schema lacks it or its
+        type has no such name.
+    """
+    if schema is None:
+        return None
+    index = schema.get_field_index(name)
+    if index < 0:
+        return None
+    try:
+        return _type_name(schema.field(index))
+    except (ValueError, TypeError, KeyError, NotImplementedError, pa.ArrowException):
+        return None
+
+
+def _bounded_text(value: str | None, limit: int) -> str | None:
+    """Keep a text for the record only when the server takes it.
+
+    Parameters
+    ----------
+    value
+        The text.
+    limit
+        Its most characters.
+
+    Returns
+    -------
+    str or None
+        `value` when it has 1 to `limit` printable characters; `None` otherwise.
+    """
+    if value is None or not 0 < len(value) <= limit or not value.isprintable():
+        return None
+    return value
+
+
+def _model_record(
+    description: TaskDescription,
+    saved: SavedModel,
+    features: list[tuple[str, str | None]],
+    log: _ReadLog,
+    params: dict[str, str | int | float | bool],
+    metrics: dict[str, float],
+) -> dict[str, object]:
+    """Build the training record the model commit sends.
+
+    Parameters
+    ----------
+    description
+        The task description.
+    saved
+        The written model file.
+    features
+        Each feature and its training set (`_chosen_features`).
+    log
+        The reads' query runs and schemas.
+    params
+        The params, from `Model` and `log_params`.
+    metrics
+        The metrics, from `log_metrics`.
+
+    Returns
+    -------
+    dict
+        The record, as `lakana.resources.models.Models.store` takes it. The server checks it
+        whole, and takes what the reads saw from the query runs themselves.
+    """
+    return {
+        "format": saved.format,
+        "library": _bounded_text(saved.library, 128),
+        "library_version": _bounded_text(saved.library_version, _MAX_LIBRARY_VERSION),
+        "model_class": _bounded_text(saved.model_class, _MAX_CLASS),
+        "features": [
+            {
+                "name": name,
+                "type": None
+                if parameter is None
+                else _feature_type(log.schemas.get(parameter), name),
+            }
+            for name, parameter in features
+        ],
+        "training_sets": [
+            {
+                "parameter": parameter,
+                "spine": read.spine,
+                "time": read.time,
+                "tables": [
+                    {
+                        "table": feature.table,
+                        "key": list(feature.key),
+                        "time": feature.time,
+                        "columns": list(feature.columns),
+                    }
+                    for feature in read.features
+                ],
+            }
+            for parameter, read in description.training_sets.items()
+            if read.spine is not None and read.time is not None
+        ],
+        "reads": {parameter: list(runs) for parameter, runs in log.runs.items()},
+        "params": params,
+        "metrics": metrics,
+    }
+
+
+def _store_model(
+    client: Client,
+    description: TaskDescription,
+    output: Output,
+    result: object,
+    log: _ReadLog,
+    logged: context.ModelLog,
+) -> dict[str, object]:
+    """Validate a model asset's return value, save the model, store it with its record.
+
+    Parameters
+    ----------
+    client
+        The SDK client holding the task's token.
+    description
+        The task description.
+    output
+        The attempt's output directory; the model file is written into a new directory in it.
+    result
+        The function's return value.
+    log
+        The reads' query runs and schemas.
+    logged
+        What `lakana.log_metrics` and `lakana.log_params` collected.
+
+    Returns
+    -------
+    dict
+        The ``succeeded`` record of a model asset.
+
+    Raises
+    ------
+    Failure
+        Phase ``validate`` for a value that is no `lakana.Model`, features no training set
+        gives or more than 2,000 of them, a param given twice, a model without a safe format
+        or a format whose library is missing, or types skops does not trust (`InvalidResult`);
+        phase ``upload`` for a commit the server refuses (`UploadRefused`, which repeats) or
+        any other SDK error (a 409 or a 503 of the commit: another attempt may succeed).
+    InvalidResult
+        Raised for a refused value and wrapped in a `Failure` of phase ``validate``.
+    UploadRefused
+        Raised for a refused commit and wrapped in a `Failure` of phase ``upload``.
+    """
+    with _Phase("validate"):
+        if not isinstance(result, Model):
+            kind = type(result)
+            raise InvalidResult(
+                NOT_A_MODEL.format(type=f"{getattr(kind, '__module__', '?')}.{kind.__qualname__}")
+            )
+        features = _chosen_features(result, _feature_columns(description))
+        if len(features) > MAX_FEATURES:
+            raise InvalidResult(
+                TOO_MANY.format(count=len(features), what="features", limit=MAX_FEATURES)
+            )
+        for name in logged.params:
+            if name in result.params:
+                raise InvalidResult(LOGGED_TWICE.format(what="param", name=name))
+        params = {**result.params, **logged.params}
+        if len(params) > MAX_PARAMS:
+            raise InvalidResult(TOO_MANY.format(count=len(params), what="params", limit=MAX_PARAMS))
+        directory = Path(tempfile.mkdtemp(prefix="model-", dir=output.path))
+        try:
+            chosen = result.format or choose_format(result.model)
+            saved = save_model(
+                result.model, chosen, directory, skops_trusted=description.skops_trusted
+            )
+        except ValueError as exc:
+            raise InvalidResult(str(exc)) from exc
+        record = _model_record(description, saved, features, log, params, dict(logged.metrics))
+        pinned, entry = pin(directory / saved.file, output)
+    with _Phase("upload"):
+        try:
+            stored = upload_pinned(
+                client, description, _sources(description), pinned, entry, record=record
+            )
+        except ValidationError as exc:
+            raise UploadRefused(str(exc)) from exc
+    return {
+        "status": "succeeded",
+        "output": "model",
+        "version": stored.version,
+        "manifest_sha256": stored.manifest_sha256,
+    }
+
+
 def _upload_message(exc: ValidationError, table: str, write: str) -> str:
     """Word a refused upload for the task's error.
 
@@ -2133,6 +2634,8 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
             function = _load(root, description.asset_path)
         decimals = description.decimals or getattr(function, ASSET_ATTRIBUTE).decimals
         values: dict[str, object] = {}
+        # Only a model's record names its reads; no other task notes them.
+        log = _ReadLog() if description.output == "model" else None
         for parameter, name in description.inputs.items():
             with _Phase("inputs"):
                 if description.input_kinds.get(parameter) == "artifact":
@@ -2140,14 +2643,25 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
                         client, description, workspace, parameter, name
                     )
                 else:
-                    values[parameter] = _read_input(client, description, parameter, name, decimals)
+                    values[parameter] = _read_input(
+                        client, description, parameter, name, decimals, log
+                    )
         for parameter in description.training_sets:
             with _Phase("inputs"):
-                values[parameter] = _read_training_set(client, description, parameter, decimals)
-        with _UserCode(values):
-            if _takes_context(function, description):
-                values["ctx"] = AssetContext(description.watermark)
-            result = function(**values)
+                values[parameter] = _read_training_set(
+                    client, description, parameter, decimals, log
+                )
+        logged = context.ModelLog() if description.output == "model" else None
+        context._set_model_log(logged)
+        try:
+            with _UserCode(values):
+                if _takes_context(function, description):
+                    values["ctx"] = AssetContext(description.watermark)
+                result = function(**values)
+        finally:
+            context._set_model_log(None)
+        if logged is not None and log is not None and workspace.output is not None:
+            return _store_model(client, description, workspace.output, result, log, logged)
         if workspace.output is not None:
             return _store_artifact(client, description, workspace.output, result)
         if description.yields:

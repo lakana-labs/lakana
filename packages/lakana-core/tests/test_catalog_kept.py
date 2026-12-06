@@ -897,6 +897,10 @@ _NOTHING_OF_A_KEPT_TABLE = {
         "no file locations"
     ),
     "describe_table": "the state `kept`, the schema and snapshot ids; no rows, no file locations",
+    "columns_at_snapshot": (
+        "the column names of one snapshot's schema, for a model's training record; no rows, no "
+        "file locations"
+    ),
     "describe_tables": (
         "what `describe_table` gives, for the rows of a list the caller may read; no rows, no "
         "file locations"

@@ -120,6 +120,12 @@ _BATCHES_DESCRIPTION_VERSION = 6
 5's keys (``training_sets`` only for an asset with one) and ``batched`` and ``yields``. A harness of
 an earlier release refuses it, so a project that pins an older `lakana` fails with the harness's
 own message instead of handing the function a whole DataFrame or uploading a generator."""
+_ML_DESCRIPTION_VERSION = 7
+"""The description version of an asset that trains a model: version 6's keys (``training_sets``
+only for an asset with one, each with its ``spine``, ``time`` and the ``features`` the read takes),
+``output: "model"`` and ``skops_trusted``. A harness of an earlier release refuses it, so a project
+that pins an older `lakana` fails with the harness's own message instead of storing a model
+without its record."""
 _DESCRIPTION_REFUSED = 2
 """The exit status with which the harness refuses a task description it cannot use."""
 _DESCRIPTION_MESSAGE = (
@@ -181,6 +187,29 @@ class StopSignal:
 
 
 @dataclass(frozen=True)
+class FeatureColumns:
+    """One feature table of a training set, as a model task's read takes it.
+
+    Parameters
+    ----------
+    table
+        The feature table's dotted name.
+    key
+        Its entity key columns.
+    time
+        Its event-time column; `None` for a table that keeps history.
+    columns
+        The columns the read takes from it, in order: those the training set names, or every
+        column a whole table had when the task was prepared, without its key and time.
+    """
+
+    table: str
+    key: tuple[str, ...]
+    time: str | None
+    columns: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class TrainingSetRead:
     """The point-in-time read of one training set, as the worker built it.
 
@@ -190,10 +219,20 @@ class TrainingSetRead:
         The read query (`point_in_time_sql`), which the harness runs as the task's token.
     tables
         Every table it reads, sorted (`ResolvedTrainingSet.tables`).
+    spine
+        The spine's dotted name.
+    time
+        The spine's time column.
+    features
+        Each feature table with the columns the read takes; only for a model asset, whose
+        record names them (empty otherwise).
     """
 
     sql: str
     tables: tuple[str, ...]
+    spine: str
+    time: str
+    features: tuple[FeatureColumns, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -227,7 +266,7 @@ class PythonTask:
         sent to the harness as `work_dir`, where it makes `inputs` and `output`.
         Must be absolute.
     output
-        ``table`` or ``artifact``: what the asset produces.
+        ``table``, ``artifact`` or ``model``: what the asset produces.
     input_kinds
         Parameter name to ``table`` or ``artifact``; a parameter missing here is
         sent as ``table``.
@@ -298,6 +337,9 @@ class PythonTask:
         input is read whole.
     yields
         Whether the asset's function yields its result in batches.
+    skops_trusted
+        The project's `models.skops_trusted`: the types skops may load beyond its defaults,
+        sent to a model asset only.
     """
 
     code_dir: Path
@@ -337,6 +379,7 @@ class PythonTask:
     training_sets: Mapping[str, TrainingSetRead] = field(default_factory=dict)
     batched: Mapping[str, int] = field(default_factory=dict)
     yields: bool = False
+    skops_trusted: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -565,8 +608,8 @@ def _validated_record(path: Path, expected_output: str) -> dict[str, object] | N
     path
         The result file.
     expected_output
-        What the task produces, ``table`` or ``artifact``: a ``succeeded`` record
-        of the other shape is not a record of this task.
+        What the task produces, ``table``, ``artifact`` or ``model``: a ``succeeded`` record
+        of another shape is not a record of this task.
 
     Returns
     -------
@@ -575,7 +618,8 @@ def _validated_record(path: Path, expected_output: str) -> dict[str, object] | N
         missing file, a link, a non-file, an oversized file, or anything
         that is not such a record. A table record has `rows` (and maybe
         `snapshot_id`); an artifact record has ``output: "artifact"``, a
-        positive `version` and a `manifest_sha256` of 64 lower-case hex digits.
+        positive `version` and a `manifest_sha256` of 64 lower-case hex digits, and a model
+        record the same with ``output: "model"``.
         A record that has `output` but not that shape is refused, and so is a
         ``succeeded`` record whose shape is not that of `expected_output`.
     """
@@ -601,8 +645,8 @@ def _validated_record(path: Path, expected_output: str) -> dict[str, object] | N
     if record.get("status") == "succeeded" and "output" in record:
         version, digest = record.get("version"), record.get("manifest_sha256")
         if (
-            expected_output == "artifact"
-            and record["output"] == "artifact"
+            expected_output in ("artifact", "model")
+            and record["output"] == expected_output
             and _is_count(version)
             and version != 0
             and isinstance(digest, str)
@@ -777,7 +821,7 @@ def _outcome_from(
         The outcome.
     """
     if record is not None and record["status"] == "succeeded" and (code == 0 or stopped):
-        if record.get("output") == "artifact":
+        if record.get("output") in ("artifact", "model"):
             return RunOutcome(succeeded=True)
         snapshot, rows = record.get("snapshot_id"), record["rows"]
         return RunOutcome(
@@ -941,8 +985,9 @@ def task_description(
     Returns
     -------
     bytes
-        The JSON document: version `_BATCHES_DESCRIPTION_VERSION` for an asset that reads an
-        input in batches or yields, else version `_TRAINING_SET_DESCRIPTION_VERSION` for an
+        The JSON document: version `_ML_DESCRIPTION_VERSION` for an asset that trains a model
+        (`_model_description`), else version `_BATCHES_DESCRIPTION_VERSION` for an asset that
+        reads an input in batches or yields, else version `_TRAINING_SET_DESCRIPTION_VERSION` for an
         asset with a training set, else version `_HISTORY_DESCRIPTION_VERSION` for a history
         asset, version `_WRITES_DESCRIPTION_VERSION` for an asset that appends, merges or declares a
         connection, else version `_DESCRIPTION_VERSION`, unchanged, so a harness of the previous
@@ -1006,7 +1051,54 @@ def task_description(
         document["version"] = _BATCHES_DESCRIPTION_VERSION
         document["batched"] = dict(task.batched)
         document["yields"] = task.yields
+    if task.output == "model":
+        _model_description(document, task)
     return json.dumps(document).encode("utf-8")
+
+
+def _model_description(document: dict[str, object], task: PythonTask) -> None:
+    """Make a description version `_ML_DESCRIPTION_VERSION`, for an asset that trains a model.
+
+    Version 6's keys all present (the write keys, ``batched`` and ``yields``), each training set
+    with its spine, time and the feature columns its read takes, and ``skops_trusted``.
+
+    Parameters
+    ----------
+    document
+        The description so far; changed in place.
+    task
+        The task. A model asset replaces, so it has no record of files read.
+    """
+    document["version"] = _ML_DESCRIPTION_VERSION
+    document.setdefault("write", task.write)
+    document.setdefault("key", [])
+    document.setdefault("watermark", None)
+    document.setdefault("table_exists", task.table_exists)
+    document.setdefault(
+        "connections", {name: dict(routing) for name, routing in task.connections.items()}
+    )
+    document.setdefault("batched", dict(task.batched))
+    document.setdefault("yields", task.yields)
+    if task.training_sets:
+        document["training_sets"] = {
+            parameter: {
+                "sql": read.sql,
+                "tables": list(read.tables),
+                "spine": read.spine,
+                "time": read.time,
+                "features": [
+                    {
+                        "table": feature.table,
+                        "key": list(feature.key),
+                        "time": feature.time,
+                        "columns": list(feature.columns),
+                    }
+                    for feature in read.features
+                ],
+            }
+            for parameter, read in task.training_sets.items()
+        }
+    document["skops_trusted"] = list(task.skops_trusted)
 
 
 def _has_module(venv: Path, module: str) -> bool:

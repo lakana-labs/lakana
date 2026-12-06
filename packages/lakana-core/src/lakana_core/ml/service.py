@@ -53,7 +53,14 @@ from lakana_core.auth import (
     permits_each,
 )
 from lakana_core.catalog.identity import resolve_environment_id
-from lakana_core.errors import NotFoundError, PermissionDenied, ValidationError
+from lakana_core.catalog.service import CatalogService
+from lakana_core.errors import (
+    ConflictError,
+    NotFoundError,
+    PermissionDenied,
+    StorageUnavailableError,
+    ValidationError,
+)
 from lakana_core.identifiers import NamespacePath, TableRef, shown
 from lakana_core.identity.task_tokens import tables_behind
 from lakana_core.ml.formats import RUNS_CODE_FORMATS
@@ -79,6 +86,7 @@ from lakana_core.projects.manifest import (
     entry_training_sets,
     python_entry,
 )
+from lakana_core.projects.point_in_time import FeatureJoin, whole_table_columns
 from lakana_core.projects.training_sets import ResolvedTrainingSet
 
 MODEL_COMMIT_TASK_ONLY = (
@@ -100,6 +108,17 @@ MODEL_READ_OUTSIDE_INPUT = (
 MODEL_TRAINING_SET_CHANGED = (
     "Training set `{parameter}` names other tables than the deployed project version records "
     "for it; deploy again and rerun."
+)
+MODEL_FEATURE_COLUMNS = (
+    "Training set `{parameter}`: feature table `{table}` gave its read other columns than the "
+    "record names for it; a model records the columns its training read took."
+)
+MODEL_FEATURE_COLUMNS_UNKNOWN = (
+    "Training set `{parameter}`: the columns feature table `{table}` had when this task read it "
+    "cannot be found (its snapshot is gone, or no read of this task saw it); run the asset again."
+)
+MODEL_COLUMNS_STORAGE = (
+    "The columns of feature table `{table}` could not be read (storage error); run the asset again."
 )
 NOT_A_MODEL = "{name} is an artifact, not a model; see lakana artifact versions list."
 NO_MODEL_VERSION_YET = "{name} has no model version yet; run the asset that trains it."
@@ -363,14 +382,22 @@ class MlModelService:
         The artifact service on the same session, which stores the version itself.
     authz
         Authorization.
+    catalog
+        The catalog on the same session, which describes a feature table taken whole; one on
+        the artifact service's storage when `None`.
     """
 
     def __init__(
-        self, session: Session, artifacts: ArtifactService, authz: AuthorizationService
+        self,
+        session: Session,
+        artifacts: ArtifactService,
+        authz: AuthorizationService,
+        catalog: CatalogService | None = None,
     ) -> None:
         self._session = session
         self._artifacts = artifacts
         self._authz = authz
+        self._catalog = catalog or CatalogService(session, artifacts.storage, authz)
 
     def _entry(self, p: PrincipalRef) -> Mapping[str, object]:
         """Read the manifest entry of the asset the committing attempt runs.
@@ -563,6 +590,118 @@ class MlModelService:
                     MODEL_TRAINING_SET_CHANGED.format(parameter=shown(training.parameter))
                 )
 
+    def _read_columns(
+        self,
+        p: PrincipalRef,
+        environment: str,
+        parameter: str,
+        join: FeatureJoin,
+        snapshots: Mapping[str, int | None],
+    ) -> tuple[str, ...]:
+        """Name the columns a model task's read took from one deployed feature table.
+
+        Parameters
+        ----------
+        p
+            The model task, as whom a table taken whole is described.
+        environment
+            The environment.
+        parameter
+            The training set's parameter, for the messages.
+        join
+            The feature table as the deployed manifest records it.
+        snapshots
+            Every table the attempt's reads saw, to the snapshot they saw.
+
+        Returns
+        -------
+        tuple of str
+            The columns the training set names. For a table taken whole, the columns it had at
+            the snapshot the attempt's read saw (or, when the read saw it without a snapshot or
+            through no snapshot because it is a view, as it is now), without its key and time
+            (`whole_table_columns`, as the worker built the read): a column added since the
+            read does not count.
+
+        Raises
+        ------
+        ConflictError
+            `MODEL_FEATURE_COLUMNS_UNKNOWN` when those columns cannot be found: the snapshot is
+            gone from the table's metadata, no read of the attempt saw the table, or the task
+            may no longer describe it. Another attempt reads again.
+        StorageUnavailableError
+            When the table's metadata cannot be read from storage; another attempt may succeed.
+        """
+        if join.columns is not None:
+            return join.columns
+        unknown = ConflictError(
+            MODEL_FEATURE_COLUMNS_UNKNOWN.format(
+                parameter=shown(parameter), table=shown(join.table)
+            )
+        )
+        ref = TableRef.from_dotted(environment, join.table)
+        snapshot = snapshots.get(join.table)
+        try:
+            if snapshot is not None:
+                columns = self._catalog.columns_at_snapshot(p, ref, snapshot)
+            else:
+                described = self._catalog.describe_table(p, ref, with_actions=False)
+                read = join.table in snapshots or described.kind == "VIEW"
+                columns = [column.name for column in described.columns] if read else None
+        except (NotFoundError, PermissionDenied, ValidationError):
+            raise unknown from None
+        except OSError as exc:
+            raise StorageUnavailableError(
+                MODEL_COLUMNS_STORAGE.format(table=shown(join.table))
+            ) from exc
+        if columns is None:
+            raise unknown
+        return whole_table_columns(join, columns)
+
+    def _check_training_columns(
+        self,
+        p: PrincipalRef,
+        environment: str,
+        record: ModelRecord,
+        deployed: Mapping[str, ResolvedTrainingSet],
+        snapshots: Mapping[str, int | None],
+    ) -> None:
+        """Refuse a feature table whose recorded columns are not those the read took.
+
+        Run after `_check_training_sets`, so every recorded training set and feature table is
+        a deployed one.
+
+        Parameters
+        ----------
+        p
+            The model task.
+        environment
+            The environment.
+        record
+            The record.
+        deployed
+            The asset's training sets, as the attempt's project version resolved them.
+        snapshots
+            Every table the attempt's reads saw, to the snapshot they saw.
+
+        Raises
+        ------
+        ValidationError
+            `MODEL_FEATURE_COLUMNS` when a feature table's `columns` differ, in names or order,
+            from the columns the read took (`_read_columns`).
+        """
+        for training in record.training_sets:
+            joins = {join.table: join for join in deployed[training.parameter].features}
+            for table in training.tables:
+                taken = self._read_columns(
+                    p, environment, training.parameter, joins[table.table], snapshots
+                )
+                if taken != table.columns:
+                    raise ValidationError(
+                        MODEL_FEATURE_COLUMNS.format(
+                            parameter=shown(training.parameter), table=shown(table.table)
+                        )
+                    )
+
     @staticmethod
     def _inputs(
         entry: Mapping[str, object],
@@ -666,10 +805,14 @@ class MlModelService:
         ValidationError
             If a source is malformed, a read is not this attempt's (`MODEL_READ_NOT_YOURS`,
             `MODEL_READ_NOT_AN_INPUT`), is filed under an input whose tables it did not read
-            (`MODEL_READ_OUTSIDE_INPUT`), or a training set differs from the deployed one
-            (`MODEL_TRAINING_SET_CHANGED`).
+            (`MODEL_READ_OUTSIDE_INPUT`), a training set differs from the deployed one
+            (`MODEL_TRAINING_SET_CHANGED`), or a feature table's columns differ from those its
+            read took (`MODEL_FEATURE_COLUMNS`).
         ConflictError
-            As `ArtifactService.commit_upload`.
+            As `ArtifactService.commit_upload`, and with `MODEL_FEATURE_COLUMNS_UNKNOWN` when the
+            columns a feature table had at its read cannot be found.
+        StorageUnavailableError
+            When a feature table's metadata cannot be read from storage.
         """
         artifact = self._artifacts.authorize_commit(p, ref, sources)
         bound = model_task(p, ref)
@@ -681,6 +824,7 @@ class MlModelService:
         reads = self._filed_reads(record, attempt, self._reach(ref.environment, entry, deployed))
         self._check_training_sets(record, deployed)
         inputs, restricted, snapshots = self._inputs(entry, deployed, reads, attempt, sources)
+        self._check_training_columns(p, ref.environment, record, deployed, snapshots)
 
         def add_record(version: ArtifactVersion, now: datetime) -> None:
             self._add_record(p, ref, bound, version, record, inputs, restricted, now)

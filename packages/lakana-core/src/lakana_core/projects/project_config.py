@@ -438,6 +438,109 @@ class SecretsScan(StrictModel):
     allow: Annotated[tuple[AllowPattern, ...], Field(max_length=MAX_ALLOW_PATTERNS)] = ()
 
 
+MAX_SKOPS_TRUSTED = 200
+"""The most type names ``models.skops_trusted`` lists."""
+MAX_TYPE_NAME_CHARS = 256
+"""The longest type name ``models.skops_trusted`` takes."""
+MAX_LOAD_PICKLE = 200
+"""The most model names ``models.load_pickle`` lists."""
+MAX_MODEL_NAME_CHARS = 1024
+"""The longest model name ``models.load_pickle`` takes."""
+_TYPE_NAME = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+\Z")
+
+
+def _type_name(value: str) -> str:
+    """Refuse an entry of ``models.skops_trusted`` that is not a dotted Python type name.
+
+    Parameters
+    ----------
+    value
+        The entry.
+
+    Returns
+    -------
+    str
+        `value`, unchanged.
+
+    Raises
+    ------
+    ValueError
+        If it is longer than `MAX_TYPE_NAME_CHARS` or not of the form ``module.Name``.
+    """
+    if len(value) > MAX_TYPE_NAME_CHARS or _TYPE_NAME.match(value) is None:
+        shown_value = value if len(value) <= MAX_TYPE_NAME_CHARS else value[:40] + "…"
+        raise ValueError(
+            f"lists {shown_value!r}, which is not a dotted Python type name such as "
+            '"mypackage.transformers.Clip"'
+        )
+    return value
+
+
+def _model_name(value: str) -> str:
+    """Refuse an entry of ``models.load_pickle`` that cannot be a model's dotted name.
+
+    Parameters
+    ----------
+    value
+        The entry.
+
+    Returns
+    -------
+    str
+        `value`, unchanged.
+
+    Raises
+    ------
+    ValueError
+        If it is empty, longer than `MAX_MODEL_NAME_CHARS`, holds a character a name never
+        holds, or has no namespace.
+    """
+    if (
+        not value
+        or len(value) > MAX_MODEL_NAME_CHARS
+        or unsafe_identifier(value)
+        or "." not in value.strip(".")
+    ):
+        raise ValueError(
+            'lists a name that is not a model\'s dotted name such as "gold.churn_model"'
+        )
+    return value
+
+
+TypeName = Annotated[str, AfterValidator(_type_name)]
+"""A dotted Python type name of ``models.skops_trusted``."""
+ModelName = Annotated[str, AfterValidator(_model_name)]
+"""A model's dotted name of ``models.load_pickle``."""
+
+
+class ModelsConfig(StrictModel):
+    """`lakana.yaml`'s `models:` section: what the project trusts when it stores or loads a model.
+
+    Parameters
+    ----------
+    skops_trusted
+        Dotted Python type names (``mypackage.transformers.Clip``) that skops may load beyond
+        its own defaults: a model holding a type outside the defaults and this list is refused
+        when it is stored, and when it is loaded.
+    load_pickle
+        Dotted names of models this project may load when a version is stored with pickle,
+        which runs code when it is loaded.
+    """
+
+    skops_trusted: Annotated[tuple[TypeName, ...], Field(max_length=MAX_SKOPS_TRUSTED)] = ()
+    load_pickle: Annotated[tuple[ModelName, ...], Field(max_length=MAX_LOAD_PICKLE)] = ()
+
+    def is_default(self) -> bool:
+        """Say whether the section says nothing.
+
+        Returns
+        -------
+        bool
+            `True` when both lists are empty.
+        """
+        return not self.skops_trusted and not self.load_pickle
+
+
 def _cron_syntax(value: str) -> str:
     """Refuse a cron expression that is not five standard fields in range, or never fires.
 
@@ -774,6 +877,8 @@ class ProjectSettings(StrictModel):
     secrets_scan
         What a deploy does with a file that looks like it holds a credential (`SecretsScan`):
         warns by default.
+    models
+        What the project trusts when it stores or loads a model (`ModelsConfig`).
     """
 
     defaults: AssetDefaults = AssetDefaults()
@@ -782,6 +887,7 @@ class ProjectSettings(StrictModel):
     health: dict[str, str] = {}
     properties: dict[str, str] = {}
     secrets_scan: Annotated[SecretsScan, BeforeValidator(_scan_shorthand)] = SecretsScan()
+    models: ModelsConfig = ModelsConfig()
 
     @field_validator("health", mode="before")
     @classmethod
