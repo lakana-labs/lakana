@@ -8,6 +8,7 @@ import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from core_test_helpers import (
@@ -71,8 +72,8 @@ _TRAINING = {
         "spine": "silver.customers",
         "time": "as_of",
         "features": [
-            {"table": "gold.usage", "key": ["customer_id"], "time": "day", "columns": None},
-            {"table": "gold.base", "key": ["customer_id"], "time": None, "columns": None},
+            {"table": "gold.usage", "key": ["customer_id"], "time": "day", "columns": ["minutes"]},
+            {"table": "gold.base", "key": ["customer_id"], "time": None, "columns": ["plan"]},
         ],
     }
 }
@@ -975,6 +976,106 @@ def test_a_feature_tables_key_or_time_other_than_the_manifests_is_refused(
         with pytest.raises(ValidationError) as caught:
             models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, record)
         assert str(caught.value) == MODEL_TRAINING_SET_CHANGED.format(parameter="train")
+
+
+def test_a_feature_tables_columns_other_than_the_manifests_are_refused(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """The columns the training set names, in their order: never others, more or fewer."""
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    upload_id = _upload(artifacts, trainer.actor)
+    base = _record(trainer).training_sets[0]
+    usage, rest = base.tables[0], base.tables[1:]
+    for columns in (("seconds",), ("minutes", "seconds"), ()):
+        training = dataclasses.replace(
+            base, tables=(dataclasses.replace(usage, columns=columns), *rest)
+        )
+        record = dataclasses.replace(_record(trainer), training_sets=(training,))
+        with pytest.raises(ValidationError) as caught:
+            models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, record)
+        assert str(caught.value) == MODEL_TRAINING_SET_CHANGED.format(parameter="train")
+    assert session.scalars(select(MlModelVersion)).all() == []
+
+
+_WHOLE = {
+    "train": {
+        **_TRAINING["train"],
+        "features": [
+            {"table": "gold.usage", "key": ["customer_id"], "time": "day", "columns": None},
+            {"table": "gold.base", "key": ["customer_id"], "time": None, "columns": ["plan"]},
+        ],
+    }
+}
+
+
+def _describes(
+    monkeypatch: pytest.MonkeyPatch, columns: dict[str, list[str]], asked: list[str]
+) -> None:
+    """Have the catalog describe each feature table with its columns, as the model task.
+
+    Parameters
+    ----------
+    monkeypatch
+        Pytest's monkeypatch.
+    columns
+        Each dotted table to its columns; a table not here is not found.
+    asked
+        Collects the dotted names described.
+    """
+
+    def describe(
+        self: CatalogService, p: PrincipalRef, ref: TableRef, *, with_actions: bool
+    ) -> SimpleNamespace:
+        asked.append(ref.dotted())
+        assert p.run_context is not None
+        assert with_actions is False
+        if ref.dotted() not in columns:
+            raise NotFoundError(f"table {ref.dotted()} not found")
+        return SimpleNamespace(columns=[SimpleNamespace(name=c) for c in columns[ref.dotted()]])
+
+    monkeypatch.setattr(CatalogService, "describe_table", describe)
+
+
+def test_a_whole_feature_table_records_the_columns_it_has(
+    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A table taken whole gives every column but its key and time, as the worker read it."""
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal, training_sets=_WHOLE)
+    asked: list[str] = []
+    _describes(monkeypatch, {"gold.usage": ["customer_id", "Day", "minutes", "calls"]}, asked)
+    base = _record(trainer).training_sets[0]
+    usage, rest = base.tables[0], base.tables[1:]
+    upload_id = _upload(artifacts, trainer.actor)
+    for columns in (("minutes",), ("calls", "minutes"), ("customer_id", "minutes", "calls")):
+        training = dataclasses.replace(
+            base, tables=(dataclasses.replace(usage, columns=columns), *rest)
+        )
+        record = dataclasses.replace(_record(trainer), training_sets=(training,))
+        with pytest.raises(ValidationError) as caught:
+            models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, record)
+        assert str(caught.value) == MODEL_TRAINING_SET_CHANGED.format(parameter="train")
+    training = dataclasses.replace(
+        base, tables=(dataclasses.replace(usage, columns=("minutes", "calls")), *rest)
+    )
+    record = dataclasses.replace(_record(trainer), training_sets=(training,))
+    stored = models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, record)
+    assert stored.model.training_json[0]["tables"][0]["columns"] == ["minutes", "calls"]
+    assert set(asked) == {"gold.usage"}
+
+
+def test_a_whole_feature_table_the_task_cannot_describe_is_refused(
+    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal, training_sets=_WHOLE)
+    _describes(monkeypatch, {}, [])
+    upload_id = _upload(artifacts, trainer.actor)
+    with pytest.raises(ValidationError) as caught:
+        models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, _record(trainer))
+    assert str(caught.value) == MODEL_TRAINING_SET_CHANGED.format(parameter="train")
+    assert session.scalars(select(MlModelVersion)).all() == []
 
 
 def test_an_older_runs_artifact_task_cannot_store_a_plain_version_of_a_model(

@@ -53,6 +53,7 @@ from lakana_core.auth import (
     permits_each,
 )
 from lakana_core.catalog.identity import resolve_environment_id
+from lakana_core.catalog.service import CatalogService
 from lakana_core.errors import NotFoundError, PermissionDenied, ValidationError
 from lakana_core.identifiers import NamespacePath, TableRef, shown
 from lakana_core.identity.task_tokens import tables_behind
@@ -79,6 +80,7 @@ from lakana_core.projects.manifest import (
     entry_training_sets,
     python_entry,
 )
+from lakana_core.projects.point_in_time import FeatureJoin, whole_table_columns
 from lakana_core.projects.training_sets import ResolvedTrainingSet
 
 MODEL_COMMIT_TASK_ONLY = (
@@ -363,14 +365,22 @@ class MlModelService:
         The artifact service on the same session, which stores the version itself.
     authz
         Authorization.
+    catalog
+        The catalog on the same session, which describes a feature table taken whole; one on
+        the artifact service's storage when `None`.
     """
 
     def __init__(
-        self, session: Session, artifacts: ArtifactService, authz: AuthorizationService
+        self,
+        session: Session,
+        artifacts: ArtifactService,
+        authz: AuthorizationService,
+        catalog: CatalogService | None = None,
     ) -> None:
         self._session = session
         self._artifacts = artifacts
         self._authz = authz
+        self._catalog = catalog or CatalogService(session, artifacts.storage, authz)
 
     def _entry(self, p: PrincipalRef) -> Mapping[str, object]:
         """Read the manifest entry of the asset the committing attempt runs.
@@ -563,6 +573,75 @@ class MlModelService:
                     MODEL_TRAINING_SET_CHANGED.format(parameter=shown(training.parameter))
                 )
 
+    def _deployed_columns(
+        self, p: PrincipalRef, environment: str, join: FeatureJoin
+    ) -> tuple[str, ...] | None:
+        """Name the columns a deployed feature table gives a model task's read.
+
+        Parameters
+        ----------
+        p
+            The model task, as whom a table taken whole is described.
+        environment
+            The environment.
+        join
+            The feature table as the deployed manifest records it.
+
+        Returns
+        -------
+        tuple of str or None
+            The columns the training set names; for a table taken whole, the columns the catalog
+            gives it now without its key and time (`whole_table_columns`, as the worker read
+            it); `None` when the task may not describe it.
+        """
+        if join.columns is not None:
+            return join.columns
+        try:
+            described = self._catalog.describe_table(
+                p, TableRef.from_dotted(environment, join.table), with_actions=False
+            )
+        except (NotFoundError, PermissionDenied, ValidationError):
+            return None
+        return whole_table_columns(join, [column.name for column in described.columns])
+
+    def _check_training_columns(
+        self,
+        p: PrincipalRef,
+        environment: str,
+        record: ModelRecord,
+        deployed: Mapping[str, ResolvedTrainingSet],
+    ) -> None:
+        """Refuse a feature table whose recorded columns are not those the deployed one gives.
+
+        Run after `_check_training_sets`, so every recorded training set and feature table is
+        a deployed one.
+
+        Parameters
+        ----------
+        p
+            The model task.
+        environment
+            The environment.
+        record
+            The record.
+        deployed
+            The asset's training sets, as the attempt's project version resolved them.
+
+        Raises
+        ------
+        ValidationError
+            `MODEL_TRAINING_SET_CHANGED` when a feature table's `columns` differ, in names or
+            order, from the columns the training set names, or from those a table taken whole
+            has now (it changed since the read, or the record says another thing).
+        """
+        for training in record.training_sets:
+            joins = {join.table: join for join in deployed[training.parameter].features}
+            for table in training.tables:
+                if self._deployed_columns(p, environment, joins[table.table]) != table.columns:
+                    raise ValidationError(
+                        MODEL_TRAINING_SET_CHANGED.format(parameter=shown(training.parameter))
+                    )
+
     @staticmethod
     def _inputs(
         entry: Mapping[str, object],
@@ -666,8 +745,8 @@ class MlModelService:
         ValidationError
             If a source is malformed, a read is not this attempt's (`MODEL_READ_NOT_YOURS`,
             `MODEL_READ_NOT_AN_INPUT`), is filed under an input whose tables it did not read
-            (`MODEL_READ_OUTSIDE_INPUT`), or a training set differs from the deployed one
-            (`MODEL_TRAINING_SET_CHANGED`).
+            (`MODEL_READ_OUTSIDE_INPUT`), or a training set differs from the deployed one, a
+            feature table's columns included (`MODEL_TRAINING_SET_CHANGED`).
         ConflictError
             As `ArtifactService.commit_upload`.
         """
@@ -680,6 +759,7 @@ class MlModelService:
         attempt = self._attempt_reads(p)
         reads = self._filed_reads(record, attempt, self._reach(ref.environment, entry, deployed))
         self._check_training_sets(record, deployed)
+        self._check_training_columns(p, ref.environment, record, deployed)
         inputs, restricted, snapshots = self._inputs(entry, deployed, reads, attempt, sources)
 
         def add_record(version: ArtifactVersion, now: datetime) -> None:
