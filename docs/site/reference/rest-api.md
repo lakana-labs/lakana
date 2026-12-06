@@ -40,6 +40,10 @@ in a commit. Lakana refuses such a request with a 422 that names the property.
 
 ## The promise
 
+The same promise covers Lakana's other public surfaces, the SDK, the command line, the project
+files, the settings and the stored formats: [The stability promise](stability.md) says what it
+means for each.
+
 - **Before v1.0.0**, a minor release (0.N.0) may break the platform API, but only openly: the
   change is marked breaking, its `BREAKING CHANGE:` entry in the changelog says what changed and
   how to migrate, and the release's [upgrade notes](../explanation/upgrades.md) say what to do.

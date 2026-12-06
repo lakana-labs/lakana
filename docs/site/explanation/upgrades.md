@@ -1,7 +1,8 @@
 # Upgrade policy
 
 This page says what to expect when you move to a newer Lakana release, and what every upgrade
-asks of you. It describes what is true today, before v1.0.0. For what the maintainer
+asks of you. It describes what is true today, before v1.0.0. For what stays compatible from
+v1.0.0, see [The stability promise](../reference/stability.md); for what the maintainer
 promises and does not promise, see [Support](support.md).
 
 ## Versions
@@ -115,8 +116,10 @@ v1.0.0 is the freeze of every public surface (#966): the REST API, the SDK, the 
 files, the settings, the stored formats and the MCP tools. The [roadmap](roadmap.md) plans it:
 the breaking changes are made before it, in the stable-contract milestone, and the upgrade and
 backup documentation is written in the release-readiness milestone. From then on these surfaces
-stop changing in ways that break your code ([Support](support.md)). This page has nothing more to
-say about it yet.
+stop changing in ways that break your code. [The stability promise](../reference/stability.md)
+says what that means for each surface, how a removal is announced, and which versions of the
+client, the server and a project's lock work together. This page has nothing more to say about it
+yet.
 
 ## Upgrade notes of the last releases
 
