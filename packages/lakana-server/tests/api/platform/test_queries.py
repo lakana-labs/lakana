@@ -1433,6 +1433,7 @@ def test_a_full_json_limiter_answers_503_with_retry_after(client: TestClient) ->
         {
             "detail": "The server is preparing other result pages; try again in a moment.",
             "type": "ResultPageLimitError",
+            "code": "result_page_limit",
         },
     )
 
@@ -1993,6 +1994,7 @@ def test_an_xlsx_refusal_is_422_with_the_sentence_and_writes_no_export_event(
             f"--out query-{qid}.csv"
         ),
         "type": "XlsxRefused",
+        "code": "invalid",
     }
     assert _exports(client) == []
     admin = query_run_columns(client, qid, "principal_id")["principal_id"]
@@ -2030,6 +2032,7 @@ def test_a_second_file_of_the_same_person_at_once_is_503_with_retry_after(
                     "You already have a result file being prepared; wait for it, then try again."
                 ),
                 "type": "ResultFileLimitError",
+                "code": "result_file_limit",
             },
         )
     lim.release(admin)
@@ -2088,7 +2091,11 @@ def test_a_third_open_file_of_the_same_person_is_503_and_writes_no_export_event(
         assert (busy.status_code, busy.headers["Retry-After"], busy.json()) == (
             503,
             "1",
-            {"detail": _OPEN_FILES_HELD, "type": "ResultFileLimitError"},
+            {
+                "detail": _OPEN_FILES_HELD,
+                "type": "ResultFileLimitError",
+                "code": "result_file_limit",
+            },
         )
     assert _exports(client) == []
     # Arrow is streamed from storage and opens no temporary file.

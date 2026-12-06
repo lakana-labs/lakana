@@ -458,8 +458,10 @@ class _Models:
         self.tracked: bool | None = True
         self.stored: dict[tuple[str, int], object] = {}
         self.asked: list[tuple[str, str, int | None]] = []
+        self.versions = self
+        """`client.models.versions`: this fake answers its `get` itself."""
 
-    def version(self, environment: str, qualified_name: str, version: int | None = None) -> object:
+    def get(self, environment: str, qualified_name: str, *, version: int | None = None) -> object:
         """Hand back a stored model version's record, or raise the stored error.
 
         Parameters
