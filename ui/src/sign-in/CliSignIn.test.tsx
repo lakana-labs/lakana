@@ -107,7 +107,9 @@ describe("CliSignInPage", () => {
     expect(
       screen.getByText(/^Continue only if you ran lakana login on this computer yourself/),
     ).toHaveClass("step-warning");
-    expect(document.title).toContain("Sign in the command line");
+    await waitFor(() => {
+      expect(document.title).toContain("Sign in the command line");
+    });
   });
 
   it("sends the browser to the loopback address with the code and state", async () => {
