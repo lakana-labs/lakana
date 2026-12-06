@@ -4,30 +4,48 @@
  * @packageDocumentation
  */
 import { ACTIVE_RUN_STATUSES, type RunOut, type RunStatus, type TaskStatus } from "../api/jobs";
-import type { StatusKind } from "../status/status";
+import { statusOf, type StatusKind } from "../status/status";
+
+/** The state of each run status the interface knows. */
+const RUN_STATES: Readonly<Record<RunStatus, StatusKind>> = {
+  queued: "queued",
+  running: "running",
+  succeeded: "succeeded",
+  failed: "failed",
+  cancelled: "cancelled",
+};
+
+/** The state of each task status the interface knows: waiting tasks look queued. */
+const TASK_STATES: Readonly<Record<TaskStatus, StatusKind>> = {
+  pending: "queued",
+  ready: "queued",
+  running: "running",
+  succeeded: "succeeded",
+  failed: "failed",
+  upstream_failed: "upstream-failed",
+  cancelled: "cancelled",
+};
 
 /**
- * The glyph of a run's state; the kinds are named like the states.
+ * The glyph of a run's state; the kinds are named like the states, and a status a newer server
+ * sends is `other`, named by its code (pass it as the label's `value`).
  *
  * @param status - The run's status.
  * @returns The glyph kind.
  */
 export function runStatusKind(status: RunStatus): StatusKind {
-  return status;
+  return statusOf(RUN_STATES, status);
 }
 
 /**
- * The glyph of a task's state: waiting tasks look queued, and the rest are named like their
- * states.
+ * The glyph of a task's state: waiting tasks look queued, the rest are named like their states,
+ * and a status a newer server sends is `other`.
  *
  * @param status - The task's status.
  * @returns The glyph kind.
  */
 export function taskStatusKind(status: TaskStatus): StatusKind {
-  if (status === "pending" || status === "ready") {
-    return "queued";
-  }
-  return status === "upstream_failed" ? "upstream-failed" : status;
+  return statusOf(TASK_STATES, status);
 }
 
 /**

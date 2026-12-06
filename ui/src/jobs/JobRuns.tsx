@@ -189,7 +189,7 @@ export function JobRuns({
         {rows.map((run) => (
           <tr key={run.id}>
             <td>
-              <StatusLabel kind={runStatusKind(run.status)} />
+              <StatusLabel kind={runStatusKind(run.status)} value={run.status} />
             </td>
             <td>
               <Link

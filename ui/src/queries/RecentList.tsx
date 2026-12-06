@@ -15,7 +15,8 @@ import type { ListSortSpec } from "../shell/listSort";
 import { SortHeader } from "../shell/SortHeader";
 import { useListSort } from "../shell/useListSort";
 import { useWhen } from "../shell/useWhen";
-import type { StatusKind } from "../status/status";
+import { statusGlyph } from "../catalog/table/usePreview";
+import { statusOf } from "../status/status";
 import { StatusLabel } from "../status/StatusLabel";
 import { runPath } from "./paths";
 import { useLibraryPages } from "./useLibraryPages";
@@ -101,8 +102,7 @@ export function RecentList({ me, filter, reloadKey }: RecentListProps): JSX.Elem
             )}
           </td>
           <td>
-            {/* The five states of a run are five of the glyphs' kinds, in lower case. */}
-            <StatusLabel kind={run.status.toLowerCase() as StatusKind} />
+            <StatusLabel kind={statusOf(statusGlyph, run.status)} value={run.status} />
           </td>
           <td>
             <span className="chevron" aria-hidden="true">

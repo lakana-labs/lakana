@@ -1,0 +1,74 @@
+import { render, screen } from "@testing-library/react";
+import i18next from "i18next";
+import { MemoryRouter } from "react-router";
+import { describe, expect, it } from "vitest";
+
+import type { HealthSummaryOut } from "../api";
+import type { RunStatus, TaskStatus } from "../api/jobs";
+import { HealthWord } from "../catalog/HealthWord";
+import { kindWord } from "../catalog/cells";
+import { RunCells } from "../jobs/RunCells";
+import { runStatusKind, taskStatusKind } from "../jobs/status";
+import { aJobRun } from "../test/jobs";
+import { statusOf } from "./status";
+
+// A list of values that will grow is open (#964): a newer server may send a status, kind or word
+// the interface does not know. It is shown by its code, beside the neutral glyph of a state the
+// interface does not know, and never as a translation key or an empty glyph.
+
+describe("values the interface does not know", () => {
+  it("shows an unknown run status by its code", () => {
+    const run = aJobRun({ status: "awaiting_approval" as RunStatus });
+    const { container } = render(
+      <MemoryRouter>
+        <table>
+          <tbody>
+            <tr>
+              <RunCells run={run} />
+            </tr>
+          </tbody>
+        </table>
+      </MemoryRouter>,
+    );
+
+    const pill = container.querySelector(".status-label");
+    expect(pill).toHaveTextContent("awaiting_approval");
+    expect(pill).toHaveClass("pill-neutral");
+    expect(pill?.querySelector(".status-glyph-other")).not.toBeNull();
+    expect(screen.queryByText(/^status\./)).toBeNull();
+  });
+
+  it("draws an unknown task status as other, and the known ones as before", () => {
+    expect(taskStatusKind("awaiting_approval" as TaskStatus)).toBe("other");
+    expect(taskStatusKind("pending")).toBe("queued");
+    expect(taskStatusKind("upstream_failed")).toBe("upstream-failed");
+    expect(runStatusKind("succeeded")).toBe("succeeded");
+  });
+
+  it("takes no state from the object prototype", () => {
+    expect(statusOf({ ok: "succeeded" }, "constructor")).toBe("other");
+    expect(statusOf({ ok: "succeeded" }, "ok")).toBe("succeeded");
+  });
+
+  it("shows an unknown table kind by its code", () => {
+    const t = i18next.t.bind(i18next);
+
+    expect(kindWord(t, "MATERIALIZED", null)).toBe("MATERIALIZED");
+    expect(kindWord(t, "MATERIALIZED‮", null)).toBe("MATERIALIZEDU+202E");
+    expect(kindWord(t, "VIEW", null)).toBe("View");
+  });
+
+  it("shows an unknown health word with a neutral glyph", () => {
+    const summary = {
+      state: "degraded",
+      item: "",
+      text: "Degraded",
+      others: 0,
+    } as unknown as HealthSummaryOut;
+    const { container } = render(<HealthWord summary={summary} />);
+
+    expect(screen.getByText("Degraded")).toBeInTheDocument();
+    expect(container.querySelector(".status-glyph-other")).not.toBeNull();
+    expect(container.querySelector(".status-glyph-other circle")).not.toBeNull();
+  });
+});

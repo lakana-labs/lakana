@@ -63,6 +63,19 @@ describe("Attention", () => {
     expect(await within(await region()).findByText("Nothing needs your attention.")).toBeVisible();
   });
 
+  it("shows a kind it does not know by its code, with the neutral glyph, opening nothing", async () => {
+    renderShell("/", {
+      routes: answering([once("model_drifted", "prod", "gold.churn_model", "gold.churn_model")]),
+    });
+
+    const row = (await within(await region()).findByText("gold.churn_model")).closest("tr");
+    expect(row).not.toBeNull();
+    const pill = (row as HTMLElement).querySelector(".status-label");
+    expect(pill).toHaveTextContent("model_drifted");
+    expect(pill?.querySelector(".status-glyph-other")).not.toBeNull();
+    expect(within(row as HTMLElement).queryByRole("link")).toBeNull();
+  });
+
   it("shows a name to rename with its command, opening nothing", async () => {
     renderShell("/", {
       routes: answering([

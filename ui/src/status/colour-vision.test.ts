@@ -12,7 +12,7 @@ import { PILL_TONES } from "./StatusLabel";
 import { STATUS_KINDS, type StatusKind } from "./status";
 
 // The glyphs' colour checks through simulated colour vision (docs/site/explanation/
-// how-lakana-looks.md, "The seven status glyphs"). The matrices and their source are in
+// how-lakana-looks.md, "The status glyphs"). The matrices and their source are in
 // src/test/colour-vision.ts. A glyph never relies on colour: each has its own silhouette, and
 // these tests prove that the silhouette stays visible (3:1, WCAG 1.4.11) for every vision.
 
@@ -215,7 +215,7 @@ describe("the status glyphs through simulated colour vision", () => {
     const pairs = STATUS_KINDS.flatMap((first, index) =>
       STATUS_KINDS.slice(index + 1).map((second) => [first, second] as const),
     );
-    expect(pairs).toHaveLength(21);
+    expect(pairs).toHaveLength(28);
     for (const [first, second] of pairs) {
       expect(shapes.get(first), `${first} and ${second}`).not.toBe(shapes.get(second));
     }

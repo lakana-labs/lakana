@@ -66,7 +66,7 @@ its pale ground, in a circle beside their name.
 with one easing curve, and a slow 2.4 s pulse for a running glyph. All of them become 0 under
 the system setting "reduce motion".
 
-## The seven status glyphs
+## The status glyphs
 
 Every state has its own shape, so that colour is never the only signal:
 
@@ -79,10 +79,15 @@ Every state has its own shape, so that colour is never the only signal:
 | Queued | an empty ring |
 | Upstream failed | a ring with a dash |
 | Cancelled | a ring with a slash |
+| Other | a ring with a dot |
+
+**Other** is for a state the interface does not know: a value of a list that grows, sent by a
+newer server ([What your code should allow for](../reference/stability.md#what-your-code-should-allow-for)).
+Its word is the server's own value, such as `awaiting_approval`, never an error.
 
 A glyph always sits beside its word (Succeeded, Failed, ...), except where it stands alone
 and carries the word as its accessible name. In a list the two form a small pill on a pale tint
-of the state's colour (green, red, amber, or the accent for running); the three ring states
+of the state's colour (green, red, amber, or the accent for running); the four ring states
 have no colour to claim and get a hairline instead. The tint only repeats what the shape and
 the word say, and each glyph keeps at least 3:1 against its tint under every simulation below. The glyphs are tested at 12 px, the smallest
 size in use, in light and dark and in greyscale. In the system's high-contrast mode (forced
@@ -100,9 +105,9 @@ severity) and of achromatopsia (luminance only), in light and dark. The result:
 - every knock-out mark (the tick, the cross, the exclamation mark) keeps at least 3:1 against
   its glyph; the lowest is 5.34:1, the failed glyph in light under deuteranopia;
 - the colours alone do **not** tell the states apart: succeeded, failed and warning differ in
-  lightness by a ratio of 1.0 to 1.45 under the simulations, and the three ring states share one
-  colour. That is by design: every pair of the seven glyphs differs in shape, and the test
-  checks all 21 pairs.
+  lightness by a ratio of 1.0 to 1.45 under the simulations, and the four ring states share one
+  colour. That is by design: every pair of the eight glyphs differs in shape, and the test
+  checks all 28 pairs.
 
 The check runs with the interface's unit tests (`ui/src/status/colour-vision.test.ts`), so a
 changed colour that breaks it fails before review. The browser tests also save the glyphs as

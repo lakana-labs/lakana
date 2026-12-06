@@ -55,7 +55,7 @@ import {
   updateBody,
 } from "./formBody";
 import { type ConnectionEnvironment, readConnectionEnvironments } from "./environments";
-import { KIND_ORDER, takesSecret } from "./kinds";
+import { isKnownKind, KIND_ORDER, takesSecret } from "./kinds";
 import { KindFields } from "./KindFields";
 import { CONNECTIONS_PATH, connectionPath } from "./paths";
 import { readFilter } from "./remember";
@@ -335,7 +335,11 @@ function Identity({ connection }: IdentityProps): JSX.Element {
           <VisibleText text={connection.environment} />
         </Fact>
         <Fact term={t("connections.page.kind")}>
-          {t(`connections.kinds.${connection.kind}.name`)}
+          {isKnownKind(connection.kind) ? (
+            t(`connections.kinds.${connection.kind}.name`)
+          ) : (
+            <VisibleText text={connection.kind} />
+          )}
         </Fact>
         <Fact term={t("connections.form.name")}>
           <VisibleText text={connection.name} />

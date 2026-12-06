@@ -117,7 +117,10 @@ copied into both of its schemes in the same change, or `scripts/tests/test_docs_
   a small pill (`.pill`): the 12 px glyph and the word in the label step, sentence case, on the
   state's tint (`.pill-ok`, `-bad`, `-warn`, `-accent`; a hairline for states without a colour).
   A new state needs a new silhouette and passes `ui/src/status/colour-vision.test.ts`, which also
-  checks each glyph at 3:1 on its pill's tint.
+  checks each glyph at 3:1 on its pill's tint. A server value is mapped to a state with
+  `statusOf` (`ui/src/status/status.ts`): one the interface does not know (an open list, #964)
+  is `other`, a ring with a dot, named by the value as sent (`StatusLabel`'s `value`), never a
+  translation key or an empty glyph.
 - **Refusals and errors name the cause and the next step**, in the user's words, next to the
   field they belong to, or above the form when they concern the whole step. Every view designs
   its empty, loading, partial, error, offline or stale, and permission-denied states.

@@ -11,11 +11,11 @@ import type { OwnerOut } from "../api";
 import { Avatar } from "../profile/Avatar";
 import { useWhen } from "../shell/useWhen";
 import { formatRows, relativeTime } from "./format";
-import { VisibleText } from "../shell/VisibleText";
+import { markedText, VisibleText } from "../shell/VisibleText";
 
 /**
  * The word for what a table is: its modelling kind (`Fact`) when it has one, else its entry kind
- * (`Table`, `View`).
+ * (`Table`, `View`); an entry kind a newer server sends is its code, hidden characters marked.
  *
  * @param t - The translation function.
  * @param kind - The entry kind, such as `TABLE`.
@@ -23,9 +23,8 @@ import { VisibleText } from "../shell/VisibleText";
  * @returns The word.
  */
 export function kindWord(t: TFunction, kind: string, modelKind: string | null): string {
-  return modelKind === null
-    ? t(`catalog.kind.${kind}`)
-    : t(`catalog.modelKind.${modelKind}`, { defaultValue: t(`catalog.kind.${kind}`) });
+  const entry = t(`catalog.kind.${kind}`, { defaultValue: markedText(kind) });
+  return modelKind === null ? entry : t(`catalog.modelKind.${modelKind}`, { defaultValue: entry });
 }
 
 /**

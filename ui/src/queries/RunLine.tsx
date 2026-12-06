@@ -7,7 +7,8 @@ import type { JSX } from "react";
 import { useTranslation } from "react-i18next";
 
 import { VisibleText } from "../shell/VisibleText";
-import type { StatusKind } from "../status/status";
+import { statusGlyph } from "../catalog/table/usePreview";
+import { statusOf } from "../status/status";
 import { StatusLabel } from "../status/StatusLabel";
 import { useAfter } from "./useAfter";
 import type { QueryRunState } from "./useQueryRun";
@@ -53,8 +54,7 @@ export function RunLine({ state }: RunLineProps): JSX.Element {
   } else if (phase === "waiting" || (phase === "done" && run.status !== "SUCCEEDED")) {
     words = (
       <>
-        {/* The five states of a run are five of the glyphs' kinds, in lower case. */}
-        <StatusLabel kind={run.status.toLowerCase() as StatusKind} />
+        <StatusLabel kind={statusOf(statusGlyph, run.status)} value={run.status} />
         {run.status === "QUEUED" && run.waiting_for !== null && (
           <WaitingFor message={run.waiting_for.message} />
         )}

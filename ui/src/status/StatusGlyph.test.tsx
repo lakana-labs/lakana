@@ -13,6 +13,7 @@ const WORDS = {
   queued: "Queued",
   "upstream-failed": "Upstream failed",
   cancelled: "Cancelled",
+  other: "Other",
 } as const;
 
 describe("StatusGlyph", () => {
@@ -63,6 +64,16 @@ describe("StatusGlyph", () => {
     expect(pill).toHaveTextContent("Deploy failed");
     expect(screen.queryByText("Failed")).toBeNull();
     expect(pill?.querySelector("svg")).toHaveAttribute("width", "12");
+  });
+
+  it("StatusLabel names an other state by the server's value, its hidden characters marked", () => {
+    const { container } = render(<StatusLabel kind="other" value={"awaiting\u202eapproval"} />);
+    const pill = container.querySelector(".pill");
+
+    expect(pill).toHaveClass("status-label", "pill-neutral");
+    expect(pill).toHaveTextContent("awaitingU+202Eapproval");
+    expect(pill?.querySelectorAll(".char-mark")).toHaveLength(1);
+    expect(screen.queryByText("Other")).toBeNull();
   });
 
   it("only the running glyph carries the pulse class", () => {

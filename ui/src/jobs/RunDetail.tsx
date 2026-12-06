@@ -102,7 +102,7 @@ function RunBody({ environment, run, controls, level }: RunBodyProps): JSX.Eleme
     <>
       <dl className="jobs-facts-list">
         <Fact term={t("jobs.run.state")}>
-          <StatusLabel kind={runStatusKind(run.status)} />
+          <StatusLabel kind={runStatusKind(run.status)} value={run.status} />
         </Fact>
         <Fact term={t("jobs.run.trigger")}>{t(`jobs.trigger.${run.trigger ?? "none"}`)}</Fact>
         <Fact term={t("jobs.run.started")}>
