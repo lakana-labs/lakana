@@ -692,7 +692,10 @@ def _lost_or_unsent(
         return LakanaConnectionError(lost.format(cause=exc, **fields))
     if isinstance(exc, ServerError) and exc.status in _GATEWAY_STATUSES:
         return ServerError(
-            lost.format(cause=exc, **fields), status=exc.status, error_type=exc.error_type
+            lost.format(cause=exc, **fields),
+            status=exc.status,
+            error_type=exc.error_type,
+            code=exc.code,
         )
     return None
 
@@ -942,6 +945,7 @@ class Artifacts:
                 _GIVE_UP.format(name=qualified_name, rounds=_UPLOAD_ROUNDS, cause=exc),
                 status=exc.status,
                 error_type=exc.error_type,
+                code=exc.code,
             ) from exc
 
     def _upload_once(
@@ -1213,7 +1217,9 @@ class Artifacts:
             cause=lost,
         )
         if isinstance(lost, ServerError):
-            return ServerError(message, status=lost.status, error_type=lost.error_type)
+            return ServerError(
+                message, status=lost.status, error_type=lost.error_type, code=lost.code
+            )
         return LakanaConnectionError(message)
 
     def _send(
@@ -1835,6 +1841,7 @@ class Artifacts:
                         text.format(path=shown(file.path), attempts=attempt, cause=exc),
                         status=exc.status,
                         error_type=exc.error_type,
+                        code=exc.code,
                     ) from exc
                 _wait(_DOWNLOAD_BACKOFF_SECONDS * 2 ** (attempt - 1))
 

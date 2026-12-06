@@ -206,7 +206,7 @@ class _LakanaGroup(TyperGroup):
             _output.error(state, type(exc).__name__, unreachable_message(state, exc), None)
             raise typer.Exit(exit_code_for(exc)) from exc
         except LakanaError as exc:
-            _output.error(state_of(ctx), type(exc).__name__, str(exc), _hint(exc))
+            _output.error(state_of(ctx), type(exc).__name__, str(exc), _hint(exc), exc.code)
             raise typer.Exit(exit_code_for(exc)) from exc
         except TimeoutError as exc:
             query_hint = "check later with 'lakana query status <id>'"

@@ -90,6 +90,7 @@ def test_unknown_host_is_refused_with_the_setting_named(client: TestClient) -> N
     r = client.get("/", headers={"Host": "evil.example:8000"})
     assert r.status_code == 421
     assert r.json()["type"] == "HostNotAllowed"
+    assert r.json()["code"] == "host_not_allowed"
     assert "LAKANA_UI__PUBLIC_URL" in r.json()["detail"]
     assert "evil" not in r.text
 
@@ -264,6 +265,7 @@ def test_unsafe_cookie_request_without_origin_is_refused(client: TestClient) -> 
     r = client.post(DESCRIBE, json={}, headers=COOKIE)
     assert r.status_code == 403
     assert r.json()["type"] == "OriginNotAllowed"
+    assert r.json()["code"] == "origin_not_allowed"
     assert "Origin" in r.json()["detail"]
 
 

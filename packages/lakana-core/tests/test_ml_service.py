@@ -75,6 +75,7 @@ from lakana_core.models import (
     TaskToken,
 )
 from lakana_core.models.query_run import QueryOrigin, QueryRunStatus, WriteMode
+from lakana_core.pagination import PAGE_LIMIT_MAX
 from lakana_core.storage.resolver import StorageResolver
 
 _FILES = {"model.pkl": b"\x80\x04K\x01."}
@@ -573,6 +574,7 @@ def test_a_read_of_another_attempt_is_refused(
         with pytest.raises(ValidationError) as caught:
             models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, record)
         assert str(caught.value) == MODEL_READ_NOT_YOURS.format(run_id=stranger)
+        assert caught.value.code == "model_read_not_yours"
     undeclared = _record(trainer, reads={"other": [str(trainer.reads["rows"][0])]})
     with pytest.raises(ValidationError) as caught:
         models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, undeclared)
@@ -632,12 +634,14 @@ def test_a_person_cannot_store_a_model_version(
     with pytest.raises(PermissionDenied) as caught:
         models.commit_model(principal, plain, upload.upload_id, _record(trainer))
     assert str(caught.value) == MODEL_COMMIT_TASK_ONLY
+    assert caught.value.code == "model_commit_task_only"
     # An artifact task's token is no model task either.
     artifact_task = _as_task(trainer, output="artifact")
     upload_id = _upload(artifacts, trainer.actor)
     with pytest.raises(PermissionDenied) as caught:
         models.commit_model(artifact_task, ARTIFACT_REF, upload_id, _record(trainer))
     assert str(caught.value) == MODEL_COMMIT_TASK_ONLY
+    assert caught.value.code == "model_commit_task_only"
     # Authorization comes first: a caller who may not write learns nothing more.
     _, refused = _services(session, tmp_path, _Reader(set()))
     with pytest.raises(PermissionDenied) as caught:
@@ -658,15 +662,18 @@ def test_an_upload_to_a_model_name_is_refused(
     with pytest.raises(ConflictError) as caught:
         artifacts.begin_upload(principal, ARTIFACT_REF, artifact_document(_FILES))
     assert str(caught.value) == IS_A_MODEL.format(name="models.churn")
+    assert caught.value.code == "is_a_model"
     with pytest.raises(ConflictError) as caught:
         artifacts.check_can_upload(principal, ARTIFACT_REF)
     assert str(caught.value) == IS_A_MODEL.format(name="models.churn")
+    assert caught.value.code == "is_a_model"
     # A writer who may not read the artifact is not told that it is a model.
     writer = AllowWriteOnly()
     blind = ArtifactService(session, artifacts._storage, writer)
     with pytest.raises(ConflictError) as caught:
         blind.begin_upload(principal, ARTIFACT_REF, artifact_document(_FILES))
     assert str(caught.value) == IS_A_MODEL_HIDDEN
+    assert caught.value.code == "conflict"
     # An upload begun before the name became a model cannot be committed by hand either.
     other = TableRef("dev", ARTIFACT_REF.namespace, "next")
     upload = artifacts.begin_upload(principal, other, artifact_document(_FILES))
@@ -674,6 +681,7 @@ def test_an_upload_to_a_model_name_is_refused(
     with pytest.raises(ConflictError) as caught:
         artifacts.commit_upload(principal, other, upload.upload_id)
     assert str(caught.value) == IS_A_MODEL.format(name="models.next")
+    assert caught.value.code == "is_a_model"
     # With the deployment gone, recorded versions still make it a model.
     deploy_assets(session, "dev", "repo", {})
     with pytest.raises(ConflictError):
@@ -713,6 +721,7 @@ def test_a_model_task_cannot_use_the_plain_commit(
     with pytest.raises(ValidationError) as caught:
         artifacts.commit_upload(trainer.actor, ARTIFACT_REF, upload_id)
     assert str(caught.value) == MODEL_NEEDS_RECORD.format(name="models.churn")
+    assert caught.value.code == "model_needs_record"
     assert session.scalars(select(ArtifactVersion)).all() == []
 
 
@@ -733,6 +742,7 @@ def test_a_training_set_other_than_the_manifests_is_refused(
         with pytest.raises(ValidationError) as caught:
             models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, record)
         assert str(caught.value) == MODEL_TRAINING_SET_CHANGED.format(parameter=changed.parameter)
+        assert caught.value.code == "model_training_set_changed"
     assert session.scalars(select(MlModelVersion)).all() == []
 
 
@@ -750,12 +760,63 @@ def test_keep_versions_prunes_model_versions_and_keeps_their_record(
     records = session.scalars(select(MlModelVersion).order_by(MlModelVersion.version)).all()
     assert [(r.version, r.metrics_json) for r in records] == [(1, {"auc": 0.9}), (2, {"auc": 0.95})]
     listed = models.list_versions(principal, ARTIFACT_REF)
-    assert [(v.version.version, v.version.deleted_at is not None) for v in listed] == [
+    assert [(v.version.version, v.version.deleted_at is not None) for v in listed.items] == [
         (2, False),
         (1, True),
     ]
+    assert listed.next_cursor is None
     assert models.get_model(principal, ARTIFACT_REF).current_version == 2
     assert models.get_version(principal, ARTIFACT_REF, 1).metrics == {"auc": 0.9}
+
+
+def test_versions_are_paged_newest_first(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    for auc in (0.7, 0.8, 0.9):
+        models.commit_model(
+            trainer.actor,
+            ARTIFACT_REF,
+            _upload(artifacts, trainer.actor),
+            _record(trainer, metrics={"auc": auc}),
+        )
+    first = models.list_versions(principal, ARTIFACT_REF, limit=2)
+    assert [v.version.version for v in first.items] == [3, 2]
+    assert first.next_cursor is not None
+    rest = models.list_versions(principal, ARTIFACT_REF, limit=2, cursor=first.next_cursor)
+    assert ([v.version.version for v in rest.items], rest.next_cursor) == ([1], None)
+    whole = models.list_versions(principal, ARTIFACT_REF, limit=PAGE_LIMIT_MAX)
+    assert [v.version.version for v in whole.items] == [3, 2, 1]
+    for limit in (0, PAGE_LIMIT_MAX + 1):
+        with pytest.raises(ValidationError) as caught:
+            models.list_versions(principal, ARTIFACT_REF, limit=limit)
+        assert str(caught.value) == f"limit must be between 1 and 1000; got {limit}."
+    with pytest.raises(ValidationError):
+        models.list_versions(principal, ARTIFACT_REF, cursor="not-a-cursor")
+
+
+def test_models_take_a_page_of_up_to_1000(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    _, models = _services(session, tmp_path)
+    assert models.list_models(principal, "dev", limit=PAGE_LIMIT_MAX).items == []
+    with pytest.raises(ValidationError) as caught:
+        models.list_models(principal, "dev", limit=PAGE_LIMIT_MAX + 1)
+    assert str(caught.value) == "limit must be between 1 and 1000; got 1001."
+
+
+def test_the_model_refusals_carry_their_codes(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    store_version(artifacts, principal, ARTIFACT_REF, _FILES)
+    with pytest.raises(NotFoundError) as caught:
+        models.get_model(principal, ARTIFACT_REF)
+    assert caught.value.code == "not_a_model"
+    with pytest.raises(ValidationError) as refused:
+        parse_model_record({"format": "onnx"})
+    assert refused.value.code == "model_record_invalid"
 
 
 def test_a_version_is_shown_only_with_what_its_reader_may_see(
@@ -798,7 +859,7 @@ def test_a_version_is_shown_only_with_what_its_reader_may_see(
     (training,) = spine_only.get_version(principal, ARTIFACT_REF).training_sets
     assert (training.spine, training.tables) == ("silver.customers", ())
     # The listing applies the same filter.
-    (listed,) = narrow.list_versions(principal, ARTIFACT_REF)
+    (listed,) = narrow.list_versions(principal, ARTIFACT_REF).items
     assert (listed.restricted, listed.training_sets, listed.features) == ((), (), ())
 
 
@@ -811,6 +872,7 @@ def test_an_artifact_is_not_a_model(
         with pytest.raises(NotFoundError) as caught:
             read(principal, ARTIFACT_REF)
         assert str(caught.value) == NOT_A_MODEL.format(name="models.churn")
+        assert caught.value.code == "not_a_model"
     assert models.list_models(principal, "dev").items == []
     refused = _reading(session, artifacts, _NoRead())
     missing = TableRef("dev", ARTIFACT_REF.namespace, "nothing")
@@ -911,11 +973,13 @@ def test_a_model_without_a_version_or_a_record_says_so(
     with pytest.raises(NotFoundError) as caught:
         models.get_version(principal, ARTIFACT_REF)
     assert str(caught.value) == NO_MODEL_VERSION_YET.format(name="models.churn")
+    assert caught.value.code == "no_model_version_yet"
     old = TableRef("dev", ARTIFACT_REF.namespace, "old")
     with pytest.raises(NotFoundError) as caught:
         models.get_version(principal, old, 1)
     assert str(caught.value) == NO_RECORD.format(version=1, name="models.old")
-    assert models.list_versions(principal, old) == []
+    assert caught.value.code == "model_version_without_record"
+    assert models.list_versions(principal, old).items == []
     assert models.get_model(principal, old).current_version is None
 
 
@@ -1232,9 +1296,11 @@ def test_an_older_runs_artifact_task_cannot_store_a_plain_version_of_a_model(
     with pytest.raises(ConflictError) as caught:
         artifacts.commit_upload(artifact_task, ARTIFACT_REF, upload.upload_id)
     assert str(caught.value) == IS_A_MODEL.format(name="models.churn")
+    assert caught.value.code == "is_a_model"
     with pytest.raises(ConflictError) as caught:
         artifacts.begin_upload(artifact_task, ARTIFACT_REF, artifact_document(_FILES))
     assert str(caught.value) == IS_A_MODEL.format(name="models.churn")
+    assert caught.value.code == "is_a_model"
     assert session.scalars(select(ArtifactVersion)).all() == []
 
 

@@ -87,7 +87,7 @@ from lakana_core.models import (
     TaskToken,
 )
 from lakana_core.models.query_run import QueryOrigin, QueryRunStatus
-from lakana_core.pagination import LIST_LIMIT_DEFAULT, Page, page_in_order
+from lakana_core.pagination import LIST_LIMIT_DEFAULT, PAGE_LIMIT_MAX, Page, page_in_order
 from lakana_core.projects.definition import DefiningFile, deployed_entries, owned_by_git
 from lakana_core.projects.manifest import (
     entry_input_kinds,
@@ -511,17 +511,23 @@ class MlModelService:
         named: set[uuid.UUID] = set()
         for parameter, ids in record.reads.items():
             if parameter not in reach:
-                raise ValidationError(MODEL_READ_NOT_AN_INPUT.format(parameter=shown(parameter)))
+                raise ValidationError(
+                    MODEL_READ_NOT_AN_INPUT.format(parameter=shown(parameter)),
+                    code="model_read_not_an_input",
+                )
             for run_id in ids:
                 run = runs.get(run_id)
                 if run is None:
-                    raise ValidationError(MODEL_READ_NOT_YOURS.format(run_id=run_id))
+                    raise ValidationError(
+                        MODEL_READ_NOT_YOURS.format(run_id=run_id), code="model_read_not_yours"
+                    )
                 outside = sorted(set(run.read_snapshots or {}) - reach[parameter])
                 if outside:
                     raise ValidationError(
                         MODEL_READ_OUTSIDE_INPUT.format(
                             run_id=run_id, table=shown(outside[0]), parameter=shown(parameter)
-                        )
+                        ),
+                        code="model_read_outside_input",
                     )
                 filed.setdefault(parameter, []).append(run)
                 named.add(run_id)
@@ -607,7 +613,8 @@ class MlModelService:
                 or joins != sorted((t.table, t.key, t.time) for t in training.tables)
             ):
                 raise ValidationError(
-                    MODEL_TRAINING_SET_CHANGED.format(parameter=shown(training.parameter))
+                    MODEL_TRAINING_SET_CHANGED.format(parameter=shown(training.parameter)),
+                    code="model_training_set_changed",
                 )
 
     def _read_columns(
@@ -656,7 +663,8 @@ class MlModelService:
         unknown = ConflictError(
             MODEL_FEATURE_COLUMNS_UNKNOWN.format(
                 parameter=shown(parameter), table=shown(join.table)
-            )
+            ),
+            code="model_feature_columns_unknown",
         )
         ref = TableRef.from_dotted(environment, join.table)
         snapshot = snapshots.get(join.table)
@@ -719,7 +727,8 @@ class MlModelService:
                     raise ValidationError(
                         MODEL_FEATURE_COLUMNS.format(
                             parameter=shown(training.parameter), table=shown(table.table)
-                        )
+                        ),
+                        code="model_feature_columns",
                     )
 
     @staticmethod
@@ -845,7 +854,7 @@ class MlModelService:
         artifact = self._artifacts.authorize_commit(p, ref, sources)
         bound = model_task(p, ref)
         if bound is None:
-            raise PermissionDenied(MODEL_COMMIT_TASK_ONLY)
+            raise PermissionDenied(MODEL_COMMIT_TASK_ONLY, code="model_commit_task_only")
         entry = self._entry(p)
         deployed = entry_training_sets(entry) or {}
         attempt = self._attempt_reads(p)
@@ -1080,7 +1089,7 @@ class MlModelService:
         """
         row = self._artifacts.readable_artifact(p, ref)
         if not is_model(self._session, ref, row.id):
-            raise NotFoundError(NOT_A_MODEL.format(name=ref.dotted()))
+            raise NotFoundError(NOT_A_MODEL.format(name=ref.dotted()), code="not_a_model")
         return row
 
     def _info(
@@ -1163,7 +1172,7 @@ class MlModelService:
         namespace
             Only this namespace; every namespace when `None`.
         limit
-            Most models returned (1 to `LIST_LIMIT_MAX`).
+            Most models returned (1 to `PAGE_LIMIT_MAX`).
         cursor
             The `next_cursor` of the previous page.
 
@@ -1218,6 +1227,7 @@ class MlModelService:
             key_of=lambda item: (*item[0].namespace.parts, "", item[0].name),
             limit=limit,
             cursor=cursor,
+            limit_max=PAGE_LIMIT_MAX,
         )
         return Page([self._info(ref, row, entries) for ref, row in page.items], page.next_cursor)
 
@@ -1314,7 +1324,14 @@ class MlModelService:
         shown_to = self._shown(p, ref.environment, [result.model])
         return self._view(result.version, result.model, shown_to, with_features=True)
 
-    def list_versions(self, p: PrincipalRef, ref: TableRef) -> list[ModelVersionView]:
+    def list_versions(
+        self,
+        p: PrincipalRef,
+        ref: TableRef,
+        *,
+        limit: int = LIST_LIMIT_DEFAULT,
+        cursor: str | None = None,
+    ) -> Page[ModelVersionView]:
         """List a model's versions, newest first, deleted ones included, without features.
 
         Parameters
@@ -1323,11 +1340,17 @@ class MlModelService:
             The reader.
         ref
             The model.
+        limit
+            Most versions returned (1 to `PAGE_LIMIT_MAX`).
+        cursor
+            The `next_cursor` of the previous page.
 
         Returns
         -------
-        list of ModelVersionView
-            Every version with a training record, filtered for the reader.
+        Page of ModelVersionView
+            One page of the versions with a training record, filtered for the reader, and the
+            cursor of the next (by version number, so a version stored while a client pages
+            is not repeated).
 
         Raises
         ------
@@ -1336,7 +1359,8 @@ class MlModelService:
         NotFoundError
             If no artifact has the name, or it is not a model.
         ValidationError
-            If the name belongs to a table or a view.
+            If the name belongs to a table or a view, `limit` is out of range, or `cursor` is
+            not one this list issued.
         """
         row = self._model_row(p, ref)
         records = {
@@ -1345,12 +1369,23 @@ class MlModelService:
                 select(MlModelVersion).where(MlModelVersion.artifact_id == row.id)
             )
         }
-        shown_to = self._shown(p, ref.environment, records.values())
-        return [
-            self._view(version, records[version.version], shown_to, with_features=False)
-            for version in self._artifacts.list_versions(p, ref)
-            if version.version in records
-        ]
+        page = page_in_order(
+            [v for v in self._artifacts.list_versions(p, ref) if v.version in records],
+            kind="model-versions",
+            key_of=lambda version: (f"{version.version:020d}",),
+            limit=limit,
+            cursor=cursor,
+            descending=True,
+            limit_max=PAGE_LIMIT_MAX,
+        )
+        shown_to = self._shown(p, ref.environment, [records[v.version] for v in page.items])
+        return Page(
+            [
+                self._view(version, records[version.version], shown_to, with_features=False)
+                for version in page.items
+            ],
+            page.next_cursor,
+        )
 
     def get_version(
         self, p: PrincipalRef, ref: TableRef, version: int | None = None
@@ -1390,7 +1425,9 @@ class MlModelService:
                 .where(MlModelVersion.artifact_id == row.id, ArtifactVersion.deleted_at.is_(None))
             )
             if number is None:
-                raise NotFoundError(NO_MODEL_VERSION_YET.format(name=ref.dotted()))
+                raise NotFoundError(
+                    NO_MODEL_VERSION_YET.format(name=ref.dotted()), code="no_model_version_yet"
+                )
         found = self._artifacts.get_version(p, ref, number)
         record = self._session.scalars(
             select(MlModelVersion).where(
@@ -1398,7 +1435,10 @@ class MlModelService:
             )
         ).first()
         if record is None:
-            raise NotFoundError(NO_RECORD.format(version=number, name=ref.dotted()))
+            raise NotFoundError(
+                NO_RECORD.format(version=number, name=ref.dotted()),
+                code="model_version_without_record",
+            )
         return self._view(
             found, record, self._shown(p, ref.environment, [record]), with_features=True
         )

@@ -244,6 +244,31 @@ def _begin(client: TestClient, headers: dict[str, str], base: str = _ARTIFACTS) 
     return upload_id
 
 
+def _commit_version(client: TestClient, trainer: BoundTaskToken) -> dict[str, Any]:
+    """Store the next version of `models.churn` as the trainer's harness does.
+
+    Parameters
+    ----------
+    client
+        The test client.
+    trainer
+        The attempt that trains it.
+
+    Returns
+    -------
+    dict
+        The commit's answer.
+    """
+    upload_id = _begin(client, trainer.headers)
+    committed = client.post(
+        f"{_MODELS}/uploads/{upload_id}/commit",
+        headers=trainer.headers,
+        json={"record": _record(client, trainer)},
+    )
+    assert committed.status_code == 201, committed.text
+    return committed.json()
+
+
 @pytest.fixture
 def trained(client: TestClient) -> TestClient:
     """Provide a client whose `dev` holds version 1 of the model `models.churn`.
@@ -260,15 +285,7 @@ def trained(client: TestClient) -> TestClient:
     """
     create_environment(client)
     create_namespace(client, "dev", "models")
-    trainer = _trainer(client)
-    upload_id = _begin(client, trainer.headers)
-    committed = client.post(
-        f"{_MODELS}/uploads/{upload_id}/commit",
-        headers=trainer.headers,
-        json={"record": _record(client, trainer)},
-    )
-    assert committed.status_code == 201, committed.text
-    body = committed.json()
+    body = _commit_version(client, _trainer(client))
     assert (body["version"], body["format"], body["runs_code"]) == (1, "pickle", True)
     # The task sees no run identifiers, as for an artifact.
     assert (body["task_run_id"], body["run_id"], body["project_version_id"]) == (None, None, None)
@@ -321,7 +338,9 @@ def test_a_model_version_is_shown_with_its_record(trained: TestClient) -> None:
     assert body["params"]["warm"] is False
     assert body["metrics"] == {"auc": 0.9}
     assert trained.get(f"{_MODELS}/versions/1", headers=AUTH_HEADER).json() == body
-    (listed,) = trained.get(f"{_MODELS}/versions", headers=AUTH_HEADER).json()
+    versions = trained.get(f"{_MODELS}/versions", headers=AUTH_HEADER).json()
+    assert versions["next_cursor"] is None
+    (listed,) = versions["items"]
     assert (listed["version"], listed["features"], listed["files"]) == (1, [], [])
     model = trained.get(_MODELS, headers=AUTH_HEADER).json()
     assert model == {
@@ -350,7 +369,7 @@ def test_an_untracked_version_says_so(trained: TestClient) -> None:
     """
     body = trained.get(f"{_MODELS}/versions/1", headers=AUTH_HEADER).json()
     assert body["tracked"] is False
-    (listed,) = trained.get(f"{_MODELS}/versions", headers=AUTH_HEADER).json()
+    (listed,) = trained.get(f"{_MODELS}/versions", headers=AUTH_HEADER).json()["items"]
     assert listed["tracked"] is False
     assert (
         trained.get(
@@ -387,7 +406,7 @@ def test_a_reader_sees_only_the_tables_it_may_read(trained: TestClient) -> None:
     assert [[t["table"] for t in s["tables"]] for s in body["training_sets"]] == [["gold.base"]]
     # It may read `gold.base` but may not see policies: nothing says a filter or mask applied.
     assert body["restricted"] == []
-    listed = trained.get(f"{_MODELS}/versions", headers=wide).json()
+    listed = trained.get(f"{_MODELS}/versions", headers=wide).json()["items"]
     assert listed[0]["restricted"] == []
 
 
@@ -421,6 +440,7 @@ def test_an_artifact_is_not_listed_as_a_model(client: TestClient) -> None:
         assert got.json()["detail"] == (
             "models.churn is an artifact, not a model; see lakana artifact versions list."
         )
+        assert got.json()["code"] == "not_a_model"
 
 
 def test_a_task_token_sees_no_run_ids(trained: TestClient) -> None:
@@ -433,7 +453,7 @@ def test_a_task_token_sees_no_run_ids(trained: TestClient) -> None:
             None,
         )
         assert body["commit_sha"] == "a" * 40
-    listed = trained.get(f"{_MODELS}/versions", headers=reader.headers).json()
+    listed = trained.get(f"{_MODELS}/versions", headers=reader.headers).json()["items"]
     assert [v["run_id"] for v in listed] == [None]
     # It reads the model, and none of the tables the model was trained on.
     assert trained.get(f"{_MODELS}/versions/1", headers=reader.headers).json()["inputs"] == []
@@ -446,6 +466,7 @@ def test_a_person_may_not_commit_or_upload_a_model(trained: TestClient) -> None:
         "`models.churn` is a model: a run of the asset that trains it stores its versions, with "
         "their training record. To store a file by hand, use another artifact name."
     )
+    assert refused.json()["code"] == "is_a_model"
     committed = trained.post(
         f"{_MODELS}/uploads/{uuid.uuid4()}/commit",
         headers=AUTH_HEADER,
@@ -453,6 +474,7 @@ def test_a_person_may_not_commit_or_upload_a_model(trained: TestClient) -> None:
     )
     assert committed.status_code == 403
     assert "stored by a run of the asset that trains it" in committed.json()["detail"]
+    assert committed.json()["code"] == "model_commit_task_only"
 
 
 def test_a_source_named_twice_is_refused(client: TestClient) -> None:
@@ -464,3 +486,27 @@ def test_a_source_named_twice_is_refused(client: TestClient) -> None:
     )
     assert refused.status_code == 422
     assert "name each source once" in refused.text
+
+
+def test_versions_are_paged(trained: TestClient) -> None:
+    """The versions answer a page, newest first, with a cursor by version number."""
+    assert _commit_version(trained, _trainer(trained))["version"] == 2
+    first = trained.get(f"{_MODELS}/versions?limit=1", headers=AUTH_HEADER).json()
+    assert [v["version"] for v in first["items"]] == [2]
+    assert first["next_cursor"] is not None
+    rest = trained.get(
+        f"{_MODELS}/versions",
+        params={"limit": 1, "cursor": first["next_cursor"]},
+        headers=AUTH_HEADER,
+    ).json()
+    assert (rest["items"][0]["version"], rest["next_cursor"]) == (1, None)
+    whole = trained.get(f"{_MODELS}/versions?limit=1000", headers=AUTH_HEADER).json()
+    assert [v["version"] for v in whole["items"]] == [2, 1]
+
+
+@pytest.mark.parametrize("path", ["/models", "/namespaces/models/models/churn/versions"])
+def test_a_limit_above_1000_is_refused(trained: TestClient, path: str) -> None:
+    assert trained.get(f"{_ENV}{path}?limit=1000", headers=AUTH_HEADER).status_code == 200
+    refused = trained.get(f"{_ENV}{path}?limit=1001", headers=AUTH_HEADER)
+    assert refused.status_code == 422
+    assert refused.json()["code"] == "invalid_request"

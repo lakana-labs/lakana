@@ -113,6 +113,17 @@ def test_json_mode_reports_errors_as_json_on_stderr() -> None:
     assert json.loads(result.stderr) == {"error": {"type": "NotFound", "message": "no such table"}}
 
 
+def test_the_json_error_carries_the_code() -> None:
+    """A server error's `code` is in the JSON error, so a script can tell refusals apart."""
+    refused = NotFound("no model yet", code="no_model_version_yet")
+    result = _run(_app_raising(refused), "--output", "json", "boom")
+
+    assert result.exit_code == 6
+    assert json.loads(result.stderr) == {
+        "error": {"type": "NotFound", "message": "no model yet", "code": "no_model_version_yet"}
+    }
+
+
 def test_authentication_error_hints_at_login() -> None:
     """A 401 suggests `lakana login`."""
     result = _run(_app_raising(AuthenticationError("bad token")), "boom")

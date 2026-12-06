@@ -142,3 +142,35 @@ def test_the_retry_after_header_of_an_error_is_kept_as_the_server_sent_it() -> N
         raise_for_response(_response(503, json={"detail": "busy"}))
     assert without.value.retry_after is None
     assert LakanaError("x").retry_after is None
+
+
+def test_the_sdk_exposes_the_code() -> None:
+    """The error body's `code` is on the exception, beside `detail` and `error_type`."""
+    body = {"detail": "only a run stores it", "type": "PermissionDenied", "code": "model_commit"}
+    with pytest.raises(PermissionDenied) as excinfo:
+        raise_for_response(_response(403, json=body))
+    assert (excinfo.value.detail, excinfo.value.error_type, excinfo.value.code) == (
+        "only a run stores it",
+        "PermissionDenied",
+        "model_commit",
+    )
+    assert LakanaError("x").code is None
+
+
+@pytest.mark.parametrize(
+    ("body", "code"),
+    [
+        (
+            {"detail": "new", "code": "a_code_this_sdk_has_never_seen"},
+            "a_code_this_sdk_has_never_seen",
+        ),
+        ({"detail": "older server"}, None),
+        ({"detail": "odd", "code": 7}, None),
+        ([1, 2], None),
+    ],
+)
+def test_an_unknown_code_is_kept_as_text(body: object, code: str | None) -> None:
+    """A code the SDK does not know is kept as the server sent it; a missing or odd one is None."""
+    with pytest.raises(NotFound) as excinfo:
+        raise_for_response(_response(404, json=body))
+    assert excinfo.value.code == code

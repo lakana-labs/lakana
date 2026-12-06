@@ -5,6 +5,8 @@ handler maps each `LakanaError` subclass to its documented status code and
 shape — `create_app`'s own routes do not exist until later tasks.
 """
 
+import re
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -14,6 +16,7 @@ from lakana_core.auth import Securable
 from lakana_core.errors import (
     AlreadyExistsError,
     AuthenticationError,
+    CheckNotInRunError,
     ConflictError,
     GraphBusyError,
     KeptAfterCheckError,
@@ -23,11 +26,16 @@ from lakana_core.errors import (
     PermissionDenied,
     ProviderSignInRequired,
     ProviderStepUpRequired,
+    StepUpRequired,
     StorageRefusedError,
     ValidationError,
 )
 from lakana_core.secrets.uses import SecretBindingRefused
-from lakana_server.errors import install_exception_handlers
+from lakana_server.errors import (
+    PayloadTooLargeError,
+    TooManyAttemptsError,
+    install_exception_handlers,
+)
 
 
 def _client_raising(exc: LakanaError) -> TestClient:
@@ -74,7 +82,11 @@ def test_each_lakana_error_maps_to_its_documented_status_code(
         response = client.get("/boom")
 
     assert response.status_code == expected_status
-    assert response.json() == {"detail": str(exc), "type": type(exc).__name__}
+    assert response.json() == {
+        "detail": str(exc),
+        "type": type(exc).__name__,
+        "code": type(exc).code,
+    }
 
 
 def test_an_unmapped_lakana_error_defaults_to_500() -> None:
@@ -87,7 +99,11 @@ def test_an_unmapped_lakana_error_defaults_to_500() -> None:
         response = client.get("/boom")
 
     assert response.status_code == 500
-    assert response.json() == {"detail": "unmapped", "type": "_UnmappedError"}
+    assert response.json() == {
+        "detail": "unmapped",
+        "type": "_UnmappedError",
+        "code": "internal_error",
+    }
 
 
 def test_a_subclass_maps_to_its_nearest_mapped_base() -> None:
@@ -97,7 +113,7 @@ def test_a_subclass_maps_to_its_nearest_mapped_base() -> None:
     response = _client_raising(SchemaMismatchError("gold.t", SchemaDiff())).get("/boom")
 
     assert response.status_code == 422
-    assert response.json()["type"] == "SchemaMismatchError"
+    assert (response.json()["type"], response.json()["code"]) == ("SchemaMismatchError", "invalid")
 
 
 def test_a_validation_error_is_a_list_of_problems_without_the_input_or_a_crash() -> None:
@@ -123,6 +139,7 @@ def test_a_validation_error_is_a_list_of_problems_without_the_input_or_a_crash()
             content=b'{"name": "a\\ud800b", "count": 1, "a\\ud800": 1}',
         )
     assert plain.status_code == lone.status_code == 422
+    assert plain.json()["code"] == lone.json()["code"] == "invalid_request"
     errors = plain.json()["detail"]
     assert [(e["type"], e["loc"]) for e in errors] == [
         ("string_too_long", ["body", "name"]),
@@ -140,7 +157,7 @@ def test_not_published_is_a_409_on_the_platform_api() -> None:
         response = client.get("/boom")
 
     assert response.status_code == 409
-    assert response.json() == {"detail": text, "type": "NotPublishedError"}
+    assert response.json() == {"detail": text, "type": "NotPublishedError", "code": "not_published"}
 
 
 def test_kept_after_check_is_a_409_on_the_platform_api() -> None:
@@ -150,7 +167,11 @@ def test_kept_after_check_is_a_409_on_the_platform_api() -> None:
         response = client.get("/boom")
 
     assert response.status_code == 409
-    assert response.json() == {"detail": text, "type": "KeptAfterCheckError"}
+    assert response.json() == {
+        "detail": text,
+        "type": "KeptAfterCheckError",
+        "code": "kept_after_check",
+    }
 
 
 def test_a_storage_refusal_does_not_ask_the_client_to_retry() -> None:
@@ -184,6 +205,7 @@ def test_a_field_the_raiser_named_is_in_the_body_and_absent_otherwise() -> None:
     assert body == {
         "detail": "A package index named 'team' already exists.",
         "type": "AlreadyExistsError",
+        "code": "already_exists",
         "field": "name",
     }
     with _client_raising(ConflictError("the write failed")) as client:
@@ -204,6 +226,81 @@ def test_a_secret_binding_refusal_says_its_reason() -> None:
     assert response.json() == {
         "detail": "Changing the URL of package index 'corp' would send secret 'pypi'.",
         "type": "SecretBindingRefused",
+        "code": "secret_binding_refused",
         "reason": "url_moves_bound_secret",
         "field": "url",
     }
+
+
+def test_an_error_with_a_code_carries_it_in_the_body() -> None:
+    """A raiser that names a code sends it; `detail` and `type` stay as they were."""
+    refusal = PermissionDenied("stored by a run only", code="model_commit_task_only")
+    with _client_raising(refusal) as client:
+        response = client.get("/boom")
+    assert response.status_code == 403
+    assert response.json() == {
+        "detail": "stored by a run only",
+        "type": "PermissionDenied",
+        "code": "model_commit_task_only",
+    }
+
+
+def test_an_error_without_a_code_of_its_own_sends_its_class_default() -> None:
+    """A raiser that names no code sends the default of the error's class, or of its base."""
+    with _client_raising(StepUpRequired("touch your passkey")) as client:
+        assert client.get("/boom").json()["code"] == "step_up_required"
+    with _client_raising(CheckNotInRunError("not in this run")) as client:
+        assert client.get("/boom").json()["code"] == "check_not_in_run"
+
+
+_CODE = re.compile(r"\A[a-z][a-z0-9]*(?:_[a-z0-9]+)*\Z")
+
+
+def _every_subclass(cls: type[LakanaError]) -> list[type[LakanaError]]:
+    """List every subclass of an error class, at any depth.
+
+    Parameters
+    ----------
+    cls
+        The class.
+
+    Returns
+    -------
+    list of type
+        Its subclasses, their subclasses and so on.
+    """
+    found: list[type[LakanaError]] = []
+    for sub in cls.__subclasses__():
+        found += [sub, *_every_subclass(sub)]
+    return found
+
+
+def test_every_error_class_has_a_lowercase_code() -> None:
+    """Every error the server can answer with has a stable code in lower snake case."""
+    import lakana_server.app  # ruff: ignore[unused-import] -- loads every module that defines an error
+
+    classes = [LakanaError, *_every_subclass(LakanaError)]
+    assert len(classes) > 40
+    for cls in classes:
+        assert _CODE.match(cls.code), cls
+
+
+@pytest.mark.parametrize(
+    ("cls", "code"),
+    [
+        (LakanaError, "internal_error"),
+        (NotFoundError, "not_found"),
+        (AlreadyExistsError, "already_exists"),
+        (ConflictError, "conflict"),
+        (ValidationError, "invalid"),
+        (PermissionDenied, "permission_denied"),
+        (AuthenticationError, "not_authenticated"),
+        (StorageRefusedError, "storage_refused"),
+        (GraphBusyError, "graph_busy"),
+        (PayloadTooLargeError, "payload_too_large"),
+        (TooManyAttemptsError, "too_many_attempts"),
+    ],
+)
+def test_the_default_codes_are_stable(cls: type[LakanaError], code: str) -> None:
+    """A default code, once sent, is a promise: a renamed class keeps it."""
+    assert cls.code == code

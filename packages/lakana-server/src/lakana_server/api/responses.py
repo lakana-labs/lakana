@@ -1,6 +1,6 @@
 """The error answers every platform route can document, in one place.
 
-The server answers a refused or failed call with a JSON body of ``detail`` and ``type``
+The server answers a refused or failed call with a JSON body of ``detail``, ``type`` and ``code``
 (`lakana_server.errors`). A route lists the statuses it can return with `errors`, so that the
 OpenAPI document describes them without each route repeating the same dictionaries.
 """
@@ -21,6 +21,10 @@ class ErrorOut(BaseModel):
         What went wrong and, where there is one, what to do next.
     type
         The name of the kind of error, for a client that wants to tell them apart.
+    code
+        The error's stable name in lower snake case, such as ``not_found`` or
+        ``model_commit_task_only``: the field a client tells refusals apart by. A code is never
+        renamed; new codes may appear, so a client treats one it does not know by the status.
     reason
         Why a browser session ended (``idle``, ``lifetime``, ``sign_out``, ...), only on the 401
         of an ended session (`SessionEndedError`); why a secret may not be named or moved
@@ -37,6 +41,13 @@ class ErrorOut(BaseModel):
 
     detail: str = Field(description="What went wrong and, where there is one, what to do next.")
     type: str = Field(description="The name of the kind of error, such as `NotFoundError`.")
+    code: str = Field(
+        description=(
+            "The error's stable name in lower snake case, such as `not_found` or "
+            "`model_commit_task_only`. A code is never renamed; new codes may appear, so treat "
+            "one you do not know by the status."
+        ),
+    )
     reason: str | None = Field(
         default=None,
         description=(

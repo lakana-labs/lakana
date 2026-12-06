@@ -7162,6 +7162,21 @@ class ModelVersionOut(ArtifactVersionOut):
     tracked: bool | None = None
 
 
+class ModelVersionPage(BaseModel):
+    """One page of the versions of a model, newest first.
+
+    Parameters
+    ----------
+    items
+        The versions on this page, with their records but without files and features.
+    next_cursor
+        Pass back as `?cursor=` to fetch the next page; `None` on the last page.
+    """
+
+    items: list[ModelVersionOut]
+    next_cursor: str | None
+
+
 class SearchHitOut(BaseModel):
     """One search hit.
 
