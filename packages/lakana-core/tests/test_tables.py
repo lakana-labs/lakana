@@ -1850,6 +1850,8 @@ def test_no_new_catalog_method_builds_a_loaded_table_without_a_decision() -> Non
         "append",
         # A writer's: it compares the pin and the schema; returns whether it creates the table.
         "check_can_load",
+        # Reads only the column names of one snapshot's schema; returns no metadata.
+        "columns_at_snapshot",
         # A writer's: a create whose commit raised but landed returns the table it created.
         "create_table",
         # A writer's: it reads the open versions to compare them and returns counts only.

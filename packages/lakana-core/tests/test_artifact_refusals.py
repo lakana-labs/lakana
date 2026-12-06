@@ -807,6 +807,7 @@ _ARTIFACT_HANDLING = {
         "commit_table": "refuses",
         "describe_table": "describes",
         "describe_tables": "describes",
+        "columns_at_snapshot": "describes",
         "row_actions": "describes",
         "policy_fields": "describes",
         "table_health": "describes",
@@ -991,6 +992,13 @@ def test_every_operation_on_a_table_says_what_it_does_with_an_artifact(cls: type
             "remove it from _ARTIFACT_HANDLING, or fix the selection rule in _table_methods."
         )
     assert set(classified.values()) <= _KINDS_OF_HANDLING
+
+
+def test_an_artifact_has_no_columns_at_a_snapshot(session: Session, tmp_path: Path) -> None:
+    """`columns_at_snapshot` describes an artifact row as one without Iceberg columns."""
+    catalog, p = _catalog(session, tmp_path)
+
+    assert catalog.columns_at_snapshot(p, _REF, 1) is None
 
 
 def test_the_actions_of_an_artifact_row_are_those_of_the_artifact_list(
