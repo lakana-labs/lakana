@@ -24,6 +24,7 @@ from lakana.errors import (
     ServerError,
     ValidationError,
 )
+from lakana.ml import Feature, Model, log_metrics, log_params
 from lakana.resources.queries import ResultFileFormat
 
 __version__ = resolve_version()
@@ -35,10 +36,12 @@ __all__ = [
     "ConfigError",
     "Conflict",
     "DeployFailed",
+    "Feature",
     "InvalidResponse",
     "JobStartsNotRecorded",
     "LakanaConnectionError",
     "LakanaError",
+    "Model",
     "NotFound",
     "PayloadTooLarge",
     "PermissionDenied",
@@ -51,6 +54,8 @@ __all__ = [
     "__version__",
     "asset",
     "batched",
+    "log_metrics",
+    "log_params",
     "output_dir",
     "training_set",
 ]

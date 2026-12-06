@@ -196,6 +196,8 @@ _IDENTIFIER_MESSAGE = (
 )
 
 _PARENTHESES = "write @asset(...) with parentheses"
+_OUTPUTS = ("table", "artifact", "model")
+"""What an asset may produce; deploy accepts the same."""
 _NO_OUTPUT_DIR = (
     'lakana.output_dir() is available only while an asset declared with output="artifact" '
     "runs as a task"
@@ -387,6 +389,9 @@ _YIELDS_WRITE = (
 _YIELDS_ARTIFACT = (
     "an artifact asset returns one path; it cannot yield. Return the path, or write a table"
 )
+_YIELDS_MODEL = (
+    "a model asset returns one lakana.Model; it cannot yield. Return the model, or write a table"
+)
 _YIELDS_CONNECTIONS = (
     "an asset that declares connections returns one DataFrame (the files it read are recorded "
     "with it); it cannot yield"
@@ -504,8 +509,11 @@ def _check_yields(spec: AssetSpec) -> None:
     Raises
     ------
     ValueError
-        For an artifact asset, a write other than replace or append, and declared connections.
+        For an artifact or a model asset, a write other than replace or append, and declared
+        connections.
     """
+    if spec.output == "model":
+        raise ValueError(_YIELDS_MODEL)
     if spec.output == "artifact":
         raise ValueError(_YIELDS_ARTIFACT)
     if spec.write not in ("replace", "append"):
@@ -541,9 +549,9 @@ class AssetSpec:
     timeout
         Wall-clock limit of one attempt: seconds, or a duration like ``10m``.
     output
-        ``table`` (the function returns a `polars.DataFrame`) or ``artifact``.
+        ``table`` (the function returns a `polars.DataFrame`), ``artifact`` or ``model``.
     keep_versions
-        For an artifact asset, how many live versions to keep; `None` keeps all.
+        For an artifact or a model asset, how many live versions to keep; `None` keeps all.
     decimals
         ``float`` (the default): a SQL ``DECIMAL`` column of an input arrives as
         ``Float64`` (values beyond 2**53, or with more than about 15 significant digits, are
@@ -1615,9 +1623,12 @@ def asset(
         becomes the table. ``artifact``: the function writes files into
         `output_dir` and returns a path inside it; each run stores one new,
         numbered version of the artifact, which another asset can read.
+        ``model``: the function trains a model and returns it as `lakana.Model`; each run
+        stores it in a safe format as a new version of the model, with what it was trained
+        on. Every rule of ``artifact`` holds for it.
     keep_versions
-        Only with ``output="artifact"``: how many live versions to keep, from 1
-        to 2147483647. After each run the oldest versions beyond it are
+        Only with ``output="artifact"`` or ``output="model"``: how many live versions to keep,
+        from 1 to 2147483647. After each run the oldest versions beyond it are
         deleted. Leave it out to keep every version.
     decimals
         ``float`` (the default): a SQL ``DECIMAL`` column of an input reaches
@@ -1701,7 +1712,7 @@ def asset(
     TypeError
         For ``@asset`` without parentheses.
     ValueError
-        For an `output` other than ``table`` or ``artifact``, a `materialize`
+        For an `output` other than ``table``, ``artifact`` or ``model``, a `materialize`
         other than ``table``, `materialize` or `columns` on an artifact asset,
         and a `keep_versions` that is not an integer from 1 to 2147483647 or
         that is given without ``output="artifact"``, a `decimals` other than
@@ -1714,17 +1725,18 @@ def asset(
         `kind`, `grain`, `time`, `references`, `checks`, `measures` or `health` deploy would
         refuse (also any of them on an artifact asset), and two `batched` inputs. The decorator
         it returns raises it for a generator function (one that yields) with
-        ``output="artifact"``, a write other than ``replace`` or ``append``, or `connections`.
+        ``output="artifact"`` or ``output="model"``, a write other than ``replace`` or
+        ``append``, or `connections`. A model asset is refused what an artifact asset is.
     """
     if function is not None:
         raise TypeError(_PARENTHESES)
-    if output not in ("table", "artifact"):
+    if output not in _OUTPUTS:
         shown = (
             "a number too large to show"
             if isinstance(output, int) and output.bit_length() > 64
             else repr(output)
         )
-        raise ValueError(f"output must be 'table' or 'artifact', got {shown}")
+        raise ValueError(f"output must be 'table', 'artifact' or 'model', got {shown}")
     if decimals not in DECIMALS_MODES:
         shown = (
             "a number too large to show"
@@ -1738,7 +1750,7 @@ def asset(
     evolves = False if evolve_schema is None else evolve_schema
     if not isinstance(evolves, bool):
         raise ValueError("evolve_schema must be True or False")
-    if output == "artifact":
+    if output in ("artifact", "model"):
         for name, given in (
             ("materialize", materialize),
             ("label", label),

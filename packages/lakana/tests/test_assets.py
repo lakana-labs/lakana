@@ -138,16 +138,16 @@ def test_an_artifact_asset_stores_output_and_retention() -> None:
 @pytest.mark.parametrize(
     ("arguments", "message"),
     [
-        ({"output": "model"}, "output must be 'table' or 'artifact', got 'model'"),
+        ({"output": "models"}, "output must be 'table', 'artifact' or 'model', got 'models'"),
         (
             {"output": 10**5000},
-            "output must be 'table' or 'artifact', got a number too large to show",
+            "output must be 'table', 'artifact' or 'model', got a number too large to show",
         ),
         (
             {"output": -(10**5000)},
-            "output must be 'table' or 'artifact', got a number too large to show",
+            "output must be 'table', 'artifact' or 'model', got a number too large to show",
         ),
-        ({"output": 3}, "output must be 'table' or 'artifact', got 3"),
+        ({"output": 3}, "output must be 'table', 'artifact' or 'model', got 3"),
         (
             {"output": "artifact", "materialize": "table"},
             "materialize does not apply to an artifact asset; remove it",
@@ -1179,6 +1179,11 @@ _YIELDS_WRITE = (
             "table",
         ),
         (
+            {"output": "model"},
+            "a model asset returns one lakana.Model; it cannot yield. Return the model, or write "
+            "a table",
+        ),
+        (
             {"connections": ["files"]},
             "an asset that declares connections returns one DataFrame (the files it read are "
             "recorded with it); it cannot yield",
@@ -1216,3 +1221,26 @@ def test_a_function_that_returns_may_take_a_batched_input_and_write_anything() -
         return rows
 
     assert getattr(score, ASSET_ATTRIBUTE).write == "merge"
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({"write": "append", "watermark": "t"}, "write does not apply to an artifact asset"),
+        ({"kind": "feature"}, "kind does not apply to an artifact asset"),
+        ({"columns": {"a": "b"}}, "columns does not apply to an artifact asset"),
+        ({"materialize": "table"}, "materialize does not apply to an artifact asset"),
+        ({"keep_versions": 0}, "keep_versions must be an integer of at least 1, got 0"),
+    ],
+)
+def test_output_model_follows_the_artifact_rules(arguments: dict[str, Any], message: str) -> None:
+    """A model asset is refused what an artifact asset is, and may keep versions."""
+    with pytest.raises(ValueError, match=re.escape(message)):
+        lakana.asset(output="model", **arguments)
+
+    @lakana.asset(inputs={"train": "gold.t"}, output="model", keep_versions=2)
+    def churn(train: object) -> object:
+        return train
+
+    spec = getattr(churn, ASSET_ATTRIBUTE)
+    assert (spec.output, spec.keep_versions) == ("model", 2)
