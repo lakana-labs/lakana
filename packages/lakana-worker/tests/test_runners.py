@@ -34,6 +34,7 @@ from lakana_worker.runners import (
     RESULT_FILE,
     CodeUnpackError,
     CodeUnpackFailed,
+    FeatureColumns,
     LocalProcessRunner,
     PythonTask,
     RunningTask,
@@ -872,7 +873,7 @@ def test_only_a_history_asset_gets_a_history_object(harness: Harness) -> None:
     assert "history" not in description
 
 
-_TRAIN = {"train": TrainingSetRead("SELECT 1", ("gold.f", "gold.s"))}
+_TRAIN = {"train": TrainingSetRead("SELECT 1", ("gold.f", "gold.s"), "gold.s", "at")}
 
 
 def test_a_task_with_a_training_set_gets_description_version_5(harness: Harness) -> None:
@@ -925,6 +926,70 @@ def test_a_task_without_a_training_set_keeps_its_version(
     description = _description(harness, **fields)
     assert description["version"] == version
     assert "training_sets" not in description
+
+
+_MODEL_TRAIN = {
+    "train": TrainingSetRead(
+        "SELECT 1",
+        ("gold.f", "gold.s"),
+        "gold.s",
+        "at",
+        (FeatureColumns("gold.f", ("id",), "day", ("tenure", "plan")),),
+    )
+}
+
+
+def test_a_model_task_gets_description_version_7(harness: Harness) -> None:
+    """Version 6's keys all present, the training sets' spine, time and features, and trust."""
+    description = _description(
+        harness, output="model", training_sets=_MODEL_TRAIN, skops_trusted=("mine.Clip",)
+    )
+    assert description["version"] == 7
+    assert description["output"] == "model"
+    assert description["training_sets"] == {
+        "train": {
+            "sql": "SELECT 1",
+            "tables": ["gold.f", "gold.s"],
+            "spine": "gold.s",
+            "time": "at",
+            "features": [
+                {"table": "gold.f", "key": ["id"], "time": "day", "columns": ["tenure", "plan"]}
+            ],
+        }
+    }
+    assert description["skops_trusted"] == ["mine.Clip"]
+    assert {
+        k: description[k]
+        for k in ("write", "key", "watermark", "connections", "table_exists", "batched", "yields")
+    } == {
+        "write": "replace",
+        "key": [],
+        "watermark": None,
+        "connections": {},
+        "table_exists": False,
+        "batched": {},
+        "yields": False,
+    }
+
+
+def test_a_model_task_without_a_training_set_gets_version_7_too(harness: Harness) -> None:
+    description = _description(harness, output="model", batched={"obs": 5000})
+    assert description["version"] == 7
+    assert "training_sets" not in description
+    assert (description["batched"], description["yields"]) == ({"obs": 5000}, False)
+    assert description["skops_trusted"] == []
+
+
+@pytest.mark.parametrize("output", ["table", "artifact"])
+def test_an_artifact_task_keeps_its_version(harness: Harness, output: str) -> None:
+    """Only a model task gets version 7: every other task keeps its description."""
+    assert _description(harness, output=output)["version"] == 2
+    trained = _description(harness, output=output, training_sets=_TRAIN)
+    assert trained["version"] == 5
+    assert "skops_trusted" not in trained
+    assert trained["training_sets"] == {
+        "train": {"sql": "SELECT 1", "tables": ["gold.f", "gold.s"]}
+    }
 
 
 def test_a_batched_task_gets_description_version_6(harness: Harness) -> None:
@@ -2249,8 +2314,23 @@ def test_an_artifact_record_is_read_as_untrusted_input(
             {"status": "succeeded", "output": "artifact", "version": 3, "manifest_sha256": _DIGEST},
             "table",
         ),
+        (
+            {"status": "succeeded", "output": "artifact", "version": 3, "manifest_sha256": _DIGEST},
+            "model",
+        ),
+        (
+            {"status": "succeeded", "output": "model", "version": 3, "manifest_sha256": _DIGEST},
+            "artifact",
+        ),
+        ({"status": "succeeded", "rows": 2, "snapshot_id": 5}, "model"),
     ],
-    ids=["table-record-for-an-artifact-task", "artifact-record-for-a-table-task"],
+    ids=[
+        "table-record-for-an-artifact-task",
+        "artifact-record-for-a-table-task",
+        "artifact-record-for-a-model-task",
+        "model-record-for-an-artifact-task",
+        "table-record-for-a-model-task",
+    ],
 )
 def test_a_record_of_the_other_kind_of_task_is_no_usable_record(
     tmp_path: Path, record: dict[str, object], task_output: str
@@ -2261,10 +2341,17 @@ def test_a_record_of_the_other_kind_of_task_is_no_usable_record(
     assert runners_module._read_record(path, task_output) is None
 
 
+def test_a_model_record_is_read_for_a_model_task(tmp_path: Path) -> None:
+    path = tmp_path / "result.json"
+    record = {"status": "succeeded", "output": "model", "version": 3, "manifest_sha256": _DIGEST}
+    path.write_text(json.dumps(record))
+    assert runners_module._read_record(path, "model") == record
+
+
 def test_a_failed_record_is_read_for_either_kind_of_task(tmp_path: Path) -> None:
     path = tmp_path / "result.json"
     path.write_text(json.dumps({"status": "failed", "message": "x"}))
-    for output in ("table", "artifact"):
+    for output in ("table", "artifact", "model"):
         assert runners_module._read_record(path, output) == {"status": "failed", "message": "x"}
 
 

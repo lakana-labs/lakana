@@ -194,12 +194,49 @@ def _taken(alias: str, feature: FeatureJoin) -> str:
     """
     if feature.columns is not None:
         return ", ".join(f"{alias}.{quote_identifier(c)}" for c in feature.columns)
-    left_out = (
-        (*feature.key, feature.time)
-        if feature.time is not None
-        else (*feature.key, *added_columns(feature.table))
-    )
+    left_out = _left_out(feature)
     return f"{alias}.* EXCLUDE ({', '.join(quote_identifier(c) for c in left_out)})"
+
+
+def _left_out(feature: FeatureJoin) -> tuple[str, ...]:
+    """Name the columns a whole feature table does not give to the result.
+
+    Parameters
+    ----------
+    feature
+        The feature table.
+
+    Returns
+    -------
+    tuple of str
+        Its key and its time, or for a table that keeps history its key and its added columns.
+    """
+    if feature.time is not None:
+        return (*feature.key, feature.time)
+    return (*feature.key, *added_columns(feature.table))
+
+
+def whole_table_columns(feature: FeatureJoin, columns: Sequence[str]) -> tuple[str, ...]:
+    """Name the columns a feature table taken whole gives, from the columns it has.
+
+    The same columns ``alias.* EXCLUDE (...)`` gives in `point_in_time_sql` (DuckDB compares the
+    names case-folded), so a join built with them explicitly reads exactly what the whole table
+    would.
+
+    Parameters
+    ----------
+    feature
+        The feature table; its `columns` are not read.
+    columns
+        The table's columns, in order.
+
+    Returns
+    -------
+    tuple of str
+        `columns` but the key, the time and a history table's added columns, in order.
+    """
+    left_out = {column.casefold() for column in _left_out(feature)}
+    return tuple(column for column in columns if column.casefold() not in left_out)
 
 
 def _join(alias: str, feature: FeatureJoin, spine_time: str) -> str:
