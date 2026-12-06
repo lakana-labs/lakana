@@ -159,6 +159,62 @@ lakana run --env dev
 
 <!-- output: model-registry#run -->
 ```text
+66d8576a-6dde-4c23-bda3-8b6845a6d483
+gold.churn_model  pending
+gold.churn_model_gbm  pending
+gold.churn_model_xgb  pending
+gold.churn_scores  pending
+gold.churn_scores_gbm  pending
+gold.churn_scores_xgb  pending
+gold.churn_spine  pending
+gold.customer_features  pending
+silver.customers  pending
+silver.customers  running  attempt 1/3
+gold.churn_spine  running  attempt 1/3
+gold.customer_features  ready  Ready, and the only worker is busy. Queued queries and deploys are served first.
+silver.customers  succeeded  attempt 1/3  1.0s
+gold.churn_model  running  attempt 1/3
+gold.churn_model_gbm  ready  Ready, and the only worker is busy. Queued queries and deploys are served first.
+gold.churn_model_xgb  ready  Ready, and the only worker is busy. Queued queries and deploys are served first.
+gold.churn_spine  succeeded  attempt 1/3  0.0s
+gold.customer_features  succeeded  attempt 1/3  1.0s
+gold.churn_model  succeeded  attempt 1/3  4.0s
+gold.churn_model_xgb  running  attempt 1/3
+gold.churn_scores  ready  Ready, and the only worker is busy. Queued queries and deploys are served first.
+gold.churn_model_gbm  running  attempt 1/3
+gold.churn_model_xgb  succeeded  attempt 1/3  9.0s
+gold.churn_scores_xgb  ready  Ready, and the only worker is busy. Queued queries and deploys are served first.
+gold.churn_model_gbm  succeeded  attempt 1/3  7.0s
+gold.churn_scores  running  attempt 1/3
+gold.churn_scores_gbm  ready  Ready, and the only worker is busy. Queued queries and deploys are served first.
+gold.churn_scores  succeeded  attempt 1/3  3.0s
+gold.churn_scores_gbm  running  attempt 1/3
+gold.churn_scores_xgb  succeeded  attempt 1/3  3.0s
+gold.churn_scores_gbm  succeeded  attempt 1/3  3.0s
+Run 66d8576a-6dde-4c23-bda3-8b6845a6d483 succeeded
+┏━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━┳━━━━━━┳━━━━━━━┓
+┃ asset                  ┃ status    ┃ attempt ┃ duration ┃ rows ┃ error ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━╇━━━━━━╇━━━━━━━┩
+│ gold.churn_model       │ succeeded │ 1/3     │ 4.0s     │      │       │
+│ gold.churn_model_gbm   │ succeeded │ 1/3     │ 7.0s     │      │       │
+│ gold.churn_model_xgb   │ succeeded │ 1/3     │ 9.0s     │      │       │
+│ gold.churn_scores      │ succeeded │ 1/3     │ 3.0s     │ 2000 │       │
+│ gold.churn_scores_gbm  │ succeeded │ 1/3     │ 3.0s     │ 2000 │       │
+│ gold.churn_scores_xgb  │ succeeded │ 1/3     │ 3.0s     │ 2000 │       │
+│ gold.churn_spine       │ succeeded │ 1/3     │ 0.0s     │ 2000 │       │
+│ gold.customer_features │ succeeded │ 1/3     │ 1.0s     │ 2000 │       │
+│ silver.customers       │ succeeded │ 1/3     │ 1.0s     │ 2000 │       │
+└────────────────────────┴───────────┴─────────┴──────────┴──────┴───────┘
+
+gold.churn_spine           passed   2 of 2 checks passed
+  key_not_null (generated) passed
+  key_unique (generated)   passed
+gold.customer_features     passed   2 of 2 checks passed
+  key_not_null (generated) passed
+  key_unique (generated)   passed
+silver.customers           passed   2 of 2 checks passed
+  key_not_null (generated) passed
+  key_unique (generated)   passed
 ```
 
 <!-- source: docs/examples/model-registry/run.sh#scores -->
@@ -168,6 +224,12 @@ lakana sql "SELECT model_version, count(*) AS customers, round(avg(churn_score),
 
 <!-- output: model-registry#scores -->
 ```text
+┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━┓
+┃ model_version ┃ customers ┃ average ┃
+┡━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━┩
+│ 1             │ 2000      │ 0.15    │
+└───────────────┴───────────┴─────────┘
+1 rows
 ```
 
 ## See what each version was trained on
@@ -179,6 +241,14 @@ lakana model list --env dev
 
 <!-- output: model-registry#list -->
 ```text
+┏━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━┓
+┃ name            ┃ namespace ┃ current_version ┃ versions ┃ format   ┃ runs_code ┃
+┡━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━┩
+│ churn_model     │ gold      │ 1               │ 1        │ skops    │ 0         │
+│ churn_model_gbm │ gold      │ 1               │ 1        │ lightgbm │ 0         │
+│ churn_model_xgb │ gold      │ 1               │ 1        │ xgboost  │ 0         │
+└─────────────────┴───────────┴─────────────────┴──────────┴──────────┴───────────┘
+Not shown: defined in. Use --output json to see it.
 ```
 
 <!-- source: docs/examples/model-registry/run.sh#version -->
@@ -188,6 +258,22 @@ lakana model version gold.churn_model --env dev
 
 <!-- output: model-registry#version -->
 ```text
+┌───────────────┬────────────────────────────────────────────────────────────────┐
+│ version       │ 1                                                              │
+│ created_at    │ 2026-12-06T06:56:46.910030Z                                    │
+│ format        │ skops                                                          │
+│ runs_code     │ False                                                          │
+│ library       │ scikit-learn 1.9.1                                             │
+│ model_class   │ sklearn.pipeline.Pipeline                                      │
+│ features      │ tenure_days (double), orders_90d (double), plan_price (double) │
+│ training_sets │ train: gold.churn_spine with gold.customer_features            │
+│ params        │ C=1.0, clip=500.0                                              │
+│ metrics       │ train_accuracy=0.9125                                          │
+│ restricted    │                                                                │
+│ commit_sha    │ fec8198759ef337b6f84e3b447feeb4a4bae317f                       │
+│ run_id        │ 66d8576a-6dde-4c23-bda3-8b6845a6d483                           │
+│ deleted_at    │                                                                │
+└───────────────┴────────────────────────────────────────────────────────────────┘
 ```
 
 The other two models of the example are LightGBM and XGBoost, stored in each library's own format
