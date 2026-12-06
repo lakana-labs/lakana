@@ -249,7 +249,7 @@ def _batch(
     return pa.RecordBatch.from_pydict(columns, schema=schema)
 
 
-def _written_at(session: Session, version: _Version, table_id: uuid.UUID | None) -> int | None:
+def _written_at(session: Session, version: _Version, table_id: uuid.UUID) -> int | None:
     """Find the snapshot that added a version's rows to a table, from its lineage edge.
 
     Parameters
@@ -259,15 +259,13 @@ def _written_at(session: Session, version: _Version, table_id: uuid.UUID | None)
     version
         The version.
     table_id
-        The table's id; `None` when no table has the name.
+        The table's id.
 
     Returns
     -------
     int or None
         The snapshot; `None` when the rows were never added.
     """
-    if table_id is None:
-        return None
     return session.scalars(
         select(LineageEdge.target_snapshot_id)
         .where(
