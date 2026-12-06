@@ -24,10 +24,26 @@ is all release-please reads, so `.github/workflows/conventional.yml` (the requir
 - **The platform REST API** — a breaking change of it needs `!` in the title
   (`scripts/openapi_diff.py`, next section).
 
-## The REST API contract
+## The public contract
 
-The platform REST API (every route under `/api/`) is a versioned public contract; the user page is
-`docs/site/reference/rest-api.md`, and the Iceberg REST catalog (`/v1/`) is not part of it. The
+Every public surface is a contract from v1.0.0: the REST API, the SDK, the CLI (commands, flags,
+`--output json` shapes, exit codes), the project files, the settings and their env var names, the
+stored formats and, once M8b builds them, the MCP tools. The user page is
+`docs/site/reference/stability.md`: what each surface promises, what counts as breaking, what is
+not covered, the security-fix exception, version skew and the reservations. The rules a new
+surface follows are in `docs/agent/conventions.md`, "Public surfaces: house rules". The terms are
+the REST API's for every surface: a deprecated item keeps working for at least two minor releases
+and three months, whichever is longer, and is removed only in a major release. Before v1.0.0 every
+deprecated form is removed by 1.0.0 (#973), so a deprecation made now says "removed in 1.0.0".
+
+A change that refuses something that should never have worked may land in a minor release
+(the security-fix exception, #966): name it in the release notes and the upgrade note, and use it
+narrowly.
+
+### The REST API
+
+The platform REST API (every route under `/api/`) has its own user page,
+`docs/site/reference/rest-api.md`; the Iceberg REST catalog (`/v1/`) is not part of it. The
 rule for agents:
 
 - **The snapshot is generated, never edited.** `docs/site/reference/openapi.json` is written by
@@ -63,6 +79,38 @@ rule for agents:
 - **The release attaches it.** The `openapi` job of `release.yml` writes the tag's version into
   `info.version` of the committed snapshot and `sbom-release` uploads it as `lakana-openapi.json`
   next to the SBOM.
+
+### Deprecation on each surface
+
+Every deprecation is dated, not tied to a release number (the release is not known when the PR
+lands): it names the day it was deprecated, the release it is removed in (`1.0.0` before v1.0.0,
+the next major after) and what to use instead. Every one is announced in the changelog of the
+release that deprecates it and in that release's upgrade note in
+`docs/site/explanation/upgrades.md`, and the reference page of the item says it is deprecated.
+The deprecated form keeps working, unchanged, until it is removed.
+
+| Surface | Where the user meets the deprecation | State |
+|---|---|---|
+| REST API | `deprecated: true` in `openapi.json`, `Deprecation` and `Sunset` headers on the answers (above) | on `main` |
+| SDK | a `DeprecationWarning` that names the caller's line (`stacklevel`), the day and the replacement; a renamed name keeps an alias that warns | M12 phase 1, PR B |
+| CLI | one line on stderr per deprecated use and invocation, in table and JSON mode, never on stdout: `lakana: "repo add" is deprecated since 2026-12-07 and is removed in 1.0.0; use "repo create".`; an old command or option stays as a hidden alias | M12 phase 1, PR B |
+| Project files | a deploy warning that names the file, the key and the replacement; the deploy still succeeds | M12 phase 1, PR B |
+| Settings and env vars | a start-up warning with a stable log event code from the server, the worker and the scheduler alike; the old name is read as an alias, and old and new set to different values refuse to start, naming both | M12 phase 1, PR B |
+| Stored formats | the release that changes a stored name reads both forms for the deprecation window and says so in the upgrade note | by hand |
+| MCP tools | decided when M8b builds them | — |
+
+Until PR B lands, deprecate only on the REST API; a change that would deprecate on another
+surface waits for its helper, or asks the maintainer.
+
+### A check per surface
+
+The REST API is the only surface with a CI check today (`openapi_diff.py`, above). M12 phase 1,
+PR C adds a generated snapshot per surface (`docs/contract/{sdk,cli,settings,project-files}.json`)
+diffed in the `conventional` check the same way, and pinned lists in tests for the stored formats
+and the exit codes; PR D adds the house-rules ratchet. Until then a reviewer judges whether a
+change to another surface is breaking, by the lists on `docs/site/reference/stability.md`.
+
+### Changelog sections
 
 **Changelog sections** follow the Conventional Commits preset, set explicitly as
 `changelog-sections` in `release-please-config.json` (the same `{type, section, hidden}`
@@ -399,7 +447,7 @@ specific measured time as a promise, since CI runner speed varies.
 ## The SBOM
 
 Two jobs of `release.yml` ship the SBOM (and `sbom-release` also attaches the OpenAPI document
-that the read-only `openapi` job writes; see "The REST API contract"). `sbom` builds an SPDX software bill of materials of the
+that the read-only `openapi` job writes; see "The public contract"). `sbom` builds an SPDX software bill of materials of the
 tagged tree with `anchore/sbom-action` (read-only token) and keeps it as the workflow artifact
 `lakana-sbom.spdx.json`. `sbom-release` then downloads that artifact and attaches it to the
 **GitHub release** of the tag, so it is found on the release page; it runs

@@ -475,19 +475,164 @@ neither is in the wheel. Pillow loads FriBiDi only from the system, for text lay
 never uses (the server image has none), and its wheels are built without libimagequant
 (`PIL.features.check("libimagequant")` is false). All permissive: no `ALLOWLIST` entry.
 
-## Paginated list endpoints
+## Public surfaces: house rules
 
-A list endpoint that can grow with ordinary traffic returns `{"items": [...],
-"next_cursor": str | null}` and accepts `?limit=` and `?cursor=`. The cursor is an opaque,
-unpadded base64url keyset position over the endpoint's own sort key, with a unique
-tiebreaker (`id`), never an offset. Filters are not encoded in it; the client resends
-them with every page. `GET /api/v1/audit-events` is the reference implementation, and the
-SDK exposes such an endpoint as `list(..., cursor=)` (one page) plus `iter()` (every page).
+Every **new or changed** route, SDK method, CLI command and setting follows these rules; they
+are what the stability promise (`docs/site/reference/stability.md`) freezes at v1.0.0. Existing
+surfaces that break a rule are listed in the M12 phase-2 issues (#968 lists, #969 errors, #970
+REST, #971 SDK and CLI, #972 settings, #976 stored formats) and are brought to it there: do not
+copy a violation because a neighbour has it, and do not fix one in passing without the
+deprecation `docs/agent/release.md` ("Deprecation on each surface") asks for. A reviewer checks
+every rule today; the house-rules ratchet (M12 phase 1, PR D) will fail a new violation of those
+marked *(ratchet)*. A change to a rule is a decision for the maintainer, not a refactor.
 
-An endpoint that already returned a bare JSON array before it was paged keeps that body, so
-its clients do not break, and carries the cursor in the `X-Next-Cursor` response header
-(absent on the last page) instead: the runs, queries, deploys, grants, principals and groups
-lists. Its cursor carries the list kind, so a cursor from another list is refused.
+### Lists
+
+Every list answers `{"items": [...], "next_cursor": str | null}` and accepts `?limit=` and
+`?cursor=`; `limit` defaults to 100 and is capped at 1,000 (`Query(default=100, ge=1, le=1000)`).
+No bare arrays, no cursor headers. *(ratchet)*
+
+The cursor is opaque: an unpadded base64url keyset position over the list's own sort key with a
+unique tiebreaker (`id`), never an offset. Filters are not encoded in it; the client resends them
+with every page. Its cursor carries the list kind, so a cursor from another list is refused.
+`GET /api/v1/audit-events` is the reference implementation (its cap is still 500, #968):
+
+```json
+{"items": [{"id": "…", "event_type": "GRANT_CREATED"}], "next_cursor": "eyJ0IjoiMjAyNi0xMi0wNiJ9"}
+```
+
+The bare-array lists with an `X-Next-Cursor` header (runs, queries, deploys, grants,
+principals, groups, artifacts, row filters, column masks, …) predate this rule; #968 moves them.
+
+### Error bodies
+
+An error answers `detail` (the human message: what was wrong and the next step, always one
+string) and `code` (lowercase snake_case, stable for good, from an open list like the log event
+codes; never a Python class name). `field`, `reason` and `state` are optional and keep their
+meaning. A 422 from request validation answers `detail` (one sentence) plus `problems: [...]`.
+`type` (today the Python class name) is deprecated and removed before v1.0.0: a new client never
+branches on it. *(ratchet: `code` present, snake_case)*
+
+```json
+{"detail": "The table gold.x__params ends in two underscores and a word; Lakana keeps these names for its own tables. Choose another name.", "code": "name_reserved", "field": "name"}
+```
+
+Not on `main` yet: the `code` slot comes with M8 slice 4 (PR A), and every error added after it
+sets one. Until then the body is `{"detail", "type"}` (`ErrorOut` in
+`lakana_server/api/responses.py`).
+
+### Values
+
+Every value the API sends or accepts is lower snake_case and is declared as an enum in
+`openapi.json`: `ImpactReasonCode` sends `key_column`, `checks_key`; `SearchKind` accepts
+`table`, `column`, `run`. Run and task statuses are lower snake_case (`upstream_failed`) but not
+yet declared (#970). A query parameter with a closed set of values (`sort`, `order`, `status`,
+`kind`) is declared as an enum too, and every `limit` has a `maximum`. *(ratchet)*
+
+**The closed exception:** seven enums stay UPPER_SNAKE because they are stored values that access
+files and the interface already use: `Action` (`READ_TABLE`), `AuditEventType` and
+`AuditEventFilter`, `Role` (`DATA_ENGINEER`), `SecurableKind`, `OwnerOut.kind` and the table
+kind. A value added to one of them stays UPPER; no new UPPER enum is made. The principal type
+follows them: `USER`/`SERVICE_ACCOUNT` wherever a value is sent or accepted (the access file's
+`service:name` is reference syntax, not a value, and stays). `sqlite-file` becomes `sqlite_file`
+in phase 2; `cert-authority` stays, as OpenSSH's own word.
+
+A list of values that will grow (statuses, kinds, event types, reasons, codes, model formats,
+connection kinds, health signals, `waiting_for` reasons) is open: a client keeps a value it does
+not know (#964).
+
+### Status codes
+
+One status per situation *(ratchet)*:
+
+| Situation | Status |
+|---|---|
+| Delete | `204`, no body |
+| Create | `201`, the created object |
+| Work accepted for later | `202` |
+| Any other action | `200` |
+| A limit reached (per principal or per instance) | `429` with `Retry-After` |
+| The server cannot serve at all | `503` |
+| A client that disconnected mid-body | `400` |
+
+Example: `DELETE /api/v1/environments/{environment}/secrets/{name}` answers 204; a per-principal
+concurrency limit answers 429, not 503 (today's 503s move in #970).
+
+### SDK
+
+- **Signature order:** the environment first, then the ids, then `*` and every optional argument
+  (keyword-only): `client.tables.get(environment, qualified_name, *, lang=None)`. An
+  instance-wide call takes `environment=None` on the same method, not a second method.
+  *(ratchet)*
+- **Paging:** `list(...)` returns one `Page[T]` (`items`, `next_cursor`; iterable and sized over
+  its items, so `for x in client.<resource>.list(...)` works) and `iter(...)` yields every item
+  across pages. `client.audit_events.list(...)` (one `AuditEventPage`) and
+  `client.audit_events.iter(...)` are the nearest today; the generic `Page[T]` is phase 2's. No `list_page`, `list_all`, `list_all_page` or
+  `iter_all` (phase 2 deprecates the existing ones, such as `client.grants.list_page`).
+  *(ratchet)*
+- **Exceptions:** every 4xx and 5xx maps to a class under `LakanaError`, exported from `lakana`.
+  The existing names stay as they are (`NotFound`, `Conflict`, `AuthenticationError`,
+  `ValidationError`, …); a **new** class takes no `Error` suffix: `BadRequest` (400),
+  `RequestTimeout` (408), `Gone` (410), `RateLimited` (429, and 503 with `Retry-After`),
+  `ServerTooOld`. The exception carries the body's `code` once the server sends it.
+- **Answers:** a data class is frozen and is built by keyword; a new field may come in any
+  position (the stability page says positional construction is not promised).
+
+### CLI
+
+- **Verbs:** `list`, `show`, `create`, `update`, `delete`. Not `get`, `add`, `remove`, `drop` or
+  `ls` (phase 2 renames the existing ones, with hidden aliases until v1.0.0). A domain verb is used
+  only where the act is not a plain create or delete, and each one is listed here: `revoke` (the
+  record stays: grant, token, task token, secret, row filter, column mask), `withdraw`,
+  `deactivate`, `end`, `cancel`, `resume`, `rename`, `undrop`, `test`, `issue`/`mint`
+  (credentials), `add-member`/`remove-member`, `set-*`, `pause`. A new domain verb needs a line
+  here first. Example: `lakana job show NAME`. *(ratchet)*
+- **Groups:** singular (`lakana table`, `lakana secret`), with two exceptions, `runs` and
+  `deploys`, because `lakana run` and `lakana deploy` are the verbs people type most.
+  `deployments` becomes `deployment` in phase 2. *(ratchet)*
+- **Flags:** one spelling per concept: `--env`, `--repo`, `--namespace`, `--output-file`.
+  `--all` means only "every item, all pages"; other meanings take their own word (`--ended`,
+  `--every-owner`). No short forms (`-o` on `access export` goes in phase 2). *(ratchet)*
+- **`--output json`:** a list prints the page object `{"items": [...], "next_cursor": ...}`; a
+  `show` or a mutation prints the object it read or changed, or `{"status": "ok"}` without a
+  message when there is none. Everything for people, a deprecation notice and the "more results"
+  hint included, goes to stderr and is not part of the contract; stdout always parses.
+- **Exit codes:** one meaning each, documented in the generated CLI reference.
+
+  | Code | Meaning |
+  |---|---|
+  | 0 | success |
+  | 1 | an unexpected error only |
+  | 2 | usage error |
+  | 3 | configuration |
+  | 4 | authentication failed (401) |
+  | 5 | permission denied (403) |
+  | 6 | not found or gone (404, 410) |
+  | 7 | conflict (409), including "maintenance not applied, the table changed" |
+  | 8 | invalid input (400, 422), or a local file or schema problem |
+  | 9 | a query failed or was cancelled |
+  | 10 | payload too large (413) |
+  | 11 | the server failed or could not be reached, or its answer is not the expected JSON |
+  | 12 | `lakana status`: the instance is Down |
+  | 13 | a deploy, rollback or run that failed |
+  | 14 | a `--timeout` elapsed (query, maintenance, deploy; 408; `JobStartsNotRecorded`) |
+  | 15 | busy or rate-limited, try again (429, 503 with `Retry-After`) |
+  | 16 | the server is older than this client |
+  | 17 | a download did not match its manifest |
+  | 130 | Ctrl-C |
+
+  13 to 17 are not on `main` yet: until phase 2 (#971) moves them, those cases still exit 1, 9 or
+  11 as `packages/lakana/README.md` says. A new command uses the table above, never a new
+  meaning for an existing number.
+
+### Settings
+
+One name per setting everywhere: the environment variable, the Compose `.env`, the docs and the
+messages. A nested setting is `LAKANA_<GROUP>__<NAME>` (`LAKANA_RUN__RUNNER`), and the Compose
+`.env` uses that same name, not a shorter alias (today's `LAKANA_RUNNER` is the counter-example
+#972 removes). One meaning per name, the same fields under a group on the server and the worker,
+and a default that works for a small team on one machine. Document it in the settings model's
+`Parameters` section; `reference/settings.md` is generated from it.
 
 ## Two ruff quirks worth knowing
 
