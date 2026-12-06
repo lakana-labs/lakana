@@ -661,6 +661,67 @@ def test_an_artifact_asset_parses() -> None:
     )
 
 
+_TRAINED = _MODEL.replace('output="artifact"', 'output="model"').replace(
+    'return lakana.output_dir() / "model.json"', "return lakana.Model(train)"
+)
+
+
+def test_a_model_asset_is_read() -> None:
+    parsed = _parsed(_TRAINED)
+    assert (parsed.output, parsed.keep_versions, parsed.kind) == ("model", 2, "python")
+    assert parsed.inputs == (("train", "gold.training_set"),)
+    assert _parsed(_TRAINED.replace(", keep_versions=2", "")).keep_versions is None
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        (
+            "keep_versions=2",
+            'materialize="table"',
+            "argument 'materialize' does not apply to an artifact asset; remove it",
+        ),
+        (
+            "keep_versions=2",
+            'columns={"a": "b"}',
+            "argument 'columns' does not apply to an artifact asset; remove it",
+        ),
+        (
+            "keep_versions=2",
+            'write="append", watermark="ts"',
+            "argument 'write' does not apply to an artifact asset; remove it",
+        ),
+        (
+            "keep_versions=2",
+            'kind="feature"',
+            "argument 'kind' does not apply to an artifact asset; remove it",
+        ),
+        (
+            "keep_versions=2",
+            "keep_versions=0",
+            "argument 'keep_versions' must be an integer of at least 1",
+        ),
+        (
+            '"gold.training_set"',
+            '"gold.station_scores"',
+            "an artifact asset cannot read its own artifact (gold.station_scores); "
+            "remove it from inputs",
+        ),
+    ],
+)
+def test_a_model_asset_follows_the_artifact_rules(old: str, new: str, message: str) -> None:
+    assert old in _TRAINED
+    assert message in [issue.message for issue in _issues(_TRAINED.replace(old, new))]
+
+
+def test_a_model_asset_cannot_yield() -> None:
+    source = _TRAINED.replace("return lakana.Model(train)", "yield lakana.Model(train)")
+    assert [issue.message for issue in _issues(source)] == [
+        "a model asset returns one lakana.Model; it cannot yield. Return the model, or write a "
+        "table"
+    ]
+
+
 def test_decimals_is_read_from_the_decorator_and_defaults_to_float() -> None:
     assert _parsed(_GOOD).decimals == "float"
     assert _parsed(_MODEL).decimals == "float"
@@ -700,8 +761,8 @@ _TOO_MANY = "argument 'keep_versions' must be at most 2147483647; remove it to k
     [
         (
             'output="artifact"',
-            'output="model"',
-            "argument 'output' must be 'table' or 'artifact', got 'model'",
+            'output="models"',
+            "argument 'output' must be 'table', 'artifact' or 'model', got 'models'",
         ),
         ('output="artifact"', "output=KIND", "argument 'output' must be a literal"),
         ('output="artifact"', 'output=f"{KIND}"', "argument 'output' must be a literal"),
@@ -765,7 +826,7 @@ def test_a_table_asset_may_still_read_its_own_table() -> None:
     assert _parsed(source).output == "table"
 
 
-@pytest.mark.parametrize("output", ['"model"', "3", "None"])
+@pytest.mark.parametrize("output", ['"models"', "3", "None"])
 def test_a_badly_shaped_output_does_not_also_blame_keep_versions(output: str) -> None:
     """`keep_versions` is fine with `output="artifact"`; only `output` is reported."""
     source = _MODEL.replace('output="artifact"', f"output={output}")
@@ -776,11 +837,11 @@ def test_a_badly_shaped_output_does_not_also_blame_keep_versions(output: str) ->
 
 def test_a_badly_shaped_output_still_reports_a_bad_keep_versions() -> None:
     """The two are independent problems; each is reported."""
-    source = _MODEL.replace('output="artifact"', 'output="model"').replace(
+    source = _MODEL.replace('output="artifact"', 'output="models"').replace(
         "keep_versions=2", "keep_versions=0"
     )
     assert [issue.message for issue in _issues(source)] == [
-        "argument 'output' must be 'table' or 'artifact', got 'model'",
+        "argument 'output' must be 'table', 'artifact' or 'model', got 'models'",
         _KEEP,
     ]
 
@@ -788,7 +849,7 @@ def test_a_badly_shaped_output_still_reports_a_bad_keep_versions() -> None:
 @pytest.mark.parametrize(
     ("argument", "dropped"),
     [
-        ('output="model"', set()),
+        ('output="models"', set()),
         ("output=KIND", {"output"}),
         ("output=3", {"output"}),
         ("output=None", {"output"}),

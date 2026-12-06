@@ -44,6 +44,26 @@ MAX_FEATURE_TABLES = 16
 """The most distinct feature tables one training set joins (each is a join).
 `lakana.assets.MAX_FEATURE_TABLES` is the same (a parity test pins both)."""
 
+VERSIONED_OUTPUTS = frozenset({"artifact", "model"})
+"""What a Python asset produces when it adds versions to an artifact: a model is an artifact whose
+versions carry a training record, and every rule of an artifact asset holds for it."""
+
+
+def stores_artifact(output: str) -> bool:
+    """Say whether an asset's `output` stores versions of an artifact rather than a table.
+
+    Parameters
+    ----------
+    output
+        ``table``, ``artifact`` or ``model``.
+
+    Returns
+    -------
+    bool
+        `True` for ``artifact`` and ``model``: every rule of an artifact asset applies.
+    """
+    return output in VERSIONED_OUTPUTS
+
 
 def require_model_kind(value: str) -> None:
     """Refuse a model kind a reader asks for that no header can declare.

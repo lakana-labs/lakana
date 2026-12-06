@@ -21,7 +21,7 @@ import pydantic
 from pydantic import AfterValidator, BeforeValidator, Field, model_validator
 
 from lakana_core.languages import canonical_language, language_problem
-from lakana_core.projects.asset_model import MAX_GRAIN_CHARS, ParsedAsset
+from lakana_core.projects.asset_model import MAX_GRAIN_CHARS, ParsedAsset, stores_artifact
 from lakana_core.projects.discovery import (
     CONFIG_FILE,
     TRANSLATIONS_DIR,
@@ -721,7 +721,7 @@ def header_texts(asset: ParsedAsset) -> list[str]:
     list of str
         Keys as a translation file nests them, such as ``gold.t.columns.c.label``.
     """
-    if asset.output == "artifact":
+    if stores_artifact(asset.output):
         return []
     meta, table = asset.metadata, asset.table
     keys = [f"{table}.{f}" for f in ("label", "description", "grain") if _has(getattr(meta, f))]
@@ -968,7 +968,7 @@ def translation_issues(
                     problems.more += 1
                 else:
                     problems.add(ProjectIssue(t.path, line, _unknown_table(table, known)))
-            elif asset.output == "artifact":
+            elif stores_artifact(asset.output):
                 problems.add(
                     ProjectIssue(
                         t.path,

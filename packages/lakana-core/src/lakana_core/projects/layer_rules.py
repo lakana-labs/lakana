@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from lakana_core.identifiers import shown
-from lakana_core.projects.asset_model import ParsedAsset, normalized_write
+from lakana_core.projects.asset_model import ParsedAsset, normalized_write, stores_artifact
 from lakana_core.projects.issues import ProjectIssue
 from lakana_core.projects.layers import (
     KINDS_NONE,
@@ -477,7 +477,7 @@ def _asset_issues(layers: LayersConfig, asset: ParsedAsset) -> list[ProjectIssue
     if layer is None:
         return [ProjectIssue(asset.path, block, _outside_text(asset))]
     rules = layers.for_layer(layer)
-    if asset.output == "artifact":
+    if stores_artifact(asset.output):
         texts = [] if rules.write else [_closed_to_artifact_text(asset, layer)]
     else:
         texts = [_write_text(asset, layer, rules), _kind_text(asset, layer, rules)]

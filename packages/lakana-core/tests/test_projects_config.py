@@ -15,6 +15,7 @@ from lakana_core.projects.project_config import (
     ChecksDefaults,
     EnvironmentOverride,
     JobOverride,
+    ModelsConfig,
     ProjectConfig,
     ScheduleOverride,
     SecretsScan,
@@ -1038,6 +1039,60 @@ def test_an_environment_blocks_and_keeps_the_allow_list() -> None:
 )
 def test_a_wrong_secrets_scan_is_refused_with_the_way_to_write_it(value: str, words: str) -> None:
     """An unknown effect, an empty, absolute, escaping or hidden pattern, too many or too long.
+
+    Parameters
+    ----------
+    value
+        The section.
+    words
+        What the issue says.
+    """
+    (issue,) = _issues(value)
+    assert words in issue.message
+
+
+def test_models_config_is_read_and_checked() -> None:
+    """`models:` lists type names skops may load and models whose pickles may be loaded."""
+    assert _config("").resolved_for("dev").models == ModelsConfig()
+    config = _config(
+        "models:\n  skops_trusted: [mypackage.transformers.Clip]\n"
+        "  load_pickle: [gold.churn_model]\n"
+        "environments:\n  prod:\n    models:\n      load_pickle: []\n"
+    )
+    dev, prod = config.resolved_for("dev"), config.resolved_for("prod")
+    assert dev.models == ModelsConfig(
+        skops_trusted=("mypackage.transformers.Clip",), load_pickle=("gold.churn_model",)
+    )
+    assert prod.models == ModelsConfig(skops_trusted=("mypackage.transformers.Clip",))
+    assert not dev.models.is_default()
+    assert ModelsConfig().is_default()
+
+
+@pytest.mark.parametrize(
+    ("value", "words"),
+    [
+        (
+            "models:\n  skops_trusted: [Clip]\n",
+            "models.skops_trusted.0: lists 'Clip', which is not a dotted Python type name such "
+            'as "mypackage.transformers.Clip"',
+        ),
+        ("models:\n  skops_trusted: ['a.b c']\n", "lists 'a.b c', which is not a dotted"),
+        (f"models:\n  skops_trusted: [a.{'b' * 300}]\n", "which is not a dotted"),
+        (
+            f"models:\n  skops_trusted: [{', '.join(['a.B'] * 201)}]\n",
+            "at most 200 items",
+        ),
+        (
+            "models:\n  load_pickle: [churn]\n",
+            "models.load_pickle.0: lists a name that is not a model's dotted name such as "
+            '"gold.churn_model"',
+        ),
+        ('models:\n  load_pickle: ["gold.\\u202emodel"]\n', "not a model's dotted name"),
+        ("models:\n  trusted: [a.B]\n", "models.trusted: "),
+    ],
+)
+def test_a_wrong_models_section_is_refused_in_words(value: str, words: str) -> None:
+    """A name that is no dotted type, a model name without a namespace, too many, unknown keys.
 
     Parameters
     ----------

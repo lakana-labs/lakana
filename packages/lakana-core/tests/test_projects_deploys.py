@@ -2542,6 +2542,47 @@ def test_a_name_that_is_the_other_kind_in_the_catalog_is_a_deploy_issue(
     )
 
 
+@pytest.mark.parametrize(
+    ("existing", "phrase"),
+    [
+        (TableType.ICEBERG, "a table"),
+        (TableType.VIEW, "a view"),
+        (TableType.EXTERNAL, "an external table"),
+    ],
+)
+def test_a_model_name_clashing_with_a_table_is_refused(
+    session: Session,
+    env: None,
+    principal: PrincipalRef,
+    existing: TableType,
+    phrase: str,
+) -> None:
+    """A model is an artifact: it clashes with a table as an artifact does, and fits an artifact."""
+    _as_type(session, "models", "churn", existing)
+    service = DeployService(session, AllowAllAuthorization())
+    repo_id = _repo(session).id
+    assets = [_python("models.churn", {}, output="model")]
+    issues = service.validate_against_environment(
+        principal, "dev", repo_id, assets, build_graph(assets)
+    )
+    assert [issue.message for issue in issues] == [
+        f"`models.churn` already exists in dev as {phrase}; drop it first, or choose another name."
+    ]
+
+
+def test_a_model_asset_fits_an_existing_artifact(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    _as_type(session, "models", "churn", TableType.ARTIFACT)
+    service = DeployService(session, AllowAllAuthorization())
+    repo_id = _repo(session).id
+    assets = [_python("models.churn", {}, output="model")]
+    assert (
+        service.validate_against_environment(principal, "dev", repo_id, assets, build_graph(assets))
+        == []
+    )
+
+
 def test_a_sql_asset_on_an_artifact_name_is_a_clash(
     session: Session, env: None, principal: PrincipalRef
 ) -> None:

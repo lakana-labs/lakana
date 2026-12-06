@@ -823,3 +823,22 @@ def test_a_batched_input_is_judged_like_an_input() -> None:
     )
     assert wrapped.batched is not None
     assert _issues(wrapped) == _issues(plain) != []
+
+
+def test_a_model_asset_is_judged_like_an_artifact_by_the_layer_rules() -> None:
+    """A model is an artifact to the layer rules.
+
+    A closed layer refuses it with the artifact's words, and its reads obey `reads` alone.
+    """
+    model = _parsed_python(
+        "gold.churn_model",
+        _ARTIFACT.replace("SOURCE", "silver.training_set")
+        .replace('output="artifact"', 'output="model"')
+        .replace('lakana.output_dir() / "model.json"', "lakana.Model(train)"),
+    )
+    assert model.output == "model"
+    assert _issues(model) == []
+    closed = _layers(gold=LayerRules(reads=("silver", "gold"), write=(), kinds=("fact",)))
+    assert _issues(model, layers=closed) == _issues(
+        _artifact("gold.churn_model", "silver.training_set"), layers=closed
+    )

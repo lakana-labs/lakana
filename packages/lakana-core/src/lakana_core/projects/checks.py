@@ -26,6 +26,7 @@ from lakana_core.projects.asset_model import (
     CHECK_MODES,
     ParsedAsset,
     normalized_write,
+    stores_artifact,
 )
 from lakana_core.projects.dag import ProjectGraph
 from lakana_core.projects.discovery import (
@@ -709,7 +710,7 @@ def check_issues(
     """
     limits = limits or DeployLimits()
     built = {asset.table for asset in assets}
-    artifacts = {asset.table for asset in assets if asset.output == "artifact"}
+    artifacts = {asset.table for asset in assets if stores_artifact(asset.output)}
     materialize = {asset.table: _built_as(asset) for asset in assets}
     reads = set(graph.external_inputs)
     issues: list[ProjectIssue] = []
