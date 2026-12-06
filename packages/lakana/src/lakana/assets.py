@@ -19,7 +19,7 @@ import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 F = TypeVar("F", bound=Callable[..., object])
 
@@ -366,6 +366,167 @@ def training_set(
     return TrainingSet(spine=spine, features=tuple(features), time=time)
 
 
+_SCORING_MODEL = (
+    'model= names the parameter of the model input, such as model="model"; {value} is not an '
+    "input of this asset"
+)
+"""Why a scoring set's ``model=`` is refused; deploy says the same (a parity test pins both)."""
+_SCORING_TIME_EMPTY = (
+    "time= must not be empty; name the spine's column that holds each row's time, or leave time= "
+    "out to score every row as of the run's time"
+)
+PIN_REFUSED = (
+    'input {parameter!r}: a version is pinned as "<model>@<number>", such as '
+    '"gold.churn_model@7"; {value!r} is not'
+)
+"""Why an input name with ``@`` is refused; deploy says the same (a parity test pins both)."""
+PIN = re.compile(r"\A(?P<name>[^@]+)@(?P<version>[1-9][0-9]{0,9})\Z")
+"""An input pinned to a model version: ``<dotted name>@<number>``."""
+MAX_PIN_VERSION = 2**31 - 1
+"""The largest version number a pin may name."""
+
+
+@dataclass(frozen=True)
+class ScoringSet:
+    """A scoring set, as `scoring_set` returns it: the rows a model scores, with its features.
+
+    Parameters
+    ----------
+    spine
+        The dotted name of the table or view with one row to score per row.
+    model
+        The parameter of the asset's model input, whose features the rows are joined with.
+    time
+        The spine's column that holds each row's time; `None` scores every row as of the run's
+        time.
+    """
+
+    spine: str
+    model: str
+    time: str | None = None
+
+
+def scoring_set(*, spine: str, model: str, time: str | None = None) -> ScoringSet:
+    """Declare a scoring set: the rows a model input scores, joined with exactly its features.
+
+    The function's parameter receives the spine's rows joined point in time to the feature
+    columns the loaded model was trained on, in the model's feature order: the same join its
+    training set used. Lakana reads the features from the model version the task loads, so a
+    model trained again on other columns is scored with those.
+
+    Write it as the value of an input of `asset`, with literals only, next to the model input it
+    names: ``inputs={"model": "gold.churn_model", "rows": lakana.scoring_set(spine=
+    "gold.customers", model="model")}``. It may be wrapped in `batched`.
+
+    Parameters
+    ----------
+    spine
+        The table or view with one row to score per row, such as ``gold.customers``: it has the
+        entity key columns of the model's feature tables.
+    model
+        The parameter of the model input, such as ``"model"``.
+    time
+        The spine's column that holds each row's time; leave it out to score every row as of the
+        run's time (when it was scheduled, else when it started).
+
+    Returns
+    -------
+    ScoringSet
+        What was given.
+
+    Raises
+    ------
+    ValueError
+        For a `spine` that is not a dotted name of two or more parts, a `model` that is not a
+        parameter name, and a `time` that is not a string, is empty or holds a character deploy
+        refuses.
+    """
+    if not _dotted(spine):
+        raise ValueError(_SPINE_TEXT)
+    if not isinstance(model, str) or not model.isidentifier():
+        raise ValueError(_SCORING_MODEL.format(value=_said(model)))
+    if time is not None and not isinstance(time, str):
+        raise ValueError(
+            'time= must be a string: name the spine\'s time column, as in time="as_of"'
+        )
+    if time == "":
+        raise ValueError(_SCORING_TIME_EMPTY)
+    if time is not None and _unsafe(time):
+        raise ValueError(f"time= {_IDENTIFIER_MESSAGE}")
+    return ScoringSet(spine=spine, model=model, time=time)
+
+
+def _said(value: object) -> str:
+    """Show a refused ``model=`` in a message, as deploy does.
+
+    Parameters
+    ----------
+    value
+        The value given.
+
+    Returns
+    -------
+    str
+        A text in quotes, ASCII-escaped and cut to 60 characters; the type's name otherwise.
+    """
+    return ascii(value[:60]) if isinstance(value, str) else type(value).__name__
+
+
+def pinned(value: str) -> tuple[str, int | None]:
+    """Split an input name into the name and the version it pins.
+
+    Parameters
+    ----------
+    value
+        The input's dotted name, perhaps ending in ``@<number>``.
+
+    Returns
+    -------
+    tuple
+        The name without the pin, and the version (`None` when nothing is pinned).
+
+    Raises
+    ------
+    ValueError
+        With `PIN_REFUSED` (``{parameter!r}`` left to the caller) for an ``@`` not followed by a
+        version number from 1 to 2147483647.
+    """
+    if "@" not in value:
+        return value, None
+    match = PIN.match(value)
+    if match is None or int(match["version"]) > MAX_PIN_VERSION or not _dotted(match["name"]):
+        raise ValueError(value)
+    return match["name"], int(match["version"])
+
+
+def _check_inputs(inputs: Mapping[str, object] | None) -> None:
+    """Refuse a pin that is not a version number, and a scoring set whose model is no input.
+
+    Parameters
+    ----------
+    inputs
+        The decorator's `inputs`.
+
+    Raises
+    ------
+    ValueError
+        With `PIN_REFUSED` for an input name with ``@`` not followed by a version number, and
+        `_SCORING_MODEL` for a scoring set whose ``model=`` is not another input of the asset
+        that names a model.
+    """
+    given = dict(inputs or {})
+    for parameter, value in given.items():
+        if isinstance(value, str):
+            try:
+                pinned(value)
+            except ValueError:
+                raise ValueError(PIN_REFUSED.format(parameter=parameter, value=value)) from None
+    for value in given.values():
+        source = value.source if isinstance(value, Batched) else value
+        if isinstance(source, ScoringSet) and not isinstance(given.get(source.model), str):
+            raise ValueError(_SCORING_MODEL.format(value=_said(source.model)))
+
+
 DEFAULT_BATCH_ROWS = 100_000
 """The rows of one batch when `batched` is not given ``rows=``."""
 
@@ -376,7 +537,8 @@ MAX_BATCH_ROWS = 1_000_000
 """The most rows a batch may be asked to hold."""
 
 _BATCHED_SOURCE = (
-    'batched() takes a table or view name, such as "gold.customers", or lakana.training_set(...)'
+    'batched() takes a table or view name, such as "gold.customers", lakana.training_set(...) or '
+    "lakana.scoring_set(...)"
 )
 _TWO_BATCHED = (
     "inputs {first!r} and {second!r} are both batched; only one input can arrive in batches, "
@@ -405,12 +567,13 @@ class Batched:
     Parameters
     ----------
     source
-        The dotted name of the table or view, or the `TrainingSet`, read in batches.
+        The dotted name of the table or view, or the `TrainingSet` or `ScoringSet`, read in
+        batches.
     rows
         The most rows of one batch.
     """
 
-    source: str | TrainingSet
+    source: str | TrainingSet | ScoringSet
     rows: int = DEFAULT_BATCH_ROWS
 
 
@@ -432,7 +595,7 @@ def _rows_shown(rows: object) -> str:
     return repr(rows)
 
 
-def batched(source: str | TrainingSet, *, rows: int = DEFAULT_BATCH_ROWS) -> Batched:
+def batched(source: str | TrainingSet | ScoringSet, *, rows: int = DEFAULT_BATCH_ROWS) -> Batched:
     """Declare an input that arrives in batches: for an input larger than the task's memory.
 
     By default an input arrives whole, as one ``polars.DataFrame``. Wrapped in `batched`, the
@@ -451,7 +614,7 @@ def batched(source: str | TrainingSet, *, rows: int = DEFAULT_BATCH_ROWS) -> Bat
     Parameters
     ----------
     source
-        The table or view, such as ``"gold.customers"``, or a `training_set`.
+        The table or view, such as ``"gold.customers"``, a `training_set` or a `scoring_set`.
     rows
         The most rows of one batch: from 1,000 to 1,000,000, 100,000 by default. A batch of
         wide rows may hold fewer, so that it stays at most 64 MiB.
@@ -464,10 +627,14 @@ def batched(source: str | TrainingSet, *, rows: int = DEFAULT_BATCH_ROWS) -> Bat
     Raises
     ------
     ValueError
-        For a `source` that is neither a dotted name of two or more parts nor a `TrainingSet`,
-        and for `rows` that is not an integer from 1,000 to 1,000,000.
+        For a `source` that is neither a dotted name of two or more parts (without ``@``) nor a
+        `TrainingSet` or `ScoringSet`, and for `rows` that is not an integer from 1,000 to
+        1,000,000.
     """
-    if not (isinstance(source, TrainingSet) or _dotted(source)):
+    if not (
+        isinstance(source, TrainingSet | ScoringSet)
+        or (_dotted(source) and "@" not in cast("str", source))
+    ):
         raise ValueError(_BATCHED_SOURCE)
     if (
         isinstance(rows, bool)
@@ -529,9 +696,11 @@ class AssetSpec:
     Parameters
     ----------
     inputs
-        Parameter name → dotted table name, a `TrainingSet`, or a `Batched` wrapping either.
-        Every parameter of the function receives that table, or the joined training set, as a
-        `polars.DataFrame`; a batched one as an iterable of them, one per batch.
+        Parameter name → dotted table name (a model's perhaps pinned as ``name@<number>``), a
+        `TrainingSet`, a `ScoringSet`, or a `Batched` wrapping one. Every parameter of the
+        function receives that table, the joined training set or scoring set, as a
+        `polars.DataFrame` (a batched one as an iterable of them, one per batch), an artifact
+        as a path, and a model as a loaded `lakana.Model`.
     description
         Human description; deploy falls back to the docstring's first paragraph.
     owner
@@ -595,7 +764,7 @@ class AssetSpec:
         one column, as the manifest stores it.
     """
 
-    inputs: dict[str, str | TrainingSet | Batched]
+    inputs: dict[str, str | TrainingSet | ScoringSet | Batched]
     description: str | None
     owner: str | None
     tags: tuple[str, ...]
@@ -1558,7 +1727,7 @@ def asset(
     function: object = None,
     /,
     *,
-    inputs: Mapping[str, str | TrainingSet | Batched] | None = None,
+    inputs: Mapping[str, str | TrainingSet | ScoringSet | Batched] | None = None,
     description: str | None = None,
     label: str | None = None,
     owner: str | None = None,
@@ -1596,8 +1765,11 @@ def asset(
     function
         Never pass this. It only catches a bare ``@asset``.
     inputs
-        Parameter name → dotted table name, or a `training_set` joined point in time; either
-        may be wrapped in `batched` to arrive in batches (one input at most).
+        Parameter name → dotted table name, a `training_set` joined point in time, or a
+        `scoring_set`; each but a model may be wrapped in `batched` to arrive in batches (one
+        input at most). A model input (the name of an asset with ``output="model"``) arrives
+        as a loaded `lakana.Model`; ``"gold.churn_model@7"`` pins its version 7, which must
+        exist in the environment the asset is deployed to.
     description
         Human description.
     label
@@ -1723,7 +1895,9 @@ def asset(
         write, ``write="history"`` without ``kind="dimension"`` or ``kind="feature"``, a
         `valid_from` or `close_missing` that deploy would refuse, and a
         `kind`, `grain`, `time`, `references`, `checks`, `measures` or `health` deploy would
-        refuse (also any of them on an artifact asset), and two `batched` inputs. The decorator
+        refuse (also any of them on an artifact asset), two `batched` inputs, an input name
+        with ``@`` not followed by a version number, and a `scoring_set` whose ``model=`` is
+        not another input of the asset. The decorator
         it returns raises it for a generator function (one that yields) with
         ``output="artifact"`` or ``output="model"``, a write other than ``replace`` or
         ``append``, or `connections`. A model asset is refused what an artifact asset is.
@@ -1784,6 +1958,7 @@ def asset(
     elif materialize not in (None, "table"):
         raise ValueError(f"a Python asset supports only 'table', got {materialize!r}")
     _check_batched(inputs)
+    _check_inputs(inputs)
     declared = _check_connections(connections)
     mode, key_columns, watermark_column = _check_write(
         write, key, watermark, valid_from, close_missing
