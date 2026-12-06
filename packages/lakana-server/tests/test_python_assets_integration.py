@@ -3160,9 +3160,7 @@ def models(stack: _Stack, wheelhouse: Path) -> _Project:
 
 
 @pytest.mark.integration
-def test_a_model_version_records_what_it_was_trained_on(
-    stack: _Stack, models: _Project
-) -> None:
+def test_a_model_version_records_what_it_was_trained_on(stack: _Stack, models: _Project) -> None:
     """The run stores version 1 with its record: format, features, training data, run, commit."""
     admin, env = stack.admin, models.environment
     (deployment,) = [d for d in admin.deployments.list(env) if d.repository == models.repository]
@@ -3226,9 +3224,7 @@ def test_a_model_version_records_what_it_was_trained_on(
 
 
 @pytest.mark.integration
-def test_a_person_cannot_upload_to_a_model(
-    stack: _Stack, models: _Project, tmp_path: Path
-) -> None:
+def test_a_person_cannot_upload_to_a_model(stack: _Stack, models: _Project, tmp_path: Path) -> None:
     """Only the asset's run stores a version: a person's upload is refused in words."""
     admin, env = stack.admin, models.environment
     stack.succeed(env, admin.runs.start(env, models.repository).id)
