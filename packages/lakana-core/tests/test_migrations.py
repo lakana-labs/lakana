@@ -7501,3 +7501,61 @@ def test_0099_adds_and_drops_the_tracking_snapshots(migrated_db: MigratedDb) -> 
             assert name not in columns()
     finally:
         engine.dispose()
+
+
+_REVISION_0100 = "c419648d1da8"
+
+
+def test_0100_creates_and_drops_the_model_pointers_table(migrated_db: MigratedDb) -> None:
+    """Revision `0100`: the pointers table and the deploy run's moves; the downgrade drops both.
+
+    At most one open row per model and pointer: a second open row is refused, a closed one is
+    not. A deploy run stored before keeps null moves.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0099)
+    config = Config(str(ALEMBIC_INI))
+    engine = create_engine(f"sqlite:///{db_path}")
+    insert = sa.text(
+        "INSERT INTO ml_model_pointers (id, environment_id, artifact_id, pointer, version,"
+        " job_version_id, commit_sha, set_at, replaced_at) VALUES (:id, :e, :a, 'champion', 1,"
+        " :j, 'abc', '2026-12-07 12:00:00', :replaced)"
+    )
+    ids = {"e": uuid.uuid4().hex, "a": uuid.uuid4().hex, "j": uuid.uuid4().hex}
+
+    def deploy_columns() -> set[str]:
+        return {c["name"] for c in inspect(engine).get_columns("deploy_runs")}
+
+    try:
+        assert "ml_model_pointers" not in inspect(engine).get_table_names()
+        assert "pointer_moves_json" not in deploy_columns()
+        command.upgrade(config, _REVISION_0100)
+        columns = {c["name"]: c for c in inspect(engine).get_columns("ml_model_pointers")}
+        assert not columns["pointer"]["nullable"]
+        assert columns["replaced_at"]["nullable"]
+        assert columns["deployed_by"]["nullable"]
+        indexes = {i["name"]: i for i in inspect(engine).get_indexes("ml_model_pointers")}
+        assert indexes["ix_ml_model_pointers_open"]["column_names"] == ["artifact_id", "pointer"]
+        assert indexes["ix_ml_model_pointers_open"]["unique"]
+        assert indexes["ix_ml_model_pointers_history"]["column_names"] == [
+            "artifact_id",
+            "pointer",
+            "set_at",
+        ]
+        assert "pointer_moves_json" in deploy_columns()
+        with engine.begin() as conn:
+            conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            for replaced in ("2026-12-07 13:00:00", None):
+                conn.execute(insert, {**ids, "id": uuid.uuid4().hex, "replaced": replaced})
+        with pytest.raises(sa.exc.IntegrityError), engine.begin() as conn:
+            conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            conn.execute(insert, {**ids, "id": uuid.uuid4().hex, "replaced": None})
+        command.downgrade(config, _REVISION_0099)
+        assert "ml_model_pointers" not in inspect(engine).get_table_names()
+        assert "pointer_moves_json" not in deploy_columns()
+    finally:
+        engine.dispose()

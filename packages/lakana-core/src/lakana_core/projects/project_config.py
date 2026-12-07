@@ -512,6 +512,105 @@ TypeName = Annotated[str, AfterValidator(_type_name)]
 ModelName = Annotated[str, AfterValidator(_model_name)]
 """A model's dotted name of ``models.load_pickle``."""
 
+POINTER_PATTERN = re.compile(r"\A[a-z][a-z0-9_]{0,31}\Z")
+"""A pointer's name: a lowercase letter, then up to 31 lowercase letters, digits and underscores."""
+RESERVED_POINTERS = frozenset({"current", "latest"})
+"""Names no pointer takes: they read as "the newest version", which a pointer is not."""
+MAX_POINTERS = 16
+"""The most pointers one model has in one environment."""
+MAX_POINTER_MODELS = 200
+"""The most models ``models.pointers`` names in one environment."""
+POINTER_NAME_RULE = (
+    "is not a pointer name: use 1 to 32 lowercase letters, digits and underscores, starting with "
+    "a letter, such as `champion`; `current` and `latest` are not allowed"
+)
+"""What is wrong with a pointer's name; the issue's location ends with the name."""
+TOP_LEVEL_POINTERS = (
+    "`models.pointers` sets versions, and version numbers belong to one environment; move it "
+    "under `environments.<env>.models.pointers`."
+)
+"""Why `models.pointers` is refused at the top level of `lakana.yaml`."""
+
+
+def _pointer_model(value: str) -> str:
+    """Refuse a key of ``models.pointers`` that cannot be a model's dotted name.
+
+    Parameters
+    ----------
+    value
+        The key.
+
+    Returns
+    -------
+    str
+        `value`, unchanged.
+
+    Raises
+    ------
+    ValueError
+        As `_model_name`, in words that fit a key.
+    """
+    try:
+        return _model_name(value)
+    except ValueError:
+        raise ValueError('is not a model\'s dotted name such as "gold.churn_model"') from None
+
+
+def _pointer_name(value: str) -> str:
+    """Refuse a pointer name outside `POINTER_PATTERN`, or one of `RESERVED_POINTERS`.
+
+    Parameters
+    ----------
+    value
+        The pointer's name.
+
+    Returns
+    -------
+    str
+        `value`, unchanged.
+
+    Raises
+    ------
+    ValueError
+        With `POINTER_NAME_RULE`.
+    """
+    if POINTER_PATTERN.match(value) is None or value in RESERVED_POINTERS:
+        raise ValueError(POINTER_NAME_RULE)
+    return value
+
+
+def _at_most_16(value: dict[str, int]) -> dict[str, int]:
+    """Refuse a model with more than `MAX_POINTERS` pointers.
+
+    Parameters
+    ----------
+    value
+        The model's pointers.
+
+    Returns
+    -------
+    dict
+        `value`, unchanged.
+
+    Raises
+    ------
+    ValueError
+        Naming the count and the limit.
+    """
+    if len(value) > MAX_POINTERS:
+        raise ValueError(f"has {len(value)} pointers; a model has at most {MAX_POINTERS}")
+    return value
+
+
+PointerModel = Annotated[str, AfterValidator(_pointer_model)]
+"""A model's dotted name as a key of ``models.pointers``."""
+PointerName = Annotated[str, AfterValidator(_pointer_name)]
+"""A pointer's name, such as ``champion``."""
+PointerVersion = Annotated[int, Field(gt=0, strict=True)]
+"""The version a pointer names: a whole number of at least 1."""
+ModelPointers = Annotated[dict[PointerName, PointerVersion], AfterValidator(_at_most_16)]
+"""One model's pointers: name → version."""
+
 
 class ModelsConfig(StrictModel):
     """`lakana.yaml`'s `models:` section: what the project trusts when it stores or loads a model.
@@ -525,10 +624,18 @@ class ModelsConfig(StrictModel):
     load_pickle
         Dotted names of models this project may load when a version is stored with pickle,
         which runs code when it is loaded.
+    pointers
+        Named versions of the models this project trains, per model: ``{"gold.churn_model":
+        {"champion": 3, "challenger": 5}}``. Version numbers belong to one environment, so
+        only an environment's override sets them (`ProjectConfig` refuses them at the top
+        level); a deploy checks them and records every move (`lakana_core.ml.pointers`).
     """
 
     skops_trusted: Annotated[tuple[TypeName, ...], Field(max_length=MAX_SKOPS_TRUSTED)] = ()
     load_pickle: Annotated[tuple[ModelName, ...], Field(max_length=MAX_LOAD_PICKLE)] = ()
+    pointers: Annotated[
+        dict[PointerModel, ModelPointers], Field(max_length=MAX_POINTER_MODELS)
+    ] = {}
 
     def is_default(self) -> bool:
         """Say whether the section says nothing.
@@ -536,9 +643,9 @@ class ModelsConfig(StrictModel):
         Returns
         -------
         bool
-            `True` when both lists are empty.
+            `True` when both lists and the pointers are empty.
         """
-        return not self.skops_trusted and not self.load_pickle
+        return not self.skops_trusted and not self.load_pickle and not self.pointers
 
 
 def _cron_syntax(value: str) -> str:
@@ -1035,6 +1142,30 @@ class ProjectConfig(ResolvedProjectConfig):
     main_language: LanguageTag | None = None
     translations: TranslationsConfig = TranslationsConfig()
     layers: LayersConfig | None = None
+
+    @field_validator("models")
+    @classmethod
+    def _no_top_level_pointers(cls, value: ModelsConfig) -> ModelsConfig:
+        """Refuse `models.pointers` outside an environment.
+
+        Parameters
+        ----------
+        value
+            The top-level `models:` section.
+
+        Returns
+        -------
+        ModelsConfig
+            `value`, unchanged.
+
+        Raises
+        ------
+        ValueError
+            With `TOP_LEVEL_POINTERS`, when it names a pointer.
+        """
+        if value.pointers:
+            raise ValueError(TOP_LEVEL_POINTERS)
+        return value
 
     @field_validator("repo")
     @classmethod

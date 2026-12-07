@@ -4691,3 +4691,49 @@ def test_0099_on_postgres() -> None:
         with engine.connect() as conn:
             assert conn.execute(column).all() == []
         engine.dispose()
+
+
+def test_0100_on_postgres() -> None:
+    """0100 adds `ml_model_pointers` with its keys and `deploy_runs.pointer_moves_json`."""
+    revision_0099 = "3d8f1a6c9b27"
+    revision_0100 = "c419648d1da8"
+    constraints = sqlalchemy.text(
+        "SELECT constraint_name, constraint_type FROM information_schema.table_constraints"
+        " WHERE table_name = 'ml_model_pointers' AND constraint_type <> 'CHECK'"
+        " ORDER BY constraint_name"
+    )
+    indexes = sqlalchemy.text(
+        "SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'ml_model_pointers'"
+        " ORDER BY indexname"
+    )
+    column = sqlalchemy.text(
+        "SELECT data_type, is_nullable FROM information_schema.columns"
+        " WHERE table_name = 'deploy_runs' AND column_name = 'pointer_moves_json'"
+    )
+    with PostgresContainer("postgres:16", driver="pg8000") as pg:
+        url = pg.get_connection_url()
+        migrate.upgrade(url, revision_0099)
+        engine = sqlalchemy.create_engine(url)
+        with engine.connect() as conn:
+            assert conn.execute(constraints).all() == []
+            assert conn.execute(column).all() == []
+        migrate.upgrade(url, revision_0100)
+        assert _alembic_version(engine) == revision_0100
+        with engine.connect() as conn:
+            assert [tuple(r) for r in conn.execute(constraints)] == [
+                ("fk_ml_model_pointers_artifact_id_tables", "FOREIGN KEY"),
+                ("fk_ml_model_pointers_deployed_by_principals", "FOREIGN KEY"),
+                ("fk_ml_model_pointers_environment_id_environments", "FOREIGN KEY"),
+                ("pk_ml_model_pointers", "PRIMARY KEY"),
+            ]
+            found = dict(tuple(r) for r in conn.execute(indexes))
+            assert "UNIQUE" in found["ix_ml_model_pointers_open"]
+            assert "WHERE (replaced_at IS NULL)" in found["ix_ml_model_pointers_open"]
+            assert "(artifact_id, pointer, set_at)" in found["ix_ml_model_pointers_history"]
+            assert [tuple(r) for r in conn.execute(column)] == [("json", "YES")]
+        migrate.downgrade(url, revision_0099)
+        assert _alembic_version(engine) == revision_0099
+        with engine.connect() as conn:
+            assert conn.execute(constraints).all() == []
+            assert conn.execute(column).all() == []
+        engine.dispose()
