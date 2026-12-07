@@ -179,6 +179,12 @@ SHOWN_FIELDS: frozenset[str] = frozenset(
         "path",
         # the client's address and browser of a sign-in, as the server saw them
         "peer",
+        # a model pointer a deploy moved (`MODEL_POINTER_MOVED`): the model, the pointer's name,
+        # and the version numbers it named before and after (null when it did not stand)
+        "pointer",
+        "from",
+        "to",
+        "model",
         "port",
         "principal",
         "principal_id",

@@ -35,6 +35,7 @@ from lakana_server.api.platform.schemas import (
     DeployPageOut,
     OrphanOut,
     OrphansOut,
+    PointerMoveOut,
     ProjectVersionOut,
     RunAsIn,
     StoredCredentialListOut,
@@ -129,6 +130,16 @@ def _to_out(view: DeployRunView, actions: Sequence[str] = ()) -> DeployOut:
         credentials=[
             DeployCredentialOut(path=c.path, line=c.line, rule=c.rule, excused=c.excused)
             for c in view.credentials
+        ],
+        pointer_moves=[
+            PointerMoveOut(
+                model=move.model,
+                pointer=move.pointer,
+                from_version=move.before,
+                to_version=move.after,
+                change=move.change,
+            )
+            for move in view.pointer_moves
         ],
     )
 

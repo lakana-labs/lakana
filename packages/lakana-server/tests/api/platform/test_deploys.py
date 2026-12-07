@@ -827,6 +827,32 @@ def test_a_deploy_body_names_the_jobs_it_started(client: TestClient) -> None:
     assert bare.json()["job_starts"] == []
 
 
+def test_a_deploy_body_lists_its_pointer_moves(client: TestClient) -> None:
+    """`pointer_moves` says `from` and `to` per pointer; empty for a deploy that moved none."""
+    _setup(client)
+    plain = client.post(
+        "/api/v1/environments/dev/deploys", headers=AUTH_HEADER, json={"repository": "analytics"}
+    ).json()
+    moved = client.post(
+        "/api/v1/environments/dev/deploys", headers=AUTH_HEADER, json={"repository": "analytics"}
+    ).json()
+    stored = [
+        {"model": "gold.churn", "pointer": "champion", "from": 3, "to": 5, "change": "moved"},
+        {"model": "gold.churn", "pointer": "old", "from": 2, "to": None, "change": "removed"},
+    ]
+    with Session(client.app.state.engine) as session:
+        run = session.get(DeployRun, uuid.UUID(moved["id"]))
+        assert run is not None
+        run.pointer_moves_json = stored
+        session.commit()
+
+    body = client.get(f"/api/v1/environments/dev/deploys/{moved['id']}", headers=AUTH_HEADER)
+
+    assert body.json()["pointer_moves"] == stored
+    bare = client.get(f"/api/v1/environments/dev/deploys/{plain['id']}", headers=AUTH_HEADER)
+    assert bare.json()["pointer_moves"] == []
+
+
 def test_get_deploy_answers_jobs_and_submitted_by(client: TestClient) -> None:
     """The single read lists the project version's jobs, sorted; the history names who, not jobs."""
     _setup(client)

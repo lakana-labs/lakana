@@ -7551,7 +7551,7 @@ def test_0100_creates_and_drops_the_model_pointers_table(migrated_db: MigratedDb
             conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
             for replaced in ("2026-12-07 13:00:00", None):
                 conn.execute(insert, {**ids, "id": uuid.uuid4().hex, "replaced": replaced})
-        with pytest.raises(sa.exc.IntegrityError), engine.begin() as conn:
+        with pytest.raises(IntegrityError), engine.begin() as conn:
             conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
             conn.execute(insert, {**ids, "id": uuid.uuid4().hex, "replaced": None})
         command.downgrade(config, _REVISION_0099)

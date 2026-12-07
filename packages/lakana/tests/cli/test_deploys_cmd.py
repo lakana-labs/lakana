@@ -979,6 +979,48 @@ def test_a_deploy_names_the_jobs_it_started_and_the_one_it_could_not(tmp_path: P
     assert "lakana run --env" not in err
 
 
+def test_the_cli_prints_pointer_moves(tmp_path: Path) -> None:
+    """Each moved pointer on stdout: set, moved and removed; `--output json` keeps the body."""
+    moves = [
+        {"model": "gold.churn", "pointer": "champion", "from": 3, "to": 5, "change": "moved"},
+        {"model": "gold.churn", "pointer": "challenger", "from": None, "to": 6, "change": "set"},
+        {"model": "gold.churn", "pointer": "old", "from": 2, "to": None, "change": "removed"},
+    ]
+    result = invoke(
+        make_state(tmp_path, _api(pointer_moves=moves)),
+        "deploy",
+        "analytics",
+        "--env",
+        "dev",
+        env=_CI,
+    )
+    assert result.exit_code == 0, result.output
+    assert (
+        "Model pointers: gold.churn champion: 3 → 5 gold.churn challenger: set to 6 gold.churn "
+        "old: removed (was 2)"
+    ) in _plain(result.stdout)
+    shown = invoke(
+        make_state(tmp_path, _api(pointer_moves=moves)),
+        "--output",
+        "json",
+        "deploy",
+        "analytics",
+        "--env",
+        "dev",
+        env=_CI,
+    )
+    assert shown.exit_code == 0, shown.output
+    assert json.loads(shown.stdout)["pointer_moves"][0] == {
+        "model": "gold.churn",
+        "pointer": "champion",
+        "from_version": 3,
+        "to_version": 5,
+        "change": "moved",
+    }
+    quiet = invoke(make_state(tmp_path, _api()), "deploy", "analytics", "--env", "dev", env=_CI)
+    assert "Model pointers" not in quiet.stdout
+
+
 def test_a_deploy_whose_jobs_were_all_refused_keeps_the_run_hint(tmp_path: Path) -> None:
     """Nothing started, so the usual hint to run what was deployed stays."""
     refused = [_STARTS[2]]

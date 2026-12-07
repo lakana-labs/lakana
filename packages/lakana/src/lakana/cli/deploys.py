@@ -8,7 +8,7 @@ from typing import Annotated, Any
 
 import typer
 
-from lakana._models import Deploy, DeployJobStart, ProjectVersion
+from lakana._models import Deploy, DeployJobStart, PointerMove, ProjectVersion
 from lakana.cli import _output
 from lakana.cli._paging import CURSOR, LIMIT, ORDER, more_results, sort_option
 from lakana.cli._project import find_project_root, is_dirty, project_repo
@@ -131,7 +131,7 @@ def _warn_if_dirty(state: CliState, repository: str) -> None:
 
 
 def _report(state: CliState, deploy: Deploy, verb: str) -> None:
-    """Print a finished run: SHA and diff, then its hints and warnings; or the run as JSON.
+    """Print a finished run: SHA, diff and pointer moves, then hints and warnings; or the JSON.
 
     Parameters
     ----------
@@ -190,6 +190,12 @@ def _report(state: CliState, deploy: Deploy, verb: str) -> None:
             value = _output.inline(defaulted[0]["on_failure"])
             takes = "check takes" if len(defaulted) == 1 else "checks take"
             typer.echo(f"{len(defaulted)} {takes} `on_failure: {value}` from lakana.yaml.")
+    if deploy.pointer_moves:
+        typer.echo("Model pointers:")
+        for move in deploy.pointer_moves:
+            typer.echo(
+                f"  {_output.inline(move.model)} {_output.inline(move.pointer)}: {_moved(move)}"
+            )
     accepted = [start for start in deploy.job_starts if start.outcome in _ACCEPTED]
     if accepted:
         typer.echo("Jobs started after the deploy:")
@@ -217,6 +223,26 @@ _ACCEPTED = frozenset({"started", "waiting"})
 
 _PENDING = "pending"
 """A start the worker has not recorded yet: `lakana deploy --timeout` can stop before it does."""
+
+
+def _moved(move: PointerMove) -> str:
+    """Say where a model pointer went.
+
+    Parameters
+    ----------
+    move
+        The move.
+
+    Returns
+    -------
+    str
+        ``set to 3``, ``3 → 5`` or ``removed (was 3)``.
+    """
+    if move.from_version is None:
+        return f"set to {move.to_version}"
+    if move.to_version is None:
+        return f"removed (was {move.from_version})"
+    return f"{move.from_version} → {move.to_version}"
 
 
 def _started(start: DeployJobStart) -> str:
