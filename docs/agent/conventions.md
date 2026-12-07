@@ -548,7 +548,7 @@ and a case in each client's test (`packages/lakana/tests/test_open_values.py`,
 `packages/lakana/tests/cli/test_open_values_cmd.py`, `ui/src/status/unknownValues.test.tsx`); the
 SDK types it `str`, the CLI takes it as a plain string option, and the interface maps it with
 `statusOf` (a state), `wordFor` (a word) or an `Object.hasOwn` check, never a bare
-`t(\`…${value}\`)` or `MAP[value]`. `ui/scripts/open-values.test.ts` is the ratchet: it counts
+``t(`…${value}`)`` or `MAP[value]`. `ui/scripts/open-values.test.ts` is the ratchet: it counts
 those two lookups per file against `ui/scripts/open-values-baseline.json` and fails on a new one;
 a lookup of the interface's own values (a tab, an area) goes into the baseline with
 `UPDATE_OPEN_VALUES=1` and a reason in the pull request.
