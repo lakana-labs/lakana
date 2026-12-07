@@ -33,7 +33,7 @@ const TASK_STATES: Readonly<Record<TaskStatus, StatusKind>> = {
  * @param status - The run's status.
  * @returns The glyph kind.
  */
-export function runStatusKind(status: RunStatus): StatusKind {
+export function runStatusKind(status: string): StatusKind {
   return statusOf(RUN_STATES, status);
 }
 
@@ -44,8 +44,27 @@ export function runStatusKind(status: RunStatus): StatusKind {
  * @param status - The task's status.
  * @returns The glyph kind.
  */
-export function taskStatusKind(status: TaskStatus): StatusKind {
+export function taskStatusKind(status: string): StatusKind {
   return statusOf(TASK_STATES, status);
+}
+
+/** The state of each deploy status the interface knows. */
+const DEPLOY_STATES: Readonly<Record<string, StatusKind>> = {
+  queued: "queued",
+  running: "running",
+  succeeded: "succeeded",
+  failed: "failed",
+};
+
+/**
+ * The glyph of a deploy's state; a status a newer server sends is `other`, named by its code
+ * (pass it as the label's `value`).
+ *
+ * @param status - The deploy's status.
+ * @returns The glyph kind.
+ */
+export function deployStatusKind(status: string): StatusKind {
+  return statusOf(DEPLOY_STATES, status);
 }
 
 /**

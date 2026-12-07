@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 
 import type { HealthSummaryOut } from "../api";
-import type { RunStatus, TaskStatus } from "../api/jobs";
+import type { RunStatus } from "../api/jobs";
 import { HealthWord } from "../catalog/HealthWord";
 import { kindWord } from "../catalog/cells";
 import { DeliveryState } from "../jobs/delivery";
@@ -14,6 +14,9 @@ import { runStatusKind, taskStatusKind } from "../jobs/status";
 import { triggerWord } from "../jobs/trigger";
 import "../jobs/jobStrings";
 import { aJobRun, aNotification } from "../test/jobs";
+import { wordFor } from "../i18n/serverWord";
+import { InstanceState } from "./instanceStatus";
+import { ServerState } from "./ServerState";
 import { statusOf } from "./status";
 
 // A list of values that will grow is open (#964): a newer server may send a status, kind or word
@@ -73,10 +76,36 @@ describe("values the interface does not know", () => {
   });
 
   it("draws an unknown task status as other, and the known ones as before", () => {
-    expect(taskStatusKind("awaiting_approval" as TaskStatus)).toBe("other");
+    expect(taskStatusKind("awaiting_approval")).toBe("other");
     expect(taskStatusKind("pending")).toBe("queued");
     expect(taskStatusKind("upstream_failed")).toBe("upstream-failed");
     expect(runStatusKind("succeeded")).toBe("succeeded");
+  });
+
+  it("never interpolates a server value it shows as sent", () => {
+    const t = i18next.t.bind(i18next);
+
+    expect(wordFor(t, "jobs.trigger.{{x}}", "{{x}}")).toBe("{{x}}");
+    expect(wordFor(t, "jobs.trigger.$t(status.failed)", "$t(status.failed)")).toBe(
+      "$t(status.failed)",
+    );
+    expect(wordFor(t, "jobs.trigger.api", "api")).toBe("API");
+  });
+
+  it("shows an unknown state of a list with its own words as other, by its code", () => {
+    const { container } = render(
+      <ServerState glyphs={{ set: "succeeded" }} word={() => "Set"} value="rotating" />,
+    );
+    expect(container.querySelector(".status-glyph-other")).not.toBeNull();
+    expect(container).toHaveTextContent("rotating");
+    render(<ServerState glyphs={{ set: "succeeded" }} word={() => "Set"} value="set" />);
+    expect(screen.getByText("Set")).toBeInTheDocument();
+  });
+
+  it("shows an unknown instance state by its code with the neutral glyph", () => {
+    const { container } = render(<InstanceState state={"maintenance" as never} />);
+    expect(container.querySelector(".status-glyph-other")).not.toBeNull();
+    expect(container).toHaveTextContent("maintenance");
   });
 
   it("takes no state from the object prototype", () => {

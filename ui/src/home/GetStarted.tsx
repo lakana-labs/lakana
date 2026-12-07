@@ -13,6 +13,7 @@ import { CopyLine } from "../shell/CopyLine";
 import { useInterfaceState } from "../shell/InterfaceState";
 import { useAttempt } from "../sign-in/Attempt";
 import { StatusGlyph } from "../status/StatusGlyph";
+import { wordFor } from "../i18n/serverWord";
 import { STEP_WAYS } from "./ways";
 import { PendingButton } from "../shell/PendingButton";
 
@@ -103,14 +104,14 @@ export function GetStarted({ list, onGone }: GetStartedProps): JSX.Element | nul
       <ul className="home-steps">
         {list.steps.map((step) => (
           <li key={step.id} className={step.done ? "home-step-done" : undefined}>
-            <p>{t(`home.getStarted.steps.${step.id}.text`)}</p>
+            <p>{wordFor(t, `home.getStarted.steps.${step.id}.text`, step.id)}</p>
             {step.done ? (
               <span className="status-label">
                 <StatusGlyph kind="succeeded" />
                 <span>{t("home.getStarted.done")}</span>
               </span>
             ) : (
-              <StepWay id={step.id} />
+              Object.hasOwn(STEP_WAYS, step.id) && <StepWay id={step.id} />
             )}
           </li>
         ))}

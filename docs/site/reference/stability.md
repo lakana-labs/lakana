@@ -204,8 +204,13 @@ Additive changes arrive in minor releases, so code that keeps working across rel
 
 ## Open lists
 
-These lists of values grow in minor releases. A new value in one of them is additive, so code that
-reads them keeps a value it does not know instead of failing on it:
+**Every set of values in an answer is open, unless this page names it closed.** A minor release
+may add a value to an open set, and that is additive: code that reads one keeps a value it does
+not know instead of failing on it, for example by treating it as "other". This holds for every
+status, outcome, state, kind, reason, code and event type, also for a field that is not listed
+below and for one added later.
+
+These are the open lists most likely to grow, as examples:
 
 | List | Where you meet it |
 |---|---|
@@ -227,6 +232,20 @@ reads them keeps a value it does not know instead of failing on it:
 | Needs your attention | `kind` of an item of the home page's attention list |
 | Device sign-in | `state` of a poll of `lakana login --device`'s sign-in |
 | Error codes | `code` of an error answer ([REST API](rest-api.md)) |
+
+**Closed sets.** These never gain a value within a major version, because Lakana's model of
+access and of names rests on them:
+
+- the principal type: `USER` and `SERVICE_ACCOUNT` wherever a value is sent (`type` of a
+  principal, a session and `whoami`, `kind` of an owner), and `user` and `service` as a subject's
+  `principal_type`;
+- a join step's `direction`: `many_to_one` and `one_to_many`;
+- an entry of a raw folder: `kind` `folder` or `file`;
+- where a label or description comes from: `label_source` and `description_source`, `project` or
+  `edited`.
+
+The other values written in upper case keep that casing but are open: roles, privileges
+(`Action`), audit event types, securable kinds and table kinds may each gain a value.
 
 Lakana's own clients keep to it: the [Python SDK](sdk/index.md) keeps such a value as the server
 sent it, a plain string; the command line prints it as sent, in table and JSON output, and passes

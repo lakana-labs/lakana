@@ -5,7 +5,7 @@
  */
 import type { TFunction } from "i18next";
 
-import { markedText } from "../shell/VisibleText";
+import { wordFor } from "../i18n/serverWord";
 
 /**
  * The word for what started a run (`schedule`, `api`, `manual`, `deploy`, or `none` for a run
@@ -16,5 +16,5 @@ import { markedText } from "../shell/VisibleText";
  * @returns The word.
  */
 export function triggerWord(t: TFunction, trigger: string): string {
-  return t(`jobs.trigger.${trigger}`, { defaultValue: markedText(trigger) });
+  return wordFor(t, `jobs.trigger.${trigger}`, trigger);
 }

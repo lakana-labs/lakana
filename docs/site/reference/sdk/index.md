@@ -5,7 +5,7 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 Every name the `lakana` package exports and every resource of its client, with the methods a program calls, written from the docstrings of the code.
 
-Some fields hold a value from a list that grows: run, task and query statuses, the reasons a run or task waits (`waiting_for`), what started a run, table kinds and states, declared model kinds, job states and trigger kinds, audit and notification event types, connection kinds, model formats and input kinds, health signals and their words, search hit kinds, graph node and edge kinds, the device sign-in state, failure codes and the `code` of an error. These lists are open: a newer server may send a value this SDK does not know. The SDK keeps such a value as the server sent it, a plain string, and never fails on it; the data class fields are typed `str` for that reason. Treat a value you do not know as "other", as the [stability promise](../stability.md#open-lists) asks of every client.
+Every set of values in an answer is open, unless the stability promise names it closed: run, task and query statuses, kinds, states, reasons, codes, event types, formats, health signals and the `code` of an error may each gain a value in a minor release. The SDK keeps a value it does not know as the server sent it, a plain string, and never fails on it; such fields are typed `str` for that reason. Treat a value you do not know as "other", as the [stability promise](../stability.md#open-lists) asks of every client.
 
 ## Exported names
 

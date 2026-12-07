@@ -11,7 +11,8 @@ import type { OwnerOut } from "../api";
 import { Avatar } from "../profile/Avatar";
 import { useWhen } from "../shell/useWhen";
 import { formatRows, relativeTime } from "./format";
-import { markedText, VisibleText } from "../shell/VisibleText";
+import { VisibleText } from "../shell/VisibleText";
+import { wordFor } from "../i18n/serverWord";
 
 /**
  * The word for what a table is: its modelling kind (`Fact`) when it has one, else its entry kind
@@ -23,8 +24,8 @@ import { markedText, VisibleText } from "../shell/VisibleText";
  * @returns The word.
  */
 export function kindWord(t: TFunction, kind: string, modelKind: string | null): string {
-  const entry = t(`catalog.kind.${kind}`, { defaultValue: markedText(kind) });
-  return modelKind === null ? entry : t(`catalog.modelKind.${modelKind}`, { defaultValue: entry });
+  const entry = wordFor(t, `catalog.kind.${kind}`, kind);
+  return modelKind === null ? entry : wordFor(t, `catalog.modelKind.${modelKind}`, entry);
 }
 
 /**

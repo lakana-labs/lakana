@@ -46,6 +46,36 @@ async function region(): Promise<HTMLElement> {
 describe("YourWork", () => {
   beforeAll(preloadJobsScreen);
 
+  it("shows a last run or deploy state it does not know by its code, never as never run", async () => {
+    const newer = {
+      repositories: [
+        {
+          name: "analytics",
+          environments: [
+            { environment: "dev", last_deploy_status: "verifying", last_deploy_at: AT },
+          ],
+        },
+      ],
+      jobs: [
+        {
+          environment: "dev",
+          repository: "analytics",
+          job: "daily_sales",
+          last_run_status: "awaiting_approval",
+          last_run_at: AT,
+        },
+      ],
+    };
+    renderShell("/", { routes: { "GET /api/v1/home/work": { status: 200, body: newer } } });
+
+    const work = await region();
+    const row = (await within(work).findByRole("link", { name: "daily_sales" })).closest("tr");
+    expect(row).toHaveTextContent("awaiting_approval");
+    expect(row?.querySelector(".status-glyph-other")).not.toBeNull();
+    expect(work).toHaveTextContent("verifying");
+    expect(within(work).queryByText(/Never/)).toBeNull();
+  });
+
   it("lists the person's jobs as rows that open them", async () => {
     const { user, router } = renderShell("/", {
       routes: { "GET /api/v1/home/work": { status: 200, body: WORK } },

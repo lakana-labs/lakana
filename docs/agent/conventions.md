@@ -541,13 +541,17 @@ follows them: `USER`/`SERVICE_ACCOUNT` wherever a value is sent or accepted (the
 `service:name` is reference syntax, not a value, and stays). `sqlite-file` becomes `sqlite_file`
 in phase 2; `cert-authority` stays, as OpenSSH's own word.
 
-A list of values that will grow (statuses, kinds, event types, reasons, codes, model formats,
-connection kinds, health signals, `waiting_for` reasons) is open: a client keeps a value it does
-not know (#964). A new open list gets its row in `docs/site/reference/stability.md` ("Open lists")
+Every set of values in an answer is open unless `docs/site/reference/stability.md` ("Open
+lists") names it closed (the principal type, a join step's direction, a raw entry's kind, a
+text's source): a client keeps a value it does not know (#964). A new list likely to grow gets its example row in `docs/site/reference/stability.md` ("Open lists")
 and a case in each client's test (`packages/lakana/tests/test_open_values.py`,
 `packages/lakana/tests/cli/test_open_values_cmd.py`, `ui/src/status/unknownValues.test.tsx`); the
 SDK types it `str`, the CLI takes it as a plain string option, and the interface maps it with
-`statusOf` or shows the value as sent.
+`statusOf` (a state), `wordFor` (a word) or an `Object.hasOwn` check, never a bare
+`t(\`…${value}\`)` or `MAP[value]`. `ui/scripts/open-values.test.ts` is the ratchet: it counts
+those two lookups per file against `ui/scripts/open-values-baseline.json` and fails on a new one;
+a lookup of the interface's own values (a tab, an area) goes into the baseline with
+`UPDATE_OPEN_VALUES=1` and a reason in the pull request.
 
 ### Status codes
 

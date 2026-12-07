@@ -4,7 +4,7 @@
  *
  * @packageDocumentation
  */
-import type { AttentionItemOut, AttentionKind } from "../api";
+import type { AttentionItemOut, AttentionKind, RecentOut } from "../api";
 import { splitDotted, tablePath } from "../catalog/paths";
 import { deploysPath, jobPath, jobRunPath, splitJobRef } from "../jobs/paths";
 import { runPath } from "../queries/paths";
@@ -82,6 +82,19 @@ export function objectPath(
   ref: string,
 ): string | null {
   return PLACES[kind](environment, ref);
+}
+
+/**
+ * The path a row of Recent opens: the object's place, or none for a kind a newer server sends,
+ * which the interface has no place for.
+ *
+ * @param item - The row.
+ * @returns The interface path; null when the object has no place.
+ */
+export function recentPath(item: RecentOut): string | null {
+  return Object.hasOwn(PLACES, item.kind)
+    ? objectPath(item.kind, item.environment, item.ref)
+    : null;
 }
 
 /**

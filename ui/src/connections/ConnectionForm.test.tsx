@@ -885,6 +885,17 @@ describe("ConnectionForm, edit", () => {
     expect(screen.queryByRole("textbox", { name: "host" })).not.toBeInTheDocument();
   });
 
+  it("says who may edit a connection of a kind it does not know to someone who may not", async () => {
+    renderEdit({ ...STORED, kind: "kafka" as never, actions: ["test"] });
+
+    expect(
+      await screen.findByText(
+        "You may not edit connections in prod. Ask an administrator for MANAGE_CONNECTION there.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/lakana connection update/)).not.toBeInTheDocument();
+  });
+
   it("a host change without the right to manage secrets asks for the values and says why", async () => {
     const { user, server } = renderEdit(STORED, { [UPDATE]: saved() });
 
