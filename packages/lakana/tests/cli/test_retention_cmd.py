@@ -297,6 +297,30 @@ def test_expire_after_that_fails_says_the_table_exists_and_how_to_retry(tmp_path
     assert "lakana table retention gold.orders --days 30 --env dev" in text
 
 
+def test_expire_after_that_fails_keeps_the_server_code_in_json(tmp_path: Path) -> None:
+    api = FakeApi()
+    api.on("POST", _BASE, status=201, json=_TABLE)
+    refusal = {"detail": "may not", "type": "PermissionDenied", "code": "permission_denied"}
+    api.on("PUT", f"{_BASE}/orders/retention", status=403, json=refusal)
+    result = invoke(
+        make_state(tmp_path, api),
+        "--output",
+        "json",
+        "table",
+        "create",
+        "gold.orders",
+        "--column",
+        "id:long",
+        "--expire-after",
+        "30",
+        "--env",
+        "dev",
+    )
+    assert result.exit_code == 1
+    error = json.loads(result.stderr.strip().splitlines()[-1])["error"]
+    assert (error["type"], error["code"]) == ("PermissionDenied", "permission_denied")
+
+
 def test_expire_after_refuses_break_glass(tmp_path: Path) -> None:
     api = FakeApi()
     result = invoke(

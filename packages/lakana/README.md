@@ -300,7 +300,8 @@ lakana search orders --kind column --limit 10 [--offset N]  # tables, columns, d
   supply the credentials, in which case pass `--env`. There is no built-in default.
 - `--output json` (or `LAKANA_OUTPUT=json`) prints machine-readable JSON on stdout; errors go
   to stderr as `{"error": {"type", "message"}}` — usage errors included (type `UsageError`,
-  exit 2), except a malformed global option, which Typer reports before the mode is known.
+  exit 2), except a malformed global option, which Typer reports before the mode is known. An
+  error the server answered adds the server's stable `code` (such as `not_found`).
 - Concurrent `lakana login` / `lakana profile` runs are safe: each update of the profile file
   holds an exclusive lock (`config.toml.lock`, next to it) for its whole read-modify-write, and
   gives up after 10 s if another process holds it. Reads never wait.

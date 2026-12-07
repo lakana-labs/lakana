@@ -1643,7 +1643,7 @@ class ArtifactService:
             return
         if not self._authz.permits(p, Action.READ_TABLE, self._securable(ref)):
             raise ConflictError(IS_A_MODEL_HIDDEN)
-        raise ConflictError(IS_A_MODEL.format(name=ref.dotted()))
+        raise ConflictError(IS_A_MODEL.format(name=ref.dotted()), code="is_a_model")
 
     def begin_upload(self, p: PrincipalRef, ref: TableRef, document: object) -> UploadView:
         """Start adding a version: validate the manifest, create the artifact on first use.
@@ -2174,7 +2174,9 @@ class ArtifactService:
         artifact = self.authorize_commit(p, ref, sources)
         bound = model_task(p, ref)
         if bound is not None:
-            raise ValidationError(MODEL_NEEDS_RECORD.format(name=bound.asset))
+            raise ValidationError(
+                MODEL_NEEDS_RECORD.format(name=bound.asset), code="model_needs_record"
+            )
         self._refuse_model(p, ref, artifact)
         return self._commit_version(p, ref, artifact.id, upload_id, sources=sources)
 

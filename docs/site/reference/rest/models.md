@@ -114,9 +114,9 @@ Answer fields: `ModelOut`
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/versions`
 
-List the versions of a model
+List the versions of a model, one page at a time
 
-Lists the versions that carry a training record, newest first, deleted ones included, with their record but without files and features. A task token sees no run identifiers. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model exists and 404 when the caller may read the name and no model has it.
+Lists the versions that carry a training record, newest first, deleted ones included, with their record but without files and features. A task token sees no run identifiers. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model exists, 404 when the caller may read the name and no model has it, and 422 when the cursor is not one this list issued.
 
 Parameters:
 
@@ -125,16 +125,25 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Model name. |
+| `limit` | query | no | whole number | Most versions returned (1 to 1,000). |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | The versions, each record filtered for the caller. | list of `ModelVersionOut` |
+| `200` | This page of versions, each record filtered for the caller, and the cursor of the next. | `ModelVersionPage` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+
+Answer fields: `ModelVersionPage`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `ModelVersionOut` | yes | The versions on this page, with their records but without files and features. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` to fetch the next page; `None` on the last page. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/versions/{version}`
 
@@ -206,7 +215,7 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `namespace` | query | no | text or null | Only this dot-joined namespace path. |
-| `limit` | query | no | whole number | Most models returned (1 to 200). |
+| `limit` | query | no | whole number | Most models returned (1 to 1,000). |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page; send the same `namespace`. |
 
 Answers:

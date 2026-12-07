@@ -19,8 +19,8 @@ A Python asset trains a model with `@asset(output="model")` and returns `lakana.
 ([Storing a version](#storing-a-version)). A scoring asset names the model as an input and gets it
 loaded ([Loading a model](#loading-a-model)), with the rows to score joined to exactly its
 features ([Scoring sets](#scoring-sets)), and may pin a version ([Pinned
-versions](#pinned-versions)). `lakana model list`, `get`, `versions` and `version` show the
-models and their records. A walk-through: [Train a model and score with its
+versions](#pinned-versions)). `lakana model list` and `lakana model show` show the models, and
+`lakana model version list` and `lakana model version show` their versions and records. A walk-through: [Train a model and score with its
 features](../how-to/train-and-score-a-model.md).
 
 ## Storing a version
@@ -379,6 +379,13 @@ The refusals:
 | `metric <name> is <value>; a metric must be a finite number.` | A metric that is `nan`, infinite, a text or true/false. |
 | `param <name> must be a text of at most 1000 characters, a whole number, a finite number or true/false.` | A param value outside those. |
 
+Each refusal carries a stable `code` in the error body beside the message
+([Error codes](#error-codes)): `model_read_not_yours`, `model_read_not_an_input`,
+`model_read_outside_input`, `model_training_set_changed`, `model_feature_columns`,
+`model_feature_columns_unknown`, `model_needs_record`, and `model_record_invalid` for every
+refusal of the record's own fields (format, class, names, counts, values). The column-read
+failure is `storage_unavailable`.
+
 A refused commit stores nothing, and the upload stays open, so a corrected commit can still use it.
 A commit that is repeated after its answer was lost returns the version the first one stored.
 
@@ -478,6 +485,27 @@ its record can be read, but its file can no longer be downloaded. Its rows in
 `<model>__params` and `<model>__metrics` stay too: nothing deletes them with a version. Dropping
 the model removes its records with it; the two tables stay until they are dropped as orphans.
 
+## Error codes
+
+Every error answer of the model routes carries a `code`, a stable name in lower snake case that a
+program tells refusals apart by, beside `detail` (the message) and `type`; the CLI's `--output
+json` error shows it too, and the SDK's exceptions have it as `code`. The model's own codes:
+
+| Code | Status | When |
+|---|---|---|
+| `model_commit_task_only` | 403 | The model commit was sent by anyone but the run of the asset that trains the model. |
+| `is_a_model` | 409 | An artifact upload or commit to a model's name, by someone who may read it. Someone who may not gets `conflict`, so the answer does not say that the name is a model. |
+| `model_needs_record` | 422 | A model task used the plain artifact commit. |
+| `not_a_model` | 404 | The name is an artifact that is not a model. |
+| `no_model_version_yet` | 404 | `current` of a model that has no version yet. |
+| `model_version_without_record` | 404 | A version stored before the artifact became a model. |
+| `model_read_not_yours`, `model_read_not_an_input`, `model_read_outside_input`, `model_training_set_changed`, `model_feature_columns`, `model_record_invalid` | 422 | The record is refused ([Who may store a version](#who-may-store-a-version)). |
+| `model_feature_columns_unknown` | 409 | The columns a feature table had at the read cannot be found. |
+
+Any other refusal has the default code of its kind, such as `not_found`, `permission_denied`,
+`invalid` or, for a request that does not fit the route (a `limit` above 1,000),
+`invalid_request`. New codes may appear; treat one you do not know by the status.
+
 ## REST
 
 Five routes under `/api/v1/environments/{env}`. `{path}` is the namespace and `{name}` the model.
@@ -486,9 +514,9 @@ The file's begin, blobs and download are the [artifact routes](artifacts.md#rest
 | Method and path | Action | Required permission |
 |---|---|---|
 | `POST /namespaces/{path}/models/{name}/uploads/{upload_id}/commit` | Turn a complete artifact upload into the model's next version, with the record in the body as `{"record": {...}, "sources": [...]}`. Answers the version (201). | The bound task token of a run of the asset that trains the model, with `WRITE_TABLE` |
-| `GET /models` (optional `namespace`, `limit`, `cursor` queries) | List the models you may read: `{items: [{name, namespace, uuid, current_version, versions, latest_format, runs_code_versions, defined_by}], next_cursor}`. `limit` is 1 to 200 (default 100). | `READ_ENVIRONMENT`, then `READ_TABLE` for each |
+| `GET /models` (optional `namespace`, `limit`, `cursor` queries) | List the models you may read: `{items: [{name, namespace, uuid, current_version, versions, latest_format, runs_code_versions, defined_by}], next_cursor}`. `limit` is 1 to 1,000 (default 100). | `READ_ENVIRONMENT`, then `READ_TABLE` for each |
 | `GET /namespaces/{path}/models/{name}` | Show one model. | `READ_TABLE` |
-| `GET /namespaces/{path}/models/{name}/versions` | List the versions with their records, newest first, deleted ones included, without files and features. | `READ_TABLE` |
+| `GET /namespaces/{path}/models/{name}/versions` (optional `limit`, `cursor` queries) | List the versions with their records, newest first, deleted ones included, without files and features: `{items: [...], next_cursor}`. `limit` is 1 to 1,000 (default 100). | `READ_TABLE` |
 | `GET /namespaces/{path}/models/{name}/versions/{version}` | Show one version with its files, features and record; `{version}` is a number or `current` (the highest live model version). | `READ_TABLE` |
 
 A version has every field of an artifact version, the fields of [What a version
@@ -500,15 +528,18 @@ carries a record. The request body is limited like every JSON body (1 MiB by def
 
 ## SDK
 
-`client.models`, in the Python SDK:
+`client.models` and `client.models.versions`, in the Python SDK. Every method takes the
+environment first, then the model's name; every optional argument is a keyword:
 
 | Method | What it does |
 |---|---|
-| `list(environment, namespace=None, *, limit=None, cursor=None)` | One page of the models you may read, as `ModelInfo`. `list_page` also returns the next cursor; `iter` walks every page. |
-| `get(environment, qualified_name)` | One model, as `ModelInfo`. |
-| `versions(environment, qualified_name)` | The versions, newest first, as `ModelVersion` without features and files. |
-| `version(environment, qualified_name, version=None)` | One version with its files, features and record; the current one when `version` is `None`. |
-| `store(environment, qualified_name, path, *, record, sources=None)` | Store a model file with its record. Only the task harness of a model asset calls it; anyone else is refused. When the commit answers `tracked: false`, it sends the same commit once more. |
+| `models.list(environment, *, namespace=None, limit=None, cursor=None)` | One page of the models you may read: a `ModelPage` with `items` (`ModelInfo`) and `next_cursor`. A page is iterable, so `for model in client.models.list("prod")` walks it. |
+| `models.iter(environment, *, namespace=None, page_size=100)` | Every model you may read, page after page. |
+| `models.get(environment, qualified_name)` | One model, as `ModelInfo`. |
+| `models.versions.list(environment, qualified_name, *, limit=None, cursor=None)` | One page of the versions, newest first: a `ModelVersionPage` of `ModelVersion` without features and files. |
+| `models.versions.iter(environment, qualified_name, *, page_size=100)` | Every version, newest first, page after page. |
+| `models.versions.get(environment, qualified_name, *, version=None)` | One version with its files, features and record; the current one when `version` is `None`. |
+| `models.store(environment, qualified_name, path, *, record, sources=None)` | Store a model file with its record. Only the task harness of a model asset calls it; anyone else is refused. When the commit answers `tracked: false`, it sends the same commit once more. |
 
 A `ModelVersion` has `artifact` (the `ArtifactVersion`, with its files and run), `version`,
 `format`, `runs_code`, `library`, `library_version`, `model_class`, `features`,

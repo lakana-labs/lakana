@@ -99,6 +99,7 @@ def _no_routes(error: NotFound, what: str, issue: int) -> NotFound:
         f"{what} (lakana-labs/lakana#{issue}), or use an SDK that matches the server.",
         status=error.status,
         error_type=error.error_type,
+        code=error.code,
     )
 
 

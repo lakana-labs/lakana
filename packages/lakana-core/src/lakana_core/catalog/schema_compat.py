@@ -310,6 +310,8 @@ class SchemaMismatchError(ValidationError):
         What differs, kept on the exception for callers that want it.
     """
 
+    code = "schema_mismatch"
+
     def __init__(self, table_name: str, diff: SchemaDiff) -> None:
         super().__init__(
             f"The result does not match {table_name}'s schema ({diff.describe()}). {EVOLVE_ADVICE}"

@@ -127,7 +127,7 @@ def test_errors_document_each_status_once_with_the_error_body() -> None:
     assert responses["404"]["description"] == ERROR_MEANING[404]
     schema = responses["409"]["content"]["application/json"]["schema"]
     assert schema == {"$ref": "#/components/schemas/ErrorOut"}
-    assert set(ErrorOut.model_fields) == {"detail", "type", "reason", "state", "field"}
+    assert set(ErrorOut.model_fields) == {"detail", "type", "code", "reason", "state", "field"}
 
 
 def test_an_unknown_status_is_refused() -> None:
@@ -477,8 +477,13 @@ def test_a_validation_error_says_what_it_means() -> None:
             How many.
         """
 
-    answer = _app_with(router)["paths"]["/x"]["get"]["responses"]["422"]
+    document = _app_with(router)
+    answer = document["paths"]["/x"]["get"]["responses"]["422"]
     assert answer["description"] == VALIDATION_MEANING
+    body = document["components"]["schemas"]["HTTPValidationError"]
+    assert body["properties"]["code"]["type"] == "string"
+    assert "code" in body["required"]
+    assert "invalid_request" in body["properties"]["code"]["description"]
 
 
 class BigThingOut(ThingIn):

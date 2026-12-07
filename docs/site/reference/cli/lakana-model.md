@@ -15,18 +15,18 @@ Usage: `lakana model list [OPTIONS]`
 
 List the models you may read, one page at a time.
 
-Shows the current version, how many versions there were, the newest version's format, how many live versions run code when they are loaded (`runs_code`: stored with pickle) and the file that declares the model. The last line names the command for the next page when there is one.
+Shows the current version, how many versions there were, the newest version's format, how many live versions run code when they are loaded (`runs_code`: stored with pickle) and the file that declares the model. The last line names the command for the next page when there is one. `--output json` prints the page: `{"items": [...], "next_cursor": ...}`.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `--namespace` | text | none | Only this namespace, e.g. gold. |
 | `--env` | text | none | Environment (default: the profile's). |
-| `--limit` | whole number, 1 to 200 | none | Most rows to list (default 100). |
+| `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |
 
-## `lakana model get`
+## `lakana model show`
 
-Usage: `lakana model get [OPTIONS] {name}`
+Usage: `lakana model show [OPTIONS] {name}`
 
 Show model NAME (namespace.name): its current version and its newest version's format.
 
@@ -35,22 +35,30 @@ Show model NAME (namespace.name): its current version and its newest version's f
 | `NAME` | text | required | The model, as namespace.name: gold.churn_model. |
 | `--env` | text | none | Environment (default: the profile's). |
 
-## `lakana model versions`
+## `lakana model version`
 
-Usage: `lakana model versions [OPTIONS] {name}`
+Usage: `lakana model version [OPTIONS] COMMAND [ARGS]...`
+
+List a model's versions, or show one with what it was trained on.
+
+### `lakana model version list`
+
+Usage: `lakana model version list [OPTIONS] {name}`
 
 List the versions of model NAME (namespace.name), newest first, deleted ones too.
 
-Each line shows the format, whether loading the version runs code (`runs_code`: stored with pickle; load it only if you trust everyone who may deploy the asset that trains it), the library that made it, its metrics and when it was deleted. `lakana model version NAME NUMBER` shows one version with its features and training data.
+Each line shows the format, whether loading the version runs code (`runs_code`: stored with pickle; load it only if you trust everyone who may deploy the asset that trains it), the library that made it, its metrics and when it was deleted. `lakana model version show NAME NUMBER` shows one version with its features and training data. The last line names the command for the next page when there is one. `--output json` prints the page: `{"items": [...], "next_cursor": ...}`.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `NAME` | text | required | The model, as namespace.name: gold.churn_model. |
 | `--env` | text | none | Environment (default: the profile's). |
+| `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
+| `--cursor` | text | none | Continue after the page that printed this cursor. |
 
-## `lakana model version`
+### `lakana model version show`
 
-Usage: `lakana model version [OPTIONS] {name} [number]`
+Usage: `lakana model version show [OPTIONS] {name} [number]`
 
 Show one version of model NAME (namespace.name) with what it was trained on.
 

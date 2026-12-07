@@ -61,10 +61,10 @@ _LISTINGS = {
         },
         "kafka",
     ),
-    "model versions": (
-        ("model", "versions", "gold.churn_model", "--env", "dev"),
+    "model version list": (
+        ("model", "version", "list", "gold.churn_model", "--env", "dev"),
         f"{_CHURN}/versions",
-        [{**_VERSION, "format": "onnx"}],
+        {"items": [{**_VERSION, "format": "onnx"}], "next_cursor": None},
         "onnx",
     ),
 }

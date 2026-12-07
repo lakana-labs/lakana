@@ -573,7 +573,7 @@ def test_a_deleted_version_keeps_its_rows(
     assert stored is not None
     assert stored.params_snapshot_id == first.params_snapshot_id
     assert stored.metrics_snapshot_id == first.metrics_snapshot_id
-    view = models.list_versions(principal, _MODEL)[-1]
+    view = models.list_versions(principal, _MODEL).items[-1]
     assert (view.version.version, view.version.deleted_at is not None, view.tracked) == (
         1,
         True,
@@ -895,7 +895,7 @@ def test_a_version_stored_before_the_tables_is_neither_tracked_nor_pending(
     stored.params_snapshot_id = stored.metrics_snapshot_id = None
     session.commit()
     assert models.get_version(principal, _MODEL, 1).tracked is None
-    assert models.list_versions(principal, _MODEL)[0].tracked is None
+    assert models.list_versions(principal, _MODEL).items[0].tracked is None
 
 
 def test_an_unexpected_error_after_the_version_leaves_it_untracked(

@@ -691,7 +691,9 @@ def next_step(state: CliState, text: str) -> None:
         sys.stderr.write(safe_text(text) + "\n")
 
 
-def error(state: CliState, kind: str, message: str, hint: str | None) -> None:
+def error(
+    state: CliState, kind: str, message: str, hint: str | None, code: str | None = None
+) -> None:
     """Report a failure on stderr.
 
     Parameters
@@ -704,9 +706,14 @@ def error(state: CliState, kind: str, message: str, hint: str | None) -> None:
         What went wrong.
     hint
         An optional follow-up suggestion.
+    code
+        The server's stable code of the error, reported in JSON mode when there is one.
     """
     if state.output == "json":
-        sys.stderr.write(json.dumps({"error": {"type": kind, "message": message}}) + "\n")
+        reported = {"type": kind, "message": message}
+        if code is not None:
+            reported["code"] = code
+        sys.stderr.write(json.dumps({"error": reported}) + "\n")
         return
     console = _console(stderr=True)
     console.print(Text.assemble(("Error: ", "red"), message))

@@ -251,7 +251,7 @@ Not shown: defined in. Use --output json to see it.
 
 <!-- source: docs/examples/model-registry/run.sh#version -->
 ```bash
-lakana model version gold.churn_model --env dev
+lakana model version show gold.churn_model --env dev
 ```
 
 <!-- output: model-registry#version -->

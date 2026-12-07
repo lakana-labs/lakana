@@ -41,6 +41,7 @@ from lakana_server.api.platform.schemas import (
     ModelTrainingSetOut,
     ModelTrainingTableOut,
     ModelVersionOut,
+    ModelVersionPage,
 )
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
@@ -239,7 +240,7 @@ def commit_model(
 def list_models(
     env: str,
     namespace: str | None = Query(default=None, max_length=1024),
-    limit: int = Query(default=100, ge=1, le=200),
+    limit: int = Query(default=100, ge=1, le=1000),
     cursor: TableCursorParam = None,
     principal: PrincipalRef = Depends(get_principal),
     service: MlModelService = Depends(get_model_service),
@@ -258,7 +259,7 @@ def list_models(
     namespace
         Only this dot-joined namespace path.
     limit
-        Most models returned (1 to 200).
+        Most models returned (1 to 1,000).
     cursor
         The `next_cursor` of the previous page; send the same `namespace`.
     principal
@@ -332,20 +333,23 @@ def get_model(
     return model_out(service.get_model(principal, artifact_ref(env, path, name)))
 
 
-@router.get("/{name}/versions", response_model=list[ModelVersionOut], responses=errors(403, 404))
+@router.get("/{name}/versions", response_model=ModelVersionPage, responses=errors(403, 404))
 def list_model_versions(
     env: str,
     path: str,
     name: str,
+    limit: int = Query(default=100, ge=1, le=1000),
+    cursor: TableCursorParam = None,
     principal: PrincipalRef = Depends(get_principal),
     service: MlModelService = Depends(get_model_service),
-) -> list[ModelVersionOut]:
-    """List the versions of a model.
+) -> ModelVersionPage:
+    """List the versions of a model, one page at a time.
 
     Lists the versions that carry a training record, newest first, deleted ones included, with
     their record but without files and features. A task token sees no run identifiers. Needs
-    `READ_TABLE` on the name. Answers 403 with one text whether or not the model exists and 404
-    when the caller may read the name and no model has it.
+    `READ_TABLE` on the name. Answers 403 with one text whether or not the model exists, 404
+    when the caller may read the name and no model has it, and 422 when the cursor is not one
+    this list issued.
 
     Parameters
     ----------
@@ -355,6 +359,10 @@ def list_model_versions(
         Dot-joined namespace path.
     name
         Model name.
+    limit
+        Most versions returned (1 to 1,000).
+    cursor
+        The `next_cursor` of the previous page.
     principal
         The authenticated caller.
     service
@@ -362,8 +370,8 @@ def list_model_versions(
 
     Returns
     -------
-    list of ModelVersionOut
-        The versions, each record filtered for the caller.
+    ModelVersionPage
+        This page of versions, each record filtered for the caller, and the cursor of the next.
 
     Raises
     ------
@@ -371,12 +379,17 @@ def list_model_versions(
         Mapped to 403, with one text whether or not the model exists.
     lakana_core.errors.NotFoundError
         Mapped to 404, if the caller may read the name and no model has it.
+    lakana_core.errors.ValidationError
+        Mapped to 422, if the cursor is not valid.
     """
     withhold = is_task_caller(principal)
-    return [
-        model_version_out(view, withhold_producer=withhold)
-        for view in service.list_versions(principal, artifact_ref(env, path, name))
-    ]
+    page = service.list_versions(
+        principal, artifact_ref(env, path, name), limit=limit, cursor=cursor
+    )
+    return ModelVersionPage(
+        items=[model_version_out(view, withhold_producer=withhold) for view in page.items],
+        next_cursor=page.next_cursor,
+    )
 
 
 @router.get(

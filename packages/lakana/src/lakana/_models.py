@@ -13,6 +13,8 @@ from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from _typeshed import DataclassInstance
 
 
@@ -5180,9 +5182,12 @@ class ModelInfo:
     defined_by: DefinedBy | None = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class ModelPage:
     """One page of the models of an environment, in namespace and name order.
+
+    The page is iterable and sized over its items, so ``for model in client.models.list(env)``
+    walks this page; `client.models.iter` walks every page.
 
     Parameters
     ----------
@@ -5194,6 +5199,26 @@ class ModelPage:
 
     items: list[ModelInfo]
     next_cursor: str | None
+
+    def __iter__(self) -> Iterator[ModelInfo]:
+        """Walk the models of this page.
+
+        Returns
+        -------
+        Iterator of ModelInfo
+            Each model of the page, in order.
+        """
+        return iter(self.items)
+
+    def __len__(self) -> int:
+        """Count the models of this page.
+
+        Returns
+        -------
+        int
+            How many models the page holds.
+        """
+        return len(self.items)
 
 
 @dataclass(frozen=True)
@@ -5358,6 +5383,45 @@ class ModelVersion:
             The names.
         """
         return tuple(feature.name for feature in self.features)
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModelVersionPage:
+    """One page of the versions of a model, newest first, deleted ones included.
+
+    The page is iterable and sized over its items; `client.models.versions.iter` walks every
+    page.
+
+    Parameters
+    ----------
+    items
+        The versions on this page, with their records but without files and features.
+    next_cursor
+        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
+    """
+
+    items: list[ModelVersion]
+    next_cursor: str | None
+
+    def __iter__(self) -> Iterator[ModelVersion]:
+        """Walk the versions of this page.
+
+        Returns
+        -------
+        Iterator of ModelVersion
+            Each version of the page, newest first.
+        """
+        return iter(self.items)
+
+    def __len__(self) -> int:
+        """Count the versions of this page.
+
+        Returns
+        -------
+        int
+            How many versions the page holds.
+        """
+        return len(self.items)
 
 
 @dataclass(frozen=True)

@@ -14,6 +14,8 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
+from starlette.responses import Response
 
 from lakana_core.errors import (
     AlreadyExistsError,
@@ -42,6 +44,46 @@ from lakana_core.errors import (
 )
 from lakana_core.secrets.uses import SecretBindingRefused
 
+REQUEST_INVALID = "invalid_request"
+"""The `code` of a request that does not fit its route's schema (a 422 with a list of problems)."""
+
+UNEXPECTED = "The server failed unexpectedly; the cause is in the server's log."
+"""The `detail` of an error no handler knows: it says nothing of the error itself."""
+
+_HTTP_ERROR_CODES: dict[int, str] = {
+    400: "bad_request",
+    401: "not_authenticated",
+    403: "permission_denied",
+    404: "not_found",
+    405: "method_not_allowed",
+    406: "not_acceptable",
+    409: "conflict",
+    413: "payload_too_large",
+    415: "unsupported_media_type",
+    422: "invalid",
+    429: "too_many_requests",
+}
+"""The `code` of an error the web framework answers itself (an unknown path, a wrong method)."""
+
+
+def http_error_code(status: int) -> str:
+    """Name the code of an error the web framework answers itself, by its status.
+
+    Parameters
+    ----------
+    status
+        The HTTP status.
+
+    Returns
+    -------
+    str
+        The status's own code (``not_found``, ``method_not_allowed``, ...); ``internal_error``
+        for another 5xx and ``http_error`` for another status.
+    """
+    if status in _HTTP_ERROR_CODES:
+        return _HTTP_ERROR_CODES[status]
+    return "internal_error" if status >= 500 else "http_error"
+
 
 class PayloadTooLargeError(LakanaError):
     """A request body exceeded a configured size bound.
@@ -50,6 +92,8 @@ class PayloadTooLargeError(LakanaError):
     large to buffer), not a domain error `lakana-core` has any reason to
     raise, so it lives here rather than in `lakana_core.errors`.
     """
+
+    code = "payload_too_large"
 
 
 class AppendConcurrencyLimitError(LakanaError):
@@ -62,6 +106,8 @@ class AppendConcurrencyLimitError(LakanaError):
     instead of piling on more concurrent uploads.
     """
 
+    code = "append_concurrency_limit"
+
 
 class DownloadConcurrencyLimitError(LakanaError):
     """Too many artifact files are already being downloaded from this process.
@@ -71,6 +117,8 @@ class DownloadConcurrencyLimitError(LakanaError):
     SDK asks again a few times.
     """
 
+    code = "download_concurrency_limit"
+
 
 class ResultPageLimitError(LakanaError):
     """Too many JSON result pages are being prepared in this process, or one already for the caller.
@@ -79,6 +127,8 @@ class ResultPageLimitError(LakanaError):
     each hold a whole result in memory. Mapped to 503 with a `Retry-After: 1` header; the SDK
     asks again a few times.
     """
+
+    code = "result_page_limit"
 
 
 class ResultFileLimitError(LakanaError):
@@ -91,6 +141,8 @@ class ResultFileLimitError(LakanaError):
     `Retry-After: 1` header.
     """
 
+    code = "result_file_limit"
+
 
 class AppendReadTimeoutError(LakanaError):
     """A governed append's request body took too long to arrive.
@@ -99,6 +151,8 @@ class AppendReadTimeoutError(LakanaError):
     HTTP-layer concern, not a domain error
     `lakana-core` has any reason to raise. Mapped to 408; nothing is written.
     """
+
+    code = "append_read_timeout"
 
 
 class ClientDisconnectedError(LakanaError):
@@ -114,6 +168,8 @@ class ClientDisconnectedError(LakanaError):
     traceback ("Exception in ASGI application"); a handled one is not.
     """
 
+    code = "client_disconnected"
+
 
 class CsrfRefused(AuthenticationError):
     """A request with the session cookie lacked its session's CSRF token, or carried another.
@@ -123,12 +179,16 @@ class CsrfRefused(AuthenticationError):
     alone signs nobody in, and the interface answers a 401 by asking the person to sign in.
     """
 
+    code = "csrf_refused"
+
 
 class TokenOnlyRoute(PermissionDenied):
     """A route for code only (`lakana_server.deps.TOKEN_ONLY_ROUTES`) was called with the cookie.
 
     Server-only, like `CsrfRefused`. Mapped to 403 through `PermissionDenied`.
     """
+
+    code = "token_only_route"
 
 
 class PasskeyRequired(PermissionDenied):
@@ -138,6 +198,8 @@ class PasskeyRequired(PermissionDenied):
     only `PASSKEY_FIRST_ROUTES` (register a passkey, read the session, sign out). Mapped to 403.
     """
 
+    code = "passkey_required"
+
 
 class TooManyAttemptsError(LakanaError):
     """A client asked for passkey sign-in options faster than the per-address limit.
@@ -145,6 +207,8 @@ class TooManyAttemptsError(LakanaError):
     Server-only, an HTTP-layer limit like `PayloadTooLargeError`. Mapped to 429 with a
     `Retry-After: 60` header.
     """
+
+    code = "too_many_attempts"
 
 
 _STATUS_CODES: dict[type[LakanaError], int] = {
@@ -243,7 +307,8 @@ def install_exception_handlers(app: FastAPI) -> None:
         Returns
         -------
         JSONResponse
-            A body of the shape `{"detail": str, "type": str}`, with a
+            A body of the shape `{"detail": str, "type": str, "code": str}`, where `code` is
+            the error's stable name in lower snake case (`LakanaError.code`), with a
             `Retry-After` header attached for the one error type that needs
             one (`_RETRY_AFTER_SECONDS`). A `SessionEndedError` (401) adds
             `reason` (``idle``, ``lifetime``, ``sign_out``, ...), so the interface can
@@ -272,7 +337,8 @@ def install_exception_handlers(app: FastAPI) -> None:
         )
         retry_after = _RETRY_AFTER_SECONDS.get(type(exc))
         headers = {"Retry-After": retry_after} if retry_after is not None else None
-        content = {"detail": str(exc), "type": type(exc).__name__}
+        code = exc.code if isinstance(exc, LakanaError) else LakanaError.code
+        content = {"detail": str(exc), "type": type(exc).__name__, "code": code}
         if isinstance(exc, (SessionEndedError, OidcSignInRefused, SecretBindingRefused)):
             content["reason"] = exc.reason
         if isinstance(exc, LinkUnusableError):
@@ -306,14 +372,70 @@ def install_exception_handlers(app: FastAPI) -> None:
         Returns
         -------
         JSONResponse
-            Status 422 with `{"detail": [problem, ...]}`.
+            Status 422 with `{"detail": [problem, ...], "code": "invalid_request"}`.
         """
         assert isinstance(exc, RequestValidationError)  # nosec B101 -- registered for it only
         problems = [
             {key: value for key, value in problem.items() if key != "input"}
             for problem in exc.errors()
         ]
-        return _AsciiJSONResponse(status_code=422, content={"detail": jsonable_encoder(problems)})
+        return _AsciiJSONResponse(
+            status_code=422,
+            content={"detail": jsonable_encoder(problems), "code": REQUEST_INVALID},
+        )
+
+    def handle_http_error(request: Request, exc: Exception) -> Response:
+        """Answer an error the web framework raised itself (an unknown path, a wrong method).
+
+        The body is Starlette's ``{"detail": ...}`` with a `code` added and, on purpose, no
+        `type`: the SDK reads a 404 without `type` as a route that an older server does not
+        have. The headers the error carries (``Allow`` on a 405) are kept.
+
+        Parameters
+        ----------
+        request
+            The request. Unused; required by FastAPI's exception handler signature.
+        exc
+            The `HTTPException`; typed as `Exception` to match Starlette's `ExceptionHandler`
+            protocol, and registered only for that class.
+
+        Returns
+        -------
+        Response
+            The status with `{"detail": str, "code": str}`, or no body for 204 and 304.
+        """
+        assert isinstance(exc, HTTPException)  # nosec B101 -- registered for it only
+        if exc.status_code in {204, 304}:
+            return Response(status_code=exc.status_code, headers=exc.headers)
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail, "code": http_error_code(exc.status_code)},
+            headers=exc.headers,
+        )
+
+    def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        """Answer an error no other handler knows (a bug) without saying anything of it.
+
+        Starlette raises the error again once this answer is sent, so the server logs its
+        traceback; the client learns only that the server failed.
+
+        Parameters
+        ----------
+        request
+            The request. Unused; required by FastAPI's exception handler signature.
+        exc
+            The error. Unused: its text may hold anything, so it never reaches the client.
+
+        Returns
+        -------
+        JSONResponse
+            Status 500 with `{"detail": UNEXPECTED, "code": "internal_error"}`.
+        """
+        return JSONResponse(
+            status_code=500, content={"detail": UNEXPECTED, "code": LakanaError.code}
+        )
 
     app.add_exception_handler(LakanaError, handle_lakana_error)
     app.add_exception_handler(RequestValidationError, handle_validation_error)
+    app.add_exception_handler(HTTPException, handle_http_error)
+    app.add_exception_handler(Exception, handle_unexpected_error)

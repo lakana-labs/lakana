@@ -551,6 +551,7 @@ def test_an_identical_grant_is_409_naming_the_existing_one(
         "detail": f"{holder} already holds ANALYST on {shown} through grant "
         f"{first.json()['id']}; nothing was created.",
         "type": "AlreadyExistsError",
+        "code": "already_exists",
     }
     params = {"principal_name": "alice"} if "principal" in subject else {"group_name": "eng"}
     listed = client.get("/api/v1/grants", headers=AUTH_HEADER, params=params).json()

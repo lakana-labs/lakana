@@ -517,9 +517,13 @@ branches on it. *(ratchet: `code` present, snake_case)*
 {"detail": "The table gold.x__params ends in two underscores and a word; Lakana keeps these names for its own tables. Choose another name.", "code": "name_reserved", "field": "name"}
 ```
 
-Not on `main` yet: the `code` slot comes with M8 slice 4 (PR A), and every error added after it
-sets one. Until then the body is `{"detail", "type"}` (`ErrorOut` in
-`lakana_server/api/responses.py`).
+Today the body is `{"detail", "type", "code"}` (`ErrorOut` in `lakana_server/api/responses.py`):
+every `LakanaError` class has a default `code` (`not_found`, `permission_denied`, `invalid`, ...,
+`internal_error` for one no status is mapped to), which a subclass inherits or sets, and a raiser
+names a precise one with `code=` (`PermissionDenied(MODEL_COMMIT_TASK_ONLY,
+code="model_commit_task_only")`). Every error added from now on sets its own. A request-validation
+422 still answers the list of problems under `detail`, with `code: "invalid_request"`; `problems`
+and the removal of `type` come with #969.
 
 ### Values
 

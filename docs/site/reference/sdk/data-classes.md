@@ -1419,6 +1419,8 @@ One input of the asset that trained a version.
 
 One page of the models of an environment, in namespace and name order.
 
+The page is iterable and sized over its items, so ``for model in client.models.list(env)`` walks this page; `client.models.iter` walks every page.
+
 | Field | Type | Description |
 |---|---|---|
 | `items` | `list[ModelInfo]` | The models on this page. |
@@ -1493,6 +1495,17 @@ The version's number.
 Read-only attribute: `tuple[str, ...]`
 
 The names of the features, in the order the model takes them.
+
+## `ModelVersionPage`
+
+One page of the versions of a model, newest first, deleted ones included.
+
+The page is iterable and sized over its items; `client.models.versions.iter` walks every page.
+
+| Field | Type | Description |
+|---|---|---|
+| `items` | `list[ModelVersion]` | The versions on this page, with their records but without files and features. |
+| `next_cursor` | `str | None` | Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page. |
 
 ## `Namespace`
 

@@ -2166,7 +2166,7 @@ def _load_model_input(
     """
     number = description.input_versions[parameter]
     try:
-        record = client.models.version(description.environment, name, number)
+        record = client.models.versions.get(description.environment, name, version=number)
     except (LakanaError, OSError) as exc:
         reason = str(exc) or type(exc).__name__
         raise InputError(
@@ -2869,7 +2869,7 @@ def _upload_message(exc: ValidationError, table: str, write: str) -> str:
         pass ``evolve_schema`` is cut off when it is there, because a Python
         asset spells it in its decorator; a detail worded differently is kept whole.
     """
-    if exc.error_type != "SchemaMismatchError":
+    if exc.code != "schema_mismatch":
         return str(exc)
     detail = str(exc).split(_SERVER_ADVICE, 1)[0].strip().rstrip(".")
     cause = f"the asset's output no longer matches the schema of {table}. Server detail: {detail}."

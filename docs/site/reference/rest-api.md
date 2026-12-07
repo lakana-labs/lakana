@@ -130,8 +130,17 @@ The OpenAPI 3.1 document of the platform API is in three places:
 Every route in the document has a short summary and a description written for the people who
 call it: who may call it, what it does and the main refusals with their status codes. The error
 answers (`401`, `403`, `404`, `409` and others) are listed with the routes that return them, each
-with the body `{"detail": "...", "type": "..."}`. A change of that wording is not a change of the
-contract. Every route is described below, in [The routes, by area](#the-routes-by-area).
+with the body `{"detail": "...", "type": "...", "code": "..."}`. A change of that wording is not a
+change of the contract. `code` is the error's stable name in lower snake case, such as `not_found`
+or `model_commit_task_only`: every error answer has one, from the default of its kind
+(`not_found`, `permission_denied`, `conflict`, `invalid`, ...) or a more precise one where a
+route documents it. A request that does not fit its route (a 422 whose `detail` is a list of
+problems) has `invalid_request`; a path the API does not have answers 404 `not_found`, and a
+method the path does not take 405 `method_not_allowed` (both without `type`); a failure the
+server did not expect answers 500 `internal_error` with a message that names no detail of it
+(the server's log has them). A code is never renamed; new codes may appear, so a client
+treats one it does not know by the status. Tell refusals apart by `code`, not by `type`: `type`
+names a class of the server's code and will be removed before v1.0.0. Every route is described below, in [The routes, by area](#the-routes-by-area).
 
 ## The routes, by area
 

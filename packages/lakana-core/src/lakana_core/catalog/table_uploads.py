@@ -135,9 +135,11 @@ UPLOAD_CLOSED = (
 class UploadCommitRunning(ConflictError):
     """A commit of the upload still runs (`UPLOAD_COMMITTING`); asking again later gets its result.
 
-    Its own type, so a client that sent a commit again after a lost answer can tell it from
-    `UploadOutcomeUnknown` by the error's type and wait.
+    Its own code, so a client that sent a commit again after a lost answer can tell it from
+    `UploadOutcomeUnknown` by the error's code and wait.
     """
+
+    code = "upload_commit_running"
 
 
 class UploadOutcomeUnknown(ConflictError):
@@ -145,6 +147,8 @@ class UploadOutcomeUnknown(ConflictError):
 
     The upload stays marked until it expires; asking again never changes the answer.
     """
+
+    code = "upload_outcome_unknown"
 
 
 def upload_prefix(upload_id: uuid.UUID) -> str:

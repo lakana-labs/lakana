@@ -157,7 +157,11 @@ class BodyLimitMiddleware:
                 "error": {"message": message, "type": "PayloadTooLargeError", "code": 413}
             }
         else:
-            content = {"detail": message, "type": "PayloadTooLargeError"}
+            content = {
+                "detail": message,
+                "type": "PayloadTooLargeError",
+                "code": "payload_too_large",
+            }
         await JSONResponse(content, status_code=413)(scope, receive, send)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
