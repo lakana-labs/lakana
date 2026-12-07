@@ -25,12 +25,12 @@ from lakana._models import (
     ModelTrainingSet,
     ModelTrainingTable,
     ModelVersion,
+    ModelVersionPage,
 )
 from lakana._routes import ROUTES
 from lakana.errors import InvalidResponse
 from lakana.resources.artifacts import (
     Artifacts,
-    _array,
     _object,
     _require_version,
     version_from_json,
@@ -158,6 +158,166 @@ def model_version_from_json(data: dict[str, Any]) -> ModelVersion:
         raise InvalidResponse(_ODD.format(what="a model version")) from None
 
 
+def _page(response: Any, what: str) -> tuple[builtins.list[Any], str | None]:  # ruff: ignore[any-type]
+    """Read the items and the next cursor of a page the server answered.
+
+    Parameters
+    ----------
+    response
+        The `httpx.Response`.
+    what
+        What the page lists, for the error message.
+
+    Returns
+    -------
+    tuple
+        The items, still JSON, and the next cursor (`None` on the last page).
+
+    Raises
+    ------
+    InvalidResponse
+        If the answer is not ``{items: [...], next_cursor: str | null}``.
+    """
+    body = _object(response, what)
+    items = body.get("items")
+    next_cursor = body.get("next_cursor")
+    if not isinstance(items, builtins.list) or not (
+        next_cursor is None or isinstance(next_cursor, str)
+    ):
+        raise InvalidResponse(_ODD.format(what=what))
+    return items, next_cursor
+
+
+class ModelVersions:
+    """The versions of a model, each with its training record.
+
+    Parameters
+    ----------
+    transport
+        The shared HTTP transport.
+    artifacts
+        The client's artifacts, whose name handling the routes share.
+    """
+
+    def __init__(self, transport: HttpTransport, artifacts: Artifacts) -> None:
+        self._transport = transport
+        self._artifacts = artifacts
+
+    def list(
+        self,
+        environment: str,
+        qualified_name: str,
+        *,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> ModelVersionPage:
+        """List one page of a model's versions, newest first, deleted ones included.
+
+        `iter` walks every page.
+
+        Parameters
+        ----------
+        environment
+            The environment name.
+        qualified_name
+            Dot-joined ``"namespace.name"``.
+        limit
+            Most versions returned (1 to 1,000); `None` leaves it to the server (100).
+        cursor
+            A previous page's `next_cursor`.
+
+        Returns
+        -------
+        ModelVersionPage
+            The versions with their records, without files and features, and the cursor of the
+            next page (`None` on the last). A task token gets no run identifiers.
+
+        Raises
+        ------
+        lakana.errors.PermissionDenied
+            If you may not read the name.
+        lakana.errors.NotFound
+            If no model has this name.
+        lakana.errors.ValidationError
+            If `cursor` is not one the server issued.
+        lakana.errors.InvalidResponse
+            If the server's answer is not what a Lakana server sends.
+        """
+        response = self._transport.request(
+            ROUTES["models.versions.list"],
+            path_params=self._artifacts._path_params(environment, qualified_name),
+            params=query_params(limit=limit, cursor=cursor),
+        )
+        items, next_cursor = _page(response, "the list of model versions")
+        return ModelVersionPage(
+            items=[model_version_from_json(item) for item in items], next_cursor=next_cursor
+        )
+
+    def iter(
+        self, environment: str, qualified_name: str, *, page_size: int = 100
+    ) -> Iterator[ModelVersion]:
+        """Yield every version of a model, newest first, fetching pages as needed.
+
+        Parameters
+        ----------
+        environment
+            The environment name.
+        qualified_name
+            Dot-joined ``"namespace.name"``.
+        page_size
+            Versions per request (1 to 1,000).
+
+        Returns
+        -------
+        Iterator of ModelVersion
+            Each version, once.
+        """
+        return every_page(
+            lambda cursor: self.list(environment, qualified_name, limit=page_size, cursor=cursor)
+        )
+
+    def get(
+        self, environment: str, qualified_name: str, *, version: int | None = None
+    ) -> ModelVersion:
+        """Show one model version with its files, features and training record.
+
+        Parameters
+        ----------
+        environment
+            The environment name.
+        qualified_name
+            Dot-joined ``"namespace.name"``.
+        version
+            The number; the current model version (the highest live one) when `None`.
+
+        Returns
+        -------
+        ModelVersion
+            The version. Check `runs_code` before you load its file yourself.
+
+        Raises
+        ------
+        lakana.errors.ValidationError
+            If `version` is not a positive integer.
+        lakana.errors.PermissionDenied
+            If you may not read the name.
+        lakana.errors.NotFound
+            If the model, or the version, does not exist, or the model has no version yet.
+        lakana.errors.InvalidResponse
+            If the server's answer is not what a Lakana server sends.
+        """
+        if version is not None:
+            _require_version(version)
+        response = self._transport.request(
+            ROUTES["models.versions.get"],
+            path_params={
+                **self._artifacts._path_params(environment, qualified_name),
+                "version": "current" if version is None else str(version),
+            },
+        )
+        return model_version_from_json(_object(response, "a model version"))
+
+
 class Models:
     """Trained models and their versions, stored in the artifact store.
 
@@ -172,6 +332,8 @@ class Models:
     def __init__(self, transport: HttpTransport, artifacts: Artifacts) -> None:
         self._transport = transport
         self._artifacts = artifacts
+        self.versions = ModelVersions(transport, artifacts)
+        """Each method takes the environment, then the model's name."""
 
     # jscpd:ignore-start
     # The listing's published docstrings: each SDK method documents its own parameters and errors
@@ -179,54 +341,14 @@ class Models:
     def list(
         self,
         environment: str,
-        namespace: str | None = None,
         *,
-        limit: int | None = None,
-        cursor: str | None = None,
-    ) -> builtins.list[ModelInfo]:
-        """List one page of the models of an environment that you may read.
-
-        `list_page` also returns the cursor of the next page, and `iter` walks every page.
-
-        Parameters
-        ----------
-        environment
-            The environment name.
-        namespace
-            Only this dot-joined namespace path; every namespace when `None`.
-        limit
-            Most models returned (1 to 200); `None` leaves it to the server (100).
-        cursor
-            A previous page's `next_cursor`. Send the same `namespace`.
-
-        Returns
-        -------
-        list of ModelInfo
-            Ordered by namespace and name. An artifact that is not a model, and a model you may
-            not read, are not listed.
-
-        Raises
-        ------
-        lakana.errors.PermissionDenied
-            If you may not read the environment.
-        lakana.errors.NotFound
-            If the environment does not exist.
-        lakana.errors.ValidationError
-            If `cursor` is not one the server issued.
-        lakana.errors.InvalidResponse
-            If the server's answer is not what a Lakana server sends.
-        """
-        return self.list_page(environment, namespace, limit=limit, cursor=cursor).items
-
-    def list_page(
-        self,
-        environment: str,
         namespace: str | None = None,
-        *,
         limit: int | None = None,
         cursor: str | None = None,
     ) -> ModelPage:
-        """List one page of the models, with the cursor of the next page.
+        """List one page of the models of an environment that you may read.
+
+        `iter` walks every page.
 
         Parameters
         ----------
@@ -235,14 +357,16 @@ class Models:
         namespace
             Only this dot-joined namespace path; every namespace when `None`.
         limit
-            Most models returned (1 to 200); `None` leaves it to the server (100).
+            Most models returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`. Send the same `namespace`.
 
         Returns
         -------
         ModelPage
-            The models, and the cursor of the next page (`None` on the last).
+            The models, ordered by namespace and name, and the cursor of the next page (`None`
+            on the last). An artifact that is not a model, and a model you may not read, are not
+            listed.
 
         Raises
         ------
@@ -260,17 +384,11 @@ class Models:
             path_params={"env": environment},
             params=query_params(namespace=namespace, limit=limit, cursor=cursor),
         )
-        body = _object(response, "the list of models")
-        items = body.get("items")
-        cursor_next = body.get("next_cursor")
-        if not isinstance(items, builtins.list) or not (
-            cursor_next is None or isinstance(cursor_next, str)
-        ):
-            raise InvalidResponse(_ODD.format(what="the list of models"))
-        return ModelPage(items=[model_from_json(item) for item in items], next_cursor=cursor_next)
+        items, next_cursor = _page(response, "the list of models")
+        return ModelPage(items=[model_from_json(item) for item in items], next_cursor=next_cursor)
 
     def iter(
-        self, environment: str, namespace: str | None = None, *, page_size: int = 100
+        self, environment: str, *, namespace: str | None = None, page_size: int = 100
     ) -> Iterator[ModelInfo]:
         """Yield every model you may read, in namespace and name order, fetching pages as needed.
 
@@ -281,7 +399,7 @@ class Models:
         namespace
             Only this dot-joined namespace path; every namespace when `None`.
         page_size
-            Models per request (1 to 200).
+            Models per request (1 to 1,000).
 
         Returns
         -------
@@ -289,7 +407,9 @@ class Models:
             Each model, once.
         """
         return every_page(
-            lambda cursor: self.list_page(environment, namespace, limit=page_size, cursor=cursor)
+            lambda cursor: self.list(
+                environment, namespace=namespace, limit=page_size, cursor=cursor
+            )
         )
 
     # jscpd:ignore-end
@@ -325,80 +445,6 @@ class Models:
             path_params=self._artifacts._path_params(environment, qualified_name),
         )
         return model_from_json(_object(response, "a model"))
-
-    def versions(self, environment: str, qualified_name: str) -> builtins.list[ModelVersion]:
-        """List a model's versions, newest first, deleted ones included, without features.
-
-        Parameters
-        ----------
-        environment
-            The environment name.
-        qualified_name
-            Dot-joined ``"namespace.name"``.
-
-        Returns
-        -------
-        list of ModelVersion
-            The versions with their records, without files and features. A task token gets no
-            run identifiers.
-
-        Raises
-        ------
-        lakana.errors.PermissionDenied
-            If you may not read the name.
-        lakana.errors.NotFound
-            If no model has this name.
-        lakana.errors.InvalidResponse
-            If the server's answer is not what a Lakana server sends.
-        """
-        response = self._transport.request(
-            ROUTES["models.versions"],
-            path_params=self._artifacts._path_params(environment, qualified_name),
-        )
-        return [
-            model_version_from_json(item) for item in _array(response, "the list of model versions")
-        ]
-
-    def version(
-        self, environment: str, qualified_name: str, version: int | None = None
-    ) -> ModelVersion:
-        """Show one model version with its files, features and training record.
-
-        Parameters
-        ----------
-        environment
-            The environment name.
-        qualified_name
-            Dot-joined ``"namespace.name"``.
-        version
-            The number; the current model version (the highest live one) when `None`.
-
-        Returns
-        -------
-        ModelVersion
-            The version. Check `runs_code` before you load its file yourself.
-
-        Raises
-        ------
-        lakana.errors.ValidationError
-            If `version` is not a positive integer.
-        lakana.errors.PermissionDenied
-            If you may not read the name.
-        lakana.errors.NotFound
-            If the model, or the version, does not exist, or the model has no version yet.
-        lakana.errors.InvalidResponse
-            If the server's answer is not what a Lakana server sends.
-        """
-        if version is not None:
-            _require_version(version)
-        response = self._transport.request(
-            ROUTES["models.version"],
-            path_params={
-                **self._artifacts._path_params(environment, qualified_name),
-                "version": "current" if version is None else str(version),
-            },
-        )
-        return model_version_from_json(_object(response, "a model version"))
 
     def store(
         self,

@@ -10,31 +10,60 @@ from typing import Literal, NamedTuple
 class LakanaError(Exception):
     """Base class for every error raised by lakana-core.
 
+    Parameters
+    ----------
+    *args
+        The message, as for any exception.
+    code
+        A stable code for this refusal in lower snake case (``model_commit_task_only``), when
+        the raiser names one; the class's own `code` otherwise.
+
     Attributes
     ----------
     field
         The field of the request the error concerns (such as ``url``), set by the code that
         raises it where a form can show the error beside that field; `None` when it concerns
         the whole request. The server sends it as `field` in the error body.
+    code
+        A stable name of the error in lower snake case, which the server sends as `code` in
+        the error body, so a client can tell refusals apart without reading the message. Each
+        class has a default (``not_found``, ``permission_denied``, ...), which a subclass
+        inherits unless it sets its own; a raiser may name a more precise one. A code, once
+        sent, is never renamed (a renamed class keeps its code). An error no status is mapped
+        to is ``internal_error``.
     """
 
     field: str | None = None
+    code: str = "internal_error"
+
+    def __init__(self, *args: object, code: str | None = None) -> None:
+        super().__init__(*args)
+        if code is not None:
+            self.code = code
 
 
 class NotFoundError(LakanaError):
     """A requested entity does not exist."""
 
+    code = "not_found"
+
 
 class AlreadyExistsError(LakanaError):
     """An entity with the same identity already exists."""
+
+    code = "already_exists"
 
 
 class ConflictError(LakanaError):
     """A concurrent change was detected, or a stated requirement was not met."""
 
+    code = "conflict"
+
 
 class ValidationError(LakanaError):
     """Input was structurally invalid."""
+
+    code = "invalid"
 
 
 class SqlPosition(NamedTuple):
@@ -68,6 +97,8 @@ class SqlRefusal(ValidationError):
         The place in the submitted SQL of the refused node, or `None` when it has none.
     """
 
+    code = "sql_refused"
+
     def __init__(self, message: str, position: SqlPosition | None = None) -> None:
         super().__init__(message)
         self.position = position
@@ -81,6 +112,8 @@ class UnsupportedPicture(ValidationError):
     SVG among them, before a byte is decoded. Mapped to 415 by the server.
     """
 
+    code = "unsupported_picture"
+
 
 class NoWorkerError(LakanaError):
     """No worker is running that could take the job, so queueing it would only make it wait.
@@ -89,9 +122,13 @@ class NoWorkerError(LakanaError):
     queued. Mapped to 503 by the server.
     """
 
+    code = "no_worker"
+
 
 class PermissionDenied(LakanaError):
     """The principal is not permitted to perform this action."""
+
+    code = "permission_denied"
 
 
 class AuthenticationError(LakanaError):
@@ -106,6 +143,8 @@ class AuthenticationError(LakanaError):
     revoked or expired PAT too, which is why the distinction exists now
     rather than being introduced later as a breaking change to the mapping.
     """
+
+    code = "not_authenticated"
 
 
 _SESSION_ENDED = {
@@ -163,6 +202,8 @@ class SessionEndedError(AuthenticationError):
         reason a caller of `SessionService.end_for_principal` gave.
     """
 
+    code = "session_ended"
+
     def __init__(self, reason: str) -> None:
         self.reason = reason
         super().__init__(
@@ -177,6 +218,8 @@ class StepUpRequired(PermissionDenied):
     touch is missing or older than 15 minutes; a token caller never gets it.
     """
 
+    code = "step_up_required"
+
 
 class NoPasskeyError(ConflictError):
     """A browser session asked for a passkey touch, and its person has no usable passkey.
@@ -186,6 +229,8 @@ class NoPasskeyError(ConflictError):
     to choose. Mapped to 409 through `ConflictError`, so the interface can say to add one.
     """
 
+    code = "no_passkey"
+
 
 class ProviderSignInRequired(PermissionDenied):
     """A person linked to the identity provider tried a passkey way in (#32); mapped to 403.
@@ -193,6 +238,8 @@ class ProviderSignInRequired(PermissionDenied):
     Raised by a passkey sign-in, a passkey registration and an administrator's recovery link of
     a linked person: they sign in only through the provider ("One way in").
     """
+
+    code = "provider_sign_in_required"
 
 
 class ProviderStepUpRequired(ConflictError):
@@ -202,6 +249,8 @@ class ProviderStepUpRequired(ConflictError):
     confirms by signing in at the provider again (`POST /api/v1/sign-in/oidc/step-up/start`).
     """
 
+    code = "provider_step_up_required"
+
 
 class PasskeyRefused(AuthenticationError):
     """A passkey ceremony inside a browser session failed: a registration or a step-up touch.
@@ -210,6 +259,8 @@ class PasskeyRefused(AuthenticationError):
     not the caller's. Distinct from the plain `AuthenticationError` of a failed passkey sign-in
     (401): the caller is signed in, so the server answers 403 and the session goes on.
     """
+
+    code = "passkey_refused"
 
 
 _LINK_UNUSABLE = {
@@ -245,6 +296,8 @@ class LinkUnusableError(LakanaError):
         ``used``, ``expired``, ``withdrawn`` or ``unknown``.
     """
 
+    code = "link_unusable"
+
     def __init__(self, state: Literal["used", "expired", "withdrawn", "unknown"]) -> None:
         self.state = state
         super().__init__(_LINK_UNUSABLE[state])
@@ -256,9 +309,13 @@ class ResultGoneError(LakanaError):
     The server answers 410; asking again does not bring it back, running the task again does.
     """
 
+    code = "result_gone"
+
 
 class OidcOff(ConflictError):
     """OIDC sign-in was asked for while it is off (no `LAKANA_OIDC__ISSUER`); mapped to 409."""
+
+    code = "oidc_off"
 
 
 OidcRefusal = Literal[
@@ -351,6 +408,8 @@ class OidcSignInRefused(PermissionDenied):
         the provider and what is left to do); the reason's own sentence by default.
     """
 
+    code = "oidc_sign_in_refused"
+
     def __init__(self, reason: OidcRefusal, detail: str | None = None) -> None:
         self.reason = reason
         super().__init__(_OIDC_REFUSED[reason] if detail is None else detail)
@@ -363,12 +422,16 @@ class CliGrantRefused(LakanaError):
     probed: the message says to start `lakana login` again.
     """
 
+    code = "cli_grant_refused"
+
 
 class CliPollTooFast(LakanaError):
     """A command line asked about its device grant faster than the interval; mapped to 429.
 
     The answer carries ``error: slow_down`` (RFC 8628's name) and a `Retry-After` header.
     """
+
+    code = "slow_down"
 
 
 class StorageUnavailableError(LakanaError):
@@ -377,6 +440,8 @@ class StorageUnavailableError(LakanaError):
     Carries a text that names no path and none of storage's own words; the server maps it to
     503 with a `Retry-After` header, so a client may try again.
     """
+
+    code = "storage_unavailable"
 
 
 class StorageRefusedError(LakanaError):
@@ -387,6 +452,8 @@ class StorageRefusedError(LakanaError):
     and none of storage's own words.
     """
 
+    code = "storage_refused"
+
 
 class AuditUnavailableError(LakanaError):
     """A read of other people's activity was refused because its audit row could not be written.
@@ -396,6 +463,8 @@ class AuditUnavailableError(LakanaError):
     words; the server maps it to 503 with a `Retry-After` header.
     """
 
+    code = "audit_unavailable"
+
 
 class GraphBusyError(LakanaError):
     """A metadata graph question ran past its time budget and was stopped.
@@ -403,6 +472,8 @@ class GraphBusyError(LakanaError):
     The server answers 503 with ``Retry-After``: the same question may fit when the server is
     less busy, and a narrower one fits sooner (`lakana_core.catalog.graph_model.BUSY`).
     """
+
+    code = "graph_busy"
 
 
 class WriteOutcomeUnknownError(LakanaError):
@@ -416,6 +487,8 @@ class WriteOutcomeUnknownError(LakanaError):
     server (no mapped base class), and a permanent failure for a pipeline task, which therefore
     is not retried on its own.
     """
+
+    code = "write_outcome_unknown"
 
 
 class UnsupportedTableError(LakanaError):
@@ -432,6 +505,8 @@ class UnsupportedTableError(LakanaError):
     reference: only a Python asset reads an artifact.
     """
 
+    code = "unsupported_table"
+
 
 class NotPublishedError(LakanaError):
     """A table cannot be read: its first build did not finish, or failed a blocking check.
@@ -443,6 +518,8 @@ class NotPublishedError(LakanaError):
     Iceberg REST catalog; a query that reads the table fails with it, and a task that does
     fails at once and is not retried.
     """
+
+    code = "not_published"
 
 
 class KeptAfterCheckError(LakanaError):
@@ -458,6 +535,8 @@ class KeptAfterCheckError(LakanaError):
     409 on the platform API and to 404 on the Iceberg REST catalog; a task that reads the
     table fails at once and is not retried.
     """
+
+    code = "kept_after_check"
 
 
 class CheckedSnapshotGoneError(LakanaError):
@@ -475,6 +554,8 @@ class CheckedSnapshotGoneError(LakanaError):
     `load_table_at_check` returned never sees that one.
     """
 
+    code = "checked_snapshot_gone"
+
 
 class NoCheckedSnapshotError(LakanaError):
     """A check result names no snapshot, so there is nothing to read its rows from.
@@ -489,6 +570,8 @@ class NoCheckedSnapshotError(LakanaError):
     `no_snapshot_not_read_message`, `no_snapshot_could_not_run_message`).
     """
 
+    code = "no_checked_snapshot"
+
 
 class CheckResultGoneError(LakanaError):
     """The table a read names has no such check result.
@@ -501,6 +584,8 @@ class CheckResultGoneError(LakanaError):
     caller cannot tell them apart and learns nothing of a result that is not this table's.
     """
 
+    code = "check_result_gone"
+
 
 class CheckNotInRunError(NotFoundError):
     """A run has no result for the check a caller named.
@@ -510,6 +595,8 @@ class CheckNotInRunError(NotFoundError):
     name. A not-found error, so the platform API answers 404; the text names the run and the
     command that lists its checks (`lakana_core.runs.checks.check_not_in_run_message`).
     """
+
+    code = "check_not_in_run"
 
 
 class CheckSqlGoneError(ConflictError):
@@ -522,3 +609,5 @@ class CheckSqlGoneError(ConflictError):
     (`lakana_core.runs.checks.check_sql_gone_message`). Also for an entry whose SQL cannot be
     read, with its own text (`check_sql_unreadable_message`), which asks for a new deploy.
     """
+
+    code = "check_sql_gone"

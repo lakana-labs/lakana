@@ -87,6 +87,8 @@ def plain(name: str) -> str:
 class SecretUseRefused(ValidationError):
     """A secret was asked for a use it is not bound to; the text says what to do."""
 
+    code = "secret_use_refused"
+
 
 class SecretBindingRefused(PermissionDenied):
     """Naming a secret, or moving its host, needs a right the principal lacks.
@@ -100,6 +102,8 @@ class SecretBindingRefused(PermissionDenied):
     reason
         The reason recorded with the denial in the audit log.
     """
+
+    code = "secret_binding_refused"
 
     def __init__(self, message: str, scope: Securable, reason: str) -> None:
         super().__init__(message)

@@ -317,6 +317,31 @@ def _describe_answers(operation: dict[str, Any], returns: str | None) -> None:
             answer["description"] = VALIDATION_MEANING
 
 
+def _document_validation_code(document: dict[str, Any]) -> None:
+    """Add the `code` the server sends to the documented body of a request-validation 422.
+
+    FastAPI documents that body (``HTTPValidationError``) with `detail` only; the server's
+    handler (`lakana_server.errors`) adds ``code: "invalid_request"``.
+
+    Parameters
+    ----------
+    document
+        The OpenAPI document, changed in place.
+    """
+    body = document.get("components", {}).get("schemas", {}).get("HTTPValidationError")
+    if body is None:
+        return
+    body.setdefault("properties", {})["code"] = {
+        "type": "string",
+        "title": "Code",
+        "description": (
+            "Always `invalid_request`: the request does not fit the route's parameters or body; "
+            "`detail` lists each problem."
+        ),
+    }
+    body["required"] = sorted({*body.get("required", []), "code"})
+
+
 def describe_openapi(app: FastAPI, routers: Iterable[APIRouter]) -> None:
     """Add the documented text of the parameters, answers and models to an app's OpenAPI document.
 
@@ -374,6 +399,7 @@ def describe_openapi(app: FastAPI, routers: Iterable[APIRouter]) -> None:
                     _describe_schema(schema, models.get(schema.get("title", "")))
         for name, schema in document.get("components", {}).get("schemas", {}).items():
             _describe_schema(schema, models.get(name))
+        _document_validation_code(document)
         return document
 
     app.openapi = openapi

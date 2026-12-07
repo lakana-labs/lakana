@@ -1191,7 +1191,11 @@ def test_a_refused_second_manifest_is_the_same_503_over_http(ready: TestClient) 
         ready.app.state.manifest_principals = real
     assert busy.status_code == 503
     assert busy.headers["Retry-After"] == "1"
-    assert busy.json() == {"detail": _BUSY_TEXT, "type": "AppendConcurrencyLimitError"}
+    assert busy.json() == {
+        "detail": _BUSY_TEXT,
+        "type": "AppendConcurrencyLimitError",
+        "code": "append_concurrency_limit",
+    }
     assert (
         busy.json()["type"]
         == AppendConcurrencyLimitError.__name__

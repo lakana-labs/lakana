@@ -36,7 +36,7 @@ def test_the_harness_cuts_exactly_the_advice_the_server_really_gives() -> None:
     text = str(server)
     assert text.count(runner._SERVER_ADVICE) == 1
     assert text.split(runner._SERVER_ADVICE)[0].endswith(f"({diff.describe()}).")
-    refusal = ValidationError(text, status=422, error_type=type(server).__name__)
+    refusal = ValidationError(text, status=422, error_type=type(server).__name__, code=server.code)
     assert runner._upload_message(refusal, "gold.scores", "replace") == (
         "the asset's output no longer matches the schema of gold.scores. Server detail: The "
         f"result does not match gold.scores's schema ({diff.describe()}). To let gold.scores "

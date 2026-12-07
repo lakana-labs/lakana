@@ -147,6 +147,18 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 ## Notes for the next release
 
+### Every error answer carries a `code`
+
+An error answer of the platform API now has `code` beside `detail` and `type`: a stable name in
+lower snake case, such as `not_found`, `permission_denied` or `model_commit_task_only`, and
+`invalid_request` for a request that does not fit its route ([REST API](../reference/rest-api.md)).
+A path the API does not have and a wrong method answer `not_found` and `method_not_allowed`. A
+failure the server did not expect now answers JSON, 500 `internal_error`, instead of plain text,
+and its message names no detail of the failure. Nothing is removed and no status changes, so
+every client keeps working. The SDK's exceptions
+have it as `code`, and the CLI's `--output json` error shows it. Tell refusals apart by `code`
+from now on: `type` will be removed before v1.0.0.
+
 ### A deploy warns of a project file that looks like it holds a credential
 
 Migration `0093` adds a column to the deploys and one to the project versions (both empty) and
@@ -269,8 +281,9 @@ the server and every worker first, and lock the project with the `lakana` of thi
 stored with pickle is loaded only when the reading project lists it under `models.load_pickle` in
 its `lakana.yaml`. An asset that reads a plain artifact keeps its manifest and its description.
 A bound task token now also reads the tables of its scoring sets, and its refusal of another table
-says "the tables of its training and scoring sets". The new `lakana model` commands list models
-and show their versions.
+says "the tables of its training and scoring sets". The new `lakana model list` and `lakana model
+show` commands show models, and `lakana model version list` and `lakana model version show` their
+versions.
 
 ### Model versions in the artifact store
 

@@ -442,24 +442,26 @@ class _Tables:
         return result
 
 
-class _Models:
-    """A fake `client.models`: stores through the fake artifacts and keeps each record.
+class _ModelVersions:
+    """A fake `client.models.versions`: answers `get` from the versions a test scripted.
 
     Parameters
     ----------
-    artifacts
-        The fake artifacts resource, whose upload scans and records the file.
+    stored
+        Each scripted version, or the error to raise, by model and number.
+    asked
+        Where each `get` is recorded.
     """
 
-    def __init__(self, artifacts: _Artifacts) -> None:
-        self.artifacts = artifacts
-        self.records: list[dict[str, Any]] = []
-        self.refusal: Exception | None = None
-        self.tracked: bool | None = True
-        self.stored: dict[tuple[str, int], object] = {}
-        self.asked: list[tuple[str, str, int | None]] = []
+    def __init__(
+        self,
+        stored: dict[tuple[str, int], object],
+        asked: list[tuple[str, str, int | None]],
+    ) -> None:
+        self.stored = stored
+        self.asked = asked
 
-    def version(self, environment: str, qualified_name: str, version: int | None = None) -> object:
+    def get(self, environment: str, qualified_name: str, *, version: int | None = None) -> object:
         """Hand back a stored model version's record, or raise the stored error.
 
         Parameters
@@ -486,6 +488,26 @@ class _Models:
         if isinstance(found, Exception):
             raise found
         return found
+
+
+class _Models:
+    """A fake `client.models`: stores through the fake artifacts and keeps each record.
+
+    Parameters
+    ----------
+    artifacts
+        The fake artifacts resource, whose upload scans and records the file.
+    """
+
+    def __init__(self, artifacts: _Artifacts) -> None:
+        self.artifacts = artifacts
+        self.records: list[dict[str, Any]] = []
+        self.refusal: Exception | None = None
+        self.tracked: bool | None = True
+        self.stored: dict[tuple[str, int], object] = {}
+        self.asked: list[tuple[str, str, int | None]] = []
+        self.versions = _ModelVersions(self.stored, self.asked)
+        """`client.models.versions`: reads the versions this fake stored."""
 
     def store(
         self,
@@ -986,7 +1008,7 @@ def test_a_changed_output_schema_is_a_permanent_failure_that_names_the_remedy(
         "The result does not match gold.scores's schema (dropped region). "
         "Pass evolve_schema (--evolve-schema) to let the table adopt the result's schema.",
         status=422,
-        error_type="SchemaMismatchError",
+        code="schema_mismatch",
     )
     record = _failing(world, "return obs")
     assert record["error_type"] == "UploadRefused"
@@ -1003,7 +1025,7 @@ def test_the_schema_message_names_the_decorators_option_not_the_servers(
         "The result does not match gold.scores's schema (dropped region). "
         "Pass evolve_schema (--evolve-schema) to let the table adopt the result's schema.",
         status=422,
-        error_type="SchemaMismatchError",
+        code="schema_mismatch",
     )
     assert _failing(world, "return obs")["message"] == (
         "the asset's output no longer matches the schema of gold.scores. Server detail: The "
@@ -1022,7 +1044,7 @@ def test_an_append_whose_first_write_meets_another_schema_is_not_told_to_evolve(
         "The result does not match gold.scores's schema (dropped region). "
         "Pass evolve_schema (--evolve-schema) to let the table adopt the result's schema.",
         status=422,
-        error_type="SchemaMismatchError",
+        code="schema_mismatch",
     )
     record = _failing(
         world, "return obs", **_v3(watermark={"column": "id", "value": None}, expected="none")
@@ -1443,7 +1465,7 @@ def test_a_schema_mismatch_is_recognised_by_its_type_not_by_the_servers_prose(
     world: _World,
 ) -> None:
     world.client.tables.outcome = ValidationError(
-        "Differs: dropped region.", status=422, error_type="SchemaMismatchError"
+        "Differs: dropped region.", status=422, code="schema_mismatch"
     )
     record = _failing(world, "return obs")
     assert record["retryable"] is False
@@ -4204,7 +4226,7 @@ def test_a_history_asset_that_changes_its_schema_is_told_it_keeps_history(
     world.client.tables.kept = ValidationError(
         "The result does not match gold.scores's schema (dropped region).",
         status=422,
-        error_type="SchemaMismatchError",
+        code="schema_mismatch",
     )
     record = _failing(world, "return obs", **_v4())
     assert record["message"] == (

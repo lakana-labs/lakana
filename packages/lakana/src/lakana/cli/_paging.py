@@ -17,6 +17,12 @@ LIMIT = Annotated[
 ]
 """The `--limit` option of a paged list."""
 
+PAGE_LIMIT = Annotated[
+    int | None,
+    typer.Option("--limit", min=1, max=1000, help="Most rows to list (1 to 1,000; default 100)."),
+]
+"""The `--limit` option of a list that follows the house rules for lists: 1 to 1,000."""
+
 CURSOR = Annotated[
     str | None, typer.Option("--cursor", help="Continue after the page that printed this cursor.")
 ]

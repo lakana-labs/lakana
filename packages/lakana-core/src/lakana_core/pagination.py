@@ -1354,6 +1354,10 @@ LIST_LIMIT_DEFAULT = 100
 LIST_LIMIT_MAX = 200
 """The largest page size of a list sorted in Python."""
 
+PAGE_LIMIT_MAX = 1000
+"""The largest page size of a list that follows the house rules for lists (the models and their
+versions): 1 to 1,000, 100 by default. The older lists keep `LIST_LIMIT_MAX`."""
+
 
 def instant_key(moment: datetime) -> str:
     """Write a time as fixed-width text whose order is the time's order.
@@ -1379,6 +1383,7 @@ def page_in_order(
     limit: int,
     cursor: str | None,
     descending: bool = False,
+    limit_max: int = LIST_LIMIT_MAX,
 ) -> Page[_T]:
     """Page a list that is sorted in Python, by a cursor of the last item's key.
 
@@ -1400,6 +1405,9 @@ def page_in_order(
         The `next_cursor` of the previous page, or `None` for the first.
     descending
         Whether the list runs from the largest key down.
+    limit_max
+        The largest `limit`: `LIST_LIMIT_MAX`, or `PAGE_LIMIT_MAX` for a list that follows the
+        house rules.
 
     Returns
     -------
@@ -1414,7 +1422,7 @@ def page_in_order(
     ValueError
         If two items have the same key, which would make a page skip or repeat items.
     """
-    check_list_limit(limit)
+    check_list_limit(limit, limit_max)
     after: tuple[str, ...] | None = None
     if cursor is not None:
         after = decode_tuple_cursor(kind, cursor)
@@ -1500,21 +1508,23 @@ def table_name_key(name: str, namespace: str, table_id: uuid.UUID) -> tuple[str,
     return (name.lower(), namespace.lower(), str(table_id))
 
 
-def check_list_limit(limit: int) -> None:
+def check_list_limit(limit: int, limit_max: int = LIST_LIMIT_MAX) -> None:
     """Refuse the page size of a list sorted by a tuple key, as `page_in_order` does.
 
     Parameters
     ----------
     limit
         The page size.
+    limit_max
+        The largest page size the list takes.
 
     Raises
     ------
     ValidationError
-        If it is not 1 to `LIST_LIMIT_MAX`.
+        If it is not 1 to `limit_max`.
     """
-    if not 1 <= limit <= LIST_LIMIT_MAX:
-        raise ValidationError(f"limit must be between 1 and {LIST_LIMIT_MAX}; got {limit}.")
+    if not 1 <= limit <= limit_max:
+        raise ValidationError(f"limit must be between 1 and {limit_max}; got {limit}.")
 
 
 def encode_tuple_cursor(kind: str, key: tuple[str, ...]) -> str:

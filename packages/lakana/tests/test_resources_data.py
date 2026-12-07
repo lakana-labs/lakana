@@ -1447,8 +1447,8 @@ def test_a_resent_commit_waits_for_the_first_to_finish(waits: list[float]) -> No
     """A proxy's 504 on a long commit: wait, send again, and ask until the first has landed."""
     answers = [
         httpx.Response(504, json={"detail": "gateway timeout"}),
-        httpx.Response(409, json={"detail": _RUNNING, "type": "UploadCommitRunning"}),
-        httpx.Response(409, json={"detail": _RUNNING, "type": "UploadCommitRunning"}),
+        httpx.Response(409, json={"detail": _RUNNING, "code": "upload_commit_running"}),
+        httpx.Response(409, json={"detail": _RUNNING, "code": "upload_commit_running"}),
         httpx.Response(200, json={"rows": 3, "files": 1, "snapshot_id": 5}),
     ]
     upload = Tables(_transport(_commit_server(answers))).begin_upload("dev", "gold.daily")
@@ -1469,7 +1469,7 @@ def test_a_resend_honours_retry_after(waits: list[float]) -> None:
 def test_a_commit_still_running_at_the_deadline_raises_its_conflict(waits: list[float]) -> None:
     answers = [
         httpx.Response(502, json={"detail": "bad gateway"}, headers={"Retry-After": "soon"}),
-        httpx.Response(409, json={"detail": _RUNNING, "type": "UploadCommitRunning"}),
+        httpx.Response(409, json={"detail": _RUNNING, "code": "upload_commit_running"}),
     ]
     upload = Tables(_transport(_commit_server(answers))).begin_upload("dev", "gold.daily")
     with pytest.raises(Conflict, match="is still writing"):
@@ -1481,7 +1481,7 @@ def test_a_commit_already_running_on_the_first_send_is_not_waited_for(
     waits: list[float],
 ) -> None:
     """Without a lost answer of this call, the running commit is someone else's: say so."""
-    answers = [httpx.Response(409, json={"detail": _RUNNING, "type": "UploadCommitRunning"})]
+    answers = [httpx.Response(409, json={"detail": _RUNNING, "code": "upload_commit_running"})]
     upload = Tables(_transport(_commit_server(answers))).begin_upload("dev", "gold.daily")
     with pytest.raises(Conflict, match="is still writing"):
         upload.commit()
@@ -1495,12 +1495,12 @@ def test_an_interrupted_commit_is_not_waited_for(waits: list[float]) -> None:
     )
     answers = [
         httpx.Response(504, json={"detail": "gateway timeout"}),
-        httpx.Response(409, json={"detail": unknown, "type": "UploadOutcomeUnknown"}),
+        httpx.Response(409, json={"detail": unknown, "code": "upload_outcome_unknown"}),
     ]
     upload = Tables(_transport(_commit_server(answers))).begin_upload("dev", "gold.daily")
     with pytest.raises(Conflict, match="was interrupted") as caught:
         upload.commit()
-    assert caught.value.error_type == "UploadOutcomeUnknown"
+    assert caught.value.code == "upload_outcome_unknown"
     assert waits == [2.0]
 
 

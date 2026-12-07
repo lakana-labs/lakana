@@ -262,6 +262,7 @@ class Client:
                 status=exc.status,
                 error_type=exc.error_type,
                 retry_after=exc.retry_after,
+                code=exc.code,
             ) from None
         client = cls(
             url=url, token=issued.token, timeout=timeout, verify=verify, http_client=http_client

@@ -16,8 +16,10 @@ from lakana._models import (
     ModelFeature,
     ModelInfo,
     ModelInput,
+    ModelPage,
     ModelTrainingSet,
     ModelTrainingTable,
+    ModelVersionPage,
 )
 from lakana.errors import InvalidResponse, PermissionDenied, ValidationError
 from lakana.resources.artifacts import Artifacts
@@ -147,7 +149,12 @@ class _Api:
                 },
             )
         if request.url.path.endswith("/versions"):
-            return httpx.Response(200, json=[{**_VERSION, "features": [], "files": []}])
+            listed = {**_VERSION, "features": [], "files": []}
+            if request.url.params.get("cursor") is None:
+                page = {"items": [listed], "next_cursor": "v-2"}
+            else:
+                page = {"items": [{**listed, "version": 1}], "next_cursor": None}
+            return httpx.Response(200, json=page)
         return httpx.Response(200, json=_VERSION)
 
     def models(self) -> Models:
@@ -211,7 +218,7 @@ def test_store_withdraws_its_upload_on_failure(tmp_path: Path) -> None:
 
 def test_version_reads_runs_code_and_features() -> None:
     api = _Api()
-    version = api.models().version("dev", "models.churn")
+    version = api.models().versions.get("dev", "models.churn")
     assert api.calls == [("GET", f"{_MODELS}/versions/current")]
     assert version.runs_code is True
     assert version.features == (ModelFeature("minutes", "BIGINT"), ModelFeature("plan", None))
@@ -230,16 +237,19 @@ def test_version_reads_runs_code_and_features() -> None:
     assert version.params == {"C": 1.0, "warm": False}
     assert version.metrics == {"auc": 0.9}
     assert version.artifact.commit_sha == "c" * 40
-    api.models().version("dev", "models.churn", 2)
+    api.models().versions.get("dev", "models.churn", version=2)
     assert api.calls[-1] == ("GET", f"{_MODELS}/versions/2")
     with pytest.raises(ValidationError):
-        api.models().version("dev", "models.churn", 0)
+        api.models().versions.get("dev", "models.churn", version=0)
 
 
-def test_listing_and_one_model() -> None:
+def test_list_returns_a_page_and_iter_walks_it() -> None:
     api = _Api()
     models = api.models()
-    (listed,) = models.list("dev")
+    page = models.list("dev", namespace="models", limit=1000)
+    assert isinstance(page, ModelPage)
+    assert (len(page), page.next_cursor) == (1, None)
+    (listed,) = page
     assert listed == ModelInfo(
         name="churn",
         namespace="models",
@@ -252,8 +262,19 @@ def test_listing_and_one_model() -> None:
     )
     assert listed.defined_by is not None
     assert [m.name for m in models.iter("dev")] == ["churn"]
-    (version,) = models.versions("dev", "models.churn")
-    assert (version.features, version.artifact.files) == ((), [])
+
+
+def test_versions_list_and_get() -> None:
+    api = _Api()
+    versions = api.models().versions
+    page = versions.list("dev", "models.churn", limit=1)
+    assert isinstance(page, ModelVersionPage)
+    assert (len(page), page.next_cursor) == (1, "v-2")
+    (version,) = page
+    assert (version.version, version.features, version.artifact.files) == (2, (), [])
+    assert [v.version for v in versions.iter("dev", "models.churn")] == [2, 1]
+    assert versions.get("dev", "models.churn").version == 2
+    assert api.calls[-1] == ("GET", f"{_MODELS}/versions/current")
 
 
 def test_an_odd_answer_is_refused() -> None:
@@ -274,9 +295,11 @@ def test_an_odd_answer_is_refused() -> None:
     with pytest.raises(InvalidResponse):
         models.get("dev", "models.churn")
     with pytest.raises(InvalidResponse):
-        models.version("dev", "models.churn", 1)
+        models.versions.get("dev", "models.churn", version=1)
     with pytest.raises(InvalidResponse):
-        models.version("dev", "models.churn", 2)
+        models.versions.get("dev", "models.churn", version=2)
+    with pytest.raises(InvalidResponse):
+        models.versions.list("dev", "models.churn")
     broken = {**_VERSION, "features": [{"type": None}]}
 
     def broken_answer(request: httpx.Request) -> httpx.Response:
@@ -285,4 +308,4 @@ def test_an_odd_answer_is_refused() -> None:
     http = httpx.Client(transport=httpx.MockTransport(broken_answer), base_url=_CONFIG.url)
     transport = HttpTransport(_CONFIG, http_client=http)
     with pytest.raises(InvalidResponse):
-        Models(transport, Artifacts(transport)).version("dev", "models.churn", 1)
+        Models(transport, Artifacts(transport)).versions.get("dev", "models.churn", version=1)

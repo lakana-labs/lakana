@@ -75,7 +75,7 @@ Subclass of `Exception`.
 
 Base class for every error raised by the Lakana SDK.
 
-Signature: `lakana.LakanaError(message: str, *, status: int | None = None, error_type: str | None = None, retry_after: str | None = None)`
+Signature: `lakana.LakanaError(message: str, *, status: int | None = None, error_type: str | None = None, retry_after: str | None = None, code: str | None = None)`
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -83,6 +83,7 @@ Signature: `lakana.LakanaError(message: str, *, status: int | None = None, error
 | `status` | `int | None` | `None` | The HTTP status code that produced this error, if any. |
 | `error_type` | `str | None` | `None` | The server's own `type` field from the error body, if any. |
 | `retry_after` | `str | None` | `None` | The response's `Retry-After` header as it was sent (text, not parsed), if any. |
+| `code` | `str | None` | `None` | The server's stable name of the error from the body's `code` field, in lower snake case (``not_found``, ``model_commit_task_only``), if any: what a program tells refusals apart by. New codes may appear, and one this SDK does not know is kept as the server sent it; `None` for an error of the SDK itself or an older server. |
 
 ## `lakana.NotFound`
 

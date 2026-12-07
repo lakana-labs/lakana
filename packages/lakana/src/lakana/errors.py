@@ -1,8 +1,8 @@
 """Typed exceptions raised by the Lakana SDK.
 
 Every exception here is safe to print or log: none of them ever include a
-credential. An HTTP-mapped error's `.detail`/`.error_type` come only from the
-server's own response body, and a transport failure's message names only the
+credential. An HTTP-mapped error's `.detail`/`.error_type`/`.code` come only from
+the server's own response body, and a transport failure's message names only the
 URL and the underlying `httpx` exception's class name.
 """
 
@@ -29,6 +29,11 @@ class LakanaError(Exception):
         The server's own `type` field from the error body, if any.
     retry_after
         The response's `Retry-After` header as it was sent (text, not parsed), if any.
+    code
+        The server's stable name of the error from the body's `code` field, in lower snake
+        case (``not_found``, ``model_commit_task_only``), if any: what a program tells
+        refusals apart by. New codes may appear, and one this SDK does not know is kept as
+        the server sent it; `None` for an error of the SDK itself or an older server.
     """
 
     def __init__(
@@ -38,12 +43,14 @@ class LakanaError(Exception):
         status: int | None = None,
         error_type: str | None = None,
         retry_after: str | None = None,
+        code: str | None = None,
     ) -> None:
         super().__init__(message)
         self.status = status
         self.detail = message
         self.error_type = error_type
         self.retry_after = retry_after
+        self.code = code
 
 
 class ConfigError(LakanaError):
@@ -171,8 +178,8 @@ _STATUS_TO_ERROR: dict[int, type[LakanaError]] = {
 }
 
 
-def _parse_error_body(response: httpx.Response) -> tuple[str, str | None]:
-    """Extract a detail message and error type from an error response body.
+def _parse_error_body(response: httpx.Response) -> tuple[str, str | None, str | None]:
+    """Extract a detail message, error type and code from an error response body.
 
     Parameters
     ----------
@@ -181,26 +188,28 @@ def _parse_error_body(response: httpx.Response) -> tuple[str, str | None]:
 
     Returns
     -------
-    tuple[str, str | None]
-        The detail message and the server's `type` field, if present. The
-        detail falls back to the raw response text when the body is not a
-        JSON object with a `detail` key, and to the response's HTTP reason
-        phrase when `detail` is present but explicitly `null` — never to
-        the literal string `"None"`.
+    tuple[str, str | None, str | None]
+        The detail message, the server's `type` field and its `code` field (a string, or
+        `None` when absent or not text). The detail falls back to the raw response text when
+        the body is not a JSON object with a `detail` key, and to the response's HTTP reason
+        phrase when `detail` is present but explicitly `null` — never to the literal string
+        `"None"`.
     """
     try:
         body = response.json()
     except ValueError:
-        return response.text, None
+        return response.text, None, None
     if not isinstance(body, dict):
-        return response.text, None
+        return response.text, None, None
     error_type = body.get("type")
+    code = body.get("code")
+    code = code if isinstance(code, str) else None
     if "detail" not in body:
-        return response.text, error_type
+        return response.text, error_type, code
     detail = body["detail"]
     if detail is None:
-        return response.reason_phrase, error_type
-    return str(detail), error_type
+        return response.reason_phrase, error_type, code
+    return str(detail), error_type, code
 
 
 def raise_for_response(response: httpx.Response) -> None:
@@ -230,7 +239,7 @@ def raise_for_response(response: httpx.Response) -> None:
             "profile's URL.",
             status=response.status_code,
         )
-    detail, error_type = _parse_error_body(response)
+    detail, error_type, code = _parse_error_body(response)
     error_cls = _STATUS_TO_ERROR.get(response.status_code)
     if error_cls is None:
         error_cls = ServerError if response.status_code >= 500 else LakanaError
@@ -239,4 +248,5 @@ def raise_for_response(response: httpx.Response) -> None:
         status=response.status_code,
         error_type=error_type,
         retry_after=response.headers.get("Retry-After"),
+        code=code,
     )

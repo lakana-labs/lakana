@@ -11,42 +11,20 @@ Trained models and their versions, stored in the artifact store.
 
 ### `client.models.list`
 
-Signature: `client.models.list(environment: str, namespace: str | None = None, *, limit: int | None = None, cursor: str | None = None) -> builtins.list[ModelInfo]`
+Signature: `client.models.list(environment: str, *, namespace: str | None = None, limit: int | None = None, cursor: str | None = None) -> ModelPage`
 
 List one page of the models of an environment that you may read.
 
-`list_page` also returns the cursor of the next page, and `iter` walks every page.
+`iter` walks every page.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `environment` | `str` | required | The environment name. |
 | `namespace` | `str | None` | `None` | Only this dot-joined namespace path; every namespace when `None`. |
-| `limit` | `int | None` | `None` | Most models returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most models returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `namespace`. |
 
-Returns: `list of ModelInfo`. Ordered by namespace and name. An artifact that is not a model, and a model you may not read, are not listed.
-
-| Error | When |
-|---|---|
-| `lakana.PermissionDenied` | If you may not read the environment. |
-| `lakana.NotFound` | If the environment does not exist. |
-| `lakana.ValidationError` | If `cursor` is not one the server issued. |
-| `lakana.InvalidResponse` | If the server's answer is not what a Lakana server sends. |
-
-### `client.models.list_page`
-
-Signature: `client.models.list_page(environment: str, namespace: str | None = None, *, limit: int | None = None, cursor: str | None = None) -> ModelPage`
-
-List one page of the models, with the cursor of the next page.
-
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `environment` | `str` | required | The environment name. |
-| `namespace` | `str | None` | `None` | Only this dot-joined namespace path; every namespace when `None`. |
-| `limit` | `int | None` | `None` | Most models returned (1 to 200); `None` leaves it to the server (100). |
-| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `namespace`. |
-
-Returns: `ModelPage`. The models, and the cursor of the next page (`None` on the last).
+Returns: `ModelPage`. The models, ordered by namespace and name, and the cursor of the next page (`None` on the last). An artifact that is not a model, and a model you may not read, are not listed.
 
 | Error | When |
 |---|---|
@@ -57,7 +35,7 @@ Returns: `ModelPage`. The models, and the cursor of the next page (`None` on the
 
 ### `client.models.iter`
 
-Signature: `client.models.iter(environment: str, namespace: str | None = None, *, page_size: int = 100) -> Iterator[ModelInfo]`
+Signature: `client.models.iter(environment: str, *, namespace: str | None = None, page_size: int = 100) -> Iterator[ModelInfo]`
 
 Yield every model you may read, in namespace and name order, fetching pages as needed.
 
@@ -65,7 +43,7 @@ Yield every model you may read, in namespace and name order, fetching pages as n
 |---|---|---|---|
 | `environment` | `str` | required | The environment name. |
 | `namespace` | `str | None` | `None` | Only this dot-joined namespace path; every namespace when `None`. |
-| `page_size` | `int` | `100` | Models per request (1 to 200). |
+| `page_size` | `int` | `100` | Models per request (1 to 1,000). |
 
 Returns: `Iterator of ModelInfo`. Each model, once.
 
@@ -87,46 +65,6 @@ Returns: `ModelInfo`. The model.
 | `lakana.ValidationError` | If the name is not dotted, or belongs to a table or a view. |
 | `lakana.PermissionDenied` | If you may not read the name. |
 | `lakana.NotFound` | If no model has this name; an artifact that is not a model says so. |
-| `lakana.InvalidResponse` | If the server's answer is not what a Lakana server sends. |
-
-### `client.models.versions`
-
-Signature: `client.models.versions(environment: str, qualified_name: str) -> builtins.list[ModelVersion]`
-
-List a model's versions, newest first, deleted ones included, without features.
-
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `environment` | `str` | required | The environment name. |
-| `qualified_name` | `str` | required | Dot-joined ``"namespace.name"``. |
-
-Returns: `list of ModelVersion`. The versions with their records, without files and features. A task token gets no run identifiers.
-
-| Error | When |
-|---|---|
-| `lakana.PermissionDenied` | If you may not read the name. |
-| `lakana.NotFound` | If no model has this name. |
-| `lakana.InvalidResponse` | If the server's answer is not what a Lakana server sends. |
-
-### `client.models.version`
-
-Signature: `client.models.version(environment: str, qualified_name: str, version: int | None = None) -> ModelVersion`
-
-Show one model version with its files, features and training record.
-
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `environment` | `str` | required | The environment name. |
-| `qualified_name` | `str` | required | Dot-joined ``"namespace.name"``. |
-| `version` | `int | None` | `None` | The number; the current model version (the highest live one) when `None`. |
-
-Returns: `ModelVersion`. The version. Check `runs_code` before you load its file yourself.
-
-| Error | When |
-|---|---|
-| `lakana.ValidationError` | If `version` is not a positive integer. |
-| `lakana.PermissionDenied` | If you may not read the name. |
-| `lakana.NotFound` | If the model, or the version, does not exist, or the model has no version yet. |
 | `lakana.InvalidResponse` | If the server's answer is not what a Lakana server sends. |
 
 ### `client.models.store`
@@ -154,4 +92,69 @@ Returns: `ModelVersion`. The new version with its record, `artifact.files_sent` 
 | `lakana.ValidationError` | If the server refuses the record. |
 | `lakana.Conflict` | If the upload kept getting lost. |
 | `lakana.LakanaConnectionError` | If the server could not be reached, or the commit's answer stayed lost. |
+| `lakana.InvalidResponse` | If the server's answer is not what a Lakana server sends. |
+
+## `client.models.versions`
+
+Each method takes the environment, then the model's name.
+
+The versions of a model, each with its training record.
+
+### `client.models.versions.list`
+
+Signature: `client.models.versions.list(environment: str, qualified_name: str, *, limit: int | None = None, cursor: str | None = None) -> ModelVersionPage`
+
+List one page of a model's versions, newest first, deleted ones included.
+
+`iter` walks every page.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | Dot-joined ``"namespace.name"``. |
+| `limit` | `int | None` | `None` | Most versions returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
+
+Returns: `ModelVersionPage`. The versions with their records, without files and features, and the cursor of the next page (`None` on the last). A task token gets no run identifiers.
+
+| Error | When |
+|---|---|
+| `lakana.PermissionDenied` | If you may not read the name. |
+| `lakana.NotFound` | If no model has this name. |
+| `lakana.ValidationError` | If `cursor` is not one the server issued. |
+| `lakana.InvalidResponse` | If the server's answer is not what a Lakana server sends. |
+
+### `client.models.versions.iter`
+
+Signature: `client.models.versions.iter(environment: str, qualified_name: str, *, page_size: int = 100) -> Iterator[ModelVersion]`
+
+Yield every version of a model, newest first, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | Dot-joined ``"namespace.name"``. |
+| `page_size` | `int` | `100` | Versions per request (1 to 1,000). |
+
+Returns: `Iterator of ModelVersion`. Each version, once.
+
+### `client.models.versions.get`
+
+Signature: `client.models.versions.get(environment: str, qualified_name: str, *, version: int | None = None) -> ModelVersion`
+
+Show one model version with its files, features and training record.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | Dot-joined ``"namespace.name"``. |
+| `version` | `int | None` | `None` | The number; the current model version (the highest live one) when `None`. |
+
+Returns: `ModelVersion`. The version. Check `runs_code` before you load its file yourself.
+
+| Error | When |
+|---|---|
+| `lakana.ValidationError` | If `version` is not a positive integer. |
+| `lakana.PermissionDenied` | If you may not read the name. |
+| `lakana.NotFound` | If the model, or the version, does not exist, or the model has no version yet. |
 | `lakana.InvalidResponse` | If the server's answer is not what a Lakana server sends. |

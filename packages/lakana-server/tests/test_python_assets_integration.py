@@ -3208,7 +3208,7 @@ def test_a_model_version_records_what_it_was_trained_on(stack: _Stack, models: _
     revenue = admin.tables.get(env, "gold.customer_revenue").snapshot_id
     assert spine is not None and revenue is not None
 
-    version = admin.models.version(env, "gold.churn_model", 1)
+    version = admin.models.versions.get(env, "gold.churn_model", version=1)
     assert (version.version, version.format, version.runs_code) == (1, "pickle", True)
     assert (version.library, version.model_class) == (None, "builtins.dict")
     assert [feature.name for feature in version.features] == ["revenue"]
@@ -3294,7 +3294,7 @@ def test_metrics_are_rows_queryable_in_sql(stack: _Stack, models: _Project) -> N
     admin, env = stack.admin, models.environment
     stack.succeed(env, admin.runs.start(env, models.repository).id)
     stack.succeed(env, admin.runs.start(env, models.repository).id)
-    assert [v.tracked for v in admin.models.versions(env, "gold.churn_model")] == [True, True]
+    assert [v.tracked for v in admin.models.versions.iter(env, "gold.churn_model")] == [True, True]
     sql = (
         "SELECT version, value FROM gold.churn_model__metrics WHERE name = 'rows' ORDER BY version"
     )
@@ -3352,7 +3352,7 @@ def test_a_person_cannot_upload_to_a_model(stack: _Stack, models: _Project, tmp_
         "`gold.churn_model` is a model: a run of the asset that trains it stores its versions, "
         "with their training record. To store a file by hand, use another artifact name."
     )
-    assert [v.version for v in admin.models.versions(env, "gold.churn_model")] == [1]
+    assert [v.version for v in admin.models.versions.iter(env, "gold.churn_model")] == [1]
 
 
 @pytest.mark.integration

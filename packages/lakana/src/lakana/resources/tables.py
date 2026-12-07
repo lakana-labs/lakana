@@ -962,8 +962,8 @@ _RESEND_WAIT_SECONDS = 2.0
 `Retry-After` says otherwise."""
 _COMMIT_POLL_SECONDS = 5.0
 """Seconds between two asks whether a resent commit's first request has finished."""
-_COMMIT_RUNNING = "UploadCommitRunning"
-"""The error type of the server's answer to a commit while an earlier request for it still runs.
+_COMMIT_RUNNING = "upload_commit_running"
+"""The error code of the server's answer to a commit while an earlier request for it still runs.
 
 An interrupted commit (`UploadOutcomeUnknown`) never resolves, so the SDK does not wait for it."""
 _sleep = time.sleep
@@ -1216,7 +1216,7 @@ class TableUpload:
             try:
                 return send()
             except Conflict as exc:
-                if exc.error_type != _COMMIT_RUNNING:
+                if exc.code != _COMMIT_RUNNING:
                     raise
                 if time.monotonic() + _COMMIT_POLL_SECONDS > deadline:
                     raise

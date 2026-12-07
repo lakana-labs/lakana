@@ -99,6 +99,7 @@ def test_an_oversized_body_without_a_token_is_refused_before_it_is_parsed(
     response = small_client.post(JSON_ROUTE, content=_oversized())
     assert response.status_code == 413
     assert response.json()["type"] == "PayloadTooLargeError"
+    assert response.json()["code"] == "payload_too_large"
     assert "LAKANA_REQUEST_BODY__MAX_BYTES" in response.json()["detail"]
     assert str(LIMIT) in response.json()["detail"]
 

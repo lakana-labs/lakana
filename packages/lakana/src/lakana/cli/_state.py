@@ -34,15 +34,25 @@ class CliError(Exception):
         An optional follow-up suggestion.
     kind
         The `type` reported in JSON error output.
+    code
+        The server's stable code of the error this one reports, kept in JSON error output; `None`
+        for a failure of the CLI itself.
     """
 
     def __init__(
-        self, message: str, exit_code: int = 2, *, hint: str | None = None, kind: str = "UsageError"
+        self,
+        message: str,
+        exit_code: int = 2,
+        *,
+        hint: str | None = None,
+        kind: str = "UsageError",
+        code: str | None = None,
     ) -> None:
         super().__init__(message)
         self.exit_code = exit_code
         self.hint = hint
         self.kind = kind
+        self.code = code
 
 
 def env_supplies_credentials() -> bool:

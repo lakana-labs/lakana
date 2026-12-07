@@ -270,5 +270,6 @@ def set_expiry(
                 f"--env {_output.inline(environment)}`."
             ),
             kind=type(exc).__name__,
+            code=exc.code,
         ) from exc
     return f"; it expires {days} days after its last activity"

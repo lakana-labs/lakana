@@ -55,15 +55,15 @@ class SdkResource:
 
 
 def client_resources(client_cls: type, package: str) -> list[SdkResource]:
-    """Find the resources a client's constructor sets.
+    """Find the resources a client's (or a resource's) constructor sets.
 
     A resource is a public attribute the constructor sets to an instance of a class from the
-    resources package.
+    resources package. The class's name is looked up where the constructor was written.
 
     Parameters
     ----------
     client_cls
-        The client class.
+        The client class, or a resource class whose own resources are wanted.
     package
         The dotted name of the resources package, for example ``lakana.resources``.
 
@@ -72,7 +72,7 @@ def client_resources(client_cls: type, package: str) -> list[SdkResource]:
     list of SdkResource
         The resources in the order the constructor sets them.
     """
-    module = sys.modules[client_cls.__module__]
+    namespace = client_cls.__init__.__globals__
     init = ast.parse(textwrap.dedent(inspect.getsource(client_cls.__init__))).body[0]
     assert isinstance(init, ast.FunctionDef)
     found: list[SdkResource] = []
@@ -89,7 +89,7 @@ def client_resources(client_cls: type, package: str) -> list[SdkResource]:
             and isinstance(call.func, ast.Name)
         ):
             continue
-        cls = getattr(module, call.func.id, None)
+        cls = namespace.get(call.func.id)
         if not (isinstance(cls, type) and cls.__module__.startswith(package + ".")):
             continue
         after = init.body[index + 1] if index + 1 < len(init.body) else None
@@ -926,7 +926,13 @@ def render_sdk_pages(
             functions.setdefault(sdk_stem(obj.__module__), []).append((name, obj))
     modules: dict[str, list[SdkResource]] = {}
     for resource in client_resources(client_cls, resources_package):
-        modules.setdefault(sdk_stem(resource.cls.__module__), []).append(resource)
+        page = modules.setdefault(sdk_stem(resource.cls.__module__), [])
+        page.append(resource)
+        # A resource's own resources (`client.models.versions`) follow it on its page.
+        page += [
+            SdkResource(f"{resource.attribute}.{sub.attribute}", sub.cls, sub.note)
+            for sub in client_resources(resource.cls, resources_package)
+        ]
 
     attributes = client_attributes(client_cls)
     client_namespace = vars(sys.modules[client_cls.__module__])

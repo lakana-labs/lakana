@@ -12537,8 +12537,8 @@
         "tags": [
           "models"
         ],
-        "summary": "List the versions of a model",
-        "description": "Lists the versions that carry a training record, newest first, deleted ones included, with their record but without files and features. A task token sees no run identifiers. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model exists and 404 when the caller may read the name and no model has it.",
+        "summary": "List the versions of a model, one page at a time",
+        "description": "Lists the versions that carry a training record, newest first, deleted ones included, with their record but without files and features. A task token sees no run identifiers. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model exists, 404 when the caller may read the name and no model has it, and 422 when the cursor is not one this list issued.",
         "operationId": "list_model_versions_api_v1_environments__env__namespaces__path__models__name__versions_get",
         "parameters": [
           {
@@ -12572,6 +12572,37 @@
             "description": "Model name."
           },
           {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            },
+            "description": "Most versions returned (1 to 1,000)."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 12964
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            },
+            "description": "The `next_cursor` of the previous page."
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -12592,15 +12623,11 @@
         ],
         "responses": {
           "200": {
-            "description": "The versions, each record filtered for the caller.",
+            "description": "This page of versions, each record filtered for the caller, and the cursor of the next.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ModelVersionOut"
-                  },
-                  "title": "Response List Model Versions Api V1 Environments  Env  Namespaces  Path  Models  Name  Versions Get"
+                  "$ref": "#/components/schemas/ModelVersionPage"
                 }
               }
             }
@@ -12813,12 +12840,12 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "maximum": 200,
+              "maximum": 1000,
               "minimum": 1,
               "default": 100,
               "title": "Limit"
             },
-            "description": "Most models returned (1 to 200)."
+            "description": "Most models returned (1 to 1,000)."
           },
           {
             "name": "cursor",
@@ -35724,6 +35751,11 @@
             "title": "Type",
             "description": "The name of the kind of error, such as `NotFoundError`."
           },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "The error's stable name in lower snake case, such as `not_found` or `model_commit_task_only`. A code is never renamed; new codes may appear, so treat one you do not know by the status."
+          },
           "reason": {
             "anyOf": [
               {
@@ -35764,7 +35796,8 @@
         "type": "object",
         "required": [
           "detail",
-          "type"
+          "type",
+          "code"
         ],
         "title": "ErrorOut",
         "description": "The body of an error answer of the platform API."
@@ -36643,10 +36676,18 @@
             },
             "type": "array",
             "title": "Detail"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "Always `invalid_request`: the request does not fit the route's parameters or body; `detail` lists each problem."
           }
         },
         "type": "object",
-        "title": "HTTPValidationError"
+        "title": "HTTPValidationError",
+        "required": [
+          "code"
+        ]
       },
       "HealthSignalOut": {
         "properties": {
@@ -39254,6 +39295,37 @@
         ],
         "title": "ModelVersionOut",
         "description": "One model version: the artifact version with its training record.\n\nEverything that names a table is filtered for the reader: a table the reader may not read is left out without a trace, and `restricted` is empty unless the reader may see policies."
+      },
+      "ModelVersionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ModelVersionOut"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "The versions on this page, with their records but without files and features."
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Pass back as `?cursor=` to fetch the next page; `None` on the last page."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "ModelVersionPage",
+        "description": "One page of the versions of a model, newest first."
       },
       "NamespaceCreate": {
         "properties": {

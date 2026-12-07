@@ -324,8 +324,9 @@ class BrowserGuard:
             await receive()
             await send({"type": "websocket.close", "code": 1008})
             return
+        code = "host_not_allowed" if kind == "HostNotAllowed" else "origin_not_allowed"
         response = JSONResponse(
-            {"detail": detail, "type": kind},
+            {"detail": detail, "type": kind, "code": code},
             status_code=status,
             headers={"Cache-Control": "no-store"},
         )

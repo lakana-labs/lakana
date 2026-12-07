@@ -49,6 +49,8 @@ TOO_MANY = "The version records {count} {what}; at most {limit} can be stored wi
 MODEL_CLASS_UNKNOWN = (
     "model_class {value} is not one Lakana restores for format xgboost; it restores {classes}."
 )
+RECORD_INVALID = "model_record_invalid"
+"""The `code` of every refusal of a training record."""
 _NOT_AN_OBJECT = "A model record must be a JSON object with a format."
 _UNKNOWN_FIELD = (
     "A model record has no field {name}; it has format, library, library_version, model_class, "
@@ -247,7 +249,9 @@ def _bounded(count: int, limit: int, what: str) -> None:
         With `TOO_MANY` when `count` is over `limit`.
     """
     if count > limit:
-        raise ValidationError(TOO_MANY.format(count=count, what=what, limit=limit))
+        raise ValidationError(
+            TOO_MANY.format(count=count, what=what, limit=limit), code=RECORD_INVALID
+        )
 
 
 def _optional_text(document: Mapping[str, object], name: str) -> str | None:
@@ -275,7 +279,7 @@ def _optional_text(document: Mapping[str, object], name: str) -> str | None:
         return None
     limit = _MAX_TEXT[name]
     if not _text(value, limit):
-        raise ValidationError(_TEXT.format(what=name, limit=limit))
+        raise ValidationError(_TEXT.format(what=name, limit=limit), code=RECORD_INVALID)
     return str(value)
 
 
@@ -298,7 +302,7 @@ def _format(value: object) -> str:
         With `FORMAT_UNKNOWN` otherwise.
     """
     if value not in MODEL_FORMATS:
-        raise ValidationError(FORMAT_UNKNOWN.format(value=shown(value)))
+        raise ValidationError(FORMAT_UNKNOWN.format(value=shown(value)), code=RECORD_INVALID)
     return str(value)
 
 
@@ -322,20 +326,20 @@ def _features(value: object) -> tuple[FeatureColumn, ...]:
         characters, each once) and a type (the same, or null).
     """
     if not isinstance(value, list):
-        raise ValidationError(_FEATURES)
+        raise ValidationError(_FEATURES, code=RECORD_INVALID)
     _bounded(len(value), MAX_FEATURES, "features")
     features: list[FeatureColumn] = []
     seen: set[str] = set()
     for item in value:
         if not isinstance(item, dict) or item.keys() != {"name", "type"}:
-            raise ValidationError(_FEATURE)
+            raise ValidationError(_FEATURE, code=RECORD_INVALID)
         name, kind = item["name"], item["type"]
         if not _text(name, _MAX_COLUMN):
-            raise ValidationError(_FEATURE_NAME)
+            raise ValidationError(_FEATURE_NAME, code=RECORD_INVALID)
         if kind is not None and not _text(kind, _MAX_COLUMN):
-            raise ValidationError(_FEATURE_TYPE)
+            raise ValidationError(_FEATURE_TYPE, code=RECORD_INVALID)
         if name in seen:
-            raise ValidationError(_FEATURE_TWICE.format(name=shown(name)))
+            raise ValidationError(_FEATURE_TWICE.format(name=shown(name)), code=RECORD_INVALID)
         seen.add(name)
         features.append(FeatureColumn(name, kind))
     return tuple(features)
@@ -382,7 +386,7 @@ def _training_table(value: object) -> TrainingTable:
         With `_TRAINING_TABLE` unless it has exactly its four fields, well formed.
     """
     if not isinstance(value, dict) or value.keys() != _TRAINING_TABLE_FIELDS:
-        raise ValidationError(_TRAINING_TABLE)
+        raise ValidationError(_TRAINING_TABLE, code=RECORD_INVALID)
     table, time = value["table"], value["time"]
     key = _columns(value["key"], empty=False)
     columns = _columns(value["columns"], empty=True)
@@ -396,7 +400,7 @@ def _training_table(value: object) -> TrainingTable:
         or columns is None
         or (time is not None and not _text(time, _MAX_COLUMN))
     ):
-        raise ValidationError(_TRAINING_TABLE)
+        raise ValidationError(_TRAINING_TABLE, code=RECORD_INVALID)
     return TrainingTable(str(table), key, time, columns)
 
 
@@ -420,12 +424,12 @@ def _training_sets(value: object) -> tuple[TrainingRecord, ...]:
         `MAX_TRAINING_TABLES` tables and a parameter of its own.
     """
     if not isinstance(value, list):
-        raise ValidationError(_TRAINING_SETS)
+        raise ValidationError(_TRAINING_SETS, code=RECORD_INVALID)
     _bounded(len(value), MAX_TRAINING_SETS, "training sets")
     records: list[TrainingRecord] = []
     for item in value:
         if not isinstance(item, dict) or item.keys() != _TRAINING_SET_FIELDS:
-            raise ValidationError(_TRAINING_SET)
+            raise ValidationError(_TRAINING_SET, code=RECORD_INVALID)
         parameter, spine, time, tables = (
             item["parameter"],
             item["spine"],
@@ -435,16 +439,19 @@ def _training_sets(value: object) -> tuple[TrainingRecord, ...]:
         if not all(
             _text(text, MAX_SOURCE_NAME) for text in (parameter, spine, time)
         ) or not isinstance(tables, list):
-            raise ValidationError(_TRAINING_SET)
+            raise ValidationError(_TRAINING_SET, code=RECORD_INVALID)
         _bounded(len(tables), MAX_TRAINING_TABLES, "feature tables")
         if any(record.parameter == parameter for record in records):
-            raise ValidationError(_TRAINING_SET_TWICE.format(name=shown(parameter)))
+            raise ValidationError(
+                _TRAINING_SET_TWICE.format(name=shown(parameter)), code=RECORD_INVALID
+            )
         read = tuple(_training_table(t) for t in tables)
         names = [table.table for table in read]
         twice = sorted({name for name in names if names.count(name) > 1})
         if twice:
             raise ValidationError(
-                _TRAINING_TABLE_TWICE.format(name=shown(parameter), table=shown(twice[0]))
+                _TRAINING_TABLE_TWICE.format(name=shown(parameter), table=shown(twice[0])),
+                code=RECORD_INVALID,
             )
         records.append(TrainingRecord(str(parameter), str(spine), str(time), read))
     return tuple(records)
@@ -470,18 +477,18 @@ def _reads(value: object) -> dict[str, tuple[uuid.UUID, ...]]:
         than `MAX_READS` runs in all.
     """
     if not isinstance(value, dict):
-        raise ValidationError(_READS)
+        raise ValidationError(_READS, code=RECORD_INVALID)
     reads: dict[str, tuple[uuid.UUID, ...]] = {}
     count = 0
     for parameter, ids in value.items():
         if not _text(parameter, _MAX_COLUMN) or not isinstance(ids, list):
-            raise ValidationError(_READS)
+            raise ValidationError(_READS, code=RECORD_INVALID)
         count += len(ids)
         _bounded(count, MAX_READS, "reads")
         try:
             reads[parameter] = tuple(uuid.UUID(text) for text in ids)
         except (TypeError, ValueError, AttributeError):
-            raise ValidationError(_READS) from None
+            raise ValidationError(_READS, code=RECORD_INVALID) from None
     return reads
 
 
@@ -509,11 +516,13 @@ def _mapping(value: object, what: str, limit: int) -> dict[str, object]:
         `NAME_PATTERN`.
     """
     if not isinstance(value, dict):
-        raise ValidationError(_MAPPING.format(what=what))
+        raise ValidationError(_MAPPING.format(what=what), code=RECORD_INVALID)
     _bounded(len(value), limit, what)
     for name in value:
         if not isinstance(name, str) or _NAME.match(name) is None:
-            raise ValidationError(NAME_REFUSED.format(what=what[:-1], name=shown(name)))
+            raise ValidationError(
+                NAME_REFUSED.format(what=what[:-1], name=shown(name)), code=RECORD_INVALID
+            )
     return value
 
 
@@ -546,7 +555,7 @@ def _param(name: str, value: object) -> str | int | float | bool:
         return value
     if isinstance(value, str) and len(value) <= MAX_PARAM_TEXT and _visible(value):
         return value
-    raise ValidationError(PARAM_VALUE.format(name=name))
+    raise ValidationError(PARAM_VALUE.format(name=name), code=RECORD_INVALID)
 
 
 def _metric(name: str, value: object) -> float:
@@ -580,7 +589,7 @@ def _metric(name: str, value: object) -> float:
         said = "a text"
     else:
         said = shown(value)
-    raise ValidationError(METRIC_NOT_FINITE.format(name=name, value=said))
+    raise ValidationError(METRIC_NOT_FINITE.format(name=name, value=said), code=RECORD_INVALID)
 
 
 def parse_model_record(document: object) -> ModelRecord:
@@ -605,10 +614,10 @@ def parse_model_record(document: object) -> ModelRecord:
         except through `shown`.
     """
     if not isinstance(document, dict) or "format" not in document:
-        raise ValidationError(_NOT_AN_OBJECT)
+        raise ValidationError(_NOT_AN_OBJECT, code=RECORD_INVALID)
     for name in document:
         if name not in _FIELDS:
-            raise ValidationError(_UNKNOWN_FIELD.format(name=shown(name)))
+            raise ValidationError(_UNKNOWN_FIELD.format(name=shown(name)), code=RECORD_INVALID)
     model_format = _format(document["format"])
     model_class = _optional_text(document, "model_class")
     if model_format == "xgboost" and model_class not in XGBOOST_CLASSES:
@@ -616,7 +625,8 @@ def parse_model_record(document: object) -> ModelRecord:
             MODEL_CLASS_UNKNOWN.format(
                 value="null" if model_class is None else shown(model_class),
                 classes=f"{', '.join(XGBOOST_CLASSES[:-1])} and {XGBOOST_CLASSES[-1]}",
-            )
+            ),
+            code=RECORD_INVALID,
         )
     params = _mapping(document.get("params", {}), "params", MAX_PARAMS)
     metrics = _mapping(document.get("metrics", {}), "metrics", MAX_METRICS)
