@@ -501,10 +501,10 @@ export default function ConnectionForm(props: ConnectionFormProps): JSX.Element 
 }
 
 /**
- * The Edit page's content, under the heading the screen's chunk holds. Where the
- * connection's `actions` lack `update`, it says who may edit it; for a kind this page has no
- * fields for, to someone who may edit it, that the command line edits it (which sends the options as given and lets the
- * server check them); both link back to it, with no form.
+ * The Edit page's content, under the heading the screen's chunk holds. Where the connection's
+ * `actions` lack `update`, it says who may edit it; for a kind this page has no fields for, it
+ * tells someone who may edit it that the command line does (it sends the options as given and
+ * lets the server check them). Both link back to the connection, with no form.
  *
  * @param props - The connection.
  * @param props.connection - The connection as stored.

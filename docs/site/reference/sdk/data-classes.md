@@ -1205,7 +1205,7 @@ One step of a join path (`client.graph.join_path`).
 | `to_name` | `str` | Its dotted name. |
 | `from_columns` | `tuple[str, ...]` | The columns of `from_table` to join on. |
 | `to_columns` | `tuple[str, ...]` | The columns of `to_table` they equal, in the same order. |
-| `direction` | `str` | ``many_to_one`` along the reference, ``one_to_many`` against it. |
+| `direction` | `str` | ``many_to_one`` along the reference, ``one_to_many`` against it. A closed set: a finer cardinality, such as one to one, goes into `fans_out` or a new field, never into `direction`. |
 | `fans_out` | `bool` | `True` for a ``one_to_many`` step: each row of `from_table` may meet many rows. |
 | `from_model_kind` | `str | None` | `from_table`'s declared kind, such as ``fact``. |
 | `from_grain` | `str | None` | Its grain, in your language. |

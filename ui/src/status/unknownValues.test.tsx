@@ -14,6 +14,10 @@ import { runStatusKind, taskStatusKind } from "../jobs/status";
 import { triggerWord } from "../jobs/trigger";
 import "../jobs/jobStrings";
 import { aJobRun, aNotification } from "../test/jobs";
+import { actionWords, roleName, roleSummary, whereText } from "../access/words";
+import { secretUseText } from "../access/secretUse";
+import { kindOrder } from "../catalog/table/layout";
+import { allowedBecause } from "../catalog/table/reasons";
 import { wordFor } from "../i18n/serverWord";
 import { InstanceState } from "./instanceStatus";
 import { ServerState } from "./ServerState";
@@ -106,6 +110,57 @@ describe("values the interface does not know", () => {
     const { container } = render(<InstanceState state={"maintenance" as never} />);
     expect(container.querySelector(".status-glyph-other")).not.toBeNull();
     expect(container).toHaveTextContent("maintenance");
+  });
+
+  it("names a privilege, a role and a securable kind it does not know as sent", () => {
+    const t = i18next.t.bind(i18next);
+
+    expect(actionWords(t, "TRAIN_MODEL" as never)).toBe("TRAIN_MODEL");
+    expect(roleName(t, "STEWARD" as never)).toBe("STEWARD");
+    expect(roleSummary(t, "STEWARD" as never)).toBe("STEWARD");
+    expect(
+      whereText(t, {
+        kind: "CONNECTION" as never,
+        environment: "prod",
+        namespace: null,
+        table: null,
+      }),
+    ).toBe("CONNECTION prod");
+    expect(
+      allowedBecause(
+        {
+          action: "READ_TABLE",
+          allowed: true,
+          reason: null,
+          via: [
+            {
+              kind: "role",
+              role: "STEWARD",
+              group: null,
+              scope: { kind: "CONNECTION", environment: "prod", namespace: null, table: null },
+            },
+          ],
+        } as never,
+        t,
+      ),
+    ).toContain("STEWARD");
+  });
+
+  it("names a secret's use it does not know as sent", () => {
+    const t = i18next.t.bind(i18next);
+
+    expect(
+      secretUseText(t, { use: "model" as never, use_target: "churn", environment: "prod" }),
+    ).toBe("model churn");
+    expect(secretUseText(t, { use: "model" as never, use_target: null, environment: "prod" })).toBe(
+      "model",
+    );
+  });
+
+  it("sorts a lineage kind it does not know after the known ones", () => {
+    expect(kindOrder("table")).toBe(0);
+    expect(kindOrder("model")).toBe(3);
+    expect(kindOrder("constructor")).toBe(3);
   });
 
   it("takes no state from the object prototype", () => {

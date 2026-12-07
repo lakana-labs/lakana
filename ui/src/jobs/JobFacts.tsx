@@ -12,6 +12,7 @@ import type { JobOut, NotifyOut } from "../api/jobs";
 import { HostLink } from "../catalog/table/SourceButton";
 import { useWhen } from "../shell/useWhen";
 import { VisibleText } from "../shell/VisibleText";
+import { wordFor } from "../i18n/serverWord";
 import { Fact } from "./Fact";
 import "./jobStrings";
 import { isWaiting, WaitingLabel } from "./JobWaiting";
@@ -43,7 +44,7 @@ function Notifies({ notify }: { readonly notify: NotifyOut }): JSX.Element {
       : last;
   const sentence = t("jobs.facts.notifiesOn", {
     events,
-    format: t(`jobs.facts.formats.${notify.format}`),
+    format: wordFor(t, `jobs.facts.formats.${notify.format}`, notify.format),
   });
   return (
     <>

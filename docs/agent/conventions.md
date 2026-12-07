@@ -533,8 +533,8 @@ Every value the API sends or accepts is lower snake_case and is declared as an e
 yet declared (#970). A query parameter with a closed set of values (`sort`, `order`, `status`,
 `kind`) is declared as an enum too, and every `limit` has a `maximum`. *(ratchet)*
 
-**The closed exception:** seven enums stay UPPER_SNAKE because they are stored values that access
-files and the interface already use: `Action` (`READ_TABLE`), `AuditEventType` and
+**The upper-case exception:** seven enums stay UPPER_SNAKE because they are stored values that
+access files and the interface already use: `Action` (`READ_TABLE`), `AuditEventType` and
 `AuditEventFilter`, `Role` (`DATA_ENGINEER`), `SecurableKind`, `OwnerOut.kind` and the table
 kind. A value added to one of them stays UPPER; no new UPPER enum is made. The principal type
 follows them: `USER`/`SERVICE_ACCOUNT` wherever a value is sent or accepted (the access file's
@@ -542,16 +542,17 @@ follows them: `USER`/`SERVICE_ACCOUNT` wherever a value is sent or accepted (the
 in phase 2; `cert-authority` stays, as OpenSSH's own word.
 
 Every set of values in an answer is open unless `docs/site/reference/stability.md` ("Open
-lists") names it closed (the principal type, a join step's direction, a raw entry's kind, a
-text's source): a client keeps a value it does not know (#964). A new list likely to grow gets its example row in `docs/site/reference/stability.md` ("Open lists")
-and a case in each client's test (`packages/lakana/tests/test_open_values.py`,
+lists") names it closed (the principal type, a join step's direction, a raw entry's kind): a
+client keeps a value it does not know (#964). A new list likely to grow gets its example row
+there and a case in each client's test (`packages/lakana/tests/test_open_values.py`,
 `packages/lakana/tests/cli/test_open_values_cmd.py`, `ui/src/status/unknownValues.test.tsx`); the
 SDK types it `str`, the CLI takes it as a plain string option, and the interface maps it with
 `statusOf` (a state), `wordFor` (a word) or an `Object.hasOwn` check, never a bare
 ``t(`…${value}`)`` or `MAP[value]`. `ui/scripts/open-values.test.ts` is the ratchet: it counts
-those two lookups per file against `ui/scripts/open-values-baseline.json` and fails on a new one;
-a lookup of the interface's own values (a tab, an area) goes into the baseline with
-`UPDATE_OPEN_VALUES=1` and a reason in the pull request.
+the lookups keyed by a value that no guard wraps, line by line, against
+`ui/scripts/open-values-baseline.json`, and fails on a new one; a lookup of the interface's own
+values (a tab, an area) goes into the baseline with `UPDATE_OPEN_VALUES=1` and a reason in the
+pull request. The lookups the baseline holds are audited in #998.
 
 ### Status codes
 

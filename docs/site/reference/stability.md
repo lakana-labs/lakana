@@ -233,16 +233,14 @@ These are the open lists most likely to grow, as examples:
 | Device sign-in | `state` of a poll of `lakana login --device`'s sign-in |
 | Error codes | `code` of an error answer ([REST API](rest-api.md)) |
 
-**Closed sets.** These never gain a value within a major version, because Lakana's model of
-access and of names rests on them:
+**Closed sets.** These never gain a value within a major version:
 
 - the principal type: `USER` and `SERVICE_ACCOUNT` wherever a value is sent (`type` of a
   principal, a session and `whoami`, `kind` of an owner), and `user` and `service` as a subject's
   `principal_type`;
-- a join step's `direction`: `many_to_one` and `one_to_many`;
-- an entry of a raw folder: `kind` `folder` or `file`;
-- where a label or description comes from: `label_source` and `description_source`, `project` or
-  `edited`.
+- a join step's `direction`: `many_to_one` and `one_to_many` (a finer cardinality goes into
+  `fans_out` or a new field);
+- an entry of a raw folder: `kind` `folder` or `file`.
 
 The other values written in upper case keep that casing but are open: roles, privileges
 (`Action`), audit event types, securable kinds and table kinds may each gain a value.

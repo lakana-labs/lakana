@@ -3495,7 +3495,9 @@ class JoinStep:
     to_columns
         The columns of `to_table` they equal, in the same order.
     direction
-        ``many_to_one`` along the reference, ``one_to_many`` against it.
+        ``many_to_one`` along the reference, ``one_to_many`` against it. A closed set: a finer
+        cardinality, such as one to one, goes into `fans_out` or a new field, never into
+        `direction`.
     fans_out
         `True` for a ``one_to_many`` step: each row of `from_table` may meet many rows.
     from_model_kind

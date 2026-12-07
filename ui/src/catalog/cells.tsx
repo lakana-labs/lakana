@@ -16,7 +16,8 @@ import { wordFor } from "../i18n/serverWord";
 
 /**
  * The word for what a table is: its modelling kind (`Fact`) when it has one, else its entry kind
- * (`Table`, `View`); an entry kind a newer server sends is its code, hidden characters marked.
+ * (`Table`, `View`); a kind a newer server sends, of either, is its code, hidden characters
+ * marked.
  *
  * @param t - The translation function.
  * @param kind - The entry kind, such as `TABLE`.
@@ -25,7 +26,7 @@ import { wordFor } from "../i18n/serverWord";
  */
 export function kindWord(t: TFunction, kind: string, modelKind: string | null): string {
   const entry = wordFor(t, `catalog.kind.${kind}`, kind);
-  return modelKind === null ? entry : wordFor(t, `catalog.modelKind.${modelKind}`, entry);
+  return modelKind === null ? entry : wordFor(t, `catalog.modelKind.${modelKind}`, modelKind);
 }
 
 /**

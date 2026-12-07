@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import i18next from "i18next";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
@@ -180,6 +180,11 @@ describe("JobFacts", () => {
     renderFacts(aJob({ notify: { format: "teams", events: ["failed", "later_event"] } }));
     expect(fact("Notifies")).toHaveTextContent("Notifies on failure and later_event · Teams");
     expect(fact("Notifies")).not.toHaveTextContent("secret");
+    cleanup();
+
+    // A format a newer server adds shows as sent (#964).
+    renderFacts(aJob({ notify: { format: "discord" as never, events: ["failed"] } }));
+    expect(fact("Notifies")).toHaveTextContent("Notifies on failure · discord");
   });
 
   it("puts Send a test beside where the job notifies", () => {
