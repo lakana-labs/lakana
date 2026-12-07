@@ -7,9 +7,12 @@ import type { HealthSummaryOut } from "../api";
 import type { RunStatus, TaskStatus } from "../api/jobs";
 import { HealthWord } from "../catalog/HealthWord";
 import { kindWord } from "../catalog/cells";
+import { DeliveryState } from "../jobs/delivery";
 import { RunCells } from "../jobs/RunCells";
-import { runStatusKind, taskStatusKind } from "../jobs/status";
-import { aJobRun } from "../test/jobs";
+import { RunRow } from "../jobs/RunRow";
+import { runStatusKind, taskStatusKind, triggerWord } from "../jobs/status";
+import "../jobs/jobStrings";
+import { aJobRun, aNotification } from "../test/jobs";
 import { statusOf } from "./status";
 
 // A list of values that will grow is open (#964): a newer server may send a status, kind or word
@@ -36,6 +39,36 @@ describe("values the interface does not know", () => {
     expect(pill).toHaveClass("pill-neutral");
     expect(pill?.querySelector(".status-glyph-other")).not.toBeNull();
     expect(screen.queryByText(/^status\./)).toBeNull();
+  });
+
+  it("shows an unknown notification state by its code", () => {
+    const notification = aNotification({ state: "suppressed" as never, attempts: 0 });
+    const { container } = render(<DeliveryState notification={notification} />);
+
+    const pill = container.querySelector(".status-label");
+    expect(pill).toHaveTextContent("suppressed");
+    expect(pill).toHaveClass("pill-neutral");
+    expect(pill?.querySelector(".status-glyph-other")).not.toBeNull();
+    expect(screen.queryByText(/jobs\.notify/)).toBeNull();
+  });
+
+  it("shows an unknown run trigger by its code", () => {
+    const t = i18next.t.bind(i18next);
+    const run = aJobRun({ trigger: "table_changed" as never, job: "daily" });
+    render(
+      <MemoryRouter>
+        <table>
+          <tbody>
+            <RunRow run={run} />
+          </tbody>
+        </table>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText("table_changed")).toBeInTheDocument();
+    expect(screen.queryByText(/jobs\.trigger/)).toBeNull();
+    expect(triggerWord(t, "schedule")).toBe("Schedule");
+    expect(triggerWord(t, "table\u202echanged")).toBe("tableU+202Echanged");
   });
 
   it("draws an unknown task status as other, and the known ones as before", () => {

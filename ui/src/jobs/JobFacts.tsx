@@ -18,6 +18,7 @@ import { isWaiting, WaitingLabel } from "./JobWaiting";
 import { deploysPath, jobRunPath } from "./paths";
 import { describeSchedule } from "./schedule";
 import { SendTest } from "./SendTest";
+import { triggerWord } from "./status";
 
 /** The events a job's `notify:` can name, which have words of their own. */
 const EVENTS = ["failed", "recovered", "columns_changed", "health"];
@@ -170,7 +171,7 @@ export function JobFacts({ environment, job }: JobFactsProps): JSX.Element {
                 ? t("jobs.waiting.sinceAt", { when: when(job.waiting_since) })
                 : t("jobs.waiting.since", {
                     when: when(job.waiting_since),
-                    trigger: t(`jobs.trigger.${job.waiting_trigger}`),
+                    trigger: triggerWord(t, job.waiting_trigger),
                   })}
             </>
           )}

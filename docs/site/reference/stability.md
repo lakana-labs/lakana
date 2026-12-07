@@ -214,18 +214,24 @@ reads them keeps a value it does not know instead of failing on it:
 | Why a task failed | `failure.code` |
 | Kinds of run and of task | `kind` of a run and of its tasks |
 | Job states and trigger kinds | `state` of a job; `kind` of each of its `triggers` |
+| What started a run | `trigger` of a run and of a waiting start; `last_run_trigger` and `waiting_trigger` of a job (`schedule`, `api`, `manual`, `deploy` today) |
 | Table kinds and states | `kind` and `state` of a table (`state` is `published`, `not_published` or `kept` today) |
+| Declared model kinds | `model_kind` of a table in a list, a search hit and a graph node; `kind` of a table's `model` (`fact`, `dimension`, `wide`, `staging`, `feature` today) |
+| Search result kinds | `kind` of a search hit and of a kind's group in the counts |
+| Graph node and edge kinds | `kind` of a node and of an edge of the catalog graph (`client.graph`) |
 | Audit event types | `event_type` of an audit event |
 | Notification event types and states | `event` and `state` of a job's notification |
 | Connection kinds | `kind` of a connection |
 | Model formats and input kinds | `format` of a model version; `kind` of each of its `inputs` |
 | Health signals and their words | `signal` and `state` of a health signal; `state` of a health summary |
 | Needs your attention | `kind` of an item of the home page's attention list |
+| Device sign-in | `state` of a poll of `lakana login --device`'s sign-in |
+| Error codes | `code` of an error answer ([REST API](rest-api.md)) |
 
 Lakana's own clients keep to it: the [Python SDK](sdk/index.md) keeps such a value as the server
 sent it, a plain string; the command line prints it as sent, in table and JSON output, and passes
-a value of an open list it does not know on to the server (`lakana search --kind`, `lakana audit
-list --kind`, `lakana connection create --kind`); the web interface shows it by its code, beside a
+a value of an open list it does not know on to the server (`lakana search --kind` and
+`--model-kind`, `lakana audit list --kind`, `lakana connection create --kind`); the web interface shows it by its code, beside a
 neutral glyph, or as the fallback a list documents (a failure code it does not know reads as
 `internal`, [Why did it fail](why-did-it-fail.md)). A value a client sends (a new kind of connection, say) is still checked by the
 server, which refuses one it does not know in words.

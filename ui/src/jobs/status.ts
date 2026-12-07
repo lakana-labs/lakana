@@ -3,7 +3,10 @@
  *
  * @packageDocumentation
  */
+import type { TFunction } from "i18next";
+
 import { ACTIVE_RUN_STATUSES, type RunOut, type RunStatus, type TaskStatus } from "../api/jobs";
+import { markedText } from "../shell/VisibleText";
 import { statusOf, type StatusKind } from "../status/status";
 
 /** The state of each run status the interface knows. */
@@ -90,4 +93,16 @@ export const FAILURE_CODES: readonly string[] = [
  */
 export function failureCode(code: string): string {
   return FAILURE_CODES.includes(code) ? code : "internal";
+}
+
+/**
+ * The word for what started a run (`schedule`, `api`, `manual`, `deploy`, or `none` for a run
+ * of no job); a trigger a newer server sends is its code, hidden characters marked.
+ *
+ * @param t - The translation function.
+ * @param trigger - The trigger.
+ * @returns The word.
+ */
+export function triggerWord(t: TFunction, trigger: string): string {
+  return t(`jobs.trigger.${trigger}`, { defaultValue: markedText(trigger) });
 }

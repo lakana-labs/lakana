@@ -875,7 +875,7 @@ describe("ConnectionForm, edit", () => {
 
     expect(
       await screen.findByText(
-        "This connection is of kind kafka, which this version of Lakana does not know, so it cannot be edited here. Upgrade Lakana to edit it.",
+        "This connection is of kind kafka, which this page has no fields for, so it cannot be edited here. Change it with the command line: lakana connection update crm --env prod, with the options the kind takes.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Back to crm" })).toHaveAttribute(

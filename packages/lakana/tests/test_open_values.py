@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+import httpx
 import pytest
 from test_models_resource import _VERSION
 from test_resources_connections import _ANSWER as _CONNECTION
@@ -18,8 +19,11 @@ from test_resources_data import _HEALTH_BODY, _SIGNAL_BODY
 from test_resources_jobs import _JOB, _RUN
 from test_runs_resource import _TASK
 
+from lakana._models import SearchHit, known_fields
+from lakana.errors import LakanaError, raise_for_response
 from lakana.resources.audit_events import _audit_event_from_json
 from lakana.resources.connections import _connection_from_json
+from lakana.resources.graph import _page_from_json as _graph_page_from_json
 from lakana.resources.jobs import job_from_json
 from lakana.resources.models import model_version_from_json
 from lakana.resources.queries import _status_from_json
@@ -58,6 +62,29 @@ _TABLE: dict[str, Any] = {
     "metadata_location": None,
     "schema": [],
 }
+_NODE: dict[str, Any] = {"id": "n1", "kind": _UNKNOWN, "name": "gold.sales", "distance": 0}
+_EDGE: dict[str, Any] = {"kind": _UNKNOWN, "source": "n1", "target": "n1"}
+_HIT: dict[str, Any] = {"kind": _UNKNOWN, "name": "gold.sales", "matched": "name"}
+
+
+def _error_code() -> str | None:
+    """Read the `code` of an error answer that carries one this SDK does not know.
+
+    Returns
+    -------
+    str or None
+        The code the raised error keeps.
+    """
+    answer = httpx.Response(
+        409,
+        json={"detail": "Something new.", "code": _UNKNOWN},
+        request=httpx.Request("GET", "http://api.example/x"),
+    )
+    with pytest.raises(LakanaError) as raised:
+        raise_for_response(answer)
+    return raised.value.code
+
+
 _INPUT = {"parameter": "train", "name": "silver.customers", "snapshots": {}, "version": None}
 
 _CASES: dict[str, tuple[Callable[[], object], Callable[[Any], object]]] = {
@@ -84,6 +111,31 @@ _CASES: dict[str, tuple[Callable[[], object], Callable[[Any], object]]] = {
         lambda q: q.status,
     ),
     "job state": (lambda: job_from_json({**_JOB, "state": _UNKNOWN}), lambda j: j.state),
+    "run trigger": (lambda: run_from_json({**_RUN, "trigger": _UNKNOWN}), lambda r: r.trigger),
+    "job last run trigger": (
+        lambda: job_from_json({**_JOB, "last_run_trigger": _UNKNOWN}),
+        lambda j: j.last_run_trigger,
+    ),
+    "job waiting trigger": (
+        lambda: job_from_json({**_JOB, "waiting_trigger": _UNKNOWN}),
+        lambda j: j.waiting_trigger,
+    ),
+    "graph node kind": (
+        lambda: _graph_page_from_json({"nodes": [_NODE], "edges": [], "next_cursor": None}),
+        lambda p: p[0][0].kind,
+    ),
+    "graph node model kind": (
+        lambda: _graph_page_from_json(
+            {"nodes": [{**_NODE, "model_kind": _UNKNOWN}], "edges": [], "next_cursor": None}
+        ),
+        lambda p: p[0][0].model_kind,
+    ),
+    "graph edge kind": (
+        lambda: _graph_page_from_json({"nodes": [], "edges": [_EDGE], "next_cursor": None}),
+        lambda p: p[1][0].kind,
+    ),
+    "search hit kind": (lambda: SearchHit(**known_fields(SearchHit, _HIT)), lambda h: h.kind),
+    "error code": (_error_code, lambda code: code),
     "job trigger kind": (
         lambda: job_from_json({**_JOB, "triggers": [{"kind": _UNKNOWN}]}),
         lambda j: j.triggers[0].kind,

@@ -502,9 +502,9 @@ export default function ConnectionForm(props: ConnectionFormProps): JSX.Element 
 
 /**
  * The Edit page's content, under the heading the screen's chunk holds. Where the
- * connection's `actions` lack `update`, it says who may edit it, and for a kind this version
- * does not know (a newer release's), that it cannot be edited here; both link back to it, with
- * no form.
+ * connection's `actions` lack `update`, it says who may edit it, and for a kind this page has no
+ * fields for, that the command line edits it (which sends the options as given and lets the
+ * server check them); both link back to it, with no form.
  *
  * @param props - The connection.
  * @param props.connection - The connection as stored.
@@ -522,7 +522,11 @@ function EditConnection({ connection }: EditFormProps): JSX.Element {
       <p>
         {known
           ? t("connections.form.noUpdate", { environment: markedText(environment) })
-          : t("connections.form.unknownKind", { kind: markedText(connection.kind) })}
+          : t("connections.form.unknownKind", {
+              kind: markedText(connection.kind),
+              name: markedText(name),
+              environment: markedText(environment),
+            })}
       </p>
       <Link className="button" to={connectionPath(environment, name)}>
         {t("connections.form.backTo", { name: markedText(name) })}

@@ -33,7 +33,7 @@ import { jobRunPath, taskPath } from "./paths";
 import { PollProblem } from "./PollProblem";
 import { Reading } from "./Reading";
 import { CancelRunButton, ResumeRunButton } from "./RunControls";
-import { isActive, runStatusKind } from "./status";
+import { isActive, runStatusKind, triggerWord } from "./status";
 import { TaskRow } from "./TaskRow";
 import { type ListSortSpec, sortRows } from "../shell/listSort";
 import { SortHeader } from "../shell/SortHeader";
@@ -104,7 +104,7 @@ function RunBody({ environment, run, controls, level }: RunBodyProps): JSX.Eleme
         <Fact term={t("jobs.run.state")}>
           <StatusLabel kind={runStatusKind(run.status)} value={run.status} />
         </Fact>
-        <Fact term={t("jobs.run.trigger")}>{t(`jobs.trigger.${run.trigger ?? "none"}`)}</Fact>
+        <Fact term={t("jobs.run.trigger")}>{triggerWord(t, run.trigger ?? "none")}</Fact>
         <Fact term={t("jobs.run.started")}>
           {run.started_at === null ? t("jobs.run.notStarted") : when(run.started_at)}
         </Fact>

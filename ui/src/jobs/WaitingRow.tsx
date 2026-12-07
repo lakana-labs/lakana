@@ -19,6 +19,7 @@ import { jobPath, jobRunPath } from "./paths";
 import { type Period, sinceOf } from "./period";
 import { readJobsOf } from "./readJobsOf";
 import "./runStrings";
+import { triggerWord } from "./status";
 
 /** The filters of the Runs tab that a waiting start is held against. */
 export interface WaitingFilter {
@@ -142,7 +143,7 @@ export function WaitingRow({ job }: WaitingRowProps): JSX.Element {
         {job.waiting_trigger === null ? (
           <Unknown words={t("jobs.waiting.unknown")} />
         ) : (
-          t(`jobs.trigger.${job.waiting_trigger}`)
+          triggerWord(t, job.waiting_trigger)
         )}
       </td>
       <td>

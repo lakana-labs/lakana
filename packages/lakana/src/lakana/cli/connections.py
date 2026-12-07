@@ -316,8 +316,9 @@ def _secret_values(
     key = single_key(kind, auth)
     if key is None and kind not in KIND_OPTIONS:
         raise CliError(
-            f"--password-stdin: this lakana does not know which key kind {_output.inline(kind)} "
-            "keeps its secret under; pass the secret as a JSON object with --values-stdin"
+            f"--password-stdin: kind {_output.inline(kind)} is not one this lakana knows "
+            f"({', '.join(KIND_OPTIONS)}); check its spelling, or for a kind a newer server "
+            "added, pass the secret as a JSON object with --values-stdin"
         )
     if key is None:
         raise CliError(

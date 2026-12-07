@@ -190,7 +190,7 @@ def test_a_connection_kind_this_release_does_not_list_is_created(tmp_path: Path)
 
 
 def test_a_connection_of_an_unknown_kind_takes_its_secret_as_values(tmp_path: Path) -> None:
-    """`--password-stdin` needs the kind's key, so an unknown kind names the way that works."""
+    """`--password-stdin` needs the kind's key: an unknown kind names the known ones and the way."""
     api = FakeApi()
 
     result = invoke(
@@ -209,7 +209,8 @@ def test_a_connection_of_an_unknown_kind_takes_its_secret_as_values(tmp_path: Pa
     assert result.exit_code == 2
     assert api.requests == []
     assert (
-        "--password-stdin: this lakana does not know which key kind kafka keeps its secret "
-        "under; pass the secret as a JSON object with --values-stdin"
+        "--password-stdin: kind kafka is not one this lakana knows (postgresql, mariadb, "
+        "sqlite-file, http, s3, gcs, azure, directory, tcp); check its spelling, or for a kind "
+        "a newer server added, pass the secret as a JSON object with --values-stdin"
         in " ".join(result.stderr.split())
     )
