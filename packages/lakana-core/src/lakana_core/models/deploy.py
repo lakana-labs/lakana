@@ -242,9 +242,9 @@ class DeployRun(Base):
     rollback, a failed deploy, a deploy that left the project version as it was, and a run
     written before the column existed."""
     pointer_moves_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    """The model pointers a deploy moved, or a dry run would move, one entry per move:
+    """The model pointers a deploy or rollback moved, or a dry run would move, one per move:
     ``{"model", "pointer", "from", "to", "change"}`` (`lakana_core.ml.pointers.PointerMove`).
-    `None` for a run that moved none, a rollback, a failed run and a run written before the
+    `None` for a run that moved none, a failed run and a run written before the
     column existed."""
     job_version_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("job_versions.id", ondelete="SET NULL"), nullable=True

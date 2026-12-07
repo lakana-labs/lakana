@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -11,9 +13,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from test_projects_deploys import _claimed, _python, _read_environment_only, _repo, env
 
-from lakana_core.auth import AllowAllAuthorization, PrincipalRef
+from lakana_core.auth import Action, AllowAllAuthorization, PrincipalRef, SecurableKind
 from lakana_core.errors import ConflictError
 from lakana_core.grants.authorization import GrantAuthorization
+from lakana_core.grants.service import GrantService
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.ml.pointers import (
     PointerChange,
@@ -23,10 +26,14 @@ from lakana_core.ml.pointers import (
     same_version_warnings,
 )
 from lakana_core.models import (
+    ArtifactVersion,
     AuditEvent,
     AuditEventType,
     DeployKind,
     DeployRun,
+    DeployStatus,
+    Environment,
+    EnvironmentDeployment,
     JobVersion,
     MlModelPointer,
     Repository,
@@ -496,10 +503,11 @@ def test_a_pointers_project_deploys_its_manifest_version() -> None:
 
 def test_moves_are_planned_in_order_and_ignore_what_stands() -> None:
     assert plan_moves(
-        {"b.m": {"champion": 2}, "a.m": {"x": 1, "y": 4}},
-        {("a.m", "x"): 1, ("a.m", "y"): 3, ("c.m", "z"): 9, ("d.m", "q"): 1},
-        [("c.m", "z")],
+        {"b.m": {"champion": 2}, "a.m": {"x": 1, "y": 4, "w": 7}},
+        {("a.m", "x"): 1, ("a.m", "y"): 3, ("a.m", "w"): 7, ("c.m", "z"): 9, ("d.m", "q"): 1},
+        [("a.m", "x"), ("a.m", "y"), ("c.m", "z")],
     ) == [
+        PointerMove(model="a.m", pointer="w", before=7, after=7, change=PointerChange.CLAIMED),
         PointerMove(model="a.m", pointer="y", before=3, after=4, change=PointerChange.MOVED),
         PointerMove(
             model="b.m", pointer="champion", before=None, after=2, change=PointerChange.SET
@@ -598,3 +606,183 @@ def test_a_deployer_who_may_not_read_the_model_learns_nothing_of_its_versions(
     stored_model_version(session, "dev", _MODEL, 7)
     hidden = service.pointer_issues(reader, "dev", [_trains()], {_MODEL: {"champion": 7}})
     assert [i.message for i in unknown] == [i.message for i in hidden] == [_MISSING]
+
+
+def _rollback(session: Session, p: PrincipalRef, repo: Repository) -> DeployRun:
+    """Roll `repo` back to its previous project version, as the worker does.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    p
+        Who rolls back.
+    repo
+        The repository.
+
+    Returns
+    -------
+    DeployRun
+        The finished rollback.
+    """
+    service = DeployService(session, AllowAllAuthorization())
+    view = service.submit(
+        p, "dev", repository=repo.name, kind=DeployKind.ROLLBACK, to_previous=True
+    )
+    run = _claimed(session, session.get(DeployRun, view.id))
+    service.execute_rollback(p, run, worker_id="w1")
+    return run
+
+
+def test_a_rollback_restores_the_pointers_of_its_target(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """Moved back, removed, recorded and audited with the target's commit."""
+    for version in (3, 5):
+        stored_model_version(session, "dev", _MODEL, version)
+    repo = _repo(session)
+    first = _deploy(session, principal, repo, "a" * 40, {_MODEL: {"champion": 3}})
+    _deploy(session, principal, repo, "b" * 40, {_MODEL: {"champion": 5, "challenger": 3}})
+    run = _rollback(session, principal, repo)
+    assert run.status is DeployStatus.SUCCEEDED
+    assert moves_from_json(run.pointer_moves_json) == (
+        PointerMove(
+            model=_MODEL, pointer="challenger", before=3, after=None, change=PointerChange.REMOVED
+        ),
+        PointerMove(
+            model=_MODEL, pointer="champion", before=5, after=3, change=PointerChange.MOVED
+        ),
+    )
+    assert _rows(session) == [(3, False), (5, False), (3, True)]
+    assert _rows(session, "challenger") == [(3, False)]
+    standing = session.scalars(
+        select(MlModelPointer).where(MlModelPointer.replaced_at.is_(None))
+    ).one()
+    assert standing.job_version_id == first.job_version_id
+    assert [(d["change"], d["commit_sha"]) for d in _moved(session)[-2:]] == [
+        ("removed", "a" * 40),
+        ("moved", "a" * 40),
+    ]
+
+
+def test_a_rollback_to_a_version_without_pointers_removes_them(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    stored_model_version(session, "dev", _MODEL, 3)
+    repo = _repo(session)
+    _deploy(session, principal, repo, "a" * 40, None)
+    _deploy(session, principal, repo, "b" * 40, {_MODEL: {"champion": 3}})
+    run = _rollback(session, principal, repo)
+    assert [m.change for m in moves_from_json(run.pointer_moves_json)] == [PointerChange.REMOVED]
+    assert _rows(session) == [(3, False)]
+
+
+_ROLLBACK_REFUSED = (
+    "The rollback to aaaaaaaaaaaa restores the model pointers of that commit's lakana.yaml, and "
+    "one of them cannot be restored, so nothing was rolled back. Deploy a commit whose pointers "
+    "name live versions of models this repository trains, or roll back to another version."
+)
+
+
+@pytest.mark.parametrize("why", ["deleted", "damaged"])
+def test_a_rollback_whose_pointers_cannot_be_restored_is_refused_whole(
+    session: Session, env: None, principal: PrincipalRef, why: str
+) -> None:
+    """The deployment, the pointers and the audit stay as they were.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    env
+        The `dev` environment.
+    principal
+        The admin.
+    why
+        The target's version was deleted since, or its recorded pointers do not validate.
+    """
+    for version in (3, 5):
+        stored_model_version(session, "dev", _MODEL, version)
+    repo = _repo(session)
+    first = _deploy(session, principal, repo, "a" * 40, {_MODEL: {"champion": 3}})
+    second = _deploy(session, principal, repo, "b" * 40, {_MODEL: {"champion": 5}})
+    if why == "deleted":
+        row = session.scalars(select(ArtifactVersion).where(ArtifactVersion.version == 3)).one()
+        row.deleted_at = datetime.now(UTC)
+        expected = [_ROLLBACK_REFUSED, _MISSING.replace("version 7", "version 3")]
+    else:
+        target = session.get(JobVersion, first.job_version_id)
+        assert target is not None
+        target.manifest_json = {**target.manifest_json, "models": {"pointers": {_MODEL: 0}}}
+        expected = [
+            _ROLLBACK_REFUSED,
+            "The pointers this project version recorded cannot be read; deploy its commit again "
+            "instead.",
+        ]
+    session.commit()
+    events = len(_moved(session))
+    with pytest.raises(ProjectValidationError) as caught:
+        _rollback(session, principal, repo)
+    assert [i.message for i in caught.value.issues] == expected
+    deployment = session.scalars(select(EnvironmentDeployment)).one()
+    assert deployment.current_job_version_id == second.job_version_id
+    assert _rows(session) == [(3, False), (5, True)]
+    assert len(_moved(session)) == events
+
+
+def test_a_pointer_another_repository_set_is_claimed_by_the_one_that_names_it(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """A standing pointer from elsewhere, named at its version: claimed, then removable."""
+    stored_model_version(session, "dev", _MODEL, 3)
+    environment = session.scalars(select(Environment).where(Environment.name == "dev")).one()
+    artifact = session.scalars(select(ArtifactVersion.artifact_id)).first()
+    assert artifact is not None
+    session.add(
+        MlModelPointer(
+            id=uuid.uuid4(),
+            environment_id=environment.id,
+            artifact_id=artifact,
+            pointer="champion",
+            version=3,
+            job_version_id=uuid.uuid4(),  # a project version that is gone
+            commit_sha="f" * 40,
+            set_at=datetime(2026, 1, 1, tzinfo=UTC),
+        )
+    )
+    session.commit()
+    repo = _repo(session)
+    taken = _deploy(session, principal, repo, "a" * 40, {_MODEL: {"champion": 3}})
+    assert moves_from_json(taken.pointer_moves_json) == (
+        PointerMove(
+            model=_MODEL, pointer="champion", before=3, after=3, change=PointerChange.CLAIMED
+        ),
+    )
+    standing = session.scalars(
+        select(MlModelPointer).where(MlModelPointer.replaced_at.is_(None))
+    ).one()
+    assert standing.job_version_id == taken.job_version_id
+    dropped = _deploy(session, principal, repo, "b" * 40, None)
+    assert [m.change for m in moves_from_json(dropped.pointer_moves_json)] == [
+        PointerChange.REMOVED
+    ]
+
+
+def test_a_reader_who_may_not_read_the_model_is_shown_none_of_its_moves(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    stored_model_version(session, "dev", _MODEL, 3)
+    run = _deploy(session, principal, _repo(session), "a" * 40, {_MODEL: {"champion": 3}})
+    service = DeployService(session, GrantAuthorization(session))
+    reader = _read_environment_only(session, principal)
+    assert service.get(reader, "dev", run.id).pointer_moves == ()
+    GrantService(session, AllowAllAuthorization()).grant(
+        principal,
+        principal="reader",
+        action=Action.READ_TABLE,
+        kind=SecurableKind.TABLE,
+        environment="dev",
+        namespace="gold",
+        table="m",
+    )
+    assert [m.pointer for m in service.get(reader, "dev", run.id).pointer_moves] == ["champion"]

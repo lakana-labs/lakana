@@ -236,8 +236,10 @@ def _moved(move: PointerMove) -> str:
     Returns
     -------
     str
-        ``set to 3``, ``3 → 5`` or ``removed (was 3)``.
+        ``set to 3``, ``3 → 5``, ``3, now set by this repository`` or ``removed (was 3)``.
     """
+    if move.from_version is not None and move.from_version == move.to_version:
+        return f"{move.to_version}, now set by this repository"
     if move.from_version is None:
         return f"set to {move.to_version}"
     if move.to_version is None:
@@ -783,10 +785,61 @@ def undeploy(ctx: typer.Context, repo: _REPO = None, env: _ENV = None, yes: _YES
     state = state_of(ctx)
     repository = resolve_repository(repo)
     environment = resolve_environment(state, env)
-    confirm(state, f"Undeploy {repository} from {environment}?", yes)
+    pointers = _pointer_lines(state, environment, repository)
+    removes = (
+        f" This removes its model pointers ({', '.join(pointers)}); a scoring asset that reads one "
+        "of them by name fails until a deploy sets it again."
+        if pointers
+        else ""
+    )
+    confirm(state, f"Undeploy {repository} from {environment}?{removes}", yes)
     state.client().deployments.undeploy(environment, repository)
     _output.done(
         state, f"Undeployed {_output.inline(repository)} from {_output.inline(environment)}"
+    )
+    if pointers and state.output != "json":
+        typer.echo(f"Removed model pointers: {', '.join(pointers)}", err=True)
+
+
+def _pointer_lines(state: CliState, environment: str, repository: str) -> list[str]:
+    """Name the model pointers an undeploy removes: those of the current project version.
+
+    The undeploy answers 204 without a body, so the pointers are read before it, from the
+    `models.pointers` its project version recorded. Anything that cannot be read names none.
+
+    Parameters
+    ----------
+    state
+        The CLI state.
+    environment
+        Environment name.
+    repository
+        Repository name.
+
+    Returns
+    -------
+    list of str
+        ``gold.churn_model champion (3)`` per pointer, sorted; empty when there are none.
+    """
+    client = state.client()
+    try:
+        current = next(
+            (d for d in client.deployments.list(environment) if d.repository == repository), None
+        )
+        if current is None:
+            return []
+        manifest = client.project_versions.get(environment, current.project_version_id).manifest
+    except LakanaError:
+        return []
+    models = manifest.get("models")
+    pointers = models.get("pointers") if isinstance(models, dict) else None
+    if not isinstance(pointers, dict):
+        return []
+    return sorted(
+        f"{_output.inline(str(model))} {_output.inline(str(name))} ({version})"
+        for model, named in pointers.items()
+        if isinstance(named, dict)
+        for name, version in named.items()
     )
 
 

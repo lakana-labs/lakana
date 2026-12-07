@@ -353,15 +353,33 @@ Model pointers:
 
 Each move is one `MODEL_POINTER_MOVED` audit event ([Audit events](#audit-events)), and the
 deploy's answer has them as `pointer_moves`: `{model, pointer, from, to, change}`, where `change`
-is `set`, `moved` or `removed` (an open list; a client keeps a value it does not know). A deploy
-that moves nothing records nothing.
+is `set`, `moved`, `removed` or `claimed` (an open list; a client keeps a value it does not know).
+`lakana deploy --output json` prints the same names. A move of a model you may not read is left
+out of the answer, as an adopted table you may not read is. A deploy that moves nothing records
+nothing.
+
+A pointer belongs to the repository whose `lakana.yaml` holds it. When a model moves to another
+repository and that repository names a pointer on the version it already stands on, the pointer
+is `claimed`: it stays where it is, and from then on only the new repository moves or removes it.
 
 A pointer is removed when the repository's `lakana.yaml` no longer names it, when its model leaves
-the project, and when the repository is undeployed from the environment. `lakana rollback` does not
-move pointers: it returns to an earlier project version without reading `lakana.yaml` again, and
-the pointers stay where the last deploy put them. To move them back, revert the commit and deploy.
-Pointers are read only from the `lakana.yaml` of the commit being deployed, never from a stored
-project version.
+the project, and when the repository is undeployed from the environment. `lakana undeploy` names
+the pointers it removes, in its question and after it. Once a pointer is removed, a scoring asset of
+another repository that reads it by name fails until a deploy sets it again.
+
+**Rolling back.** `lakana rollback` restores the pointers of the commit it rolls back to, as a
+deploy of that commit would: from the pointers that commit's deploy recorded from its
+`lakana.yaml`. The same checks apply, the moves are recorded and audited (with that commit), and
+the rollback's answer and `lakana rollback` show them, so the pointers always match the deployed
+commit. A pointer that can no longer be restored, because its version was deleted since or the
+model is no longer trained there, refuses the whole rollback, and nothing moves:
+
+``The rollback to 3f2a9c1e0b7d restores the model pointers of that commit's lakana.yaml, and one
+of them cannot be restored, so nothing was rolled back. Deploy a commit whose pointers name live
+versions of models this repository trains, or roll back to another version.``
+
+followed by the pointer's own message. Pointers are never read from a manifest that a client
+sends.
 
 **A pointed version is kept.** A version a pointer names cannot be deleted by hand: ``Version 3 of
 gold.churn_model is the `champion` in prod; move the pointer in lakana.yaml and deploy before
@@ -553,7 +571,8 @@ its record can be read, but its file can no longer be downloaded. Its rows in
 the model removes its records with it; the two tables stay until they are dropped as orphans.
 
 A version a [pointer](#pointers) names is neither deleted by hand nor pruned by `keep_versions`
-until a deploy moves the pointer away.
+until a deploy moves the pointer away. Dropping the model removes its pointers and their history
+with it; the `MODEL_POINTER_MOVED` events in the audit log stay.
 
 ## Error codes
 
@@ -625,7 +644,7 @@ Storing a version records two events in one transaction: the artifact's own
 | Event | When | Detail |
 |---|---|---|
 | `MODEL_VERSION_ADDED` | A model version is stored. | `artifact`, `version`, `format`, `runs_code`, `library`, `task_run_id`, `commit_sha`, `principal` |
-| `MODEL_POINTER_MOVED` | A deploy sets, moves or removes a [pointer](#pointers), or an undeploy removes one. | `model`, `pointer`, `from`, `to`, `change`, `commit_sha`, `project_version_id` (both `null` for an undeploy), `principal` |
+| `MODEL_POINTER_MOVED` | A deploy or rollback sets, moves, claims or removes a [pointer](#pointers), or an undeploy removes one. | `model`, `pointer`, `from`, `to`, `change`, `commit_sha`, `project_version_id` (both `null` for an undeploy), `principal` |
 
 `runs_code` and `principal` say who stored a version that runs code when loaded. Deleting a
 version or dropping the model records the artifact's events. Each append of a version's params

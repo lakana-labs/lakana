@@ -35192,7 +35192,7 @@
             },
             "type": "array",
             "title": "Pointer Moves",
-            "description": "The model pointers (`environments.<env>.models.pointers` in `lakana.yaml`) that the deploy moved, or the dry run would move, in model and pointer order; empty for a run that moved none, a rollback and a failed run."
+            "description": "The model pointers (`environments.<env>.models.pointers` in `lakana.yaml`) that the deploy or rollback moved, or the dry run would move, in model and pointer order; empty for a run that moved none and a failed run. A move of a model the caller may not read is left out."
           }
         },
         "type": "object",
@@ -40515,7 +40515,8 @@
         "enum": [
           "set",
           "moved",
-          "removed"
+          "removed",
+          "claimed"
         ],
         "title": "PointerChange",
         "description": "What a deploy did to one pointer.\n\nAn open list (#964): a reader keeps a value it does not know."
@@ -40558,7 +40559,7 @@
           },
           "change": {
             "$ref": "#/components/schemas/PointerChange",
-            "description": "`set` (it did not stand), `moved` (it named another version) or `removed` (`lakana.yaml` no longer names it, or its model left the project); an open list: keep a value you do not know."
+            "description": "`set` (it did not stand), `moved` (it named another version), `claimed` (it stays on its version and now belongs to the deploying repository) or `removed` (`lakana.yaml` no longer names it, or its model left the project); an open list: keep a value you do not know."
           }
         },
         "type": "object",

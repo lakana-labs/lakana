@@ -5051,7 +5051,8 @@ class PointerMoveOut(BaseModel):
     to_version
         The version it names after; null when it is removed. Sent as `to`.
     change
-        `set` (it did not stand), `moved` (it named another version) or `removed` (`lakana.yaml`
+        `set` (it did not stand), `moved` (it named another version), `claimed` (it stays on
+        its version and now belongs to the deploying repository) or `removed` (`lakana.yaml`
         no longer names it, or its model left the project); an open list: keep a value you do
         not know.
     """
@@ -5160,8 +5161,9 @@ class DeployOut(BaseModel):
         run from before credentials were scanned.
     pointer_moves
         The model pointers (`environments.<env>.models.pointers` in `lakana.yaml`) that the
-        deploy moved, or the dry run would move, in model and pointer order; empty for a run
-        that moved none, a rollback and a failed run.
+        deploy or rollback moved, or the dry run would move, in model and pointer order; empty
+        for a run that moved none and a failed run. A move of a model the caller may not read
+        is left out.
     job_starts
         The jobs with `on_deploy: true` that a successful deploy started, by name, each with
         what came of its start; empty for a run that starts no job (a dry run, a rollback, a

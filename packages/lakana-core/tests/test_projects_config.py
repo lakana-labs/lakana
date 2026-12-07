@@ -1163,8 +1163,31 @@ def test_a_pointers_model_and_version_are_checked() -> None:
     assert [i.message for i in issues] == [
         "environments.prod.models.pointers.churn: is not a model's dotted name such as "
         '"gold.churn_model"',
-        "environments.prod.models.pointers.gold.m.champion: Input should be greater than 0",
+        "environments.prod.models.pointers.gold.m.champion: is not a version number: versions "
+        "count from 1; `lakana model version list MODEL --env ENV` shows the versions an "
+        "environment has",
     ]
+
+
+def test_a_pointers_version_must_be_a_whole_number() -> None:
+    (issue,) = _issues(
+        "environments:\n  prod:\n    models:\n      pointers:\n        gold.m: {champion: '3'}\n"
+    )
+    assert issue.message == (
+        "environments.prod.models.pointers.gold.m.champion: must be a whole number, such as `3`"
+    )
+
+
+def test_at_most_200_models_have_pointers() -> None:
+    """Two hundred models pass; one more is refused."""
+    text = "environments:\n  prod:\n    models:\n      pointers:\n%s"
+    models = "".join(f"        gold.m{n}: {{champion: 1}}\n" for n in range(200))
+    assert len(_config(text % models).resolved_for("prod").models.pointers) == 200
+    (issue,) = _issues(text % (models + "        gold.m200: {champion: 1}\n"))
+    assert issue.message == (
+        "environments.prod.models.pointers: names 201 models; pointers are set on at most 200 "
+        "models in one environment"
+    )
 
 
 def test_at_most_16_pointers() -> None:

@@ -2,11 +2,11 @@
 
 A project names versions of the models it trains per environment in `lakana.yaml`
 (`environments.<env>.models.pointers`, `project_config.ModelsConfig.pointers`). A deploy of that
-project checks them (`pointer_issues` before the record; `require_pointers` again under each
-pointed model's artifact lock, inside the record's transaction) and records every move in
-`ml_model_pointers`, with one `MODEL_POINTER_MOVED` audit event each (`apply_pointers`). The
-pointers come only from the `lakana.yaml` of the deploy being recorded, never from a stored or
-uploaded manifest.
+project checks them (`DeployService.pointer_issues` before the record; `_record_pointers` again
+under each pointed model's artifact lock, inside the record's transaction) and records every move
+in `ml_model_pointers`, with one `MODEL_POINTER_MOVED` audit event each (`apply_pointers`). A
+deploy takes the pointers only from the `lakana.yaml` of the commit being recorded, never from a
+manifest a client sends; a rollback restores those its target's own deploy recorded.
 """
 
 from __future__ import annotations
@@ -70,6 +70,10 @@ class PointerChange(enum.StrEnum):
     """The pointer named another version before."""
     REMOVED = "removed"
     """The pointer is gone: `lakana.yaml` no longer names it, or its model left the project."""
+    CLAIMED = "claimed"
+    """The pointer stays on its version, and is now set by the deploying repository: another
+    repository set it before (the model changed repository). From then on only this repository
+    moves or removes it."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -330,7 +334,9 @@ def plan_moves(
         ``(model, pointer)`` → the version it names now, for every pointer that stands.
     ours
         The standing pointers the deploying repository set: those `wanted` leaves out are
-        removed. A pointer another repository set is never removed here.
+        removed. A pointer another repository set is never removed here; one that `wanted`
+        names on the version it stands on is `claimed`, so a pointer always belongs to the
+        repository whose `lakana.yaml` holds it.
 
     Returns
     -------
@@ -341,9 +347,14 @@ def plan_moves(
     for model, pointers in wanted.items():
         for pointer, version in pointers.items():
             before = standing.get((model, pointer))
-            if before == version:
+            if before == version and (model, pointer) in ours:
                 continue
-            change = PointerChange.SET if before is None else PointerChange.MOVED
+            if before is None:
+                change = PointerChange.SET
+            elif before == version:
+                change = PointerChange.CLAIMED
+            else:
+                change = PointerChange.MOVED
             moves.append(
                 PointerMove(
                     model=model, pointer=pointer, before=before, after=version, change=change

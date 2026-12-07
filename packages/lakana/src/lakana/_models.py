@@ -3605,18 +3605,20 @@ class PointerMove:
     pointer
         The pointer's name, such as ``champion``.
     from_version
-        The version it named before (the body's ``from``); `None` when it did not stand.
+        The version it named before (the body's ``from``, and the name `--output json` prints);
+        `None` when it did not stand.
     to_version
-        The version it names after (the body's ``to``); `None` when it is removed.
+        The version it names after (the body's ``to``, and the name `--output json` prints);
+        `None` when it is removed.
     change
-        ``set``, ``moved`` or ``removed``; an open list, so a value this release does not know
-        is kept as it came.
+        ``set``, ``moved``, ``claimed`` or ``removed``; an open list, so a value this release
+        does not know is kept as it came.
     """
 
     model: str
     pointer: str
-    from_version: int | None
-    to_version: int | None
+    from_version: int | None = field(metadata={"json": "from"})
+    to_version: int | None = field(metadata={"json": "to"})
     change: str
 
 

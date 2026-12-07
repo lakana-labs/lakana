@@ -9,7 +9,7 @@ import pytest
 
 from lakana._config import ResolvedConfig
 from lakana._http import HttpTransport
-from lakana._models import Deploy
+from lakana._models import Deploy, PointerMove
 from lakana.errors import DeployFailed, JobStartsNotRecorded
 from lakana.resources.deploys import Deploys, deploy_from_json
 
@@ -68,6 +68,23 @@ def test_a_queued_deploy_carries_its_reason_and_one_without_has_none() -> None:
     )
     assert deploy_from_json(_BODY).waiting_for is None
     assert deploy_from_json({**_BODY, "waiting_for": {"code": 3}}).waiting_for is None
+
+
+def test_a_pointer_move_keeps_a_change_this_release_does_not_know() -> None:
+    """`change` is an open list: an unknown value is kept as it came; an old server sends none."""
+    moves = [
+        {"model": "gold.m", "pointer": "champion", "from": 3, "to": 5, "change": "moved"},
+        {"model": "gold.m", "pointer": "shadow", "from": None, "to": 2, "change": "renamed"},
+    ]
+    assert deploy_from_json({**_BODY, "pointer_moves": moves}).pointer_moves == (
+        PointerMove(
+            model="gold.m", pointer="champion", from_version=3, to_version=5, change="moved"
+        ),
+        PointerMove(
+            model="gold.m", pointer="shadow", from_version=None, to_version=2, change="renamed"
+        ),
+    )
+    assert deploy_from_json(_BODY).pointer_moves == ()
 
 
 def test_wait_calls_on_update_with_every_polled_deploy(monkeypatch: pytest.MonkeyPatch) -> None:

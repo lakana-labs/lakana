@@ -210,6 +210,7 @@ from lakana_core.projects.manifest import (
     job_schedule,
     manifest_assets,
     manifest_jobs,
+    manifest_models_config,
     manifest_tables,
     manifest_tracking,
     read_entry_connections,
@@ -1004,6 +1005,18 @@ def _entry_info(name: str, entry: Mapping[str, Any], columns: tuple[str, ...] | 
     )
 
 
+ROLLBACK_POINTERS = (
+    "The rollback to {sha} restores the model pointers of that commit's lakana.yaml, and one of "
+    "them cannot be restored, so nothing was rolled back. Deploy a commit whose pointers name "
+    "live versions of models this repository trains, or roll back to another version."
+)
+"""The first line of a rollback refused for its pointers; the pointers' own issues follow."""
+POINTERS_DAMAGED = (
+    "The pointers this project version recorded cannot be read; deploy its commit again instead."
+)
+"""Why a rollback whose target's stored `models` does not validate is refused."""
+
+
 def _trained(environment: str, assets: Sequence[ParsedAsset]) -> set[str]:
     """Name the models a project trains: its Python assets declared with ``output="model"``.
 
@@ -1189,8 +1202,9 @@ class DeployRunView:
         included, with why (`credential_scan.ScanRecord`); empty for a rollback and a run from
         before credentials were scanned.
     pointer_moves
-        The model pointers the deploy moved, or the dry run would move, in model and pointer
-        order; empty for a run that moved none.
+        The model pointers the deploy or rollback moved, or the dry run would move, in model
+        and pointer order; empty for a run that moved none. A move of a model the reader may
+        not read is left out, as an adopted table is.
     """
 
     id: uuid.UUID
@@ -1580,7 +1594,11 @@ class DeployService:
                 environment=env_name,
             ),
             credentials=_found(run.credential_scan_json),
-            pointer_moves=moves_from_json(run.pointer_moves_json),
+            pointer_moves=tuple(
+                move
+                for move in moves_from_json(run.pointer_moves_json)
+                if reader is None or self._may_read(reader, env_name, move.model)
+            ),
         )
 
     def _names_of(self, runs: Collection[DeployRun]) -> dict[uuid.UUID, tuple[str, str]]:
@@ -3781,6 +3799,56 @@ class DeployService:
             detail={"repository": repository, "project_version_id": str(version_id)},
         )
         self._session.commit()
+
+    def _rollback_pointers(
+        self, p: PrincipalRef, run: DeployRun, target: JobVersion, environment: str
+    ) -> tuple[list[PointerMove], dict[str, dict[str, int]]]:
+        """Restore the model pointers of a rollback's target, as a deploy of its commit would.
+
+        The target's manifest holds the pointers its deploy read from that commit's `lakana.yaml`
+        (`models.pointers`; none in a manifest without them). They are checked and recorded as
+        a deploy's are (`_record_pointers`), so after a rollback the pointers match the deployed
+        commit again.
+
+        Parameters
+        ----------
+        p
+            Who rolls back.
+        run
+            The rollback.
+        target
+            The project version made current.
+        environment
+            Environment name.
+
+        Returns
+        -------
+        tuple
+            The moves written, and the pointers restored (model → pointer → version).
+
+        Raises
+        ------
+        ProjectValidationError
+            Led by `ROLLBACK_POINTERS`, when a pointer is on a model the target does not train or
+            names a version that is no longer a live model version, or the target's pointers
+            cannot be read; the transaction is rolled back first.
+        """
+        models = manifest_models_config(target.manifest_json)
+        lead = ProjectIssue(
+            "lakana.yaml", None, ROLLBACK_POINTERS.format(sha=target.commit_sha[:12])
+        )
+        if models is None:
+            self._session.rollback()
+            raise ProjectValidationError(
+                [lead, ProjectIssue("lakana.yaml", None, POINTERS_DAMAGED)]
+            )
+        try:
+            moves = self._record_pointers(
+                p, run, target, environment, target.manifest_json, models.pointers
+            )
+        except ProjectValidationError as exc:
+            raise ProjectValidationError([lead, *exc.issues]) from None
+        return moves, {model: dict(named) for model, named in models.pointers.items()}
 
     def _remove_pointers(
         self,
@@ -6165,7 +6233,9 @@ class DeployService:
             another environment or repository, or the target's tables are now
             produced by another repository; a `ProjectValidationError` if the target
             declares a connection the environment no longer has, or defines a glossary term
-            another repository's current deployment owns (checked under the ownership lock).
+            another repository's current deployment owns (checked under the ownership lock),
+            or sets a model pointer that cannot be restored (`_rollback_pointers`); nothing is
+            written.
         ConflictError
             If the run is no longer `running` under `worker_id` (`DEPLOY_ENDED_MESSAGE`),
             another deploy moved the pointer first, or a `to_previous`
@@ -6213,6 +6283,7 @@ class DeployService:
         self._swap_pointer(
             environment_id, repository_id, current.id if current is not None else None, target.id
         )
+        restored = self._rollback_pointers(p, run, target, names[0])
         finished = datetime.now(UTC)
         schedules = self._sync_job_schedules(
             environment_id,
@@ -6238,7 +6309,9 @@ class DeployService:
                 current.manifest_json if current is not None else None,
                 target.manifest_json,
             ),
+            *same_version_warnings(names[0], restored[1]),
         ]
+        run.pointer_moves_json = [move.to_json() for move in restored[0]] or None
         sync_project_descriptions(
             self._session,
             environment_id,

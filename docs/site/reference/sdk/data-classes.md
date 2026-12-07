@@ -1705,9 +1705,9 @@ A model pointer that a deploy moved, or a dry run would move.
 |---|---|---|
 | `model` | `str` | The model's dotted name. |
 | `pointer` | `str` | The pointer's name, such as ``champion``. |
-| `from_version` | `int | None` | The version it named before (the body's ``from``); `None` when it did not stand. |
-| `to_version` | `int | None` | The version it names after (the body's ``to``); `None` when it is removed. |
-| `change` | `str` | ``set``, ``moved`` or ``removed``; an open list, so a value this release does not know is kept as it came. |
+| `from_version` | `int | None` | The version it named before (the body's ``from``, and the name `--output json` prints); `None` when it did not stand. |
+| `to_version` | `int | None` | The version it names after (the body's ``to``, and the name `--output json` prints); `None` when it is removed. |
+| `change` | `str` | ``set``, ``moved``, ``claimed`` or ``removed``; an open list, so a value this release does not know is kept as it came. |
 
 ## `PolicyFilters`
 

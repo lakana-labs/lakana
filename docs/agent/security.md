@@ -3091,10 +3091,12 @@ named like a feature is refused at deploy when both tables' columns are known, a
 for good (`ScoringSetRefused`) otherwise.
 
 **Pointers (`lakana_core.ml.pointers`, #858).** A deploy writes what production scores with, so
-who may set a pointer is the control. The pointers come only from the parsed `lakana.yaml` of the
+who may set a pointer is the control. A deploy takes them only from the parsed `lakana.yaml` of the
 commit being deployed: the worker passes `config.models.pointers` to `record_deploy` and
-`record_dry_run`; the manifest also carries them (`models.pointers`) but nothing reads them back
-from a manifest, stored or handed in. `ProjectConfig` refuses them at the top level, so one
+`record_dry_run`, never a manifest a client sends. A rollback (`_rollback_pointers`) restores the
+`models.pointers` its target's own deploy recorded in that project version's manifest, a row only
+Lakana writes, through the same `_record_pointers`; a pointer it cannot restore, or a stored
+`models` that does not validate, refuses the whole rollback. `ProjectConfig` refuses them at the top level, so one
 environment's numbers are never copied into another. `DeployService.pointer_issues` (before the
 record, with the deployer's read of the model: an unreadable model gets the text of a missing
 version) and `_record_pointers` (in the record's transaction, against the manifest it builds) both
@@ -3105,11 +3107,16 @@ deploy otherwise. `ArtifactService.delete_version` and `_prune` read `pointed_ve
 same lock, so a delete and a deploy are ordered: the delete refuses a pointed version
 (`model_version_pointed`, 409) and the deploy refuses a deleted one; a prune skips a pointed one. A
 deploy removes only the pointers its own repository set (`StandingPointer.repository_id`, through
-the project version that set it); an undeploy removes them; a rollback moves none. Each move is a
+the project version that set it), and claims one it names at its standing version (`claimed`), so
+a pointer always belongs to the repository whose `lakana.yaml` holds it; an undeploy removes them.
+A reader of a deploy run is shown only the moves of models it may read (`DeployService._view`). Each move is a
 row of `ml_model_pointers` (closed rows are history, never updated again) and a
 `MODEL_POINTER_MOVED` event with the commit, the project version and the principal. Pins:
 `test_only_the_training_project_sets_pointers`, `test_a_forged_manifest_pointer_is_not_trusted`,
-`test_a_delete_racing_a_pointer_deploy_never_leaves_a_dangling_pointer`,
+`test_a_delete_racing_a_pointer_deploy_never_leaves_a_dangling_pointer` (SQLite, in turn), the two
+Postgres tests of `test_ml_pointers_postgres_integration.py` (the second session waits on the
+artifact lock held inside the first one's commit, in both orders),
+`test_a_rollback_whose_pointers_cannot_be_restored_is_refused_whole`,
 `test_keep_versions_keeps_pointed_versions`, `test_a_pointed_version_cannot_be_deleted_by_hand`.
 
 ## Table writes sent in parts (#22)

@@ -602,11 +602,65 @@ def _at_most_16(value: dict[str, int]) -> dict[str, int]:
     return value
 
 
+def _at_most_200(value: dict[str, dict[str, int]]) -> dict[str, dict[str, int]]:
+    """Refuse pointers on more than `MAX_POINTER_MODELS` models.
+
+    Parameters
+    ----------
+    value
+        The models' pointers.
+
+    Returns
+    -------
+    dict
+        `value`, unchanged.
+
+    Raises
+    ------
+    ValueError
+        Naming the count and the limit.
+    """
+    if len(value) > MAX_POINTER_MODELS:
+        raise ValueError(
+            f"names {len(value)} models; pointers are set on at most {MAX_POINTER_MODELS} models "
+            "in one environment"
+        )
+    return value
+
+
 PointerModel = Annotated[str, AfterValidator(_pointer_model)]
 """A model's dotted name as a key of ``models.pointers``."""
 PointerName = Annotated[str, AfterValidator(_pointer_name)]
 """A pointer's name, such as ``champion``."""
-PointerVersion = Annotated[int, Field(gt=0, strict=True)]
+
+
+def _pointer_version(value: int) -> int:
+    """Refuse a pointer's version that is not a version number.
+
+    Parameters
+    ----------
+    value
+        The version, a whole number.
+
+    Returns
+    -------
+    int
+        `value`, unchanged.
+
+    Raises
+    ------
+    ValueError
+        For a number below 1.
+    """
+    if value < 1:
+        raise ValueError(
+            "is not a version number: versions count from 1; `lakana model version list MODEL "
+            "--env ENV` shows the versions an environment has"
+        )
+    return value
+
+
+PointerVersion = Annotated[int, Field(strict=True), AfterValidator(_pointer_version)]
 """The version a pointer names: a whole number of at least 1."""
 ModelPointers = Annotated[dict[PointerName, PointerVersion], AfterValidator(_at_most_16)]
 """One model's pointers: name → version."""
@@ -633,9 +687,7 @@ class ModelsConfig(StrictModel):
 
     skops_trusted: Annotated[tuple[TypeName, ...], Field(max_length=MAX_SKOPS_TRUSTED)] = ()
     load_pickle: Annotated[tuple[ModelName, ...], Field(max_length=MAX_LOAD_PICKLE)] = ()
-    pointers: Annotated[
-        dict[PointerModel, ModelPointers], Field(max_length=MAX_POINTER_MODELS)
-    ] = {}
+    pointers: Annotated[dict[PointerModel, ModelPointers], AfterValidator(_at_most_200)] = {}
 
     def is_default(self) -> bool:
         """Say whether the section says nothing.

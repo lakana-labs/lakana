@@ -169,8 +169,10 @@ checks each pointer and records every move, and promoting is a commit and a depl
 deploy's answer gains `pointer_moves`, and the audit log the event `MODEL_POINTER_MOVED`. A version
 a pointer names can no longer be deleted by hand (409, `model_version_pointed`), and
 `keep_versions` keeps it besides the newest versions. A project with pointers deploys manifest
-version 17, as one with any `models:` does. Going back drops the table and the column, with every
-pointer and its history; the model versions stay.
+version 17, as one with any `models:` does. `lakana rollback` restores the pointers of the commit
+it rolls back to, and is refused when one of them can no longer be restored. Dropping a model
+removes its pointers and their history (the audit events stay). Going back drops the table and the
+column, with every pointer and its history; the model versions stay.
 
 ### A deploy warns of a project file that looks like it holds a credential
 
