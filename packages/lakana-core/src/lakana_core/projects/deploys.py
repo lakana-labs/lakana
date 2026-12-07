@@ -2799,7 +2799,8 @@ class DeployService:
         """
         wanted = normalized_pointers(environment, pointers)
         before = standing_pointers(self._session, environment, run.environment_id)
-        locked = lock_models(self._session, environment, {*wanted, *(m for m, _ in before)})
+        ours = {m for (m, _), found in before.items() if found.repository_id == run.repository_id}
+        locked = lock_models(self._session, environment, {*wanted, *ours})
         trained = {
             TableRef.from_dotted(environment, table).dotted()
             for table, entry in manifest_assets(manifest).items()
