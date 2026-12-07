@@ -122,6 +122,8 @@ SHOWN_FIELDS: frozenset[str] = frozenset(
         # an access file's name and hash, and the commit it came from (`lakana_core.access`)
         "file_name",
         "file_sha256",
+        # the version numbers a model pointer named before and after a deploy moved it
+        "from",
         "grant_id",
         "group",
         "group_id",
@@ -164,6 +166,8 @@ SHOWN_FIELDS: frozenset[str] = frozenset(
         "made",
         "manifest_sha256",
         "mode",
+        # the model of a pointer a deploy moved (`MODEL_POINTER_MOVED`)
+        "model",
         "name",
         # a namespace's dotted path (`NAMESPACE_CREATED`, `NAMESPACE_DROPPED`, `NAMESPACE_RENAMED`)
         "namespace",
@@ -179,12 +183,8 @@ SHOWN_FIELDS: frozenset[str] = frozenset(
         "path",
         # the client's address and browser of a sign-in, as the server saw them
         "peer",
-        # a model pointer a deploy moved (`MODEL_POINTER_MOVED`): the model, the pointer's name,
-        # and the version numbers it named before and after (null when it did not stand)
+        # a model pointer's name, such as `champion`
         "pointer",
-        "from",
-        "to",
-        "model",
         "port",
         "principal",
         "principal_id",
@@ -226,6 +226,7 @@ SHOWN_FIELDS: frozenset[str] = frozenset(
         "target",
         "task_run_id",
         "test_id",
+        "to",
         "type",
         # an artifact upload's id, withdrawn before its commit (`ARTIFACT_UPLOAD_ABORTED`)
         "upload_id",

@@ -1722,7 +1722,7 @@ _TRAINS_PY = (
 
 
 def _model_version(session: Session, principal: PrincipalRef, version: int) -> None:
-    """Store a live version of `models.churn` with its training record, as a run would.
+    """Store a live version of `gold.churn` with its training record, as a run would.
 
     Parameters
     ----------
@@ -1733,15 +1733,14 @@ def _model_version(session: Session, principal: PrincipalRef, version: int) -> N
     version
         The version's number.
     """
-    ref = TableRef("dev", NamespacePath.from_parts(["models"]), "churn")
-    table_id = resolve_table_id(session, "dev", "models", "churn")
+    ref = TableRef("dev", NamespacePath.from_parts(["gold"]), "churn")
+    table_id = resolve_table_id(session, "dev", "gold", "churn")
     if table_id is None:
         catalog = CatalogService(session, StorageResolver(session), AllowAllAuthorization())
-        catalog.create_namespace(principal, "dev", ref.namespace)
         catalog.create_table(
             principal, ref, schema=Schema(NestedField(1, "id", LongType(), required=True))
         )
-        table_id = resolve_table_id(session, "dev", "models", "churn")
+        table_id = resolve_table_id(session, "dev", "gold", "churn")
         assert table_id is not None
         row = session.get(Table, table_id)
         assert row is not None
@@ -1786,11 +1785,10 @@ def test_a_deploy_checks_and_records_the_pointers_of_its_lakana_yaml(
 ) -> None:
     """A missing version fails the deploy in words; a live one is recorded, a dry run lists it."""
     pointers = (
-        "environments:\n  dev:\n    models:\n      pointers:\n"
-        "        models.churn: {champion: %d}\n"
+        "environments:\n  dev:\n    models:\n      pointers:\n        gold.churn: {champion: %d}\n"
     )
     files = {
-        "assets/models/churn.py": _TRAINS_PY,
+        "assets/gold/churn.py": _TRAINS_PY,
         "pyproject.toml": _PYPROJECT,
         "uv.lock": _lock_text(),
     }
@@ -1800,16 +1798,14 @@ def test_a_deploy_checks_and_records_the_pointers_of_its_lakana_yaml(
     run = _submit_and_run(session, principal, world, settings=settings)
     assert run.status is DeployStatus.FAILED
     assert run.error_message == (
-        "lakana.yaml: Pointer `champion` of `models.churn` names version 2, which dev does not "
-        "have as a live model version; `lakana model version list models.churn --env dev` shows "
+        "lakana.yaml: Pointer `champion` of `gold.churn` names version 2, which dev does not "
+        "have as a live model version; `lakana model version list gold.churn --env dev` shows "
         "which exist."
     )
     commit(world.repo_path, {"lakana.yaml": "repo: analytics\n" + pointers % 1})
     dry = _submit_and_run(session, principal, world, DeployKind.DRY_RUN, settings=settings)
     assert (dry.status, dry.error_message) == (DeployStatus.SUCCEEDED, None)
-    moved = [
-        {"model": "models.churn", "pointer": "champion", "from": None, "to": 1, "change": "set"}
-    ]
+    moved = [{"model": "gold.churn", "pointer": "champion", "from": None, "to": 1, "change": "set"}]
     assert dry.pointer_moves_json == moved
     assert session.scalars(select(MlModelPointer)).all() == []
     run = _submit_and_run(session, principal, world, settings=settings)
@@ -1820,7 +1816,7 @@ def test_a_deploy_checks_and_records_the_pointers_of_its_lakana_yaml(
     version = session.get(JobVersion, run.job_version_id)
     assert version is not None
     assert version.manifest_json["version"] == 17
-    assert version.manifest_json["models"]["pointers"] == {"models.churn": {"champion": 1}}
+    assert version.manifest_json["models"]["pointers"] == {"gold.churn": {"champion": 1}}
 
 
 def test_a_deploy_marks_an_input_that_is_a_catalog_artifact(
