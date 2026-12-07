@@ -18,7 +18,7 @@ import { isWaiting, WaitingLabel } from "./JobWaiting";
 import { deploysPath, jobRunPath } from "./paths";
 import { describeSchedule } from "./schedule";
 import { SendTest } from "./SendTest";
-import { triggerWord } from "./status";
+import { triggerWord } from "./trigger";
 
 /** The events a job's `notify:` can name, which have words of their own. */
 const EVENTS = ["failed", "recovered", "columns_changed", "health"];

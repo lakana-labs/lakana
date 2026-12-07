@@ -19,7 +19,7 @@ import { jobPath, jobRunPath } from "./paths";
 import { type Period, sinceOf } from "./period";
 import { readJobsOf } from "./readJobsOf";
 import "./runStrings";
-import { triggerWord } from "./status";
+import { triggerWord } from "./trigger";
 
 /** The filters of the Runs tab that a waiting start is held against. */
 export interface WaitingFilter {

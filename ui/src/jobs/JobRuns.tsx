@@ -21,7 +21,8 @@ import { StatusLabel } from "../status/StatusLabel";
 import "./jobStrings";
 import { DEFAULT_PERIOD, type Period, PERIOD_CHOICES, readPeriod, sinceOf } from "./period";
 import { RunDuration } from "./RunDuration";
-import { runStatusKind, triggerWord } from "./status";
+import { runStatusKind } from "./status";
+import { triggerWord } from "./trigger";
 import { useRunPages } from "./useRunPages";
 
 /** The states the list can be narrowed to; `all` is no narrowing. */

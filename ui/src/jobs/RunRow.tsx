@@ -14,7 +14,8 @@ import { jobRunPath } from "./paths";
 import { RunCells } from "./RunCells";
 import { RunDuration } from "./RunDuration";
 import "./runStrings";
-import { isActive, triggerWord } from "./status";
+import { isActive } from "./status";
+import { triggerWord } from "./trigger";
 
 /**
  * The patterns a run was started with, from its `selection`; none when the server sent none.
