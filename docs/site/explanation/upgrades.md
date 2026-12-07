@@ -159,6 +159,19 @@ every client keeps working. The SDK's exceptions
 have it as `code`, and the CLI's `--output json` error shows it. Tell refusals apart by `code`
 from now on: `type` will be removed before v1.0.0.
 
+### Name a model's versions per environment
+
+A project that trains a model can name its versions per environment in `lakana.yaml`, under
+`environments.<env>.models.pointers` (`gold.churn_model: {champion: 3, challenger: 5}`); the deploy
+checks each pointer and records every move, and promoting is a commit and a deploy
+([Pointers](../reference/models.md#pointers)). Migration `0100` adds the empty table
+`ml_model_pointers` and the column `deploy_runs.pointer_moves_json`; nothing has to be filled. A
+deploy's answer gains `pointer_moves`, and the audit log the event `MODEL_POINTER_MOVED`. A version
+a pointer names can no longer be deleted by hand (409, `model_version_pointed`), and
+`keep_versions` keeps it besides the newest versions. A project with pointers deploys manifest
+version 17, as one with any `models:` does. Going back drops the table and the column, with every
+pointer and its history; the model versions stay.
+
 ### A deploy warns of a project file that looks like it holds a credential
 
 Migration `0093` adds a column to the deploys and one to the project versions (both empty) and
