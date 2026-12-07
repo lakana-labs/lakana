@@ -242,10 +242,7 @@ def test_a_pointer_deploy_during_a_delete_waits_and_is_refused(
             delete, deleted = _in_thread(lambda: artifacts.delete_version(p, _REF, 3))
             assert held.reached.wait(_JOIN_SECONDS)
             deploy, deployed = _in_thread(lambda: _record(deploying, p, run_id))
-            try:
-                _waits_on_the_artifact_lock(engine, deploy, in_flight)
-            except AssertionError as exc:
-                raise AssertionError(f"{exc}; the deploy gave {deployed!r}") from None
+            _waits_on_the_artifact_lock(engine, deploy, in_flight)
             held.release.set()
             delete.join(_JOIN_SECONDS)
             deploy.join(_JOIN_SECONDS)
