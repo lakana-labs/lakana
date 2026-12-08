@@ -3,6 +3,7 @@
 import json
 import re
 import sys
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -12,6 +13,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from lakana.cli._deprecation import deprecated_command, deprecated_option
 from scripts import generate_reference
 from scripts.reference.cli import CLI_PAGE, render_cli_pages
 from scripts.reference.rest import OPENAPI_PAGE, render_openapi
@@ -149,6 +151,44 @@ def test_the_cli_page_lists_commands_options_and_help_in_order() -> None:
     assert "| `--many` | text, repeatable | none |" in page
     assert "| `--upload` | file |" in page
     assert "`HELLO" not in page
+
+
+def test_the_cli_reference_lists_deprecated_spellings() -> None:
+    """An old command or option is hidden, but its page says it still works and what replaces it."""
+    since = date(2026, 12, 7)
+    app = typer.Typer(add_completion=False)
+    group = typer.Typer(help="Manage things.")
+
+    def create(
+        name: str = typer.Argument(..., help="The name."),
+        title: str | None = typer.Option(None, "--title", help="The title."),
+        caption: Annotated[
+            str | None, deprecated_option("--caption", since=since, instead="--title")
+        ] = None,
+    ) -> None:
+        """Create a thing."""
+
+    def ping() -> None:
+        """Ask the server."""
+
+    group.command("create")(create)
+    deprecated_command(group, "add", create, since=since, instead="thing create")
+    app.command("ping")(ping)
+    deprecated_command(app, "hello", ping, since=since, instead="ping", removed_in="2.0.0")
+    app.add_typer(group, name="thing")
+
+    pages = render_cli_pages(app, prog="tiny")
+    thing = pages["reference/cli/tiny-thing.md"]
+    assert (
+        "Deprecated spellings, which still work until they are removed:\n\n"
+        "| Spelling | Deprecated since | Removed in | Use instead |\n|---|---|---|---|\n"
+        "| `tiny thing add` | 2026-12-07 | 1.0.0 | `tiny thing create` |\n"
+    ) in thing
+    assert "| `tiny thing create --caption` | 2026-12-07 | 1.0.0 | `--title` |\n" in thing
+    assert "### `tiny thing add`" not in thing and "| `--caption` |" not in thing
+    commands = pages["reference/cli/commands.md"]
+    assert "| `tiny hello` | 2026-12-07 | 2.0.0 | `tiny ping` |\n" in commands
+    assert "Deprecated spellings" not in pages[CLI_PAGE]
 
 
 def test_a_command_added_to_the_app_shows_up() -> None:
