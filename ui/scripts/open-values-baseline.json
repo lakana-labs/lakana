@@ -67,7 +67,6 @@
     "t(`table.healthTab.signals.states.${state}`"
   ],
   "src/catalog/table/ImpactList.tsx": ["t(`table.impact.kinds.${node.kind}`"],
-  "src/catalog/table/Overview.tsx": ["t(`table.description.source.${table.description_source}`"],
   "src/catalog/table/PreviewTab.tsx": [
     "t(`table.preview.first${timed}`",
     "t(`table.preview.partOf${timed}`",

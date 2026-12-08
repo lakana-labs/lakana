@@ -18,8 +18,11 @@ export interface TableRef {
   readonly name: string;
 }
 
-/** Where a text of a table or column comes from. */
-type TextSource = "project" | "edited";
+/**
+ * Where a text of a table or column comes from: `project` or `edited` today. An open list
+ * (#964): a newer server may add a source, such as one for column templates (#9).
+ */
+type TextSource = string;
 
 /** A glossary term a table or column links to. */
 interface TermRefOut {

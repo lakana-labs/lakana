@@ -142,6 +142,14 @@ _CASES: dict[str, tuple[Callable[[], object], Callable[[Any], object]]] = {
     ),
     "table kind": (lambda: _table_from_json({**_TABLE, "kind": _UNKNOWN}), lambda t: t.kind),
     "table state": (lambda: _table_from_json({**_TABLE, "state": _UNKNOWN}), lambda t: t.state),
+    "table description source": (
+        lambda: _table_from_json({**_TABLE, "description_source": _UNKNOWN}),
+        lambda t: t.description_source,
+    ),
+    "table label source": (
+        lambda: _table_from_json({**_TABLE, "label_source": _UNKNOWN}),
+        lambda t: t.label_source,
+    ),
     "audit event type": (
         lambda: _audit_event_from_json(_EVENT),
         lambda e: e.event_type,

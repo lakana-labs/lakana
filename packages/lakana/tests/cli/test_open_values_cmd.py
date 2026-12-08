@@ -19,7 +19,7 @@ from test_connections_cmd import _CONNECTION
 from test_models_cmd import _CHURN, _VERSION
 from test_runs_cmd import _run, _task
 from test_tables_cmd import _BASE as _TABLES
-from test_tables_cmd import _TABLE
+from test_tables_cmd import _FACT, _FACT_BASE, _TABLE
 
 _EVENT: dict[str, Any] = {
     "id": "e1",
@@ -214,3 +214,33 @@ def test_a_connection_of_an_unknown_kind_takes_its_secret_as_values(tmp_path: Pa
         "a newer server added, pass the secret as a JSON object with --values-stdin"
         in " ".join(result.stderr.split())
     )
+
+
+def test_a_text_source_this_release_does_not_know_is_printed_as_sent(tmp_path: Path) -> None:
+    """A label's or description's source a newer server adds (a template) is named as sent."""
+    api = FakeApi()
+    api.on(
+        "GET",
+        f"{_FACT_BASE}/fact_sales",
+        json={
+            **_FACT,
+            "label": "Sales",
+            "label_source": "template",
+            "description": "One row per sale.",
+            "description_source": "template",
+        },
+    )
+
+    result = invoke(
+        make_state(tmp_path, api),
+        "table",
+        "get",
+        "gold.fact_sales",
+        "--env",
+        "dev",
+        env={"COLUMNS": "200"},
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert "Label (template): Sales" in result.stdout
+    assert "Description (template): One row per sale." in result.stdout

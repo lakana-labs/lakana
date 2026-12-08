@@ -17,6 +17,7 @@ import { ColumnsTable } from "./ColumnsTab";
 import { ComesFrom } from "./ComesFrom";
 import { Facts } from "./Facts";
 import { HealthBlock } from "./HealthBlock";
+import { wordFor } from "../../i18n/serverWord";
 import { useTableData } from "./TableContext";
 import { BackToGit, TextEditor, useDescribe, useReturnFocus } from "./TextEditor";
 
@@ -63,7 +64,13 @@ function DescriptionBlock(): JSX.Element {
             <VisibleText text={table.description} />
           </p>
           {table.description_source !== null && (
-            <p className="second">{t(`table.description.source.${table.description_source}`)}</p>
+            <p className="second">
+              {wordFor(
+                t,
+                `table.description.source.${table.description_source}`,
+                table.description_source,
+              )}
+            </p>
           )}
         </>
       )}
