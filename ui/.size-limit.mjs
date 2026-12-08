@@ -541,7 +541,9 @@ const NAMED_LIMITS = [
   // Raised to the measured 2.46 kB (2,461 B, 2026-11-25) + 10 %: 1 B over once #32 PR 4 moved
   // the step-up ceremony into the API's entry (every step-up write asks first, #805), which
   // changed the minifier's names in the chunks the tab imports; the tab's code is unchanged.
-  { name: "the Access tab", prefix: "AccessTab-", limit: "2.71 kB" },
+  // Raised to the measured 2.73 kB (2026-12-08) + 10 %: a role or scope kind the interface does
+  // not know is named as sent (wordFor, #964).
+  { name: "the Access tab", prefix: "AccessTab-", limit: "3 kB" },
   // Measured 1.01 kB (2026-11-16, `npm run size`) + 10 %: the References tab, its two flat panels of references,
   // the hidden counts and the focus after Try again. It loads only when the tab is opened.
   // #856: measured 1.12 kB (2026-11-28) + 10 %, its lists sorting by every column.
