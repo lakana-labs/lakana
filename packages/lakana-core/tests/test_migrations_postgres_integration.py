@@ -4737,3 +4737,43 @@ def test_0100_on_postgres() -> None:
             assert conn.execute(constraints).all() == []
             assert conn.execute(column).all() == []
         engine.dispose()
+
+
+def test_0101_on_postgres() -> None:
+    """0101 numbers a pointer's periods and adds who ended one; a downgrade drops both."""
+    revision_0100 = "c419648d1da8"
+    revision_0101 = "7e2b9d4c1a35"
+    constraints = sqlalchemy.text(
+        "SELECT constraint_name, constraint_type FROM information_schema.table_constraints"
+        " WHERE table_name = 'ml_model_pointers' AND constraint_name IN"
+        " ('fk_ml_model_pointers_replaced_by_principal_principals',"
+        " 'uq_ml_model_pointers_artifact_id_pointer_seq') ORDER BY constraint_name"
+    )
+    columns = sqlalchemy.text(
+        "SELECT column_name, data_type, is_nullable FROM information_schema.columns"
+        " WHERE table_name = 'ml_model_pointers'"
+        " AND column_name IN ('seq', 'replaced_by_principal') ORDER BY column_name"
+    )
+    with PostgresContainer("postgres:16", driver="pg8000") as pg:
+        url = pg.get_connection_url()
+        migrate.upgrade(url, revision_0100)
+        engine = sqlalchemy.create_engine(url)
+        with engine.connect() as conn:
+            assert conn.execute(columns).all() == []
+        migrate.upgrade(url, revision_0101)
+        assert _alembic_version(engine) == revision_0101
+        with engine.connect() as conn:
+            assert [tuple(r) for r in conn.execute(columns)] == [
+                ("replaced_by_principal", "uuid", "YES"),
+                ("seq", "integer", "NO"),
+            ]
+            assert [tuple(r) for r in conn.execute(constraints)] == [
+                ("fk_ml_model_pointers_replaced_by_principal_principals", "FOREIGN KEY"),
+                ("uq_ml_model_pointers_artifact_id_pointer_seq", "UNIQUE"),
+            ]
+        migrate.downgrade(url, revision_0100)
+        assert _alembic_version(engine) == revision_0100
+        with engine.connect() as conn:
+            assert conn.execute(columns).all() == []
+            assert conn.execute(constraints).all() == []
+        engine.dispose()

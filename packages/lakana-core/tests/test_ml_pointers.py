@@ -750,6 +750,7 @@ def test_a_pointer_another_repository_set_is_claimed_by_the_one_that_names_it(
             environment_id=environment.id,
             artifact_id=artifact,
             pointer="champion",
+            seq=1,
             version=3,
             job_version_id=uuid.uuid4(),  # a project version that is gone
             commit_sha="f" * 40,

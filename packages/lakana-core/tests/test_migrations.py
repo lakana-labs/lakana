@@ -7559,3 +7559,99 @@ def test_0100_creates_and_drops_the_model_pointers_table(migrated_db: MigratedDb
         assert "pointer_moves_json" not in deploy_columns()
     finally:
         engine.dispose()
+
+
+_REVISION_0101 = "7e2b9d4c1a35"
+
+
+def test_0101_orders_a_pointers_periods_and_names_who_ended_them(
+    migrated_db: MigratedDb,
+) -> None:
+    """Revision `0101`: `seq` numbered per model and pointer, and `replaced_by_principal`.
+
+    Existing rows are numbered by `set_at`, then `id`; two rows of one pointer cannot share a
+    number; a downgrade drops both columns.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0100)
+    config = Config(str(ALEMBIC_INI))
+    engine = create_engine(f"sqlite:///{db_path}")
+    artifact = uuid.uuid4().hex
+    insert = sa.text(
+        "INSERT INTO ml_model_pointers (id, environment_id, artifact_id, pointer, version,"
+        " job_version_id, commit_sha, set_at, replaced_at) VALUES (:id, :e, :a, :p, 1, :j, 'abc',"
+        " :set_at, :replaced)"
+    )
+    rows = [
+        ("champion", "2026-12-07 13:00:00", None),
+        ("champion", "2026-12-07 12:00:00", "2026-12-07 13:00:00"),
+        ("challenger", "2026-12-07 12:30:00", None),
+    ]
+
+    def columns() -> dict[str, dict[str, Any]]:
+        return {c["name"]: dict(c) for c in inspect(engine).get_columns("ml_model_pointers")}
+
+    try:
+        assert "seq" not in columns()
+        with engine.begin() as conn:
+            conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            for pointer, set_at, replaced in rows:
+                conn.execute(
+                    insert,
+                    {
+                        "id": uuid.uuid4().hex,
+                        "e": uuid.uuid4().hex,
+                        "a": artifact,
+                        "j": uuid.uuid4().hex,
+                        "p": pointer,
+                        "set_at": set_at,
+                        "replaced": replaced,
+                    },
+                )
+        command.upgrade(config, _REVISION_0101)
+        assert not columns()["seq"]["nullable"]
+        assert columns()["replaced_by_principal"]["nullable"]
+        with engine.connect() as conn:
+            numbered = conn.execute(
+                sa.text(
+                    "SELECT pointer, set_at, seq, replaced_by_principal FROM ml_model_pointers"
+                    " ORDER BY pointer, seq"
+                )
+            ).all()
+        assert [(r[0], r[1][:19], r[2], r[3]) for r in numbered] == [
+            ("challenger", "2026-12-07 12:30:00", 1, None),
+            ("champion", "2026-12-07 12:00:00", 1, None),
+            ("champion", "2026-12-07 13:00:00", 2, None),
+        ]
+        uniques = inspect(engine).get_unique_constraints("ml_model_pointers")
+        assert [u["column_names"] for u in uniques] == [["artifact_id", "pointer", "seq"]]
+        foreign = {fk["name"]: fk for fk in inspect(engine).get_foreign_keys("ml_model_pointers")}
+        added = foreign["fk_ml_model_pointers_replaced_by_principal_principals"]
+        assert (added["referred_table"], added["options"].get("ondelete")) == (
+            "principals",
+            "SET NULL",
+        )
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            conn.execute(
+                sa.text(
+                    "INSERT INTO ml_model_pointers (id, environment_id, artifact_id, pointer,"
+                    " seq, version, job_version_id, commit_sha, set_at) VALUES (:id, :e, :a,"
+                    " 'champion', 2, 1, :j, 'abc', '2026-12-07 14:00:00')"
+                ),
+                {
+                    "id": uuid.uuid4().hex,
+                    "e": uuid.uuid4().hex,
+                    "a": artifact,
+                    "j": uuid.uuid4().hex,
+                },
+            )
+        command.downgrade(config, _REVISION_0100)
+        assert "seq" not in columns()
+        assert "replaced_by_principal" not in columns()
+    finally:
+        engine.dispose()
