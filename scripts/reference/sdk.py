@@ -14,6 +14,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, get_args, get_origin
 
+from lakana._deprecation import DEPRECATED_ATTR
 from scripts.reference.text import (
     NOT_DOCUMENTED,
     NumpyDoc,
@@ -521,9 +522,12 @@ def _render_member(
     Returns
     -------
     list of str
-        Markdown lines: the heading, the signature, the text, the parameters, what it returns
-        or yields, and the errors.
+        Markdown lines: the heading, the signature, a deprecated name's notice, the text, the
+        parameters, what it returns or yields, and the errors. A deprecated alias is described
+        by the function it calls.
     """
+    marker = getattr(func, DEPRECATED_ATTR, None)
+    func = inspect.unwrap(func)
     doc = parse_numpydoc(func.__doc__)
     lines = [f"{'#' * level} `{call}`", ""]
     if kind == _PROPERTY:
@@ -535,7 +539,18 @@ def _render_member(
         lines += [f"Read-only attribute: `{returns}`" if returns else "Read-only attribute.", ""]
         return lines + _doc_text(doc)
     bound = kind != _STATIC
-    lines += [f"Signature: `{format_signature(call, func, bound=bound)}`", "", *_doc_text(doc)]
+    lines += [f"Signature: `{format_signature(call, func, bound=bound)}`", ""]
+    if marker is not None:
+        # An alias names the method it calls by its bare name, beside it on the same object.
+        instead = marker["instead"]
+        if "." not in instead:
+            instead = f"{call.rpartition('.')[0]}.{instead}"
+        lines += [
+            f"**Deprecated** since {marker['since']}, removed in {marker['removed_in']}: use"
+            f" `{instead}`.",
+            "",
+        ]
+    lines += _doc_text(doc)
     lines += _sdk_param_table(func, doc, bound=bound)
     for section in ("Returns", "Yields"):
         for entry in doc.sections.get(section, []):
@@ -718,6 +733,7 @@ def _named_classes(func: Callable[..., Any]) -> list[type]:
     list of type
         In the order of the signature, the answer last.
     """
+    func = inspect.unwrap(func)
     signature = inspect.signature(func)
     namespace = getattr(func, "__globals__", {})
     annotations = [p.annotation for p in signature.parameters.values()]
