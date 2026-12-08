@@ -620,6 +620,7 @@ A deploy, dry run or rollback and its outcome.
 | `jobs` | `tuple[str, ...] | None` | The sorted names of the jobs the deploy's project version defines; set on the single read only. `None` in a listing, for a run that made no project version and from a server that predates the field. |
 | `commit_subject` | `str | None` | The first line of that commit's message, cut to 200 characters; for a rollback, the one its target was deployed with. `None` before the fetch, for a blank first line, for a deploy from before the server stored it and from a server that predates the field. |
 | `credentials` | `tuple[DeployCredential, ...]` | Each line of the deploy's project files that looked like a credential, excused ones included; empty for a rollback and from a server that predates the check. |
+| `pointer_moves` | `tuple[PointerMove, ...]` | The model pointers the deploy moved, or the dry run would move; empty for a run that moved none and from a server that predates pointers. |
 
 ## `DeployAccepted`
 
@@ -1695,6 +1696,18 @@ A principal's effective permissions on one object.
 | `scope` | `Scope` | The object asked about. |
 | `permissions` | `list[Permission]` | One per action the server asks for on an object of this kind. |
 | `note` | `str | None` | Set for a deactivated principal: its tokens no longer work, whatever its grants allow. |
+
+## `PointerMove`
+
+A model pointer that a deploy moved, or a dry run would move.
+
+| Field | Type | Description |
+|---|---|---|
+| `model` | `str` | The model's dotted name. |
+| `pointer` | `str` | The pointer's name, such as ``champion``. |
+| `from_version` | `int | None` | The version it named before (the body's ``from``, and the name `--output json` prints); `None` when it did not stand. |
+| `to_version` | `int | None` | The version it names after (the body's ``to``, and the name `--output json` prints); `None` when it is removed. |
+| `change` | `str` | ``set``, ``moved``, ``claimed`` or ``removed``; an open list, so a value this release does not know is kept as it came. |
 
 ## `PolicyFilters`
 

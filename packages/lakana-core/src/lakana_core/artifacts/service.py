@@ -168,9 +168,11 @@ from lakana_core.ml.identity import (
     IS_A_MODEL,
     IS_A_MODEL_HIDDEN,
     MODEL_NEEDS_RECORD,
+    MODEL_VERSION_POINTED,
     has_model_versions,
     is_declared_model,
     model_task,
+    pointed_versions,
 )
 from lakana_core.models import (
     LIVE_ENVIRONMENT,
@@ -2631,7 +2633,9 @@ class ArtifactService:
         The number comes only from the bound task token (`BoundTask.keep_versions`, resolved
         from the deployed manifest at authentication); never from a request, a setting or
         a stored manifest. A caller without a bound token, a token without a retention, and
-        a value that is not a whole number of at least 1 prune nothing.
+        a value that is not a whole number of at least 1 prune nothing. The newest `keep`
+        versions stay, and so does every version a model pointer names (`pointed_versions`,
+        read under the lock the caller holds).
 
         Parameters
         ----------
@@ -2662,7 +2666,8 @@ class ArtifactService:
             .order_by(ArtifactVersion.version.desc())
             .execution_options(populate_existing=True)
         ).all()
-        old = live[keep:]
+        pointed = pointed_versions(self._session, artifact_id)
+        old = [row for row in live[keep:] if row.version not in pointed]
         if not old:
             return []
         context = p.run_context
@@ -2834,7 +2839,9 @@ class ArtifactService:
         ValidationError
             If the name belongs to something that is not an artifact.
         ConflictError
-            If the version is already deleted.
+            If the version is already deleted, or a model pointer names it (code
+            ``model_version_pointed``; read under the artifact's lock, as a deploy that moves a
+            pointer reads the version).
         StepUpRequired
             If a browser session's last passkey touch is older than 15 minutes; a token never
             is asked. Checked before anything else is read.
@@ -2857,6 +2864,17 @@ class ArtifactService:
             self._session.refresh(row)
             if row.deleted_at is not None:
                 raise ConflictError(f"Version {version} of {ref.dotted()} is already deleted.")
+            pointers = pointed_versions(self._session, artifact_id).get(version)
+            if pointers:
+                raise ConflictError(
+                    MODEL_VERSION_POINTED.format(
+                        version=version,
+                        model=ref.dotted(),
+                        pointers=" and ".join(f"`{name}`" for name in pointers),
+                        environment=ref.environment,
+                    ),
+                    code="model_version_pointed",
+                )
             try:
                 _, unknown_manifests = self._manifest_state(
                     self._storage.for_environment(ref.environment).storage, artifact_id

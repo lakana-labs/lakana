@@ -44,6 +44,10 @@ have `output="artifact"` is refused at deploy.
 - **Only a run prunes.** A version that a person stores with `lakana artifact upload` never
   deletes anything, even when the asset sets `keep_versions`.
 - **Only live versions count.** A version you deleted by hand does not count towards N.
+- **A model's pointed versions stay.** For a [model](../reference/models.md#pointers), every
+  version a pointer such as `champion` names is kept besides the newest N, so a model can hold
+  more live versions than N. A deploy that moves the pointer away releases the version to the
+  next run's pruning.
 
 ## What is deleted and what stays
 

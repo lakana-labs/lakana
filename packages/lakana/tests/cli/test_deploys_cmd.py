@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -878,6 +879,113 @@ def test_undeploy_confirms_and_reports_conflict(tmp_path: Path) -> None:
     assert result.exit_code == 7
 
 
+def _version_with(manifest: dict[str, Any]) -> dict[str, Any]:
+    """Build a project version body around a manifest.
+
+    Parameters
+    ----------
+    manifest
+        The manifest.
+
+    Returns
+    -------
+    dict
+        The body of `GET .../project-versions/{id}`.
+    """
+    return {
+        "id": _DEPLOYMENT["project_version_id"],
+        "environment": "dev",
+        "repository": "analytics",
+        "commit_sha": _SHA,
+        "code_uri": "s3://b/dev/_artifacts/code/analytics/x.tar.gz",
+        "code_sha256": "0" * 64,
+        "deployed_by": None,
+        "created_at": "2026-10-01T12:00:00+00:00",
+        "manifest": manifest,
+    }
+
+
+@pytest.mark.parametrize(
+    ("deployments", "manifest", "named"),
+    [
+        (
+            [_DEPLOYMENT],
+            {"models": {"pointers": {"gold.m": {"champion": 3, "challenger": 5}}}},
+            "gold.m challenger (5), gold.m champion (3)",
+        ),
+        ([_DEPLOYMENT], {"models": {"load_pickle": []}}, None),
+        ([_DEPLOYMENT], {"models": {"pointers": {"gold.m": 3}}}, None),
+        ([{**_DEPLOYMENT, "repository": "other"}], {}, None),
+        (None, {}, None),
+    ],
+)
+def test_undeploy_names_the_model_pointers_it_removes(
+    tmp_path: Path,
+    deployments: list[dict[str, Any]] | None,
+    manifest: dict[str, Any],
+    named: str | None,
+) -> None:
+    """The prompt and stderr list them, read from the current project version; none, nothing.
+
+    Parameters
+    ----------
+    tmp_path
+        The CLI's state directory.
+    deployments
+        The deployments answer; `None` for a 404.
+    manifest
+        The current project version's manifest.
+    named
+        The pointers the output lists, or `None` for none.
+    """
+    api = FakeApi()
+    api.on("DELETE", "/api/v1/environments/dev/deployments/analytics", status=204)
+    if deployments is None:
+        api.on("GET", "/api/v1/environments/dev/deployments", status=404, json={"detail": "No env"})
+    else:
+        api.on("GET", "/api/v1/environments/dev/deployments", json=deployments)
+    api.on(
+        "GET",
+        f"/api/v1/environments/dev/project-versions/{_DEPLOYMENT['project_version_id']}",
+        json=_version_with(manifest),
+    )
+    done = invoke(make_state(tmp_path, api), "undeploy", "analytics", "--env", "dev", "--yes")
+    assert done.exit_code == 0, done.output
+    err = _plain(done.stderr)
+    if named is None:
+        assert "model pointers" not in err.lower()
+    else:
+        assert f"Removed model pointers: {named}" in err
+    sent = api.requests[-1].url.params.get("expected_project_version_id")
+    assert sent == (
+        None
+        if deployments in (None, [{**_DEPLOYMENT, "repository": "other"}])
+        else _DEPLOYMENT["project_version_id"]
+    )
+
+
+def test_undeploy_names_no_pointers_when_the_version_cannot_be_read_but_still_sends_it(
+    tmp_path: Path,
+) -> None:
+    """A project version you may not read lists nothing; the undeploy still names what it saw."""
+    api = FakeApi()
+    api.on("DELETE", "/api/v1/environments/dev/deployments/analytics", status=204)
+    api.on("GET", "/api/v1/environments/dev/deployments", json=[_DEPLOYMENT])
+    api.on(
+        "GET",
+        f"/api/v1/environments/dev/project-versions/{_DEPLOYMENT['project_version_id']}",
+        status=403,
+        json={"detail": "No", "code": "permission_denied"},
+    )
+    done = invoke(make_state(tmp_path, api), "undeploy", "analytics", "--env", "dev", "--yes")
+    assert done.exit_code == 0, done.output
+    assert "model pointers" not in _plain(done.stderr).lower()
+    assert (
+        api.requests[-1].url.params["expected_project_version_id"]
+        == (_DEPLOYMENT["project_version_id"])
+    )
+
+
 def test_group_level_env_reaches_the_subcommand(tmp_path: Path) -> None:
     """`deployments --env prod set-run-as` binds in prod; a subcommand `--env` wins."""
     api = FakeApi()
@@ -977,6 +1085,49 @@ def test_a_deploy_names_the_jobs_it_started_and_the_one_it_could_not(tmp_path: P
     assert f"warning: {_LACKS_RUN}" in err
     assert "Hint: follow a run with 'lakana runs show RUN_ID --env dev'." in err
     assert "lakana run --env" not in err
+
+
+def test_the_cli_prints_pointer_moves(tmp_path: Path) -> None:
+    """Each moved pointer on stdout; `--output json` keeps the body's names, `from` and `to`."""
+    moves = [
+        {"model": "gold.churn", "pointer": "champion", "from": 3, "to": 5, "change": "moved"},
+        {"model": "gold.churn", "pointer": "challenger", "from": None, "to": 6, "change": "set"},
+        {"model": "gold.churn", "pointer": "old", "from": 2, "to": None, "change": "removed"},
+        {"model": "gold.churn", "pointer": "kept", "from": 4, "to": 4, "change": "claimed"},
+    ]
+    result = invoke(
+        make_state(tmp_path, _api(pointer_moves=moves)),
+        "deploy",
+        "analytics",
+        "--env",
+        "dev",
+        env=_CI,
+    )
+    assert result.exit_code == 0, result.output
+    assert (
+        "Model pointers: gold.churn champion: 3 → 5 gold.churn challenger: set to 6 gold.churn "
+        "old: removed (was 2) gold.churn kept: 4, now set by this repository"
+    ) in _plain(result.stdout)
+    shown = invoke(
+        make_state(tmp_path, _api(pointer_moves=moves)),
+        "--output",
+        "json",
+        "deploy",
+        "analytics",
+        "--env",
+        "dev",
+        env=_CI,
+    )
+    assert shown.exit_code == 0, shown.output
+    assert json.loads(shown.stdout)["pointer_moves"][0] == {
+        "model": "gold.churn",
+        "pointer": "champion",
+        "from": 3,
+        "to": 5,
+        "change": "moved",
+    }
+    quiet = invoke(make_state(tmp_path, _api()), "deploy", "analytics", "--env", "dev", env=_CI)
+    assert "Model pointers" not in quiet.stdout
 
 
 def test_a_deploy_whose_jobs_were_all_refused_keeps_the_run_hint(tmp_path: Path) -> None:

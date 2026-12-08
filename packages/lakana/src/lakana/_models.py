@@ -3597,6 +3597,34 @@ class DeployCredential:
     excused: str | None = None
 
 
+@dataclass(frozen=True, kw_only=True)
+class PointerMove:
+    """A model pointer that a deploy moved, or a dry run would move.
+
+    Parameters
+    ----------
+    model
+        The model's dotted name.
+    pointer
+        The pointer's name, such as ``champion``.
+    from_version
+        The version it named before (the body's ``from``, and the name `--output json` prints);
+        `None` when it did not stand.
+    to_version
+        The version it names after (the body's ``to``, and the name `--output json` prints);
+        `None` when it is removed.
+    change
+        ``set``, ``moved``, ``claimed`` or ``removed``; an open list, so a value this release
+        does not know is kept as it came.
+    """
+
+    model: str
+    pointer: str
+    from_version: int | None = field(metadata={"json": "from"})
+    to_version: int | None = field(metadata={"json": "to"})
+    change: str
+
+
 @dataclass(frozen=True)
 class DeployJobStart:
     """What a deploy did with one job that starts after each deploy (`on_deploy: true`).
@@ -3698,6 +3726,9 @@ class Deploy:
     credentials
         Each line of the deploy's project files that looked like a credential, excused ones
         included; empty for a rollback and from a server that predates the check.
+    pointer_moves
+        The model pointers the deploy moved, or the dry run would move; empty for a run that
+        moved none and from a server that predates pointers.
     """
 
     id: str
@@ -3725,6 +3756,7 @@ class Deploy:
     jobs: tuple[str, ...] | None = None
     commit_subject: str | None = None
     credentials: tuple[DeployCredential, ...] = ()
+    pointer_moves: tuple[PointerMove, ...] = ()
 
 
 @dataclass(frozen=True)

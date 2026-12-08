@@ -354,12 +354,29 @@ What the project trusts when it stores or loads a trained [model](models.md):
 |---|---|---|
 | `skops_trusted` | `[]` | Dotted Python type names, such as `analytics.transformers.Clip`, that skops may load beyond the types it knows. A model asset whose scikit-learn model holds a type outside skops's own and this list fails at phase `validate`, naming the types; a scoring asset that loads such a model checks this project's own list, and fails at phase `inputs`. List a type only when you trust its code: loading the model runs it. At most 200 names of 256 characters. |
 | `load_pickle` | `[]` | Dotted names of models this project's scoring assets may load when a version is stored with `format="pickle"`, such as `gold.churn_model`. Without it such a version is refused before its file is fetched ([Loading a model](models.md#loading-a-model)). List a model only when you trust everyone who can deploy the asset that trains it. At most 200. |
+| `pointers` | `{}` | Named versions of the models this project trains, per environment only: `gold.churn_model: {champion: 3, challenger: 5}`. The deploy checks each one and records every move ([Pointers](models.md#pointers)). A name is 1 to 32 lowercase letters, digits and underscores, starting with a letter, and not `current` or `latest`; at most 16 per model and 200 models. |
 
 A name that is not a dotted type name is refused at deploy:
 ``models.skops_trusted.0: lists 'Clip', which is not a dotted Python type name such as "mypackage.transformers.Clip"``.
 An `environments:` override may set `models:` too; a list in it replaces the top level's. A
 project whose `models:` is not empty, or that has a model asset or reads a model, deploys manifest version 17:
 upgrade the server and every worker first.
+
+Version numbers count per environment, so `pointers` is set only under an environment:
+
+```yaml
+environments:
+  prod:
+    models:
+      pointers:
+        gold.churn_model: {champion: 3, challenger: 5}
+```
+
+At the top level it is refused: ``models: `models.pointers` sets versions, and version numbers
+belong to one environment; move it under `environments.<env>.models.pointers`.`` A name that does
+not fit is refused with ``environments.prod.models.pointers.gold.churn_model.Champion: is not a
+pointer name: use 1 to 32 lowercase letters, digits and underscores, starting with a letter, such
+as `champion`; `current` and `latest` are not allowed``.
 
 ## Retries and timeouts
 

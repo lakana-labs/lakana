@@ -92,4 +92,4 @@ Every set of values in an answer is open, unless the stability promise names it 
 
 ## Data classes
 
-[Data classes](data-classes.md): the 218 classes the methods return or take besides plain values, with their fields.
+[Data classes](data-classes.md): the 219 classes the methods return or take besides plain values, with their fields.

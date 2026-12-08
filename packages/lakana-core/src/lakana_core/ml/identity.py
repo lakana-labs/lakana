@@ -1,4 +1,4 @@
-"""Which artifacts are models, and which caller is the task that trains one.
+"""Which artifacts are models, which caller is the task that trains one, which versions are named.
 
 A leaf of the model registry: the artifact service asks it before an upload or a plain commit,
 so it imports nothing of `lakana_core.artifacts` or `lakana_core.ml.service`.
@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from lakana_core.auth import BoundTask, PrincipalRef
 from lakana_core.catalog.identity import resolve_environment_id
 from lakana_core.identifiers import TableRef
-from lakana_core.models import MlModelVersion
+from lakana_core.models import MlModelPointer, MlModelVersion
 from lakana_core.projects.definition import DefiningFile, deployed_entries
 from lakana_core.projects.manifest import entry_output
 
@@ -33,6 +33,42 @@ MODEL_NEEDS_RECORD = (
     "task's lakana package is older than the server. Lock the project with the lakana of the "
     "server's release and deploy again."
 )
+
+
+MODEL_VERSION_POINTED = (
+    "Version {version} of {model} is the {pointers} in {environment}; move the pointer in "
+    "lakana.yaml and deploy before deleting it."
+)
+"""Why a version a pointer names is not deleted by hand."""
+
+
+def pointed_versions(session: Session, artifact_id: uuid.UUID) -> dict[int, tuple[str, ...]]:
+    """Name the versions of an artifact that a pointer names now.
+
+    The caller holds the artifact's lock when it acts on the answer (a delete or a prune), so a
+    deploy that moves a pointer onto a version is ordered before or after it.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    artifact_id
+        The artifact.
+
+    Returns
+    -------
+    dict
+        Version → the names of the pointers on it, sorted; empty when no pointer stands.
+    """
+    rows = session.execute(
+        select(MlModelPointer.version, MlModelPointer.pointer).where(
+            MlModelPointer.artifact_id == artifact_id, MlModelPointer.replaced_at.is_(None)
+        )
+    ).all()
+    found: dict[int, list[str]] = {}
+    for version, pointer in rows:
+        found.setdefault(version, []).append(pointer)
+    return {version: tuple(sorted(names)) for version, names in found.items()}
 
 
 def model_task(p: PrincipalRef, ref: TableRef) -> BoundTask | None:

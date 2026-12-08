@@ -23,6 +23,7 @@ from lakana._models import (
     DeployPage,
     Orphan,
     Orphans,
+    PointerMove,
     ProjectVersion,
     StoredCredential,
 )
@@ -117,6 +118,16 @@ def deploy_from_json(data: dict[str, Any]) -> Deploy:
                 path=item["path"], line=item["line"], rule=item["rule"], excused=item.get("excused")
             )
             for item in data.get("credentials", ())
+        ),
+        pointer_moves=tuple(
+            PointerMove(
+                model=item["model"],
+                pointer=item["pointer"],
+                from_version=item.get("from"),
+                to_version=item.get("to"),
+                change=item["change"],
+            )
+            for item in data.get("pointer_moves", ())
         ),
     )
 

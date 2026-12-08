@@ -171,6 +171,25 @@ which refuses one it does not know; `lakana connection create` and `update` send
 such a kind as given. `lakana login --device` waits through a sign-in state it does not know, up
 to the code's expiry. The web interface shows such a value by its code, beside a new neutral glyph.
 
+### Name a model's versions per environment
+
+A project that trains a model can name its versions per environment in `lakana.yaml`, under
+`environments.<env>.models.pointers` (`gold.churn_model: {champion: 3, challenger: 5}`); the deploy
+checks each pointer and records every move, and promoting is a commit and a deploy
+([Pointers](../reference/models.md#pointers)). Migration `0100` adds the empty table
+`ml_model_pointers` and the column `deploy_runs.pointer_moves_json`; nothing has to be filled. A
+deploy's answer gains `pointer_moves`, and the audit log the event `MODEL_POINTER_MOVED`. A version
+a pointer names can no longer be deleted by hand (409, `model_version_pointed`), and
+`keep_versions` keeps it besides the newest versions. A project with pointers deploys manifest
+version 17, as one with any `models:` does. `lakana rollback` restores the pointers of the commit
+it rolls back to, and is refused when one of them can no longer be restored. So a rollback to a
+project version deployed before this release, or to any commit whose `lakana.yaml` sets no
+`models.pointers`, removes every pointer of the repository, and a scoring asset that reads one by
+name then fails, as after an undeploy; `lakana rollback` lists the removals only once they are
+done. Add the pointers to that commit, or deploy one that has them, instead. Dropping a model
+removes its pointers and their history (the audit events stay). Going back drops the table and the
+column, with every pointer and its history; the model versions stay.
+
 ### A deploy warns of a project file that looks like it holds a credential
 
 Migration `0093` adds a column to the deploys and one to the project versions (both empty) and
