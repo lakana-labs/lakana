@@ -150,9 +150,23 @@ From v1.0.0, what is to be removed is deprecated first:
 Before v1.0.0 the same notice is given, but every deprecated form is removed before v1.0.0, so
 that v1.0.0 starts without any. A deprecation made before v1.0.0 says "removed in 1.0.0".
 
-A deprecated route of the REST API also says so in its answers ([Deprecations](rest-api.md#deprecations)).
-How the other surfaces show a deprecation where you meet it is added to this page with the release
-that brings it.
+### How a deprecation is announced
+
+Besides the changelog and the upgrade notes, each surface says so where you meet the deprecated
+form. Each notice names the day it was deprecated, the release it is removed in and what to use
+instead, and the deprecated form keeps working until then.
+
+| Surface | Where you see it |
+|---|---|
+| REST API | `deprecated: true` in the OpenAPI document, and the `Deprecation` and `Sunset` headers on every answer of a deprecated route ([Deprecations](rest-api.md#deprecations)) |
+| Python SDK | a `DeprecationWarning` that points at the line of your code that called it; the [SDK reference](sdk/index.md) marks the name as deprecated |
+| Command line | one line on standard error per deprecated command or option you typed, in table and JSON mode, for example `lakana: "repo add" is deprecated since 2026-12-07 and is removed in 1.0.0; use "repo create".` Standard output is unchanged, so `--output json` still parses. The old spelling is hidden from `--help`; the [command line reference](cli.md) lists it under the command |
+| Project files | a warning of the deploy and the dry run that names the file, the line, the key and what to write instead; the deploy succeeds |
+| Settings | a warning in the log of the server and the worker at start-up, with the code [`setting_deprecated`](log-events.md); the old environment variable is still read under the new name, which the [settings reference](settings.md) gives with the old one. If both names are set to different values, the process does not start and names both |
+
+Python shows a `DeprecationWarning` only in code run as a script (`__main__`), in a test run, or
+with `python -W default`. To find every deprecated call your program makes, run it with
+`python -W error::DeprecationWarning`, which turns each into an error.
 
 ## Versions that work together
 

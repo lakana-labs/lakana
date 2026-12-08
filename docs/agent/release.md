@@ -89,18 +89,20 @@ release that deprecates it and in that release's upgrade note in
 `docs/site/explanation/upgrades.md`, and the reference page of the item says it is deprecated.
 The deprecated form keeps working, unchanged, until it is removed.
 
-| Surface | Where the user meets the deprecation | State |
+| Surface | Where the user meets the deprecation | How to deprecate |
 |---|---|---|
-| REST API | `deprecated: true` in `openapi.json`, `Deprecation` and `Sunset` headers on the answers (above) | on `main` |
-| SDK | a `DeprecationWarning` that names the caller's line (`stacklevel`), the day and the replacement; a renamed name keeps an alias that warns | M12 phase 1, PR B |
-| CLI | one line on stderr per deprecated use and invocation, in table and JSON mode, never on stdout: `lakana: "repo add" is deprecated since 2026-12-07 and is removed in 1.0.0; use "repo create".`; an old command or option stays as a hidden alias | M12 phase 1, PR B |
-| Project files | a deploy warning that names the file, the key and the replacement; the deploy still succeeds | M12 phase 1, PR B |
-| Settings and env vars | a start-up warning with a stable log event code from the server, the worker and the scheduler alike; the old name is read as an alias, and old and new set to different values refuse to start, naming both | M12 phase 1, PR B |
+| REST API | `deprecated: true` in `openapi.json`, `Deprecation` and `Sunset` headers on the answers | `lakana_server.deprecation.deprecated` (above) |
+| SDK | a `DeprecationWarning` that names the caller's line (`stacklevel`), the day, the release and the replacement; the SDK reference prints "**Deprecated** since …" | `lakana._deprecation`: `@deprecated(since=date(...), instead="client.grants.list")` on a function or method; `old = deprecated_alias("old", new, since=date(...))` in the class body for a rename; `warn_deprecated_argument("kind", since=..., instead="kinds")` inside the function, only when the argument was given. Each sets `DEPRECATED_ATTR`, which the reference (and PR C's snapshot) reads |
+| CLI | one line on stderr per deprecated use, once per invocation, in table and JSON mode, never on stdout: `lakana: "repo add" is deprecated since 2026-12-07 and is removed in 1.0.0; use "repo create".`; the old spelling is hidden from `--help`, and the CLI reference lists it in a "Deprecated spellings" table | `lakana.cli._deprecation`: `deprecated_command(group_app, "add", create, since=date(...), instead="repo create")` in the module's `register` for a renamed command; `old: Annotated[str \| None, deprecated_option("--old", since=..., instead="--new")] = None` beside the new option for a renamed option (the command uses it when the new one is not given); `notice(state, what, since=..., instead=...)` for anything else |
+| Project files | a deploy and dry-run warning that names the file, line, key and replacement; the deploy succeeds | a `DeprecatedKey("lakana.yaml" or "front matter", "dotted.key", since, instead)` in `lakana_core.deprecation.DEPRECATED_KEYS`; the model keeps accepting the key. An access-file key has no deploy: its notice is a decision when the first one is deprecated |
+| Settings and env vars | a start-up warning with the log event code `setting_deprecated` from the server, the worker (which holds the scheduler) and its health check; the old name is read as an alias, and old and new set to different values refuse to start, naming both; the settings reference gives the old name under the new | a `RenamedSetting(old, new, since)` in `lakana_core.deprecation.RENAMED_SETTINGS`; the settings model has only the new field. The launcher (`LAKANA_LAUNCHER_*`, standard library only) reads its own variables and has no alias yet |
 | Stored formats | the release that changes a stored name reads both forms for the deprecation window and says so in the upgrade note | by hand |
 | MCP tools | decided when M8b builds them | — |
 
-Until PR B lands, deprecate only on the REST API; a change that would deprecate on another
-surface waits for its helper, or asks the maintainer.
+Pass `since=` as the day the PR lands and leave `removed_in` at its default (`"1.0.0"`) before
+v1.0.0. Every helper words a notice the same way (`lakana._deprecation.deprecation_message`;
+`lakana_core.deprecation`, which cannot import the SDK, repeats it), so a notice reads the same on
+every surface.
 
 ### A check per surface
 
