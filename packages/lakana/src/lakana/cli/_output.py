@@ -38,12 +38,17 @@ def to_jsonable(value: Any) -> Any:  # ruff: ignore[any-type]
     -------
     Any
         Dicts, lists, strings, numbers, booleans and `None` only. A NaN or
-        infinite float becomes `None`, since JSON has no spelling for it.
+        infinite float becomes `None`, since JSON has no spelling for it. A data class field
+        whose REST name is a Python keyword carries that name as ``metadata["json"]`` and is
+        written under it, so the output keeps the REST body's names.
     """
     if isinstance(value, float) and not math.isfinite(value):
         return None
     if is_dataclass(value) and not isinstance(value, type):
-        return {f.name: to_jsonable(getattr(value, f.name)) for f in fields(value)}
+        return {
+            f.metadata.get("json", f.name): to_jsonable(getattr(value, f.name))
+            for f in fields(value)
+        }
     if isinstance(value, dict):
         return {str(k): to_jsonable(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):

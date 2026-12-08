@@ -31978,6 +31978,7 @@
           "ARTIFACT_DROPPED",
           "ARTIFACT_UPLOAD_ABORTED",
           "MODEL_VERSION_ADDED",
+          "MODEL_POINTER_MOVED",
           "CHECK_FAILED",
           "TABLE_ROLLED_BACK",
           "TABLE_KEPT",
@@ -32264,6 +32265,7 @@
           "ARTIFACT_DROPPED",
           "ARTIFACT_UPLOAD_ABORTED",
           "MODEL_VERSION_ADDED",
+          "MODEL_POINTER_MOVED",
           "CHECK_FAILED",
           "TABLE_ROLLED_BACK",
           "TABLE_KEPT",
@@ -35183,6 +35185,14 @@
             "type": "array",
             "title": "Credentials",
             "description": "Each line of the deploy's or dry run's project files that looked like a credential, those a comment or `secrets_scan: allow:` excused included; empty for a rollback and a run from before credentials were scanned."
+          },
+          "pointer_moves": {
+            "items": {
+              "$ref": "#/components/schemas/PointerMoveOut"
+            },
+            "type": "array",
+            "title": "Pointer Moves",
+            "description": "The model pointers (`environments.<env>.models.pointers` in `lakana.yaml`) that the deploy or rollback moved, or the dry run would move, in model and pointer order; empty for a run that moved none and a failed run. A move of a model the caller may not read is left out."
           }
         },
         "type": "object",
@@ -40499,6 +40509,69 @@
         ],
         "title": "PictureOut",
         "description": "Response body for `PUT /api/v1/principals/{name}/picture`."
+      },
+      "PointerChange": {
+        "type": "string",
+        "enum": [
+          "set",
+          "moved",
+          "removed",
+          "claimed"
+        ],
+        "title": "PointerChange",
+        "description": "What a deploy did to one pointer.\n\nAn open list (#964): a reader keeps a value it does not know."
+      },
+      "PointerMoveOut": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model",
+            "description": "The model's dotted name."
+          },
+          "pointer": {
+            "type": "string",
+            "title": "Pointer",
+            "description": "The pointer's name, such as `champion`."
+          },
+          "from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From",
+            "description": "The version it named before; null when it did not stand. Sent as `from`."
+          },
+          "to": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To",
+            "description": "The version it names after; null when it is removed. Sent as `to`."
+          },
+          "change": {
+            "$ref": "#/components/schemas/PointerChange",
+            "description": "`set` (it did not stand), `moved` (it named another version), `claimed` (it stays on its version and now belongs to the deploying repository) or `removed` (`lakana.yaml` no longer names it, or its model left the project); an open list: keep a value you do not know."
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "pointer",
+          "from",
+          "to",
+          "change"
+        ],
+        "title": "PointerMoveOut",
+        "description": "A model pointer that a deploy moved, or a dry run would move."
       },
       "PolicyWarningOut": {
         "properties": {

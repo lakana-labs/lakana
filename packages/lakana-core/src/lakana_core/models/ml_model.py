@@ -1,11 +1,22 @@
-"""The record of a model version: one row per version of an artifact that is a model."""
+"""The record of a model version, and the named pointers to a model's versions."""
 
 from __future__ import annotations
 
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, BigInteger, Boolean, ForeignKey, Integer, String, Uuid, false
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Uuid,
+    false,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from lakana_core.models.base import Base, UTCDateTime
@@ -72,3 +83,56 @@ class MlModelVersion(Base):
     """Whether this version's params and metrics are to be written to tables: true for every
     version stored now (the default); false only for a row that migration 0099 found, from a
     database built from unreleased sources, which is never written and answers `tracked: null`."""
+
+
+_OPEN = text("replaced_at IS NULL")
+"""The rows of `ml_model_pointers` that say where a pointer stands now."""
+
+
+class MlModelPointer(Base):
+    """One period of a named pointer to a model's version in one environment.
+
+    A deploy of the repository that trains the model writes these from its `lakana.yaml`
+    (`environments.<env>.models.pointers`) in the deploy's transaction
+    (`lakana_core.ml.pointers.apply_pointers`): a pointer that is set or moved opens a row and
+    closes the one before it (`replaced_at`, `replaced_by`); a pointer that is removed only
+    closes its row. A row is never changed otherwise and never deleted while the artifact and
+    the environment exist, so the rows of one pointer are its history. At most one row per
+    artifact and pointer is open (`ix_ml_model_pointers_open`, a partial unique index).
+    """
+
+    __tablename__ = "ml_model_pointers"
+    __table_args__ = (
+        Index(
+            "ix_ml_model_pointers_open",
+            "artifact_id",
+            "pointer",
+            unique=True,
+            sqlite_where=_OPEN,
+            postgresql_where=_OPEN,
+        ),
+        Index("ix_ml_model_pointers_history", "artifact_id", "pointer", "set_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    environment_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("environments.id", ondelete="CASCADE"), index=True
+    )
+    artifact_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tables.id", ondelete="CASCADE"))
+    pointer: Mapped[str] = mapped_column(String(32))
+    """The pointer's name, such as ``champion`` (`project_config.POINTER_PATTERN`)."""
+    version: Mapped[int] = mapped_column(Integer)
+    """The model version it names: a live version with a training record when it was set."""
+    job_version_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    """The project version whose deploy set it; kept when that version is gone."""
+    commit_sha: Mapped[str] = mapped_column(String(40))
+    """That project version's commit."""
+    deployed_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("principals.id", ondelete="SET NULL"), nullable=True
+    )
+    """Who ran the deploy; `None` once that principal is deleted."""
+    set_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    replaced_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True, default=None)
+    """When a later deploy moved or removed the pointer; `None` while it stands."""
+    replaced_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True, default=None)
+    """The project version whose deploy moved or removed it; `None` when an undeploy removed it."""

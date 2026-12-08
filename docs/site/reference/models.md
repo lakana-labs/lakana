@@ -299,9 +299,98 @@ environment has or fails the deploy. Only a model input may be pinned (``Input `
 version <n> of `<name>`, which is not a model; only a model input may be pinned: remove
 "@<n>".``), and only by number: `"gold.churn_model@champion"` is refused by `@asset` and the
 deploy with ``input 'model': a version is pinned as "<model>@<number>", such as
-"gold.churn_model@7"; 'gold.churn_model@champion' is not``. Named pointers that a project sets
-per environment come in a later release. A pinned version deleted after the deploy fails the task
-(see [Loading a model](#loading-a-model)).
+"gold.churn_model@7"; 'gold.churn_model@champion' is not``. A project names versions per
+environment with [pointers](#pointers); a scoring asset reads one by name (`@champion`) from a later
+release. A pinned version deleted after the deploy fails the task (see [Loading a
+model](#loading-a-model)).
+
+## Pointers
+
+A pointer names one version of a model in one environment: `champion`, `challenger` or any name
+you choose. The project that trains the model sets them in its `lakana.yaml`, under the
+environment ([`models.pointers`](lakana-yaml.md#models)):
+
+```yaml
+environments:
+  prod:
+    models:
+      pointers:
+        gold.churn_model: {champion: 3, challenger: 5}
+```
+
+Promoting a model is a commit and a deploy: change `challenger: 5` to `champion: 5` and deploy.
+Rolling back is a revert of that commit and a deploy. The pointers live in git with the rest of
+the project, so a review of the commit is a review of the promotion.
+
+**What the deploy checks.** Each pointer must be on a model a Python asset of the deployed
+repository trains (`output="model"`); a project that only reads the model cannot set its pointers,
+so a model has one champion per environment:
+
+``Pointer `champion` names `gold.churn_model`, which no asset of this repository trains; set
+pointers in the repository that trains it.``
+
+The version must be a live model version in the environment deployed to. A missing or deleted
+version, a plain artifact version, and a model you may not read are refused with the same words:
+
+``Pointer `champion` of `gold.churn_model` names version 9, which prod does not have as a live
+model version; `lakana model version list gold.churn_model --env prod` shows which exist.``
+
+A dry run checks the same. The deploy checks the versions again while it records them, so a
+version deleted in between is caught there and nothing of the deploy is recorded. Two pointers
+on one version (`champion: 5, challenger: 5`, as just after a promotion) are both recorded, and
+the deploy warns.
+
+**What the deploy records.** Every move is kept: when each pointer was set, the version it named,
+the commit and the project version of the deploy that set it, who deployed it, and when a later
+deploy replaced it. A deploy, and a dry run before it, lists its moves; `lakana deploy` prints them:
+
+<!-- output -->
+```text
+Model pointers:
+  gold.churn_model champion: 3 → 5
+  gold.churn_model challenger: set to 6
+```
+
+Each move is one `MODEL_POINTER_MOVED` audit event ([Audit events](#audit-events)), and the
+deploy's answer has them as `pointer_moves`: `{model, pointer, from, to, change}`, where `change`
+is `set`, `moved`, `removed` or `claimed` (an open list; a client keeps a value it does not know).
+`lakana deploy --output json` prints the same names. A move of a model you may not read is left
+out of the answer, as an adopted table you may not read is, and so is the warning about two
+pointers on one version and, in a project version, the model's pointers (counted in
+`hidden_pointer_models`). A deploy that moves nothing records
+nothing.
+
+A pointer belongs to the repository whose `lakana.yaml` holds it. When a model moves to another
+repository and that repository names a pointer on the version it already stands on, the pointer
+is `claimed`: it stays where it is, and from then on only the new repository moves or removes it.
+
+A pointer is removed when the repository's `lakana.yaml` no longer names it, when its model leaves
+the project, and when the repository is undeployed from the environment. `lakana undeploy` names
+the pointers it removes (those you may read), in its question and after it, and is refused if a
+deploy or rollback changed the deployment while it asked. Once a pointer is removed, a scoring asset of
+another repository that reads it by name fails until a deploy sets it again.
+
+**Rolling back.** `lakana rollback` restores the pointers of the commit it rolls back to, as a
+deploy of that commit would: from the pointers that commit's deploy recorded from its
+`lakana.yaml`. The same checks apply, the moves are recorded and audited (with that commit), and
+the rollback's answer and `lakana rollback` show them, so the pointers always match the deployed
+commit. A pointer that can no longer be restored, because its version was deleted since or the
+model is no longer trained there, or because you may not read the model, refuses the whole
+rollback, and nothing moves:
+
+``The rollback to 3f2a9c1e0b7d restores the model pointers of that commit's lakana.yaml, and one
+of them cannot be restored, so nothing was rolled back. Deploy a commit whose pointers name live
+versions of models this repository trains, or roll back to another version.``
+
+followed by the pointer's own message. Pointers are never read from a manifest that a client
+sends.
+
+**A pointed version is kept.** A version a pointer names cannot be deleted by hand: ``Version 3 of
+gold.churn_model is the `champion` in prod; move the pointer in lakana.yaml and deploy before
+deleting it.`` (409, code `model_version_pointed`). The asset's `keep_versions` keeps the newest
+versions **and** every version a pointer names, so a model can hold more live versions than
+`keep_versions` says. Once a deploy moves the pointer away, the next run that stores a version
+prunes it as usual.
 
 ## What a version records
 
@@ -485,6 +574,10 @@ its record can be read, but its file can no longer be downloaded. Its rows in
 `<model>__params` and `<model>__metrics` stay too: nothing deletes them with a version. Dropping
 the model removes its records with it; the two tables stay until they are dropped as orphans.
 
+A version a [pointer](#pointers) names is neither deleted by hand nor pruned by `keep_versions`
+until a deploy moves the pointer away. Dropping the model removes its pointers and their history
+with it; the `MODEL_POINTER_MOVED` events in the audit log stay.
+
 ## Error codes
 
 Every error answer of the model routes carries a `code`, a stable name in lower snake case that a
@@ -501,6 +594,7 @@ json` error shows it too, and the SDK's exceptions have it as `code`. The model'
 | `model_version_without_record` | 404 | A version stored before the artifact became a model. |
 | `model_read_not_yours`, `model_read_not_an_input`, `model_read_outside_input`, `model_training_set_changed`, `model_feature_columns`, `model_record_invalid` | 422 | The record is refused ([Who may store a version](#who-may-store-a-version)). |
 | `model_feature_columns_unknown` | 409 | The columns a feature table had at the read cannot be found. |
+| `model_version_pointed` | 409 | A version deleted by hand is the one a [pointer](#pointers) names. |
 
 Any other refusal has the default code of its kind, such as `not_found`, `permission_denied`,
 `invalid` or, for a request that does not fit the route (a `limit` above 1,000),
@@ -554,6 +648,7 @@ Storing a version records two events in one transaction: the artifact's own
 | Event | When | Detail |
 |---|---|---|
 | `MODEL_VERSION_ADDED` | A model version is stored. | `artifact`, `version`, `format`, `runs_code`, `library`, `task_run_id`, `commit_sha`, `principal` |
+| `MODEL_POINTER_MOVED` | A deploy or rollback sets, moves, claims or removes a [pointer](#pointers), or an undeploy removes one. | `model`, `pointer`, `from`, `to`, `change`, `commit_sha`, `project_version_id` (both `null` for an undeploy), `principal` |
 
 `runs_code` and `principal` say who stored a version that runs code when loaded. Deleting a
 version or dropping the model records the artifact's events. Each append of a version's params

@@ -46,6 +46,7 @@ from lakana_core.grants.service import GrantService
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.log_events import LogEvent
 from lakana_core.models import (
+    ArtifactVersion,
     CredentialText,
     DeployKind,
     DeployRun,
@@ -54,6 +55,8 @@ from lakana_core.models import (
     EnvironmentDeployment,
     GlossaryTerm,
     JobVersion,
+    MlModelPointer,
+    MlModelVersion,
     PackageIndex,
     Principal,
     PrincipalType,
@@ -1704,6 +1707,116 @@ def test_a_deploy_records_output_and_input_kinds_in_manifest_version_3(
     assert ["models.churn", "gold.predictions"] in manifest["edges"]
     assert "output" not in by_table["silver.clean"]
     assert "input_kinds" not in by_table["silver.clean"]
+
+
+_TRAINS_PY = (
+    "import lakana\n"
+    "from lakana import asset\n"
+    "\n"
+    "\n"
+    '@asset(inputs={"rows": "bronze.events"}, output="model")\n'
+    "def churn(rows):\n"
+    '    """Train a model."""\n'
+    "    return lakana.Model(rows)\n"
+)
+
+
+def _model_version(session: Session, principal: PrincipalRef, version: int) -> None:
+    """Store a live version of `gold.churn` with its training record, as a run would.
+
+    Parameters
+    ----------
+    session
+        Database session; committed here.
+    principal
+        The admin.
+    version
+        The version's number.
+    """
+    ref = TableRef("dev", NamespacePath.from_parts(["gold"]), "churn")
+    table_id = resolve_table_id(session, "dev", "gold", "churn")
+    if table_id is None:
+        catalog = CatalogService(session, StorageResolver(session), AllowAllAuthorization())
+        catalog.create_table(
+            principal, ref, schema=Schema(NestedField(1, "id", LongType(), required=True))
+        )
+        table_id = resolve_table_id(session, "dev", "gold", "churn")
+        assert table_id is not None
+        row = session.get(Table, table_id)
+        assert row is not None
+        row.table_type = TableType.ARTIFACT
+    version_id, now = uuid.uuid4(), datetime.now(UTC)
+    session.add(
+        ArtifactVersion(
+            id=version_id,
+            artifact_id=table_id,
+            version=version,
+            manifest_sha256="0" * 64,
+            manifest_json={},
+            size_bytes=1,
+            file_count=1,
+            is_directory=False,
+            created_at=now,
+        )
+    )
+    session.flush()
+    session.add(
+        MlModelVersion(
+            id=uuid.uuid4(),
+            artifact_version_id=version_id,
+            artifact_id=table_id,
+            version=version,
+            format="skops",
+            runs_code=False,
+            features_json=[],
+            training_json=[],
+            inputs_json={},
+            restricted_json=[],
+            params_json={},
+            metrics_json={},
+            created_at=now,
+        )
+    )
+    session.commit()
+
+
+def test_a_deploy_checks_and_records_the_pointers_of_its_lakana_yaml(
+    session: Session, principal: PrincipalRef, world: World
+) -> None:
+    """A missing version fails the deploy in words; a live one is recorded, a dry run lists it."""
+    pointers = (
+        "environments:\n  dev:\n    models:\n      pointers:\n        gold.churn: {champion: %d}\n"
+    )
+    files = {
+        "assets/gold/churn.py": _TRAINS_PY,
+        "pyproject.toml": _PYPROJECT,
+        "uv.lock": _lock_text(),
+    }
+    commit(world.repo_path, {**files, "lakana.yaml": "repo: analytics\n" + pointers % 2})
+    settings = _python_settings(world)
+    _model_version(session, principal, 1)
+    run = _submit_and_run(session, principal, world, settings=settings)
+    assert run.status is DeployStatus.FAILED
+    assert run.error_message == (
+        "lakana.yaml: Pointer `champion` of `gold.churn` names version 2, which dev does not "
+        "have as a live model version; `lakana model version list gold.churn --env dev` shows "
+        "which exist."
+    )
+    commit(world.repo_path, {"lakana.yaml": "repo: analytics\n" + pointers % 1})
+    dry = _submit_and_run(session, principal, world, DeployKind.DRY_RUN, settings=settings)
+    assert (dry.status, dry.error_message) == (DeployStatus.SUCCEEDED, None)
+    moved = [{"model": "gold.churn", "pointer": "champion", "from": None, "to": 1, "change": "set"}]
+    assert dry.pointer_moves_json == moved
+    assert session.scalars(select(MlModelPointer)).all() == []
+    run = _submit_and_run(session, principal, world, settings=settings)
+    assert (run.status, run.error_message) == (DeployStatus.SUCCEEDED, None)
+    assert run.pointer_moves_json == moved
+    (row,) = session.scalars(select(MlModelPointer)).all()
+    assert (row.version, row.commit_sha, row.replaced_at) == (1, run.resolved_sha, None)
+    version = session.get(JobVersion, run.job_version_id)
+    assert version is not None
+    assert version.manifest_json["version"] == 17
+    assert version.manifest_json["models"]["pointers"] == {"gold.churn": {"champion": 1}}
 
 
 def test_a_deploy_marks_an_input_that_is_a_catalog_artifact(

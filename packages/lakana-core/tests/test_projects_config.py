@@ -1103,3 +1103,99 @@ def test_a_wrong_models_section_is_refused_in_words(value: str, words: str) -> N
     """
     (issue,) = _issues(value)
     assert words in issue.message
+
+
+def test_pointers_are_read_per_environment() -> None:
+    """Each environment names its own versions; one without pointers has none."""
+    config = _config(
+        "models:\n  load_pickle: [gold.churn_model]\n"
+        "environments:\n"
+        "  prod:\n    models:\n      pointers:\n"
+        "        gold.churn_model: {champion: 3, challenger: 5}\n"
+        "  dev:\n    models:\n      pointers:\n        gold.churn_model: {champion: 9}\n"
+    )
+    prod = config.resolved_for("prod").models
+    assert prod.pointers == {"gold.churn_model": {"champion": 3, "challenger": 5}}
+    assert prod.load_pickle == ("gold.churn_model",)
+    assert config.resolved_for("dev").models.pointers == {"gold.churn_model": {"champion": 9}}
+    assert config.resolved_for("test").models.pointers == {}
+    assert not ModelsConfig(pointers={"gold.m": {"champion": 1}}).is_default()
+
+
+def test_top_level_pointers_are_refused() -> None:
+    """Version numbers belong to one environment, so `models.pointers` sits under one."""
+    (issue,) = _issues("models:\n  pointers:\n    gold.churn_model: {champion: 3}\n")
+    assert issue.message == (
+        "models: `models.pointers` sets versions, and version numbers belong to one environment; "
+        "move it under `environments.<env>.models.pointers`."
+    )
+    assert issue.line == 1
+
+
+_POINTER_NAME = (
+    "is not a pointer name: use 1 to 32 lowercase letters, digits and underscores, starting with "
+    "a letter, such as `champion`; `current` and `latest` are not allowed"
+)
+
+
+@pytest.mark.parametrize("name", ["Champion", "'7'", "current", "latest", "a" * 33, "a-b", "'_a'"])
+def test_a_pointer_name_is_checked(name: str) -> None:
+    """A name outside ``[a-z][a-z0-9_]{0,31}``, or a reserved one, is refused.
+
+    Parameters
+    ----------
+    name
+        The pointer's name as written in YAML.
+    """
+    (issue,) = _issues(
+        f"environments:\n  prod:\n    models:\n      pointers:\n        gold.m: {{{name}: 3}}\n"
+    )
+    shown = name.strip("'")
+    assert issue.message == f"environments.prod.models.pointers.gold.m.{shown}: {_POINTER_NAME}"
+
+
+def test_a_pointers_model_and_version_are_checked() -> None:
+    """A model without a namespace and a version that is not a whole number above 0."""
+    issues = _issues(
+        "environments:\n  prod:\n    models:\n      pointers:\n"
+        "        churn: {champion: 3}\n        gold.m: {champion: 0}\n"
+    )
+    assert [i.message for i in issues] == [
+        "environments.prod.models.pointers.churn: is not a model's dotted name such as "
+        '"gold.churn_model"',
+        "environments.prod.models.pointers.gold.m.champion: is not a version number: versions "
+        "count from 1; `lakana model version list MODEL --env ENV` shows the versions an "
+        "environment has",
+    ]
+
+
+def test_a_pointers_version_must_be_a_whole_number() -> None:
+    (issue,) = _issues(
+        "environments:\n  prod:\n    models:\n      pointers:\n        gold.m: {champion: '3'}\n"
+    )
+    assert issue.message == (
+        "environments.prod.models.pointers.gold.m.champion: must be a whole number, such as `3`"
+    )
+
+
+def test_at_most_200_models_have_pointers() -> None:
+    """Two hundred models pass; one more is refused."""
+    text = "environments:\n  prod:\n    models:\n      pointers:\n%s"
+    models = "".join(f"        gold.m{n}: {{champion: 1}}\n" for n in range(200))
+    assert len(_config(text % models).resolved_for("prod").models.pointers) == 200
+    (issue,) = _issues(text % (models + "        gold.m200: {champion: 1}\n"))
+    assert issue.message == (
+        "environments.prod.models.pointers: names 201 models; pointers are set on at most 200 "
+        "models in one environment"
+    )
+
+
+def test_at_most_16_pointers() -> None:
+    """Sixteen pointers per model pass; a seventeenth is refused."""
+    names = ", ".join(f"p{n}: 1" for n in range(16))
+    text = "environments:\n  prod:\n    models:\n      pointers:\n        gold.m: {%s}\n"
+    assert len(_config(text % names).resolved_for("prod").models.pointers["gold.m"]) == 16
+    (issue,) = _issues(text % f"{names}, p16: 1")
+    assert issue.message == (
+        "environments.prod.models.pointers.gold.m: has 17 pointers; a model has at most 16"
+    )
