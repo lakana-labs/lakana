@@ -3112,7 +3112,7 @@ the project version that set it), and claims one it names at its standing versio
 a pointer always belongs to the repository whose `lakana.yaml` holds it; an undeploy removes them.
 A reader of a deploy run is shown only the moves of models it may read (`DeployService._view`);
 the two-pointers-on-one-version warning is stored as `{"warning", "tables": [model]}` and shown by
-`_stored_warnings`' rule; `job_version` leaves out the pointers of unreadable models
+`_stored_warnings`' rule; `DeployService.job_version` leaves out the pointers of unreadable models
 (`hidden_pointer_models`). Each move is a
 row of `ml_model_pointers` (closed rows are history, never updated again) and a
 `MODEL_POINTER_MOVED` event with the commit, the project version and the principal. Pins:
