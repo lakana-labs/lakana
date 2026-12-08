@@ -5201,6 +5201,9 @@ class ModelInfo:
         How many of its live versions run code when loaded (format ``pickle``).
     defined_by
         The deployed project file that declares it; `None` when none does.
+    pointers
+        Each pointer that stands in the environment, by name, to the version it names
+        (``{"champion": 3}``); empty when none does, and from a server that predates pointers.
     """
 
     name: str
@@ -5211,6 +5214,7 @@ class ModelInfo:
     latest_format: str | None
     runs_code_versions: int
     defined_by: DefinedBy | None = None
+    pointers: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -5377,6 +5381,9 @@ class ModelVersion:
         ``<model>__metrics``, which you query in SQL: `True` once written; `False` while the
         commit that stored it has not written them; `None` from a server that does not say,
         or for a version a development build stored before this was added.
+    pointers
+        The pointers that name this version now; empty when none does, and from a server that
+        predates pointers.
     """
 
     artifact: ArtifactVersion
@@ -5392,6 +5399,7 @@ class ModelVersion:
     params: dict[str, str | int | float | bool] = field(default_factory=dict)
     metrics: dict[str, float] = field(default_factory=dict)
     tracked: bool | None = None
+    pointers: tuple[str, ...] = ()
 
     @property
     def version(self) -> int:
@@ -5451,6 +5459,153 @@ class ModelVersionPage:
         -------
         int
             How many versions the page holds.
+        """
+        return len(self.items)
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModelPointer:
+    """A pointer to a model version as it stands in one environment, such as ``champion``.
+
+    Parameters
+    ----------
+    pointer
+        Its name.
+    version
+        The version it names.
+    set_at
+        When the deploy that set it ran, ISO 8601.
+    commit_sha
+        That deploy's commit.
+    deployed_by
+        The name of who ran it; `None` once that principal is deleted, and for a task token.
+    project_version_id
+        The project version that deploy made current; `None` for a task token.
+    version_record
+        The version it names, with its record but without features; only from
+        `client.models.pointers.get`, `None` in a list.
+    """
+
+    pointer: str
+    version: int
+    set_at: str
+    commit_sha: str
+    deployed_by: str | None = None
+    project_version_id: str | None = None
+    version_record: ModelVersion | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModelPointerPage:
+    """One page of the pointers of a model, by name.
+
+    The page is iterable and sized over its items; `client.models.pointers.iter` walks every
+    page.
+
+    Parameters
+    ----------
+    items
+        The pointers on this page.
+    next_cursor
+        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
+    """
+
+    items: list[ModelPointer]
+    next_cursor: str | None
+
+    def __iter__(self) -> Iterator[ModelPointer]:
+        """Walk the pointers of this page.
+
+        Returns
+        -------
+        Iterator of ModelPointer
+            Each pointer of the page, by name.
+        """
+        return iter(self.items)
+
+    def __len__(self) -> int:
+        """Count the pointers of this page.
+
+        Returns
+        -------
+        int
+            How many pointers the page holds.
+        """
+        return len(self.items)
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModelPointerMove:
+    """One move of a pointer: a deploy, rollback or undeploy that set, moved or removed it.
+
+    Parameters
+    ----------
+    pointer
+        The pointer's name.
+    from_version
+        The version it named before (the body's ``from``, and the name `--output json` prints);
+        `None` when it did not stand.
+    to_version
+        The version it named after (the body's ``to``, and the name `--output json` prints);
+        `None` when it was removed.
+    change
+        ``set``, ``moved``, ``claimed`` or ``removed``; an open list, so a value this release
+        does not know is kept as it came.
+    at
+        When the move was made, ISO 8601.
+    commit_sha
+        The commit of the project version the move came with; `None` for an undeploy.
+    deployed_by
+        The name of who made it; `None` once that principal is deleted, and for a task token.
+    project_version_id
+        The project version the move came with; `None` for an undeploy and for a task token.
+    """
+
+    pointer: str
+    from_version: int | None = field(metadata={"json": "from"})
+    to_version: int | None = field(metadata={"json": "to"})
+    change: str
+    at: str
+    commit_sha: str | None = None
+    deployed_by: str | None = None
+    project_version_id: str | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModelPointerMovePage:
+    """One page of the moves of a pointer, newest first.
+
+    The page is iterable and sized over its items; `client.models.pointers.iter_history` walks
+    every page.
+
+    Parameters
+    ----------
+    items
+        The moves on this page.
+    next_cursor
+        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
+    """
+
+    items: list[ModelPointerMove]
+    next_cursor: str | None
+
+    def __iter__(self) -> Iterator[ModelPointerMove]:
+        """Walk the moves of this page.
+
+        Returns
+        -------
+        Iterator of ModelPointerMove
+            Each move of the page, newest first.
+        """
+        return iter(self.items)
+
+    def __len__(self) -> int:
+        """Count the moves of this page.
+
+        Returns
+        -------
+        int
+            How many moves the page holds.
         """
         return len(self.items)
 

@@ -1403,6 +1403,7 @@ One model: an artifact whose versions carry the record of what they were trained
 | `latest_format` | `str | None` | The format of its newest version (``skops``, ``lightgbm``, ``xgboost`` or ``pickle``); `None` before the first. |
 | `runs_code_versions` | `int` | How many of its live versions run code when loaded (format ``pickle``). |
 | `defined_by` | `DefinedBy | None` | The deployed project file that declares it; `None` when none does. |
+| `pointers` | `dict[str, int]` | Each pointer that stands in the environment, by name, to the version it names (``{"champion": 3}``); empty when none does, and from a server that predates pointers. |
 
 ## `ModelInput`
 
@@ -1425,6 +1426,57 @@ The page is iterable and sized over its items, so ``for model in client.models.l
 | Field | Type | Description |
 |---|---|---|
 | `items` | `list[ModelInfo]` | The models on this page. |
+| `next_cursor` | `str | None` | Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page. |
+
+## `ModelPointer`
+
+A pointer to a model version as it stands in one environment, such as ``champion``.
+
+| Field | Type | Description |
+|---|---|---|
+| `pointer` | `str` | Its name. |
+| `version` | `int` | The version it names. |
+| `set_at` | `str` | When the deploy that set it ran, ISO 8601. |
+| `commit_sha` | `str` | That deploy's commit. |
+| `deployed_by` | `str | None` | The name of who ran it; `None` once that principal is deleted, and for a task token. |
+| `project_version_id` | `str | None` | The project version that deploy made current; `None` for a task token. |
+| `version_record` | `ModelVersion | None` | The version it names, with its record but without features; only from `client.models.pointers.get`, `None` in a list. |
+
+## `ModelPointerMove`
+
+One move of a pointer: a deploy, rollback or undeploy that set, moved or removed it.
+
+| Field | Type | Description |
+|---|---|---|
+| `pointer` | `str` | The pointer's name. |
+| `from_version` | `int | None` | The version it named before (the body's ``from``, and the name `--output json` prints); `None` when it did not stand. |
+| `to_version` | `int | None` | The version it named after (the body's ``to``, and the name `--output json` prints); `None` when it was removed. |
+| `change` | `str` | ``set``, ``moved``, ``claimed`` or ``removed``; an open list, so a value this release does not know is kept as it came. |
+| `at` | `str` | When the move was made, ISO 8601. |
+| `commit_sha` | `str | None` | The commit of the project version the move came with; `None` for an undeploy. |
+| `deployed_by` | `str | None` | The name of who made it; `None` once that principal is deleted, and for a task token. |
+| `project_version_id` | `str | None` | The project version the move came with; `None` for an undeploy and for a task token. |
+
+## `ModelPointerMovePage`
+
+One page of the moves of a pointer, newest first.
+
+The page is iterable and sized over its items; `client.models.pointers.iter_history` walks every page.
+
+| Field | Type | Description |
+|---|---|---|
+| `items` | `list[ModelPointerMove]` | The moves on this page. |
+| `next_cursor` | `str | None` | Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page. |
+
+## `ModelPointerPage`
+
+One page of the pointers of a model, by name.
+
+The page is iterable and sized over its items; `client.models.pointers.iter` walks every page.
+
+| Field | Type | Description |
+|---|---|---|
+| `items` | `list[ModelPointer]` | The pointers on this page. |
 | `next_cursor` | `str | None` | Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page. |
 
 ## `ModelReference`
@@ -1484,6 +1536,7 @@ A table you may not read is not named anywhere in it, and `restricted` is empty 
 | `params` | `dict[str, str | int | float | bool]` | Its params. |
 | `metrics` | `dict[str, float]` | Its metrics. |
 | `tracked` | `bool | None` | Whether its params and metrics are rows of the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``, which you query in SQL: `True` once written; `False` while the commit that stored it has not written them; `None` from a server that does not say, or for a version a development build stored before this was added. |
+| `pointers` | `tuple[str, ...]` | The pointers that name this version now; empty when none does, and from a server that predates pointers. |
 
 ### `ModelVersion.version`
 

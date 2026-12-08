@@ -165,8 +165,12 @@ A project that trains a model can name its versions per environment in `lakana.y
 `environments.<env>.models.pointers` (`gold.churn_model: {champion: 3, challenger: 5}`); the deploy
 checks each pointer and records every move, and promoting is a commit and a deploy
 ([Pointers](../reference/models.md#pointers)). Migration `0100` adds the empty table
-`ml_model_pointers` and the column `deploy_runs.pointer_moves_json`; nothing has to be filled. A
-deploy's answer gains `pointer_moves`, and the audit log the event `MODEL_POINTER_MOVED`. A version
+`ml_model_pointers` and the column `deploy_runs.pointer_moves_json`; migration `0101` adds
+`ml_model_pointers.replaced_by_principal` (who moved or removed a pointer); nothing has to be
+filled. A deploy's answer gains `pointer_moves`, and the audit log the event `MODEL_POINTER_MOVED`.
+A model's pointers and every move they made are read with `lakana model pointer list`, `show`
+and `history`, `client.models.pointers` and three new routes; a model and a model version gain
+`pointers`. A version
 a pointer names can no longer be deleted by hand (409, `model_version_pointed`), and
 `keep_versions` keeps it besides the newest versions. A project with pointers deploys manifest
 version 17, as one with any `models:` does. `lakana rollback` restores the pointers of the commit
