@@ -956,6 +956,34 @@ def test_undeploy_names_the_model_pointers_it_removes(
         assert "model pointers" not in err.lower()
     else:
         assert f"Removed model pointers: {named}" in err
+    sent = api.requests[-1].url.params.get("expected_project_version_id")
+    assert sent == (
+        None
+        if deployments in (None, [{**_DEPLOYMENT, "repository": "other"}])
+        else _DEPLOYMENT["project_version_id"]
+    )
+
+
+def test_undeploy_names_no_pointers_when_the_version_cannot_be_read_but_still_sends_it(
+    tmp_path: Path,
+) -> None:
+    """A project version you may not read lists nothing; the undeploy still names what it saw."""
+    api = FakeApi()
+    api.on("DELETE", "/api/v1/environments/dev/deployments/analytics", status=204)
+    api.on("GET", "/api/v1/environments/dev/deployments", json=[_DEPLOYMENT])
+    api.on(
+        "GET",
+        f"/api/v1/environments/dev/project-versions/{_DEPLOYMENT['project_version_id']}",
+        status=403,
+        json={"detail": "No", "code": "permission_denied"},
+    )
+    done = invoke(make_state(tmp_path, api), "undeploy", "analytics", "--env", "dev", "--yes")
+    assert done.exit_code == 0, done.output
+    assert "model pointers" not in _plain(done.stderr).lower()
+    assert (
+        api.requests[-1].url.params["expected_project_version_id"]
+        == (_DEPLOYMENT["project_version_id"])
+    )
 
 
 def test_group_level_env_reaches_the_subcommand(tmp_path: Path) -> None:

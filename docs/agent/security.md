@@ -3095,8 +3095,9 @@ who may set a pointer is the control. A deploy takes them only from the parsed `
 commit being deployed: the worker passes `config.models.pointers` to `record_deploy` and
 `record_dry_run`, never a manifest a client sends. A rollback (`_rollback_pointers`) restores the
 `models.pointers` its target's own deploy recorded in that project version's manifest, a row only
-Lakana writes, through the same `_record_pointers`; a pointer it cannot restore, or a stored
-`models` that does not validate, refuses the whole rollback. `ProjectConfig` refuses them at the top level, so one
+Lakana writes, through the same `_record_pointers`, with the roller's read of each model asked as
+`pointer_issues` asks a deployer's (an unreadable model reads as a missing version); a pointer it
+cannot restore, or a stored `models` that does not validate, refuses the whole rollback. `ProjectConfig` refuses them at the top level, so one
 environment's numbers are never copied into another. `DeployService.pointer_issues` (before the
 record, with the deployer's read of the model: an unreadable model gets the text of a missing
 version) and `_record_pointers` (in the record's transaction, against the manifest it builds) both
@@ -3109,7 +3110,10 @@ same lock, so a delete and a deploy are ordered: the delete refuses a pointed ve
 deploy removes only the pointers its own repository set (`StandingPointer.repository_id`, through
 the project version that set it), and claims one it names at its standing version (`claimed`), so
 a pointer always belongs to the repository whose `lakana.yaml` holds it; an undeploy removes them.
-A reader of a deploy run is shown only the moves of models it may read (`DeployService._view`). Each move is a
+A reader of a deploy run is shown only the moves of models it may read (`DeployService._view`);
+the two-pointers-on-one-version warning is stored as `{"warning", "tables": [model]}` and shown by
+`_stored_warnings`' rule; `job_version` leaves out the pointers of unreadable models
+(`hidden_pointer_models`). Each move is a
 row of `ml_model_pointers` (closed rows are history, never updated again) and a
 `MODEL_POINTER_MOVED` event with the commit, the project version and the principal. Pins:
 `test_only_the_training_project_sets_pointers`, `test_a_forged_manifest_pointer_is_not_trusted`,

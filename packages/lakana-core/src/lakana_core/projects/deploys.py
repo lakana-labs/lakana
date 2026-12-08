@@ -2780,6 +2780,7 @@ class DeployService:
         environment: str,
         manifest: Mapping[str, Any],
         pointers: Mapping[str, Mapping[str, int]],
+        readable: Collection[str] | None = None,
     ) -> list[PointerMove]:
         """Check the pointers again under their models' locks, and write their moves.
 
@@ -2803,6 +2804,10 @@ class DeployService:
             the project trains.
         pointers
             `lakana.yaml`'s `models.pointers` of this deploy, resolved for `environment`.
+        readable
+            The pointed models `p` may read, when nothing asked before: a rollback's. A model
+            outside it reads as one without the version, as in `pointer_issues`. `None` for a
+            deploy, whose `pointer_issues` asked.
 
         Returns
         -------
@@ -2824,7 +2829,7 @@ class DeployService:
             for table, entry in manifest_assets(manifest).items()
             if entry_output(entry) == "model"
         }
-        issues = version_issues(self._session, environment, wanted, trained)
+        issues = version_issues(self._session, environment, wanted, trained, readable=readable)
         if issues:
             self._session.rollback()
             raise ProjectValidationError(issues)
@@ -3842,9 +3847,16 @@ class DeployService:
             raise ProjectValidationError(
                 [lead, ProjectIssue("lakana.yaml", None, POINTERS_DAMAGED)]
             )
+        wanted = normalized_pointers(environment, models.pointers)
+        trained = {
+            TableRef.from_dotted(environment, table).dotted()
+            for table, entry in manifest_assets(target.manifest_json).items()
+            if entry_output(entry) == "model"
+        }
+        readable = {m for m in wanted if m in trained and self._readable_table(p, environment, m)}
         try:
             moves = self._record_pointers(
-                p, run, target, environment, target.manifest_json, models.pointers
+                p, run, target, environment, target.manifest_json, models.pointers, readable
             )
         except ProjectValidationError as exc:
             raise ProjectValidationError([lead, *exc.issues]) from None
@@ -3904,8 +3916,10 @@ class DeployService:
         would reveal what its SQL reads; so are edges from a table `p` may not read,
         which a `references:` target alone can make. Unreadable
         `external_inputs` are removed and counted in
-        `hidden_external_inputs`. A check's `sql` and `references` follow
-        the asset rule, judged on the tables its SQL names (`_visible_checks`). The reference
+        `hidden_external_inputs`. The pointers of a model the reader may not read are left out
+        of `models.pointers`, counted in `hidden_pointer_models`. A check's `sql` and
+        `references` follow the asset rule, judged on the tables its SQL names
+        (`_visible_checks`). The reference
         targets of an asset's `model` name tables too: each one `p` may not read is removed and
         counted in the entry's `hidden_model_references` (`_visible_model`).
 
@@ -4057,6 +4071,12 @@ class DeployService:
         visible = [name for name in inputs if may_read(name)]
         manifest["external_inputs"] = visible
         manifest["hidden_external_inputs"] = len(inputs) - len(visible)
+        models = manifest.get("models")
+        if isinstance(models, dict) and isinstance(models.get("pointers"), dict):
+            pointers = models["pointers"]
+            kept = {m: v for m, v in pointers.items() if isinstance(m, str) and may_read(m)}
+            manifest["models"] = {**models, "pointers": kept}
+            manifest["hidden_pointer_models"] = len(pointers) - len(kept)
         if not sql or entry is not None:
             shown_files = _keep_asked_content(manifest, entry)
         factory = session_factory if session_factory is not None else sessions_like(self._session)

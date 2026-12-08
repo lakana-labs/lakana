@@ -479,12 +479,18 @@ def test_two_pointers_on_one_version_are_recorded_with_a_warning(
     run = _deploy(
         session, principal, _repo(session), "a" * 40, {_MODEL: {"champion": 5, "challenger": 5}}
     )
-    assert run.warnings_json is not None
-    assert run.warnings_json[-1] == (
+    warning = (
         "Pointers `challenger`, `champion` of `gold.m` all name version 5 in dev; each is "
         "recorded, and a scoring asset that reads more than one of them scores with that version "
         "more than once."
     )
+    assert run.warnings_json is not None
+    assert run.warnings_json[-1] == {"warning": warning, "tables": [_MODEL]}
+    service = DeployService(session, GrantAuthorization(session))
+    reader = _read_environment_only(session, principal)
+    assert warning not in service.get(reader, "dev", run.id).warnings
+    _grant_model(session, principal)
+    assert warning in service.get(reader, "dev", run.id).warnings
     assert _rows(session) == [(5, True)]
     assert _rows(session, "challenger") == [(5, True)]
     dry = _run(session, principal, _repo(session, "other"), "b" * 40, DeployKind.DRY_RUN)
@@ -776,13 +782,69 @@ def test_a_reader_who_may_not_read_the_model_is_shown_none_of_its_moves(
     service = DeployService(session, GrantAuthorization(session))
     reader = _read_environment_only(session, principal)
     assert service.get(reader, "dev", run.id).pointer_moves == ()
+    assert run.job_version_id is not None
+    version = service.job_version(reader, "dev", run.job_version_id, window_minutes=5, sql=False)
+    assert version.manifest["models"]["pointers"] == {}
+    assert version.manifest["hidden_pointer_models"] == 1
+    _grant_model(session, principal)
+    assert [m.pointer for m in service.get(reader, "dev", run.id).pointer_moves] == ["champion"]
+    version = service.job_version(reader, "dev", run.job_version_id, window_minutes=5, sql=False)
+    assert version.manifest["models"]["pointers"] == {_MODEL: {"champion": 3}}
+    assert version.manifest["hidden_pointer_models"] == 0
+
+
+def _grant_model(session: Session, admin: PrincipalRef, principal: str = "reader") -> None:
+    """Let a principal read `gold.m`.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    admin
+        Grants it.
+    principal
+        The principal's name.
+    """
     GrantService(session, AllowAllAuthorization()).grant(
-        principal,
-        principal="reader",
+        admin,
+        principal=principal,
         action=Action.READ_TABLE,
         kind=SecurableKind.TABLE,
         environment="dev",
         namespace="gold",
         table="m",
     )
-    assert [m.pointer for m in service.get(reader, "dev", run.id).pointer_moves] == ["champion"]
+
+
+def test_a_rollback_by_someone_who_may_not_read_the_model_is_refused_as_for_a_missing_version(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """Deploy rights without READ_TABLE: no pointer moves, and the text tells nothing more."""
+    for version in (3, 5):
+        stored_model_version(session, "dev", _MODEL, version)
+    repo = _repo(session)
+    first = _deploy(session, principal, repo, "a" * 40, {_MODEL: {"champion": 3}})
+    second = _deploy(session, principal, repo, "b" * 40, {_MODEL: {"champion": 5}})
+    roller = _read_environment_only(session, principal)
+    GrantService(session, AllowAllAuthorization()).grant(
+        principal,
+        principal="reader",
+        action=Action.DEPLOY,
+        kind=SecurableKind.ENVIRONMENT,
+        environment="dev",
+    )
+    service = DeployService(session, GrantAuthorization(session))
+    view = service.submit(
+        roller, "dev", repository=repo.name, kind=DeployKind.ROLLBACK, to_previous=True
+    )
+    run = _claimed(session, session.get(DeployRun, view.id))
+    with pytest.raises(ProjectValidationError) as caught:
+        service.execute_rollback(roller, run, worker_id="w1")
+    assert [i.message for i in caught.value.issues] == [
+        _ROLLBACK_REFUSED,
+        _MISSING.replace("version 7", "version 3"),
+    ]
+    deployment = session.scalars(select(EnvironmentDeployment)).one()
+    assert deployment.current_job_version_id == second.job_version_id
+    assert _rows(session) == [(3, False), (5, True)]
+    assert first.job_version_id != second.job_version_id

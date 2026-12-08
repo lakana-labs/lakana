@@ -170,7 +170,11 @@ deploy's answer gains `pointer_moves`, and the audit log the event `MODEL_POINTE
 a pointer names can no longer be deleted by hand (409, `model_version_pointed`), and
 `keep_versions` keeps it besides the newest versions. A project with pointers deploys manifest
 version 17, as one with any `models:` does. `lakana rollback` restores the pointers of the commit
-it rolls back to, and is refused when one of them can no longer be restored. Dropping a model
+it rolls back to, and is refused when one of them can no longer be restored. So a rollback to a
+project version deployed before this release, or to any commit whose `lakana.yaml` sets no
+`models.pointers`, removes every pointer of the repository, and a scoring asset that reads one by
+name then fails, as after an undeploy; `lakana rollback` lists the removals only once they are
+done. Add the pointers to that commit, or deploy one that has them, instead. Dropping a model
 removes its pointers and their history (the audit events stay). Going back drops the table and the
 column, with every pointer and its history; the model versions stay.
 

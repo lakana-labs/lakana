@@ -355,7 +355,9 @@ Each move is one `MODEL_POINTER_MOVED` audit event ([Audit events](#audit-events
 deploy's answer has them as `pointer_moves`: `{model, pointer, from, to, change}`, where `change`
 is `set`, `moved`, `removed` or `claimed` (an open list; a client keeps a value it does not know).
 `lakana deploy --output json` prints the same names. A move of a model you may not read is left
-out of the answer, as an adopted table you may not read is. A deploy that moves nothing records
+out of the answer, as an adopted table you may not read is, and so is the warning about two
+pointers on one version and, in a project version, the model's pointers (counted in
+`hidden_pointer_models`). A deploy that moves nothing records
 nothing.
 
 A pointer belongs to the repository whose `lakana.yaml` holds it. When a model moves to another
@@ -364,7 +366,8 @@ is `claimed`: it stays where it is, and from then on only the new repository mov
 
 A pointer is removed when the repository's `lakana.yaml` no longer names it, when its model leaves
 the project, and when the repository is undeployed from the environment. `lakana undeploy` names
-the pointers it removes, in its question and after it. Once a pointer is removed, a scoring asset of
+the pointers it removes (those you may read), in its question and after it, and is refused if a
+deploy or rollback changed the deployment while it asked. Once a pointer is removed, a scoring asset of
 another repository that reads it by name fails until a deploy sets it again.
 
 **Rolling back.** `lakana rollback` restores the pointers of the commit it rolls back to, as a
@@ -372,7 +375,8 @@ deploy of that commit would: from the pointers that commit's deploy recorded fro
 `lakana.yaml`. The same checks apply, the moves are recorded and audited (with that commit), and
 the rollback's answer and `lakana rollback` show them, so the pointers always match the deployed
 commit. A pointer that can no longer be restored, because its version was deleted since or the
-model is no longer trained there, refuses the whole rollback, and nothing moves:
+model is no longer trained there, or because you may not read the model, refuses the whole
+rollback, and nothing moves:
 
 ``The rollback to 3f2a9c1e0b7d restores the model pointers of that commit's lakana.yaml, and one
 of them cannot be restored, so nothing was rolled back. Deploy a commit whose pointers name live

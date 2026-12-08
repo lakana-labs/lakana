@@ -785,7 +785,7 @@ def undeploy(ctx: typer.Context, repo: _REPO = None, env: _ENV = None, yes: _YES
     state = state_of(ctx)
     repository = resolve_repository(repo)
     environment = resolve_environment(state, env)
-    pointers = _pointer_lines(state, environment, repository)
+    seen, pointers = _pointer_lines(state, environment, repository)
     removes = (
         f" This removes its model pointers ({', '.join(pointers)}); a scoring asset that reads one "
         "of them by name fails until a deploy sets it again."
@@ -793,7 +793,9 @@ def undeploy(ctx: typer.Context, repo: _REPO = None, env: _ENV = None, yes: _YES
         else ""
     )
     confirm(state, f"Undeploy {repository} from {environment}?{removes}", yes)
-    state.client().deployments.undeploy(environment, repository)
+    # The version the question was asked about: a deploy or rollback landing meanwhile is
+    # refused (409) rather than undeployed under a stale list of pointers.
+    state.client().deployments.undeploy(environment, repository, expected_project_version_id=seen)
     _output.done(
         state, f"Undeployed {_output.inline(repository)} from {_output.inline(environment)}"
     )
@@ -801,11 +803,14 @@ def undeploy(ctx: typer.Context, repo: _REPO = None, env: _ENV = None, yes: _YES
         typer.echo(f"Removed model pointers: {', '.join(pointers)}", err=True)
 
 
-def _pointer_lines(state: CliState, environment: str, repository: str) -> list[str]:
+def _pointer_lines(
+    state: CliState, environment: str, repository: str
+) -> tuple[str | None, list[str]]:
     """Name the model pointers an undeploy removes: those of the current project version.
 
     The undeploy answers 204 without a body, so the pointers are read before it, from the
-    `models.pointers` its project version recorded. Anything that cannot be read names none.
+    `models.pointers` its project version recorded, as far as you may read the models. Anything
+    that cannot be read names none.
 
     Parameters
     ----------
@@ -818,7 +823,8 @@ def _pointer_lines(state: CliState, environment: str, repository: str) -> list[s
 
     Returns
     -------
-    list of str
+    tuple
+        The current project version's id (`None` when it could not be read), and
         ``gold.churn_model champion (3)`` per pointer, sorted; empty when there are none.
     """
     client = state.client()
@@ -826,16 +832,20 @@ def _pointer_lines(state: CliState, environment: str, repository: str) -> list[s
         current = next(
             (d for d in client.deployments.list(environment) if d.repository == repository), None
         )
-        if current is None:
-            return []
-        manifest = client.project_versions.get(environment, current.project_version_id).manifest
     except LakanaError:
-        return []
+        return None, []
+    if current is None:
+        return None, []
+    seen = current.project_version_id
+    try:
+        manifest = client.project_versions.get(environment, seen).manifest
+    except LakanaError:
+        return seen, []
     models = manifest.get("models")
     pointers = models.get("pointers") if isinstance(models, dict) else None
     if not isinstance(pointers, dict):
-        return []
-    return sorted(
+        return seen, []
+    return seen, sorted(
         f"{_output.inline(str(model))} {_output.inline(str(name))} ({version})"
         for model, named in pointers.items()
         if isinstance(named, dict)

@@ -425,7 +425,9 @@ def version_issues(
     return issues
 
 
-def same_version_warnings(environment: str, wanted: Mapping[str, Mapping[str, int]]) -> list[str]:
+def same_version_warnings(
+    environment: str, wanted: Mapping[str, Mapping[str, int]]
+) -> list[dict[str, object]]:
     """Warn of two or more pointers of one model on one version.
 
     Parameters
@@ -437,10 +439,11 @@ def same_version_warnings(environment: str, wanted: Mapping[str, Mapping[str, in
 
     Returns
     -------
-    list of str
-        One sentence per model and shared version.
+    list of dict
+        One ``{"warning", "tables": [model]}`` per model and shared version: stored on the run,
+        it is shown only to a reader who may read the model (`DeployService._stored_warnings`).
     """
-    warnings: list[str] = []
+    warnings: list[dict[str, object]] = []
     for model in sorted(wanted):
         by_version: dict[int, list[str]] = {}
         for pointer, version in wanted[model].items():
@@ -448,11 +451,10 @@ def same_version_warnings(environment: str, wanted: Mapping[str, Mapping[str, in
         for version, pointers in sorted(by_version.items()):
             if len(pointers) > 1:
                 named = ", ".join(f"`{p}`" for p in sorted(pointers))
-                warnings.append(
-                    SAME_VERSION_TWICE.format(
-                        pointers=named, model=model, version=version, environment=environment
-                    )
+                text = SAME_VERSION_TWICE.format(
+                    pointers=named, model=model, version=version, environment=environment
                 )
+                warnings.append({"warning": text, "tables": [model]})
     return warnings
 
 
