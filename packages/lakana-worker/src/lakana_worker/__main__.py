@@ -9,6 +9,7 @@ import os
 import secrets
 import signal
 import socket
+import sys
 import threading
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -40,6 +41,11 @@ from lakana_core.config import (
     warn_about_tokens_in_url_paths,
 )
 from lakana_core.db import create_engine
+from lakana_core.deprecation import (
+    SettingConflictError,
+    log_renamed_settings,
+    read_renamed_settings,
+)
 from lakana_core.errors import LakanaError
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.jobs.scheduler import sweep_job_fires
@@ -532,10 +538,23 @@ def main() -> None:
     ``AWS_CA_BUNDLE`` or ``SSL_CERT_FILE`` stops it with a message), and
     runs one query child that only sets the two sizes: a memory limit or
     temp-directory size DuckDB cannot read, or a child that cannot start at all, stops the worker
-    with a message that names the cause.
+    with a message that names the cause. A setting set under its old name is read under its new
+    one and logged with the code `setting_deprecated` (`lakana_core.deprecation`).
+
+    Raises
+    ------
+    SystemExit
+        With code 1 when a setting is set under its old and its new name to different values;
+        the message names both.
     """
+    try:
+        renamed = read_renamed_settings(os.environ)
+    except SettingConflictError as error:
+        print(f"lakana-worker: {error}", file=sys.stderr)
+        raise SystemExit(1) from None
     settings = Settings()
     configure_logging(settings.log.level)
+    log_renamed_settings(logger, renamed)
     _check_process_supervision()
     _check_query_ca_bundle()
     install_extension_source(settings.worker.extension_source)

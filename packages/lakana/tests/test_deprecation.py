@@ -107,7 +107,7 @@ def test_a_deprecated_alias_calls_the_target() -> None:
         '"list_all" is deprecated since 2026-12-07 and is removed in 1.0.0; use "list_things".'
     )
     assert caught[0].filename == __file__
-    assert list_all.__name__ == "list_all"
+    assert getattr(list_all, "__name__", None) == "list_all"
     assert list_all.__doc__ == 'Deprecated: use "list_things".'
 
 

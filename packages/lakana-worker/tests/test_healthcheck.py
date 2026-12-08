@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
 from sqlalchemy.orm import Session
 
+from lakana_core import deprecation
 from lakana_core.config import DatabaseConfig, Settings
 from lakana_core.db import create_engine, db_now
+from lakana_core.deprecation import RenamedSetting
 from lakana_core.models import Base, Worker
 from lakana_worker import command
 from lakana_worker.healthcheck import check_health, run_healthcheck
@@ -159,6 +162,41 @@ def test_the_command_refuses_settings_it_cannot_read(
 
     assert refused.value.code == 1
     assert "database" in capsys.readouterr().err
+
+
+def test_the_command_refuses_a_setting_set_under_two_names(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    renamed = (RenamedSetting("LAKANA_OLD_DB", "LAKANA_DATABASE__URL", date(2026, 12, 7)),)
+    monkeypatch.setattr(deprecation, "RENAMED_SETTINGS", renamed)
+    monkeypatch.setenv("LAKANA_OLD_DB", "sqlite:///a.db")
+    monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite:///b.db")
+
+    with pytest.raises(SystemExit) as refused:
+        command.cli(["healthcheck"])
+
+    assert refused.value.code == 1
+    assert capsys.readouterr().err.startswith(
+        "The worker's settings could not be read: LAKANA_OLD_DB and LAKANA_DATABASE__URL are both "
+        "set, to different values."
+    )
+
+
+def test_the_command_reads_a_setting_under_its_old_name(
+    database: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    renamed = (RenamedSetting("LAKANA_OLD_DB", "LAKANA_DATABASE__URL", date(2026, 12, 7)),)
+    monkeypatch.setattr(deprecation, "RENAMED_SETTINGS", renamed)
+    monkeypatch.setattr("lakana_worker.healthcheck.socket.gethostname", lambda: "box")
+    _worker(database, "box", 1)
+    url = os.environ["LAKANA_DATABASE__URL"]
+    monkeypatch.delenv("LAKANA_DATABASE__URL")
+    monkeypatch.setenv("LAKANA_OLD_DB", url)
+
+    with pytest.raises(SystemExit) as healthy:
+        command.cli(["healthcheck"])
+
+    assert healthy.value.code == 0, capsys.readouterr().err
 
 
 def test_without_a_command_the_worker_runs(monkeypatch: pytest.MonkeyPatch) -> None:

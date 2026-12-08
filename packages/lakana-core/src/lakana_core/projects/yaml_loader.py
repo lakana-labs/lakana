@@ -543,3 +543,33 @@ def key_line(text: str, path: Sequence[object]) -> int | None:
         key_node, node = found
         line = key_node.start_mark.line + 1
     return line
+
+
+def exact_key_line(text: str, path: Sequence[object]) -> int | None:
+    """Find the line of a key only when the document has every key of its path.
+
+    Parameters
+    ----------
+    text
+        The document.
+    path
+        The keys from the top: ``("defaults", "layer")``.
+
+    Returns
+    -------
+    int or None
+        The 1-based line of the last key; `None` if one of the keys is missing or the document
+        cannot be read.
+    """
+    try:
+        node = yaml.compose(text, Loader=_NoAliasLoader)
+    except yaml.YAMLError:
+        return None
+    line: int | None = None
+    for part in path:
+        found = _find_key(node, part)
+        if found is None:
+            return None
+        key_node, node = found
+        line = key_node.start_mark.line + 1
+    return line

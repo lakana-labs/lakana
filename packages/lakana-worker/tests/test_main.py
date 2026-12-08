@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import cast
 from unittest import mock
@@ -21,11 +21,19 @@ from unittest import mock
 import pytest
 from tls_fixture import make_authority
 
+from lakana_core import deprecation
 from lakana_core.audit.content import install_query_text, stored_query_text
 from lakana_core.config import Settings
+from lakana_core.deprecation import RenamedSetting
 from lakana_core.projects.limits import DeployLimits
 from lakana_worker import deploy_sweep, pipeline
-from lakana_worker.__main__ import _python_runtime, configure_logging, main, make_worker_id
+from lakana_worker.__main__ import (
+    _TAKES_LINES,
+    _python_runtime,
+    configure_logging,
+    main,
+    make_worker_id,
+)
 from lakana_worker.docker_environments import DockerEnvironments
 from lakana_worker.launcher_client import LauncherClient, LauncherUnavailable
 from lakana_worker.python_support import PythonSupport
@@ -783,6 +791,44 @@ def test_main_logs_whether_it_can_run_python_assets(
         scheduler_mock.return_value.start.return_value.is_alive.return_value = False
         main()
     assert expected in caplog.text
+
+
+def test_the_worker_logs_setting_deprecated_at_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A setting under its old name is read under the new one, and the log says so."""
+    renamed = (RenamedSetting("LAKANA_OLD_TAKES", "LAKANA_WORKER__TAKES", date(2026, 12, 7)),)
+    monkeypatch.setattr(deprecation, "RENAMED_SETTINGS", renamed)
+    monkeypatch.setenv("LAKANA_WORKER__TAKES", "all")  # recorded, so it is removed afterwards
+    monkeypatch.delenv("LAKANA_WORKER__TAKES")
+    with caplog.at_level("INFO", logger="lakana_worker.__main__"):
+        _run_main(tmp_path, monkeypatch, LAKANA_OLD_TAKES="interactive")
+
+    assert _TAKES_LINES["interactive"] in caplog.text
+    [record] = [r for r in caplog.records if getattr(r, "event", None) == "setting_deprecated"]
+    assert record.getMessage() == (
+        'The setting "LAKANA_OLD_TAKES" is deprecated since 2026-12-07 and is removed in 1.0.0; '
+        'use "LAKANA_WORKER__TAKES". Its value is read as LAKANA_WORKER__TAKES until then.'
+    )
+
+
+def test_old_and_new_setting_both_set_stop_the_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    renamed = (RenamedSetting("LAKANA_OLD_TAKES", "LAKANA_WORKER__TAKES", date(2026, 12, 7)),)
+    monkeypatch.setattr(deprecation, "RENAMED_SETTINGS", renamed)
+    monkeypatch.setenv("LAKANA_OLD_TAKES", "interactive")
+    monkeypatch.setenv("LAKANA_WORKER__TAKES", "pipeline")
+
+    with pytest.raises(SystemExit) as caught:
+        main()
+
+    assert caught.value.code == 1
+    assert capsys.readouterr().err == (
+        "lakana-worker: LAKANA_OLD_TAKES and LAKANA_WORKER__TAKES are both set, to different "
+        "values. LAKANA_OLD_TAKES is the old name of LAKANA_WORKER__TAKES: remove "
+        "LAKANA_OLD_TAKES and keep the value you want in LAKANA_WORKER__TAKES.\n"
+    )
 
 
 def test_main_refuses_a_run_ca_bundle_the_worker_cannot_read(

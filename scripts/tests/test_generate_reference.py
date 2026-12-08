@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from lakana.cli._deprecation import deprecated_command, deprecated_option
+from lakana_core.deprecation import RenamedSetting
 from scripts import generate_reference
 from scripts.reference.cli import CLI_PAGE, render_cli_pages
 from scripts.reference.rest import OPENAPI_PAGE, render_openapi
@@ -308,6 +309,16 @@ def test_the_settings_page_lists_every_variable_with_type_default_and_text() -> 
     assert "| mapping |" in page
     assert "| number | `2` |" in page
     assert "| text | required |" in page
+
+
+def test_a_renamed_setting_names_its_old_name_under_the_new() -> None:
+    renamed = [RenamedSetting("TINY_OLD_FLAG", "TINY_FLAG", date(2026, 12, 7))]
+    page = render_settings([("worker", _Settings)], renamed)
+    assert (
+        "Whether to do it. Its old name `TINY_OLD_FLAG` is still read; it is deprecated since"
+        " 2026-12-07 and removed in 1.0.0. |"
+    ) in page
+    assert "| `TINY_OLD_FLAG` |" not in page
 
 
 def test_a_setting_added_to_a_model_shows_up() -> None:

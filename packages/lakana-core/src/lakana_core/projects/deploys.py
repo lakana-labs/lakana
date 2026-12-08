@@ -5665,6 +5665,7 @@ class DeployService:
         files: Sequence[ProjectFileRecord] = (),
         credentials: ScanRecord | None = None,
         credential_texts: Mapping[str, list[Span]] | None = None,
+        deprecations: Sequence[str] = (),
     ) -> JobVersion:
         """Record a successful deploy in one transaction.
 
@@ -5713,6 +5714,9 @@ class DeployService:
             (`credential_texts.version_spans`), stored before the catalog's texts are written,
             so those are written hidden. Required with `credentials`: a version with a scan
             record shows a text without stored spans as it is.
+        deprecations
+            A warning per deprecated key the project files use
+            (`lakana_core.deprecation.deprecated_key_warnings`), last among the run's warnings.
 
         Returns
         -------
@@ -5807,6 +5811,7 @@ class DeployService:
             *self._history_warnings(
                 p, run, names[0], previous.manifest_json if previous is not None else None, manifest
             ),
+            *deprecations,
         ]
         if credential_texts:
             store_spans(self._session, credential_texts)
@@ -5845,6 +5850,7 @@ class DeployService:
         checks: Mapping[str, object] | None = None,
         manifest: dict[str, Any] | None = None,
         credentials: ScanRecord | None = None,
+        deprecations: Sequence[str] = (),
     ) -> None:
         """Record a successful dry run: the diff, warnings and an audit event, nothing else.
 
@@ -5866,6 +5872,8 @@ class DeployService:
         credentials
             What looked like a credential in the commit's project files, stored on the run with a
             warning per flagged line; `None` records none.
+        deprecations
+            A warning per deprecated key the project files use, last among the run's warnings.
 
         Raises
         ------
@@ -5904,6 +5912,8 @@ class DeployService:
                     manifest,
                 ),
             ]
+        if deprecations:
+            run.warnings_json = [*(run.warnings_json or ()), *deprecations]
         run.diff_json = diff.to_json()
         run.checks_json = dict(checks) if checks else None
         run.status = DeployStatus.SUCCEEDED

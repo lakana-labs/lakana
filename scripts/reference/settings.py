@@ -5,13 +5,16 @@ from __future__ import annotations
 import types
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Literal, Union, get_args, get_origin
+from typing import TYPE_CHECKING, Any, Literal, Union, get_args, get_origin
 
 from pydantic import BaseModel, SecretStr
 from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings
 
 from scripts.reference.text import NOT_DOCUMENTED, REGENERATE, cell, docstring_parameters
+
+if TYPE_CHECKING:
+    from lakana_core.deprecation import RenamedSetting
 
 SETTINGS_PAGE = "reference/settings.md"
 
@@ -174,7 +177,9 @@ def _variables(
     return found
 
 
-def render_settings(sources: Sequence[tuple[str, type[BaseSettings]]]) -> str:
+def render_settings(
+    sources: Sequence[tuple[str, type[BaseSettings]]], renamed: Sequence[RenamedSetting] = ()
+) -> str:
     """Render the settings reference page.
 
     Parameters
@@ -182,6 +187,8 @@ def render_settings(sources: Sequence[tuple[str, type[BaseSettings]]]) -> str:
     sources
         ``(reader, settings class)`` pairs: the component that reads the model, and the model.
         A variable more than one model has names every reader.
+    renamed
+        The renamed settings, whose old name each new one's description gives.
 
     Returns
     -------
@@ -196,6 +203,11 @@ def render_settings(sources: Sequence[tuple[str, type[BaseSettings]]]) -> str:
             if known["text"] == NOT_DOCUMENTED and entry["text"] != NOT_DOCUMENTED:
                 known["text"] = entry["text"]
             known["readers"].append(reader)
+    for setting in renamed:
+        merged[setting.new]["text"] += (
+            f" Its old name `{setting.old}` is still read; it is deprecated since"
+            f" {setting.since.isoformat()} and removed in {setting.removed_in}."
+        )
     groups: dict[str, list[dict[str, Any]]] = {}
     for entry in merged.values():
         groups.setdefault(entry["group"], []).append(entry)
