@@ -3,7 +3,9 @@ set -euo pipefail
 # The how-to "Train a model and score with its features": a churn model trained on a training set
 # and stored as a model version in each safe format (skops for a scikit-learn pipeline with a
 # transformer of the project's own, LightGBM's text, XGBoost's JSON), each scored once by an asset
-# that names the model as an input and reads lakana.scoring_set. The page shows the files and the
+# that names the model as an input and reads lakana.scoring_set. Then a challenger: a version
+# trained on its own, pointers in lakana.yaml, a shadow-scoring asset over a labelled holdout, a
+# comparison table from lakana.compare checked against scikit-learn, and a promotion by deploy. The page shows the files and the
 # regions; the lines between regions are the checks. Run by scripts/run_docs_examples.sh, which
 # starts the local instance and sets EXAMPLE_DIR and WORK.
 #
@@ -139,7 +141,10 @@ v = json.loads(sys.argv[1])
 assert [f["name"] for f in v["features"]] == ["tenure_days", "orders_90d", "plan_price"], v
 assert (v["format"], v["runs_code"], v["library"]) == ("skops", False, "scikit-learn"), v
 assert v["params"] == {"C": 1.0, "clip": 500.0}, v
-assert 0.5 < v["metrics"]["train_accuracy"] <= 1.0, v
+assert sorted(v["metrics"]) == sorted(
+    ["auc", "log_loss", "brier", "accuracy", "precision", "recall", "f1", "positive_rate"]
+), v
+assert 0.5 < v["metrics"]["auc"] <= 1.0 and 0.5 < v["metrics"]["accuracy"] <= 1.0, v
 (train,) = v["training_sets"]
 assert (train["spine"], [t["table"] for t in train["tables"]]) == ("gold.churn_spine", ["gold.customer_features"]), v
 ' "$out"
@@ -155,3 +160,155 @@ out=$(lakana --output json model version show gold.churn_model_xgb --env dev)
 python3 -c 'import json,sys; v=json.loads(sys.argv[1]); assert v["model_class"] == "xgboost.XGBClassifier", v' "$out"
 out=$(lakana --output json model version show gold.churn_model_gbm --env dev)
 python3 -c 'import json,sys; v=json.loads(sys.argv[1]); assert v["model_class"] == "lightgbm.Booster", v' "$out"
+
+# A challenger: the same asset with stronger regularisation, trained on its own, never in the run
+# that scores, so a scoring run always reads a pointer.
+sed -i 's/^C = 1.0$/C = 0.1/' assets/gold/churn_model.py
+grep -qx 'C = 0.1' assets/gold/churn_model.py
+capture_start
+# docs:start challenger
+git commit -qam "Train a challenger with stronger regularisation"
+lakana deploy --env dev
+lakana run --env dev --select gold.churn_model
+# docs:end challenger
+capture_end
+grep -Eq '^Run [0-9a-f-]{36} succeeded$' "$captured"
+out=$(lakana --output json model version show gold.churn_model --env dev)
+python3 -c 'import json,sys; v=json.loads(sys.argv[1]); assert (v["artifact"]["version"], v["params"]["C"]) == (3, 0.1), v' "$out"
+
+capture_start
+# docs:start metrics
+lakana sql "SELECT name, round(max(value) FILTER (WHERE version = 2), 3) AS version_2, round(max(value) FILTER (WHERE version = 3), 3) AS version_3 FROM gold.churn_model__metrics GROUP BY name ORDER BY name"
+# docs:end metrics
+capture_end
+out=$(lakana --output json sql "SELECT version, count(*) AS n FROM gold.churn_model__metrics GROUP BY version ORDER BY version")
+python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [{"version": v, "n": 8} for v in (1, 2, 3)], sys.argv[1]' "$out"
+
+# The pointers go under the environment in lakana.yaml; the page shows the whole section.
+python3 - "$EXAMPLE_DIR/challenger/pointers.yaml" <<'PY'
+import sys
+text = open("lakana.yaml").read()
+old = "environments:\n  prod:\n    secrets_scan: block\n"
+assert text.count(old) == 1, text
+open("lakana.yaml", "w").write(text.replace(old, open(sys.argv[1]).read()))
+PY
+cp "$EXAMPLE_DIR"/challenger/assets/gold/*.* assets/gold/
+# The plain scoring asset now scores with the champion, in the same commit.
+sed -i 's/"model": "gold.churn_model",/"model": "gold.churn_model@champion",/' assets/gold/churn_scores.py
+grep -Fq '"model": "gold.churn_model@champion",' assets/gold/churn_scores.py
+capture_start
+# docs:start pointers
+git add -A
+git commit -qm "Score the challenger in shadow and compare it with the champion"
+lakana deploy --env dev
+# docs:end pointers
+capture_end
+grep -Fq "gold.churn_model champion: set to 2" "$captured"
+grep -Fq "gold.churn_model challenger: set to 3" "$captured"
+if grep -Fq "warning:" "$captured"; then echo "the pointers deploy warned" >&2; exit 1; fi
+
+capture_start
+# docs:start compare
+lakana run --env dev --select 'gold.churn_holdout*' --select gold.churn_comparison
+# docs:end compare
+capture_end
+grep -Eq '^Run [0-9a-f-]{36} succeeded$' "$captured"
+
+capture_start
+# docs:start shadow-rows
+lakana sql "SELECT model_version, model_pointer, act, count(*) AS customers FROM gold.churn_holdout_scores GROUP BY ALL ORDER BY model_version"
+# docs:end shadow-rows
+capture_end
+out=$(lakana --output json sql "SELECT model_version, model_pointer, act, count(*) AS n FROM gold.churn_holdout_scores GROUP BY ALL ORDER BY model_version")
+python3 -c '
+import json, sys
+assert json.loads(sys.argv[1]) == [
+    {"model_version": 2, "model_pointer": "champion", "act": True, "n": 200},
+    {"model_version": 3, "model_pointer": "challenger", "act": False, "n": 200},
+], sys.argv[1]
+' "$out"
+
+# gold.churn_scores reads the champion, version 2.
+lakana run --env dev --select gold.churn_scores >/dev/null
+out=$(lakana --output json sql "SELECT DISTINCT model_version FROM gold.churn_scores")
+python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [{"model_version": 2}], sys.argv[1]' "$out"
+
+capture_start
+# docs:start comparison
+lakana sql "SELECT metric, round(max(value) FILTER (WHERE model_pointer = 'champion'), 3) AS champion, round(max(value) FILTER (WHERE model_pointer = 'challenger'), 3) AS challenger FROM gold.churn_comparison GROUP BY metric ORDER BY metric"
+# docs:end comparison
+capture_end
+
+# Every metric of the comparison table equals scikit-learn's on the same rows, within 1e-9.
+lakana --output json sql "SELECT model_version, churned, churn_score FROM gold.churn_holdout_scores" > ~/holdout_scores.json
+lakana --output json sql "SELECT * FROM gold.churn_comparison" > ~/comparison.json
+uv run --no-project --with 'scikit-learn>=1.5,<2' python - ~/holdout_scores.json ~/comparison.json <<'PY'
+import json
+import sys
+
+from sklearn import metrics
+
+scores, comparison = (json.load(open(path)) for path in sys.argv[1:])
+assert len(comparison) == 16, comparison
+for version in (2, 3):
+    rows = [r for r in scores if r["model_version"] == version]
+    y = [int(r["churned"]) for r in rows]
+    p = [r["churn_score"] for r in rows]
+    called = [int(s >= 0.5) for s in p]
+    expected = {
+        "auc": metrics.roc_auc_score(y, p),
+        "log_loss": metrics.log_loss(y, p),
+        "brier": metrics.brier_score_loss(y, p),
+        "accuracy": metrics.accuracy_score(y, called),
+        "precision": metrics.precision_score(y, called),
+        "recall": metrics.recall_score(y, called),
+        "f1": metrics.f1_score(y, called),
+        "positive_rate": sum(called) / len(called),
+    }
+    got = {r["metric"]: r for r in comparison if r["model_version"] == version}
+    assert sorted(got) == sorted(expected), got
+    for name, value in expected.items():
+        assert abs(got[name]["value"] - value) <= 1e-9, (version, name, got[name], value)
+        assert got[name]["rows"] == 200 and got[name]["prediction"] == "churn_score", got[name]
+PY
+
+# The promotion: champion moves to 3, and challenger is no longer set.
+sed -i 's/gold.churn_model: {champion: 2, challenger: 3}/gold.churn_model: {champion: 3}/' lakana.yaml
+grep -Fqx '        gold.churn_model: {champion: 3}' lakana.yaml
+capture_start
+# docs:start promote
+git commit -qam "Promote version 3 of the churn model to champion"
+lakana deploy --env dev
+# docs:end promote
+capture_end
+grep -Fq "gold.churn_model champion: 2 → 3" "$captured"
+test "$(grep -c "warning:" "$captured")" -eq 1
+promoted=$(git rev-parse HEAD)
+
+capture_start
+# docs:start history
+lakana model pointer history gold.churn_model champion --env dev
+# docs:end history
+capture_end
+out=$(lakana --output json model pointer history gold.churn_model champion --env dev)
+python3 -c '
+import json, sys
+page = json.loads(sys.argv[1])
+moves = [(m["change"], m["from"], m["to"], m["commit_sha"]) for m in page["items"]]
+assert moves[0] == ("moved", 2, 3, sys.argv[2]) and moves[1][:3] == ("set", None, 2), moves
+' "$out" "$promoted"
+
+# The next run acts on version 3; the unset challenger is left out.
+lakana run --env dev --select gold.churn_holdout_scores --select gold.churn_scores >/dev/null
+out=$(lakana --output json sql "SELECT DISTINCT model_version FROM gold.churn_scores")
+python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [{"model_version": 3}], sys.argv[1]' "$out"
+capture_start
+# docs:start acted-rows
+lakana sql "SELECT model_version, model_pointer, act, count(*) AS customers FROM gold.churn_holdout_scores GROUP BY ALL ORDER BY model_version"
+# docs:end acted-rows
+capture_end
+out=$(lakana --output json sql "SELECT model_version, model_pointer, act, count(*) AS n FROM gold.churn_holdout_scores GROUP BY ALL")
+python3 -c '
+import json, sys
+assert json.loads(sys.argv[1]) == [{"model_version": 3, "model_pointer": "champion", "act": True, "n": 200}], sys.argv[1]
+' "$out"

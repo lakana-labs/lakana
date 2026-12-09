@@ -276,6 +276,7 @@ nav:
               - reference/sdk/errors.md
               - reference/sdk/data-classes.md
               - reference/sdk/assets.md
+              - reference/sdk/evaluation.md
               - reference/sdk/ml.md
               - reference/sdk/access.md
               - reference/sdk/artifacts.md
