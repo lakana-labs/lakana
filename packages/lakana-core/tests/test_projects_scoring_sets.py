@@ -593,6 +593,14 @@ def _point(session: Session, model: str, pointer: str, version: int) -> None:
             environment_id=environment.id,
             artifact_id=artifact,
             pointer=pointer,
+            seq=1
+            + len(
+                session.scalars(
+                    select(MlModelPointer.id).where(
+                        MlModelPointer.artifact_id == artifact, MlModelPointer.pointer == pointer
+                    )
+                ).all()
+            ),
             version=version,
             job_version_id=uuid.uuid4(),  # another repository's project version
             commit_sha="f" * 40,

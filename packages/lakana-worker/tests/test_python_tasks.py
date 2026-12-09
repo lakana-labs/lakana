@@ -9981,6 +9981,15 @@ def _point(
                 environment_id=environment_id,
                 artifact_id=artifact_id,
                 pointer=pointer,
+                seq=1
+                + len(
+                    session.scalars(
+                        select(MlModelPointer.id).where(
+                            MlModelPointer.artifact_id == artifact_id,
+                            MlModelPointer.pointer == pointer,
+                        )
+                    ).all()
+                ),
                 version=version,
                 job_version_id=uuid.uuid4(),
                 commit_sha="f" * 40,

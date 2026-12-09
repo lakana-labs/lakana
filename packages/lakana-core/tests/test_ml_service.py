@@ -1521,6 +1521,7 @@ def test_a_pointer_resolves_as_it_stood_at_a_moment(session: Session) -> None:
                 environment_id=environment,
                 artifact_id=artifact,
                 pointer="champion",
+                seq=version,
                 version=version,
                 job_version_id=uuid.uuid4(),
                 commit_sha="f" * 40,
