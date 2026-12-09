@@ -27,7 +27,10 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
   `polars.DataFrame` ([Training sets](features.md#training-sets),
   [Build a training set](../how-to/build-a-training-set.md)). A parameter that names a
   [model](models.md#loading-a-model) receives it loaded, as `lakana.Model`; it may be pinned to
-  a version, `"gold.churn_model@7"` ([Pinned versions](models.md#pinned-versions)). An entry may
+  a version, `"gold.churn_model@7"` ([Pinned versions](models.md#pinned-versions)), or read the
+version a pointer names, `"gold.churn_model@champion"`, with `lakana.model_input(...)` to
+shadow-score other pointers beside it ([Scoring by pointer](models.md#scoring-by-pointer),
+[Shadow scoring](models.md#shadow-scoring)). An entry may
   be a scoring set, `lakana.scoring_set(spine=..., model=...)`: its parameter receives the spine
   joined to exactly the features of the model input `model=` names ([Scoring
   sets](models.md#scoring-sets)). One input, a table, a view, a training set or a scoring set,
@@ -185,6 +188,11 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
   ([Params and metrics in SQL](models.md#params-and-metrics-in-sql)). A model asset follows every
   rule of an artifact asset and lives under `bronze`, `silver` or `gold`
   ([Models](models.md#storing-a-version)).
+- **Prediction columns.** `predictions=lakana.prediction_columns()` makes Lakana add to the rows
+  a model scored the columns `model_version`, `model_pointer`, `act` and `scored_at`, each of
+  which can be renamed or left out. It is opt-in, except for an asset that shadow-scores a
+  pointer, which needs it ([Prediction columns](models.md#prediction-columns)). `model=` names
+  the model input when the asset reads more than one.
 - **Metadata.** `description` (default: the first paragraph of the docstring), `label` (a short name,
   one line of at most 100 characters; not for an artifact asset), `owner`, `tags`,
   `columns` (not for an artifact asset; a description, or `{"label": "Store", "description": "The store that sold."}`), `retries`, `retry_delay` and `timeout` work as in SQL front-matter, with the same

@@ -18,8 +18,9 @@ import tarfile
 import threading
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -41,6 +42,8 @@ from lakana_worker.runners import (
     CodeUnpackFailed,
     FeatureColumns,
     LocalProcessRunner,
+    PointedModel,
+    Predictions,
     PythonTask,
     RunningTask,
     RunOutcome,
@@ -2845,3 +2848,74 @@ def test_the_deploy_and_the_task_pick_the_same_description_version(
     task = {"inputs": inputs, **fields}
     assert asset_description_version(parsed, {"models.churn"}) == version
     assert _description(harness, **task)["version"] == version
+
+
+_CHALLENGER_READ = ScoringSetRead("SELECT 2", ("gold.c", "gold.f", "gold.g"), "model", ("tenure",))
+_SHADOWED = {
+    "inputs": {"model": "gold.m"},
+    "input_kinds": {"model": "model"},
+    "input_versions": {"model": 3},
+    "scoring_sets": {
+        "rows": dataclasses.replace(_SCORE_READ, versions={3: _SCORE_READ, 4: _CHALLENGER_READ})
+    },
+    "models": {"model": (PointedModel("champion", 3, True), PointedModel("challenger", 4, False))},
+    "predictions": Predictions(
+        "model",
+        {"version": "model_version", "act": "act"},
+        datetime(2026, 12, 1, 6, 30, tzinfo=UTC),
+    ),
+}
+
+
+def test_a_shadow_task_gets_the_new_description_keys(harness: Harness) -> None:
+    description = _description(harness, **_SHADOWED)
+    assert description["version"] == 7
+    assert description["models"] == {
+        "model": [
+            {"pointer": "champion", "version": 3, "act": True},
+            {"pointer": "challenger", "version": 4, "act": False},
+        ]
+    }
+    scoring = cast("dict[str, dict[str, object]]", description["scoring_sets"])
+    assert scoring["rows"]["versions"] == {
+        "3": {
+            "sql": 'SELECT 1 AS "a""b"',
+            "tables": ["gold.c", "gold.f"],
+            "columns": ["tenure", "plan"],
+        },
+        "4": {"sql": "SELECT 2", "tables": ["gold.c", "gold.f", "gold.g"], "columns": ["tenure"]},
+    }
+    assert description["predictions"] == {
+        "model": "model",
+        "columns": {"version": "model_version", "act": "act"},
+        "scored_at": "2026-12-01T06:30:00+00:00",
+    }
+
+
+def test_a_task_without_pointers_keeps_its_description(harness: Harness) -> None:
+    description = _description(
+        harness,
+        inputs={"model": "gold.m"},
+        input_kinds={"model": "model"},
+        input_versions={"model": 3},
+        scoring_sets={"rows": _SCORE_READ},
+    )
+    assert "models" not in description and "predictions" not in description
+    assert (
+        "versions" not in cast("dict[str, dict[str, object]]", description["scoring_sets"])["rows"]
+    )
+
+
+def test_the_sdk_parses_a_shadow_description(harness: Harness) -> None:
+    harness.fields = dict(_SHADOWED)
+    parsed = _real_parse(harness)
+    assert [(m.pointer, m.version, m.act) for m in parsed.models["model"]] == [
+        ("champion", 3, True),
+        ("challenger", 4, False),
+    ]
+    read = parsed.scoring_sets["rows"]
+    assert sorted(read.versions) == [3, 4]
+    assert read.versions[4].tables == ("gold.c", "gold.f", "gold.g")
+    assert parsed.predictions is not None
+    assert parsed.predictions.columns == {"version": "model_version", "act": "act"}
+    assert parsed.predictions.scored_at == datetime(2026, 12, 1, 6, 30, tzinfo=UTC)

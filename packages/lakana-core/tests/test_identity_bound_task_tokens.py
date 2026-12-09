@@ -1015,11 +1015,40 @@ def test_a_bound_token_reads_only_its_scoring_set_tables(
         GrantAuthorization._check_task_scope(p, scope, Action.WRITE_TABLE, _table("gold.customers"))
 
 
+def test_a_bound_token_reads_the_union_and_nothing_more(
+    session: Session, dev: None, principal: PrincipalRef
+) -> None:
+    """The tables the pointed versions were trained on are read too; nothing else is."""
+    scoring = {"rows": {**SCORING_SETS["rows"], "pointed": ["gold.churn_spine"]}}
+    task = python_task_run(
+        session,
+        principal.id,
+        asset="gold.scores",
+        inputs={"model": "gold.m"},
+        extra={**_SCORER, "scoring_sets": scoring},
+    )
+    minted = _service(session).mint_for_task(task.id, 1, ttl_seconds=60)
+    p = _verify(session, minted.token)
+    scope = p.task_scope
+    assert scope is not None and scope.bound is not None
+    assert scope.bound.inputs == (
+        "gold.churn_spine",
+        "gold.customer_features",
+        "gold.customer_segments",
+        "gold.customers",
+        "gold.m",
+    )
+    with pytest.raises(PermissionDenied):
+        GrantAuthorization._check_task_scope(p, scope, Action.READ_TABLE, _table("gold.other"))
+
+
 @pytest.mark.parametrize(
     "tampered",
     [
         "gold.other",
         {"rows": "gold.other"},
+        {"rows": {**SCORING_SETS["rows"], "pointed": []}},
+        {"rows": {**SCORING_SETS["rows"], "pointed": "gold.other"}},
         {"rows": {**SCORING_SETS["rows"], "features": []}},
         {"rows": {**SCORING_SETS["rows"], "model": "other"}},
         {"rows": {**SCORING_SETS["rows"], "extra": "gold.other"}},

@@ -92,9 +92,11 @@ def test_current_version_is_the_highest_live_one(session: Session, tmp_path: Pat
         ([], {}),
         (["3:models.churn"], {"models.churn": 3}),
         (["1:a.b", "12:c.d:e"], {"a.b": 1, "c.d:e": 12}),
+        # A scoring asset that shadow-scores a challenger read two versions of one model.
+        (["4:a.b", "3:a.b", "1:c.d"], {"a.b": (3, 4), "c.d": 1}),
     ],
 )
-def test_source_versions_parse(values: list[str], expected: dict[str, int]) -> None:
+def test_source_versions_parse(values: list[str], expected: dict[str, object]) -> None:
     assert parse_source_versions(values) == expected
 
 
@@ -125,8 +127,8 @@ _HOSTILE = [
     ["1:a/b.c"],
     ["1:a. .c"],
     ["1:a.\x00b"],
-    ["1:a.b", "2:a.b"],
     ["1:a.b", "1:a.b"],
+    ["1:a.b", "2:a.b", "1:a.b"],
     # A name echoed by an error message must be printable and bounded.
     ["1:a.b\nc.d"],
     ["1:a.b\x07"],
@@ -251,6 +253,26 @@ def test_an_artifact_source_resolves_to_its_current_or_the_named_version(
             catalog.resolve_lineage_sources(
                 p, "dev", ["gold.model", "gold.scores"], versions=versions
             )
+
+
+def test_an_artifact_read_at_two_versions_names_each(session: Session, tmp_path: Path) -> None:
+    catalog = _catalog(session, tmp_path)
+    p = _bootstrap_principal(session)
+    sources = catalog.resolve_lineage_sources(
+        p, "dev", ["gold.model", "gold.model"], versions={"gold.model": (2, 1)}
+    )
+    assert [(s.name, s.snapshot_id) for s in sources] == [("gold.model", 1), ("gold.model", 2)]
+    # As an upload stores them: a list, read back from JSON.
+    stored = catalog.resolve_lineage_sources(
+        p, "dev", ["gold.model"], versions={"gold.model": [1, 2]}
+    )
+    assert [s.snapshot_id for s in stored] == [1, 2]
+    with pytest.raises(ValidationError, match=r"gold\.model has no version 7\."):
+        catalog.resolve_lineage_sources(p, "dev", ["gold.model"], versions={"gold.model": (1, 7)})
+    with pytest.raises(ValidationError, match="is not an artifact among the sources"):
+        catalog.resolve_lineage_sources(
+            p, "dev", ["gold.model", "gold.scores"], versions={"gold.scores": (1, 2)}
+        )
 
 
 def test_an_empty_artifact_has_no_snapshot_and_a_missing_version_is_refused(
