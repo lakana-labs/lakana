@@ -2144,6 +2144,40 @@ def test_renamed_prediction_columns_are_read() -> None:
             "input 'model': shadow= must be a list of pointer names, such as [\"challenger\"]",
         ),
         (
+            'lakana.model_input("gold.m", bogus=1)',
+            "input 'model': write a model input as `lakana.model_input(\"<model>\", act=..., "
+            "shadow=[...])` with `import lakana`, or as `model_input(...)` with `from lakana "
+            "import model_input`; aliases, variables and a name given twice are not resolved",
+        ),
+        (
+            'lakana.model_input("gold.m", act=NAME)',
+            "input 'model': write a model input as `lakana.model_input(\"<model>\", act=..., "
+            "shadow=[...])` with `import lakana`, or as `model_input(...)` with `from lakana "
+            "import model_input`; aliases, variables and a name given twice are not resolved",
+        ),
+        (
+            'lakana.model_input("gold.m", name="gold.m")',
+            "input 'model': write a model input as `lakana.model_input(\"<model>\", act=..., "
+            "shadow=[...])` with `import lakana`, or as `model_input(...)` with `from lakana "
+            "import model_input`; aliases, variables and a name given twice are not resolved",
+        ),
+        (
+            'lakana.model_input(act="champion")',
+            "input 'model': write a model input as `lakana.model_input(\"<model>\", act=..., "
+            "shadow=[...])` with `import lakana`, or as `model_input(...)` with `from lakana "
+            "import model_input`; aliases, variables and a name given twice are not resolved",
+        ),
+        (
+            'lakana.model_input("gold.m", "x")',
+            "input 'model': write a model input as `lakana.model_input(\"<model>\", act=..., "
+            "shadow=[...])` with `import lakana`, or as `model_input(...)` with `from lakana "
+            "import model_input`; aliases, variables and a name given twice are not resolved",
+        ),
+        (
+            'lakana.model_input("gold. m", act="champion")',
+            "input 'model': a table name part must not have surrounding whitespace",
+        ),
+        (
             "lakana.model_input(NAME)",
             "input 'model': write a model input as `lakana.model_input(\"<model>\", act=..., "
             "shadow=[...])` with `import lakana`, or as `model_input(...)` with `from lakana "
@@ -2188,6 +2222,12 @@ def test_a_model_input_is_refused_with_the_sdks_words(model: str, message: str) 
         ),
         ('"columns"', "predictions= takes lakana.prediction_columns(...)"),
         (
+            'lakana.prediction_columns(bogus="x")',
+            "predictions= is written `lakana.prediction_columns(...)` with `import lakana`, or "
+            "`prediction_columns(...)` with `from lakana import prediction_columns`; aliases, "
+            "variables and positional arguments are not resolved",
+        ),
+        (
             "prediction_columns()",
             "predictions= is written `lakana.prediction_columns(...)` with `import lakana`, or "
             "`prediction_columns(...)` with `from lakana import prediction_columns`; aliases, "
@@ -2197,6 +2237,20 @@ def test_a_model_input_is_refused_with_the_sdks_words(model: str, message: str) 
 )
 def test_predictions_are_refused_with_the_sdks_words(predictions: str, message: str) -> None:
     assert [i.message for i in _issues(_shadowing(predictions))] == [message]
+
+
+def test_predictions_of_an_asset_with_two_model_inputs_must_name_one() -> None:
+    text = (
+        "import lakana\n\n\n"
+        '@lakana.asset(inputs={"a": lakana.model_input("gold.m", act="champion"), '
+        '"b": lakana.model_input("gold.n", version=2)}, '
+        "predictions=lakana.prediction_columns())\n"
+        "def scores(a, b):\n    return b\n"
+    )
+    assert [i.message for i in _issues(text)] == [
+        "predictions: this asset reads 2 models; name the one its rows come from with "
+        "lakana.prediction_columns(model=...)"
+    ]
 
 
 def test_shadows_without_predictions_are_refused() -> None:

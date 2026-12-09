@@ -7374,3 +7374,72 @@ def test_models_and_predictions_are_for_version_7_only(world: _World, key: str) 
     overrides = {**_v6("replace", batched={}, yields=False), key: {}}
     with pytest.raises(ValueError, match=f"{key} is for a version 7 document only"):
         parse_description(world.description(**overrides))
+
+
+def test_a_plain_input_is_read_once_for_every_pointer(world: _World) -> None:
+    overrides = _shadow_world(world, "")
+    _write_asset(
+        world,
+        "return rows.select('customer_id', n=pl.lit(obs.height))",
+        signature="model, rows, obs",
+        inputs=(
+            "inputs={'model': 'gold.m', 'obs': 'silver.weather', "
+            "'rows': lakana.scoring_set(spine='gold.customers', model='model')}"
+        ),
+    )
+    path = world.root / "assets" / "gold" / "scores.py"
+    path.write_text("import lakana\n" + path.read_text())
+    overrides["inputs"] = {"model": "gold.m", "obs": "silver.weather"}
+    overrides["input_kinds"] = {"model": "model", "obs": "table"}
+    assert world.run(**overrides) == 0, world.record()
+    (call,) = world.client.tables.calls
+    assert cast("pa.Table", call["data"]).column("n").to_pylist() == [2, 2, 2, 2]
+    assert [sql for sql, _ in world.client.queries.submitted].count(_SELECT) == 1
+
+
+def test_a_shadow_result_that_is_no_frame_is_refused(world: _World) -> None:
+    overrides = _shadow_world(world, "return 3")
+    assert world.run(**overrides) == 1
+    assert world.record()["phase"] == "validate"
+    assert world.client.tables.calls == []
+
+
+_NULLABLE = (
+    "required = pa.schema([pa.field('n', pa.int64(), nullable=False)])\n"
+    "if model.pointer == 'champion':\n"
+    "    return pa.table({{'n': pa.array([1], pa.int64())}}, schema=required)\n"
+    "return pa.table({{'n': pa.array([{value}], pa.int64())}})"
+)
+"""The champion's column may not be null; the challenger's may."""
+
+
+def test_a_later_pointers_column_is_cast_to_the_first_ones(world: _World) -> None:
+    overrides = _shadow_world(world, _NULLABLE.format(value=2))
+    assert world.run(**overrides) == 0, world.record()
+    (call,) = world.client.tables.calls
+    data = cast("pa.Table", call["data"])
+    assert data.column("n").to_pylist() == [1, 2]
+    assert data.schema.field("n").nullable is False
+
+
+def test_a_later_pointers_value_that_does_not_fit_fails_in_words(world: _World) -> None:
+    overrides = _shadow_world(world, _NULLABLE.format(value=None))
+    assert world.run(**overrides) == 1
+    record = world.record()
+    assert record["phase"] == "validate"
+    assert record["message"].startswith(
+        "the rows scored with pointer `challenger` do not have the columns of those scored with "
+        "pointer `champion`: Casting field 'n' with null values to non-nullable"
+    )
+    assert world.client.tables.calls == []
+
+
+def test_a_yielding_shadow_asset_that_returns_is_scored_per_pointer(world: _World) -> None:
+    """A function described as yielding that returns one frame is one batch per pointer."""
+    overrides = _shadow_world(world, "return rows.select('customer_id')", yields=True)
+    assert world.run(**overrides) == 0, world.record()
+    (upload,) = world.client.tables.uploads
+    assert [part.column("model_pointer").to_pylist() for part in upload.parts] == [
+        ["champion"] * 2,
+        ["challenger"] * 2,
+    ]

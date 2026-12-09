@@ -570,7 +570,13 @@ def _pin_issues(
     return _selector_issues(session, deployer, asset, models)[0]
 
 
-def _point(session: Session, model: str, pointer: str, version: int) -> None:
+def _point(
+    session: Session,
+    model: str,
+    pointer: str,
+    version: int,
+    job_version_id: uuid.UUID | None = None,
+) -> None:
     """Set a pointer in `dev` as another repository's deploy would have.
 
     Parameters
@@ -583,6 +589,8 @@ def _point(session: Session, model: str, pointer: str, version: int) -> None:
         The pointer.
     version
         The version it names.
+    job_version_id
+        The project version that set it; another repository's (made up) when `None`.
     """
     name = model.split(".")[1]
     environment = session.scalars(select(Environment).where(Environment.name == "dev")).one()
@@ -602,7 +610,7 @@ def _point(session: Session, model: str, pointer: str, version: int) -> None:
                 ).all()
             ),
             version=version,
-            job_version_id=uuid.uuid4(),  # another repository's project version
+            job_version_id=job_version_id or uuid.uuid4(),
             commit_sha="f" * 40,
             set_at=datetime(2026, 1, 1, tzinfo=UTC),
         )
@@ -673,6 +681,60 @@ def test_the_scoring_set_covers_every_pointed_versions_tables(
     widened = with_scoring_set_reads(assets, resolved)[-1]
     assert {"gold.f0", "gold.f2"} <= set(widened.references)
     assert "gold.f3" not in widened.references
+
+
+def test_two_scoring_assets_read_the_standing_pointers_once(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """The deploying repository's standing pointer gives way to its lakana.yaml, which drops it."""
+    repo = _repo(session)
+    own = _deployed_manifest(session, principal, repo, _producer_manifest())
+    stored_model_version(session, "dev", "gold.m", 1, training=_trained_on("gold.f", "gold.f1"))
+    stored_model_version(session, "dev", "gold.m", 2, training=_trained_on("gold.f", "gold.f2"))
+    _point(session, "gold.m", "champion", 1, job_version_id=own.id)
+    _point(session, "gold.m", "challenger", 2)
+    service = DeployService(session, AllowAllAuthorization())
+    assert service.environment_pointers("dev", repo.id, {}) == {"gold.m": {"challenger": 2}}
+    assets = [
+        _spine_fact(),
+        _feature(),
+        _feature("gold.f1"),
+        _feature("gold.f2"),
+        _model(),
+        _spine_fact("gold.c"),
+        _scorer(selector=_CHAMPION),
+        _scorer("gold.more_scores", selector=_CHAMPION),
+    ]
+    resolved, issues = service.resolve_scoring_sets(
+        principal,
+        "dev",
+        repo.id,
+        assets,
+        training_sets={"gold.m": (_TRAINED,)},
+        models=frozenset({"gold.m"}),
+        pointers={},
+    )
+    assert issues == []
+    scored = dataclasses.replace(_SCORED, pointed=("gold.f2",))
+    assert resolved == {"gold.scores": (scored,), "gold.more_scores": (scored,)}
+
+
+def test_a_pointer_on_a_model_without_a_table_yet_widens_nothing(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """A first deploy: the model has no table yet; the pointer check refuses it elsewhere."""
+    service = DeployService(session, AllowAllAuthorization())
+    resolved, issues = service.resolve_scoring_sets(
+        principal,
+        "dev",
+        _repo(session).id,
+        [_spine_fact(), _feature(), _model(), _spine_fact("gold.c"), _scorer(selector=_CHAMPION)],
+        training_sets={"gold.m": (_TRAINED,)},
+        models=frozenset({"gold.m"}),
+        pointers={"gold.m": {"champion": 1}},
+    )
+    assert issues == []
+    assert resolved == {"gold.scores": (_SCORED,)}
 
 
 @pytest.mark.parametrize("may_read_f2", [False, True])
@@ -886,14 +948,17 @@ def test_a_declared_column_clashing_with_lakanas_is_refused(
         {
             "materialize": "table",
             "measures": {"act": {"aggregation": "sum", "unit": "count"}},
+            "references": {"model_version": "gold.versions"},
         }
     )
     issues, _ = _selector_issues(
         session, principal, _predicting(metadata=metadata), frozenset({"gold.m"})
     )
     assert issues == [
+        "predictions: Lakana adds the column `model_version`, which the asset also declares as "
+        "a reference; rename Lakana's with lakana.prediction_columns(version=...).",
         "predictions: Lakana adds the column `act`, which the asset also declares as a measure; "
-        "rename Lakana's with lakana.prediction_columns(act=...)."
+        "rename Lakana's with lakana.prediction_columns(act=...).",
     ]
 
 

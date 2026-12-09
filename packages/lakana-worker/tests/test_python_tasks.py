@@ -10205,6 +10205,32 @@ def test_a_model_input_without_a_version_says_what_to_run(py: PyWorld) -> None:
     assert message == "models.churn has no version yet; run the asset that produces it"
 
 
+def test_two_pointers_on_one_version_read_its_record_once(py: PyWorld) -> None:
+    """Just after a promotion both pointers name version 1: it is scored once per pointer."""
+    _model_version(py)
+    _point(py, "champion", 1)
+    _point(py, "challenger", 1)
+    py.deploy(entry={**_SCORING_ENTRY, "model_selectors": _SHADOWING})
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert dict(task.models) == {
+        "model": (PointedModel("champion", 1, True), PointedModel("challenger", 1, False))
+    }
+
+
+def test_a_pointed_plain_artifact_version_is_not_loaded_as_a_model(py: PyWorld) -> None:
+    _model_version(py, record=False)
+    _point(py, "champion", 1)
+    py.deploy(entry={**_SCORING_ENTRY, "model_selectors": _SHADOWING})
+    task, message = _fails(py, py.engine(_refused))
+    assert (task.status, task.failure_code) == (TaskStatus.FAILED, "upstream_missing")
+    assert message == (
+        "models.churn version 1 was stored as a plain artifact, not as a model; run the asset "
+        "that trains it again"
+    )
+
+
 def test_a_plain_artifact_version_is_not_loaded_as_a_model(py: PyWorld) -> None:
     _model_version(py, record=False)
     py.deploy(entry=_SCORING_ENTRY)

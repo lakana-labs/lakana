@@ -3512,9 +3512,7 @@ def _call_values(
         predictions.model in description.models
         and len({named.version for named in description.models[predictions.model]}) > 1
     )
-    for parameter, name in description.inputs.items():
-        if parameter not in per_call:
-            continue
+    for parameter, name in [(p, n) for p, n in description.inputs.items() if p in per_call]:
         with _Phase("inputs"):
             if parameter == predictions.model:
                 if call.version not in loaded:
@@ -3531,9 +3529,7 @@ def _call_values(
                 values[parameter] = model
             else:
                 values[parameter] = _read_input(client, description, parameter, name, decimals)
-    for parameter, read in description.scoring_sets.items():
-        if parameter not in per_call:
-            continue
+    for parameter, read in [(p, r) for p, r in description.scoring_sets.items() if p in per_call]:
         with _Phase("inputs"):
             values[parameter] = _read_scoring_set(
                 client,

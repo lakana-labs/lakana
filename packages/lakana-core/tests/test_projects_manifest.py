@@ -2235,6 +2235,8 @@ def test_slice_3_model_pins_still_read() -> None:
     assert entry_model_selectors(entry) == {"model": ModelSelector("model", version=7)}
     # Both keys never read: a damaged entry must not read another version than it says.
     assert entry_model_selectors({**entry, "model_selectors": {}}) is None
+    # Anything but an entry has no model inputs.
+    assert entry_model_selectors(["model"]) == {}
 
 
 def _selector(**changes: object) -> dict[str, object]:
