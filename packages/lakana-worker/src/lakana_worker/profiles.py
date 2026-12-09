@@ -202,13 +202,15 @@ def profile_sql(read: ProfileRead, *, sample_rows: int | None = None) -> tuple[s
     tuple
         The SQL and the values bound to its placeholders.
     """
+    # Every name in the SQL below is quoted by `quote_identifier`, every number is an int this
+    # module formats, the read and its filter are SQL the worker built, and values are bound.
     _check(read)
     size = int(MAX_SAMPLE_ROWS if sample_rows is None else sample_rows)
     segments = [quote_identifier(name) for name in read.segment_by]
     keys = [f"g{i}" for i in range(len(segments))]
     picked = "".join(f"{name} AS {key}, " for name, key in zip(segments, keys, strict=True))
     where = "" if read.where is None else f" WHERE ({read.where})"
-    source = f"SELECT * FROM ({read.sql}) AS profiled_read{where}"
+    source = f"SELECT * FROM ({read.sql}) AS profiled_read{where}"  # nosec B608
     by = f" GROUP BY {', '.join(segments)}" if segments else ""
     top_by = f" GROUP BY {', '.join(keys)}" if keys else ""
     counts = ["count(*) AS row_count"]
@@ -234,7 +236,7 @@ def profile_sql(read: ProfileRead, *, sample_rows: int | None = None) -> tuple[s
         stats.append(f"approx_count_distinct({column}) AS d{i}")
         partition = f"PARTITION BY {', '.join(keys)} " if keys else ""
         tops.append(
-            f"t{i} AS (SELECT {''.join(k + ', ' for k in keys)}"
+            f"t{i} AS (SELECT {''.join(k + ', ' for k in keys)}"  # nosec B608
             f"list(struct_pack(v := v, n := n) ORDER BY n DESC, v) AS t FROM ("
             f"SELECT *, row_number() OVER ({partition}ORDER BY n DESC, v) AS r FROM ("
             f"SELECT {picked}left(CAST({column} AS VARCHAR), {MAX_VALUE_TEXT}) AS v, "
@@ -261,14 +263,14 @@ def profile_sql(read: ProfileRead, *, sample_rows: int | None = None) -> tuple[s
 
     parts = [
         f"src AS ({source})",
-        f"c AS (SELECT {picked}{', '.join(counts)} FROM src{by})",
-        f"s AS MATERIALIZED (SELECT * FROM src USING SAMPLE {size} ROWS "
+        f"c AS (SELECT {picked}{', '.join(counts)} FROM src{by})",  # nosec B608
+        f"s AS MATERIALIZED (SELECT * FROM src USING SAMPLE {size} ROWS "  # nosec B608
         f"(reservoir, {SAMPLE_SEED}))",
-        f"st AS (SELECT {picked}{', '.join(stats)} FROM s{by})",
+        f"st AS (SELECT {picked}{', '.join(stats)} FROM s{by})",  # nosec B608
         *tops,
     ]
     sql = (
-        f"WITH {', '.join(parts)} SELECT {', '.join(out)} FROM c"
+        f"WITH {', '.join(parts)} SELECT {', '.join(out)} FROM c"  # nosec B608
         f"{joined('st')}{''.join(joined(top.split(' ', 1)[0]) for top in tops)}"
         f" LIMIT {MAX_SEGMENTS + 1}"
     )
