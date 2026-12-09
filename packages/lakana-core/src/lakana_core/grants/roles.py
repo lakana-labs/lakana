@@ -10,8 +10,10 @@ from lakana_core.auth import Action
 class Role(enum.StrEnum):
     """A named bundle of Actions, so most grants never need to list raw actions.
 
-    Custom (user-defined) roles are deliberately not supported.
-    These five are a fixed, server-side constant.
+    Custom (user-defined) roles are not supported yet (#443). These five are a fixed,
+    server-side constant. A bare role name is Lakana's, today's five and any built-in role added
+    later; a custom role will always hold `CUSTOM_ROLE_MARK` (``team:auditor``), so the two can
+    never collide. A built-in role's actions only ever grow (#974).
     """
 
     VIEWER = "VIEWER"
@@ -19,6 +21,10 @@ class Role(enum.StrEnum):
     DATA_SCIENTIST = "DATA_SCIENTIST"
     DATA_ENGINEER = "DATA_ENGINEER"
     ADMIN = "ADMIN"
+
+
+CUSTOM_ROLE_MARK = ":"
+"""What every custom role's name will hold, so that no custom role can take a built-in's name."""
 
 
 _VIEWER_ACTIONS = frozenset({Action.READ_ENVIRONMENT, Action.READ_NAMESPACE, Action.READ_TABLE})
