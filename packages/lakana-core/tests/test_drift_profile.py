@@ -84,7 +84,7 @@ def test_a_profile_round_trips_through_json() -> None:
 
 
 def test_parse_refuses_another_format_and_names_the_field() -> None:
-    document = _profile().to_json()
+    document = json.loads(json.dumps(_profile().to_json()))
     with pytest.raises(ValueError, match=r"^profile field format: 2 is not a format Lakana reads"):
         parse_profile({**document, "format": 2})
     with pytest.raises(ValueError, match=r"^profile field format: "):
@@ -101,7 +101,7 @@ def test_parse_refuses_another_format_and_names_the_field() -> None:
 
 
 def test_parse_refuses_unsorted_quantiles_and_negative_counts() -> None:
-    document = _profile().to_json()
+    document = json.loads(json.dumps(_profile().to_json()))
     first = document["columns"][0]
     unsorted = {**first, "quantiles": [*_STEPS[:-2], 200.0, 99.0]}
     with pytest.raises(ValueError) as error:
@@ -238,7 +238,7 @@ def test_a_profile_of_odd_columns_is_finite() -> None:
     ],
 )
 def test_parse_names_the_field_that_is_wrong(change: dict[str, object], message: str) -> None:
-    document = _profile().to_json()
+    document = json.loads(json.dumps(_profile().to_json()))
     if "columns" in change:
         broken = {**document, **change}
     else:
