@@ -5958,6 +5958,7 @@ class DeployService:
         credentials: ScanRecord | None = None,
         credential_texts: Mapping[str, list[Span]] | None = None,
         pointers: Mapping[str, Mapping[str, int]] | None = None,
+        deprecations: Sequence[str] = (),
     ) -> JobVersion:
         """Record a successful deploy in one transaction.
 
@@ -6011,6 +6012,9 @@ class DeployService:
             environment (`ModelsConfig.pointers`), never a stored manifest's: checked again under
             each model's lock and recorded with their moves (`_record_pointers`). `None` sets
             none, and removes the pointers this repository set.
+        deprecations
+            A warning per deprecated key the project files use
+            (`lakana_core.deprecation.deprecated_key_warnings`), last among the run's warnings.
 
         Returns
         -------
@@ -6108,6 +6112,7 @@ class DeployService:
                 p, run, names[0], previous.manifest_json if previous is not None else None, manifest
             ),
             *same_version_warnings(names[0], pointers or {}),
+            *deprecations,
         ]
         run.pointer_moves_json = [move.to_json() for move in moves] or None
         if credential_texts:
@@ -6148,6 +6153,7 @@ class DeployService:
         manifest: dict[str, Any] | None = None,
         credentials: ScanRecord | None = None,
         pointers: Mapping[str, Mapping[str, int]] | None = None,
+        deprecations: Sequence[str] = (),
     ) -> None:
         """Record a successful dry run: the diff, warnings and an audit event, nothing else.
 
@@ -6173,6 +6179,8 @@ class DeployService:
             `lakana.yaml`'s `models.pointers` of the checkout, resolved for the environment: the
             moves a deploy would make are stored on the run (`pointer_moves_json`), and nothing
             else. `None` stores the removal of the pointers this repository set.
+        deprecations
+            A warning per deprecated key the project files use, last among the run's warnings.
 
         Raises
         ------
@@ -6215,7 +6223,7 @@ class DeployService:
             names[0], run.environment_id, run.repository_id, pointers or {}
         )
         run.pointer_moves_json = [move.to_json() for move in moves] or None
-        warnings = same_version_warnings(names[0], pointers or {})
+        warnings = [*same_version_warnings(names[0], pointers or {}), *deprecations]
         if warnings:
             run.warnings_json = [*(run.warnings_json or ()), *warnings]
         run.diff_json = diff.to_json()

@@ -940,6 +940,30 @@ class RawFrontMatter:
     cut_hint: str | None
 
 
+def front_matter_block(text: str) -> tuple[str, int] | None:
+    """Find a file's ``/* lakana */`` block, to look up a key's line in it.
+
+    Parameters
+    ----------
+    text
+        The file's decoded content.
+
+    Returns
+    -------
+    tuple of (str, int) or None
+        The block's text and the file line of ``/* lakana``, which a 1-based line of the block
+        is added to; `None` without a block, or with one that is never closed.
+    """
+    text = normalize_source(text)
+    opening = _OPENING.match(text)
+    if opening is None:
+        return None
+    close = text.find("*/", opening.end())
+    if close == -1:
+        return None
+    return text[opening.end() : close], text.count("\n", 0, opening.end())
+
+
 def split_front_matter(
     text: str, *, path: str, limits: DeployLimits | None = None
 ) -> RawFrontMatter:

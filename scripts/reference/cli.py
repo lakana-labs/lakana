@@ -9,6 +9,7 @@ import typer
 from typer._click import Command, Context, Parameter
 from typer.core import TyperArgument, TyperGroup, TyperOption
 
+from lakana._deprecation import DEPRECATED_ATTR
 from scripts.reference.text import cell, paragraphs, render_page
 
 CLI_PAGE = "reference/cli.md"
@@ -166,6 +167,84 @@ def _param_table(command: Command, ctx: Context) -> list[str]:
     return [*lines, ""]
 
 
+def _old_commands(command: Command, path: str) -> list[tuple[str, dict[str, str]]]:
+    """List the deprecated old names of a group's commands, which help hides.
+
+    Parameters
+    ----------
+    command
+        A command; one that is not a group has none.
+    path
+        The words that reach it, the program name first.
+
+    Returns
+    -------
+    list of tuple
+        Each old spelling, as typed, and its marker, with ``instead`` given the program name.
+    """
+    prog = path.split(" ", 1)[0]
+    found: list[tuple[str, dict[str, str]]] = []
+    if isinstance(command, TyperGroup):
+        for name, child in command.commands.items():
+            marker = getattr(child, DEPRECATED_ATTR, None)
+            if marker is not None:
+                found.append(
+                    (f"{path} {name}", {**marker, "instead": f"{prog} {marker['instead']}"})
+                )
+    return found
+
+
+def _old_options(command: Command, path: str) -> list[tuple[str, dict[str, str]]]:
+    """List the deprecated old spellings of a command's options, which help hides.
+
+    Parameters
+    ----------
+    command
+        A click command.
+    path
+        The words that reach it.
+
+    Returns
+    -------
+    list of tuple
+        Each old spelling, as typed after the command, and its marker.
+    """
+    found: list[tuple[str, dict[str, str]]] = []
+    for param in command.params:
+        marker = getattr(param.callback, DEPRECATED_ATTR, None)
+        if marker is not None:
+            found.append((f"{path} {param.opts[0]}", marker))
+    return found
+
+
+def _deprecated_table(rows: list[tuple[str, dict[str, str]]]) -> list[str]:
+    """Render deprecated spellings as a table.
+
+    Parameters
+    ----------
+    rows
+        Each spelling and its marker.
+
+    Returns
+    -------
+    list of str
+        Markdown lines; empty without a row.
+    """
+    if not rows:
+        return []
+    lines = [
+        "Deprecated spellings, which still work until they are removed:",
+        "",
+        "| Spelling | Deprecated since | Removed in | Use instead |",
+        "|---|---|---|---|",
+    ]
+    lines += [
+        f"| `{spelling}` | {m['since']} | {m['removed_in']} | `{cell(m['instead'])}` |"
+        for spelling, m in rows
+    ]
+    return [*lines, ""]
+
+
 def _render_children(command: Command, path: str, depth: int, out: list[str]) -> None:
     """Render the visible sub-commands of a group, in the order the app lists them.
 
@@ -209,6 +288,7 @@ def _render_command(command: Command, path: str, depth: int, out: list[str]) -> 
     if command.help:
         out.extend([paragraphs(command.help), ""])
     out.extend(_param_table(command, ctx))
+    out.extend(_deprecated_table(_old_commands(command, path) + _old_options(command, path)))
     _render_children(command, path, depth + 1, out)
 
 
@@ -280,6 +360,7 @@ def render_cli_pages(app: typer.Typer, prog: str = "lakana") -> dict[str, str]:
     top = ["# Top-level commands", ""]
     for name, command in commands.items():
         _render_command(command, f"{prog} {name}", 1, top)
+    top += _deprecated_table(_old_commands(root, prog))
 
     pages = {CLI_PAGE: render_page(index), "reference/cli/commands.md": render_page(top)}
     for name, group in groups.items():
