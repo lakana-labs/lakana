@@ -2769,9 +2769,8 @@ async def append_table_data(
     source
         Dotted names of the tables the rows came from.
     source_version
-        ``<version>:<dotted name>`` for each source that is an artifact, when the
-        task read a specific version; the edge records it instead of the current one. A
-        source given with several versions gets an edge per version.
+        ``<version>:<dotted name>`` for each artifact version the task read, when it
+        read specific ones; each gets an edge instead of the current version.
         A malformed value is a 422 before the body is read.
     expected_snapshot_id
         The table's current snapshot as the caller read it, or `none`; the
@@ -2874,9 +2873,8 @@ async def replace_table_data(
     source
         Dotted names of the tables the rows came from.
     source_version
-        ``<version>:<dotted name>`` for each source that is an artifact, when the
-        task read a specific version; the edge records it instead of the current one. A
-        source given with several versions gets an edge per version.
+        ``<version>:<dotted name>`` for each artifact version the task read, when it
+        read specific ones; each gets an edge instead of the current version.
         A malformed value is a 422 before the body is read.
     expected_snapshot_id
         The table's current snapshot as the caller read it, or `none`; the
@@ -3309,9 +3307,8 @@ async def merge_table_data(
     source
         Dotted names of the tables the rows came from.
     source_version
-        ``<version>:<dotted name>`` for each source that is an artifact, when the
-        task read a specific version; the edge records it instead of the current one. A
-        source given with several versions gets an edge per version.
+        ``<version>:<dotted name>`` for each artifact version the task read, when it
+        read specific ones; each gets an edge instead of the current version.
         A malformed value is a 422 before the body is read.
     expected_snapshot_id
         The table's current snapshot as the caller read it, or `none`; the merge commits only

@@ -6713,7 +6713,7 @@
               ],
               "title": "Source Version"
             },
-            "description": "``<version>:<dotted name>`` for each source that is an artifact, when the task read a specific version; the edge records it instead of the current one. A malformed value is a 422 before the body is read."
+            "description": "``<version>:<dotted name>`` for each artifact version the task read, when it read specific ones; each gets an edge instead of the current version. A malformed value is a 422 before the body is read."
           },
           {
             "name": "expected_snapshot_id",
@@ -6951,7 +6951,7 @@
               ],
               "title": "Source Version"
             },
-            "description": "``<version>:<dotted name>`` for each source that is an artifact, when the task read a specific version; the edge records it instead of the current one. A malformed value is a 422 before the body is read."
+            "description": "``<version>:<dotted name>`` for each artifact version the task read, when it read specific ones; each gets an edge instead of the current version. A malformed value is a 422 before the body is read."
           },
           {
             "name": "expected_snapshot_id",
@@ -7746,7 +7746,7 @@
               ],
               "title": "Source Version"
             },
-            "description": "``<version>:<dotted name>`` for each source that is an artifact, when the task read a specific version; the edge records it instead of the current one. A malformed value is a 422 before the body is read."
+            "description": "``<version>:<dotted name>`` for each artifact version the task read, when it read specific ones; each gets an edge instead of the current version. A malformed value is a 422 before the body is read."
           },
           {
             "name": "expected_snapshot_id",
@@ -46216,13 +46216,25 @@
           },
           "source_versions": {
             "additionalProperties": {
-              "type": "integer"
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array",
+                  "maxItems": 64,
+                  "minItems": 1
+                }
+              ]
             },
             "type": "object",
             "maxProperties": 64,
             "title": "Source Versions",
             "default": {},
-            "description": "The version of each source that is an artifact, by dotted name, when the rows were computed from a specific one."
+            "description": "The version of each source that is an artifact, by dotted name, when the rows were computed from a specific one; a list of versions when they were computed from several (a scoring asset that shadow-scores a challenger)."
           },
           "break_glass_reason": {
             "anyOf": [

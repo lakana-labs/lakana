@@ -1441,6 +1441,19 @@ One reference a table's asset header declares (`references:`).
 | `target_exists` | `bool` | `True` while a table by the target's name exists. References to tables you may not read are counted on the model, never listed. |
 | `at` | `str | None` | Which column of the table says when each row happened, for a target that keeps history; `None` otherwise. |
 
+## `ModelSelection`
+
+Import: `lakana.assets.ModelSelection`
+
+A model input, as `model_input` returns it: which versions of a model the asset reads.
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `str` | The model's dotted name. |
+| `act` | `str | None` | The pointer whose version scores the rows to act on, such as ``"champion"``; `None` with no `version` reads the latest version. |
+| `version` | `int | None` | One fixed version; `None` when the input reads a pointer or the latest version. |
+| `shadow` | `tuple[str, ...]` | The pointers also scored, in order: their rows are written beside the acted-on ones and marked not to act on. |
+
 ## `ModelTrainingSet`
 
 A training set a model version was trained on.
@@ -1728,6 +1741,28 @@ The write removed a column the policy uses, or changed its type in a way that do
 | `change` | `str` | ``removed`` or ``replaced``. |
 | `policy_id` | `str` | The policy's id. |
 | `message` | `str` | What happened and the next step. |
+
+## `PredictionColumns`
+
+Import: `lakana.assets.PredictionColumns`
+
+The columns Lakana adds to a scoring asset's rows, as `prediction_columns` returns them.
+
+| Field | Type | Description |
+|---|---|---|
+| `version` | `str | None` | The column of the model version that scored the row; `None` leaves it out. |
+| `pointer` | `str | None` | The column of the pointer the version was read by; `None` leaves it out. |
+| `act` | `str | None` | The column that says whether the row is to be acted on; `None` leaves it out. |
+| `scored_at` | `str | None` | The column of the run's time; `None` leaves it out. |
+| `model` | `str | None` | The parameter of the model input the rows come from; `None` when the asset reads one model. |
+
+### `PredictionColumns.names`
+
+Signature: `PredictionColumns.names() -> dict[str, str]`
+
+Name the columns Lakana adds.
+
+Returns: `dict`. ``version``, ``pointer``, ``act`` and ``scored_at`` to its column, for each kept.
 
 ## `Principal`
 

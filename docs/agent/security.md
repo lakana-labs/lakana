@@ -3123,6 +3123,36 @@ artifact lock held inside the first one's commit, in both orders),
 `test_a_rollback_whose_pointers_cannot_be_restored_is_refused_whole`,
 `test_keep_versions_keeps_pointed_versions`, `test_a_pointed_version_cannot_be_deleted_by_hand`.
 
+**Scoring by pointer and in shadow (`lakana_worker.python_tasks._resolve_pointers`,
+`lakana.runner`, #858).** Which version a pointer names is read by the worker, never by the task
+or from a manifest: `MlModelService.pointer_at` returns the row of `ml_model_pointers` that stood
+when the run was created (`set_at <= created_at` and not replaced by then), so a deploy that moves
+a pointer during a run changes nothing for it, and the task description only carries the numbers
+the worker chose. An acted-on pointer that did not stand fails the task for good
+(`POINTER_NOT_SET`, `upstream_missing`); a shadow one is left out with a worker log line; a
+version deleted since fails with `code_changed`. The bound token's scope stays what the deploy
+froze: `resolve_scoring_sets` adds to a scoring set the feature tables of every version the
+environment's pointers name (`scoring_sets.with_pointed_tables`, recorded as the entry's
+`pointed`), only when the deployer may read them all, and otherwise refuses without naming them
+(`POINTED_UNREADABLE`). The pointers it reads are this deploy's `lakana.yaml` over the other
+repositories' standing ones (`environment_pointers`). A pointer moved later to a version trained
+on a table outside that scope fails with `SCORING_TABLE_NOT_DEPLOYED` until the scoring project is
+deployed again, so another repository's deploy never widens a consumer's token. The deploy's
+selector warnings (`selector_issues`) are given only for models the deployer may read and stored
+as `{"warning", "tables": [model]}`, so whether an environment sets a pointer is shown only to a
+reader of the model. The harness adds the prediction columns from the description after the
+function returns, and refuses a returned column of the same name, so an asset cannot mark its own
+rows as acted on. A table write may name several versions of one source (`source_versions` takes a
+list; a repeated pair is refused by `parse_source_versions`), each checked and recorded as its own
+lineage edge, as one version is. Pins: `test_a_pointer_resolves_as_it_stood_at_a_moment`,
+`test_an_unset_act_pointer_fails_in_words`, `test_an_unset_shadow_pointer_is_skipped_with_a_log_line`,
+`test_a_pointed_version_deleted_since_fails_in_words`,
+`test_a_moved_pointer_with_an_unfrozen_table_fails_in_words`,
+`test_a_pointed_versions_unreadable_table_is_refused_without_its_name`,
+`test_a_bound_token_reads_the_union_and_nothing_more`,
+`test_a_returned_column_named_like_lakanas_is_refused`,
+`test_an_artifact_read_at_two_versions_names_each`.
+
 ## Table writes sent in parts (#22)
 ## Table writes sent in parts (#22)
 

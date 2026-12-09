@@ -273,6 +273,9 @@ def model_input_problem(name: object, act: object, version: object, shadow: obje
     return None
 
 
+# jscpd:ignore-start
+# `lakana.assets.prediction_columns_problem` has the same checks: the SDK may not import core,
+# and `test_discovery_harness_parity` runs both sides.
 def prediction_columns_problem(columns: Mapping[str, object], model: object) -> str | None:
     """Apply the checks of `lakana.prediction_columns`, in its order and with its words.
 
@@ -304,6 +307,9 @@ def prediction_columns_problem(columns: Mapping[str, object], model: object) -> 
     if model is not None and (not isinstance(model, str) or not model.isidentifier()):
         return PREDICTION_MODEL.format(value=said(model))
     return None
+
+
+# jscpd:ignore-end
 
 
 def predictions_problem(

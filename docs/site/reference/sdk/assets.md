@@ -7,7 +7,7 @@ Part of the [Python SDK reference](index.md). The classes its methods return are
 
 ## `lakana.asset`
 
-Signature: `lakana.asset(function: object = None, /, *, inputs: Mapping[str, str | TrainingSet | ScoringSet | Batched] | None = None, description: str | None = None, label: str | None = None, owner: str | None = None, tags: Iterable[str] = (), materialize: str | None = None, columns: Mapping[str, str | Mapping[str, str]] | None = None, retries: int | None = None, retry_delay: int | str | None = None, timeout: int | str | None = None, output: str = 'table', keep_versions: int | None = None, decimals: str = 'float', connections: Iterable[str] = (), write: str = 'replace', key: Iterable[str] | str = (), watermark: str | None = None, evolve_schema: bool | None = False, valid_from: str | None = None, close_missing: bool | None = None, kind: str | None = None, grain: str | None = None, time: str | None = None, references: Mapping[str, str | Mapping[str, str]] | None = None, checks: Mapping[str, str] | None = None, measures: Mapping[str, Mapping[str, object]] | None = None, health: str | bool | Mapping[str, object] | None = None) -> Callable[[F], F]`
+Signature: `lakana.asset(function: object = None, /, *, inputs: Mapping[str, str | ModelSelection | TrainingSet | ScoringSet | Batched] | None = None, description: str | None = None, label: str | None = None, owner: str | None = None, tags: Iterable[str] = (), materialize: str | None = None, columns: Mapping[str, str | Mapping[str, str]] | None = None, retries: int | None = None, retry_delay: int | str | None = None, timeout: int | str | None = None, output: str = 'table', keep_versions: int | None = None, decimals: str = 'float', connections: Iterable[str] = (), write: str = 'replace', key: Iterable[str] | str = (), watermark: str | None = None, evolve_schema: bool | None = False, valid_from: str | None = None, close_missing: bool | None = None, kind: str | None = None, grain: str | None = None, time: str | None = None, references: Mapping[str, str | Mapping[str, str]] | None = None, checks: Mapping[str, str] | None = None, measures: Mapping[str, Mapping[str, object]] | None = None, health: str | bool | Mapping[str, object] | None = None, predictions: PredictionColumns | None = None) -> Callable[[F], F]`
 
 Declare a Python asset; returns the function unchanged with its metadata attached.
 
@@ -16,7 +16,7 @@ Every argument must be a literal in the source file: deploy reads the decorator 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `function` | `object` | `None` | Never pass this. It only catches a bare ``@asset``. |
-| `inputs` | `Mapping[str, str | TrainingSet | ScoringSet | Batched] | None` | `None` | Parameter name → dotted table name, a `training_set` joined point in time, or a `scoring_set`; each but a model may be wrapped in `batched` to arrive in batches (one input at most). A model input (the name of an asset with ``output="model"``) arrives as a loaded `lakana.Model`; ``"gold.churn_model@7"`` pins its version 7, which must exist in the environment the asset is deployed to. |
+| `inputs` | `Mapping[str, str | ModelSelection | TrainingSet | ScoringSet | Batched] | None` | `None` | Parameter name → dotted table name, a `training_set` joined point in time, a `scoring_set` or a `model_input`; each but a model may be wrapped in `batched` to arrive in batches (one input at most). A model input (the name of an asset with ``output="model"``) arrives as a loaded `lakana.Model` of its latest version; ``"gold.churn_model@champion"`` reads the version the pointer ``champion`` names in the environment, and ``"gold.churn_model@7"`` pins version 7, which must exist there. |
 | `description` | `str | None` | `None` | Human description. |
 | `label` | `str | None` | `None` | A short name for the table in the project's main language: one line, at most 100 characters. |
 | `owner` | `str | None` | `None` | Owning team or person. |
@@ -43,13 +43,14 @@ Every argument must be a literal in the source file: deploy reads the decorator 
 | `checks` | `Mapping[str, str] | None` | `None` | Generated-check family (``key``, ``references``, ``measures``) → ``block``, ``keep`` or ``warn``: what a failure does. |
 | `measures` | `Mapping[str, Mapping[str, object]] | None` | `None` | Column → its measure: ``aggregation`` (required), ``additivity``, ``not_over``, ``unit`` or ``currency``, ``label``, ``description``; only with ``kind`` ``fact`` or ``wide``. Not allowed with ``output="artifact"``. |
 | `health` | `str | bool | Mapping[str, object] | None` | `None` | Health signals to warn on, block on or switch off: ``"off"``, or a dict such as ``{"volume": "block", "range": {"price": "off"}}``; see the table health reference. Not allowed with ``output="artifact"``. |
+| `predictions` | `PredictionColumns | None` | `None` | For a scoring asset: `prediction_columns`, the columns Lakana adds to every row the function returns (the model version, the pointer, whether to act on the row, and the run's time). Needed by an asset whose model input shadows a pointer. Not allowed with ``output="artifact"`` or ``output="model"``. |
 
 Returns: `callable`. A decorator that sets `ASSET_ATTRIBUTE` on the function.
 
 | Error | When |
 |---|---|
 | `TypeError` | For ``@asset`` without parentheses. |
-| `ValueError` | For an `output` other than ``table``, ``artifact`` or ``model``, a `materialize` other than ``table``, `materialize` or `columns` on an artifact asset, and a `keep_versions` that is not an integer from 1 to 2147483647 or that is given without ``output="artifact"``, a `decimals` other than ``float`` or ``exact``, a `connections` that is not a list of valid, distinct names or holds more than 16, a `write`, `key` or `watermark` deploy would refuse (also any of them on an artifact asset), an `evolve_schema` that is not a boolean, or is ``True`` on an artifact asset or with an append, a merge or a history write, ``write="history"`` without ``kind="dimension"`` or ``kind="feature"``, a `valid_from` or `close_missing` that deploy would refuse, and a `kind`, `grain`, `time`, `references`, `checks`, `measures` or `health` deploy would refuse (also any of them on an artifact asset), two `batched` inputs, an input name with ``@`` not followed by a version number, and a `scoring_set` whose ``model=`` is not another input of the asset. The decorator it returns raises it for a generator function (one that yields) with ``output="artifact"`` or ``output="model"``, a write other than ``replace`` or ``append``, or `connections`. A model asset is refused what an artifact asset is. |
+| `ValueError` | For an `output` other than ``table``, ``artifact`` or ``model``, a `materialize` other than ``table``, `materialize` or `columns` on an artifact asset, and a `keep_versions` that is not an integer from 1 to 2147483647 or that is given without ``output="artifact"``, a `decimals` other than ``float`` or ``exact``, a `connections` that is not a list of valid, distinct names or holds more than 16, a `write`, `key` or `watermark` deploy would refuse (also any of them on an artifact asset), an `evolve_schema` that is not a boolean, or is ``True`` on an artifact asset or with an append, a merge or a history write, ``write="history"`` without ``kind="dimension"`` or ``kind="feature"``, a `valid_from` or `close_missing` that deploy would refuse, and a `kind`, `grain`, `time`, `references`, `checks`, `measures` or `health` deploy would refuse (also any of them on an artifact asset), two `batched` inputs, an input name with ``@`` not followed by a version number or a pointer name, a `scoring_set` whose ``model=`` is not another input of the asset, a `predictions` that is not `prediction_columns`, names no input or does not say which of two models it means, and a model input that shadows a pointer without `predictions` keeping its version, pointer and act columns, or that is not the one `predictions` names. The decorator it returns raises it for a generator function (one that yields) with ``output="artifact"`` or ``output="model"``, a write other than ``replace`` or ``append``, or `connections`. A model asset is refused what an artifact asset is. |
 
 ## `lakana.batched`
 
@@ -72,6 +73,31 @@ Returns: `Batched`. What was given.
 |---|---|
 | `ValueError` | For a `source` that is neither a dotted name of two or more parts (without ``@``) nor a `TrainingSet` or `ScoringSet`, and for `rows` that is not an integer from 1,000 to 1,000,000. |
 
+## `lakana.model_input`
+
+Signature: `lakana.model_input(name: str, *, act: str | None = None, version: int | None = None, shadow: Sequence[str] = ()) -> ModelSelection`
+
+Declare a model input: the version a scoring asset acts on, and those it shadow-scores.
+
+The function's parameter receives a loaded `lakana.Model`, and the function is written for one model: with `shadow`, Lakana calls it once per pointer, the acted-on one first, each time with that pointer's version and the scoring sets joined to that version's features, and writes the rows of every call to the asset's one table. The columns of `prediction_columns`, which an asset that shadows must keep, tell the rows apart.
+
+``"gold.churn_model@champion"`` is short for ``model_input("gold.churn_model", act="champion")``, and ``"gold.churn_model@7"`` for ``model_input("gold.churn_model", version=7)``. A plain ``"gold.churn_model"`` reads the latest version.
+
+Write it as the value of an input of `asset`, with literals only.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `name` | `str` | required | The model's dotted name, such as ``"gold.churn_model"``, without ``@``. |
+| `act` | `str | None` | `None` | The pointer to score with and act on, such as ``"champion"``, set under ``environments.&lt;env&gt;.models.pointers`` in the `lakana.yaml` of the repository that trains the model. A run fails before it starts when the pointer is not set. |
+| `version` | `int | None` | `None` | One fixed version instead, which must exist in the environment the asset is deployed to. |
+| `shadow` | `Sequence[str]` | `()` | Other pointers scored in the same run, such as ``["challenger"]``; needs `act`. Their rows are marked not to act on. A shadow pointer the environment does not set is skipped, with a line in the task's log. |
+
+Returns: `ModelSelection`. What was given.
+
+| Error | When |
+|---|---|
+| `ValueError` | For a `name` that is not a dotted name of two or more parts or holds ``@``, both `act` and `version`, an `act` or a `shadow` pointer that is not a pointer name (1 to 32 lowercase letters, digits and underscores, starting with a letter; not ``current`` or ``latest``), a `version` that is not a whole number from 1 to 2147483647, a `shadow` that is not a list of pointer names, is given without `act` or holds more than 15, and a pointer named twice. |
+
 ## `lakana.output_dir`
 
 Signature: `lakana.output_dir() -> Path`
@@ -87,6 +113,28 @@ Returns: `pathlib.Path`. An empty, private directory of this task attempt.
 | Error | When |
 |---|---|
 | `RuntimeError` | Outside a task, and in a task whose asset produces a table. |
+
+## `lakana.prediction_columns`
+
+Signature: `lakana.prediction_columns(*, version: str | None = 'model_version', pointer: str | None = 'model_pointer', act: str | None = 'act', scored_at: str | None = 'scored_at', model: str | None = None) -> PredictionColumns`
+
+Ask Lakana to add, to every row a scoring asset writes, which model version scored it.
+
+Write it as ``predictions=lakana.prediction_columns()`` in `asset`. Lakana adds only these columns to the frame the function returns and assumes nothing else about it: several rows per entity (a forecast's horizons) and several prediction columns (its quantiles) are kept as they are. A frame that already has a column of one of these names is refused when the task checks the result. Rename a column with its argument, or leave it out with `None`.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `version` | `str | None` | `'model_version'` | The column of the model version that scored the row (32-bit integer). |
+| `pointer` | `str | None` | `'model_pointer'` | The column of the pointer the version was read by (string); null for a fixed version or the latest version. |
+| `act` | `str | None` | `'act'` | The column that marks the rows to act on (boolean): true for the acted-on pointer's rows, false for a shadow's. Downstream reads the rows where it is true. |
+| `scored_at` | `str | None` | `'scored_at'` | The column of the run's time (timestamp, UTC): when it was scheduled, else when it started. |
+| `model` | `str | None` | `None` | The parameter of the model input the rows come from; only needed when the asset reads two or more models. |
+
+Returns: `PredictionColumns`. What was given.
+
+| Error | When |
+|---|---|
+| `ValueError` | For a column name that is not a string, is empty or holds a control, format or surrogate character or a line separator; for two columns with one name; when every column is left out; and for a `model` that is not a parameter name. |
 
 ## `lakana.scoring_set`
 

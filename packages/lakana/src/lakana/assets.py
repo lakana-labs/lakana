@@ -538,7 +538,7 @@ def _pointer_problem(argument: str, value: object) -> str | None:
 
 
 @dataclass(frozen=True, kw_only=True)
-class ModelInput:
+class ModelSelection:
     """A model input, as `model_input` returns it: which versions of a model the asset reads.
 
     Parameters
@@ -567,7 +567,7 @@ def model_input(
     act: str | None = None,
     version: int | None = None,
     shadow: Sequence[str] = (),
-) -> ModelInput:
+) -> ModelSelection:
     """Declare a model input: the version a scoring asset acts on, and those it shadow-scores.
 
     The function's parameter receives a loaded `lakana.Model`, and the function is written for
@@ -599,7 +599,7 @@ def model_input(
 
     Returns
     -------
-    ModelInput
+    ModelSelection
         What was given.
 
     Raises
@@ -615,7 +615,7 @@ def model_input(
     problem = model_input_problem(name, act, version, shadow)
     if problem is not None:
         raise ValueError(problem)
-    return ModelInput(name=name, act=act, version=version, shadow=tuple(shadow))
+    return ModelSelection(name=name, act=act, version=version, shadow=tuple(shadow))
 
 
 def model_input_problem(name: object, act: object, version: object, shadow: object) -> str | None:
@@ -668,7 +668,7 @@ def model_input_problem(name: object, act: object, version: object, shadow: obje
     return None
 
 
-def selected(value: str) -> ModelInput:
+def selected(value: str) -> ModelSelection:
     """Read an input name as the model input it selects.
 
     Parameters
@@ -678,7 +678,7 @@ def selected(value: str) -> ModelInput:
 
     Returns
     -------
-    ModelInput
+    ModelSelection
         The name with `version` (``@7``) or `act` (``@champion``) set; neither for a name
         without ``@``, which reads a table, an artifact, or a model's latest version.
 
@@ -690,15 +690,15 @@ def selected(value: str) -> ModelInput:
         dotted.
     """
     if "@" not in value:
-        return ModelInput(name=value)
+        return ModelSelection(name=value)
     match = SELECTOR.match(value)
     if match is None or not _dotted(match["name"]):
         raise ValueError(value)
     name, chosen = match["name"], match["selector"]
     if VERSION_NUMBER.match(chosen) and int(chosen) <= MAX_PIN_VERSION:
-        return ModelInput(name=name, version=int(chosen))
+        return ModelSelection(name=name, version=int(chosen))
     if _pointer_problem("act", chosen) is None:
-        return ModelInput(name=name, act=chosen)
+        return ModelSelection(name=name, act=chosen)
     raise ValueError(value)
 
 
@@ -848,7 +848,7 @@ def _said(value: object) -> str:
     return ascii(value[:60]) if isinstance(value, str) else type(value).__name__
 
 
-def model_inputs(inputs: Mapping[str, object]) -> dict[str, ModelInput]:
+def model_inputs(inputs: Mapping[str, object]) -> dict[str, ModelSelection]:
     """Find the inputs that name a model's version or pointer in code.
 
     Parameters
@@ -859,11 +859,11 @@ def model_inputs(inputs: Mapping[str, object]) -> dict[str, ModelInput]:
     Returns
     -------
     dict
-        Parameter → its model input: every `ModelInput`, and every name with ``@``.
+        Parameter → its model input: every `ModelSelection`, and every name with ``@``.
     """
-    found: dict[str, ModelInput] = {}
+    found: dict[str, ModelSelection] = {}
     for parameter, value in inputs.items():
-        if isinstance(value, ModelInput):
+        if isinstance(value, ModelSelection):
             found[parameter] = value
         elif isinstance(value, str) and "@" in value:
             found[parameter] = selected(value)
@@ -897,7 +897,7 @@ def _check_inputs(inputs: Mapping[str, object] | None) -> None:
     for value in given.values():
         source = value.source if isinstance(value, Batched) else value
         if isinstance(source, ScoringSet) and not isinstance(
-            given.get(source.model), (str, ModelInput)
+            given.get(source.model), (str, ModelSelection)
         ):
             raise ValueError(_SCORING_MODEL.format(value=_said(source.model)))
 
@@ -1117,10 +1117,10 @@ class AssetSpec:
     ----------
     inputs
         Parameter name → dotted table name (a model's perhaps with ``@<number>`` or
-        ``@<pointer>``), a `ModelInput`, a `TrainingSet`, a `ScoringSet`, or a `Batched` wrapping
-        one. Every parameter of the function receives that table, the joined training set or
-        scoring set, as a `polars.DataFrame` (a batched one as an iterable of them, one per
-        batch), an artifact as a path, and a model as a loaded `lakana.Model`.
+        ``@<pointer>``), a `ModelSelection`, a `TrainingSet`, a `ScoringSet`, or a `Batched`
+        wrapping one. Every parameter of the function receives that table, the joined training
+        set or scoring set, as a `polars.DataFrame` (a batched one as an iterable of them, one
+        per batch), an artifact as a path, and a model as a loaded `lakana.Model`.
     description
         Human description; deploy falls back to the docstring's first paragraph.
     owner
@@ -1187,7 +1187,7 @@ class AssetSpec:
         none.
     """
 
-    inputs: dict[str, str | ModelInput | TrainingSet | ScoringSet | Batched]
+    inputs: dict[str, str | ModelSelection | TrainingSet | ScoringSet | Batched]
     description: str | None
     owner: str | None
     tags: tuple[str, ...]
@@ -2151,7 +2151,7 @@ def asset(
     function: object = None,
     /,
     *,
-    inputs: Mapping[str, str | ModelInput | TrainingSet | ScoringSet | Batched] | None = None,
+    inputs: Mapping[str, str | ModelSelection | TrainingSet | ScoringSet | Batched] | None = None,
     description: str | None = None,
     label: str | None = None,
     owner: str | None = None,

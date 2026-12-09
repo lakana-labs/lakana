@@ -2297,9 +2297,8 @@ class Tables:
             Dotted names of the tables `data` was derived from, recorded as
             lineage. Each must exist and be readable by the caller.
         source_versions
-            The version of each source that is an artifact, by dotted name, when the caller
-            read a specific one; the lineage records it instead of the current version.
-            Several versions of one source are given as a sequence.
+            The version (or a sequence of versions) of each artifact source, by dotted name,
+            when the caller read specific ones; the lineage records them, not the current one.
         break_glass_reason
             Write to a protected environment outside a run: 10-500 characters, needs
             `MANAGE_ENVIRONMENT`, audited. The next run of the deployed code may overwrite
@@ -2380,9 +2379,8 @@ class Tables:
         sources
             Dotted names of the tables `data` was derived from.
         source_versions
-            The version of each source that is an artifact, by dotted name, when the caller
-            read a specific one.
-            Several versions of one source are given as a sequence.
+            The version (or a sequence of versions) of each artifact source, by dotted name,
+            when the caller read specific ones.
         break_glass_reason
             Write to a protected environment outside a run: 10-500 characters, needs
             `MANAGE_ENVIRONMENT`, audited. The next run of the deployed code may overwrite
@@ -2464,9 +2462,8 @@ class Tables:
         sources
             Dotted names of the tables the rows were derived from.
         source_versions
-            The version of each source that is an artifact, by dotted name, when the rows were
-            computed from a specific one.
-            Several versions of one source are given as a sequence.
+            The version (or a sequence of versions) of each artifact source, by dotted name,
+            when the rows were computed from specific ones.
         break_glass_reason
             Write to a protected environment outside a run: 10-500 characters, needs
             `MANAGE_ENVIRONMENT`, audited.
@@ -2663,9 +2660,8 @@ class Tables:
             Dotted names of the tables `data` was derived from, recorded as lineage. Each must
             exist and be readable by the caller.
         source_versions
-            The version of each source that is an artifact, by dotted name, when the caller
-            read a specific one.
-            Several versions of one source are given as a sequence.
+            The version (or a sequence of versions) of each artifact source, by dotted name,
+            when the caller read specific ones.
         break_glass_reason
             Write to a protected environment outside a run: 10-500 characters, needs
             `MANAGE_ENVIRONMENT`, audited. The next run of the deployed code may overwrite
@@ -2763,8 +2759,7 @@ class Tables:
         sources
             Dotted names of the tables `data` was derived from, recorded as lineage.
         source_versions
-            The version of each source that is an artifact, by dotted name.
-            Several versions of one source are given as a sequence.
+            The version (or a sequence of versions) of each artifact source, by dotted name.
         break_glass_reason
             Write to a protected environment outside a run: 10-500 characters, audited.
         expected_snapshot_id

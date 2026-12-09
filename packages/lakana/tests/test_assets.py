@@ -15,7 +15,7 @@ from lakana.assets import (
     ASSET_ATTRIBUTE,
     AssetSpec,
     Batched,
-    ModelInput,
+    ModelSelection,
     PredictionColumns,
     ScoringSet,
     TrainingSet,
@@ -1343,10 +1343,10 @@ def test_a_pinned_name_is_accepted() -> None:
         return None
 
     assert getattr(scores, ASSET_ATTRIBUTE).inputs["model"] == "gold.churn_model@7"
-    assert lakana.assets.selected("gold.churn_model@7") == ModelInput(
+    assert lakana.assets.selected("gold.churn_model@7") == ModelSelection(
         name="gold.churn_model", version=7
     )
-    assert lakana.assets.selected("gold.churn_model") == ModelInput(name="gold.churn_model")
+    assert lakana.assets.selected("gold.churn_model") == ModelSelection(name="gold.churn_model")
 
 
 def test_a_pointer_selector_is_accepted() -> None:
@@ -1392,9 +1392,11 @@ def test_a_selector_that_is_neither_a_version_nor_a_pointer_is_refused(value: st
 
 def test_model_input_keeps_what_it_was_given() -> None:
     given = lakana.model_input("gold.churn_model", act="champion", shadow=["challenger", "c2"])
-    assert given == ModelInput(name="gold.churn_model", act="champion", shadow=("challenger", "c2"))
-    assert lakana.model_input("gold.m", version=7) == ModelInput(name="gold.m", version=7)
-    assert lakana.model_input("gold.m") == ModelInput(name="gold.m")
+    assert given == ModelSelection(
+        name="gold.churn_model", act="champion", shadow=("challenger", "c2")
+    )
+    assert lakana.model_input("gold.m", version=7) == ModelSelection(name="gold.m", version=7)
+    assert lakana.model_input("gold.m") == ModelSelection(name="gold.m")
 
     @lakana.asset(
         inputs={
@@ -1633,4 +1635,4 @@ def test_a_scoring_set_may_name_a_model_input() -> None:
     def scores(model: object, rows: object) -> None:
         return None
 
-    assert isinstance(getattr(scores, ASSET_ATTRIBUTE).inputs["model"], ModelInput)
+    assert isinstance(getattr(scores, ASSET_ATTRIBUTE).inputs["model"], ModelSelection)

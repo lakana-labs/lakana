@@ -64,6 +64,7 @@ from lakana_core.models import (
     AuditEventType,
     Environment,
     LineageEdge,
+    MlModelPointer,
     Namespace,
     QueryRun,
     RollbackOutcome,
@@ -3459,7 +3460,7 @@ def test_a_pinned_version_is_read_after_a_newer_one_exists(
     assert other.deploy is not None and other.deploy.project_version_id is not None
     manifest = admin.project_versions.get(env, other.deploy.project_version_id).manifest
     (entry,) = manifest["assets"]
-    assert entry["model_pins"] == {"model": 1}
+    assert entry["model_selectors"] == {"model": {"act": None, "version": 1, "shadow": []}}
     assert [f["table"] for f in entry["scoring_sets"]["rows"]["features"]] == [
         "gold.customer_revenue"
     ]
@@ -3483,3 +3484,213 @@ def test_a_pinned_version_is_read_after_a_newer_one_exists(
         f"Input `model` pins version 9 of `gold.churn_model`, which `{env}` does not have as a "
         "live model version"
     ) in (missing.deploy.error_message or "" if missing.deploy is not None else "")
+
+
+_SHADOW_SCORES = '''\
+"""Each customer's churn score from the champion, and from the challenger in shadow."""
+
+import polars as pl
+
+import lakana
+from lakana import asset
+
+
+@asset(
+    inputs={
+        "model": lakana.model_input("gold.churn_model", act="champion", shadow=["challenger"]),
+        "rows": lakana.scoring_set(spine="gold.churn_spine", model="model"),
+    },
+    predictions=lakana.prediction_columns(),
+)
+def shadow_scores(model: lakana.Model, rows: pl.DataFrame) -> pl.DataFrame:
+    """Score each spine row with the one model this call is given."""
+    return rows.select(
+        "customer_id",
+        "as_of",
+        pl.lit(model.version).alias("seen_version"),
+        (pl.col("revenue").fill_null(0.0) - model.model["mean"]).alias("score"),
+    )
+'''
+
+
+def _pointers(env: str, pointers: str) -> str:
+    """Write the `lakana.yaml` lines that set the churn model's pointers in one environment.
+
+    Parameters
+    ----------
+    env
+        The environment.
+    pointers
+        The pointers, as a YAML flow mapping such as ``{champion: 1}``.
+
+    Returns
+    -------
+    str
+        The lines, after the scoring project's opt-in to load the pickled model.
+    """
+    return (
+        f"{_LOAD_PICKLE}environments:\n  {env}:\n    models:\n      pointers:\n"
+        f"        gold.churn_model: {pointers}\n"
+    )
+
+
+def _redeploy(stack: _Stack, project: _Project, files: dict[str, str], config: str) -> str:
+    """Commit to a deployed repository and deploy it again.
+
+    Parameters
+    ----------
+    stack
+        The stack.
+    project
+        The deployed project.
+    files
+        The files to change.
+    config
+        More of `lakana.yaml`, as `_deploy` takes it.
+
+    Returns
+    -------
+    str
+        The commit deployed.
+    """
+    repo, env = project.repository, project.environment
+    sha = commit_files(
+        stack.services.roots / repo,
+        {
+            "lakana.yaml": f"repo: {repo}\ndefaults:\n  retry_delay: 0\n  timeout: 90s\n{config}",
+            **files,
+        },
+    )
+    deploy = stack.admin.deploys.create(env, repo)
+    stack.work()
+    finished = stack.admin.deploys.wait(env, deploy.id, timeout=120)
+    assert finished.status == "succeeded", (finished.error_message, finished)
+    return sha
+
+
+@dataclass(frozen=True)
+class _Shadowed:
+    """A project scoring with a champion and a challenger in shadow.
+
+    Parameters
+    ----------
+    project
+        The deployed project.
+    commit
+        The commit that set `champion: 1, challenger: 2`.
+    """
+
+    project: _Project
+    commit: str
+
+
+@pytest.fixture
+def shadowed(stack: _Stack, models: _Project) -> _Shadowed:
+    """Train two versions, then point `champion` at 1 and `challenger` at 2 and shadow-score.
+
+    Parameters
+    ----------
+    stack
+        The stack.
+    models
+        The deployed model project, not run yet.
+
+    Returns
+    -------
+    _Shadowed
+        The project, deployed again with its pointers and the shadow-scoring asset.
+    """
+    admin, env = stack.admin, models.environment
+    for _ in range(2):
+        stack.succeed(env, admin.runs.start(env, models.repository).id)
+    commit = _redeploy(
+        stack,
+        models,
+        {"assets/gold/shadow_scores.py": _SHADOW_SCORES},
+        _pointers(env, "{champion: 1, challenger: 2}"),
+    )
+    return _Shadowed(models, commit)
+
+
+def _scored(stack: _Stack, env: str) -> list[dict[str, object]]:
+    """Read the scored rows, in order.
+
+    Parameters
+    ----------
+    stack
+        The stack.
+    env
+        The environment.
+
+    Returns
+    -------
+    list of dict
+        Each row's customer, version, pointer, act flag and the version its call was given.
+    """
+    return stack.sql(
+        "SELECT customer_id, model_version, model_pointer, act, seen_version, scored_at "
+        "FROM gold.shadow_scores ORDER BY customer_id, as_of, model_version",
+        env,
+    )
+
+
+@pytest.mark.integration
+def test_shadow_scoring_writes_both_versions_to_one_table(
+    stack: _Stack, shadowed: _Shadowed
+) -> None:
+    """Each spine row is scored twice; only the champion's rows are acted on."""
+    admin, env = stack.admin, shadowed.project.environment
+    run = admin.runs.start(env, shadowed.project.repository, select=["gold.shadow_scores"])
+    stack.succeed(env, run.id)
+    rows = _scored(stack, env)
+    assert [
+        (r["customer_id"], r["model_version"], r["model_pointer"], r["act"], r["seen_version"])
+        for r in rows
+    ] == [
+        ("C-1", 1, "champion", True, 1),
+        ("C-1", 2, "challenger", False, 2),
+        ("C-1", 1, "champion", True, 1),
+        ("C-1", 2, "challenger", False, 2),
+        ("C-2", 1, "champion", True, 1),
+        ("C-2", 2, "challenger", False, 2),
+    ]
+    assert len({r["scored_at"] for r in rows}) == 1
+    # The write records an edge per version; the lineage graph shows the newest edge per pair.
+    snapshot = admin.tables.get(env, "gold.shadow_scores").snapshot_id
+    with Session(stack.db) as session:
+        versions = session.scalars(
+            select(LineageEdge.source_snapshot_id)
+            .join(Environment, Environment.id == LineageEdge.environment_id)
+            .where(
+                Environment.name == env,
+                LineageEdge.target_name == "gold.shadow_scores",
+                LineageEdge.target_snapshot_id == snapshot,
+                LineageEdge.source_name == "gold.churn_model",
+            )
+        ).all()
+    assert sorted(v or 0 for v in versions) == [1, 2]
+
+
+@pytest.mark.integration
+def test_promotion_is_a_deploy(stack: _Stack, shadowed: _Shadowed) -> None:
+    """Moving `champion` to 2 in lakana.yaml and deploying makes the next run act on 2."""
+    admin, env = stack.admin, shadowed.project.environment
+    promoted = _redeploy(stack, shadowed.project, {}, _pointers(env, "{champion: 2}"))
+    run = admin.runs.start(env, shadowed.project.repository, select=["gold.shadow_scores"])
+    stack.succeed(env, run.id)
+    assert {
+        (r["model_version"], r["model_pointer"], r["act"], r["seen_version"])
+        for r in _scored(stack, env)
+    } == {(2, "champion", True, 2)}
+    with Session(stack.db) as session:
+        history = session.execute(
+            select(MlModelPointer.version, MlModelPointer.commit_sha, MlModelPointer.replaced_at)
+            .join(Environment, Environment.id == MlModelPointer.environment_id)
+            .where(Environment.name == env, MlModelPointer.pointer == "champion")
+            .order_by(MlModelPointer.set_at)
+        ).all()
+    assert [(version, sha) for version, sha, _ in history] == [
+        (1, shadowed.commit),
+        (2, promoted),
+    ]
+    assert history[0].replaced_at is not None and history[1].replaced_at is None

@@ -166,9 +166,12 @@ as `model` and the project deploys manifest version 17. The parameter receives:
 | `format` | `skops`, `lightgbm`, `xgboost` or `pickle`. |
 | `runs_code` | `True` for a version stored with pickle. |
 
-**Which version.** Without a pin, the version a task of the same run stored, else the current one
-(the highest live model version), as for an [artifact input](artifacts.md). A version stored as a
-plain artifact (before the name was a model) is not loaded.
+**Which version.** A plain name such as `"gold.churn_model"` reads the latest version: the one a
+task of the same run stored, else the current one (the highest live model version), as for an
+[artifact input](artifacts.md). `"gold.churn_model@7"` reads version 7 ([Pinned
+versions](#pinned-versions)) and `"gold.churn_model@champion"` the version the pointer `champion`
+names ([Scoring by pointer](#scoring-by-pointer)). A version stored as a plain artifact (before the
+name was a model) is not loaded.
 
 **How it is loaded.** The reader is the version's recorded format, never another: skops for
 `skops`, `lightgbm.Booster(model_file=...)` for `lightgbm` (a LightGBM scikit-learn wrapper comes
@@ -203,6 +206,8 @@ Before the task starts, the worker fails it for good (`upstream_missing` or `cod
 | `<name> has no version yet; run the asset that produces it` | `upstream_missing` |
 | `<name> version <version> was stored as a plain artifact, not as a model; run the asset that trains it again` | `upstream_missing` |
 | `<name> version <version>, which input '<parameter>' pins, does not exist or was deleted; pin a version that exists and deploy` | `code_changed` |
+| ``<name> has no pointer `<pointer>` in <env>; set it under environments.<env>.models.pointers in the lakana.yaml of the repository that trains it, and deploy that repository`` | `upstream_missing` |
+| ``<name> version <version>, which pointer `<pointer>` names in <env>, was deleted; set the pointer to a version that exists and deploy`` | `code_changed` |
 
 ## Scoring sets
 
@@ -297,12 +302,15 @@ Version numbers count per environment: version 7 in `dev` and version 7 in `prod
 different models, so a pin copied from one environment to another either names a version that
 environment has or fails the deploy. Only a model input may be pinned (``Input `<parameter>` pins
 version <n> of `<name>`, which is not a model; only a model input may be pinned: remove
-"@<n>".``), and only by number: `"gold.churn_model@champion"` is refused by `@asset` and the
-deploy with ``input 'model': a version is pinned as "<model>@<number>", such as
-"gold.churn_model@7"; 'gold.churn_model@champion' is not``. A project names versions per
-environment with [pointers](#pointers); a scoring asset reads one by name (`@champion`) from a later
-release. A pinned version deleted after the deploy fails the task (see [Loading a
-model](#loading-a-model)).
+"@<n>".``). A pinned version deleted after the deploy fails the task (see [Loading a
+model](#loading-a-model)). To read the version an environment names, rather than one number,
+read a [pointer](#scoring-by-pointer).
+
+`lakana.model_input("gold.churn_model", version=7)` is the same as `"gold.churn_model@7"`. Anything
+after `@` that is neither a number nor a pointer name is refused by `@asset` and the deploy:
+``input 'model': write a model input as "<model>@<number>" for a version or "<model>@<pointer>"
+for a pointer, such as "gold.churn_model@7" or "gold.churn_model@champion"; '<value>' is
+neither``.
 
 ## Pointers
 
@@ -391,6 +399,140 @@ deleting it.`` (409, code `model_version_pointed`). The asset's `keep_versions` 
 versions **and** every version a pointer names, so a model can hold more live versions than
 `keep_versions` says. Once a deploy moves the pointer away, the next run that stores a version
 prunes it as usual.
+
+## Scoring by pointer
+
+A scoring asset reads the version a [pointer](#pointers) names with `"<model>@<pointer>"`, so the
+same code scores with version 3 in `prod` and version 8 in `dev`, and a promotion needs no change
+to the scoring project:
+
+```python
+@asset(
+    inputs={
+        "model": "gold.churn_model@champion",
+        "rows": lakana.scoring_set(spine="silver.customers", model="model"),
+    }
+)
+def churn_scores(model: lakana.Model, rows: pl.DataFrame) -> pl.DataFrame: ...
+```
+
+`"gold.churn_model@champion"` is short for `lakana.model_input("gold.churn_model",
+act="champion")`. A pointer name is 1 to 32 lowercase letters, digits and underscores, starting
+with a letter; `current` and `latest` are not pointer names.
+
+**Which version a run reads.** The version the pointer named when the run was created. A deploy
+that moves the pointer while the run is going changes nothing for it; the next run reads the new
+version. The written table's lineage names the version read, and a scoring set joins the rows
+to exactly that version's features. The run principal reads the version as it reads any
+input.
+
+**What the deploy checks.** The name must be a model the deploying principal may read
+(``Input `<parameter>` reads pointer `<pointer>` of `<name>`, which is not a model, or you may not
+read it; only a model has pointers: name a model, or ask for READ_TABLE on it.``). A pointer the
+environment does not set is not refused, since the repository that trains the model may set it
+later, and the deploy warns:
+
+``Input `model` acts on pointer `champion` of `gold.churn_model`, which prod does not set; its
+runs fail until the pointer is set under environments.prod.models.pointers in the lakana.yaml of
+the repository that trains the model.``
+
+A plain model input, which reads the latest version, deploys as before; when the environment
+names a `champion` of that model, the deploy warns:
+
+``Input `model` reads the latest version of `gold.churn_model`, but `prod` names a champion;
+write "gold.churn_model@champion" to score with it.``
+
+**What fails at run time.** A pointer the environment did not set when the run was created fails
+the task before it starts, with `upstream_missing`, and a pointer whose version was deleted since
+with `code_changed` ([Loading a model](#loading-a-model)); neither is retried.
+
+## Shadow scoring
+
+A challenger is judged on the rows the champion scores, in the same run, before it is promoted.
+`shadow=` names the pointers scored beside the one acted on:
+
+```python
+@asset(
+    inputs={
+        "model": lakana.model_input("gold.churn_model", act="champion", shadow=["challenger"]),
+        "rows": lakana.scoring_set(spine="silver.customers", model="model"),
+    },
+    predictions=lakana.prediction_columns(),
+)
+def churn_scores(model: lakana.Model, rows: pl.DataFrame) -> pl.DataFrame:
+    x = rows.select(model.feature_names).to_numpy()
+    return rows.select("customer_id").with_columns(
+        churn_score=pl.Series(model.model.predict_proba(x)[:, 1])
+    )
+```
+
+The function is written for one model. Lakana calls it once per pointer, the acted-on one first,
+each time with that pointer's version as `model` and the scoring set joined to that version's
+features, so a challenger trained on other features still gets the right columns. The rows of
+every call go to the asset's one table in one commit: a customer has a row from the champion and
+a row from the challenger. The [prediction columns](#prediction-columns) tell them apart, and only
+the champion's rows have `act` true. A downstream asset that acts on the scores reads `WHERE act`.
+
+**Rules.**
+
+- `shadow=` needs `act=`, names each pointer once and at most 15 pointers; `act=` and `version=`
+  do not go together. `@asset` and the deploy refuse each with its own message.
+- An asset that shadows must have `predictions=lakana.prediction_columns()` and keep its version,
+  pointer and act columns (``input 'model' shadows challenger, so its rows need the columns
+  that tell the pointers apart: add predictions=lakana.prediction_columns() and keep its version,
+  pointer and act columns``).
+- A `merge` or `history` write keys on the pointer column too, since the table holds a row per
+  pointer: ``` `gold.churn_scores` merges on (customer_id) and holds a row per pointer; add
+  "model_pointer" to key.``` (a `history` write says ``keeps the history of its rows on``).
+  A `replace` or `append` write needs nothing more.
+- Every call must return the same columns: ``the rows scored with pointer `challenger` do not
+  have the columns of those scored with pointer `champion`: <difference>; return the same columns
+  for every pointer`` (phase `validate`).
+- A shadow pointer the environment does not set is warned about at the deploy (``Input `model`
+  shadows pointer `challenger` of `gold.churn_model`, which prod does not set; its runs score
+  without it until it is set.``). At run time it is left out: the task scores with the other
+  pointers, and the worker's log says so.
+- Two pointers on one version (as just after a promotion) load the version once and score it
+  once per pointer.
+- With [`lakana.batched`](python-assets.md#batches), the acted-on pointer's call goes through
+  every batch, then each shadow pointer's call does; the table is written in one commit at the
+  end, so a failed call writes nothing.
+
+**What the deploy reads.** The run principal must be able to read the feature tables of every
+version the pointers name, and the deploy grants the task exactly those tables. A deploy that
+cannot read them all is refused: ``Scoring set `rows`: you may not read every feature table the
+versions of `gold.churn_model` its pointers name were trained on; ask for READ_TABLE on the
+tables of their training sets.``
+
+**Lineage.** The write records an edge from the model per version that scored it, each with its
+version number. The lineage graph (`lakana table lineage`) shows one edge per pair of tables, the
+newest, so it names one of those versions.
+
+## Prediction columns
+
+`predictions=lakana.prediction_columns()` adds to every row the columns that say where it came
+from. It is opt-in: without it Lakana adds nothing, and an asset that does not shadow does not
+need it.
+
+| Column | Type | What it holds |
+|---|---|---|
+| `model_version` | `int32` | The model version that scored the row. |
+| `model_pointer` | `string` | The pointer the version was read by; `null` for a pinned or latest version. |
+| `act` | `bool` | Whether the row is to be acted on: true for the `act=` pointer, a pin and the latest version; false for a shadow pointer. |
+| `scored_at` | `timestamp[us, UTC]` | The run's time: the time it was scheduled for, else when it started; the same for every row of the run. |
+
+Each argument renames its column or, with `None`, leaves it out:
+`lakana.prediction_columns(version="scored_by", scored_at=None)`. `model=` names the model input
+the rows come from, needed only when the asset reads more than one model. These names and types
+are a promise: they do not change without a major release.
+
+The function returns its own columns; Lakana adds these after it returns. A column the function
+returns with one of these names is refused (``the asset returned a column `act`, and Lakana adds a
+column of that name for the model's act; rename the asset's column, or Lakana's with
+lakana.prediction_columns(act=...)``, phase `validate`), and so is one the asset declares as a
+measure or a reference, at the deploy. A frame with several rows per spine row, such as a
+forecast, or with several prediction columns, such as quantiles, is kept as it is: each row gets
+the columns.
 
 ## What a version records
 
