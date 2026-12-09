@@ -4133,7 +4133,8 @@ class CatalogService:
         """Say whether the newest dropped table of a name was a model's table of params or metrics.
 
         Such a name was Lakana's, not one a person named before #963, so its tombstone does not
-        let anyone but the model commit take it again (`_stored_dropped_names`).
+        let anyone but the model commit take it again (`_stored_dropped_names`), nor a deploy
+        (`DeployService._dropped_tracking_name`).
 
         Parameters
         ----------

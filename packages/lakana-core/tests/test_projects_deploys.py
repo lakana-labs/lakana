@@ -811,6 +811,30 @@ def test_an_asset_with_a_reserved_name_fails_the_deploy(
     ]
 
 
+def test_a_dropped_reserved_name_deploys_again(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """A name its tombstone holds, of a table that was no model's, is not new: a rebuild."""
+    repo = _repo(session)
+    catalog = CatalogService(session, StorageResolver(session), AllowAllAuthorization())
+    catalog.create_table(
+        principal,
+        TableRef("dev", _SILVER, "oldx"),
+        schema=Schema(NestedField(1, "id", LongType(), required=False)),
+    )
+    session.execute(update(Table).where(Table.name == "oldx").values(name="old__v1"))
+    session.commit()
+    catalog.drop_table(principal, TableRef("dev", _SILVER, "old__v1"))
+    session.commit()
+    assets = [make_asset("silver.old__v1", ("bronze.events",))]
+
+    issues = DeployService(session, AllowAllAuthorization()).validate_against_environment(
+        principal, "dev", repo.id, assets, build_graph(assets)
+    )
+
+    assert issues == []
+
+
 def test_tracking_tables_still_deploy(session: Session, env: None, principal: PrincipalRef) -> None:
     """A model's ``__params`` and ``__metrics`` are Lakana's own names: its deploy passes."""
     repo = _repo(session)

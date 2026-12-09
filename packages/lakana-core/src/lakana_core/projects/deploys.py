@@ -84,6 +84,7 @@ from lakana_core.connections.service import missing_connections
 from lakana_core.db import db_now
 from lakana_core.errors import ConflictError, GraphBusyError, NotFoundError, ValidationError
 from lakana_core.identifiers import (
+    RESERVED_SUFFIX,
     NamespacePath,
     TableRef,
     check_new_name,
@@ -5041,7 +5042,8 @@ class DeployService:
         A run creates the table of an asset, and the namespaces above it, as new names, which
         must meet `check_new_table_name` (`check_new_name` for a namespace). An asset whose
         table exists, or whose name a dropped table the catalog still holds has
-        (`find_tombstone`, a rebuild's), keeps deploying: its name is not new. The sentence is
+        (`find_tombstone`, a rebuild's), keeps deploying: its name is not new, unless that table
+        was a model's table of params or metrics (`_dropped_tracking_name`). The sentence is
         the one the run would give, so ``price$.sql`` fails here and an NFD file name is told
         its NFC form. Existence is read from the rows, whoever may read them: a deployer learns
         only that a name today's rules refuse exists. An artifact's name follows its own rules
@@ -5102,9 +5104,9 @@ class DeployService:
                             Table.name == name,
                         )
                     )
-                    if (
-                        taken is not None
-                        or find_tombstone(self._session, env.id, namespace, name) is not None
+                    if taken is not None or (
+                        find_tombstone(self._session, env.id, namespace, name) is not None
+                        and not self._dropped_tracking_name(env, table, name, kind)
                     ):
                         continue
                 if kind == "artifact":
@@ -5120,6 +5122,43 @@ class DeployService:
             except ValidationError as exc:
                 issues.append(ProjectIssue(asset.path, None, str(exc)))
         return issues
+
+    def _dropped_tracking_name(
+        self,
+        env: Environment,
+        table: str,
+        name: str,
+        kind: Literal["table", "artifact", "tracking"],
+    ) -> bool:
+        """Say whether a reserved name's tombstone was a model's table of params or metrics.
+
+        Such a tombstone keeps the name Lakana's: it does not make the name an old one for an
+        asset (#1016), or a run would create it under the exemption for a declared name
+        (`CatalogService._check_new_table_name`). A model's own tracking table may take it
+        back.
+
+        Parameters
+        ----------
+        env
+            The environment.
+        table
+            The dotted name.
+        name
+            Its last part.
+        kind
+            What the deploy creates under it (`_new_name_issues`).
+
+        Returns
+        -------
+        bool
+            `True` when the name is reserved, the deploy does not create a model's tracking
+            table under it, and its newest tombstone carries a model's mark
+            (`CatalogService._dropped_tracking_table`).
+        """
+        if kind == "tracking" or RESERVED_SUFFIX.search(name) is None:
+            return False
+        catalog = CatalogService(self._session, StorageResolver(self._session), self._authz)
+        return catalog._dropped_tracking_table(env, TableRef.from_dotted(env.name, table))
 
     def validate_glossary(
         self,

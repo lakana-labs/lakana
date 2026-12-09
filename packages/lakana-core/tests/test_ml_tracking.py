@@ -51,7 +51,7 @@ from lakana_core.errors import (
     ValidationError,
 )
 from lakana_core.grants.authorization import GrantAuthorization
-from lakana_core.identifiers import NamespacePath, TableRef
+from lakana_core.identifiers import NAME_RESERVED, NamespacePath, TableRef
 from lakana_core.ml.record import parse_model_record
 from lakana_core.ml.service import MlModelService
 from lakana_core.ml.tracking import (
@@ -760,6 +760,34 @@ def test_a_person_may_not_take_a_dropped_tracking_tables_name(
 
     with pytest.raises(NameReservedError, match="`churn__params` ends in two underscores"):
         catalog.create_table(principal, _PARAMS, schema=_minimal_schema())
+
+
+def test_a_deploy_may_not_take_a_dropped_tracking_tables_name(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """Its tombstone does not make the name an old one for a deploy either (#1016).
+
+    Deployed, the name would be declared, and a run may create a declared reserved name.
+    """
+    catalog = _deployed(session, tmp_path, principal)
+    deploy_assets(session, "dev", _REPO, {})
+    catalog.drop_table(principal, _PARAMS)
+    session.commit()
+    asset = make_asset("gold.churn__params", ("gold.churn__metrics",))
+    repo = session.scalars(select(Repository).where(Repository.name == _REPO)).one()
+
+    issues = DeployService(session, AllowAllAuthorization()).validate_against_environment(
+        principal, "dev", repo.id, [asset], build_graph([asset])
+    )
+
+    assert [(i.path, i.message) for i in issues] == [
+        (
+            asset.path,
+            NAME_RESERVED.format(
+                what="Table name", name="churn__params", suggestion="churn_params"
+            ),
+        )
+    ]
 
 
 def test_a_drop_of_a_tracking_table_is_refused_as_git_owned(
