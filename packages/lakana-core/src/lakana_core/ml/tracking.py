@@ -52,7 +52,7 @@ from lakana_core.errors import AlreadyExistsError, ConflictError, ValidationErro
 from lakana_core.identifiers import TableRef, shown
 from lakana_core.models import LineageEdge, MlModelVersion
 from lakana_core.models.query_run import WriteMode
-from lakana_core.projects.asset_model import tracking_names
+from lakana_core.projects.asset_model import TRACKING_OF_PROPERTY, tracking_names
 from lakana_core.runs.lockdown import WriteOperation
 
 if TYPE_CHECKING:
@@ -115,11 +115,6 @@ TRACKING_TAKEN = (
 """`TRACKING_EXISTS` for a deployer who may not read the object: it says only that the name is
 taken."""
 
-TRACKING_OF_PROPERTY = "lakana.tracking-of"
-"""The property the model commit sets on a table it creates for a model: the model's artifact id.
-
-A ``lakana.*`` property is Lakana's own: no table is created with one through a route, and no
-commit sets or removes one, so the mark cannot be forged."""
 
 TRACKING_NOT_OWN = (
     "{name} holds a table that the model {model} did not create; its params and metrics are "

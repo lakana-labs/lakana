@@ -27,7 +27,10 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
   `polars.DataFrame` ([Training sets](features.md#training-sets),
   [Build a training set](../how-to/build-a-training-set.md)). A parameter that names a
   [model](models.md#loading-a-model) receives it loaded, as `lakana.Model`; it may be pinned to
-  a version, `"gold.churn_model@7"` ([Pinned versions](models.md#pinned-versions)). An entry may
+  a version, `"gold.churn_model@7"` ([Pinned versions](models.md#pinned-versions)), or read the
+version a pointer names, `"gold.churn_model@champion"`, with `lakana.model_input(...)` to
+shadow-score other pointers beside it ([Scoring by pointer](models.md#scoring-by-pointer),
+[Shadow scoring](models.md#shadow-scoring)). An entry may
   be a scoring set, `lakana.scoring_set(spine=..., model=...)`: its parameter receives the spine
   joined to exactly the features of the model input `model=` names ([Scoring
   sets](models.md#scoring-sets)). One input, a table, a view, a training set or a scoring set,
@@ -185,6 +188,11 @@ limits lie is in [Python assets: what they are for and how far they are trusted]
   ([Params and metrics in SQL](models.md#params-and-metrics-in-sql)). A model asset follows every
   rule of an artifact asset and lives under `bronze`, `silver` or `gold`
   ([Models](models.md#storing-a-version)).
+- **Prediction columns.** `predictions=lakana.prediction_columns()` makes Lakana add to the rows
+  a model scored the columns `model_version`, `model_pointer`, `act` and `scored_at`, each of
+  which can be renamed or left out. It is opt-in, except for an asset that shadow-scores a
+  pointer, which needs it ([Prediction columns](models.md#prediction-columns)). `model=` names
+  the model input when the asset reads more than one.
 - **Metadata.** `description` (default: the first paragraph of the docstring), `label` (a short name,
   one line of at most 100 characters; not for an artifact asset), `owner`, `tags`,
   `columns` (not for an artifact asset; a description, or `{"label": "Store", "description": "The store that sold."}`), `retries`, `retry_delay` and `timeout` work as in SQL front-matter, with the same
@@ -501,7 +509,8 @@ there is one, the line, as `path:line: message`. Fix the cause and deploy again.
 | `a project with Python assets needs a committed uv.lock; run `uv lock`` | No lock file. | Run `uv lock`, then commit it. |
 | `does not contain lakana; add lakana[assets] …`, `does not contain polars; depend on lakana[assets] …` | The lock lacks the SDK or polars. | Depend on `lakana[assets]` and run `uv lock`. |
 | `lakana is locked, but no task installs it: it is only in a dependency group or an extra …` | `lakana` is in `uv.lock` only through a dependency group (for example `uv add --dev`) or an extra, and a task installs neither. | Add `lakana[assets]` to `[project] dependencies`, run `uv lock`, commit and deploy again. |
-| `has lakana X, but this instance runs Y (…); update the dependency and run `uv lock`` | The locked `lakana` does not match the instance. Before 1.0 the minor versions must match; from 1.0 the major versions. | Change the pin, run `uv lock`, commit. |
+| `has lakana X, but this instance runs Y (…); update the dependency and run `uv lock``, `has lakana X, but this instance runs Y (a project may lock an older lakana 1.x than the instance, never a newer one); upgrade the instance, or depend on lakana 1.4 and run `uv lock`` | The locked `lakana` does not match the instance. Before 1.0 the minor versions must match. From 1.0 the major versions must match, and the lock's minor may be older than the instance's but not newer: a project locked to an older 1.x runs on a newer worker. | Change the pin, run `uv lock`, commit; or upgrade the instance first. |
+| `assets/gold/scores.py: this asset needs lakana 1.3.0 or later to run, and uv.lock has lakana 1.2.0; run `uv lock --upgrade-package lakana`, commit and deploy again` | From 1.0: the asset uses something the locked `lakana` cannot run, so the worker would have to send it a task its harness does not read. | Run `uv lock --upgrade-package lakana` (or raise the pin), commit and deploy again. |
 | `local path and workspace dependencies are not supported (…)` | The lock installs a package from a path in the repository. | Put the code in the repository (it is importable) or depend on a released package. |
 | `uv.toml: is not supported in a project with Python assets …` | A `uv.toml` at the repository root. The worker builds with `uv sync --frozen --no-config`, which ignores it. | Put settings that shape the lock into `[tool.uv]` in `pyproject.toml` (they apply when you run `uv lock`), delete `uv.toml`, run `uv lock`, commit and deploy again. A task of an older deploy that has one fails with the same message until you redeploy. |
 | `uv.lock: takes X from the package index URL, which is not registered on this instance …` | A package comes from an index nobody registered on this instance. | Ask an administrator to register the index (`lakana index add NAME --url URL`), or take the package from a registered index (`lakana index list`), then run `uv lock`. See [Use a private package index](../how-to/private-package-index.md). |

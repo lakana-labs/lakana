@@ -34,17 +34,25 @@ from lakana_core.auth import (
     Securable,
     TaskScope,
 )
-from lakana_core.catalog.git_owned import GIT_OWNED_CREATE, GIT_OWNED_DROP, refuse_owned_drop
+from lakana_core.catalog.git_owned import (
+    GIT_OWNED_CREATE,
+    GIT_OWNED_DROP,
+    refuse_declared_name,
+    refuse_owned_drop,
+)
 from lakana_core.catalog.identity import resolve_table_id
+from lakana_core.catalog.reserved_names import reserved_names_warning
 from lakana_core.catalog.service import CatalogService
+from lakana_core.catalog.tombstones import drop_row
 from lakana_core.errors import (
     ConflictError,
+    NameReservedError,
     PermissionDenied,
     StorageUnavailableError,
     ValidationError,
 )
 from lakana_core.grants.authorization import GrantAuthorization
-from lakana_core.identifiers import NamespacePath, TableRef
+from lakana_core.identifiers import NAME_RESERVED, NamespacePath, TableRef
 from lakana_core.ml.record import parse_model_record
 from lakana_core.ml.service import MlModelService
 from lakana_core.ml.tracking import (
@@ -63,9 +71,11 @@ from lakana_core.models import (
     LineageEdge,
     MlModelVersion,
     Repository,
+    Table,
     TaskToken,
     WriteMode,
 )
+from lakana_core.projects.asset_model import ParsedAsset
 from lakana_core.projects.dag import build_graph
 from lakana_core.projects.definition import defining_ref, deployed_definitions, deployed_tracking
 from lakana_core.projects.deploys import DeployService
@@ -470,6 +480,19 @@ def test_a_version_without_params_records_that_nothing_was_added(
     assert _scan(catalog, principal, _METRICS).num_rows == 1
 
 
+def test_the_model_commit_creates_its_reserved_names_and_start_up_names_none_of_them(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """``churn__params`` is refused to a person (#963), and the model commit still creates it."""
+    artifacts, models = _services(session, tmp_path)
+    with pytest.raises(NameReservedError):
+        _catalog(session).create_table(principal, _PARAMS, schema=_minimal_schema())
+    _commit(artifacts, models, _trainer(session, principal))
+
+    assert _scan(_catalog(session), principal, _PARAMS).num_rows == 4
+    assert reserved_names_warning(session) is None
+
+
 def test_a_repeated_commit_writes_missing_tracking_rows(
     session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -730,6 +753,120 @@ def test_a_tracking_table_the_deployment_no_longer_declares_is_an_ordinary_table
     catalog.drop_table(principal, _PARAMS)
 
 
+def test_a_person_may_not_take_a_dropped_tracking_tables_name(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """Its tombstone held a name that was Lakana's, not a person's from before #963."""
+    catalog = _deployed(session, tmp_path, principal)
+    deploy_assets(session, "dev", _REPO, {})
+    catalog.drop_table(principal, _PARAMS)
+
+    with pytest.raises(NameReservedError, match="`churn__params` ends in two underscores"):
+        catalog.create_table(principal, _PARAMS, schema=_minimal_schema())
+
+
+def test_a_deploy_may_not_take_a_dropped_tracking_tables_name(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """Its tombstone does not make the name an old one for a deploy either (#1016).
+
+    Deployed, the name would be declared, and a run may create a declared reserved name.
+    """
+    catalog = _deployed(session, tmp_path, principal)
+    deploy_assets(session, "dev", _REPO, {})
+    catalog.drop_table(principal, _PARAMS)
+    session.commit()
+    asset = make_asset("gold.churn__params", ("gold.churn__metrics",))
+    repo = session.scalars(select(Repository).where(Repository.name == _REPO)).one()
+
+    issues = DeployService(session, AllowAllAuthorization()).validate_against_environment(
+        principal, "dev", repo.id, [asset], build_graph([asset])
+    )
+
+    assert [(i.path, i.message) for i in issues] == [
+        (
+            asset.path,
+            NAME_RESERVED.format(
+                what="Table name", name="churn__params", suggestion="churn_params"
+            ),
+        )
+    ]
+
+
+def _validated(session: Session, principal: PrincipalRef, asset: ParsedAsset) -> list[str]:
+    """Validate a project of one asset against `dev` as an allow-all deployer.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The deployer.
+    asset
+        The project's asset.
+
+    Returns
+    -------
+    list of str
+        The messages.
+    """
+    repo = session.scalars(select(Repository).where(Repository.name == _REPO)).one()
+    issues = DeployService(session, AllowAllAuthorization()).validate_against_environment(
+        principal, "dev", repo.id, [asset], build_graph([asset])
+    )
+    return [i.message for i in issues]
+
+
+def test_a_model_redeployed_after_its_params_were_dropped_takes_its_name_back(
+    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tombstone of a model's own table does not hold the name back from that model.
+
+    Its tracking names are Lakana's own, so the deploy does not read the tombstone's metadata.
+    """
+    catalog = _deployed(session, tmp_path, principal)
+    deploy_assets(session, "dev", _REPO, {})
+    catalog.drop_table(principal, _PARAMS)
+    session.commit()
+    model = dataclasses.replace(
+        make_asset("gold.churn", ()),
+        path="assets/gold/churn.py",
+        sql="",
+        kind="python",
+        output="model",
+    )
+
+    def unread(*_args: object) -> bool:
+        pytest.fail("a model's own tracking name read its tombstone's metadata")
+
+    monkeypatch.setattr(CatalogService, "_dropped_tracking_table", unread)
+    assert _validated(session, principal, model) == []
+
+
+def test_an_asset_that_took_over_a_tracking_table_redeploys_after_a_rebuild_drops_it(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """The name is the deployed asset's, so the model's mark on its tombstone does not count."""
+    _deployed(session, tmp_path, principal)
+    deploy_assets(session, "dev", _REPO, {"gold.churn__params": {}})
+    asset = make_asset("gold.churn__params", ("gold.churn__metrics",))
+    assert _validated(session, principal, asset) == []
+    row = session.scalars(select(Table).where(Table.name == "churn__params")).one()
+    now = datetime.now(UTC)
+    drop_row(
+        session,
+        principal,
+        _PARAMS,
+        row,
+        now=now,
+        purge_after=now + timedelta(days=7),
+        reason="rebuild",
+    )
+    session.commit()
+
+    assert _validated(session, principal, asset) == []
+
+
 def test_a_drop_of_a_tracking_table_is_refused_as_git_owned(
     session: Session, tmp_path: Path, principal: PrincipalRef
 ) -> None:
@@ -937,14 +1074,18 @@ def test_renames_and_commits_cannot_reach_a_tracking_table(
 def test_a_rename_onto_a_tracking_name_is_refused(
     session: Session, tmp_path: Path, principal: PrincipalRef
 ) -> None:
-    """Before the model's first version, its table's name is declared all the same."""
+    """Before the model's first version too: the name is Lakana's (#963) and declared."""
     other = TableRef("dev", _GOLD, "other")
     catalog = _prepared_catalog(
         session, tmp_path, AllowAllAuthorization(), namespaces=[_GOLD], tables=[other]
     )
     deploy_assets(session, "dev", _REPO, {"gold.churn": _model_entry()})
-    with pytest.raises(ConflictError) as caught:
+    with pytest.raises(NameReservedError, match="`churn__metrics` ends in two underscores"):
         catalog.rename_table(principal, other, _METRICS)
+    with pytest.raises(ConflictError) as caught:
+        refuse_declared_name(
+            session, AllowAllAuthorization(), principal, _METRICS, _env_id(session)
+        )
     assert str(caught.value) == GIT_OWNED_CREATE.format(
         name="gold.churn__metrics", repository=_REPO, path="assets/gold/churn.py"
     )

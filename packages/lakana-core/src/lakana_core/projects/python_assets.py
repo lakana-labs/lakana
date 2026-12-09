@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import ast
 import hashlib
-import re
 import threading
 import warnings
 from typing import NamedTuple, cast
@@ -32,8 +31,9 @@ from lakana_core.projects.asset_model import (
     WATERMARK_MESSAGE,
     WRITE_CHOICES,
     BatchedDecl,
-    ModelPin,
+    ModelSelector,
     ParsedAsset,
+    PredictionsDecl,
     ScoringSetDecl,
     TrainingSetDecl,
     key_issues,
@@ -52,6 +52,16 @@ from lakana_core.projects.frontmatter import (
 )
 from lakana_core.projects.issues import ProjectIssue
 from lakana_core.projects.layers import layer_of
+from lakana_core.projects.model_selectors import (
+    DEFAULT_PREDICTION_COLUMNS,
+    PREDICTIONS_SHAPE,
+    SELECTOR_REFUSED,
+    dotted,
+    model_input_problem,
+    prediction_columns_problem,
+    predictions_problem,
+    selected,
+)
 from lakana_core.projects.project_config import AssetDefaults, pydantic_issues
 
 PYTHON_SOURCE_PREFIX = "python:sha256:"
@@ -85,6 +95,7 @@ _KNOWN = (
     "measures",
     "checks",
     "health",
+    "predictions",
 )
 _SHAPES: dict[str, tuple[type | tuple[type, ...], str]] = {
     "inputs": (dict, "a dict of strings"),
@@ -139,6 +150,7 @@ _NOT_FOR_ARTIFACTS = (
     "measures",
     "checks",
     "health",
+    "predictions",
 )
 """Arguments that describe a table, refused on an artifact asset unless `_DEFAULTS` has them."""
 CONTEXT_PARAMETER = "ctx"
@@ -199,12 +211,20 @@ _SCORING_TIME_EMPTY = (
     "out to score every row as of the run's time"
 )
 _SCORING_SET_KEYWORDS = frozenset({"spine", "model", "time"})
-_PIN_REFUSED = (
-    'input {parameter!r}: a version is pinned as "<model>@<number>", such as '
-    '"gold.churn_model@7"; {value!r} is not'
+_MODEL_INPUT_FORM = (
+    'input {p!r}: write a model input as `lakana.model_input("<model>", act=..., shadow=[...])` '
+    "with `import lakana`, or as `model_input(...)` with `from lakana import model_input`; "
+    "aliases, variables and a name given twice are not resolved"
 )
-_PIN = re.compile(r"\A(?P<name>[^@]+)@(?P<version>[1-9][0-9]{0,9})\Z")
-_MAX_PIN_VERSION = 2**31 - 1
+_MODEL_INPUT_PREFIX = "input {p!r}: "
+"""Put before each text `lakana.model_input` raises, so the deploy says which input it is."""
+_MODEL_INPUT_KEYWORDS = frozenset({"name", "act", "version", "shadow"})
+_PREDICTIONS_FORM = (
+    "predictions= is written `lakana.prediction_columns(...)` with `import lakana`, or "
+    "`prediction_columns(...)` with `from lakana import prediction_columns`; aliases, variables "
+    "and positional arguments are not resolved"
+)
+_PREDICTIONS_KEYWORDS = frozenset({"version", "pointer", "act", "scored_at", "model"})
 _TWO_BATCHED = (
     "inputs {first!r} and {second!r} are both batched; only one input can arrive in batches, "
     "read the others whole"
@@ -255,6 +275,17 @@ class _Bound(NamedTuple):
     scoring_aliases
         The names ``from lakana import scoring_set as <name>`` binds: never read as a scoring
         set, but refused with words that say how to write one.
+    model_input
+        Whether ``from lakana import model_input`` binds `model_input` to `lakana.model_input`.
+    model_input_aliases
+        The names ``from lakana import model_input as <name>`` binds: refused with words that
+        say how to write a model input.
+    prediction_columns
+        Whether ``from lakana import prediction_columns`` binds `prediction_columns` to
+        `lakana.prediction_columns`.
+    prediction_aliases
+        The names ``from lakana import prediction_columns as <name>`` binds: refused with words
+        that say how to write it.
     """
 
     asset: bool = False
@@ -265,6 +296,47 @@ class _Bound(NamedTuple):
     batched_aliases: frozenset[str] = frozenset()
     scoring_set: bool = False
     scoring_aliases: frozenset[str] = frozenset()
+    model_input: bool = False
+    model_input_aliases: frozenset[str] = frozenset()
+    prediction_columns: bool = False
+    prediction_aliases: frozenset[str] = frozenset()
+
+
+class _RawModelInput(NamedTuple):
+    """A `model_input` call, as literals, before the SDK's checks.
+
+    Parameters
+    ----------
+    name
+        The model's name.
+    act
+        The value of ``act=``; `None` when not given.
+    version
+        The value of ``version=``; `None` when not given.
+    shadow
+        The value of ``shadow=``; ``()`` when not given.
+    """
+
+    name: object
+    act: object = None
+    version: object = None
+    shadow: object = ()
+
+
+class _RawPredictions(NamedTuple):
+    """A `prediction_columns` call, as literals, before the SDK's checks.
+
+    Parameters
+    ----------
+    columns
+        ``version``, ``pointer``, ``act`` and ``scored_at`` to the name written, the default for
+        each one left out.
+    model
+        The value of ``model=``; `None` when not given.
+    """
+
+    columns: dict[str, object]
+    model: object = None
 
 
 class _RawTrainingSet(NamedTuple):
@@ -329,6 +401,13 @@ _UNREADABLE_BATCHED = object()
 
 _UNREADABLE_SCORING_SET = object()
 """An input whose value is a call the deploy cannot read as `lakana.scoring_set(...)`."""
+
+_UNREADABLE_MODEL_INPUT = object()
+"""An input whose value is a call the deploy cannot read as `lakana.model_input(...)`."""
+
+_UNREADABLE_PREDICTIONS = object()
+"""A `predictions=` whose value is a call the deploy cannot read as
+`lakana.prediction_columns(...)`."""
 
 _Function = ast.FunctionDef | ast.AsyncFunctionDef
 
@@ -472,7 +551,15 @@ def _bindings(node: ast.stmt, bound: _Bound) -> _Bound:
     batched_aliases = bound.batched_aliases - rebound
     scoring_set = bound.scoring_set and "scoring_set" not in rebound
     scoring_aliases = bound.scoring_aliases - rebound
+    model_input = bound.model_input and "model_input" not in rebound
+    model_input_aliases = bound.model_input_aliases - rebound
+    prediction_columns = bound.prediction_columns and "prediction_columns" not in rebound
+    prediction_aliases = bound.prediction_aliases - rebound
     if isinstance(node, ast.ImportFrom):
+        model_input = model_input or _imports_from_lakana(node, "model_input")
+        model_input_aliases |= _aliases_of(node, "model_input")
+        prediction_columns = prediction_columns or _imports_from_lakana(node, "prediction_columns")
+        prediction_aliases |= _aliases_of(node, "prediction_columns")
         scoring_set = scoring_set or _imports_from_lakana(node, "scoring_set")
         scoring_aliases |= _aliases_of(node, "scoring_set")
         asset = asset or _imports_from_lakana(node, "asset")
@@ -493,6 +580,10 @@ def _bindings(node: ast.stmt, bound: _Bound) -> _Bound:
         batched_aliases=batched_aliases,
         scoring_set=scoring_set,
         scoring_aliases=scoring_aliases,
+        model_input=model_input,
+        model_input_aliases=model_input_aliases,
+        prediction_columns=prediction_columns,
+        prediction_aliases=prediction_aliases,
     )
 
 
@@ -649,6 +740,123 @@ def _names_scoring_set(call: ast.Call, bound: _Bound) -> bool:
     if isinstance(function, ast.Name):
         return function.id == "scoring_set" or function.id in bound.scoring_aliases
     return isinstance(function, ast.Attribute) and function.attr == "scoring_set"
+
+
+def _names_model_input(call: ast.Call, bound: _Bound) -> bool:
+    """Say whether a call is meant as a model input: its callee is spelled `model_input`.
+
+    Parameters
+    ----------
+    call
+        An input's value, a call.
+    bound
+        How the module binds `lakana` and `model_input` where the decorator stands.
+
+    Returns
+    -------
+    bool
+        True for ``model_input(...)``, ``<anything>.model_input(...)`` and a call through a name
+        ``from lakana import model_input as <name>`` binds, whether or not the deploy can read it.
+    """
+    function = call.func
+    if isinstance(function, ast.Name):
+        return function.id == "model_input" or function.id in bound.model_input_aliases
+    return isinstance(function, ast.Attribute) and function.attr == "model_input"
+
+
+def _keyword_literals(call: ast.Call, allowed: frozenset[str]) -> dict[str, object] | None:
+    """Read a call's keywords as literals, without evaluating code.
+
+    Parameters
+    ----------
+    call
+        The call.
+    allowed
+        The keywords it may have.
+
+    Returns
+    -------
+    dict or None
+        Keyword → literal value; `None` for an unpacked or unknown keyword, or a value that is
+        not a literal.
+    """
+    given: dict[str, object] = {}
+    for keyword in call.keywords:
+        if keyword.arg is None or keyword.arg not in allowed:
+            return None
+        try:
+            given[keyword.arg] = ast.literal_eval(keyword.value)
+        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+            return None
+    return given
+
+
+def _model_input_call(call: ast.Call, bound: _Bound) -> object:
+    """Read an input's call as `lakana.model_input(...)`, without evaluating code.
+
+    Parameters
+    ----------
+    call
+        The input's value, a call `_names_model_input` accepts.
+    bound
+        How the module binds `lakana` and `model_input` where the decorator stands.
+
+    Returns
+    -------
+    object
+        A `_RawModelInput` of the name and the keywords' literal values, which the SDK's checks
+        have yet to judge; `_UNREADABLE_MODEL_INPUT` for any other call: an alias or another
+        function, more than one positional argument, a name given both ways or not at all, an
+        unpacked or unknown keyword, or a value that is not a literal.
+    """
+    if not _is_lakana_call(call, "model_input", bound.model_input, bound) or len(call.args) > 1:
+        return _UNREADABLE_MODEL_INPUT
+    given = _keyword_literals(call, _MODEL_INPUT_KEYWORDS)
+    if given is None or (call.args and "name" in given):
+        return _UNREADABLE_MODEL_INPUT
+    if call.args:
+        try:
+            given["name"] = ast.literal_eval(call.args[0])
+        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+            return _UNREADABLE_MODEL_INPUT
+    if "name" not in given:
+        return _UNREADABLE_MODEL_INPUT
+    return _RawModelInput(
+        given["name"], given.get("act"), given.get("version"), given.get("shadow", ())
+    )
+
+
+def _predictions_value(node: ast.expr, bound: _Bound) -> object:
+    """Read `predictions=` as `lakana.prediction_columns(...)`, without evaluating code.
+
+    Parameters
+    ----------
+    node
+        The argument's expression.
+    bound
+        How the module binds `lakana` and `prediction_columns` where the decorator stands.
+
+    Returns
+    -------
+    object
+        A `_RawPredictions` with every column the call leaves out at its default; a literal
+        that is no call as `_literal` reads it (`None` means not set); `_UNREADABLE_PREDICTIONS`
+        for anything else: a name, an alias or another function, a positional or unpacked
+        argument, an unknown keyword, or a value that is not a literal.
+    """
+    if not isinstance(node, ast.Call):
+        value = _literal(node)
+        return _UNREADABLE_PREDICTIONS if value is _NOT_LITERAL else value
+    if (
+        not _is_lakana_call(node, "prediction_columns", bound.prediction_columns, bound)
+        or node.args
+    ):
+        return _UNREADABLE_PREDICTIONS
+    given = _keyword_literals(node, _PREDICTIONS_KEYWORDS)
+    if given is None:
+        return _UNREADABLE_PREDICTIONS
+    columns = {role: given.get(role, name) for role, name in DEFAULT_PREDICTION_COLUMNS.items()}
+    return _RawPredictions(columns, given.get("model"))
 
 
 def _scoring_set_call(call: ast.Call, bound: _Bound) -> object:
@@ -825,6 +1033,8 @@ def _inputs_literal(node: ast.expr, bound: _Bound) -> object:
             values.append(_training_set_call(value, bound))
         elif isinstance(value, ast.Call) and _names_scoring_set(value, bound):
             values.append(_scoring_set_call(value, bound))
+        elif isinstance(value, ast.Call) and _names_model_input(value, bound):
+            values.append(_model_input_call(value, bound))
         elif isinstance(value, ast.Constant) and isinstance(value.value, str):
             values.append(value.value)
         else:
@@ -957,6 +1167,16 @@ def _arguments(
         seen.add(name)
         if name == "inputs":
             value = _inputs_literal(keyword.value, bound)
+        elif name == "predictions":
+            value = _predictions_value(keyword.value, bound)
+            if value is _UNREADABLE_PREDICTIONS:
+                issues.append(ProjectIssue(path, line, _PREDICTIONS_FORM))
+                dropped.add(name)
+                continue
+            if value is not None and not isinstance(value, _RawPredictions):
+                issues.append(ProjectIssue(path, line, PREDICTIONS_SHAPE))
+                dropped.add(name)
+                continue
         elif name in _TWO_LEVEL:
             value = _measures_literal(keyword.value)
         else:
@@ -1304,6 +1524,7 @@ def _metadata(
     """
     left_out = (
         "inputs",
+        "predictions",
         "materialize",
         "output",
         "keep_versions",
@@ -1393,15 +1614,9 @@ def _dotted(name: object) -> bool:
     Returns
     -------
     bool
-        True for a string with no character `unsafe_identifier` refuses, of two or more parts,
-        none of them blank, none holding ``/``, a NUL byte or the unit separator.
+        `model_selectors.dotted`'s answer.
     """
-    if not isinstance(name, str) or unsafe_identifier(name):
-        return False
-    parts = name.split(".")
-    return len(parts) >= 2 and all(
-        part.strip() and not any(c in part for c in ("\x00", "\x1f", "/")) for part in parts
-    )
+    return dotted(name)
 
 
 def _checked_training_set(raw: _RawTrainingSet) -> TrainingSetDecl | str:
@@ -1530,7 +1745,7 @@ class _Inputs(NamedTuple):
     Parameters
     ----------
     tables
-        Parameter → table (a pinned model input by its plain name).
+        Parameter → table (a model input by its plain name).
     training_sets
         Parameter → training set.
     scoring_sets
@@ -1538,15 +1753,15 @@ class _Inputs(NamedTuple):
     batched
         The input that arrives in batches, unwrapped into one of those (`None` when there is
         none, or it has an issue).
-    pins
-        Parameter → the version a model input pins.
+    selectors
+        Parameter → its selector, for a model input written with ``@`` or `lakana.model_input`.
     """
 
     tables: dict[str, str]
     training_sets: dict[str, TrainingSetDecl]
     scoring_sets: dict[str, ScoringSetDecl]
     batched: BatchedDecl | None
-    pins: dict[str, int]
+    selectors: dict[str, ModelSelector]
 
 
 def _checked_scoring_set(raw: _RawScoringSet) -> ScoringSetDecl | str:
@@ -1590,28 +1805,6 @@ def _said(value: object) -> str:
         A text in quotes, ASCII-escaped and cut to 60 characters; the type's name otherwise.
     """
     return ascii(value[:60]) if isinstance(value, str) else type(value).__name__
-
-
-def _pinned(value: str) -> tuple[str, int | None] | None:
-    """Split an input name into the name and the version it pins, as `lakana.asset` does.
-
-    Parameters
-    ----------
-    value
-        The input's name, perhaps ending in ``@<number>``.
-
-    Returns
-    -------
-    tuple or None
-        The plain name and the version (`None` when nothing is pinned); `None` for an ``@`` not
-        followed by a version number from 1 to 2147483647 after a dotted name.
-    """
-    if "@" not in value:
-        return value, None
-    match = _PIN.match(value)
-    if match is None or int(match["version"]) > _MAX_PIN_VERSION or not _dotted(match["name"]):
-        return None
-    return match["name"], int(match["version"])
 
 
 def _inputs(
@@ -1686,6 +1879,9 @@ def _inputs(
         if isinstance(value, _RawScoringSet) or value is _UNREADABLE_SCORING_SET:
             _scoring_set(name, value, path, line, found, issues)
             continue
+        if isinstance(value, _RawModelInput) or value is _UNREADABLE_MODEL_INPUT:
+            _model_input(name, value, path, line, found, issues)
+            continue
         if not isinstance(value, str):
             checked = _training_set(name, value, path, line)
             if isinstance(checked, ProjectIssue):
@@ -1693,20 +1889,20 @@ def _inputs(
             else:
                 found.training_sets[name] = checked
             continue
-        split = _pinned(value)
+        split = selected(name, value)
         if split is None:
             issues.append(
-                ProjectIssue(path, line, _PIN_REFUSED.format(parameter=name, value=value))
+                ProjectIssue(path, line, SELECTOR_REFUSED.format(parameter=name, value=value))
             )
             continue
-        table, version = split
+        table, selector = split
         problem = _table_problem(table)
         if problem is not None:
             issues.append(ProjectIssue(path, line, f"input {name!r}: {problem}"))
             continue
         found.tables[name] = table
-        if version is not None:
-            found.pins[name] = version
+        if selector is not None:
+            found.selectors[name] = selector
     for scoring in found.scoring_sets.values():
         if scoring.model not in found.tables:
             issues.append(
@@ -1716,6 +1912,105 @@ def _inputs(
     return found._replace(
         batched=batched if batched is not None and batched.parameter in every else None
     )
+
+
+def _model_input(
+    name: str,
+    value: object,
+    path: str,
+    line: int,
+    found: _Inputs,
+    issues: list[ProjectIssue],
+) -> None:
+    """Check one `lakana.model_input` of `inputs` and file it.
+
+    Parameters
+    ----------
+    name
+        The input's parameter.
+    value
+        `_model_input_call`'s result.
+    path
+        Repository-relative path, for issues.
+    line
+        The decorator's line.
+    found
+        Where a model input that passes is filed: its name in `tables`, its selector in
+        `selectors`.
+    issues
+        Collects the one issue: the form for a call the deploy cannot read, else the SDK's text
+        after ``input '<name>': ``.
+    """
+    if not isinstance(value, _RawModelInput):
+        issues.append(ProjectIssue(path, line, _MODEL_INPUT_FORM.format(p=name)))
+        return
+    problem = model_input_problem(value.name, value.act, value.version, value.shadow)
+    if problem is not None:
+        issues.append(ProjectIssue(path, line, _MODEL_INPUT_PREFIX.format(p=name) + problem))
+        return
+    table = cast("str", value.name)
+    problem = _table_problem(table)
+    if problem is not None:
+        issues.append(ProjectIssue(path, line, f"input {name!r}: {problem}"))
+        return
+    found.tables[name] = table
+    found.selectors[name] = ModelSelector(
+        name,
+        act=cast("str | None", value.act),
+        version=cast("int | None", value.version),
+        shadow=tuple(cast("list[str]", value.shadow)),
+    )
+
+
+def _predictions(
+    values: dict[str, object],
+    inputs: dict[str, object],
+    found: _Inputs,
+    path: str,
+    line: int,
+    issues: list[ProjectIssue],
+) -> PredictionsDecl | None:
+    """Check `predictions=` with the SDK's words, alone and against the model inputs.
+
+    Parameters
+    ----------
+    values
+        `_arguments`' result.
+    inputs
+        `inputs=` as written: every parameter it names.
+    found
+        The inputs by what they are.
+    path
+        Repository-relative path, for issues.
+    line
+        The decorator's line.
+    issues
+        Collects the first refusal, as `lakana.asset` raises it.
+
+    Returns
+    -------
+    PredictionsDecl or None
+        The columns; `None` when not set or refused.
+    """
+    raw = values.get("predictions")
+    declared: PredictionsDecl | None = None
+    if isinstance(raw, _RawPredictions):
+        problem = prediction_columns_problem(raw.columns, raw.model)
+        if problem is not None:
+            issues.append(ProjectIssue(path, line, problem))
+            return None
+        declared = PredictionsDecl(
+            version=cast("str | None", raw.columns["version"]),
+            pointer=cast("str | None", raw.columns["pointer"]),
+            act=cast("str | None", raw.columns["act"]),
+            scored_at=cast("str | None", raw.columns["scored_at"]),
+            model=cast("str | None", raw.model),
+        )
+    problem = predictions_problem(declared, list(inputs), list(found.selectors.values()))
+    if problem is not None:
+        issues.append(ProjectIssue(path, line, problem))
+        return None
+    return declared
 
 
 def _scoring_set(
@@ -1954,6 +2249,19 @@ def parse_python_asset(
     parameters = _parameters(function, path, issues)
     found = _inputs(values, parameters, function, path, line, issues)
     inputs, training_sets, scoring_sets = found.tables, found.training_sets, found.scoring_sets
+    declared_inputs = values.get("inputs")
+    predictions = (
+        None
+        if "predictions" in dropped
+        else _predictions(
+            values,
+            declared_inputs if isinstance(declared_inputs, dict) else {},
+            found,
+            path,
+            line,
+            issues,
+        )
+    )
     output, keep = _output(values, dropped, path, line, issues)
     decimals = _decimals(values, path, line, issues)
     connections = _connections(values, path, line, issues)
@@ -2034,7 +2342,8 @@ def parse_python_asset(
         scoring_sets=tuple(
             (name, scoring_sets[name]) for name in parameters if name in scoring_sets
         ),
-        model_pins=tuple(
-            ModelPin(name, found.pins[name]) for name in parameters if name in found.pins
+        model_selectors=tuple(
+            found.selectors[name] for name in parameters if name in found.selectors
         ),
+        predictions=predictions,
     )

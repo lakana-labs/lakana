@@ -57,6 +57,22 @@ def test_a_model_keeps_what_it_was_given() -> None:
     assert narrowed.feature_names == ("tenure", "plan")
     assert Model(estimator, features=("a",))._features_given == ("a",)
     assert Model(estimator)._features_given is None
+    assert model.pointer is None
+
+
+def test_a_loaded_model_names_the_pointer_it_was_read_by() -> None:
+    loaded = Model._loaded(
+        _Estimator(),
+        format="skops",
+        version=3,
+        features=(),
+        params={},
+        metrics={},
+        runs_code=False,
+        pointer="champion",
+    )
+    assert (loaded.version, loaded.pointer) == (3, "champion")
+    assert repr(loaded) == "lakana.Model(_Estimator, format='skops', version=3, pointer='champion')"
 
 
 _NAME = (

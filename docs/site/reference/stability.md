@@ -170,19 +170,35 @@ with `python -W default`. To find every deprecated call your program makes, run 
 
 ## Versions that work together
 
-From v1.0.0, within one major version:
+**The SDK and the command line against the server.** Every request of the SDK and the command
+line names its version in the header `X-Lakana-Client-Version`. Only the major and minor version
+count, so a patch release of either side passes both ways:
 
-- **An older SDK or command line works against a newer server.** You can upgrade the server first.
-- **A newer SDK or command line against an older server is refused in words,** naming both
-  versions and the way out (upgrade the server, or install the client's older release). Only the
-  major and minor version count: a patch release of either side passes both ways.
-- **A project locked to an older `lakana` runs on a newer worker.** A project whose lock names a
-  newer minor version than the worker's is refused at deploy, in words.
+- **An older SDK or command line works against a newer server.** Upgrade the server first.
+- **A newer SDK or command line against an older server is refused in words**, once its
+  credential is checked and before the request does anything else: a 400 with the code `client_newer_than_server`, whose message names both versions
+  and both ways out ("This lakana 1.5.0 needs a server running 1.5 or later, and this server
+  runs 1.4.2. Upgrade the server, or install lakana 1.4 …"). The SDK raises
+  `lakana.errors.ServerTooOld`; the command line exits 16.
 
-Before v1.0.0 the server, the worker and the command line of one release belong together, and a
-project's lock must name the instance's minor version ([Upgrade
+A request without the header (the web interface, `curl`, another engine) is never refused, nor is
+a development version on either side (`1.5.0.dev3+g1a2b3c4`), `GET /api/v1/info` (which tells a
+client the server's version) or the Iceberg REST routes. Since the refusal names the server's
+version, only a signed-in caller gets it: a request without a valid credential is answered 401
+first, and a route that needs no credential (such as `/healthz`) never checks the client.
+
+**A project's lock against the worker.** From v1.0.0 a project's `uv.lock` may name a `lakana`
+of the worker's major version and any minor up to the worker's: a project locked to an older
+`lakana` runs on a newer worker, and you lock it again when you want what a newer release adds.
+A lock of a newer minor than the worker's, or of another major version, is refused at deploy,
+naming both versions. A deploy also refuses an asset that needs a newer `lakana` than the lock's,
+naming the release it needs ([Python assets](python-assets.md#what-a-deploy-checks)).
+
+**The server and the worker** of one release belong together: upgrade them at the same time.
+
+Before v1.0.0 the client check is the same, but a project's lock must name the instance's minor
+version ([Upgrade
 policy](../explanation/upgrades.md#what-every-minor-release-asks-of-projects-with-python-assets)).
-The check that refuses a newer client in words comes before v1.0.0.
 
 ## Reserved for Lakana
 
@@ -191,7 +207,11 @@ your project:
 
 - **Table names that end in two underscores and a word,** such as `x__params` or `y__decisions`:
   Lakana uses them for tables of its own. Names with `__` in the middle (`raw__orders_2024`) stay
-  yours. Do not create such a name; a later release refuses new ones.
+  yours. A new table, view, external table, artifact or asset with such a name is refused with the
+  code `name_reserved`, and the [REST API](rest-api.md) declares the rule as a `pattern` on each
+  field that names a new table. A name like that created before the rule keeps working until
+  1.0.0; the server lists each one at start-up with what to do: a table or view is renamed, an
+  artifact stored under a new name and the old one dropped.
 - **New kinds of project files.** A deploy today reads `lakana.yaml` and the folders `assets/`,
   `checks/`, `translations/` and `glossary/`, and ignores other top-level folders ([Other
   folders](project-layout.md#other-folders)). A later release reads a new kind of file, such as

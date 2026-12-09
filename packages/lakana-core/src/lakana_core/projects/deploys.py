@@ -83,7 +83,15 @@ from lakana_core.ci_oidc.scope import (
 from lakana_core.connections.service import missing_connections
 from lakana_core.db import db_now
 from lakana_core.errors import ConflictError, GraphBusyError, NotFoundError, ValidationError
-from lakana_core.identifiers import NamespacePath, TableRef, check_new_name, shown
+from lakana_core.identifiers import (
+    RESERVED_SUFFIX,
+    NamespacePath,
+    TableRef,
+    check_new_name,
+    check_new_table_name,
+    refuse_reserved_suffix,
+    shown,
+)
 from lakana_core.identity.named import principal_name
 from lakana_core.identity.sessions import require_step_up
 from lakana_core.jobs.audit import start_detail
@@ -96,6 +104,7 @@ from lakana_core.ml.pointers import (
     live_model_version,
     lock_models,
     moves_from_json,
+    normalized,
     normalized_pointers,
     plan_moves,
     same_version_warnings,
@@ -104,6 +113,7 @@ from lakana_core.ml.pointers import (
 )
 from lakana_core.ml.tracking import TRACKING_CLASH, TRACKING_EXISTS, TRACKING_TAKEN, owns_table
 from lakana_core.models import (
+    ArtifactVersion,
     AuditEventType,
     DeployKind,
     DeployRun,
@@ -113,6 +123,7 @@ from lakana_core.models import (
     JobFire,
     JobSchedule,
     JobVersion,
+    MlModelVersion,
     Namespace,
     Principal,
     PrincipalType,
@@ -172,6 +183,8 @@ from lakana_core.projects.definition import (
     REASON_MESSAGES,
     ContentGate,
     DefinitionReason,
+    definition_for,
+    deployed_definitions,
     withheld_reason,
 )
 from lakana_core.projects.deploy_jobs import (
@@ -216,13 +229,13 @@ from lakana_core.projects.manifest import (
     read_entry_connections,
 )
 from lakana_core.projects.model import TargetInfo, resolve_references
+from lakana_core.projects.model_selectors import selector_issues
 from lakana_core.projects.parse import ParsedAsset, file_references, sql_file_references
 from lakana_core.projects.scoring_sets import (
-    PIN_MISSING,
-    PIN_NOT_A_MODEL,
     ResolvedScoringSet,
     own_prediction_issues,
     resolve_scoring_sets,
+    with_pointed_tables,
 )
 from lakana_core.projects.source_map import GATE_VERSION, ProjectFileRecord, write_source_map
 from lakana_core.projects.training_sets import ResolvedTrainingSet, resolve_training_sets
@@ -576,6 +589,8 @@ _HIDDEN_KEYS = (
     "training_sets",
     "scoring_sets",
     "model_pins",
+    "model_selectors",
+    "predictions",
 )
 """The keys of an entry that name the tables it reads, left out for a reader who may not read
 one of them."""
@@ -2631,6 +2646,38 @@ class DeployService:
                 found.add(name)
         return frozenset(found)
 
+    def _version_feature_tables(self, environment: str, name: str, version: int) -> list[str]:
+        """Name the feature tables a live version of a model was trained on.
+
+        Parameters
+        ----------
+        environment
+            Environment name.
+        name
+            The model's dotted name.
+        version
+            The version.
+
+        Returns
+        -------
+        list of str
+            The tables of its recorded training sets; empty for a version that is not live.
+        """
+        ref = TableRef.from_dotted(environment, name)
+        table_id = resolve_table_id(self._session, environment, ref.namespace.joined(), ref.name)
+        if table_id is None:
+            return []
+        recorded = self._session.scalar(
+            select(MlModelVersion.training_json)
+            .join(ArtifactVersion, MlModelVersion.artifact_version_id == ArtifactVersion.id)
+            .where(
+                ArtifactVersion.artifact_id == table_id,
+                ArtifactVersion.version == version,
+                ArtifactVersion.deleted_at.is_(None),
+            )
+        )
+        return [table["table"] for training in recorded or () for table in training["tables"]]
+
     def _live_model_version(self, environment: str, name: str, version: int) -> bool:
         """Say whether a model has a live version of this number with its training record.
 
@@ -2652,17 +2699,21 @@ class DeployService:
         table_id = resolve_table_id(self._session, environment, ref.namespace.joined(), ref.name)
         return table_id is not None and live_model_version(self._session, table_id, version)
 
-    def pin_issues(
+    def selector_issues(
         self,
         p: PrincipalRef,
         environment: str,
+        repository_id: uuid.UUID,
         assets: Sequence[ParsedAsset],
         models: frozenset[str],
-    ) -> list[ProjectIssue]:
-        """Refuse a pin that is not on a model, or names no live model version here.
+        pointers: Mapping[str, Mapping[str, int]] | None = None,
+    ) -> tuple[list[ProjectIssue], list[dict[str, object]]]:
+        """Check each model input's version or pointers, and each `predictions=`.
 
         Version numbers belong to one environment, so a pin copied from another environment
-        either names a version this one has or fails the deploy.
+        either names a version this one has or fails the deploy. A pointer the environment does
+        not set is a warning [D3]: the first deploy to a new environment comes before any
+        version exists there.
 
         Parameters
         ----------
@@ -2670,38 +2721,85 @@ class DeployService:
             The deploying principal.
         environment
             Environment name.
+        repository_id
+            The repository being deployed.
         assets
             The parsed assets.
         models
             Every model the project may read: its own model assets and `model_inputs`.
+        pointers
+            `lakana.yaml`'s `models.pointers` of this deploy, resolved for `environment`.
 
         Returns
         -------
-        list of ProjectIssue
-            One per pin on an input that is no model, and per pin to a version the environment
-            does not have as a live model version (or a model `p` may not read: the same text).
+        tuple
+            The issues and the warnings of `model_selectors.selector_issues`; a pin on a model
+            `p` may not read reads as one to a missing version.
         """
-        issues: list[ProjectIssue] = []
-        for asset in sorted(assets, key=lambda a: a.path):
-            inputs = dict(asset.inputs)
-            line = asset.block_line or asset.body_line
-            for pin in asset.model_pins:
-                name = inputs[pin.parameter]
-                said = {"parameter": pin.parameter, "version": pin.version, "name": name}
-                if name not in models:
-                    issues.append(ProjectIssue(asset.path, line, PIN_NOT_A_MODEL.format(**said)))
-                elif not (
-                    self._readable_table(p, environment, name)
-                    and self._live_model_version(environment, name, pin.version)
-                ):
-                    issues.append(
-                        ProjectIssue(
-                            asset.path,
-                            line,
-                            PIN_MISSING.format(**said, environment=environment),
-                        )
-                    )
-        return issues
+        standing = self.environment_pointers(environment, repository_id, pointers)
+
+        def version_live(name: str, version: int) -> bool:
+            """Say whether the deployer may read a model that has this live model version.
+
+            Parameters
+            ----------
+            name
+                The model's dotted name.
+            version
+                The version.
+
+            Returns
+            -------
+            bool
+                The answer; `False` for a model `p` may not read.
+            """
+            return self._readable_table(p, environment, name) and self._live_model_version(
+                environment, name, version
+            )
+
+        return selector_issues(
+            assets,
+            environment=environment,
+            models=models,
+            pointers_of=lambda name: standing.get(normalized(environment, name), {}),
+            version_live=version_live,
+        )
+
+    def environment_pointers(
+        self,
+        environment: str,
+        repository_id: uuid.UUID,
+        pointers: Mapping[str, Mapping[str, int]] | None,
+    ) -> dict[str, dict[str, int]]:
+        """Read every model's pointers as they will stand after this deploy (`plan_moves`).
+
+        Authorizes nothing: a caller asks only for models the deployer may read.
+
+        Parameters
+        ----------
+        environment
+            Environment name.
+        repository_id
+            The repository being deployed: the pointers it set give way to `pointers`.
+        pointers
+            `lakana.yaml`'s `models.pointers` of this deploy, resolved for `environment`.
+
+        Returns
+        -------
+        dict
+            Model (as the catalog names it) → pointer → version: the pointers another
+            repository set, with this deploy's over them.
+        """
+        found: dict[str, dict[str, int]] = {}
+        env = self._environment(environment)
+        for (model, pointer), standing in standing_pointers(
+            self._session, environment, env.id
+        ).items():
+            if standing.repository_id != repository_id:
+                found.setdefault(model, {})[pointer] = standing.row.version
+        for model, named in normalized_pointers(environment, pointers or {}).items():
+            found.setdefault(model, {}).update(named)
+        return found
 
     def pointer_issues(
         self,
@@ -4660,12 +4758,16 @@ class DeployService:
         *,
         training_sets: Mapping[str, Sequence[ResolvedTrainingSet]],
         models: frozenset[str],
+        pointers: Mapping[str, Mapping[str, int]] | None = None,
     ) -> tuple[dict[str, tuple[ResolvedScoringSet, ...]], list[ProjectIssue]]:
         """Resolve each Python asset's scoring sets, freezing the producer's feature tables.
 
         A model of the project gives the training set this deploy resolved; another
         repository's model gives the one its current manifest records, and only when `p` may
-        read the model. Every feature table must be one `p` may read. An asset that reads
+        read the model. When the model input names pointers, the feature tables of the versions
+        they name in the environment once this deploy has moved them (`environment_pointers`) are
+        frozen too (`with_pointed_tables`). Every feature table must be one `p` may read. An
+        asset that reads
         another repository's model (plainly or through a scoring set) whose training set reads
         the asset's own table is refused (`own_prediction_issues`).
 
@@ -4683,6 +4785,8 @@ class DeployService:
             Table → its resolved training sets (`resolve_training_sets`).
         models
             Every model the project may read: its own model assets and `model_inputs`.
+        pointers
+            `lakana.yaml`'s `models.pointers` of this deploy, resolved for `environment`.
 
         Returns
         -------
@@ -4752,10 +4856,33 @@ class DeployService:
 
         resolved: dict[str, tuple[ResolvedScoringSet, ...]] = {}
         issues: list[ProjectIssue] = []
+        standing: dict[str, dict[str, int]] | None = None
         for asset in sorted(assets, key=lambda a: a.path):
             found, problems = resolve_scoring_sets(
                 asset, lookup, producer, readable_model, environment
             )
+            selectors = {selector.parameter: selector for selector in asset.model_selectors}
+            widened: list[ResolvedScoringSet] = []
+            for scoring in found:
+                selector = selectors.get(scoring.model_parameter)
+                if selector is None or not selector.pointers():
+                    widened.append(scoring)
+                    continue
+                if standing is None:
+                    standing = self.environment_pointers(environment, repository_id, pointers)
+                named = standing.get(normalized(environment, scoring.model), {})
+                versions = sorted({named[ptr] for ptr in selector.pointers() if ptr in named})
+                done = with_pointed_tables(
+                    scoring,
+                    versions,
+                    functools.partial(self._version_feature_tables, environment, scoring.model),
+                    lambda table: lookup(table) is not None,
+                )
+                if isinstance(done, str):
+                    problems.append(done)
+                else:
+                    widened.append(done)
+            found = tuple(widened)
             # In this project the producer's side refuses the loop (`resolve_training_sets`).
             problems += own_prediction_issues(asset, readable_model, elsewhere_producer)
             line = asset.block_line or asset.body_line
@@ -4898,7 +5025,7 @@ class DeployService:
         for asset in ordered:
             issues.extend(self._kind_issues(p, environment, asset, artifacts, own))
         issues.extend(self._tracking_issues(p, environment, ordered, elsewhere))
-        issues.extend(self._new_name_issues(env, ordered))
+        issues.extend(self._new_name_issues(env, ordered, elsewhere))
         return issues
 
     def _tracking_issues(
@@ -5027,18 +5154,24 @@ class DeployService:
         )
 
     def _new_name_issues(
-        self, env: Environment, assets: Sequence[ParsedAsset]
+        self, env: Environment, assets: Sequence[ParsedAsset], elsewhere: Collection[str]
     ) -> list[ProjectIssue]:
         """Refuse at deploy a table or namespace name the run would refuse to create (#609).
 
         A run creates the table of an asset, and the namespaces above it, as new names, which
-        must meet `check_new_name`. An asset whose table exists, or whose name a dropped table
-        the catalog still holds has (`find_tombstone`, a rebuild's), keeps deploying: its name
-        is not new. The sentence is the one the run would give, so ``price$.sql`` fails here
-        and an NFD file name is told its NFC form. Existence is read from the rows, whoever
-        may read them: a deployer learns only that a name today's rules refuse exists.
-        Artifact names follow their own rules and are left out; a model's tables of params and
-        metrics are created by its runs, and checked here as tables.
+        must meet `check_new_table_name` (`check_new_name` for a namespace). An asset whose
+        table exists, or whose name a dropped table the catalog still holds has
+        (`find_tombstone`, a rebuild's), keeps deploying: its name is not new, unless that table
+        was a model's table of params or metrics (`_dropped_tracking_name`). The sentence is
+        the one the run would give, so ``price$.sql`` fails here and an NFD file name is told
+        its NFC form. Existence is read from the rows, whoever may read them: a deployer learns
+        only that a name today's rules refuse exists. An artifact's name follows its own rules
+        and meets only `refuse_reserved_suffix` here; a model's tables of params and metrics
+        (`tracking_names`) are created by its commits as Lakana's own and meet
+        `check_new_name`, so their ``__params`` and ``__metrics`` are not refused. An asset
+        named like the tracking table of a model of this deploy, or that another repository
+        produces, is told only that clash (`_tracking_issues`, or the table's other
+        repository), not that the name is reserved.
 
         Parameters
         ----------
@@ -5046,6 +5179,9 @@ class DeployService:
             The environment.
         assets
             The parsed assets, in a stable order.
+        elsewhere
+            The tables other repositories' current deployments produce, their models'
+            tracking tables included (`_produced_elsewhere`).
 
         Returns
         -------
@@ -5058,18 +5194,22 @@ class DeployService:
                 select(Namespace.path).where(Namespace.environment_id == env.id)
             ).all()
         )
-        created = [
-            (asset, table)
-            for asset in assets
-            for table in (
-                tracking_names(asset.table)
-                if asset.output == "model"
-                else ()
-                if stores_artifact(asset.output)
-                else (asset.table,)
+        # What each new name is: a table or view, an artifact (a name, no directory), or a
+        # model's table of params or metrics, which Lakana names itself.
+        tracked = set(elsewhere)
+        tracked.update(
+            name for a in assets if a.output == "model" for name in tracking_names(a.table)
+        )
+        created: list[tuple[ParsedAsset, str, Literal["table", "artifact", "tracking"]]] = []
+        for asset in assets:
+            if asset.table in tracked:
+                continue
+            created.append(
+                (asset, asset.table, "artifact" if stores_artifact(asset.output) else "table")
             )
-        ]
-        for asset, table in created:
+            if asset.output == "model":
+                created.extend((asset, table, "tracking") for table in tracking_names(asset.table))
+        for asset, table, kind in created:
             *parts, name = table.split(".")
             try:
                 namespace = NamespacePath.from_parts(parts, allow_dots=True)
@@ -5083,18 +5223,66 @@ class DeployService:
                             Table.name == name,
                         )
                     )
-                    if (
-                        taken is not None
-                        or find_tombstone(self._session, env.id, namespace, name) is not None
+                    if taken is not None or (
+                        find_tombstone(self._session, env.id, namespace, name) is not None
+                        and not self._dropped_tracking_name(env, table, name, kind)
                     ):
                         continue
+                if kind == "artifact":
+                    refuse_reserved_suffix(name, what="Artifact name")
+                    continue
                 for depth, part in enumerate(parts, start=1):
                     if NamespacePath(tuple(parts[:depth])).joined() not in namespaces:
                         check_new_name(part, what="Namespace component")
-                check_new_name(name, what="Table name")
+                if kind == "tracking":
+                    check_new_name(name, what="Table name")
+                else:
+                    check_new_table_name(name)
             except ValidationError as exc:
                 issues.append(ProjectIssue(asset.path, None, str(exc)))
         return issues
+
+    def _dropped_tracking_name(
+        self,
+        env: Environment,
+        table: str,
+        name: str,
+        kind: Literal["table", "artifact", "tracking"],
+    ) -> bool:
+        """Say whether a reserved name's tombstone was a model's table of params or metrics.
+
+        Such a tombstone keeps the name Lakana's: it does not make the name an old one for an
+        asset (#1016), or a run would create it under the exemption for a declared name
+        (`CatalogService._check_new_table_name`). A model's own tracking table may take it
+        back, and so may an asset a current deployment declares under the name: it took the
+        table over from a model that left, and the table's metadata kept the mark until a
+        rebuild dropped it.
+
+        Parameters
+        ----------
+        env
+            The environment.
+        table
+            The dotted name.
+        name
+            Its last part.
+        kind
+            What the deploy creates under it (`_new_name_issues`).
+
+        Returns
+        -------
+        bool
+            `True` when the name is reserved, the deploy does not create a model's tracking
+            table under it, no current deployment declares it, and its newest tombstone
+            carries a model's mark (`CatalogService._dropped_tracking_table`).
+        """
+        if kind == "tracking" or RESERVED_SUFFIX.search(name) is None:
+            return False
+        ref = TableRef.from_dotted(env.name, table)
+        if definition_for(deployed_definitions(self._session, env.id), ref) is not None:
+            return False
+        catalog = CatalogService(self._session, StorageResolver(self._session), self._authz)
+        return catalog._dropped_tracking_table(env, ref)
 
     def validate_glossary(
         self,
@@ -5958,6 +6146,7 @@ class DeployService:
         credentials: ScanRecord | None = None,
         credential_texts: Mapping[str, list[Span]] | None = None,
         pointers: Mapping[str, Mapping[str, int]] | None = None,
+        warnings: Sequence[Mapping[str, object]] = (),
         deprecations: Sequence[str] = (),
     ) -> JobVersion:
         """Record a successful deploy in one transaction.
@@ -6012,6 +6201,9 @@ class DeployService:
             environment (`ModelsConfig.pointers`), never a stored manifest's: checked again under
             each model's lock and recorded with their moves (`_record_pointers`). `None` sets
             none, and removes the pointers this repository set.
+        warnings
+            The deploy's warnings about model inputs (`selector_issues`), stored before
+            the deprecations.
         deprecations
             A warning per deprecated key the project files use
             (`lakana_core.deprecation.deprecated_key_warnings`), last among the run's warnings.
@@ -6112,6 +6304,7 @@ class DeployService:
                 p, run, names[0], previous.manifest_json if previous is not None else None, manifest
             ),
             *same_version_warnings(names[0], pointers or {}),
+            *(dict(warning) for warning in warnings),
             *deprecations,
         ]
         run.pointer_moves_json = [move.to_json() for move in moves] or None
@@ -6153,6 +6346,7 @@ class DeployService:
         manifest: dict[str, Any] | None = None,
         credentials: ScanRecord | None = None,
         pointers: Mapping[str, Mapping[str, int]] | None = None,
+        warnings: Sequence[Mapping[str, object]] = (),
         deprecations: Sequence[str] = (),
     ) -> None:
         """Record a successful dry run: the diff, warnings and an audit event, nothing else.
@@ -6179,6 +6373,9 @@ class DeployService:
             `lakana.yaml`'s `models.pointers` of the checkout, resolved for the environment: the
             moves a deploy would make are stored on the run (`pointer_moves_json`), and nothing
             else. `None` stores the removal of the pointers this repository set.
+        warnings
+            The dry run's warnings about model inputs (`selector_issues`), stored before
+            the deprecations.
         deprecations
             A warning per deprecated key the project files use, last among the run's warnings.
 
@@ -6223,9 +6420,13 @@ class DeployService:
             names[0], run.environment_id, run.repository_id, pointers or {}
         )
         run.pointer_moves_json = [move.to_json() for move in moves] or None
-        warnings = [*same_version_warnings(names[0], pointers or {}), *deprecations]
-        if warnings:
-            run.warnings_json = [*(run.warnings_json or ()), *warnings]
+        found = [
+            *same_version_warnings(names[0], pointers or {}),
+            *(dict(warning) for warning in warnings),
+            *deprecations,
+        ]
+        if found:
+            run.warnings_json = [*(run.warnings_json or ()), *found]
         run.diff_json = diff.to_json()
         run.checks_json = dict(checks) if checks else None
         run.status = DeployStatus.SUCCEEDED

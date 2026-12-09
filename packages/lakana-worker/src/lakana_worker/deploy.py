@@ -18,7 +18,7 @@ import shutil
 import tempfile
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from importlib.metadata import version as _package_version
@@ -76,9 +76,12 @@ from lakana_core.projects.lockfile import (
     LOCK_FILE,
     PYPROJECT_FILE,
     lock_digest,
+    locked_lakana,
     lockfile_issues,
+    release_minor,
     task_interpreter,
     used_indexes,
+    versions_compatible,
 )
 from lakana_core.projects.manifest import build_manifest, manifest_jobs, manifest_tables
 from lakana_core.projects.model import project_model_issues
@@ -107,6 +110,7 @@ from lakana_worker.deploy_sweep import CHECKOUT_PREFIX, hold_checkout
 from lakana_worker.git import GitCredential, GitError, fetch_commit
 from lakana_worker.index_credentials import IndexCredentialError, resolve_index_access
 from lakana_worker.python_support import CANNOT_RUN, PythonSupport
+from lakana_worker.runners import DESCRIPTION_SINCE, description_version
 
 logger = logging.getLogger(__name__)
 
@@ -205,6 +209,85 @@ def _python_issues(
     reason = python.reason()
     if reason is not None:
         issues.append(ProjectIssue(PYPROJECT_FILE, None, CANNOT_RUN.format(reason=reason)))
+    return issues
+
+
+def asset_description_version(asset: ParsedAsset, models: Set[str]) -> int:
+    """Choose the task-description version a Python asset's tasks will be sent.
+
+    Reads the asset as a deploy has it; `lakana_worker.runners.task_description` reads the same
+    choices from the task, through the same `description_version`.
+
+    Parameters
+    ----------
+    asset
+        A Python asset.
+    models
+        Names of every model an asset may read: an input of one is a model input.
+
+    Returns
+    -------
+    int
+        The description version.
+    """
+    # As the task is run: an artifact or a model always replaces.
+    write = normalized_write(asset.metadata)[0] if asset.output == "table" else "replace"
+    return description_version(
+        write=write,
+        connections=bool(asset.connections),
+        history=write == "history",
+        training_sets=bool(asset.training_sets),
+        batches=asset.batched is not None or asset.yields,
+        models=asset.output == "model"
+        or bool(asset.scoring_sets)
+        or any(table in models for _, table in asset.inputs),
+    )
+
+
+def _description_issues(
+    assets: Sequence[ParsedAsset], models: Set[str], lock: bytes | None
+) -> list[ProjectIssue]:
+    """Refuse an asset whose task description the project's locked `lakana` cannot read.
+
+    From 1.0 a project may lock an older 1.x than the worker; a harness of that release reads
+    only the description versions it knew (`DESCRIPTION_SINCE`). Before 1.0, or when the lock
+    itself is refused, there is nothing to check here.
+
+    Parameters
+    ----------
+    assets
+        The project's assets.
+    models
+        Names of every model an asset may read.
+    lock
+        `uv.lock`'s bytes, if present.
+
+    Returns
+    -------
+    list of ProjectIssue
+        One per Python asset that needs a newer `lakana` than the lock's, naming the release.
+    """
+    platform = platform_version()
+    locked = locked_lakana(lock)
+    if platform.startswith("0.") or locked is None or not versions_compatible(locked, platform):
+        return []
+    have = release_minor(locked)
+    issues: list[ProjectIssue] = []
+    for asset in assets:
+        if asset.kind != "python":
+            continue
+        needed = DESCRIPTION_SINCE[asset_description_version(asset, models)]
+        floor = release_minor(needed)
+        if have is not None and floor is not None and have < floor:
+            issues.append(
+                ProjectIssue(
+                    asset.path,
+                    None,
+                    f"this asset needs lakana {needed} or later to run, and {LOCK_FILE} has "
+                    f"lakana {locked}; run `uv lock --upgrade-package lakana`, commit and deploy "
+                    "again",
+                )
+            )
     return issues
 
 
@@ -940,6 +1023,10 @@ def _deploy(
             assets,
             training_sets=training_sets,
             models=models,
+            pointers=config.models.pointers,
+        )
+        selector_problems, selector_warnings = service.selector_issues(
+            principal, environment_name, repository_id, assets, models, config.models.pointers
         )
         assets = with_scoring_set_reads(assets, scoring_sets)
         graph = build_graph(assets)
@@ -973,6 +1060,7 @@ def _deploy(
                     task_interpreter(project.python),
                     project.python,
                 )
+                + _description_issues(assets, models, checkout.lock)
                 if has_python
                 else []
             )
@@ -996,7 +1084,7 @@ def _deploy(
             + reference_issues
             + training_set_issues
             + scoring_set_issues
-            + service.pin_issues(principal, environment_name, assets, models)
+            + selector_problems
             + service.pointer_issues(principal, environment_name, assets, config.models.pointers)
             + layer_issues(project.layers, assets)
             + service.validate_glossary(
@@ -1053,6 +1141,7 @@ def _deploy(
                 manifest=manifest,
                 credentials=credentials,
                 pointers=config.models.pointers,
+                warnings=selector_warnings,
                 deprecations=deprecations,
             )
             return
@@ -1121,6 +1210,7 @@ def _deploy(
                 credentials=credentials,
                 credential_texts=shown_spans,
                 pointers=config.models.pointers,
+                warnings=selector_warnings,
                 deprecations=deprecations,
             )
             if uploaded is not None:

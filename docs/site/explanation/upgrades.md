@@ -67,7 +67,9 @@ steps, with the commands, are in
 [Upgrade to the release with artifacts](../how-to/upgrade-to-artifacts.md#the-order), step 5.
 
 This step is a known cost. [Issue 73](https://github.com/lakana-labs/lakana/issues/73) looks at
-reducing it. From v1.0.0 the check only requires the major versions to match.
+reducing it. From v1.0.0 a project may lock an older minor version than the instance's
+(within its major version), so a worker upgrade no longer asks for this step ([Versions that
+work together](../reference/stability.md#versions-that-work-together)).
 
 ## When a dependency's new release breaks Lakana
 
@@ -147,6 +149,19 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 ## Notes for the next release
 
+### A command line or SDK newer than the server is refused in words
+
+The SDK and the command line now send their version with every request
+(`X-Lakana-Client-Version`), and a server whose minor version is older than theirs refuses them
+with a 400, `client_newer_than_server`, whose message names both versions and how to go on:
+upgrade the server, or install the `lakana` of the server's minor version. "Upgrade the server
+before the CLI and the SDK" has always been the order; it is now enforced, in words, instead of
+a missing route or field failing later. The SDK raises `lakana.errors.ServerTooOld` and the
+command line exits 16. A patch release of either side, an older client, the web interface and
+other engines are never refused ([Versions that work
+together](../reference/stability.md#versions-that-work-together)). From v1.0.0 a project's
+`uv.lock` may also name an older minor `lakana` than the worker's.
+
 ### Every error answer carries a `code`
 
 An error answer of the platform API now has `code` beside `detail` and `type`: a stable name in
@@ -158,6 +173,33 @@ and its message names no detail of the failure. Nothing is removed and no status
 every client keeps working. The SDK's exceptions
 have it as `code`, and the CLI's `--output json` error shows it. Tell refusals apart by `code`
 from now on: `type` will be removed before v1.0.0.
+
+### Table names that end in two underscores and a word are Lakana's (breaking)
+
+No migration. Lakana keeps table names that end in two underscores and a word, such as
+`x__params` or `orders__v2`, for tables of its own, such as a model's `<model>__params` and
+`<model>__metrics`. A new table, view, external table, artifact or asset with such a name is now
+refused, with a name to use instead: ``` Table name `orders__v2` ends in two underscores and a word, which Lakana keeps for its own tables (such as a model's `__params`); choose another name, for example `orders_v2`.```
+The REST API answers `422` with the code `name_reserved`, also for a rename
+or an undrop to such a name and over the Iceberg REST catalog, and a deploy of an asset with such
+a name fails, naming the file. Names with `__` in the middle (`raw__orders_2024`) and namespaces
+are not affected. `openapi.json` declares the rule as a `pattern` on the fields that name a new
+table.
+
+**Tables, views and artifacts you already have keep working until 1.0.0,** which refuses them
+too: they are read, written, listed, dropped, restored, deployed and rebuilt (`lakana table
+rebuild`) as before, and a run of an asset a current deployment declares under such a name may
+create a table, view or external table under it, with a warning in the server's log (a new
+artifact under such a name is refused at its first upload). The server lists each one in a
+warning in its log at start, with what to do:
+
+- **A table, view or external table:** rename it, such as
+  `lakana table rename --parts gold orders__v2 --to orders_v2 --env prod`. A rename keeps the
+  table's grants, row filters, column masks and history; then rename the asset's file in git, and
+  change the queries and views that named the old name.
+- **An artifact or a model,** which cannot be renamed: store it under a new name (rename its asset
+  in git and run it, or `lakana artifact upload`), then drop the old one with
+  `lakana artifact drop models.churn__v2 --env prod`.
 
 ### Clients keep values they do not know
 
@@ -195,6 +237,21 @@ name then fails, as after an undeploy; `lakana rollback` lists the removals only
 done. Add the pointers to that commit, or deploy one that has them, instead. Dropping a model
 removes its pointers and their history (the audit events stay). Going back drops the table and the
 column, with every pointer and its history; the model versions stay.
+
+### Score with a pointer, and shadow-score a challenger
+
+A scoring asset can read the version a pointer names, `"gold.churn_model@champion"`, and score
+with a challenger beside it in the same run:
+`lakana.model_input("gold.churn_model", act="champion", shadow=["challenger"])` calls the
+function once per pointer and writes every call's rows to the one table, told apart by the
+opt-in `predictions=lakana.prediction_columns()` (`model_version`, `model_pointer`, `act`,
+`scored_at`) ([Shadow scoring](../reference/models.md#shadow-scoring)). Such a project deploys
+manifest version 17 and its tasks get task description version 7, as other model readers do:
+upgrade the server and every worker first, and lock the project with the `lakana` of this release.
+A project that pins or reads the latest version is unchanged. A deploy now warns when a plain
+model input reads a model whose environment names a `champion`, and when a pointer an input reads
+is not set. A table write may now name several versions of one source (`source_versions` takes a
+list), and its lineage records an edge per version; a client that sends one number is unchanged.
 
 ### A deploy warns of a project file that looks like it holds a credential
 
@@ -303,9 +360,9 @@ for projects without a model, and manifest version 17 stays.
 A reader of a project version who may not read one of an asset's tables got the asset's entry
 without its SQL, references and inputs, but with its `training_sets`, which name the same tables.
 From 0.24.0, which added training sets, until this release such a reader could see the names of the
-spine and feature tables there. The entry now leaves out `training_sets`, `scoring_sets` and
-`model_pins` with the references. Nothing to do; a reader who may read every table sees them as
-before.
+spine and feature tables there. The entry now leaves out `training_sets`, `scoring_sets`,
+`model_selectors` and `predictions` with the references. Nothing to do; a reader who may read
+every table sees them as before.
 
 ### Score with a model's features
 

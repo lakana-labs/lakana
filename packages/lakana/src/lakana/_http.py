@@ -20,6 +20,7 @@ import httpx
 
 from lakana._config import ResolvedConfig
 from lakana._routes import Route
+from lakana._version import resolve_version
 from lakana.errors import (
     InvalidResponse,
     LakanaConnectionError,
@@ -38,6 +39,12 @@ BUSY_ATTEMPTS = 5
 
 BUSY_BACKOFF_SECONDS = 1.0
 """Seconds waited after a 503 before sending again when the answer has no usable `Retry-After`."""
+
+CLIENT_VERSION_HEADER = "X-Lakana-Client-Version"
+"""The header that names this SDK's version on every request: a server older than the client's
+``major.minor`` refuses it in words (`lakana.errors.ServerTooOld`) instead of failing later."""
+
+_CLIENT_VERSION = resolve_version()
 
 RETRY_AFTER_CAP_SECONDS = 10.0
 """Longest wait a `Retry-After` can make before a request is sent again (the server's
@@ -362,9 +369,9 @@ class HttpTransport:
         content
             A raw request body, e.g. an Arrow IPC stream.
         headers
-            Additional headers, merged over the default `Authorization`
-            header (and taking precedence over it, for the same header
-            name).
+            Additional headers, merged over the default `Authorization` and
+            `X-Lakana-Client-Version` headers (and taking precedence over them, for the same
+            header name).
         timeout
             A per-request timeout override, in seconds. `None` (the
             default) uses this transport's own configured timeout
@@ -397,7 +404,9 @@ class HttpTransport:
             If the body cannot be decoded (its Content-Encoding does not match its bytes).
         """
         path = _format_path(route.path, path_params)
-        request_headers = {"Authorization": f"Bearer {self._config.token}"} if authenticated else {}
+        request_headers = {CLIENT_VERSION_HEADER: _CLIENT_VERSION}
+        if authenticated:
+            request_headers["Authorization"] = f"Bearer {self._config.token}"
         if headers:
             request_headers.update(headers)
         if route.method == "GET" and retry:
@@ -468,7 +477,10 @@ class HttpTransport:
             If the body cannot be decoded (its Content-Encoding does not match its bytes).
         """
         path = _format_path(route.path, path_params)
-        headers = {"Authorization": f"Bearer {self._config.token}"}
+        headers = {
+            "Authorization": f"Bearer {self._config.token}",
+            CLIENT_VERSION_HEADER: _CLIENT_VERSION,
+        }
         extra: dict[str, Any] = {} if timeout is None else {"timeout": timeout}
         try:
             with self._client.stream(

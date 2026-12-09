@@ -189,7 +189,7 @@ Request body (application/json, required): `TableRenameIn`
 |---|---|---|---|
 | `namespace` | list of text | yes | The namespace's parts, outermost first: one string per part, so a part with a dot in it, from before dots were refused, is named exactly. |
 | `name` | text | yes | The table's name as it is now; it may hold a dot. |
-| `new_name` | text | yes | The new name. It follows the rules of a new name: no dot, among others. |
+| `new_name` | text | yes | The new name. It follows the rules of a new name: no dot, and no two underscores and a word at the end (``x__params``), among others. |
 | `break_glass_reason` | text or null | no | Write to a protected environment outside a run; needs `MANAGE_ENVIRONMENT`, audited. |
 
 Answers:

@@ -190,6 +190,9 @@ class TableRebuild:
     def _refuse_a_new_name(ref: TableRef, kind: str) -> None:
         """Refuse the rebuild when today's rules refuse `ref`'s name as a new one.
 
+        A name that ends in two underscores and a word (#963) is not refused: the project's run
+        may create such a declared name again (`CatalogService._check_new_table_name`).
+
         Parameters
         ----------
         ref

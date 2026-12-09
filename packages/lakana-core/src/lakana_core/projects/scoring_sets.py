@@ -56,6 +56,11 @@ FEATURES_UNREADABLE = (
     "ask for READ_TABLE on the tables of its training set."
 )
 """Refuses a scoring set whose model's feature tables the deployer may not all read; names none."""
+POINTED_UNREADABLE = (
+    "Scoring set `{parameter}`: you may not read every feature table the versions of `{model}` "
+    "its pointers name were trained on; ask for READ_TABLE on the tables of their training sets."
+)
+"""Refuses a scoring set when a pointed version's feature tables are not all readable."""
 SPINE_CLASH = (
     "Scoring set `{parameter}`: `{spine}` has a column `{column}`, and so do the features of "
     "`{model}`; the scoring set would hold it twice: rename the column in the spine's asset, or "
@@ -91,6 +96,10 @@ class ResolvedScoringSet:
         The model's dotted name.
     features
         The feature tables of the producer's declared training set, frozen at this deploy.
+    pointed
+        The other feature tables of the versions the model input's pointers name in the
+        environment, frozen at this deploy, sorted: a champion trained on older features still
+        scores.
     """
 
     parameter: str
@@ -99,6 +108,7 @@ class ResolvedScoringSet:
     model_parameter: str
     model: str
     features: tuple[FeatureJoin, ...]
+    pointed: tuple[str, ...] = ()
 
     def tables(self) -> tuple[str, ...]:
         """Name every table the scoring set may read.
@@ -106,9 +116,11 @@ class ResolvedScoringSet:
         Returns
         -------
         tuple of str
-            The spine and the feature tables, sorted, each once.
+            The spine, the feature tables and the pointed versions' tables, sorted, each once.
         """
-        return tuple(sorted({self.spine, *(feature.table for feature in self.features)}))
+        return tuple(
+            sorted({self.spine, *(feature.table for feature in self.features), *self.pointed})
+        )
 
 
 def _spine_problem(
@@ -350,3 +362,36 @@ def with_scoring_set_reads(
         references = tuple(sorted({*asset.references, *tables}))
         widened.append(dataclasses.replace(asset, references=references))
     return widened
+
+
+def with_pointed_tables(
+    scoring: ResolvedScoringSet,
+    versions: Sequence[int],
+    version_tables: Callable[[int], Sequence[str]],
+    readable: Callable[[str], bool],
+) -> ResolvedScoringSet | str:
+    """Add the feature tables of the versions a model input's pointers name to a scoring set.
+
+    Parameters
+    ----------
+    scoring
+        The resolved scoring set.
+    versions
+        The versions the model input's pointers name in the environment (a pointer the
+        environment does not set names none).
+    version_tables
+        The feature tables a version of the model was trained on.
+    readable
+        Whether the deployer may read a table.
+
+    Returns
+    -------
+    ResolvedScoringSet or str
+        The scoring set with `pointed` set; `POINTED_UNREADABLE` when the deployer may not read
+        one of the tables (checked before any text names one).
+    """
+    known = set(scoring.tables())
+    extra = {table for version in versions for table in version_tables(version)} - known
+    if not all(readable(table) for table in extra):
+        return POINTED_UNREADABLE.format(parameter=scoring.parameter, model=scoring.model)
+    return dataclasses.replace(scoring, pointed=tuple(sorted(extra)))

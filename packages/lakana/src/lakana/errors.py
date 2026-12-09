@@ -97,6 +97,16 @@ class LakanaConnectionError(LakanaError):
     """The server could not be reached at all."""
 
 
+class ServerTooOld(LakanaError):
+    """The server is older than this client and refused it (HTTP 400).
+
+    The server compares ``major.minor`` only: it refuses a client whose minor version is
+    newer than its own, because such a client may call routes or send fields the server does
+    not have. The message names both versions and both ways out: upgrade the server, or install
+    the `lakana` of the server's minor version. An older client is never refused.
+    """
+
+
 class QueryFailed(LakanaError):
     """A submitted query run ended in the `FAILED` or `CANCELLED` state.
 
@@ -168,6 +178,11 @@ class RunFailed(LakanaError):
         self.run = run
 
 
+_CODE_TO_ERROR: dict[str, type[LakanaError]] = {
+    "client_newer_than_server": ServerTooOld,
+}
+"""Errors told apart by the body's `code`, before the status is looked at."""
+
 _STATUS_TO_ERROR: dict[int, type[LakanaError]] = {
     401: AuthenticationError,
     403: PermissionDenied,
@@ -225,7 +240,8 @@ def raise_for_response(response: httpx.Response) -> None:
     LakanaError
         Mapped from the response's status code: a known 4xx status raises
         its specific subclass (`AuthenticationError`, `PermissionDenied`,
-        `NotFound`, `Conflict`, `PayloadTooLarge`, `ValidationError`), 5xx
+        `NotFound`, `Conflict`, `PayloadTooLarge`, `ValidationError`), the refusal of a
+        client newer than the server raises `ServerTooOld`, 5xx
         raises `ServerError`, a redirect (3xx) raises the base `LakanaError` with a message that
         says to check the profile's URL, and any other non-2xx status raises the base
         `LakanaError` itself.
@@ -240,7 +256,7 @@ def raise_for_response(response: httpx.Response) -> None:
             status=response.status_code,
         )
     detail, error_type, code = _parse_error_body(response)
-    error_cls = _STATUS_TO_ERROR.get(response.status_code)
+    error_cls = _CODE_TO_ERROR.get(code or "") or _STATUS_TO_ERROR.get(response.status_code)
     if error_cls is None:
         error_cls = ServerError if response.status_code >= 500 else LakanaError
     raise error_cls(

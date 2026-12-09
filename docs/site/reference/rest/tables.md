@@ -24,7 +24,7 @@ Request body (application/json, required): `TableCreate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes | Table name. |
+| `name` | text | yes | Table name. It may not end in two underscores and a word (``x__params``), which Lakana keeps for its own tables. |
 | `schema` | list of `ColumnIn` | yes | Sent as ``schema``: the table's columns, in order, at most 1000. Field ids are assigned `1..n` in this order. |
 | `break_glass_reason` | text or null | no | Write to a protected environment outside a run; needs `MANAGE_ENVIRONMENT`, audited. |
 
@@ -710,7 +710,7 @@ Request body (application/json, required): `UndropIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `new_name` | text or null | no | Restore it under this name in the same namespace, for when a table of its own name exists now; `null` (the default) restores it under the name it had. |
+| `new_name` | text or null | no | Restore it under this name in the same namespace, for when a table of its own name exists now; `null` (the default) restores it under the name it had. It follows the rules of a new name: no dot, and no two underscores and a word at the end, among others. |
 | `break_glass_reason` | text or null | no | Write to a protected environment outside a run; needs `MANAGE_ENVIRONMENT`, audited. |
 
 Answers:
@@ -924,7 +924,7 @@ Request body (application/json, required): `ExternalTableCreate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes | Table name. |
+| `name` | text | yes | Table name. It may not end in two underscores and a word (``x__params``), which Lakana keeps for its own tables. |
 | `location_pattern` | text | yes | A pattern shaped `"raw/<dir...>/<basename-glob>"`. The directory part is this table's exclusive claim within the environment; the final component is a basename-only glob matched against direct children of that directory only. |
 | `format` | text | yes | `"parquet"`, `"csv"`, or `"json"`. |
 | `break_glass_reason` | text or null | no | Write to a protected environment outside a run; needs `MANAGE_ENVIRONMENT`, audited. |
@@ -967,7 +967,7 @@ Parameters:
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table name. |
 | `source` | query | no | list of text or null | Dotted names of the tables the rows came from. |
-| `source_version` | query | no | list of text or null | ``&lt;version&gt;:&lt;dotted name&gt;`` for each source that is an artifact, when the task read a specific version; the edge records it instead of the current one. A malformed value is a 422 before the body is read. |
+| `source_version` | query | no | list of text or null | ``&lt;version&gt;:&lt;dotted name&gt;`` for each artifact version the task read, when it read specific ones; each gets an edge instead of the current version. A malformed value is a 422 before the body is read. |
 | `expected_snapshot_id` | query | no | text or null | The table's current snapshot as the caller read it, or `none`; the write commits only while that still holds (409 otherwise). |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
 
@@ -1011,7 +1011,7 @@ Parameters:
 | `name` | path | yes | text | Table name. |
 | `evolve_schema` | query | no | true or false | Let the table adopt the upload's schema. |
 | `source` | query | no | list of text or null | Dotted names of the tables the rows came from. |
-| `source_version` | query | no | list of text or null | ``&lt;version&gt;:&lt;dotted name&gt;`` for each source that is an artifact, when the task read a specific version; the edge records it instead of the current one. A malformed value is a 422 before the body is read. |
+| `source_version` | query | no | list of text or null | ``&lt;version&gt;:&lt;dotted name&gt;`` for each artifact version the task read, when it read specific ones; each gets an edge instead of the current version. A malformed value is a 422 before the body is read. |
 | `expected_snapshot_id` | query | no | text or null | The table's current snapshot as the caller read it, or `none`; the write commits only while that still holds (409 otherwise). On replace, `none` also creates a missing table from the upload. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |
 
@@ -1061,7 +1061,7 @@ Request body (application/json, required): `TableUploadIn`
 | `expected_snapshot_id` | text or null | no | The table's current snapshot as the caller read it, or ``none``; the commit writes only while that still holds. ``none`` on a missing table creates it at the commit. |
 | `evolve_schema` | true or false | no | Let the table adopt the parts' schema at the commit. |
 | `sources` | list of text | no | Dotted names of the tables the rows came from; each must exist and be readable. |
-| `source_versions` | mapping of text to whole number | no | The version of each source that is an artifact, by dotted name, when the rows were computed from a specific one. |
+| `source_versions` | mapping of text to whole number or list of whole number | no | The version of each source that is an artifact, by dotted name, when the rows were computed from a specific one; a list of versions when they were computed from several (a scoring asset that shadow-scores a challenger). |
 | `break_glass_reason` | text or null | no | Write to a protected environment outside a run: 10-500 characters, needs `MANAGE_ENVIRONMENT`, audited at the commit. |
 
 Answers:
@@ -1201,7 +1201,7 @@ Parameters:
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table name. |
 | `source` | query | no | list of text or null | Dotted names of the tables the rows came from. |
-| `source_version` | query | no | list of text or null | ``&lt;version&gt;:&lt;dotted name&gt;`` for each source that is an artifact, when the task read a specific version; the edge records it instead of the current one. A malformed value is a 422 before the body is read. |
+| `source_version` | query | no | list of text or null | ``&lt;version&gt;:&lt;dotted name&gt;`` for each artifact version the task read, when it read specific ones; each gets an edge instead of the current version. A malformed value is a 422 before the body is read. |
 | `expected_snapshot_id` | query | no | text or null | The table's current snapshot as the caller read it, or `none`; the merge commits only while that still holds (409 otherwise). `none` also creates a missing table from the rows. |
 | `key` | query | yes | list of text | The columns that identify a row; repeat the parameter for a key of several columns. |
 | `break_glass_reason` | query | no | text or null | Why the protection of a protected environment is broken, up to 500 characters; recorded in the audit log. Only a protected environment needs it. |

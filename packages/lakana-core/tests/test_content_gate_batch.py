@@ -552,7 +552,7 @@ def test_the_manifest_names_skip_what_is_not_a_name() -> None:
 
 
 def test_a_training_or_scoring_set_of_an_unreadable_table_is_hidden(session: Session) -> None:
-    """The tables a training set, a scoring set or a pin name are hidden with the references."""
+    """What names a training set's, a scoring set's or a model input's tables hides with them."""
     _world(session)
     version = _with_sql(session)
     [asset] = version.manifest_json["assets"]
@@ -560,6 +560,8 @@ def test_a_training_or_scoring_set_of_an_unreadable_table_is_hidden(session: Ses
         "training_sets": {"train": {"spine": "silver.secret", "time": "t", "features": []}},
         "scoring_sets": {"rows": {"spine": "silver.secret", "time": None, "features": []}},
         "model_pins": {"model": 7},
+        "model_selectors": {"model": {"act": "champion", "version": None, "shadow": []}},
+        "predictions": {"model": "model", "columns": {"version": "v"}},
     }
     version.manifest_json = {
         **version.manifest_json,
