@@ -11,9 +11,9 @@ step that needs the network, and passed as `LAKANA_TEST_WHEELHOUSE=DIR`.
 Without the variable this module is skipped (in CI it fails instead: there
 the step is part of the job, so a missing variable is a broken job).
 
-The stack lives in `python_asset_stack.py`; the models, artifacts, checks and
-table-kind tests are in `test_python_assets_models_integration.py`, so that CI
-runs the two files in two jobs side by side (#1005).
+The stack lives in `python_asset_stack.py`; the model, artifact and batched
+scoring tests are in `test_python_assets_models_integration.py`, so that CI
+runs the two files in two jobs side by side, about eight minutes each (#1005).
 """
 
 from __future__ import annotations
@@ -21,10 +21,12 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import importlib.util
+import json
 import os
 import sys
 import threading
 import time
+import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
@@ -37,15 +39,21 @@ from sqlalchemy.orm import Session
 import lakana
 from lakana.errors import NotFound, QueryFailed
 from lakana.errors import PermissionDenied as SdkPermissionDenied
+from lakana_core.catalog.service import Rollback
 from lakana_core.models import (
     AttemptOutcome,
+    AuditEvent,
+    AuditEventType,
     Environment,
     QueryRun,
+    RollbackOutcome,
     TaskRun,
 )
 from lakana_core.projects.lockfile import used_indexes
 from lakana_core.projects.package_indexes import registered_indexes
 from lakana_core.projects.package_sources import KnownSources
+from lakana_core.runs.checks import ROLLBACK_SENTENCES, results_of_task, verdict
+from lakana_core.runs.checks import failure_message as check_failure_message
 from lakana_worker.index_credentials import resolve_index_access
 from lakana_worker.runners import PythonTask, Runner, RunOutcome, StopSignal
 from lakana_worker.venvs import acquire
@@ -57,6 +65,8 @@ from tests.python_asset_helpers import (
 )
 from tests.python_asset_stack import (
     GROUP_PACKAGE,
+    RUN_SECONDS,
+    TRAINING_SET_EXAMPLE,
     Project,
     Stack,
     deploy_project,
@@ -1013,3 +1023,474 @@ def test_a_project_that_names_another_host_gives_that_host_no_credential(
         assert indexes.other.credentials_received == []
         assert len(indexes.registered.server.seen) == asked_registered
         assert fixture.PASSWORD.encode() not in b"".join(output)
+
+
+_WIDE_TIMEOUT = 25
+"""Attempt 1's whole budget: the process starts, reads its input and replaces the table within
+it, and then its timeout ends it while the reply is held."""
+
+_WIDE = f'''\
+import polars as pl
+from lakana import asset
+
+
+@asset(inputs={{"events": "bronze.events"}}, retries=1, timeout="{_WIDE_TIMEOUT}s")
+def wide(events: pl.DataFrame) -> pl.DataFrame:
+    """Every event; the check of this table refuses the id 2."""
+    return events
+'''
+
+
+def test_a_second_attempts_failed_check_sets_the_table_back_to_before_the_first_attempt(
+    stack: Stack, wheelhouse: Path
+) -> None:
+    """The baseline of a Python asset with a check, with the real harness process.
+
+    Attempt 1 replaces the table and is then killed by its own timeout: the answer to its
+    upload is held back, so the write is committed and the process never learns it. Attempt 2
+    replaces the table again and its check fails. The table must go back to what it was
+    before the task run, not to what attempt 1 left, and nothing downstream is built.
+    """
+    project = deploy_project(
+        stack,
+        wheelhouse,
+        {
+            "assets/silver/wide.py": _WIDE,
+            "assets/gold/after_wide.sql": "SELECT count(*) AS n FROM silver.wide\n",
+            "checks/silver/wide/no_twos.sql": "SELECT id FROM silver.wide WHERE id = 2\n",
+        },
+        existing={"silver.wide": [7, 8]},
+    )
+    admin, env = stack.admin, project.environment
+    before = admin.tables.get(env, "silver.wide").snapshot_id
+    assert before is not None
+    stack.hold.arm("wide", seconds=_WIDE_TIMEOUT + 30)
+    run = admin.runs.start(env, project.repository)
+    during: list[tuple[int | None, int | None]] = []
+
+    def look_while_the_reply_is_held() -> None:
+        """Read the table and the task run's tip once attempt 1's upload is committed.
+
+        Its reply is still held then, so the process has not learned of its write, and
+        nothing has been rolled back. Read on a client and a session of this thread's own.
+        """
+        if not stack.hold.held.wait(RUN_SECONDS):
+            return
+        with lakana.Client(stack.url, TOKEN, timeout=60.0) as other, Session(stack.db) as session:
+            tip = session.scalars(
+                select(TaskRun.own_snapshot_id).where(
+                    TaskRun.run_id == uuid.UUID(run.id), TaskRun.asset == "silver.wide"
+                )
+            ).one()
+            during.append((other.tables.get(env, "silver.wide").snapshot_id, tip))
+
+    watcher = threading.Thread(target=look_while_the_reply_is_held, daemon=True)
+    watcher.start()
+    try:
+        finished = stack.finish(env, run.id)
+    finally:
+        stack.hold.release.set()
+        stack.hold.held.set()  # lets the watcher end if the upload was never held
+        watcher.join(timeout=60)
+    assert not watcher.is_alive()
+    assert stack.hold.status == 200, (
+        f"attempt 1 did not replace silver.wide within its {_WIDE_TIMEOUT} s timeout: the "
+        f"reply the test holds back answered {stack.hold.status} (None: no replace arrived), "
+        "so the case under test never happened. The attempts and the task's log say why. "
+        f"Run: {finished}. Attempts: "
+        + "; ".join(
+            f"{a.attempt} {a.outcome} {a.failure_code}: {a.error_message}"
+            for a in task_attempts(stack, run.id, "silver.wide")
+        )
+        + f". Log:\n{stack.admin.runs.log(env, run.id, 'silver.wide').text}"
+    )
+    # Attempt 1 really committed: while its reply was held the table was at a new snapshot,
+    # and that snapshot was the tip of the task run's own writes.
+    ((first_snapshot, first_tip),) = during
+    assert first_snapshot not in (None, before) and first_tip == first_snapshot
+
+    assert finished.status == "failed", finished
+    attempts = task_attempts(stack, run.id, "silver.wide")
+    assert [a.outcome for a in attempts] == [AttemptOutcome.TIMED_OUT, AttemptOutcome.FAILED]
+    with Session(stack.db) as session:
+        row = session.scalars(
+            select(TaskRun).where(
+                TaskRun.run_id == uuid.UUID(run.id), TaskRun.asset == "silver.wide"
+            )
+        ).one()
+        # The baseline was recorded once, before the first process, and stays. The rollback
+        # landed, so it cleared the stamp and the tip of the task run's own writes with it.
+        assert (row.baseline_snapshot_id, row.baseline_publishes) == (before, False)
+        assert (row.written_table_id, row.written_snapshot_after, row.own_snapshot_id) == (
+            None,
+            None,
+            None,
+        )
+        rolled = session.scalars(
+            select(AuditEvent).where(
+                AuditEvent.event_type == AuditEventType.TABLE_ROLLED_BACK,
+                AuditEvent.securable_environment == env,
+            )
+        ).all()
+        details = [dict(event.detail) for event in rolled]
+        expected = check_failure_message(
+            verdict(results_of_task(session, row.id)).blocking,
+            table="silver.wide",
+            run_id=row.run_id,
+            environment=env,
+            rollback=Rollback(RollbackOutcome.ROLLED_BACK),
+        )
+    task = next(t for t in finished.tasks if t.asset == "silver.wide")
+    assert (task.status, task.attempt, task.error_message) == ("failed", 2, expected)
+    assert expected.startswith(
+        "Check `silver.wide/no_twos` failed: 1 row (checks/silver/wide/no_twos.sql). "
+        + ROLLBACK_SENTENCES[RollbackOutcome.ROLLED_BACK]
+    )
+    (result,) = admin.checks.for_run(env, run.id)
+    assert (result.outcome, result.failing_rows, result.rollback_outcome) == (
+        "failed",
+        1,
+        "rolled_back",
+    )
+    # What was set back is attempt 2's snapshot (the one its check read), a third one:
+    # neither the table before the run nor what attempt 1 left.
+    second_snapshot = result.checked_snapshot_id
+    assert second_snapshot not in (None, before, first_snapshot)
+    assert [(d["outcome"], d["before"], d["after"]) for d in details] == [
+        ("rolled_back", before, second_snapshot)
+    ]
+    assert admin.tables.get(env, "silver.wide").snapshot_id == before
+
+    assert stack.sql("SELECT id FROM silver.wide ORDER BY id", env) == [{"id": 7}, {"id": 8}]
+    below = next(t for t in finished.tasks if t.asset == "gold.after_wide")
+    assert (below.status, below.attempt) == ("upstream_failed", 0)
+    with pytest.raises(NotFound):
+        admin.tables.get(env, "gold.after_wide")
+
+
+_APPEND_LOG = '''\
+import polars as pl
+from lakana import asset
+
+
+@asset(inputs={"events": "bronze.events"}, write="append", watermark="id")
+def orders_log(events: pl.DataFrame, ctx) -> pl.DataFrame:
+    """Every event once: only the rows past the table's watermark."""
+    return events.filter(pl.col("id") > ctx.watermark(default=0))
+'''
+
+_MERGE_LATEST = '''\
+import polars as pl
+from lakana import asset
+
+
+@asset(inputs={"events": "bronze.events"}, write="merge", key=["id"])
+def latest(events: pl.DataFrame) -> pl.DataFrame:
+    """One row per event, with the number of events the run saw."""
+    return events.with_columns(seen=pl.lit(events.height, dtype=pl.Int64))
+'''
+
+
+def test_python_assets_append_past_the_watermark_and_merge_on_their_key(
+    stack: Stack, wheelhouse: Path
+) -> None:
+    """Three runs with the real harness: create, append the new row, find nothing and write nothing.
+
+    The merge asset runs beside it: its second run updates the rows it wrote and adds the new one.
+    """
+    project = deploy_project(
+        stack,
+        wheelhouse,
+        {"assets/bronze/orders_log.py": _APPEND_LOG, "assets/silver/latest.py": _MERGE_LATEST},
+    )
+    admin, env = stack.admin, project.environment
+    log_rows = "SELECT id FROM bronze.orders_log ORDER BY id"
+    latest_rows = "SELECT id, seen FROM silver.latest ORDER BY id"
+
+    stack.succeed(env, admin.runs.start(env, project.repository).id)
+    assert stack.sql(log_rows, env) == [{"id": 1}, {"id": 2}]
+    assert stack.sql(latest_rows, env) == [{"id": 1, "seen": 2}, {"id": 2, "seen": 2}]
+
+    admin.tables.append(env, "bronze.events", pa.table({"id": pa.array([3], pa.int64())}))
+    second = admin.runs.start(env, project.repository)
+    stack.succeed(env, second.id)
+    assert stack.sql(log_rows, env) == [{"id": 1}, {"id": 2}, {"id": 3}]
+    assert stack.sql(latest_rows, env) == [
+        {"id": 1, "seen": 3},
+        {"id": 2, "seen": 3},
+        {"id": 3, "seen": 3},
+    ]
+    appended = admin.runs.log(env, second.id, "bronze.orders_log").text
+    assert "write mode: append" in appended
+    assert "watermark: long:2" in appended
+    assert "rows: 1" in appended
+    merged = admin.runs.log(env, second.id, "silver.latest").text
+    assert "write mode: merge" in merged
+    assert "rows: 3" in merged  # two updated, one inserted
+
+    snapshot = admin.tables.get(env, "bronze.orders_log").snapshot_id
+    third = admin.runs.start(env, project.repository)
+    stack.succeed(env, third.id)
+    assert admin.tables.get(env, "bronze.orders_log").snapshot_id == snapshot
+    assert stack.sql(log_rows, env) == [{"id": 1}, {"id": 2}, {"id": 3}]
+    nothing = admin.runs.log(env, third.id, "bronze.orders_log").text
+    assert "watermark: long:3" in nothing
+    assert "rows: 0" in nothing
+    assert "snapshot:" not in nothing
+
+
+_HISTORY_DIM = '''\
+import polars as pl
+from lakana import asset
+
+
+@asset(
+    inputs={"events": "bronze.events"},
+    kind="dimension",
+    grain="One row per event and version of its count.",
+    key="id",
+    write="history",
+    close_missing=True,
+)
+def dim_event(events: pl.DataFrame) -> pl.DataFrame:
+    """Each event with the number of events the run saw, without event 1 once there are three."""
+    seen = events.with_columns(seen=pl.lit(events.height, dtype=pl.Int64))
+    return seen.filter(pl.col("id") != 1) if events.height > 2 else seen
+'''
+
+
+def test_a_python_history_asset_opens_closes_and_closes_missing_keys(
+    stack: Stack, wheelhouse: Path
+) -> None:
+    """Two runs with the real harness over REST: open, then change, add and close a missing key."""
+    project = deploy_project(stack, wheelhouse, {"assets/silver/dim_event.py": _HISTORY_DIM})
+    admin, env = stack.admin, project.environment
+    versions = "SELECT id, seen, is_current FROM silver.dim_event ORDER BY id, valid_from"
+
+    stack.succeed(env, admin.runs.start(env, project.repository).id)
+    assert stack.sql(versions, env) == [
+        {"id": 1, "seen": 2, "is_current": True},
+        {"id": 2, "seen": 2, "is_current": True},
+    ]
+
+    admin.tables.append(env, "bronze.events", pa.table({"id": pa.array([3], pa.int64())}))
+    second = admin.runs.start(env, project.repository)
+    stack.succeed(env, second.id)
+    assert stack.sql(versions, env) == [
+        {"id": 1, "seen": 2, "is_current": False},  # missing from the result: closed
+        {"id": 2, "seen": 2, "is_current": False},
+        {"id": 2, "seen": 3, "is_current": True},
+        {"id": 3, "seen": 3, "is_current": True},
+    ]
+    assert "write mode: history" in admin.runs.log(env, second.id, "silver.dim_event").text
+
+
+_CRM_PASSWORD = "crm-e2e-s3cr3t"
+
+_CRM_ROWS = '''\
+import polars as pl
+from lakana import asset
+from lakana.ingest import connections
+
+
+@asset(connections=["crm-db"])
+def crm_rows() -> pl.DataFrame:
+    """Fetch the declared connection, print its password, and record what it said."""
+    crm = connections.get("crm-db")
+    print("password:", crm.secret["password"])
+    print("secret:", crm.secret)
+    return pl.DataFrame({"host": [crm.address["host"]], "kind": [crm.kind]})
+'''
+
+
+def test_a_python_asset_declaring_a_connection_records_it_in_lineage(
+    stack: Stack, wheelhouse: Path
+) -> None:
+    """Deploy, run with the real harness: the task fetches its secret, the log hides it.
+
+    The write records the declared connection as a source; the admin sees it in lineage.
+    """
+    admin, env = stack.admin, unique_name()
+    stack.services.environment(admin, env)
+    admin.connections.create(
+        env,
+        "crm-db",
+        kind="postgresql",
+        address={"host": "db.example.com", "database": "crm"},
+        settings={"user": "reader"},
+        secret_values={"password": _CRM_PASSWORD},
+    )
+    project = deploy_project(
+        stack, wheelhouse, {"assets/bronze/crm_rows.py": _CRM_ROWS}, environment=env
+    )
+
+    run = admin.runs.start(env, project.repository)
+    stack.succeed(env, run.id)
+
+    assert stack.sql("SELECT host, kind FROM bronze.crm_rows", env) == [
+        {"host": "db.example.com", "kind": "postgresql"}
+    ]
+    log = admin.runs.log(env, run.id, "bronze.crm_rows").text
+    assert "password: ***" in log
+    assert "secret: {'password': '***'}" in log
+    assert _CRM_PASSWORD not in log
+    lineage = admin.tables.lineage(env, "bronze.crm_rows")
+    (node,) = [n for n in lineage.nodes if n.kind == "CONNECTION"]
+    assert (node.name, node.connection_kind, node.dropped) == ("crm-db", "postgresql", False)
+    with Session(stack.db) as session:
+        fetched = session.execute(
+            select(AuditEvent).where(
+                AuditEvent.event_type == AuditEventType.CONNECTION_CREDENTIAL_FETCHED,
+                AuditEvent.securable_environment == env,
+            )
+        ).scalar_one()
+    assert fetched.detail["asset"] == "bronze.crm_rows"
+    assert _CRM_PASSWORD not in json.dumps(fetched.detail)
+
+
+_TRAINING_FRAME = (
+    "SELECT customer_id, CAST(as_of AS VARCHAR) AS as_of, revenue "
+    "FROM gold.churn_training_frame ORDER BY ALL"
+)
+"""The training frame's spine columns and its one feature, in a fixed order."""
+
+
+@pytest.fixture
+def training(stack: Stack, wheelhouse: Path) -> Project:
+    """Deploy the example's project: orders, a feature table, a spine and a training set.
+
+    Parameters
+    ----------
+    stack
+        The stack.
+    wheelhouse
+        The offline wheel directory.
+
+    Returns
+    -------
+    Project
+        The deployed project, in an environment of its own, not run yet.
+    """
+    files = {
+        path.relative_to(TRAINING_SET_EXAMPLE).as_posix(): path.read_text()
+        for path in sorted((TRAINING_SET_EXAMPLE / "assets").rglob("*"))
+        if path.is_file()
+    }
+    return deploy_project(stack, wheelhouse, files)
+
+
+def _training_frame(stack: Stack, env: str) -> list[tuple[object, ...]]:
+    """Read the training frame as (customer, spine time, revenue) rows.
+
+    Parameters
+    ----------
+    stack
+        The stack.
+    env
+        The environment.
+
+    Returns
+    -------
+    list of tuple
+        The rows, ordered.
+    """
+    return [
+        (row["customer_id"], row["as_of"], row["revenue"])
+        for row in stack.sql(_TRAINING_FRAME, env)
+    ]
+
+
+@pytest.mark.integration
+def test_a_training_set_sees_no_value_from_after_its_time(stack: Stack, training: Project) -> None:
+    """The real query path runs the point-in-time read: each spine row sees its past only.
+
+    A day's revenue is known at the midnight after it. C-1's revenue of 01-09, known at 01-10
+    00:00, is seen at 01-10 (a time is inclusive) and still at 02-10; the revenue of 02-10, known
+    only at 02-11, is not seen at 02-10. C-2 has no revenue and keeps its row. The frame's lineage
+    names the spine and the feature table it was read from.
+    """
+    admin, env = stack.admin, training.environment
+    stack.succeed(env, admin.runs.start(env, training.repository).id)
+    assert _training_frame(stack, env) == [
+        ("C-1", "2026-01-10", 20.0),
+        ("C-1", "2026-02-10", 20.0),
+        ("C-2", "2026-01-10", None),
+    ]
+    lineage = admin.tables.lineage(env, "gold.churn_training_frame")
+    by_id = {node.id: node.name for node in lineage.nodes}
+    assert {by_id[e.source_id] for e in lineage.edges if e.target_id == lineage.root_id} == {
+        "gold.churn_spine",
+        "gold.customer_revenue",
+    }
+
+
+@pytest.mark.integration
+def test_a_training_set_reads_as_the_run_principal(stack: Stack, training: Project) -> None:
+    """A mask the run principal has applies; without read on a feature table the read fails.
+
+    After a first run builds the tables, the run's principal `etl` sees
+    `gold.customer_revenue.revenue` masked, so the frame holds the masked value. Then `etl`
+    keeps only what the frame's task needs besides that table (read on the spine, write on the
+    frame): the task fails reading its training set, at phase `inputs`, and the frame is not
+    written again.
+    """
+    admin, env, repo = stack.admin, training.environment, training.repository
+    stack.succeed(env, admin.runs.start(env, repo).id)  # a mask needs its table to exist
+    account = "etl-" + env
+    admin.principals.create(account, "SERVICE_ACCOUNT")
+    everything = admin.grants.grant(
+        principal=account, role="DATA_ENGINEER", kind="ENVIRONMENT", environment=env
+    )
+    admin.column_masks.create(
+        principal=account,
+        environment=env,
+        namespace="gold",
+        table="customer_revenue",
+        column="revenue",
+        expression="0",
+    )
+    admin.deployments.set_run_as(env, repo, account)
+    try:
+        stack.succeed(env, admin.runs.start(env, repo).id)
+        assert _training_frame(stack, env) == [
+            ("C-1", "2026-01-10", 0.0),
+            ("C-1", "2026-02-10", 0.0),
+            ("C-2", "2026-01-10", None),
+        ]
+        snapshot = admin.tables.get(env, "gold.churn_training_frame").snapshot_id
+
+        admin.grants.revoke(everything.id)
+        admin.grants.grant(
+            principal=account, action="SUBMIT_QUERY", kind="ENVIRONMENT", environment=env
+        )
+        for table, role in (("churn_spine", "VIEWER"), ("churn_training_frame", "DATA_ENGINEER")):
+            admin.grants.grant(
+                principal=account,
+                role=role,
+                kind="TABLE",
+                environment=env,
+                namespace="gold",
+                table=table,
+            )
+        run = admin.runs.start(env, repo, select=["gold.churn_training_frame"])
+        finished = stack.finish(env, run.id)
+    finally:
+        admin.deployments.clear_run_as(env, repo)
+    assert finished.status == "failed"
+    (task,) = finished.tasks
+    assert task.status == "failed"
+    # The text of a failure at phase `inputs`: the harness names the parameter and its tables,
+    # and the server's refusal, which does not say which table it refused.
+    assert task.error_message == (
+        "reading input 'train' (training set of gold.churn_spine, gold.customer_revenue) failed: "
+        "Resolving the tables this query reads failed (PermissionDenied). The run's principal "
+        "needs READ_TABLE on each of these tables, and each must be named in the training set: "
+        "ask an administrator of the environment to grant READ_TABLE on the table it may not "
+        "read (lakana grant create), or remove that table from the training set."
+    ), task.error_message
+    # #897: the harness flags the refused read, so the worker records `permission_denied`, not
+    # `build_failed`; the class names the phase's error, and the refusal is not retried.
+    assert task.failure is not None, task
+    assert (task.failure.code, task.failure.error_type) == ("permission_denied", "InputError")
+    assert len(task_attempts(stack, run.id, "gold.churn_training_frame")) == 1
+    assert admin.tables.get(env, "gold.churn_training_frame").snapshot_id == snapshot

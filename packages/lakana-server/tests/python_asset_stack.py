@@ -79,6 +79,10 @@ at most that long after its deadline.
 """
 
 
+TRAINING_SET_EXAMPLE = Path(__file__).resolve().parents[3] / "docs/examples/training-set/project"
+"""The project of the tested example "Build a training set"; the tests deploy its assets."""
+
+
 def wheelhouse_directory() -> Path:
     """Return the offline wheel directory, or skip the module without one.
 

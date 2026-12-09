@@ -2,7 +2,7 @@
 
 A task attempt and its bound token are set up directly in the database
 (`python_asset_helpers.bound_attempt`); the fetch of a real Python asset is in
-`test_python_assets_models_integration.py`.
+`test_python_assets_integration.py`.
 """
 
 from __future__ import annotations

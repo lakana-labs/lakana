@@ -2119,8 +2119,8 @@ server (uvicorn on a loopback port, `python_asset_helpers.serving`) on Postgres 
 - `test_python_assets_integration.py` and `test_python_assets_models_integration.py` run the
   real `uv` and the real harness in one in-process worker each (the stack, the deploy helper and
   the hold middleware are in `tests/python_asset_stack.py`; each module starts its own stack).
-  The second holds the models, artifacts, checks, table kinds, connections, training sets and
-  batched scoring; the first the rest. Its packages come from a wheel directory, never from an index:
+  The second holds the models, artifacts and batched scoring; the first the rest, split by the
+  junit times of the first two-shard run (about 470 and 480 s of tests). Its packages come from a wheel directory, never from an index:
   `scripts/build_wheelhouse.sh DIR` builds the `lakana` wheel of the working tree and downloads
   the locked wheels of `lakana[assets]`, checked against the hashes in `uv.lock`
   (`--require-hashes`). That is the only step that needs the network, and only for wheels the

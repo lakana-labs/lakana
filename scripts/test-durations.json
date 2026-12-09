@@ -500,6 +500,8 @@
  "packages/lakana-server/tests/test_oidc_keycloak_integration.py": 43.93,
  "packages/lakana-server/tests/test_picture_routes.py": 19.59,
  "packages/lakana-server/tests/test_projects_deploy_integration.py": 27.0,
+ "packages/lakana-server/tests/test_python_assets_integration.py": 467.25,
+ "packages/lakana-server/tests/test_python_assets_models_integration.py": 486.65,
  "packages/lakana-server/tests/test_query_process_integration.py": 23.79,
  "packages/lakana-server/tests/test_readiness.py": 0.44,
  "packages/lakana-server/tests/test_readyz.py": 3.78,
