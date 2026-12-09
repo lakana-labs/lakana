@@ -336,3 +336,13 @@ def test_columns_without_values_are_judged_on_nulls() -> None:
         "reason": "too_few_rows",
         "kind": "number",
     }
+
+
+def test_sides_with_different_values_are_judged_on_nulls() -> None:
+    ranged = _number(_normal(0.0))
+    ranked = ColumnProfile(
+        name="amount", kind="number", rows=1_000, nulls=0, counts_only=False,
+        top=tuple((str(i), 50) for i in range(20)), other=0,
+    )  # fmt: skip
+    judgement = judge_column(ranged, ranked)
+    assert (judgement.state, judgement.measure, judgement.psi) == ("ok", "null_rate", None)
