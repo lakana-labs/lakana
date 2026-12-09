@@ -1,0 +1,581 @@
+"""Named pointers to model versions: what a deploy checks, moves and records.
+
+A project names versions of the models it trains per environment in `lakana.yaml`
+(`environments.<env>.models.pointers`, `project_config.ModelsConfig.pointers`). A deploy of that
+project checks them (`DeployService.pointer_issues` before the record; `_record_pointers` again
+under each pointed model's artifact lock, inside the record's transaction) and records every move
+in `ml_model_pointers`, with one `MODEL_POINTER_MOVED` audit event each (`apply_pointers`). A
+deploy takes the pointers only from the `lakana.yaml` of the commit being recorded, never from a
+manifest a client sends; a rollback restores those its target's own deploy recorded.
+"""
+
+from __future__ import annotations
+
+import enum
+import uuid
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from lakana_core.artifacts.store import lock_artifact
+from lakana_core.audit.service import AuditService
+from lakana_core.auth import PrincipalRef, Securable
+from lakana_core.catalog.identity import resolve_table_id
+from lakana_core.identifiers import NamespacePath, TableRef
+from lakana_core.models import (
+    ArtifactVersion,
+    AuditEventType,
+    JobVersion,
+    MlModelPointer,
+    MlModelVersion,
+    Namespace,
+    Table,
+)
+from lakana_core.projects.issues import ProjectIssue
+
+POINTER_NOT_TRAINED_HERE = (
+    "Pointer `{pointer}` names `{model}`, which no asset of this repository trains; set pointers "
+    "in the repository that trains it."
+)
+"""A pointer on a model the deployed project does not declare with ``output="model"``."""
+POINTER_VERSION_MISSING = (
+    "Pointer `{pointer}` of `{model}` names version {version}, which {environment} does not have "
+    "as a live model version; `lakana model version list {model} --env {environment}` shows which "
+    "exist."
+)
+"""A pointer to a version that is missing, deleted or a plain artifact version (or that the
+deployer may not read: the same words)."""
+SAME_VERSION_TWICE = (
+    "Pointers {pointers} of `{model}` all name version {version} in {environment}; each is "
+    "recorded, and a scoring asset that reads more than one of them scores with that version "
+    "more than once."
+)
+"""The warning for two pointers of one model on one version, as just after a promotion."""
+
+_CONFIG = "lakana.yaml"
+
+
+class PointerChange(enum.StrEnum):
+    """What a deploy did to one pointer.
+
+    An open list (#964): a reader keeps a value it does not know.
+    """
+
+    SET = "set"
+    """The pointer did not stand before; now it names a version."""
+    MOVED = "moved"
+    """The pointer named another version before."""
+    REMOVED = "removed"
+    """The pointer is gone: `lakana.yaml` no longer names it, or its model left the project."""
+    CLAIMED = "claimed"
+    """The pointer stays on its version, and is now set by the deploying repository: another
+    repository set it before (the model changed repository). From then on only this repository
+    moves or removes it."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class PointerMove:
+    """One pointer that a deploy moves.
+
+    Parameters
+    ----------
+    model
+        The model's dotted name.
+    pointer
+        The pointer's name.
+    before
+        The version it named before; `None` when it did not stand.
+    after
+        The version it names now; `None` when it is removed.
+    change
+        `before` and `after` in one word.
+    """
+
+    model: str
+    pointer: str
+    before: int | None
+    after: int | None
+    change: PointerChange
+
+    def to_json(self) -> dict[str, object]:
+        """Write the move as a deploy run stores and answers it.
+
+        Returns
+        -------
+        dict
+            ``{"model", "pointer", "from", "to", "change"}``.
+        """
+        return {
+            "model": self.model,
+            "pointer": self.pointer,
+            "from": self.before,
+            "to": self.after,
+            "change": self.change.value,
+        }
+
+
+def moves_from_json(stored: object) -> tuple[PointerMove, ...]:
+    """Read the moves a deploy run stored (`PointerMove.to_json`).
+
+    Parameters
+    ----------
+    stored
+        `DeployRun.pointer_moves_json`; anything that is not a list of well-formed moves is
+        skipped, entry by entry.
+
+    Returns
+    -------
+    tuple of PointerMove
+        The moves, in their stored order.
+    """
+    moves: list[PointerMove] = []
+    for entry in stored if isinstance(stored, list) else ():
+        try:
+            moves.append(
+                PointerMove(
+                    model=_text(entry["model"]),
+                    pointer=_text(entry["pointer"]),
+                    before=_version(entry["from"]),
+                    after=_version(entry["to"]),
+                    change=PointerChange(entry["change"]),
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+    return tuple(moves)
+
+
+def _text(value: object) -> str:
+    """Check a stored name.
+
+    Parameters
+    ----------
+    value
+        The stored value.
+
+    Returns
+    -------
+    str
+        `value`.
+
+    Raises
+    ------
+    TypeError
+        If it is not a string.
+    """
+    if not isinstance(value, str):
+        raise TypeError(value)
+    return value
+
+
+def _version(value: object) -> int | None:
+    """Check a stored version number.
+
+    Parameters
+    ----------
+    value
+        The stored value.
+
+    Returns
+    -------
+    int or None
+        `value`.
+
+    Raises
+    ------
+    TypeError
+        If it is neither `None` nor a whole number (a boolean is none).
+    """
+    if value is None or (isinstance(value, int) and not isinstance(value, bool)):
+        return value
+    raise TypeError(value)
+
+
+@dataclass(frozen=True, kw_only=True)
+class StandingPointer:
+    """A pointer as it stands in an environment: its open row.
+
+    Parameters
+    ----------
+    model
+        The model's dotted name, as the catalog names it now.
+    row
+        The open row.
+    repository_id
+        The repository whose deploy set it; `None` when that project version is gone.
+    """
+
+    model: str
+    row: MlModelPointer
+    repository_id: uuid.UUID | None
+
+
+def normalized(environment: str, model: str) -> str:
+    """Write a model's dotted name the way the catalog writes it.
+
+    Parameters
+    ----------
+    environment
+        The environment's name.
+    model
+        The dotted name from `lakana.yaml`.
+
+    Returns
+    -------
+    str
+        `TableRef.dotted` of the name.
+    """
+    return TableRef.from_dotted(environment, model).dotted()
+
+
+def model_artifact_id(session: Session, environment: str, model: str) -> uuid.UUID | None:
+    """Find the artifact row of a model's name.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    environment
+        The environment's name.
+    model
+        The model's dotted name.
+
+    Returns
+    -------
+    uuid.UUID or None
+        The id of the table row with that name; `None` when there is none.
+    """
+    ref = TableRef.from_dotted(environment, model)
+    return resolve_table_id(session, environment, ref.namespace.joined(), ref.name)
+
+
+def live_model_version(session: Session, artifact_id: uuid.UUID, version: int) -> bool:
+    """Say whether an artifact has a live version of this number with its training record.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    artifact_id
+        The artifact.
+    version
+        The version.
+
+    Returns
+    -------
+    bool
+        Whether the version exists, is not deleted and is a model version.
+    """
+    found = session.scalar(
+        select(ArtifactVersion.id)
+        .join(MlModelVersion, MlModelVersion.artifact_version_id == ArtifactVersion.id)
+        .where(
+            ArtifactVersion.artifact_id == artifact_id,
+            ArtifactVersion.version == version,
+            ArtifactVersion.deleted_at.is_(None),
+        )
+    )
+    return found is not None
+
+
+def standing_pointers(
+    session: Session, environment: str, environment_id: uuid.UUID
+) -> dict[tuple[str, str], StandingPointer]:
+    """Read every pointer that stands in an environment.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    environment
+        The environment's name.
+    environment_id
+        Its id.
+
+    Returns
+    -------
+    dict
+        ``(model, pointer)`` → the pointer, for every open row.
+    """
+    rows = session.execute(
+        select(MlModelPointer, Namespace.path, Table.name, JobVersion.repository_id)
+        .join(Table, Table.id == MlModelPointer.artifact_id)
+        .join(Namespace, Namespace.id == Table.namespace_id)
+        .outerjoin(JobVersion, JobVersion.id == MlModelPointer.job_version_id)
+        .where(
+            MlModelPointer.environment_id == environment_id,
+            MlModelPointer.replaced_at.is_(None),
+        )
+    ).all()
+    found: dict[tuple[str, str], StandingPointer] = {}
+    for row, path, name, repository_id in rows:
+        model = TableRef(environment, NamespacePath.parse(path), name).dotted()
+        found[model, row.pointer] = StandingPointer(
+            model=model, row=row, repository_id=repository_id
+        )
+    return found
+
+
+def plan_moves(
+    wanted: Mapping[str, Mapping[str, int]],
+    standing: Mapping[tuple[str, str], int],
+    ours: Collection[tuple[str, str]],
+) -> list[PointerMove]:
+    """Work out the moves that make the standing pointers what a deploy wants.
+
+    Parameters
+    ----------
+    wanted
+        Model → pointer → version, from the deploy's `lakana.yaml`, names normalized.
+    standing
+        ``(model, pointer)`` → the version it names now, for every pointer that stands.
+    ours
+        The standing pointers the deploying repository set: those `wanted` leaves out are
+        removed. A pointer another repository set is never removed here; one that `wanted`
+        names on the version it stands on is `claimed`, so a pointer always belongs to the
+        repository whose `lakana.yaml` holds it.
+
+    Returns
+    -------
+    list of PointerMove
+        In model and pointer order; empty when nothing moves.
+    """
+    moves: list[PointerMove] = []
+    for model, pointers in wanted.items():
+        for pointer, version in pointers.items():
+            before = standing.get((model, pointer))
+            if before == version and (model, pointer) in ours:
+                continue
+            if before is None:
+                change = PointerChange.SET
+            elif before == version:
+                change = PointerChange.CLAIMED
+            else:
+                change = PointerChange.MOVED
+            moves.append(
+                PointerMove(
+                    model=model, pointer=pointer, before=before, after=version, change=change
+                )
+            )
+    for model, pointer in ours:
+        if pointer not in wanted.get(model, {}):
+            moves.append(
+                PointerMove(
+                    model=model,
+                    pointer=pointer,
+                    before=standing[model, pointer],
+                    after=None,
+                    change=PointerChange.REMOVED,
+                )
+            )
+    return sorted(moves, key=lambda move: (move.model, move.pointer))
+
+
+def version_issues(
+    session: Session,
+    environment: str,
+    wanted: Mapping[str, Mapping[str, int]],
+    trained: Collection[str],
+    *,
+    readable: Collection[str] | None = None,
+) -> list[ProjectIssue]:
+    """Refuse a pointer on a model the project does not train, or to a version that is not live.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    environment
+        The environment's name.
+    wanted
+        Model → pointer → version, names normalized.
+    trained
+        The models the deployed project declares with ``output="model"``.
+    readable
+        The models the deployer may read; `None` when the caller does not ask (the record, after
+        the check before it asked). A model outside it reads as one without the version.
+
+    Returns
+    -------
+    list of ProjectIssue
+        One per refused pointer, in model and pointer order.
+    """
+    issues: list[ProjectIssue] = []
+    for model in sorted(wanted):
+        artifact_id = model_artifact_id(session, environment, model) if model in trained else None
+        for pointer, version in sorted(wanted[model].items()):
+            said = {"pointer": pointer, "model": model, "version": version}
+            if model not in trained:
+                issues.append(ProjectIssue(_CONFIG, None, POINTER_NOT_TRAINED_HERE.format(**said)))
+            elif (
+                artifact_id is None
+                or (readable is not None and model not in readable)
+                or not live_model_version(session, artifact_id, version)
+            ):
+                issues.append(
+                    ProjectIssue(
+                        _CONFIG,
+                        None,
+                        POINTER_VERSION_MISSING.format(**said, environment=environment),
+                    )
+                )
+    return issues
+
+
+def same_version_warnings(
+    environment: str, wanted: Mapping[str, Mapping[str, int]]
+) -> list[dict[str, object]]:
+    """Warn of two or more pointers of one model on one version.
+
+    Parameters
+    ----------
+    environment
+        The environment's name.
+    wanted
+        Model → pointer → version.
+
+    Returns
+    -------
+    list of dict
+        One ``{"warning", "tables": [model]}`` per model and shared version: stored on the run,
+        it is shown only to a reader who may read the model (`DeployService._stored_warnings`).
+    """
+    warnings: list[dict[str, object]] = []
+    for model in sorted(wanted):
+        by_version: dict[int, list[str]] = {}
+        for pointer, version in wanted[model].items():
+            by_version.setdefault(version, []).append(pointer)
+        for version, pointers in sorted(by_version.items()):
+            if len(pointers) > 1:
+                named = ", ".join(f"`{p}`" for p in sorted(pointers))
+                text = SAME_VERSION_TWICE.format(
+                    pointers=named, model=model, version=version, environment=environment
+                )
+                warnings.append({"warning": text, "tables": [model]})
+    return warnings
+
+
+def normalized_pointers(
+    environment: str, pointers: Mapping[str, Mapping[str, int]]
+) -> dict[str, dict[str, int]]:
+    """Write the models of `lakana.yaml`'s pointers the way the catalog names them.
+
+    Parameters
+    ----------
+    environment
+        The environment's name.
+    pointers
+        Model → pointer → version, as `lakana.yaml` writes them.
+
+    Returns
+    -------
+    dict
+        The same, keyed by `normalized` names.
+    """
+    return {normalized(environment, model): dict(named) for model, named in pointers.items()}
+
+
+def lock_models(
+    session: Session, environment: str, models: Collection[str]
+) -> dict[str, uuid.UUID]:
+    """Take the artifact lock of each model that has an artifact row, in name order.
+
+    A version delete and a commit that prunes take the same lock, so a pointer checked under it
+    cannot name a version deleted before the transaction ends. Name order keeps two callers that
+    lock several models from waiting on each other.
+
+    Parameters
+    ----------
+    session
+        Database session; the locks last until its transaction ends.
+    environment
+        The environment's name.
+    models
+        The dotted names.
+
+    Returns
+    -------
+    dict
+        Name → artifact id, for every model locked.
+    """
+    locked: dict[str, uuid.UUID] = {}
+    for model in sorted(models):
+        artifact_id = model_artifact_id(session, environment, model)
+        if artifact_id is not None and lock_artifact(session, artifact_id):
+            locked[model] = artifact_id
+    return locked
+
+
+def apply_pointers(
+    session: Session,
+    environment: str,
+    environment_id: uuid.UUID,
+    moves: Sequence[PointerMove],
+    *,
+    standing: Mapping[tuple[str, str], StandingPointer],
+    artifact_ids: Mapping[str, uuid.UUID],
+    job_version: JobVersion | None,
+    principal: PrincipalRef,
+    now: datetime,
+) -> None:
+    """Write the moves in the caller's transaction: close each replaced row, open each new one.
+
+    Parameters
+    ----------
+    session
+        Database session; nothing is committed.
+    environment
+        The environment's name.
+    environment_id
+        Its id.
+    moves
+        From `plan_moves`, checked.
+    standing
+        The open rows the moves start from (`standing_pointers`).
+    artifact_ids
+        Model → artifact id, for every model a move sets (`lock_models`).
+    job_version
+        The project version whose deploy moves them; `None` for an undeploy, which only removes.
+    principal
+        Who deploys.
+    now
+        The deploy's time.
+    """
+    for move in moves:
+        if move.before is not None:
+            row = standing[move.model, move.pointer].row
+            row.replaced_at = now
+            row.replaced_by = None if job_version is None else job_version.id
+    session.flush()
+    for move in moves:
+        ref = TableRef.from_dotted(environment, move.model)
+        if move.after is not None:
+            assert job_version is not None  # nosec B101 -- an undeploy only removes
+            session.add(
+                MlModelPointer(
+                    id=uuid.uuid4(),
+                    environment_id=environment_id,
+                    artifact_id=artifact_ids[move.model],
+                    pointer=move.pointer,
+                    version=move.after,
+                    job_version_id=job_version.id,
+                    commit_sha=job_version.commit_sha,
+                    deployed_by=principal.id,
+                    set_at=now,
+                )
+            )
+        AuditService(session).record(
+            principal.id,
+            AuditEventType.MODEL_POINTER_MOVED,
+            securable=Securable.table_scope(environment, ref.namespace, ref.name),
+            detail={
+                **move.to_json(),
+                "commit_sha": None if job_version is None else job_version.commit_sha,
+                "project_version_id": None if job_version is None else str(job_version.id),
+                "principal": principal.name,
+            },
+        )
+    session.flush()

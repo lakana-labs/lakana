@@ -8,7 +8,7 @@ from typing import Annotated, Any
 
 import typer
 
-from lakana._models import Deploy, DeployJobStart, ProjectVersion
+from lakana._models import Deploy, DeployJobStart, PointerMove, ProjectVersion
 from lakana.cli import _output
 from lakana.cli._paging import CURSOR, LIMIT, ORDER, more_results, sort_option
 from lakana.cli._project import find_project_root, is_dirty, project_repo
@@ -131,7 +131,7 @@ def _warn_if_dirty(state: CliState, repository: str) -> None:
 
 
 def _report(state: CliState, deploy: Deploy, verb: str) -> None:
-    """Print a finished run: SHA and diff, then its hints and warnings; or the run as JSON.
+    """Print a finished run: SHA, diff and pointer moves, then hints and warnings; or the JSON.
 
     Parameters
     ----------
@@ -190,6 +190,12 @@ def _report(state: CliState, deploy: Deploy, verb: str) -> None:
             value = _output.inline(defaulted[0]["on_failure"])
             takes = "check takes" if len(defaulted) == 1 else "checks take"
             typer.echo(f"{len(defaulted)} {takes} `on_failure: {value}` from lakana.yaml.")
+    if deploy.pointer_moves:
+        typer.echo("Model pointers:")
+        for move in deploy.pointer_moves:
+            typer.echo(
+                f"  {_output.inline(move.model)} {_output.inline(move.pointer)}: {_moved(move)}"
+            )
     accepted = [start for start in deploy.job_starts if start.outcome in _ACCEPTED]
     if accepted:
         typer.echo("Jobs started after the deploy:")
@@ -217,6 +223,28 @@ _ACCEPTED = frozenset({"started", "waiting"})
 
 _PENDING = "pending"
 """A start the worker has not recorded yet: `lakana deploy --timeout` can stop before it does."""
+
+
+def _moved(move: PointerMove) -> str:
+    """Say where a model pointer went.
+
+    Parameters
+    ----------
+    move
+        The move.
+
+    Returns
+    -------
+    str
+        ``set to 3``, ``3 → 5``, ``3, now set by this repository`` or ``removed (was 3)``.
+    """
+    if move.from_version is not None and move.from_version == move.to_version:
+        return f"{move.to_version}, now set by this repository"
+    if move.from_version is None:
+        return f"set to {move.to_version}"
+    if move.to_version is None:
+        return f"removed (was {move.from_version})"
+    return f"{move.from_version} → {move.to_version}"
 
 
 def _started(start: DeployJobStart) -> str:
@@ -757,10 +785,71 @@ def undeploy(ctx: typer.Context, repo: _REPO = None, env: _ENV = None, yes: _YES
     state = state_of(ctx)
     repository = resolve_repository(repo)
     environment = resolve_environment(state, env)
-    confirm(state, f"Undeploy {repository} from {environment}?", yes)
-    state.client().deployments.undeploy(environment, repository)
+    seen, pointers = _pointer_lines(state, environment, repository)
+    removes = (
+        f" This removes its model pointers ({', '.join(pointers)}); a scoring asset that reads one "
+        "of them by name fails until a deploy sets it again."
+        if pointers
+        else ""
+    )
+    confirm(state, f"Undeploy {repository} from {environment}?{removes}", yes)
+    # The version the question was asked about: a deploy or rollback landing meanwhile is
+    # refused (409) rather than undeployed under a stale list of pointers.
+    state.client().deployments.undeploy(environment, repository, expected_project_version_id=seen)
     _output.done(
         state, f"Undeployed {_output.inline(repository)} from {_output.inline(environment)}"
+    )
+    if pointers and state.output != "json":
+        typer.echo(f"Removed model pointers: {', '.join(pointers)}", err=True)
+
+
+def _pointer_lines(
+    state: CliState, environment: str, repository: str
+) -> tuple[str | None, list[str]]:
+    """Name the model pointers an undeploy removes: those of the current project version.
+
+    The undeploy answers 204 without a body, so the pointers are read before it, from the
+    `models.pointers` its project version recorded, as far as you may read the models. Anything
+    that cannot be read names none.
+
+    Parameters
+    ----------
+    state
+        The CLI state.
+    environment
+        Environment name.
+    repository
+        Repository name.
+
+    Returns
+    -------
+    tuple
+        The current project version's id (`None` when it could not be read), and
+        ``gold.churn_model champion (3)`` per pointer, sorted; empty when there are none.
+    """
+    client = state.client()
+    try:
+        current = next(
+            (d for d in client.deployments.list(environment) if d.repository == repository), None
+        )
+    except LakanaError:
+        return None, []
+    if current is None:
+        return None, []
+    seen = current.project_version_id
+    try:
+        manifest = client.project_versions.get(environment, seen).manifest
+    except LakanaError:
+        return seen, []
+    models = manifest.get("models")
+    pointers = models.get("pointers") if isinstance(models, dict) else None
+    if not isinstance(pointers, dict):
+        return seen, []
+    return seen, sorted(
+        f"{_output.inline(str(model))} {_output.inline(str(name))} ({version})"
+        for model, named in pointers.items()
+        if isinstance(named, dict)
+        for name, version in named.items()
     )
 
 

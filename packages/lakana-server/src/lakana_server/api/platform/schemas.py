@@ -37,6 +37,7 @@ from lakana_core.catalog.writes import MAX_SOURCE_NAME, MAX_SOURCE_VERSIONS
 from lakana_core.connections.kinds import ConnectionKind
 from lakana_core.grants.roles import Role
 from lakana_core.home.attention import AttentionKind
+from lakana_core.ml.pointers import PointerChange
 from lakana_core.models import AuditEventType
 
 
@@ -5036,6 +5037,35 @@ class DeployCredentialOut(BaseModel):
     excused: Literal["inline", "allow"] | None = None
 
 
+class PointerMoveOut(BaseModel):
+    """A model pointer that a deploy moved, or a dry run would move.
+
+    Parameters
+    ----------
+    model
+        The model's dotted name.
+    pointer
+        The pointer's name, such as `champion`.
+    from_version
+        The version it named before; null when it did not stand. Sent as `from`.
+    to_version
+        The version it names after; null when it is removed. Sent as `to`.
+    change
+        `set` (it did not stand), `moved` (it named another version), `claimed` (it stays on
+        its version and now belongs to the deploying repository) or `removed` (`lakana.yaml`
+        no longer names it, or its model left the project); an open list: keep a value you do
+        not know.
+    """
+
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
+
+    model: str
+    pointer: str
+    from_version: int | None = Field(alias="from")
+    to_version: int | None = Field(alias="to")
+    change: PointerChange
+
+
 class DeployJobStartOut(BaseModel):
     """What a deploy did with one job that starts after each deploy (`on_deploy: true`).
 
@@ -5129,6 +5159,11 @@ class DeployOut(BaseModel):
         Each line of the deploy's or dry run's project files that looked like a credential,
         those a comment or `secrets_scan: allow:` excused included; empty for a rollback and a
         run from before credentials were scanned.
+    pointer_moves
+        The model pointers (`environments.<env>.models.pointers` in `lakana.yaml`) that the
+        deploy or rollback moved, or the dry run would move, in model and pointer order; empty
+        for a run that moved none and a failed run. A move of a model the caller may not read
+        is left out.
     job_starts
         The jobs with `on_deploy: true` that a successful deploy started, by name, each with
         what came of its start; empty for a run that starts no job (a dry run, a rollback, a
@@ -5172,6 +5207,7 @@ class DeployOut(BaseModel):
     job_starts: list[DeployJobStartOut] = Field(default_factory=list)
     actions: list[str] = Field(default_factory=list)
     credentials: list[DeployCredentialOut] = Field(default_factory=list)
+    pointer_moves: list[PointerMoveOut] = Field(default_factory=list)
 
 
 class DeployPageOut(BaseModel):

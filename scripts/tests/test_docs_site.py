@@ -20,7 +20,7 @@ EXEMPT = (
     "scripts/tests/test_docs_only.py",
 )
 NOT_TESTED_CEILING = 62
-UNCHECKED_OUTPUT_CEILING = 41
+UNCHECKED_OUTPUT_CEILING = 42
 """Blocks marked as not tested; it only goes down, apart from the rises below.
 
 The artifact pages left six when they were written: the `artifact uploads abort` command,
@@ -143,6 +143,11 @@ against a fake API and a fake scan.
 projects page, and the page adds the `repo test` of each environment, which needs the reader's
 git host too. Its other commands (registering, making, replacing and renewing deploy keys) run
 in the example `connect-a-repository`.
+
+`UNCHECKED_OUTPUT_CEILING` rose from 41 to 42 with the "Model pointers:" lines of `lakana deploy`
+in "Pointers" (`reference/models.md`): printing them needs a model version stored by a run and a
+second deploy, which no example does yet (the model-registry example gains a promotion in #858's
+last part); `test_the_cli_prints_pointer_moves` compares the lines with the real command.
 
 `UNCHECKED_OUTPUT_CEILING` rose from 77 to 78 with the Model block of `lakana table get` in
 "See a table's model" (`describe-a-table.md`): the page shows that block only, not the whole

@@ -829,7 +829,10 @@ def build_manifest(
     if glossary is not None:
         manifest["glossary"] = {k: dict(v) for k, v in sorted(glossary.items())}
     if not config.models.is_default():
-        manifest["models"] = config.models.model_dump(mode="json")
+        # `pointers` only when set, so a project without them keeps the shape slice 3 wrote
+        manifest["models"] = config.models.model_dump(
+            mode="json", exclude=set() if config.models.pointers else {"pointers"}
+        )
     lists_empty = (
         CONNECTIONS_VERSION,
         WRITES_VERSION,

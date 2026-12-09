@@ -69,6 +69,7 @@ from lakana_core.models import (
     AuditEventType,
     Environment,
     LineageEdge,
+    MlModelPointer,
     MlModelVersion,
     QueryRun,
     TaskRun,
@@ -768,6 +769,96 @@ def test_keep_versions_prunes_model_versions_and_keeps_their_record(
     assert listed.next_cursor is None
     assert models.get_model(principal, ARTIFACT_REF).current_version == 2
     assert models.get_version(principal, ARTIFACT_REF, 1).metrics == {"auc": 0.9}
+
+
+def _point(session: Session, version: int, pointer: str = "champion") -> MlModelPointer:
+    """Make a pointer of `models.churn` in `dev` stand on a version, as a deploy would.
+
+    Parameters
+    ----------
+    session
+        Database session; committed here.
+    version
+        The version.
+    pointer
+        The pointer's name.
+
+    Returns
+    -------
+    MlModelPointer
+        The open row.
+    """
+    environment = session.scalars(select(Environment).where(Environment.name == "dev")).one()
+    artifact_id = session.scalars(
+        select(ArtifactVersion.artifact_id).where(ArtifactVersion.version == 1)
+    ).first()
+    assert artifact_id is not None
+    row = MlModelPointer(
+        id=uuid.uuid4(),
+        environment_id=environment.id,
+        artifact_id=artifact_id,
+        pointer=pointer,
+        version=version,
+        job_version_id=uuid.uuid4(),
+        commit_sha="a" * 40,
+        set_at=datetime.now(UTC),
+    )
+    session.add(row)
+    session.commit()
+    return row
+
+
+def _live(session: Session) -> list[int]:
+    """List the live versions of `models.churn`, oldest first.
+
+    Parameters
+    ----------
+    session
+        Database session.
+
+    Returns
+    -------
+    list of int
+        Their numbers.
+    """
+    return list(
+        session.scalars(
+            select(ArtifactVersion.version)
+            .where(ArtifactVersion.deleted_at.is_(None))
+            .order_by(ArtifactVersion.version)
+        )
+    )
+
+
+def test_keep_versions_keeps_pointed_versions(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """Keep 2, the champion on 1: after five commits 1, 4 and 5 are live."""
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal, keep_versions=2)
+    actor = _as_task(trainer, keep_versions=2)
+    models.commit_model(actor, ARTIFACT_REF, _upload(artifacts, actor), _record(trainer))
+    _point(session, 1)
+    for _ in range(4):
+        models.commit_model(actor, ARTIFACT_REF, _upload(artifacts, actor), _record(trainer))
+    assert _live(session) == [1, 4, 5]
+
+
+def test_a_moved_pointer_releases_its_version_to_the_next_prune(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal, keep_versions=1)
+    actor = _as_task(trainer, keep_versions=1)
+    models.commit_model(actor, ARTIFACT_REF, _upload(artifacts, actor), _record(trainer))
+    champion = _point(session, 1)
+    models.commit_model(actor, ARTIFACT_REF, _upload(artifacts, actor), _record(trainer))
+    assert _live(session) == [1, 2]
+    champion.replaced_at = datetime.now(UTC)
+    _point(session, 2)
+    third = models.commit_model(actor, ARTIFACT_REF, _upload(artifacts, actor), _record(trainer))
+    assert third.deleted_versions == (1,)
+    assert _live(session) == [2, 3]
 
 
 def test_versions_are_paged_newest_first(

@@ -89,9 +89,21 @@ from lakana_core.identity.sessions import require_step_up
 from lakana_core.jobs.audit import start_detail
 from lakana_core.jobs.cron import next_fire_after
 from lakana_core.ml.identity import is_model
+from lakana_core.ml.pointers import (
+    PointerMove,
+    StandingPointer,
+    apply_pointers,
+    live_model_version,
+    lock_models,
+    moves_from_json,
+    normalized_pointers,
+    plan_moves,
+    same_version_warnings,
+    standing_pointers,
+    version_issues,
+)
 from lakana_core.ml.tracking import TRACKING_CLASH, TRACKING_EXISTS, TRACKING_TAKEN, owns_table
 from lakana_core.models import (
-    ArtifactVersion,
     AuditEventType,
     DeployKind,
     DeployRun,
@@ -101,7 +113,6 @@ from lakana_core.models import (
     JobFire,
     JobSchedule,
     JobVersion,
-    MlModelVersion,
     Namespace,
     Principal,
     PrincipalType,
@@ -199,6 +210,7 @@ from lakana_core.projects.manifest import (
     job_schedule,
     manifest_assets,
     manifest_jobs,
+    manifest_models_config,
     manifest_tables,
     manifest_tracking,
     read_entry_connections,
@@ -993,6 +1005,40 @@ def _entry_info(name: str, entry: Mapping[str, Any], columns: tuple[str, ...] | 
     )
 
 
+ROLLBACK_POINTERS = (
+    "The rollback to {sha} restores the model pointers of that commit's lakana.yaml, and one of "
+    "them cannot be restored, so nothing was rolled back. Deploy a commit whose pointers name "
+    "live versions of models this repository trains, or roll back to another version."
+)
+"""The first line of a rollback refused for its pointers; the pointers' own issues follow."""
+POINTERS_DAMAGED = (
+    "The pointers this project version recorded cannot be read; deploy its commit again instead."
+)
+"""Why a rollback whose target's stored `models` does not validate is refused."""
+
+
+def _trained(environment: str, assets: Sequence[ParsedAsset]) -> set[str]:
+    """Name the models a project trains: its Python assets declared with ``output="model"``.
+
+    Parameters
+    ----------
+    environment
+        Environment name.
+    assets
+        The parsed assets.
+
+    Returns
+    -------
+    set of str
+        Their dotted names, as the catalog writes them.
+    """
+    return {
+        TableRef.from_dotted(environment, asset.table).dotted()
+        for asset in assets
+        if asset.kind == "python" and asset.output == "model"
+    }
+
+
 def _plain_reads(asset: ParsedAsset) -> tuple[str, ...]:
     """Name the tables an asset reads other than through a training set.
 
@@ -1155,6 +1201,10 @@ class DeployRunView:
         Each line of the run's project files that looked like a credential, excused ones
         included, with why (`credential_scan.ScanRecord`); empty for a rollback and a run from
         before credentials were scanned.
+    pointer_moves
+        The model pointers the deploy or rollback moved, or the dry run would move, in model
+        and pointer order; empty for a run that moved none. A move of a model the reader may
+        not read is left out, as an adopted table is.
     """
 
     id: uuid.UUID
@@ -1181,6 +1231,7 @@ class DeployRunView:
     jobs: tuple[str, ...] | None = None
     commit_subject: str | None = None
     credentials: tuple[StoredFinding, ...] = ()
+    pointer_moves: tuple[PointerMove, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1543,6 +1594,11 @@ class DeployService:
                 environment=env_name,
             ),
             credentials=_found(run.credential_scan_json),
+            pointer_moves=tuple(
+                move
+                for move in moves_from_json(run.pointer_moves_json)
+                if reader is None or self._may_read(reader, env_name, move.model)
+            ),
         )
 
     def _names_of(self, runs: Collection[DeployRun]) -> dict[uuid.UUID, tuple[str, str]]:
@@ -2594,16 +2650,7 @@ class DeployService:
         """
         ref = TableRef.from_dotted(environment, name)
         table_id = resolve_table_id(self._session, environment, ref.namespace.joined(), ref.name)
-        found = self._session.scalar(
-            select(ArtifactVersion.id)
-            .join(MlModelVersion, MlModelVersion.artifact_version_id == ArtifactVersion.id)
-            .where(
-                ArtifactVersion.artifact_id == table_id,
-                ArtifactVersion.version == version,
-                ArtifactVersion.deleted_at.is_(None),
-            )
-        )
-        return found is not None
+        return table_id is not None and live_model_version(self._session, table_id, version)
 
     def pin_issues(
         self,
@@ -2655,6 +2702,152 @@ class DeployService:
                         )
                     )
         return issues
+
+    def pointer_issues(
+        self,
+        p: PrincipalRef,
+        environment: str,
+        assets: Sequence[ParsedAsset],
+        pointers: Mapping[str, Mapping[str, int]],
+    ) -> list[ProjectIssue]:
+        """Refuse a pointer on a model this project does not train, or to no live model version.
+
+        The record checks the versions again under each model's artifact lock
+        (`_record_pointers`); this check lets a dry run and a failing deploy say so before.
+
+        Parameters
+        ----------
+        p
+            The deploying principal.
+        environment
+            Environment name.
+        assets
+            The parsed assets.
+        pointers
+            `lakana.yaml`'s `models.pointers`, resolved for `environment`.
+
+        Returns
+        -------
+        list of ProjectIssue
+            One per pointer on a model no Python asset of the project declares with
+            ``output="model"``, and per pointer to a version the environment does not have as a
+            live model version (or on a model `p` may not read: the same text).
+        """
+        wanted = normalized_pointers(environment, pointers)
+        trained = _trained(environment, assets)
+        readable = {m for m in wanted if m in trained and self._readable_table(p, environment, m)}
+        return version_issues(self._session, environment, wanted, trained, readable=readable)
+
+    def _pointer_plan(
+        self,
+        environment: str,
+        environment_id: uuid.UUID,
+        repository_id: uuid.UUID,
+        pointers: Mapping[str, Mapping[str, int]],
+    ) -> tuple[list[PointerMove], dict[tuple[str, str], StandingPointer]]:
+        """Work out the pointer moves a deploy of this repository makes.
+
+        Parameters
+        ----------
+        environment
+            Environment name.
+        environment_id
+            Its id.
+        repository_id
+            The repository deployed.
+        pointers
+            `lakana.yaml`'s `models.pointers`, resolved for `environment`.
+
+        Returns
+        -------
+        tuple
+            The moves (`plan_moves`), and the pointers that stand now.
+        """
+        standing = standing_pointers(self._session, environment, environment_id)
+        ours = [key for key, found in standing.items() if found.repository_id == repository_id]
+        moves = plan_moves(
+            normalized_pointers(environment, pointers),
+            {key: found.row.version for key, found in standing.items()},
+            ours,
+        )
+        return moves, standing
+
+    def _record_pointers(
+        self,
+        p: PrincipalRef,
+        run: DeployRun,
+        version: JobVersion,
+        environment: str,
+        manifest: Mapping[str, Any],
+        pointers: Mapping[str, Mapping[str, int]],
+        readable: Collection[str] | None = None,
+    ) -> list[PointerMove]:
+        """Check the pointers again under their models' locks, and write their moves.
+
+        Runs in the record's transaction, after the deployment moved. Each model the deploy
+        points at, or whose pointer it removes, is locked in name order (`lock_models`) before
+        anything is read, so a version deleted or pruned meanwhile is either seen here (and the
+        deploy refused) or refused itself, because the pointer now names it.
+
+        Parameters
+        ----------
+        p
+            The deploying principal.
+        run
+            The run.
+        version
+            The project version made current.
+        environment
+            Environment name.
+        manifest
+            The manifest being recorded, built from this deploy's checkout: it says which models
+            the project trains.
+        pointers
+            `lakana.yaml`'s `models.pointers` of this deploy, resolved for `environment`.
+        readable
+            The pointed models `p` may read, when nothing asked before: a rollback's. A model
+            outside it reads as one without the version, as in `pointer_issues`. `None` for a
+            deploy, whose `pointer_issues` asked.
+
+        Returns
+        -------
+        list of PointerMove
+            The moves written.
+
+        Raises
+        ------
+        ProjectValidationError
+            If a pointer is on a model the manifest does not train, or names a version that is
+            no longer a live model version; the transaction is rolled back first.
+        """
+        wanted = normalized_pointers(environment, pointers)
+        before = standing_pointers(self._session, environment, run.environment_id)
+        ours = {m for (m, _), found in before.items() if found.repository_id == run.repository_id}
+        locked = lock_models(self._session, environment, {*wanted, *ours})
+        trained = {
+            TableRef.from_dotted(environment, table).dotted()
+            for table, entry in manifest_assets(manifest).items()
+            if entry_output(entry) == "model"
+        }
+        issues = version_issues(self._session, environment, wanted, trained, readable=readable)
+        if issues:
+            self._session.rollback()
+            raise ProjectValidationError(issues)
+        moves, standing = self._pointer_plan(
+            environment, run.environment_id, run.repository_id, pointers
+        )
+        apply_pointers(
+            self._session,
+            environment,
+            run.environment_id,
+            moves,
+            standing=standing,
+            artifact_ids=locked,
+            job_version=version,
+            principal=p,
+            now=db_now(self._session),
+        )
+        return moves
 
     def _may_read(self, p: PrincipalRef, environment: str, dotted: str) -> bool:
         """Report whether `p` would be allowed to read `dotted`, existing or not.
@@ -3603,6 +3796,7 @@ class DeployService:
         # The pointer's foreign key keeps its version.
         manifest = self._session.get_one(JobVersion, version_id).manifest_json
         clear_health_effects(self._session, env.id, manifest)
+        self._remove_pointers(p, environment, env.id, repo.id)
         AuditService(self._session).record(
             p.id,
             AuditEventType.UNDEPLOYED,
@@ -3610,6 +3804,96 @@ class DeployService:
             detail={"repository": repository, "project_version_id": str(version_id)},
         )
         self._session.commit()
+
+    def _rollback_pointers(
+        self, p: PrincipalRef, run: DeployRun, target: JobVersion, environment: str
+    ) -> tuple[list[PointerMove], dict[str, dict[str, int]]]:
+        """Restore the model pointers of a rollback's target, as a deploy of its commit would.
+
+        The target's manifest holds the pointers its deploy read from that commit's `lakana.yaml`
+        (`models.pointers`; none in a manifest without them). They are checked and recorded as
+        a deploy's are (`_record_pointers`), so after a rollback the pointers match the deployed
+        commit again.
+
+        Parameters
+        ----------
+        p
+            Who rolls back.
+        run
+            The rollback.
+        target
+            The project version made current.
+        environment
+            Environment name.
+
+        Returns
+        -------
+        tuple
+            The moves written, and the pointers restored (model → pointer → version).
+
+        Raises
+        ------
+        ProjectValidationError
+            Led by `ROLLBACK_POINTERS`, when a pointer is on a model the target does not train or
+            names a version that is no longer a live model version, or the target's pointers
+            cannot be read; the transaction is rolled back first.
+        """
+        models = manifest_models_config(target.manifest_json)
+        lead = ProjectIssue(
+            "lakana.yaml", None, ROLLBACK_POINTERS.format(sha=target.commit_sha[:12])
+        )
+        if models is None:
+            self._session.rollback()
+            raise ProjectValidationError(
+                [lead, ProjectIssue("lakana.yaml", None, POINTERS_DAMAGED)]
+            )
+        wanted = normalized_pointers(environment, models.pointers)
+        trained = {
+            TableRef.from_dotted(environment, table).dotted()
+            for table, entry in manifest_assets(target.manifest_json).items()
+            if entry_output(entry) == "model"
+        }
+        readable = {m for m in wanted if m in trained and self._readable_table(p, environment, m)}
+        try:
+            moves = self._record_pointers(
+                p, run, target, environment, target.manifest_json, models.pointers, readable
+            )
+        except ProjectValidationError as exc:
+            raise ProjectValidationError([lead, *exc.issues]) from None
+        return moves, {model: dict(named) for model, named in models.pointers.items()}
+
+    def _remove_pointers(
+        self,
+        p: PrincipalRef,
+        environment: str,
+        environment_id: uuid.UUID,
+        repository_id: uuid.UUID,
+    ) -> None:
+        """Remove the pointers a repository set, in the caller's transaction.
+
+        Parameters
+        ----------
+        p
+            Who undeploys.
+        environment
+            Environment name.
+        environment_id
+            Its id.
+        repository_id
+            The repository undeployed.
+        """
+        moves, standing = self._pointer_plan(environment, environment_id, repository_id, {})
+        apply_pointers(
+            self._session,
+            environment,
+            environment_id,
+            moves,
+            standing=standing,
+            artifact_ids={},
+            job_version=None,
+            principal=p,
+            now=db_now(self._session),
+        )
 
     def job_version(
         self,
@@ -3632,8 +3916,10 @@ class DeployService:
         would reveal what its SQL reads; so are edges from a table `p` may not read,
         which a `references:` target alone can make. Unreadable
         `external_inputs` are removed and counted in
-        `hidden_external_inputs`. A check's `sql` and `references` follow
-        the asset rule, judged on the tables its SQL names (`_visible_checks`). The reference
+        `hidden_external_inputs`. The pointers of a model the reader may not read are left out
+        of `models.pointers`, counted in `hidden_pointer_models`. A check's `sql` and
+        `references` follow the asset rule, judged on the tables its SQL names
+        (`_visible_checks`). The reference
         targets of an asset's `model` name tables too: each one `p` may not read is removed and
         counted in the entry's `hidden_model_references` (`_visible_model`).
 
@@ -3785,6 +4071,12 @@ class DeployService:
         visible = [name for name in inputs if may_read(name)]
         manifest["external_inputs"] = visible
         manifest["hidden_external_inputs"] = len(inputs) - len(visible)
+        models = manifest.get("models")
+        if isinstance(models, dict) and isinstance(models.get("pointers"), dict):
+            pointers = models["pointers"]
+            kept = {m: v for m, v in pointers.items() if isinstance(m, str) and may_read(m)}
+            manifest["models"] = {**models, "pointers": kept}
+            manifest["hidden_pointer_models"] = len(pointers) - len(kept)
         if not sql or entry is not None:
             shown_files = _keep_asked_content(manifest, entry)
         factory = session_factory if session_factory is not None else sessions_like(self._session)
@@ -5665,6 +5957,7 @@ class DeployService:
         files: Sequence[ProjectFileRecord] = (),
         credentials: ScanRecord | None = None,
         credential_texts: Mapping[str, list[Span]] | None = None,
+        pointers: Mapping[str, Mapping[str, int]] | None = None,
         deprecations: Sequence[str] = (),
     ) -> JobVersion:
         """Record a successful deploy in one transaction.
@@ -5714,6 +6007,11 @@ class DeployService:
             (`credential_texts.version_spans`), stored before the catalog's texts are written,
             so those are written hidden. Required with `credentials`: a version with a scan
             record shows a text without stored spans as it is.
+        pointers
+            `lakana.yaml`'s `models.pointers` of this deploy's checkout, resolved for the
+            environment (`ModelsConfig.pointers`), never a stored manifest's: checked again under
+            each model's lock and recorded with their moves (`_record_pointers`). `None` sets
+            none, and removes the pointers this repository set.
         deprecations
             A warning per deprecated key the project files use
             (`lakana_core.deprecation.deprecated_key_warnings`), last among the run's warnings.
@@ -5736,7 +6034,8 @@ class DeployService:
             If an asset declares a connection the environment no longer has (read
             ``FOR SHARE``, so a concurrent delete is ordered before or after), or the glossary
             defines a term another repository's current deployment owns (checked under the
-            ownership lock); nothing is written.
+            ownership lock), or a pointer names a version that is no longer a live model
+            version (checked under the model's lock); nothing is written.
         NotFoundError
             If the repository or environment was deleted meanwhile.
         """
@@ -5782,6 +6081,7 @@ class DeployService:
                 run.resolved_sha = sha
         previous = self.current_job_version(environment_id, repository_id)
         self._swap_pointer(environment_id, repository_id, expected_job_version_id, version.id)
+        moves = self._record_pointers(p, run, version, names[0], manifest, pointers or {})
         # The jobs start only when the deploy made another project version current: deploying the
         # commit that is already current changes nothing, so it starts nothing.
         run.job_starts_json = (
@@ -5811,8 +6111,10 @@ class DeployService:
             *self._history_warnings(
                 p, run, names[0], previous.manifest_json if previous is not None else None, manifest
             ),
+            *same_version_warnings(names[0], pointers or {}),
             *deprecations,
         ]
+        run.pointer_moves_json = [move.to_json() for move in moves] or None
         if credential_texts:
             store_spans(self._session, credential_texts)
         sync_project_descriptions(
@@ -5850,6 +6152,7 @@ class DeployService:
         checks: Mapping[str, object] | None = None,
         manifest: dict[str, Any] | None = None,
         credentials: ScanRecord | None = None,
+        pointers: Mapping[str, Mapping[str, int]] | None = None,
         deprecations: Sequence[str] = (),
     ) -> None:
         """Record a successful dry run: the diff, warnings and an audit event, nothing else.
@@ -5872,6 +6175,10 @@ class DeployService:
         credentials
             What looked like a credential in the commit's project files, stored on the run with a
             warning per flagged line; `None` records none.
+        pointers
+            `lakana.yaml`'s `models.pointers` of the checkout, resolved for the environment: the
+            moves a deploy would make are stored on the run (`pointer_moves_json`), and nothing
+            else. `None` stores the removal of the pointers this repository set.
         deprecations
             A warning per deprecated key the project files use, last among the run's warnings.
 
@@ -5912,8 +6219,13 @@ class DeployService:
                     manifest,
                 ),
             ]
-        if deprecations:
-            run.warnings_json = [*(run.warnings_json or ()), *deprecations]
+        moves, _ = self._pointer_plan(
+            names[0], run.environment_id, run.repository_id, pointers or {}
+        )
+        run.pointer_moves_json = [move.to_json() for move in moves] or None
+        warnings = [*same_version_warnings(names[0], pointers or {}), *deprecations]
+        if warnings:
+            run.warnings_json = [*(run.warnings_json or ()), *warnings]
         run.diff_json = diff.to_json()
         run.checks_json = dict(checks) if checks else None
         run.status = DeployStatus.SUCCEEDED
@@ -5949,7 +6261,9 @@ class DeployService:
             another environment or repository, or the target's tables are now
             produced by another repository; a `ProjectValidationError` if the target
             declares a connection the environment no longer has, or defines a glossary term
-            another repository's current deployment owns (checked under the ownership lock).
+            another repository's current deployment owns (checked under the ownership lock),
+            or sets a model pointer that cannot be restored (`_rollback_pointers`); nothing is
+            written.
         ConflictError
             If the run is no longer `running` under `worker_id` (`DEPLOY_ENDED_MESSAGE`),
             another deploy moved the pointer first, or a `to_previous`
@@ -5997,6 +6311,7 @@ class DeployService:
         self._swap_pointer(
             environment_id, repository_id, current.id if current is not None else None, target.id
         )
+        restored = self._rollback_pointers(p, run, target, names[0])
         finished = datetime.now(UTC)
         schedules = self._sync_job_schedules(
             environment_id,
@@ -6022,7 +6337,9 @@ class DeployService:
                 current.manifest_json if current is not None else None,
                 target.manifest_json,
             ),
+            *same_version_warnings(names[0], restored[1]),
         ]
+        run.pointer_moves_json = [move.to_json() for move in restored[0]] or None
         sync_project_descriptions(
             self._session,
             environment_id,

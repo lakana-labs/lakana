@@ -125,6 +125,7 @@ Answer fields: `DeployOut`
 | `job_starts` | list of `DeployJobStartOut` | no | The jobs with `on_deploy: true` that a successful deploy started, by name, each with what came of its start; empty for a run that starts no job (a dry run, a rollback, a failed deploy, a deploy of the commit already current). |
 | `actions` | list of text | no | The words of what the caller's rights allow on it: ``rollback`` and ``undeploy`` (to undeploy its repository from the environment). Rights only, as for a table's `actions`: offer a control only when the word is listed and the deploy's state allows it (Roll back for a succeeded deploy, Undeploy for the one that made the repository's current version); the server decides every request again. |
 | `credentials` | list of `DeployCredentialOut` | no | Each line of the deploy's or dry run's project files that looked like a credential, those a comment or `secrets_scan: allow:` excused included; empty for a rollback and a run from before credentials were scanned. |
+| `pointer_moves` | list of `PointerMoveOut` | no | The model pointers (`environments.<env>.models.pointers` in `lakana.yaml`) that the deploy or rollback moved, or the dry run would move, in model and pointer order; empty for a run that moved none and a failed run. A move of a model the caller may not read is left out. |
 
 ## `GET /api/v1/environments/{env}/deployments`
 

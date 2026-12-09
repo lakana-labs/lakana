@@ -34,7 +34,7 @@ from lakana_core.models.table_upload import TableUpload
 from lakana_core.models.incremental_file_read import IncrementalFileRead
 from lakana_core.models.history_waiting_fill import HistoryWaitingFill
 from lakana_core.models.artifact import ArtifactBlob, ArtifactUpload, ArtifactVersion
-from lakana_core.models.ml_model import MlModelVersion
+from lakana_core.models.ml_model import MlModelPointer, MlModelVersion
 from lakana_core.models.row_filter import RowFilter
 from lakana_core.models.secret import Secret, SecretUseKind
 from lakana_core.models.audit_event import AuditEvent, AuditEventFilter, AuditEventType
@@ -149,6 +149,7 @@ __all__ = [
     "JobSchedule",
     "JobVersion",
     "LineageEdge",
+    "MlModelPointer",
     "MlModelVersion",
     "Namespace",
     "NotificationDelivery",
