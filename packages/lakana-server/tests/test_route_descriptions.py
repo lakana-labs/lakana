@@ -11,7 +11,7 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
 
-from lakana_server.api.responses import ERROR_MEANING, ErrorOut, errors
+from lakana_server.api.responses import ERROR_MEANING, RETRY_AFTER_HEADER, ErrorOut, errors
 from lakana_server.api.routing import (
     VALIDATION_MEANING,
     AuthenticateFirstRoute,
@@ -128,6 +128,27 @@ def test_errors_document_each_status_once_with_the_error_body() -> None:
     schema = responses["409"]["content"]["application/json"]["schema"]
     assert schema == {"$ref": "#/components/schemas/ErrorOut"}
     assert set(ErrorOut.model_fields) == {"detail", "type", "code", "reason", "state", "field"}
+
+
+def test_every_platform_route_documents_429_with_retry_after() -> None:
+    """A route under /api/ documents 429 and `Retry-After` unasked; the Iceberg catalog does not."""
+    router = APIRouter(route_class=AuthenticateFirstRoute)
+
+    @router.get("/api/v1/x", responses=errors(404))
+    def route() -> None:
+        """Show the thing."""
+
+    @router.get("/v1/config")
+    def iceberg() -> None:
+        """Show the catalog's configuration."""
+
+    paths = _app_with(router)["paths"]
+    assert paths["/api/v1/x"]["get"]["responses"]["429"] == {
+        "description": ERROR_MEANING[429],
+        "headers": {"Retry-After": RETRY_AFTER_HEADER},
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorOut"}}},
+    }
+    assert "429" not in paths["/v1/config"]["get"]["responses"]
 
 
 def test_an_unknown_status_is_refused() -> None:

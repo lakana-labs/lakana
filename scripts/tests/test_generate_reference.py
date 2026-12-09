@@ -738,6 +738,44 @@ def test_every_route_that_needs_a_caller_documents_the_refusal_of_a_missing_one(
 
 
 @pytest.mark.slow
+def test_every_route_documents_429_with_retry_after() -> None:
+    """Any route may answer 429 for a limit an operator sets, so a later limit is additive (#974).
+
+    The answer is the usual error body, and `Retry-After` says when to ask again.
+    """
+    lacking = [
+        f"{method} {path}"
+        for method, path, operation in _operations()
+        if operation["responses"].get("429")
+        != {
+            "description": (
+                "Too many requests, over a limit the server keeps (today only the sign-in "
+                "routes have one); ask again after the seconds in `Retry-After`."
+            ),
+            "headers": {
+                "Retry-After": {
+                    "description": "The whole seconds to wait before asking again.",
+                    "schema": {"type": "integer", "minimum": 0},
+                }
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorOut"}}},
+        }
+    ]
+    assert lacking == []
+
+
+def test_the_429_of_every_route_is_added_to_a_router_that_does_not_name_it() -> None:
+    """The fixture router names no 429; the document has one anyway, with its header."""
+    doc = json.loads(render_openapi([_fixture_router()]))
+    answer = doc["paths"]["/api/v1/things"]["get"]["responses"]["429"]
+    assert answer["headers"]["Retry-After"]["schema"] == {"type": "integer", "minimum": 0}
+    assert answer["content"] == {
+        "application/json": {"schema": {"$ref": "#/components/schemas/ErrorOut"}}
+    }
+    assert "ErrorOut" in doc["components"]["schemas"]
+
+
+@pytest.mark.slow
 def test_every_parameter_of_every_route_has_a_description() -> None:
     """Path, query and header parameters say what they are for."""
     lacking = [
