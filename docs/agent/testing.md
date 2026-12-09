@@ -20,9 +20,10 @@ addopts = "-m 'not integration'"
 Plain `uv run pytest` therefore runs only unit tests by default — `addopts` excludes
 anything marked `integration`. CI's `unit` jobs run that same selection in shards (see the next
 section), and the integration tier runs in jobs of its own, side by side:
-`integration (services, 1/2)` and `(services, 2/2)` run `pytest -m "integration and not docker"`,
+`integration (services, 1/3)` to `(services, 3/3)` run `pytest -m "integration and not docker"`,
 `integration (docker)` the `docker` tests (see "Docker isolation tests (M7b)") and
-`integration (python assets)` the Python-asset tests with their wheel index. The required check
+`integration (python assets, 1/2)` and `(python assets, 2/2)` the Python-asset tests with their
+wheel index. The required check
 `integration` passes only when all of them did. They are separate rather than folded into the
 unit jobs so a Docker or testcontainers hiccup shows up as its own failure instead of masking
 unit results. Run them locally with `uv run pytest -m integration` (that includes the `docker`
@@ -80,10 +81,13 @@ CI runs the unit suite in **five shards per Python version**, side by side: the 
 `unit (3.11, 1/5)` to `unit (3.14, 5/5)`. `LAKANA_TEST_SHARD=I/N` (read by
 `scripts/pytest_selection.py`, which both `conftest.py` files load) keeps shard I of N: whole test
 files, spread over the shards by the seconds in `scripts/test-durations.json`, the longest first,
-each to the shard with the least time so far; a file without an entry counts one second. Every
+each to the shard with the least time so far; a file without an entry counts one second and is
+placed after every file that has one, so a new test file never moves a measured one to another
+shard (#1008: three new files once sent the heaviest files into one shard). Every
 shard and every xdist worker computes the same split from the same collection, so the shards
 together run every test once. When the shards drift apart (a budget failure shows it), refresh the
-file from the junit artifacts of a green run (`junit-unit-*`, `junit-integration-*`); a test checks that at most a tenth of the test files lack an entry, because a file without one counts one second and a stale file skews the shards (in November 2026 a quarter had none, and the three shards summed to 1082, 1429 and 1396 s of measured test time; with a fresh file they sum to 1302 s each). The Linux run went to four shards in November 2026: three shards of balanced files still took 13 to 14 minutes each (on Linux 3.14, 9 to 16 minutes in the ten runs before November 13, 2026, with up to 6 minutes between runs of the same shard), too close to the 15-minute budget. On 5 December 2026 the four 3.14 shards, balanced with fresh durations, needed about 1,700 s of measured test time each (850 s at two processes plus setup, over 15 minutes; `unit (3.14, 2/4)` took 16.8 and 16.9 minutes on PRs #941 and #944), so the Linux run uses five. The macOS run uses five: with four, `unit (macos, 1/4)` took 15.2 and 15.4 minutes on main's runs for 0.23.0 (November 28, 2026), and the other shards 14.3 to 14.8. Each coverage shard uploads `.coverage.shard-N`; `test (3.14)` downloads them all by the `coverage-data-*` pattern, so a further shard needs no change there.
+file from the junit artifacts of a green run (`junit-unit-*`, `junit-integration-*`, which
+include `junit-integration-assets-*`); a test checks that at most a tenth of the test files lack an entry, because a file without one counts one second and a stale file skews the shards (in November 2026 a quarter had none, and the three shards summed to 1082, 1429 and 1396 s of measured test time; with a fresh file they sum to 1302 s each). The Linux run went to four shards in November 2026: three shards of balanced files still took 13 to 14 minutes each (on Linux 3.14, 9 to 16 minutes in the ten runs before November 13, 2026, with up to 6 minutes between runs of the same shard), too close to the 15-minute budget. On 5 December 2026 the four 3.14 shards, balanced with fresh durations, needed about 1,700 s of measured test time each (850 s at two processes plus setup, over 15 minutes; `unit (3.14, 2/4)` took 16.8 and 16.9 minutes on PRs #941 and #944), so the Linux run uses five. The macOS run uses five: with four, `unit (macos, 1/4)` took 15.2 and 15.4 minutes on main's runs for 0.23.0 (November 28, 2026), and the other shards 14.3 to 14.8. Each coverage shard uploads `.coverage.shard-N`; `test (3.14)` downloads them all by the `coverage-data-*` pattern, so a further shard needs no change there.
 
 ```bash
 gh run download RUN_ID -p 'junit-*' -D ~/.cache/lakana-junit
@@ -327,13 +331,17 @@ every missing output of it means "run everything".
   mark them ready (`gh pr ready`) when the work is done, which starts the full run once instead
   of on every push.
 - **The integration jobs** run side by side, so each failure is named by its own job and none
-  waits for another: `integration (services, 1/2)` and `(services, 2/2)` run the integration tests
+  waits for another: `integration (services, 1/3)` to `(services, 3/3)` run the integration tests
   that install nothing and start no task container (`-m "integration and not docker"`, sharded
   like the unit suite, each writing a junit report), `integration (docker)` the "Docker isolation
   tests" (`-m docker` with `LAKANA_TEST_DOCKER=1`, see "Docker isolation tests (M7b)"), and
-  `integration (python assets)` builds the wheel index (only it needs one) and runs the
-  Python-asset tests. The required check `integration` waits for the three and fails naming each
-  one that did not succeed. Each has a 30-minute timeout.
+  `integration (python assets, 1/2)` and `(python assets, 2/2)` build the wheel index (only they
+  and the Docker job need one) and run the Python-asset tests, one of their two files each. The
+  required check `integration` waits for the three jobs (with all their shards) and fails naming
+  each one that did not succeed. Each has a 30-minute timeout. In December 2026 the services
+  tests went from two shards to three and the Python-asset tests from one job to two: two
+  services shards took 15 to 16 minutes and the one Python-asset job 13 to 18, against budgets of
+  15 (#1005).
 - **`compose-smoke`** starts the real console scripts in containers, so it runs for any change under
   `packages/*/src/` as well as for the bundle, packaging and script files in the filter of its
   "Did the bundle change?" step, and for the files and the REST stand-in of the `ingest-files`
@@ -2108,15 +2116,21 @@ server (uvicorn on a loopback port, `python_asset_helpers.serving`) on Postgres 
 - `test_bound_tokens_integration.py` needs no packages: it writes a running task attempt into
   the database and mints its token (`python_asset_helpers.bound_attempt`), then races uploads
   against reclaims and cancels, and two creates of one table against each other.
-- `test_python_assets_integration.py` runs the real `uv` and the real harness in one in-process
-  worker. Its packages come from a wheel directory, never from an index:
+- `test_python_assets_integration.py` and `test_python_assets_models_integration.py` run the
+  real `uv` and the real harness in one in-process worker each (the stack, the deploy helper and
+  the hold middleware are in `tests/python_asset_stack.py`; each module starts its own stack).
+  The second holds the models, artifacts, checks, table kinds, connections, training sets and
+  batched scoring; the first the rest. Its packages come from a wheel directory, never from an index:
   `scripts/build_wheelhouse.sh DIR` builds the `lakana` wheel of the working tree and downloads
   the locked wheels of `lakana[assets]`, checked against the hashes in `uv.lock`
   (`--require-hashes`). That is the only step that needs the network, and only for wheels the
-  directory does not hold yet. CI runs this module in a job of its own, `integration (python
-  assets)`, beside the tests that install no packages: it restores the directory from a cache keyed
-  on `uv.lock` and `.python-version`, runs the script as its own step, and runs this module with
-  `LAKANA_TEST_WHEELHOUSE` set; the job has `timeout-minutes: 30` and a budget of 15 minutes.
+  directory does not hold yet. CI runs these modules in a job of their own in two shards,
+  `integration (python assets, 1/2)` and `(python assets, 2/2)`, beside the tests that install no
+  packages: each restores the directory from a cache keyed on `uv.lock` and `.python-version`,
+  runs the script as its own step, and runs its module with `LAKANA_TEST_WHEELHOUSE` set
+  (`LAKANA_TEST_SHARD` picks the file); the job has `timeout-minutes: 30` and a budget of 15
+  minutes. A third such file goes into the job's command and the services shards' `--ignore`s
+  (`scripts/tests/test_workflows.py` checks both).
   `integration (docker)` repeats the same cache and build steps and sets the variable too, for the
   Docker module's end-to-end ingestion asset
   (`test_an_ingestion_asset_reaches_its_declared_connections_and_nothing_else`). Each test project commits
@@ -2129,11 +2143,11 @@ bash scripts/build_wheelhouse.sh ~/lakana-wheelhouse          # once, and after 
 LAKANA_TEST_WHEELHOUSE=~/lakana-wheelhouse uv run pytest -m integration
 ```
 
-Without `LAKANA_TEST_WHEELHOUSE` the Python-asset module is **skipped** with a message that
+Without `LAKANA_TEST_WHEELHOUSE` the Python-asset modules are **skipped** with a message that
 says how to build the directory (in CI, where `GITHUB_ACTIONS=true`, it fails instead: there the
 step is part of the job). The harness under test is the one in the wheel, so rebuild the
-directory after changing `packages/lakana`. No test in the module waits without a bound: a
-query waits 30 s; a run, and every drain of the worker's queues (`_Stack.work`), has a 240 s
+directory after changing `packages/lakana`. No test in the modules waits without a bound: a
+query waits 30 s; a run, and every drain of the worker's queues (`Stack.work`), has a 240 s
 deadline that fails the test; the deadline is checked between claimed items, and one item is
 bounded by the product (asset and query timeouts of 90 s, a venv build of 180 s).
 
@@ -2164,11 +2178,11 @@ the commit guard's race with a reclaim, a dead attempt's upload cleared by the n
 (`python_asset_helpers.reclaim`; a blob request held open mid-body shows the "upload gone" answer
 deterministically), the bound token, the same refusal for an existing and a missing artifact on
 every route, retention, deletion, the sweep, a hand-made manifest that breaks a path rule or a
-limit, the audit of downloads, and the protected environment. `test_python_assets_integration.py`
+limit, the audit of downloads, and the protected environment. `test_python_assets_models_integration.py`
 adds `test_train_then_predict` (a model version per run, used in the same run, with lineage and
 the CLI's `runs show`) and the adversarial cases that need the real harness: a forged success,
 a hostile return value, a consumer whose run principal may not read the artifact, a consumer
-deployed before its producer, an attempt killed after its commit (the `_Hold` middleware holds
+deployed before its producer, an attempt killed after its commit (the `Hold` middleware holds
 the commit's answer until the asset's timeout kills the process) and a version pruned between
 resolution and download. They share one deployed project (the `artifacts` fixture) and pick
 their assets with `select=`. `scripts/python_asset_project.sh PROJECT WHEELHOUSE PYTHON artifact`
@@ -2181,14 +2195,17 @@ systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 timeout 900 \
   uv run pytest -m integration packages/lakana-server/tests/test_artifacts_integration.py
 systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 \
   env LAKANA_TEST_WHEELHOUSE=~/lakana-wheelhouse timeout 900 \
-  uv run pytest -m integration packages/lakana-server/tests/test_python_assets_integration.py -k "train or forged or hostile or consumer or killed or pruned or refuses"
+  uv run pytest -m integration packages/lakana-server/tests/test_python_assets_models_integration.py -k "train or forged or hostile or consumer or killed or pruned or refuses"
 ```
 
 `scripts/tests/test_imports_in_a_fresh_interpreter.py` imports alone in a new process each entry
 point (every `[project.scripts]` target of the four packages, plus the modules started with
-`python -m`: `lakana.runner` and `lakana.cli.deploy.setup`) and, in one process that purges
+`python -m`: `lakana.runner` and `lakana.cli.deploy.setup`) and, in processes that purge
 `lakana*` from `sys.modules` before each import, every module of the four packages except the
-migrations. A package-level import cycle shows only when its first member is imported by itself
+migrations, 20 modules per process, one process after another. A purged module is not freed (the
+libraries it imported keep its classes), so one process for all of them grew to 2.5 GB and, beside
+the two workers of `unit (3.14, 2/5)`, took the shard to 5.7 to 6.1 GB of its 6 GB memory limit
+(#1008); 20 per process peak at about 0.9 GB in the same two minutes. A package-level import cycle shows only when its first member is imported by itself
 (the worker's console script could not start because of one), and every other test imports the
 catalog or a web application first. It lives under `scripts/` because it names modules of all
 four packages; it only starts subprocesses, so import-linter has nothing to object to. A new

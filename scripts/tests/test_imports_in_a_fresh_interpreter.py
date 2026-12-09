@@ -26,7 +26,7 @@ PACKAGES = Path(__file__).resolve().parents[2] / "packages"
 # the `setup` service) and by the task harness (`LocalProcessRunner`).
 _PYTHON_M_MODULES = ["lakana.cli.deploy.setup", "lakana.runner", "lakana_worker.__main__"]
 
-# Run in one process: purge `lakana*` before each module so each import is a first import.
+# Run in a child: purge `lakana*` before each module so each import is a first import.
 _EVERY_MODULE_SCRIPT = """
 import importlib, json, sys, traceback
 failures = {}
@@ -40,6 +40,13 @@ for name in json.loads(sys.argv[1]):
         failures[name] = traceback.format_exc()[-1500:]
 print(json.dumps(failures))
 """
+
+
+# Modules per child of `test_every_module_imports_alone`, one child after another. A purged
+# module is not freed (the libraries it imported keep references to its classes), so one child
+# for every module grew to 2.5 GB and, next to the two test workers of a unit shard, took the
+# shard to the memory limit (#1008); 20 per child peak at about 0.9 GB in the same time.
+_MODULES_PER_CHILD = 20
 
 
 _DROPPED_PREFIXES = ("COV_CORE_", "COVERAGE_", "PYTEST_", "XDIST_")
@@ -172,15 +179,19 @@ def test_an_entry_point_imports_alone_in_a_fresh_interpreter(module: str) -> Non
 def test_every_module_imports_alone() -> None:
     """Import each module of the four packages as the first import of its process.
 
-    The next cycle is caught whichever module it is in, not only in a listed entry point.
+    The next cycle is caught whichever module it is in, not only in a listed entry point. The
+    modules go to children of `_MODULES_PER_CHILD` each, one child after another.
     """
     modules = _every_module()
     assert len(modules) > 200, "the scan found too few modules; has the layout changed?"
-    result = _run_isolated(
-        [sys.executable, "-c", _EVERY_MODULE_SCRIPT, json.dumps(modules)], timeout=300
-    )
-    assert result.returncode == 0, result.stderr[-2000:]
-    failures = json.loads(result.stdout.strip().splitlines()[-1])
+    failures: dict[str, str] = {}
+    for start in range(0, len(modules), _MODULES_PER_CHILD):
+        chunk = modules[start : start + _MODULES_PER_CHILD]
+        result = _run_isolated(
+            [sys.executable, "-c", _EVERY_MODULE_SCRIPT, json.dumps(chunk)], timeout=120
+        )
+        assert result.returncode == 0, result.stderr[-2000:]
+        failures.update(json.loads(result.stdout.strip().splitlines()[-1]))
     assert not failures, "\n\n".join(f"{name}:\n{trace}" for name, trace in failures.items())
 
 
