@@ -14,8 +14,9 @@ import lakana_core.projects.python_assets as python_assets_module
 from lakana_core.projects.asset_model import (
     MAX_FEATURE_NAMES,
     BatchedDecl,
-    ModelPin,
+    ModelSelector,
     ParsedAsset,
+    PredictionsDecl,
     ScoringSetDecl,
     TrainingSetDecl,
 )
@@ -2004,25 +2005,217 @@ def _scorer(model: str = '"gold.churn_model"', rows: str = '"gold.c"') -> str:
 def test_a_model_input_is_a_plain_input() -> None:
     parsed = _parsed(_scorer())
     assert parsed.inputs == (("model", "gold.churn_model"), ("rows", "gold.c"))
-    assert parsed.model_pins == ()
+    assert parsed.model_selectors == ()
     assert parsed.scoring_sets == ()
+    assert parsed.predictions is None
 
 
 def test_a_pinned_model_input_is_read() -> None:
     parsed = _parsed(_scorer('"gold.churn_model@7"'))
     assert parsed.inputs == (("model", "gold.churn_model"), ("rows", "gold.c"))
-    assert parsed.model_pins == (ModelPin("model", 7),)
+    assert parsed.model_selectors == (ModelSelector("model", version=7),)
     assert "gold.churn_model" in parsed.references
 
 
+def test_a_pointer_selector_is_read() -> None:
+    parsed = _parsed(_scorer('"gold.churn_model@champion"'))
+    assert parsed.inputs == (("model", "gold.churn_model"), ("rows", "gold.c"))
+    assert parsed.model_selectors == (ModelSelector("model", act="champion"),)
+
+
 @pytest.mark.parametrize(
-    "value", ["gold.churn_model@champion", "gold.churn_model@0", "gold.m@2147483648", "m@7"]
+    "value",
+    [
+        "gold.churn_model@0",
+        "gold.m@2147483648",
+        "m@7",
+        "gold.m@latest",
+        "gold.m@Champion",
+        "gold.m@a@b",
+    ],
 )
-def test_a_pin_that_is_not_a_number_is_refused_at_deploy(value: str) -> None:
+def test_a_selector_that_is_neither_is_refused_at_deploy(value: str) -> None:
     issues = _issues(_scorer(f'"{value}"'))
     assert [i.message for i in issues] == [
-        f"input 'model': a version is pinned as \"<model>@<number>\", such as "
-        f'"gold.churn_model@7"; {value!r} is not'
+        "input 'model': write a model input as \"<model>@<number>\" for a version or "
+        '"<model>@<pointer>" for a pointer, such as "gold.churn_model@7" or '
+        f'"gold.churn_model@champion"; {value!r} is neither'
+    ]
+
+
+_SHADOWING = """\
+import lakana
+
+
+@lakana.asset(
+    inputs={
+        "model": lakana.model_input(
+            "gold.churn_model", act="champion", shadow=["challenger", "next"]
+        ),
+        "rows": "gold.c",
+    },
+    predictions=PREDICTIONS,
+)
+def scores(model, rows):
+    return rows
+"""
+
+
+def _shadowing(predictions: str = "lakana.prediction_columns()") -> str:
+    """Write a scoring asset that shadows two pointers.
+
+    Parameters
+    ----------
+    predictions
+        The literal of `predictions=`.
+
+    Returns
+    -------
+    str
+        The file.
+    """
+    return _SHADOWING.replace("PREDICTIONS", predictions)
+
+
+def test_a_model_input_with_shadows_is_read() -> None:
+    parsed = _parsed(_shadowing())
+    assert parsed.inputs == (("model", "gold.churn_model"), ("rows", "gold.c"))
+    assert parsed.model_selectors == (
+        ModelSelector("model", act="champion", shadow=("challenger", "next")),
+    )
+    assert parsed.predictions == PredictionsDecl()
+    assert "gold.churn_model" in parsed.references
+
+
+def test_model_input_and_prediction_columns_from_an_import_are_read() -> None:
+    text = (
+        "from lakana import asset, model_input, prediction_columns\n\n\n"
+        '@asset(inputs={"m": model_input("gold.m", version=3), "rows": "gold.c"}, '
+        'predictions=prediction_columns(version="v", act=None, model="m"))\n'
+        "def scores(m, rows):\n    return rows\n"
+    )
+    parsed = _parsed(text)
+    assert parsed.model_selectors == (ModelSelector("m", version=3),)
+    assert parsed.predictions == PredictionsDecl(version="v", act=None, model="m")
+
+
+def test_renamed_prediction_columns_are_read() -> None:
+    parsed = _parsed(
+        _shadowing('lakana.prediction_columns(version="mv", pointer="mp", scored_at=None)')
+    )
+    assert parsed.predictions == PredictionsDecl(version="mv", pointer="mp", scored_at=None)
+
+
+@pytest.mark.parametrize(
+    ("model", "message"),
+    [
+        (
+            'lakana.model_input("gold.m@7")',
+            "input 'model': model_input() takes the model's dotted name without \"@\", such as "
+            '"gold.churn_model"; choose a pointer with act= or a version with version=',
+        ),
+        (
+            'lakana.model_input("gold.m", act="champion", version=2)',
+            "input 'model': model_input() takes act= or version=, not both: act= names a "
+            "pointer, version= one version",
+        ),
+        (
+            'lakana.model_input("gold.m", shadow=["challenger"])',
+            "input 'model': shadow= needs act=: name the pointer whose rows are acted on, such "
+            'as act="champion"',
+        ),
+        (
+            'lakana.model_input("gold.m", act="champion", shadow=["champion"])',
+            "input 'model': pointer 'champion' is named twice; act= and shadow= name each "
+            "pointer once",
+        ),
+        (
+            'lakana.model_input("gold.m", act="current")',
+            "input 'model': act= 'current' is not a pointer name: use 1 to 32 lowercase "
+            "letters, digits and underscores, starting with a letter, such as champion; current "
+            "and latest are not allowed",
+        ),
+        (
+            'lakana.model_input("gold.m", version=0)',
+            "input 'model': version= must be a whole number from 1 to 2147483647, got 0",
+        ),
+        (
+            'lakana.model_input("gold.m", act="champion", shadow="challenger")',
+            "input 'model': shadow= must be a list of pointer names, such as [\"challenger\"]",
+        ),
+        (
+            "lakana.model_input(NAME)",
+            "input 'model': write a model input as `lakana.model_input(\"<model>\", act=..., "
+            "shadow=[...])` with `import lakana`, or as `model_input(...)` with `from lakana "
+            "import model_input`; aliases, variables and a name given twice are not resolved",
+        ),
+    ],
+)
+def test_a_model_input_is_refused_with_the_sdks_words(model: str, message: str) -> None:
+    assert [i.message for i in _issues(_scorer(model))] == [message]
+
+
+@pytest.mark.parametrize(
+    ("predictions", "message"),
+    [
+        (
+            "lakana.prediction_columns(version=None, pointer=None, act=None, scored_at=None)",
+            "prediction_columns() leaves every column out; remove predictions= instead",
+        ),
+        (
+            'lakana.prediction_columns(version="act")',
+            "prediction_columns() names two columns 'act'; give each its own name",
+        ),
+        (
+            "lakana.prediction_columns(version=3)",
+            "version= must be a column name or None, got int",
+        ),
+        (
+            'lakana.prediction_columns(model="rows")',
+            "input 'model' shadows a pointer, but the rows come from input 'rows'; shadow only "
+            "the model input predictions= names",
+        ),
+        (
+            'lakana.prediction_columns(model="other")',
+            "predictions: model= names 'other', which is not an input of this asset; name the "
+            "model input the rows come from",
+        ),
+        (
+            "lakana.prediction_columns(act=None)",
+            "input 'model' shadows challenger, next, so its rows need the columns that tell the "
+            "pointers apart: add predictions=lakana.prediction_columns() and keep its version, "
+            "pointer and act columns",
+        ),
+        ('"columns"', "predictions= takes lakana.prediction_columns(...)"),
+        (
+            "prediction_columns()",
+            "predictions= is written `lakana.prediction_columns(...)` with `import lakana`, or "
+            "`prediction_columns(...)` with `from lakana import prediction_columns`; aliases, "
+            "variables and positional arguments are not resolved",
+        ),
+    ],
+)
+def test_predictions_are_refused_with_the_sdks_words(predictions: str, message: str) -> None:
+    assert [i.message for i in _issues(_shadowing(predictions))] == [message]
+
+
+def test_shadows_without_predictions_are_refused() -> None:
+    text = _SHADOWING.replace("    predictions=PREDICTIONS,\n", "")
+    assert [i.message for i in _issues(text)] == [
+        "input 'model' shadows challenger, next, so its rows need the columns that tell the "
+        "pointers apart: add predictions=lakana.prediction_columns() and keep its version, "
+        "pointer and act columns"
+    ]
+
+
+def test_predictions_on_an_artifact_are_refused() -> None:
+    text = (
+        "import lakana\n\n\n"
+        '@lakana.asset(output="artifact", predictions=lakana.prediction_columns())\n'
+        "def blob():\n    return b''\n"
+    )
+    assert "argument 'predictions' does not apply to an artifact asset; remove it" in [
+        i.message for i in _issues(text)
     ]
 
 

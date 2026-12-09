@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import dataclasses
+import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 from core_test_helpers import ensure_table, stored_model_version
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from test_projects_deploys import (
     _claimed,
@@ -21,13 +24,27 @@ from test_projects_deploys import (
 
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef
 from lakana_core.grants.authorization import GrantAuthorization
-from lakana_core.models import DeployKind, DeployRun, JobVersion, Repository
-from lakana_core.projects.asset_model import ModelPin, ParsedAsset, ScoringSetDecl
+from lakana_core.models import (
+    DeployKind,
+    DeployRun,
+    Environment,
+    JobVersion,
+    MlModelPointer,
+    Repository,
+    Table,
+)
+from lakana_core.projects.asset_model import (
+    ModelSelector,
+    ParsedAsset,
+    PredictionsDecl,
+    ScoringSetDecl,
+)
 from lakana_core.projects.credential_rules import RULE_SET
 from lakana_core.projects.credential_scan import ScanRecord
 from lakana_core.projects.dag import build_graph
 from lakana_core.projects.deploys import DeployService
 from lakana_core.projects.diff import DeployDiff
+from lakana_core.projects.frontmatter import AssetMetadata
 from lakana_core.projects.manifest import build_manifest
 from lakana_core.projects.model import TargetInfo
 from lakana_core.projects.point_in_time import FeatureJoin
@@ -56,6 +73,7 @@ def _scorer(
     spine: str = "gold.c",
     time: str | None = None,
     pin: int | None = None,
+    selector: ModelSelector | None = None,
 ) -> ParsedAsset:
     """Build a Python asset that scores with a model.
 
@@ -71,6 +89,8 @@ def _scorer(
         The scoring set's `time=`.
     pin
         The version input `model` pins, if any.
+    selector
+        Input `model`'s selector, in place of `pin`.
 
     Returns
     -------
@@ -82,7 +102,13 @@ def _scorer(
         block_line=4,
         references=tuple(sorted({model, spine})),
         scoring_sets=(("rows", ScoringSetDecl(spine, "model", time)),),
-        model_pins=() if pin is None else (ModelPin("model", pin),),
+        model_selectors=(
+            (selector,)
+            if selector is not None
+            else ()
+            if pin is None
+            else (ModelSelector("model", version=pin),)
+        ),
     )
 
 
@@ -486,6 +512,40 @@ def test_a_model_trained_on_its_own_predictions_is_refused_one_hop_away(
     )
 
 
+def _selector_issues(
+    session: Session,
+    deployer: PrincipalRef,
+    asset: ParsedAsset,
+    models: frozenset[str],
+    pointers: dict[str, dict[str, int]] | None = None,
+) -> tuple[list[str], list[dict[str, object]]]:
+    """Check one asset's selectors under real grants.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    deployer
+        The deploying principal.
+    asset
+        The asset.
+    models
+        The models it may read.
+    pointers
+        The deploy's `lakana.yaml` pointers.
+
+    Returns
+    -------
+    tuple
+        The messages, and the warnings.
+    """
+    service = DeployService(session, GrantAuthorization(session))
+    issues, warnings = service.selector_issues(
+        deployer, "dev", uuid.uuid4(), [asset], models, pointers
+    )
+    return [i.message for i in issues], warnings
+
+
 def _pin_issues(
     session: Session, deployer: PrincipalRef, asset: ParsedAsset, models: frozenset[str]
 ) -> list[str]:
@@ -507,8 +567,326 @@ def _pin_issues(
     list of str
         The messages.
     """
+    return _selector_issues(session, deployer, asset, models)[0]
+
+
+def _point(session: Session, model: str, pointer: str, version: int) -> None:
+    """Set a pointer in `dev` as another repository's deploy would have.
+
+    Parameters
+    ----------
+    session
+        Database session; committed here.
+    model
+        The model's dotted name; it must exist.
+    pointer
+        The pointer.
+    version
+        The version it names.
+    """
+    name = model.split(".")[1]
+    environment = session.scalars(select(Environment).where(Environment.name == "dev")).one()
+    artifact = session.scalars(select(Table.id).where(Table.name == name)).one()
+    session.add(
+        MlModelPointer(
+            id=uuid.uuid4(),
+            environment_id=environment.id,
+            artifact_id=artifact,
+            pointer=pointer,
+            version=version,
+            job_version_id=uuid.uuid4(),  # another repository's project version
+            commit_sha="f" * 40,
+            set_at=datetime(2026, 1, 1, tzinfo=UTC),
+        )
+    )
+    session.commit()
+
+
+def _trained_on(*tables: str) -> list[dict[str, object]]:
+    """Write a version's `training_json` with one training set on these feature tables.
+
+    Parameters
+    ----------
+    *tables
+        The feature tables, each keyed on `customer_id` with the time `day`.
+
+    Returns
+    -------
+    list of dict
+        The record.
+    """
+    return [
+        {
+            "parameter": "train",
+            "spine": "gold.s",
+            "time": "as_of",
+            "tables": [
+                {"table": t, "key": ["customer_id"], "time": "day", "columns": ["revenue"]}
+                for t in tables
+            ],
+        }
+    ]
+
+
+_CHAMPION = ModelSelector("model", act="champion", shadow=("challenger",))
+
+
+def test_the_scoring_set_covers_every_pointed_versions_tables(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """The project trains `gold.m`; this deploy's pointers name versions on other tables."""
+    stored_model_version(session, "dev", "gold.m", 1, training=_trained_on("gold.f", "gold.f0"))
+    stored_model_version(session, "dev", "gold.m", 2, training=_trained_on("gold.f", "gold.f2"))
+    stored_model_version(session, "dev", "gold.m", 3, training=_trained_on("gold.f3"))
+    service = DeployService(session, AllowAllAuthorization())
+    assets = [
+        _spine_fact(),
+        _feature(),
+        _feature("gold.f0"),
+        _feature("gold.f2"),
+        _feature("gold.f3"),
+        _model(),
+        _spine_fact("gold.c"),
+        _scorer(selector=_CHAMPION),
+    ]
+    resolved, issues = service.resolve_scoring_sets(
+        principal,
+        "dev",
+        _repo(session).id,
+        assets,
+        training_sets={"gold.m": (_TRAINED,)},
+        models=frozenset({"gold.m"}),
+        pointers={"gold.m": {"champion": 1, "challenger": 2, "other": 3}},
+    )
+    assert issues == []
+    scored = dataclasses.replace(_SCORED, pointed=("gold.f0", "gold.f2"))
+    assert resolved == {"gold.scores": (scored,)}
+    assert scored.tables() == ("gold.c", "gold.f", "gold.f0", "gold.f2")
+    widened = with_scoring_set_reads(assets, resolved)[-1]
+    assert {"gold.f0", "gold.f2"} <= set(widened.references)
+    assert "gold.f3" not in widened.references
+
+
+@pytest.mark.parametrize("may_read_f2", [False, True])
+def test_a_pointed_versions_unreadable_table_is_refused_without_its_name(
+    session: Session, env: None, principal: PrincipalRef, may_read_f2: bool
+) -> None:
+    """Another repository's model and pointer; the deployer may not read `gold.f2`."""
+    _deployed_manifest(session, principal, _repo(session, "other"), _producer_manifest())
+    ensure_table(session, "dev", "gold", "f")
+    ensure_table(session, "dev", "gold", "f2")
+    ensure_table(session, "dev", "gold", "c")
+    stored_model_version(session, "dev", "gold.m", 1)
+    stored_model_version(session, "dev", "gold.m", 2, training=_trained_on("gold.f", "gold.f2"))
+    _point(session, "gold.m", "champion", 1)
+    _point(session, "gold.m", "challenger", 2)
     service = DeployService(session, GrantAuthorization(session))
-    return [i.message for i in service.pin_issues(deployer, "dev", [asset], models)]
+    readable = ("gold.m", "gold.f", "gold.c", *(("gold.f2",) if may_read_f2 else ()))
+    reader = _read_environment_only(session, principal, *readable)
+    resolved, issues = service.resolve_scoring_sets(
+        reader,
+        "dev",
+        _repo(session).id,
+        [_scorer(selector=_CHAMPION)],
+        training_sets={},
+        models=frozenset({"gold.m"}),
+    )
+    if may_read_f2:
+        assert issues == []
+        (scored,) = resolved["gold.scores"]
+        assert scored.pointed == ("gold.f2",)
+    else:
+        assert resolved == {}
+        assert [i.message for i in issues] == [
+            "Scoring set `rows`: you may not read every feature table the versions of "
+            "`gold.m` its pointers name were trained on; ask for READ_TABLE on the tables of "
+            "their training sets."
+        ]
+
+
+def test_a_pointer_selector_deploys_and_records_no_warning_when_set(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    stored_model_version(session, "dev", "gold.m", 1)
+    _point(session, "gold.m", "champion", 1)
+    _point(session, "gold.m", "challenger", 1)
+    reader = _read_environment_only(session, principal, "gold.m")
+    asset = dataclasses.replace(
+        _scorer(selector=_CHAMPION), predictions=PredictionsDecl(model="model")
+    )
+    assert _selector_issues(session, reader, asset, frozenset({"gold.m"})) == ([], [])
+
+
+def test_an_undeclared_pointer_warns(session: Session, env: None, principal: PrincipalRef) -> None:
+    stored_model_version(session, "dev", "gold.m", 1)
+    asset = dataclasses.replace(_scorer(selector=_CHAMPION), predictions=PredictionsDecl())
+    issues, warnings = _selector_issues(session, principal, asset, frozenset({"gold.m"}))
+    assert issues == []
+    assert warnings == [
+        {
+            "warning": "Input `model` acts on pointer `champion` of `gold.m`, which dev does not "
+            "set; its runs fail until the pointer is set under environments.dev.models.pointers "
+            "in the lakana.yaml of the repository that trains the model.",
+            "tables": ["gold.m"],
+        },
+        {
+            "warning": "Input `model` shadows pointer `challenger` of `gold.m`, which dev does not "
+            "set; its runs score without it until it is set.",
+            "tables": ["gold.m"],
+        },
+    ]
+    # This deploy's own lakana.yaml sets them: no warning.
+    pointers = {"gold.m": {"champion": 1, "challenger": 1}}
+    assert _selector_issues(session, principal, asset, frozenset({"gold.m"}), pointers) == ([], [])
+
+
+def test_a_plain_input_warns_when_a_champion_exists(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    stored_model_version(session, "dev", "gold.m", 1)
+    reader = _read_environment_only(session, principal, "gold.m")
+    plain = _scorer()
+    assert _selector_issues(session, reader, plain, frozenset({"gold.m"})) == ([], [])
+    _point(session, "gold.m", "champion", 1)
+    assert _selector_issues(session, reader, plain, frozenset({"gold.m"})) == (
+        [],
+        [
+            {
+                "warning": "Input `model` reads the latest version of `gold.m`, but `dev` names a "
+                'champion; write "gold.m@champion" to score with it.',
+                "tables": ["gold.m"],
+            }
+        ],
+    )
+    # A pin says which version it means: no warning.
+    assert _selector_issues(session, reader, _scorer(pin=1), frozenset({"gold.m"})) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("selector", "message"),
+    [
+        (
+            ModelSelector("model", act="champion"),
+            "Input `model` reads pointer `champion` of `gold.m`, which is not a model, or you may "
+            "not read it; only a model has pointers: name a model, or ask for READ_TABLE on it.",
+        ),
+        (
+            ModelSelector("model"),
+            "Input `model` declares `gold.m` with lakana.model_input(), which is not a model, or "
+            "you may not read it; read it as a plain input, or ask for READ_TABLE on it.",
+        ),
+    ],
+)
+def test_a_selector_on_what_is_not_a_model_is_refused(
+    session: Session, env: None, principal: PrincipalRef, selector: ModelSelector, message: str
+) -> None:
+    asset = _scorer(selector=selector)
+    assert _selector_issues(session, principal, asset, frozenset()) == ([message], [])
+
+
+def _predicting(**changes: object) -> ParsedAsset:
+    """Build a scoring asset that shadows `challenger` and asks for Lakana's columns.
+
+    Parameters
+    ----------
+    **changes
+        Fields to replace.
+
+    Returns
+    -------
+    ParsedAsset
+        The asset.
+    """
+    return dataclasses.replace(
+        _scorer(selector=_CHAMPION), **{"predictions": PredictionsDecl(), **changes}
+    )
+
+
+@pytest.mark.parametrize(
+    ("asset", "models", "message"),
+    [
+        (
+            _predicting(model_selectors=(), predictions=PredictionsDecl(model="model")),
+            frozenset(),
+            "predictions: input `model` reads `gold.m`, which is not a model, or you may not "
+            "read it; name the model input the rows come from with "
+            "lakana.prediction_columns(model=...).",
+        ),
+        (
+            _predicting(model_selectors=()),
+            frozenset(),
+            "predictions: the asset reads no model, and Lakana adds these columns to the rows a "
+            'model scores; name a model in inputs, such as {"model": '
+            '"gold.churn_model@champion"}, or remove predictions=.',
+        ),
+        (
+            _predicting(model_selectors=(), inputs=(("model", "gold.m"), ("other", "gold.m2"))),
+            frozenset({"gold.m", "gold.m2"}),
+            "predictions: this asset reads 2 models; name the one its rows come from with "
+            "lakana.prediction_columns(model=...)",
+        ),
+    ],
+    ids=["not-a-model", "no-model", "which"],
+)
+def test_predictions_need_one_model_input(
+    session: Session,
+    env: None,
+    principal: PrincipalRef,
+    asset: ParsedAsset,
+    models: frozenset[str],
+    message: str,
+) -> None:
+    stored_model_version(session, "dev", "gold.m", 1)
+    issues, _ = _selector_issues(session, principal, asset, models)
+    assert issues == [message]
+
+
+@pytest.mark.parametrize("write", ["merge", "history"])
+def test_a_merge_with_shadows_needs_the_pointer_in_its_key(
+    session: Session, env: None, principal: PrincipalRef, write: str
+) -> None:
+    stored_model_version(session, "dev", "gold.m", 1)
+    metadata = AssetMetadata.model_validate(
+        {"materialize": "table", "write": write, "key": ["customer_id"]}
+    )
+    asset = _predicting(metadata=metadata)
+    verb = "merges" if write == "merge" else "keeps the history of its rows"
+    issues, _ = _selector_issues(session, principal, asset, frozenset({"gold.m"}))
+    assert issues == [
+        f"`gold.scores` {verb} on (customer_id) and holds a row per pointer; add "
+        '"model_pointer" to key.'
+    ]
+    keyed = AssetMetadata.model_validate(
+        {"materialize": "table", "write": write, "key": ["customer_id", "model_pointer"]}
+    )
+    assert (
+        _selector_issues(session, principal, _predicting(metadata=keyed), frozenset({"gold.m"}))[0]
+        == []
+    )
+    # Without shadows, one row per key is all there is.
+    unshadowed = _predicting(
+        metadata=metadata, model_selectors=(ModelSelector("model", act="champion"),)
+    )
+    assert _selector_issues(session, principal, unshadowed, frozenset({"gold.m"}))[0] == []
+
+
+def test_a_declared_column_clashing_with_lakanas_is_refused(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    stored_model_version(session, "dev", "gold.m", 1)
+    metadata = AssetMetadata.model_validate(
+        {
+            "materialize": "table",
+            "measures": {"act": {"aggregation": "sum", "unit": "count"}},
+        }
+    )
+    issues, _ = _selector_issues(
+        session, principal, _predicting(metadata=metadata), frozenset({"gold.m"})
+    )
+    assert issues == [
+        "predictions: Lakana adds the column `act`, which the asset also declares as a measure; "
+        "rename Lakana's with lakana.prediction_columns(act=...)."
+    ]
 
 
 _MISSING = (

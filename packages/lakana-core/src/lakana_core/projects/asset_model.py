@@ -641,19 +641,83 @@ class ScoringSetDecl:
 
 
 @dataclass(frozen=True)
-class ModelPin:
-    """A model input pinned to one version in code (``"gold.churn_model@7"``).
+class ModelSelector:
+    """Which versions of a model a model input reads, as its code declares them.
+
+    Written ``"gold.churn_model@7"`` (`version`), ``"gold.churn_model@champion"`` (`act`) or
+    ``lakana.model_input(name, act=..., version=..., shadow=[...])``. A plain name has none.
 
     Parameters
     ----------
     parameter
         The input's parameter; its plain name is in `ParsedAsset.inputs`.
+    act
+        The pointer whose version scores the rows to act on; `None` for none.
     version
-        The version it pins.
+        The version it pins; `None` for none.
+    shadow
+        The pointers also scored, in order; only with `act`.
     """
 
     parameter: str
-    version: int
+    act: str | None = None
+    version: int | None = None
+    shadow: tuple[str, ...] = ()
+
+    def pointers(self) -> tuple[str, ...]:
+        """Name every pointer the input reads, the acted-on one first.
+
+        Returns
+        -------
+        tuple of str
+            `act` and then `shadow`; empty without `act`.
+        """
+        return () if self.act is None else (self.act, *self.shadow)
+
+
+# The deploy's reading of `lakana.assets.PredictionColumns`: the SDK cannot import core, and the
+# parity test of `lakana-worker` keeps the two the same.
+# jscpd:ignore-start
+@dataclass(frozen=True)
+class PredictionsDecl:
+    """The columns Lakana adds to a scoring asset's rows (`lakana.prediction_columns`).
+
+    Parameters
+    ----------
+    version
+        The column of the model version; `None` leaves it out.
+    pointer
+        The column of the pointer the version was read by; `None` leaves it out.
+    act
+        The column that marks the rows to act on; `None` leaves it out.
+    scored_at
+        The column of the run's time; `None` leaves it out.
+    model
+        The parameter of the model input the rows come from, as written; `None` when left out.
+    """
+
+    version: str | None = "model_version"
+    pointer: str | None = "model_pointer"
+    act: str | None = "act"
+    scored_at: str | None = "scored_at"
+    model: str | None = None
+
+    def names(self) -> dict[str, str]:
+        """Name the columns Lakana adds.
+
+        Returns
+        -------
+        dict
+            ``version``, ``pointer``, ``act`` and ``scored_at`` to its column, for each kept.
+        """
+        given = {
+            "version": self.version,
+            "pointer": self.pointer,
+            "act": self.act,
+            "scored_at": self.scored_at,
+        }
+        return {role: column for role, column in given.items() if column is not None}
+        # jscpd:ignore-end
 
 
 @dataclass(frozen=True)
@@ -726,8 +790,11 @@ class ParsedAsset:
     scoring_sets
         A Python asset's ``(parameter, scoring set)`` pairs in parameter order. Its spine is in
         `references`; the feature tables are added once the deploy resolves them.
-    model_pins
-        The inputs pinned to a model version, in parameter order.
+    model_selectors
+        The model inputs written with ``@`` or `lakana.model_input`, in parameter order.
+    predictions
+        The columns Lakana adds to the asset's rows (`lakana.prediction_columns`); `None` for
+        none.
     """
 
     table: str
@@ -750,4 +817,5 @@ class ParsedAsset:
     batched: BatchedDecl | None = None
     yields: bool = False
     scoring_sets: tuple[tuple[str, ScoringSetDecl], ...] = ()
-    model_pins: tuple[ModelPin, ...] = ()
+    model_selectors: tuple[ModelSelector, ...] = ()
+    predictions: PredictionsDecl | None = None

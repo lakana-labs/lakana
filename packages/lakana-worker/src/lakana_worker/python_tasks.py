@@ -90,7 +90,7 @@ from lakana_core.models import (
     TableType,
     WriteMode,
 )
-from lakana_core.projects.asset_model import stores_artifact
+from lakana_core.projects.asset_model import ModelSelector, stores_artifact
 from lakana_core.projects.history_columns import HistorySpec
 from lakana_core.projects.issues import ProjectIssue
 from lakana_core.projects.limits import DeployLimits
@@ -113,7 +113,7 @@ from lakana_core.projects.manifest import (
     entry_decimals,
     entry_history,
     entry_input_kinds,
-    entry_model_pins,
+    entry_model_selectors,
     entry_output,
     entry_scoring_sets,
     entry_training_sets,
@@ -2302,8 +2302,8 @@ class PythonRuntime:
                 FailureKind.PERMANENT, self._bad_inputs(claimed.asset), FailureCode.CODE_CHANGED
             )
         batched, yields = entry_batched(entry), entry_yields(entry)
-        scoring_sets, pins = entry_scoring_sets(entry), entry_model_pins(entry)
-        if batched is None or yields is None or scoring_sets is None or pins is None:
+        scoring_sets, selectors = entry_scoring_sets(entry), entry_model_selectors(entry)
+        if batched is None or yields is None or scoring_sets is None or selectors is None:
             raise TaskFailure(
                 FailureKind.PERMANENT, self._bad_inputs(claimed.asset), FailureCode.CODE_CHANGED
             )
@@ -2382,7 +2382,7 @@ class PythonRuntime:
         require_upstreams(session, run, env.name, version, claimed.asset, may_read=may_read)
         records: dict[str, MlModelVersion] = {}
         kinds, versions = self._resolve_inputs(
-            session, may_read, principal, env.name, run.id, inputs, entry, pins, records
+            session, may_read, principal, env.name, run.id, inputs, entry, selectors, records
         )
         catalog = CatalogService(session, StorageResolver(session, engine.key_provider), authz)
         reads = self._training_set_reads(
@@ -2632,7 +2632,7 @@ class PythonRuntime:
         run_id: uuid.UUID,
         inputs: dict[str, str],
         entry: Mapping[str, object],
-        pins: Mapping[str, int],
+        selectors: Mapping[str, ModelSelector],
         records: dict[str, MlModelVersion],
     ) -> tuple[dict[str, str], dict[str, int]]:
         """Check every input's kind against the catalog and pick the artifact and model versions.
@@ -2672,8 +2672,8 @@ class PythonRuntime:
             Parameter → dotted name.
         entry
             The manifest entry.
-        pins
-            Parameter → the version a model input pins (`entry_model_pins`).
+        selectors
+            Parameter → a model input's version or pointers (`entry_model_selectors`).
         records
             Filled with each model input's parameter → the training record of its version.
 
@@ -2718,7 +2718,7 @@ class PythonRuntime:
                         "redeploy so that the asset reads it as a table",
                         FailureCode.CODE_CHANGED,
                     )
-                pin = pins.get(parameter)
+                pin = selectors[parameter].version if parameter in selectors else None
                 if kinds[parameter] == "model":
                     version = resolve_version(session, environment, name, pin=pin, run_id=run_id)
                 else:
