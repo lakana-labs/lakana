@@ -3567,9 +3567,13 @@ def _with_columns(arrow: pa.Table, call: _Call, predictions: PredictionsRead) ->
     InvalidResult
         For a returned column named like one of them (`PREDICTION_COLUMN_CLASH`).
     """
+    # DuckDB folds names to one case: `ACT` would stand for Lakana's `act` in every query.
+    returned = {name.casefold(): name for name in arrow.column_names}
     for role, column in predictions.columns.items():
-        if column in arrow.column_names:
-            raise InvalidResult(PREDICTION_COLUMN_CLASH.format(column=shown(column), role=role))
+        if column.casefold() in returned:
+            raise InvalidResult(
+                PREDICTION_COLUMN_CLASH.format(column=shown(returned[column.casefold()]), role=role)
+            )
     rows = arrow.num_rows
     added = {
         "version": pa.array([call.version] * rows, pa.int32()),

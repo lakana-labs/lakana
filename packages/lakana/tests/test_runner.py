@@ -7038,13 +7038,15 @@ def test_only_the_act_pointers_rows_are_acted_on(world: _World) -> None:
     assert data.column("model_pointer").to_pylist() == ["champion"] * 2 + ["challenger"] * 2
 
 
-def test_a_returned_column_named_like_lakanas_is_refused(world: _World) -> None:
-    overrides = _shadow_world(world, "return rows.select('customer_id', act=pl.lit(1))")
+@pytest.mark.parametrize("returned", ["act", "ACT", "Act"])
+def test_a_returned_column_named_like_lakanas_is_refused(world: _World, returned: str) -> None:
+    """DuckDB folds names to one case, so `ACT` would stand for Lakana's `act` in SQL."""
+    overrides = _shadow_world(world, f"return rows.select('customer_id', {returned}=pl.lit(1))")
     assert world.run(**overrides) == 1
     record = world.record()
     assert (record["phase"], record["retryable"]) == ("validate", False)
     assert record["message"] == (
-        "the asset returned a column `act`, and Lakana adds a column of that name for the "
+        f"the asset returned a column `{returned}`, and Lakana adds a column of that name for the "
         "model's act; rename the asset's column, or Lakana's with "
         "lakana.prediction_columns(act=...)"
     )

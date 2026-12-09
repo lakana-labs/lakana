@@ -545,10 +545,10 @@ the rows come from, needed only when the asset reads more than one model. These 
 are a promise: they do not change without a major release.
 
 The function returns its own columns; Lakana adds these after it returns. A column the function
-returns with one of these names is refused (``the asset returned a column `act`, and Lakana adds a
+returns with one of these names, in any case (`ACT` is `act` to a query), is refused (``the asset returned a column `act`, and Lakana adds a
 column of that name for the model's act; rename the asset's column, or Lakana's with
 lakana.prediction_columns(act=...)``, phase `validate`), and so is one the asset declares as a
-measure or a reference, at the deploy. A frame with several rows per spine row, such as a
+measure or a reference, in any case, at the deploy. A frame with several rows per spine row, such as a
 forecast, or with several prediction columns, such as quantiles, is kept as it is: each row gets
 the columns.
 

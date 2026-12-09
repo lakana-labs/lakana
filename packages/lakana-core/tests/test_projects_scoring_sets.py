@@ -947,16 +947,22 @@ def test_a_declared_column_clashing_with_lakanas_is_refused(
     metadata = AssetMetadata.model_validate(
         {
             "materialize": "table",
-            "measures": {"act": {"aggregation": "sum", "unit": "count"}},
-            "references": {"model_version": "gold.versions"},
+            "measures": {
+                "act": {"aggregation": "sum", "unit": "count"},
+                "Model_Pointer": {"aggregation": "sum", "unit": "count"},
+            },
+            "references": {"MODEL_VERSION": "gold.versions"},
         }
     )
     issues, _ = _selector_issues(
         session, principal, _predicting(metadata=metadata), frozenset({"gold.m"})
     )
+    # Names that differ only in case are one column to DuckDB.
     assert issues == [
         "predictions: Lakana adds the column `model_version`, which the asset also declares as "
         "a reference; rename Lakana's with lakana.prediction_columns(version=...).",
+        "predictions: Lakana adds the column `model_pointer`, which the asset also declares as "
+        "a measure; rename Lakana's with lakana.prediction_columns(pointer=...).",
         "predictions: Lakana adds the column `act`, which the asset also declares as a measure; "
         "rename Lakana's with lakana.prediction_columns(act=...).",
     ]

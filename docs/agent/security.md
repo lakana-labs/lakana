@@ -3155,7 +3155,8 @@ deployed again, so another repository's deploy never widens a consumer's token. 
 selector warnings (`selector_issues`) are given only for models the deployer may read and stored
 as `{"warning", "tables": [model]}`, so whether an environment sets a pointer is shown only to a
 reader of the model. The harness adds the prediction columns from the description after the
-function returns, and refuses a returned column of the same name, so an asset cannot mark its own
+function returns, and refuses a returned column of the same name in any case (DuckDB folds
+names), so an asset cannot mark its own
 rows as acted on. A table write may name several versions of one source (`source_versions` takes a
 list; a repeated pair is refused by `parse_source_versions`), each checked and recorded as its own
 lineage edge, as one version is. Pins: `test_a_pointer_resolves_as_it_stood_at_a_moment`,

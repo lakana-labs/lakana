@@ -387,11 +387,13 @@ def prediction_rule_issues(asset: ParsedAsset) -> list[str]:
                 column=predictions.pointer,
             )
         )
-    references = set(asset.metadata.references)
+    # DuckDB folds names to one case, so `Act` and `act` are one column.
+    measures = {name.casefold() for name in asset.metadata.measures}
+    references = {name.casefold() for name in asset.metadata.references}
     for role, column in predictions.names().items():
-        if column in asset.metadata.measures:
+        if column.casefold() in measures:
             what = "a measure"
-        elif column in references:
+        elif column.casefold() in references:
             what = "a reference"
         else:
             continue
