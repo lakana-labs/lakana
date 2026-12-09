@@ -3,6 +3,7 @@
 import json
 import re
 import sys
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -12,6 +13,8 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from lakana.cli._deprecation import deprecated_command, deprecated_option
+from lakana_core.deprecation import RenamedSetting
 from scripts import generate_reference
 from scripts.reference.cli import CLI_PAGE, render_cli_pages
 from scripts.reference.rest import OPENAPI_PAGE, render_openapi
@@ -151,6 +154,44 @@ def test_the_cli_page_lists_commands_options_and_help_in_order() -> None:
     assert "`HELLO" not in page
 
 
+def test_the_cli_reference_lists_deprecated_spellings() -> None:
+    """An old command or option is hidden, but its page says it still works and what replaces it."""
+    since = date(2026, 12, 7)
+    app = typer.Typer(add_completion=False)
+    group = typer.Typer(help="Manage things.")
+
+    def create(
+        name: str = typer.Argument(..., help="The name."),
+        title: str | None = typer.Option(None, "--title", help="The title."),
+        caption: Annotated[
+            str | None, deprecated_option("--caption", since=since, instead="--title")
+        ] = None,
+    ) -> None:
+        """Create a thing."""
+
+    def ping() -> None:
+        """Ask the server."""
+
+    group.command("create")(create)
+    deprecated_command(group, "add", create, since=since, instead="thing create")
+    app.command("ping")(ping)
+    deprecated_command(app, "hello", ping, since=since, instead="ping", removed_in="2.0.0")
+    app.add_typer(group, name="thing")
+
+    pages = render_cli_pages(app, prog="tiny")
+    thing = pages["reference/cli/tiny-thing.md"]
+    assert (
+        "Deprecated spellings, which still work until they are removed:\n\n"
+        "| Spelling | Deprecated since | Removed in | Use instead |\n|---|---|---|---|\n"
+        "| `tiny thing add` | 2026-12-07 | 1.0.0 | `tiny thing create` |\n"
+    ) in thing
+    assert "| `tiny thing create --caption` | 2026-12-07 | 1.0.0 | `--title` |\n" in thing
+    assert "### `tiny thing add`" not in thing and "| `--caption` |" not in thing
+    commands = pages["reference/cli/commands.md"]
+    assert "| `tiny hello` | 2026-12-07 | 2.0.0 | `tiny ping` |\n" in commands
+    assert "Deprecated spellings" not in pages[CLI_PAGE]
+
+
 def test_a_command_added_to_the_app_shows_up() -> None:
     """The pages follow the code."""
     assert "goodbye" not in "\n".join(render_cli_pages(_fixture_app(), prog="tiny").values())
@@ -268,6 +309,26 @@ def test_the_settings_page_lists_every_variable_with_type_default_and_text() -> 
     assert "| mapping |" in page
     assert "| number | `2` |" in page
     assert "| text | required |" in page
+
+
+def test_a_renamed_setting_names_its_old_name_under_the_new() -> None:
+    renamed = [RenamedSetting("TINY_OLD_FLAG", "TINY_FLAG", date(2026, 12, 7))]
+    page = render_settings([("worker", _Settings)], renamed)
+    assert (
+        "Whether to do it. Its old name `TINY_OLD_FLAG` is still read; it is deprecated since"
+        " 2026-12-07 and removed in 1.0.0. |"
+    ) in page
+    assert "| `TINY_OLD_FLAG` |" not in page
+
+
+def test_a_renamed_setting_with_a_mistyped_new_name_is_refused_by_name() -> None:
+    renamed = [RenamedSetting("TINY_OLD_FLAG", "TINY_FLAGG", date(2026, 12, 7))]
+    with pytest.raises(ValueError) as caught:
+        render_settings([("worker", _Settings)], renamed)
+    assert str(caught.value) == (
+        "RENAMED_SETTINGS renames TINY_OLD_FLAG to TINY_FLAGG, which no settings model reads. "
+        "Spell the new name as the settings reference does."
+    )
 
 
 def test_a_setting_added_to_a_model_shows_up() -> None:

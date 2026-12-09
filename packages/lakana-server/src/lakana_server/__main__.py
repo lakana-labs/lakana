@@ -7,16 +7,25 @@ metadata database migrations and exits. Both read `LAKANA_*` settings.
 from __future__ import annotations
 
 import argparse
+import logging
+import os
 import sys
 
 import uvicorn
 
 from lakana_core import migrate
+from lakana_core.deprecation import (
+    SettingConflictError,
+    log_renamed_settings,
+    read_renamed_settings,
+)
 from lakana_core.log_setup import configure_logging
 from lakana_server.app import create_app
 from lakana_server.log_config import uvicorn_log_config
 from lakana_server.settings import Settings
 from lakana_server.ui import UiNotBuiltError
+
+logger = logging.getLogger(__name__)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -32,8 +41,9 @@ def main(argv: list[str] | None = None) -> None:
     ------
     SystemExit
         With code 1 when `LAKANA_UI__ENABLED` is true and the installation has no usable
-        build of the interface; the message (cause and next steps) goes to stderr alone,
-        without a traceback.
+        build of the interface, or when a setting is set under its old and its new name to
+        different values; the message (cause and next steps) goes to stderr alone, without a
+        traceback.
 
     Notes
     -----
@@ -45,13 +55,21 @@ def main(argv: list[str] | None = None) -> None:
     level, so its access log (one line per request) is printed at INFO and DEBUG only, and not
     at all with `LAKANA_LOG__ACCESS=false`. Forwarded headers (`X-Forwarded-For`,
     `X-Forwarded-Proto`) are believed only from `LAKANA_TRUSTED_PROXIES`, and from no one when
-    it is empty, whatever uvicorn's own default or `FORWARDED_ALLOW_IPS` say.
+    it is empty, whatever uvicorn's own default or `FORWARDED_ALLOW_IPS` say. A setting set
+    under its old name is read under its new one and logged with the code `setting_deprecated`
+    (`lakana_core.deprecation`).
     """
     parser = argparse.ArgumentParser(prog="lakana-server", description="Run the Lakana API server.")
     parser.add_argument("command", nargs="?", choices=["migrate"], help="migrate: apply migrations")
     args = parser.parse_args(argv)
+    try:
+        renamed = read_renamed_settings(os.environ)
+    except SettingConflictError as error:
+        print(f"lakana-server: {error}", file=sys.stderr)
+        raise SystemExit(1) from None
     settings = Settings()
     configure_logging(settings.log.level)
+    log_renamed_settings(logger, renamed)
     if args.command == "migrate":
         migrate.upgrade(settings.database.url)
         return

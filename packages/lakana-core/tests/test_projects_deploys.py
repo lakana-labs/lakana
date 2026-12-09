@@ -7,7 +7,7 @@ import copy
 import dataclasses
 import json
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import cast
 
@@ -28,6 +28,7 @@ from lakana_core.catalog.identity import resolve_table_id
 from lakana_core.catalog.service import CatalogService
 from lakana_core.connections.kinds import ConnectionKind
 from lakana_core.connections.service import ConnectionService
+from lakana_core.deprecation import DeprecatedKey, deprecated_key_warnings
 from lakana_core.errors import ConflictError, NotFoundError, PermissionDenied, ValidationError
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.grants.service import GrantService
@@ -75,6 +76,7 @@ from lakana_core.projects.deploys import (
     OrphanReport,
 )
 from lakana_core.projects.diff import DeployDiff, diff_manifests
+from lakana_core.projects.discovery import Checkout
 from lakana_core.projects.frontmatter import AssetMetadata
 from lakana_core.projects.issues import (
     WITHHELD_DEPLOY_MESSAGE,
@@ -282,6 +284,45 @@ def test_record_deploy_keeps_the_size_of_the_code_archive(
     )
     assert version.code_bytes == 4321
     assert _deployed(session, principal, repo, "d" * 40).code_bytes is None
+
+
+def test_a_deprecated_key_deploys_with_a_warning(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """A deploy and a dry run that use a deprecated key succeed and say so, file and line first."""
+    key = DeprecatedKey("lakana.yaml", ("defaults", "layer"), date(2026, 12, 7), "defaults.tier")
+    warnings = deprecated_key_warnings(
+        Checkout(config_text="defaults:\n  layer: silver\n", assets=()), [key]
+    )
+    expected = (
+        'lakana.yaml:2: "defaults.layer" is deprecated since 2026-12-07 and is removed in 1.0.0; '
+        'use "defaults.tier". The deploy reads it until then.'
+    )
+    assert warnings == [expected]
+    repo = _repo(session)
+    service = DeployService(session, AllowAllAuthorization())
+    for kind in (DeployKind.DRY_RUN, DeployKind.DEPLOY):
+        view = service.submit(principal, "dev", repository=repo.name, kind=kind)
+        run = _claimed(session, session.get(DeployRun, view.id))
+        assert run is not None
+        run.resolved_sha = "c" * 40
+        if kind is DeployKind.DRY_RUN:
+            service.record_dry_run(
+                principal, run, diff=DeployDiff(), worker_id="w1", deprecations=warnings
+            )
+        else:
+            service.record_deploy(
+                principal,
+                run,
+                manifest=_manifest(),
+                code_uri="u",
+                code_sha256="0" * 64,
+                diff=DeployDiff(),
+                expected_job_version_id=None,
+                worker_id="w1",
+                deprecations=warnings,
+            )
+        assert (run.status, run.warnings_json) == (DeployStatus.SUCCEEDED, [expected])
 
 
 def test_submit_queues_a_run(session: Session, env: None, principal: PrincipalRef) -> None:

@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from lakana_core.auth import AuthorizationService, CiScope, PrincipalRef
 from lakana_core.catalog.health_record import current_columns
+from lakana_core.deprecation import deprecated_key_warnings
 from lakana_core.errors import (
     ConflictError,
     LakanaError,
@@ -1010,6 +1011,7 @@ def _deploy(
             raise ProjectValidationError(issues)
         if clock() > deadline:
             raise GitError(_TIME_LIMIT_MESSAGE)
+        deprecations = deprecated_key_warnings(checkout)
         manifest = build_manifest(
             assets,
             graph,
@@ -1056,6 +1058,7 @@ def _deploy(
                 credentials=credentials,
                 pointers=config.models.pointers,
                 warnings=selector_warnings,
+                deprecations=deprecations,
             )
             return
         existing = session.execute(
@@ -1124,6 +1127,7 @@ def _deploy(
                 credential_texts=shown_spans,
                 pointers=config.models.pointers,
                 warnings=selector_warnings,
+                deprecations=deprecations,
             )
             if uploaded is not None:
                 _restore_if_missing(

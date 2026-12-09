@@ -6,11 +6,13 @@ import dataclasses
 import enum
 import re
 import types
+from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
 import pytest
 
+from lakana._deprecation import deprecated, deprecated_alias
 from scripts.reference.sdk import (
     _classes_in,
     client_resources,
@@ -965,3 +967,70 @@ def test_an_sdk_without_data_classes_has_no_data_classes_page() -> None:
     assert "reference/sdk/data-classes.md" not in pages
     assert "Data classes" not in "".join(pages.values())
     assert "Part of the [Python SDK reference](index.md).\n" in pages["reference/sdk/plain.md"]
+
+
+class Olds:
+    """Things with an old spelling."""
+
+    def __init__(self, transport: _Transport) -> None:
+        self._transport = transport
+
+    def fetch(self, name: str) -> Alpha:
+        """Fetch one alpha.
+
+        Parameters
+        ----------
+        name
+            Its name.
+
+        Returns
+        -------
+        Alpha
+            The alpha.
+        """
+        return Alpha(name)
+
+    get = deprecated_alias("client.olds.get", fetch, since=date(2026, 12, 7))
+
+    @deprecated(name="client.olds.read", since=date(2026, 12, 7), instead="client.olds.fetch")
+    def read(self, name: str) -> Alpha:
+        """Read one alpha the old way.
+
+        Parameters
+        ----------
+        name
+            Its name.
+
+        Returns
+        -------
+        Alpha
+            The alpha.
+        """
+        return Alpha(name)
+
+
+Olds.__module__ = "old.resources.olds"
+
+
+class OldClient:
+    """A client with deprecated methods."""
+
+    def __init__(self) -> None:
+        self.olds = Olds(_Transport())
+
+
+def test_a_deprecated_name_says_so() -> None:
+    """A deprecated method and an alias say since when, until when and what to use."""
+    pages = render_sdk_pages(_module(Client=OldClient), OldClient, "old.resources")
+    olds = pages["reference/sdk/olds.md"]
+    assert (
+        "### `client.olds.get`\n\nSignature: `client.olds.get(name: str) -> Alpha`\n\n"
+        "**Deprecated** since 2026-12-07, removed in 1.0.0: use `client.olds.fetch`.\n"
+    ) in olds
+    assert (
+        "### `client.olds.read`\n\nSignature: `client.olds.read(name: str) -> Alpha`\n\n"
+        "**Deprecated** since 2026-12-07, removed in 1.0.0: use `client.olds.fetch`.\n\n"
+        "Read one alpha the old way.\n"
+    ) in olds
+    assert "**Deprecated**" not in olds.split("### `client.olds.get`")[0]
+    assert "class Alpha" not in olds and "data-classes.md" in olds

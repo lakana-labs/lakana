@@ -6076,6 +6076,7 @@ class DeployService:
         credential_texts: Mapping[str, list[Span]] | None = None,
         pointers: Mapping[str, Mapping[str, int]] | None = None,
         warnings: Sequence[Mapping[str, object]] = (),
+        deprecations: Sequence[str] = (),
     ) -> JobVersion:
         """Record a successful deploy in one transaction.
 
@@ -6130,7 +6131,10 @@ class DeployService:
             each model's lock and recorded with their moves (`_record_pointers`). `None` sets
             none, and removes the pointers this repository set.
         warnings
-            The deploy's other warnings (`selector_issues`), stored after the rest.
+            The deploy's warnings about model inputs (`selector_issues`), stored before the deprecations.
+        deprecations
+            A warning per deprecated key the project files use
+            (`lakana_core.deprecation.deprecated_key_warnings`), last among the run's warnings.
 
         Returns
         -------
@@ -6229,6 +6233,7 @@ class DeployService:
             ),
             *same_version_warnings(names[0], pointers or {}),
             *(dict(warning) for warning in warnings),
+            *deprecations,
         ]
         run.pointer_moves_json = [move.to_json() for move in moves] or None
         if credential_texts:
@@ -6270,6 +6275,7 @@ class DeployService:
         credentials: ScanRecord | None = None,
         pointers: Mapping[str, Mapping[str, int]] | None = None,
         warnings: Sequence[Mapping[str, object]] = (),
+        deprecations: Sequence[str] = (),
     ) -> None:
         """Record a successful dry run: the diff, warnings and an audit event, nothing else.
 
@@ -6296,7 +6302,9 @@ class DeployService:
             moves a deploy would make are stored on the run (`pointer_moves_json`), and nothing
             else. `None` stores the removal of the pointers this repository set.
         warnings
-            The dry run's other warnings (`selector_issues`), stored after the rest.
+            The dry run's warnings about model inputs (`selector_issues`), stored before the deprecations.
+        deprecations
+            A warning per deprecated key the project files use, last among the run's warnings.
 
         Raises
         ------
@@ -6342,6 +6350,7 @@ class DeployService:
         found = [
             *same_version_warnings(names[0], pointers or {}),
             *(dict(warning) for warning in warnings),
+            *deprecations,
         ]
         if found:
             run.warnings_json = [*(run.warnings_json or ()), *found]

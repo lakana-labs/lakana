@@ -364,6 +364,8 @@ class CliState:
         Request timeout in seconds of the client `default_client_factory` builds.
     version_deadline
         Seconds `lakana --version` waits in all for the instance's answer.
+    notices
+        The deprecation notices this invocation has printed, so that each is printed once.
     """
 
     profile: str | None = None
@@ -382,6 +384,7 @@ class CliState:
     config_path: Path | None = None
     timeout: float = 30.0
     version_deadline: float = 3.0
+    notices: set[str] = field(default_factory=set, repr=False)
     _client: lakana.Client | None = field(default=None, repr=False)
 
     def client(self) -> lakana.Client:

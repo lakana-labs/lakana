@@ -15,7 +15,7 @@ import tarfile
 import time
 import uuid
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from importlib.metadata import version as package_version
 from pathlib import Path
 from typing import Any, NamedTuple, cast
@@ -27,6 +27,7 @@ from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.orm import Session
 from worker_git_helpers import GitHttpServer, bare_copy, commit, git, make_repo
 
+from lakana_core import deprecation
 from lakana_core.auth import (
     Action,
     AllowAllAuthorization,
@@ -40,6 +41,7 @@ from lakana_core.catalog.service import CatalogService
 from lakana_core.config import StorageConfig
 from lakana_core.connections.kinds import ConnectionKind
 from lakana_core.connections.service import ConnectionService
+from lakana_core.deprecation import DeprecatedKey
 from lakana_core.errors import AlreadyExistsError, ConflictError, NotFoundError, PermissionDenied
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.grants.service import GrantService
@@ -3156,6 +3158,25 @@ def test_a_deploy_with_notify_is_manifest_version_6_and_warns_about_a_missing_se
     }
     assert run.warnings_json is not None
     assert any("does not exist in" in w and "`team-alerts`" in w for w in run.warnings_json)
+
+
+def test_a_deploy_with_a_deprecated_key_succeeds_and_warns(
+    session: Session, principal: PrincipalRef, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The key still works; the dry run and the deploy name its file, line and replacement."""
+    key = DeprecatedKey(
+        "lakana.yaml", ("jobs", "daily", "select"), date(2026, 12, 7), "jobs.daily.tables"
+    )
+    monkeypatch.setattr(deprecation, "DEPRECATED_KEYS", (key,))
+    commit(world.repo_path, {"lakana.yaml": _JOBS_YAML})
+    expected = (
+        'lakana.yaml:4: "jobs.daily.select" is deprecated since 2026-12-07 and is removed in '
+        '1.0.0; use "jobs.daily.tables". The deploy reads it until then.'
+    )
+    for kind in (DeployKind.DRY_RUN, DeployKind.DEPLOY):
+        run = _submit_and_run(session, principal, world, kind)
+        assert (run.status, run.error_message) == (DeployStatus.SUCCEEDED, None)
+        assert run.warnings_json is not None and run.warnings_json[-1] == expected
 
 
 def test_a_deploy_refuses_an_unknown_notify_format_with_its_line(
