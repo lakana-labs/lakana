@@ -317,6 +317,34 @@ def test_redeploy_after_a_stray_upload_reuses_and_verifies(
     assert storage.read(stray) == junk
 
 
+_LATER_FOLDERS = {
+    "contracts/orders.yaml": "columns: [unclosed\n",
+    "ontology/customer.sql": "SELECT FROM WHERE\n",
+    "ontology/customer.yaml": "is_a: party\n",
+    "guardrails/limits.py": "def (\n",
+    "guardrails/README.md": "Kept for decision guardrails.\n",
+}
+"""Folders a later release may read once `lakana.yaml` asks for them (#41, #947, #965)."""
+
+
+def test_new_project_folders_are_ignored_without_opt_in(
+    session: Session, principal: PrincipalRef, world: World
+) -> None:
+    """`contracts/`, `ontology/` and `guardrails/` change nothing a deploy does (#974)."""
+    without = _submit_and_run(session, principal, world)
+    commit(world.repo_path, _LATER_FOLDERS)
+
+    with_them = _submit_and_run(session, principal, world)
+
+    assert (with_them.status, with_them.error_message) == (DeployStatus.SUCCEEDED, None)
+    assert with_them.diff_json == {key: [] for key in with_them.diff_json or {}}
+    assert with_them.warnings_json == without.warnings_json
+    before = session.get(JobVersion, without.job_version_id)
+    after = session.get(JobVersion, with_them.job_version_id)
+    assert before is not None and after is not None
+    assert after.manifest_json == before.manifest_json
+
+
 def test_validation_failures_are_listed_with_file_and_line(
     session: Session, principal: PrincipalRef, world: World
 ) -> None:
