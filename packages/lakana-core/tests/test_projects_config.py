@@ -1319,6 +1319,19 @@ def test_a_test_name_is_checked(name: str) -> None:
     )
 
 
+def test_at_most_200_models_have_ab_tests() -> None:
+    """Two hundred models pass; one more is refused."""
+    text = "environments:\n  prod:\n    models:\n      ab_tests:\n%s"
+    line = "        gold.m%d: {name: t, split: {challenger: 1%%}}\n"
+    models = "".join(line % n for n in range(200))
+    assert len(_config(text % models).resolved_for("prod").models.ab_tests) == 200
+    (issue,) = _issues(text % (models + line % 200))
+    assert issue.message == (
+        "environments.prod.models.ab_tests: names 201 models; A/B tests run on at most 200 "
+        "models in one environment"
+    )
+
+
 def test_an_unknown_ab_test_key_is_named() -> None:
     """A misspelt key is refused with its place, the arm's pointer name is checked as a pointer."""
     issues = _issues(_AB % "{name: t, shares: {challenger: 10%}, split: {Champion: 10%}}")

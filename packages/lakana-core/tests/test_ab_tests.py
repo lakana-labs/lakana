@@ -626,7 +626,21 @@ def test_stored_changes_are_read_defensively() -> None:
             "after": None,
             "moved_share": True,
         },
+        {
+            "model": "gold.m",
+            "test": "t",
+            "change": "ended",
+            "before": "x",
+            "after": None,
+            "moved_share": 1,
+        },
         "x",
     ]
     assert [c.change for c in changes_from_json(stored)] == ["started"]
     assert changes_from_json(None) == ()
+
+
+def test_a_test_of_a_model_with_no_artifact_yet_starts(session: Session, env: None) -> None:
+    """No period of a model that has no artifact can have stood, so its test starts."""
+    changes = ab.plan_test_changes(session, "dev", {"gold.none": _test()}, standing={}, ours=[])
+    assert [c.change for c in changes] == [AbTestChangeKind.STARTED]
