@@ -175,7 +175,7 @@ def most_common(column: ColumnProfile) -> tuple[str, float] | None:
         return None
     total = sum(c for _, c in column.top) + (column.other or 0)
     value, count = column.top[0]
-    return value, count / total if total else 0.0
+    return value, count / max(total, 1)
 
 
 def summary(column: ColumnProfile) -> dict[str, object]:
@@ -301,22 +301,6 @@ class Judgement:
         return found | summary(reference)
 
 
-def _values_judged(column: ColumnProfile) -> bool:
-    """Say whether a column's values can be compared.
-
-    Parameters
-    ----------
-    column
-        The column.
-
-    Returns
-    -------
-    bool
-        Whether it holds percentiles or top values and is not counts only.
-    """
-    return not column.counts_only and (column.quantiles is not None or column.top is not None)
-
-
 def judge_column(
     reference: ColumnProfile, new: ColumnProfile, *, threshold: float = PSI_THRESHOLD
 ) -> Judgement:
@@ -378,11 +362,11 @@ def judge_column(
     if min(reference.rows - reference.nulls, new.rows - new.nulls) < MIN_ROWS:
         return unjudged("too_few_rows")
     psi: float | None = None
-    if _values_judged(reference) and _values_judged(new):
-        if reference.quantiles is not None and new.quantiles is not None:
-            psi = psi_number(reference.quantiles, new.quantiles)
-        elif reference.top is not None and new.top is not None:
-            psi = psi_category(reference, new)
+    restricted = reference.counts_only or new.counts_only
+    if not restricted and reference.quantiles is not None and new.quantiles is not None:
+        psi = psi_number(reference.quantiles, new.quantiles)
+    elif not restricted and reference.top is not None and new.top is not None:
+        psi = psi_category(reference, new)
     nulls_fired = abs(rate - usual_rate) >= NULL_RATE_SHIFT - _TOLERANCE
     psi_fired = psi is not None and psi >= threshold
     measure = "psi" if psi_fired or (psi is not None and not nulls_fired) else "null_rate"

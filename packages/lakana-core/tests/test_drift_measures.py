@@ -13,6 +13,7 @@ from lakana_core.drift.measures import (
     judge_column,
     psi_category,
     psi_number,
+    summary,
 )
 from lakana_core.drift.profile import MIN_ROWS, QUANTILES, ColumnProfile
 
@@ -250,3 +251,31 @@ def test_a_threshold_outside_the_range_is_refused(threshold: float) -> None:
     )
     for allowed in (0.05, 2.0):
         assert judge_column(column, column, threshold=allowed).state == "ok"
+
+
+def test_columns_without_values_are_judged_on_nulls() -> None:
+    empty = ColumnProfile(
+        name="s", kind="category", rows=1_000, nulls=0, counts_only=False, top=(), other=0
+    )
+    assert math.isclose(psi_category(empty, empty), 0.0, abs_tol=1e-12)
+    assert summary(empty) == {"kind": "category"}
+    all_nan = _number(None)
+    judgement = judge_column(_number(_normal(0.0)), all_nan)
+    assert (judgement.state, judgement.measure, judgement.psi) == ("ok", "null_rate", None)
+    assert judgement.band(_number(_normal(0.0)), 0.2) == {
+        "threshold": 0.2,
+        "null_rate": 0.0,
+        "null_rate_shift": 0.1,
+        "kind": "number",
+    }
+    few = judge_column(all_nan, _number(None, rows=10))
+    assert few.observed(_number(None, rows=10)) == {
+        "measure": None,
+        "psi": None,
+        "null_rate": 0.0,
+        "rows": 10,
+        "nulls": 0,
+        "not_finite": 0,
+        "reason": "too_few_rows",
+        "kind": "number",
+    }

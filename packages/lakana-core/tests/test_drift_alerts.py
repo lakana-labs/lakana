@@ -267,3 +267,13 @@ def test_names_are_shown_safely() -> None:
     category = _alert(subject, usual, hostile)
     assert category is not None
     assert "most common x\\u202ey 90.0 %, usually z 90.0 %" in category
+
+
+def test_a_prediction_against_the_previous_run_says_so() -> None:
+    subject = DriftSubject(
+        model="gold.churn_model", version=4, kind="prediction", run_id=_RUN, observed_at=_AT,
+        reference="previous", environment="prod",
+    )  # fmt: skip
+    assert value_free_drift_alert(subject, "score").startswith(
+        "gold.churn_model version 4: predictions in score drifted from its previous run at run "
+    )

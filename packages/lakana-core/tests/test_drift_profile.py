@@ -213,3 +213,36 @@ def test_a_profile_of_odd_columns_is_finite() -> None:
     document = profile.to_json()
     assert json.loads(json.dumps(document, allow_nan=False)) == document
     assert parse_profile(document) == profile
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"columns": {}}, "profile field columns: not a list"),
+        ({"columns": [[]]}, "profile field columns[0]: not an object"),
+        ({"name": 3}, "profile field columns[0].name: 3 is not a text"),
+        ({"counts_only": "no"}, "profile field columns[0].counts_only: 'no' is not true or false"),
+        ({"mean": "1"}, "profile field columns[0].mean: '1' is not a number"),
+        ({"quantiles": "1"}, "profile field columns[0].quantiles: not a list"),
+        ({"top": {}}, "profile field columns[0].top: not a list of at most 20 values"),
+        ({"top": [[]]}, "profile field columns[0].top[0]: not an object"),
+        (
+            {"top": [{"value": "x" * 201, "count": 1}]},
+            "profile field columns[0].top[0].value: not a text of at most 200 characters",
+        ),
+        (
+            {"top": [{"value": "x", "count": -2}]},
+            "profile field columns[0].top[0].count: -2 is not a count",
+        ),
+        ({"other": 1.5}, "profile field columns[0].other: 1.5 is not a count"),
+    ],
+)
+def test_parse_names_the_field_that_is_wrong(change: dict[str, object], message: str) -> None:
+    document = _profile().to_json()
+    if "columns" in change:
+        broken = {**document, **change}
+    else:
+        broken = {**document, "columns": [{**document["columns"][1], **change}]}
+    with pytest.raises(ValueError) as error:
+        parse_profile(broken)
+    assert str(error.value) == message
