@@ -17,11 +17,14 @@ from lakana._models import (
     ModelInfo,
     ModelInput,
     ModelPage,
+    ModelPointerMove,
+    ModelPointerMovePage,
+    ModelPointerPage,
     ModelTrainingSet,
     ModelTrainingTable,
     ModelVersionPage,
 )
-from lakana.errors import InvalidResponse, PermissionDenied, ValidationError
+from lakana.errors import InvalidResponse, NotFound, PermissionDenied, ValidationError
 from lakana.resources.artifacts import Artifacts
 from lakana.resources.models import Models
 
@@ -309,3 +312,238 @@ def test_an_odd_answer_is_refused() -> None:
     transport = HttpTransport(_CONFIG, http_client=http)
     with pytest.raises(InvalidResponse):
         Models(transport, Artifacts(transport)).versions.get("dev", "models.churn", version=1)
+
+
+_POINTER = {
+    "pointer": "champion",
+    "version": 2,
+    "set_at": "2026-12-07T12:00:00Z",
+    "commit_sha": "b" * 40,
+    "deployed_by": "etl",
+    "project_version_id": "pv-1",
+}
+_MOVES = [
+    {
+        "pointer": "champion",
+        "from": 1,
+        "to": 2,
+        "change": "moved",
+        "at": "2026-12-07T13:00:00Z",
+        "commit_sha": "b" * 40,
+        "deployed_by": "etl",
+        "project_version_id": "pv-2",
+    },
+    {
+        "pointer": "champion",
+        "from": None,
+        "to": 1,
+        "change": "set",
+        "at": "2026-12-07T12:00:00Z",
+        "commit_sha": "a" * 40,
+        "deployed_by": None,
+        "project_version_id": None,
+    },
+]
+
+
+class _Pointers:
+    """Answer the pointer routes of `models.churn`; record each request."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        """Answer one request.
+
+        Parameters
+        ----------
+        request
+            The request.
+
+        Returns
+        -------
+        httpx.Response
+            The canned answer.
+        """
+        if request.url.path == "/api/v1/info":
+            return httpx.Response(200, json={"version": "1"})
+        self.calls.append(request.url.raw_path.decode())
+        cursor = request.url.params.get("cursor")
+        if request.url.path.endswith("/pointers"):
+            if cursor is None:
+                return httpx.Response(
+                    200,
+                    json={"items": [{**_POINTER, "pointer": "challenger"}], "next_cursor": "p"},
+                )
+            return httpx.Response(200, json={"items": [_POINTER], "next_cursor": None})
+        if request.url.path.endswith("/history"):
+            if cursor is None:
+                return httpx.Response(200, json={"items": _MOVES[:1], "next_cursor": "h"})
+            return httpx.Response(200, json={"items": _MOVES[1:], "next_cursor": None})
+        if request.url.path.endswith("/pointers/shadow"):
+            return httpx.Response(
+                404,
+                json={
+                    "detail": "models.churn has no pointer `shadow` in dev.",
+                    "type": "NotFoundError",
+                    "code": "model_pointer_not_found",
+                },
+            )
+        return httpx.Response(200, json={**_POINTER, "version_record": _VERSION})
+
+    def models(self) -> Models:
+        """Build the resource over this fake.
+
+        Returns
+        -------
+        Models
+            The resource.
+        """
+        http = httpx.Client(transport=httpx.MockTransport(self.handle), base_url=_CONFIG.url)
+        transport = HttpTransport(_CONFIG, http_client=http)
+        return Models(transport, Artifacts(transport))
+
+
+def test_pointers_list_is_a_page() -> None:
+    api = _Pointers()
+    pointers = api.models().pointers
+    page = pointers.list("dev", "models.churn", limit=1)
+    assert isinstance(page, ModelPointerPage)
+    assert (len(page), page.next_cursor) == (1, "p")
+    (first,) = page
+    assert (first.pointer, first.version, first.deployed_by) == ("challenger", 2, "etl")
+    assert first.version_record is None
+    assert api.calls == [f"{_MODELS}/pointers?limit=1"]
+    assert [p.pointer for p in pointers.iter("dev", "models.churn")] == ["challenger", "champion"]
+
+
+def test_pointer_get_names_the_version() -> None:
+    api = _Pointers()
+    found = api.models().pointers.get("dev", "models.churn", "champion")
+    assert api.calls == [f"{_MODELS}/pointers/champion"]
+    assert (found.pointer, found.version, found.commit_sha) == ("champion", 2, "b" * 40)
+    assert found.version_record is not None
+    assert found.version_record.version == 2
+    with pytest.raises(NotFound) as missing:
+        api.models().pointers.get("dev", "models.churn", "shadow")
+    assert missing.value.code == "model_pointer_not_found"
+
+
+def test_history_iter_walks_every_page() -> None:
+    api = _Pointers()
+    pointers = api.models().pointers
+    page = pointers.history("dev", "models.churn", "champion", limit=1)
+    assert isinstance(page, ModelPointerMovePage)
+    assert (len(page), page.next_cursor) == (1, "h")
+    assert list(page) == [
+        ModelPointerMove(
+            pointer="champion",
+            from_version=1,
+            to_version=2,
+            change="moved",
+            at="2026-12-07T13:00:00Z",
+            commit_sha="b" * 40,
+            deployed_by="etl",
+            project_version_id="pv-2",
+        )
+    ]
+    walked = list(pointers.iter_history("dev", "models.churn", "champion", page_size=1))
+    assert [(m.from_version, m.to_version, m.change) for m in walked] == [
+        (1, 2, "moved"),
+        (None, 1, "set"),
+    ]
+    assert api.calls[-1] == f"{_MODELS}/pointers/champion/history?limit=1&cursor=h"
+
+
+def test_an_unknown_change_value_is_kept() -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, json={"items": [{**_MOVES[0], "change": "promoted"}], "next_cursor": None}
+        )
+
+    http = httpx.Client(transport=httpx.MockTransport(answer), base_url=_CONFIG.url)
+    transport = HttpTransport(_CONFIG, http_client=http)
+    (move,) = Models(transport, Artifacts(transport)).pointers.history("dev", "models.churn", "c")
+    assert move.change == "promoted"
+
+
+def test_models_and_versions_carry_their_pointers() -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/churn"):
+            return httpx.Response(
+                200,
+                json={
+                    "name": "churn",
+                    "namespace": "models",
+                    "uuid": "u",
+                    "current_version": 2,
+                    "versions": 2,
+                    "latest_format": "pickle",
+                    "runs_code_versions": 1,
+                    "pointers": {"champion": 2},
+                },
+            )
+        return httpx.Response(200, json={**_VERSION, "pointers": ["champion"]})
+
+    http = httpx.Client(transport=httpx.MockTransport(answer), base_url=_CONFIG.url)
+    transport = HttpTransport(_CONFIG, http_client=http)
+    models = Models(transport, Artifacts(transport))
+    assert models.get("dev", "models.churn").pointers == {"champion": 2}
+    assert models.versions.get("dev", "models.churn").pointers == ("champion",)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"items": [{**_POINTER, "version": "2"}], "next_cursor": None},
+        {"items": [{**_POINTER, "version": True}], "next_cursor": None},
+        {"items": [{**_POINTER, "deployed_by": 7}], "next_cursor": None},
+        {"items": [[]], "next_cursor": None},
+        {"items": [{**_MOVES[0], "from": "1"}], "next_cursor": None},
+        {"items": [{key: v for key, v in _MOVES[0].items() if key != "to"}], "next_cursor": None},
+        {"model": {"pointers": {"champion": "2"}}},
+        {"model": {"pointers": []}},
+        {"version": {"pointers": [2]}},
+    ],
+    ids=[
+        "text-version",
+        "bool-version",
+        "number-deployer",
+        "not-an-object",
+        "text-from",
+        "no-to",
+        "text-pointer-version",
+        "pointers-a-list",
+        "pointer-name-a-number",
+    ],
+)
+def test_an_odd_pointer_answer_is_refused(body: dict[str, Any]) -> None:
+    model = {
+        "name": "churn",
+        "namespace": "models",
+        "uuid": "u",
+        "current_version": 2,
+        "versions": 2,
+        "latest_format": "pickle",
+        "runs_code_versions": 1,
+    }
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if "model" in body:
+            return httpx.Response(200, json={**model, **body["model"]})
+        if "version" in body:
+            return httpx.Response(200, json={**_VERSION, **body["version"]})
+        return httpx.Response(200, json=body)
+
+    http = httpx.Client(transport=httpx.MockTransport(answer), base_url=_CONFIG.url)
+    transport = HttpTransport(_CONFIG, http_client=http)
+    models = Models(transport, Artifacts(transport))
+    with pytest.raises(InvalidResponse):
+        if "model" in body:
+            models.get("dev", "models.churn")
+        elif "version" in body:
+            models.versions.get("dev", "models.churn")
+        elif "from" in body["items"][0] or "change" in body["items"][0]:
+            models.pointers.history("dev", "models.churn", "champion")
+        else:
+            models.pointers.list("dev", "models.churn")

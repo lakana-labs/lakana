@@ -7034,6 +7034,9 @@ class ModelOut(BaseModel):
         How many live versions run code when loaded (format ``pickle``).
     defined_by
         The deployed project file that declares it; `None` when none does.
+    pointers
+        Each pointer that stands in this environment, by name, to the version it names
+        (`{"champion": 3}`); empty when none does.
     """
 
     name: str
@@ -7044,6 +7047,7 @@ class ModelOut(BaseModel):
     latest_format: str | None
     runs_code_versions: int
     defined_by: DefinedByOut | None = None
+    pointers: dict[str, int] = Field(default_factory=dict)
 
 
 class ModelPage(BaseModel):
@@ -7181,6 +7185,8 @@ class ModelVersionOut(ArtifactVersionOut):
         written them (a repeated commit of the version's upload writes what is missing);
         `null` only for a version a development build stored before this was added, whose rows
         are never written.
+    pointers
+        The pointers that name this version now, by name; empty when none does.
     """
 
     format: str
@@ -7197,6 +7203,7 @@ class ModelVersionOut(ArtifactVersionOut):
     )
     metrics: dict[str, float] = Field(default_factory=dict)
     tracked: bool | None = None
+    pointers: list[str] = Field(default_factory=list)
 
 
 class ModelVersionPage(BaseModel):
@@ -7211,6 +7218,111 @@ class ModelVersionPage(BaseModel):
     """
 
     items: list[ModelVersionOut]
+    next_cursor: str | None
+
+
+class ModelPointerOut(BaseModel):
+    """A pointer to a model version, as it stands in one environment.
+
+    Parameters
+    ----------
+    pointer
+        Its name, such as `champion`.
+    version
+        The version it names.
+    set_at
+        When the deploy that set it ran.
+    commit_sha
+        That deploy's commit.
+    deployed_by
+        The name of who ran it; null once that principal is deleted, and for a task token.
+    project_version_id
+        The project version that deploy made current; null for a task token.
+    """
+
+    pointer: str
+    version: int
+    set_at: datetime
+    commit_sha: str
+    deployed_by: str | None
+    project_version_id: uuid.UUID | None
+
+
+class ModelPointerDetailOut(ModelPointerOut):
+    """A pointer with the version it names.
+
+    Parameters
+    ----------
+    version_record
+        That version with its record, filtered for you, without features.
+    """
+
+    version_record: ModelVersionOut
+
+
+class ModelPointerPage(BaseModel):
+    """One page of the pointers of a model, by name.
+
+    Parameters
+    ----------
+    items
+        The pointers on this page.
+    next_cursor
+        Pass back as `?cursor=` to fetch the next page; `None` on the last page.
+    """
+
+    items: list[ModelPointerOut]
+    next_cursor: str | None
+
+
+class ModelPointerMoveOut(BaseModel):
+    """One move of a pointer: a deploy, rollback or undeploy that set, moved or removed it.
+
+    Parameters
+    ----------
+    pointer
+        The pointer's name.
+    from_version
+        The version it named before; null when it did not stand. Sent as `from`.
+    to_version
+        The version it named after; null when it was removed. Sent as `to`.
+    change
+        `set`, `moved`, `claimed` or `removed`, as in a deploy's `pointer_moves`; an open
+        list: keep a value you do not know.
+    at
+        When the move was made.
+    commit_sha
+        The commit of the project version the move came with; null for an undeploy.
+    deployed_by
+        The name of who made it; null once that principal is deleted, and for a task token.
+    project_version_id
+        The project version the move came with; null for an undeploy and for a task token.
+    """
+
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
+
+    pointer: str
+    from_version: int | None = Field(alias="from")
+    to_version: int | None = Field(alias="to")
+    change: PointerChange
+    at: datetime
+    commit_sha: str | None
+    deployed_by: str | None
+    project_version_id: uuid.UUID | None
+
+
+class ModelPointerMovePage(BaseModel):
+    """One page of the moves of a pointer, newest first.
+
+    Parameters
+    ----------
+    items
+        The moves on this page.
+    next_cursor
+        Pass back as `?cursor=` to fetch the next page; `None` on the last page.
+    """
+
+    items: list[ModelPointerMoveOut]
     next_cursor: str | None
 
 

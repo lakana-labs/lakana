@@ -12797,6 +12797,424 @@
         }
       }
     },
+    "/api/v1/environments/{env}/namespaces/{path}/models/{name}/pointers": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "List the pointers of a model in this environment, one page at a time",
+        "description": "Lists each pointer that stands now (`champion`, `challenger`, ...), by name, with the version it names and the deploy that set it: when, the commit, who and the project version. A task token sees neither who deployed it nor the project version. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model exists, 404 when the caller may read the name and no model has it, and 422 when the cursor is not one this list issued.",
+        "operationId": "list_model_pointers_api_v1_environments__env__namespaces__path__models__name__pointers_get",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "The environment the pointers stand in."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            },
+            "description": "The model's namespace, dot-joined."
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            },
+            "description": "The model's name."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            },
+            "description": "Most pointers returned (1 to 1,000)."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 12964
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            },
+            "description": "The `next_cursor` of the previous page."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "This page of pointers and the cursor of the next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelPointerPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/environments/{env}/namespaces/{path}/models/{name}/pointers/{pointer}": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Show one pointer of a model and the version it names",
+        "description": "Answers the pointer as the list does, plus `version_record`: the version it names, with its files and record filtered for the caller, without features. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model or the pointer exists, and 404 (`model_pointer_not_found`) when the caller may read the name and the pointer does not stand in this environment.",
+        "operationId": "get_model_pointer_api_v1_environments__env__namespaces__path__models__name__pointers__pointer__get",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            },
+            "description": "Dot-joined namespace path."
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            },
+            "description": "Model name."
+          },
+          {
+            "name": "pointer",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Pointer"
+            },
+            "description": "The pointer's name, such as `champion`."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The pointer and its version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelPointerDetailOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/environments/{env}/namespaces/{path}/models/{name}/pointers/{pointer}/history": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "List every move of one pointer of a model, newest first",
+        "description": "Each move is a deploy, rollback or undeploy that set the pointer, moved it, claimed it for another repository or removed it: `from` and `to` (null when it did not stand, or was removed), `change`, when, the commit, who and the project version. A task token sees neither who made a move nor the project version. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model or the pointer exists, 404 (`model_pointer_not_found`) when the caller may read the name and the pointer never stood in this environment, and 422 when the cursor is not one this list issued.",
+        "operationId": "list_model_pointer_history_api_v1_environments__env__namespaces__path__models__name__pointers__pointer__history_get",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "The environment the pointer moved in."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            },
+            "description": "The model's namespace, dot-joined."
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            },
+            "description": "The model's name."
+          },
+          {
+            "name": "pointer",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Pointer"
+            },
+            "description": "The pointer's name, such as `champion`."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            },
+            "description": "Most moves returned (1 to 1,000)."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 12964
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            },
+            "description": "Where the previous page ended: its `next_cursor`."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "This page of moves and the cursor of the next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelPointerMovePage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/environments/{env}/models": {
       "get": {
         "tags": [
@@ -38834,6 +39252,14 @@
               }
             ],
             "description": "The deployed project file that declares it; `None` when none does."
+          },
+          "pointers": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Pointers",
+            "description": "Each pointer that stands in this environment, by name, to the version it names (`{\"champion\": 3}`); empty when none does."
           }
         },
         "type": "object",
@@ -38879,6 +39305,288 @@
         ],
         "title": "ModelPage",
         "description": "One page of the models of an environment."
+      },
+      "ModelPointerDetailOut": {
+        "properties": {
+          "pointer": {
+            "type": "string",
+            "title": "Pointer",
+            "description": "Its name, such as `champion`."
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "The version it names."
+          },
+          "set_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Set At",
+            "description": "When the deploy that set it ran."
+          },
+          "commit_sha": {
+            "type": "string",
+            "title": "Commit Sha",
+            "description": "That deploy's commit."
+          },
+          "deployed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployed By",
+            "description": "The name of who ran it; null once that principal is deleted, and for a task token."
+          },
+          "project_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Version Id",
+            "description": "The project version that deploy made current; null for a task token."
+          },
+          "version_record": {
+            "$ref": "#/components/schemas/ModelVersionOut",
+            "description": "That version with its record, filtered for you, without features."
+          }
+        },
+        "type": "object",
+        "required": [
+          "pointer",
+          "version",
+          "set_at",
+          "commit_sha",
+          "deployed_by",
+          "project_version_id",
+          "version_record"
+        ],
+        "title": "ModelPointerDetailOut",
+        "description": "A pointer with the version it names."
+      },
+      "ModelPointerMoveOut": {
+        "properties": {
+          "pointer": {
+            "type": "string",
+            "title": "Pointer",
+            "description": "The pointer's name."
+          },
+          "from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From",
+            "description": "The version it named before; null when it did not stand. Sent as `from`."
+          },
+          "to": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To",
+            "description": "The version it named after; null when it was removed. Sent as `to`."
+          },
+          "change": {
+            "$ref": "#/components/schemas/PointerChange",
+            "description": "`set`, `moved`, `claimed` or `removed`, as in a deploy's `pointer_moves`; an open list: keep a value you do not know."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At",
+            "description": "When the move was made."
+          },
+          "commit_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit Sha",
+            "description": "The commit of the project version the move came with; null for an undeploy."
+          },
+          "deployed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployed By",
+            "description": "The name of who made it; null once that principal is deleted, and for a task token."
+          },
+          "project_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Version Id",
+            "description": "The project version the move came with; null for an undeploy and for a task token."
+          }
+        },
+        "type": "object",
+        "required": [
+          "pointer",
+          "from",
+          "to",
+          "change",
+          "at",
+          "commit_sha",
+          "deployed_by",
+          "project_version_id"
+        ],
+        "title": "ModelPointerMoveOut",
+        "description": "One move of a pointer: a deploy, rollback or undeploy that set, moved or removed it."
+      },
+      "ModelPointerMovePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ModelPointerMoveOut"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "The moves on this page."
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Pass back as `?cursor=` to fetch the next page; `None` on the last page."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "ModelPointerMovePage",
+        "description": "One page of the moves of a pointer, newest first."
+      },
+      "ModelPointerOut": {
+        "properties": {
+          "pointer": {
+            "type": "string",
+            "title": "Pointer",
+            "description": "Its name, such as `champion`."
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "The version it names."
+          },
+          "set_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Set At",
+            "description": "When the deploy that set it ran."
+          },
+          "commit_sha": {
+            "type": "string",
+            "title": "Commit Sha",
+            "description": "That deploy's commit."
+          },
+          "deployed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployed By",
+            "description": "The name of who ran it; null once that principal is deleted, and for a task token."
+          },
+          "project_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Version Id",
+            "description": "The project version that deploy made current; null for a task token."
+          }
+        },
+        "type": "object",
+        "required": [
+          "pointer",
+          "version",
+          "set_at",
+          "commit_sha",
+          "deployed_by",
+          "project_version_id"
+        ],
+        "title": "ModelPointerOut",
+        "description": "A pointer to a model version, as it stands in one environment."
+      },
+      "ModelPointerPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ModelPointerOut"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "The pointers on this page."
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Pass back as `?cursor=` to fetch the next page; `None` on the last page."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "ModelPointerPage",
+        "description": "One page of the pointers of a model, by name."
       },
       "ModelReferenceOut": {
         "properties": {
@@ -39279,6 +39987,14 @@
             ],
             "title": "Tracked",
             "description": "Whether its params and metrics are rows of the model's tables ``<model>__params`` and ``<model>__metrics``: `true` once written; `false` while the model commit has not written them (a repeated commit of the version's upload writes what is missing); `null` only for a version a development build stored before this was added, whose rows are never written."
+          },
+          "pointers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Pointers",
+            "description": "The pointers that name this version now, by name; empty when none does."
           }
         },
         "type": "object",

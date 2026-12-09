@@ -598,7 +598,8 @@ concurrency limit answers 429, not 503 (today's 503s move in #970).
   only where the act is not a plain create or delete, and each one is listed here: `revoke` (the
   record stays: grant, token, task token, secret, row filter, column mask), `withdraw`,
   `deactivate`, `end`, `cancel`, `resume`, `rename`, `undrop`, `test`, `issue`/`mint`
-  (credentials), `add-member`/`remove-member`, `set-*`, `pause`. A new domain verb needs a line
+  (credentials), `add-member`/`remove-member`, `set-*`, `pause`, `history` (the moves of one
+  object over time: `lakana model pointer history`). A new domain verb needs a line
   here first. Example: `lakana job show NAME`. *(ratchet)*
 - **Groups:** singular (`lakana table`, `lakana secret`), with two exceptions, `runs` and
   `deploys`, because `lakana run` and `lakana deploy` are the verbs people type most.

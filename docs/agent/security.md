@@ -3123,6 +3123,20 @@ artifact lock held inside the first one's commit, in both orders),
 `test_a_rollback_whose_pointers_cannot_be_restored_is_refused_whole`,
 `test_keep_versions_keeps_pointed_versions`, `test_a_pointed_version_cannot_be_deleted_by_hand`.
 
+**Reading pointers (`MlModelService.list_pointers`, `get_pointer`, `pointer_history`).** Every read
+of a pointer is per model and goes through `_model_row` first (`READ_TABLE` on the name, 403 with
+one text whether or not the model exists), so a pointer, a move or a missing pointer's 404
+(`model_pointer_not_found`) is only ever said to a reader of the model. `ModelInfo.pointers` is
+filled only for the models `list_models` already kept after its per-model check;
+`ModelVersionView.pointers` only behind `list_versions` and `get_version`. A task token sees the
+versions and commits but not `deployed_by` nor `project_version_id` (`is_task_caller` in the
+routes), as it sees no run identifiers of a version. History is read from the rows alone; who
+moved or removed a pointer is `replaced_by_principal` (migration 0101), written by
+`apply_pointers` with the row's close. Pins: `test_a_reader_without_read_gets_the_same_answer_for_missing_and_existing`
+(core, `test_ml_pointer_reads.py`) and
+`test_a_reader_without_read_gets_the_same_answer_for_missing_and_existing_pointers`,
+`test_a_task_token_sees_no_deployer` (server).
+
 ## Table writes sent in parts (#22)
 ## Table writes sent in parts (#22)
 

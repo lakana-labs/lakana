@@ -13,6 +13,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    UniqueConstraint,
     Uuid,
     false,
     text,
@@ -112,6 +113,7 @@ class MlModelPointer(Base):
             postgresql_where=_OPEN,
         ),
         Index("ix_ml_model_pointers_history", "artifact_id", "pointer", "set_at"),
+        UniqueConstraint("artifact_id", "pointer", "seq"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
@@ -121,6 +123,10 @@ class MlModelPointer(Base):
     artifact_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tables.id", ondelete="CASCADE"))
     pointer: Mapped[str] = mapped_column(String(32))
     """The pointer's name, such as ``champion`` (`project_config.POINTER_PATTERN`)."""
+    seq: Mapped[int] = mapped_column(Integer)
+    """The period's place in the pointer's history: 1 for its first row, one more for each row
+    after (written under the model's artifact lock). Times alone cannot order the rows: SQLite's
+    clock has one-second resolution."""
     version: Mapped[int] = mapped_column(Integer)
     """The model version it names: a live version with a training record when it was set."""
     job_version_id: Mapped[uuid.UUID] = mapped_column(Uuid)
@@ -136,3 +142,8 @@ class MlModelPointer(Base):
     """When a later deploy moved or removed the pointer; `None` while it stands."""
     replaced_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True, default=None)
     """The project version whose deploy moved or removed it; `None` when an undeploy removed it."""
+    replaced_by_principal: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("principals.id", ondelete="SET NULL"), nullable=True, default=None
+    )
+    """Who ran the deploy, rollback or undeploy that moved or removed it; `None` while it
+    stands, once that principal is deleted, and for a row closed before migration 0101."""
