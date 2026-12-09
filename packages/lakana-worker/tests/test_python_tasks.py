@@ -10157,6 +10157,87 @@ def test_each_pointer_gets_its_versions_scoring_set(py: PyWorld) -> None:
     assert dict(read.versions) == {1: champion, 2: challenger}
 
 
+def _pointed_on(
+    py: PyWorld, key: str, *, readable: bool = True, also: str | None = None
+) -> tuple[TaskRun, str]:
+    """Point the challenger at a version trained on `bronze.extra`, keyed on `key`.
+
+    Parameters
+    ----------
+    py
+        The world.
+    key
+        The key column of `bronze.extra` in the challenger's training record.
+    readable
+        Whether the run principal may read `bronze.extra`.
+    also
+        The key of a second pointed table, `bronze.more`, or `None` for none.
+
+    Returns
+    -------
+    tuple
+        The task and its failure message.
+    """
+    _spine(py, None)
+    _feature_table(py, "score", "plan_price")
+    _model_version(py, count=2)
+    keys = {"bronze.extra": (key, "x"), **({"bronze.more": (also, "y")} if also else {})}
+    extra: list[dict[str, object]] = [
+        {"table": table, "key": [k], "time": None, "columns": [column]}
+        for table, (k, column) in keys.items()
+    ]
+    _train_version_on(py, 2, [{**_TRAINED_ON[0], "tables": [*_TRAINED_ON[0]["tables"], *extra]}])
+    with py.world.session() as session:
+        row = session.scalars(select(MlModelVersion).where(MlModelVersion.version == 2)).one()
+        row.features_json = [
+            {"name": "score", "type": "double"},
+            *({"name": column, "type": "double"} for _, column in keys.values()),
+        ]
+        session.commit()
+    _point(py, "champion", 1)
+    _point(py, "challenger", 2)
+    scoring = {
+        "rows": {
+            "spine": "bronze.spine",
+            "time": None,
+            "model": "model",
+            "features": [_FEATS_JOIN],
+            "pointed": list(keys),
+        }
+    }
+    py.deploy(entry={**_SCORING_ENTRY, "scoring_sets": scoring, "model_selectors": _SHADOWING})
+    engine = py.engine(_refused)
+    if not readable:
+        denier = _DenyRead("extra")
+        engine.authz_factory = lambda _session: denier
+    return _fails(py, engine)
+
+
+def test_a_pointed_table_keyed_on_a_column_the_spine_lacks_fails_in_words(py: PyWorld) -> None:
+    """The deploy cannot know which version a pointer will name; the run checks the key."""
+    task, message = _pointed_on(py, "account_id")
+    assert (task.status, task.failure_code) == (TaskStatus.FAILED, "code_changed")
+    assert message == (
+        "Scoring set `rows`: `bronze.spine` has no column `account_id`, the key of the feature "
+        "table `bronze.extra` that `models.churn` version 2 was trained on; give the spine the "
+        "column."
+    )
+    assert py.runner.tasks == []
+
+
+def test_a_pointed_table_keyed_on_the_spines_column_in_another_case_is_read(py: PyWorld) -> None:
+    _pointed_on(py, "CUSTOMER_ID", also="customer_id")
+    (task,) = py.runner.tasks
+    assert set(task.scoring_sets["rows"].versions) == {1, 2}
+
+
+def test_a_pointed_key_the_spine_lacks_does_not_name_an_unreadable_table(py: PyWorld) -> None:
+    task, message = _pointed_on(py, "account_id", readable=False)
+    assert (task.status, task.failure_code) == (TaskStatus.FAILED, "code_changed")
+    assert "bronze.extra" not in message and "account_id" not in message
+    assert message.startswith("models.churn version 2 was trained on a table this deploy of ")
+
+
 def test_a_moved_pointer_with_an_unfrozen_table_fails_in_words(py: PyWorld) -> None:
     """Another repository moved the challenger to a version on a table this deploy never froze."""
     _spine(py, None)

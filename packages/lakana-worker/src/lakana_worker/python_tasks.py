@@ -322,6 +322,11 @@ POINTER_NOT_SET = (
 )
 """Why a task whose acted-on pointer did not stand when its run was created fails (upstream
 missing) [D3]."""
+POINTED_SPINE_NO_KEY = (
+    "Scoring set `{parameter}`: `{spine}` has no column `{column}`, the key of the feature table "
+    "`{table}` that `{name}` version {version} was trained on; give the spine the column."
+)
+"""Why a task fails whose pointer names a version keyed on a column the spine lacks."""
 POINTER_VERSION_GONE = (
     "{name} version {version}, which pointer `{pointer}` names in {env}, was deleted; set the "
     "pointer to a version that exists and deploy"
@@ -788,6 +793,59 @@ def _placed_features(
     return placed
 
 
+def _table_columns(
+    catalog: CatalogService,
+    principal: PrincipalRef,
+    environment: str,
+    table: str,
+    may_read: Callable[[str], bool],
+    what: str = "feature table",
+) -> set[str] | None:
+    """Read a table's column names, case-folded, as the run principal.
+
+    Parameters
+    ----------
+    catalog
+        The catalog, as the run principal.
+    principal
+        The run principal.
+    environment
+        Environment name.
+    table
+        The table.
+    may_read
+        Whether the run principal may read a name.
+    what
+        What the table is, for the message of a storage error.
+
+    Returns
+    -------
+    set of str or None
+        The names; `None` for a table the run principal may not read or that does not exist,
+        which the read query refuses as it refuses any input.
+
+    Raises
+    ------
+    TaskFailure
+        Transient when storage cannot be read.
+    """
+    if not may_read(table):
+        return None
+    try:
+        described = catalog.describe_table(
+            principal, TableRef.from_dotted(environment, table), with_actions=False
+        )
+    except (NotFoundError, PermissionDenied, ValidationError):
+        return None
+    except OSError as exc:
+        raise TaskFailure(
+            FailureKind.TRANSIENT,
+            f"the {what} {table} could not be read (storage error)",
+            FailureCode.INTERNAL,
+        ) from exc
+    return {column.name.casefold() for column in described.columns}
+
+
 def _check_columns_kept(
     catalog: CatalogService,
     principal: PrincipalRef,
@@ -824,21 +882,9 @@ def _check_columns_kept(
     TaskFailure
         Permanent with `SCORING_COLUMN_GONE`; transient when storage cannot be read.
     """
-    if not may_read(table):
+    have = _table_columns(catalog, principal, environment, table, may_read)
+    if have is None:
         return
-    try:
-        described = catalog.describe_table(
-            principal, TableRef.from_dotted(environment, table), with_actions=False
-        )
-    except (NotFoundError, PermissionDenied, ValidationError):
-        return
-    except OSError as exc:
-        raise TaskFailure(
-            FailureKind.TRANSIENT,
-            f"the feature table {table} could not be read (storage error)",
-            FailureCode.INTERNAL,
-        ) from exc
-    have = {column.name.casefold() for column in described.columns}
     for column in columns:
         if column.casefold() not in have:
             raise TaskFailure(
@@ -3138,6 +3184,8 @@ class PythonRuntime:
         placed = _placed_features(record, said)
         deployed = {join.table: join for join in scoring.features}
         joins: list[FeatureJoin] = []
+        spine: set[str] | None = None
+        spine_read = False
         for table, (key, time, columns) in placed.items():
             join = deployed.get(table)
             frozen = table in scoring.pointed
@@ -3148,6 +3196,28 @@ class PythonRuntime:
                     else SCORING_TABLE_HIDDEN.format(**said, asset=asset)
                 )
                 raise TaskFailure(FailureKind.PERMANENT, text, FailureCode.CODE_CHANGED)
+            if frozen:
+                # The deploy checked the key of the tables it resolved, not of the versions a
+                # pointer may name later: without this the join fails in DuckDB's words.
+                if not spine_read:
+                    spine = _table_columns(
+                        catalog, principal, environment, scoring.spine, may_read, "spine"
+                    )
+                    spine_read = True
+                missing = [c for c in key if spine is not None and c.casefold() not in spine]
+                if missing:
+                    text = (
+                        POINTED_SPINE_NO_KEY.format(
+                            **said,
+                            parameter=scoring.parameter,
+                            spine=scoring.spine,
+                            column=missing[0],
+                            table=table,
+                        )
+                        if may_read(table)
+                        else SCORING_TABLE_HIDDEN.format(**said, asset=asset)
+                    )
+                    raise TaskFailure(FailureKind.PERMANENT, text, FailureCode.CODE_CHANGED)
             _check_columns_kept(catalog, principal, environment, table, columns, said, may_read)
             joins.append(FeatureJoin(table, key, time, tuple(columns)))
         try:

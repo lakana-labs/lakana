@@ -462,7 +462,12 @@ write "gold.churn_model@champion" to score with it.``
 
 **What fails at run time.** A pointer the environment did not set when the run was created fails
 the task before it starts, with `upstream_missing`, and a pointer whose version was deleted since
-with `code_changed` ([Loading a model](#loading-a-model)); neither is retried.
+with `code_changed` ([Loading a model](#loading-a-model)); neither is retried. A pointer can name
+a version trained on a feature table the deploy never saw, so the task also checks, before it
+starts, that the spine has that table's key columns (in any case), and fails for good with
+`code_changed` otherwise: ``Scoring set `rows`: `silver.customers` has no column `account_id`, the
+key of the feature table `gold.accounts` that `gold.churn_model` version 8 was trained on; give
+the spine the column.`` When you may not read the feature table, the message does not name it.
 
 ## Shadow scoring
 

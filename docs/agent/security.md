@@ -3151,7 +3151,9 @@ environment's pointers name (`scoring_sets.with_pointed_tables`, recorded as the
 (`POINTED_UNREADABLE`). The pointers it reads are this deploy's `lakana.yaml` over the other
 repositories' standing ones (`environment_pointers`). A pointer moved later to a version trained
 on a table outside that scope fails with `SCORING_TABLE_NOT_DEPLOYED` until the scoring project is
-deployed again, so another repository's deploy never widens a consumer's token. The deploy's
+deployed again, so another repository's deploy never widens a consumer's token. A pointed table's key
+must be among the spine's columns (`POINTED_SPINE_NO_KEY`, naming the table only to a reader of
+it), checked at run time because the deploy cannot know the version a pointer will name. The deploy's
 selector warnings (`selector_issues`) are given only for models the deployer may read and stored
 as `{"warning", "tables": [model]}`, so whether an environment sets a pointer is shown only to a
 reader of the model. The harness adds the prediction columns from the description after the
