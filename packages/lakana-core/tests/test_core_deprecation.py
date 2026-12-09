@@ -21,13 +21,13 @@ from lakana_core.projects.checks import DiscoveredCheck
 from lakana_core.projects.discovery import Checkout, DiscoveredAsset
 from lakana_core.projects.glossary import DiscoveredGlossaryFile
 from lakana_core.projects.translations import DiscoveredTranslation
-from lakana_core.projects.yaml_loader import exact_key_line
+from lakana_core.projects.yaml_loader import matching_key_lines
 
 SINCE = date(2026, 12, 7)
 RENAMED = (RenamedSetting("LAKANA_RUNNER", "LAKANA_RUN__RUNNER", SINCE),)
 KEYS = (
-    DeprecatedKey("lakana.yaml", "defaults.layer", SINCE, "defaults.tier"),
-    DeprecatedKey("front matter", "owner", SINCE, "owners"),
+    DeprecatedKey("lakana.yaml", ("defaults", "layer"), SINCE, "defaults.tier"),
+    DeprecatedKey("front matter", ("owner",), SINCE, "owners"),
 )
 
 CONFIG = "name: shop\ndefaults:\n  layer: silver\n"
@@ -78,43 +78,139 @@ def test_the_registries_are_empty_until_something_is_deprecated() -> None:
     assert deprecated_settings_in({"LAKANA_RUNNER": "docker"}) == ([], {})
 
 
-def test_a_deprecated_key_names_the_file_the_line_and_the_replacement() -> None:
-    keys = (
-        *KEYS,
-        DeprecatedKey("check header", "severity", SINCE, "on_failure"),
-        DeprecatedKey("translation", "tables.title", SINCE, "tables.label"),
-        DeprecatedKey("glossary", "term.see", SINCE, "term.related"),
+def _warning(where: str, key: str, instead: str) -> str:
+    """Word a deploy's warning for a deprecated key.
+
+    Parameters
+    ----------
+    where
+        ``path:line``.
+    key
+        The key as found.
+    instead
+        What to write instead.
+
+    Returns
+    -------
+    str
+        The warning.
+    """
+    return (
+        f'{where}: "{key}" is deprecated since 2026-12-07 and is removed in 1.0.0; '
+        f'use "{instead}". The deploy reads it until then.'
     )
+
+
+def test_a_deprecated_key_names_the_file_the_line_and_the_replacement() -> None:
     checkout = _checkout(
         CONFIG,
         DiscoveredAsset("assets/silver/z.sql", "silver.z", "\n" + SQL),
         DiscoveredAsset("assets/silver/a.sql", "silver.a", "select 1\n"),
         DiscoveredAsset("assets/silver/p.py", "silver.p", "owner = 1\n", kind="python"),
         DiscoveredAsset("assets/silver/o.sql", "silver.o", SQL.replace("owner", "owners")),
-        checks=(
-            DiscoveredCheck(
-                "checks/silver/z/c.sql", "silver.z", "c", "/* lakana\nseverity: warn\n*/\nselect 1"
-            ),
-        ),
-        translations=(
-            DiscoveredTranslation("translations/fr.yaml", "fr", "tables:\n  title: Commandes\n"),
-            DiscoveredTranslation("translations/de.yaml", "de", "tables:\n  label: Bestellungen\n"),
-        ),
-        glossary=(DiscoveredGlossaryFile("glossary/a.yaml", "term:\n  name: x\n  see: y\n"),),
     )
 
-    def warning(where: str, key: str, instead: str) -> str:
-        return (
-            f'{where}: "{key}" is deprecated since 2026-12-07 and is removed in 1.0.0; '
-            f'use "{instead}". The deploy reads it until then.'
-        )
+    assert deprecated_key_warnings(checkout, KEYS) == [
+        _warning("lakana.yaml:3", "defaults.layer", "defaults.tier"),
+        _warning("assets/silver/z.sql:4", "owner", "owners"),
+    ]
+
+
+def test_a_lakana_yaml_key_is_found_in_every_environment_override() -> None:
+    config = (
+        "name: shop\n"
+        "environments:\n"
+        "  prod:\n"
+        "    defaults:\n"
+        "      layer: gold\n"
+        "  dev:\n"
+        "    defaults:\n"
+        "      tier: bronze\n"
+        "defaults:\n"
+        "  layer: silver\n"
+    )
+
+    assert deprecated_key_warnings(_checkout(config), KEYS) == [
+        _warning(
+            "lakana.yaml:5", "environments.prod.defaults.layer", "environments.prod.defaults.tier"
+        ),
+        _warning("lakana.yaml:10", "defaults.layer", "defaults.tier"),
+    ]
+
+
+def test_a_key_under_a_column_or_measure_of_a_header_is_found_by_a_wildcard() -> None:
+    keys = (
+        DeprecatedKey("front matter", ("columns", "*", "title"), SINCE, "columns.<name>.label"),
+        DeprecatedKey("front matter", ("measures", "*", "format"), SINCE, "measures.<name>.unit"),
+        DeprecatedKey("check header", ("severity",), SINCE, "on_failure"),
+    )
+    header = (
+        "/* lakana\n"
+        "columns:\n"
+        "  order_id:\n"
+        "    title: Order\n"
+        "  amount:\n"
+        "    label: Amount\n"
+        "  net.amount:\n"
+        "    title: Net\n"
+        "measures:\n"
+        "  revenue:\n"
+        "    format: currency\n"
+        "*/\n"
+        "select 1\n"
+    )
+    checkout = _checkout(
+        None,
+        DiscoveredAsset("assets/gold/orders.sql", "gold.orders", header),
+        checks=(
+            DiscoveredCheck(
+                "checks/gold/orders/c.sql", "gold.orders", "c", "/* lakana\nseverity: warn\n*/\n"
+            ),
+        ),
+    )
 
     assert deprecated_key_warnings(checkout, keys) == [
-        warning("lakana.yaml:3", "defaults.layer", "defaults.tier"),
-        warning("assets/silver/z.sql:4", "owner", "owners"),
-        warning("checks/silver/z/c.sql:2", "severity", "on_failure"),
-        warning("translations/fr.yaml:2", "tables.title", "tables.label"),
-        warning("glossary/a.yaml:3", "term.see", "term.related"),
+        _warning("assets/gold/orders.sql:4", "columns.order_id.title", "columns.<name>.label"),
+        _warning("assets/gold/orders.sql:8", "columns.net.amount.title", "columns.<name>.label"),
+        _warning("assets/gold/orders.sql:11", "measures.revenue.format", "measures.<name>.unit"),
+        _warning("checks/gold/orders/c.sql:2", "severity", "on_failure"),
+    ]
+
+
+def test_a_translation_field_under_a_dotted_table_name_and_a_glossary_field_are_found() -> None:
+    keys = (
+        DeprecatedKey("translation", ("*", "grain"), SINCE, "<table>.granularity"),
+        DeprecatedKey("translation", ("gold.fact_sales", "columns", "*", "title"), SINCE, "label"),
+        DeprecatedKey("glossary", ("*", "synonyms"), SINCE, "<term>.aliases"),
+    )
+    french = (
+        "gold.fact_sales:\n"
+        "  label: Ventes\n"
+        "  grain: Une ligne par vente\n"
+        "  columns:\n"
+        "    amount:\n"
+        "      title: Montant\n"
+        "silver.orders:\n"
+        "  grain: Une ligne par commande\n"
+    )
+    glossary = (
+        "net_revenue:\n"
+        "  name: Net revenue\n"
+        "  synonyms: [net sales]\n"
+        "churn_rate:\n"
+        "  name: Churn rate\n"
+    )
+    checkout = _checkout(
+        None,
+        translations=(DiscoveredTranslation("translations/fr.yaml", "fr", french),),
+        glossary=(DiscoveredGlossaryFile("glossary/sales.yaml", glossary),),
+    )
+
+    assert deprecated_key_warnings(checkout, keys) == [
+        _warning("translations/fr.yaml:3", "gold.fact_sales.grain", "<table>.granularity"),
+        _warning("translations/fr.yaml:6", "gold.fact_sales.columns.amount.title", "label"),
+        _warning("translations/fr.yaml:8", "silver.orders.grain", "<table>.granularity"),
+        _warning("glossary/sales.yaml:3", "net_revenue.synonyms", "<term>.aliases"),
     ]
 
 
@@ -125,11 +221,13 @@ def test_a_project_without_lakana_yaml_or_the_key_has_no_warning() -> None:
     assert deprecated_key_warnings(_checkout(None, unclosed), KEYS) == []
 
 
-def test_exact_key_line_needs_every_key_of_the_path() -> None:
-    assert exact_key_line(CONFIG, ["defaults", "layer"]) == 3
-    assert exact_key_line(CONFIG, ["defaults", "tier"]) is None
-    assert exact_key_line(CONFIG, ["name", "x"]) is None
-    assert exact_key_line("a: [", ["a"]) is None
+def test_matching_key_lines_follows_each_part_of_the_path() -> None:
+    assert matching_key_lines(CONFIG, ("defaults", "layer")) == [(("defaults", "layer"), 3)]
+    assert matching_key_lines(CONFIG, ("defaults", "tier")) == []
+    assert matching_key_lines(CONFIG, ("name", "x")) == []
+    assert matching_key_lines("? [x]\n: a\nb: c\n", ("*",)) == [(("b",), 3)]
+    assert matching_key_lines("a: [", ("a",)) == []
+    assert matching_key_lines(CONFIG, ()) == []
 
 
 def test_a_renamed_setting_is_read_under_its_new_name() -> None:

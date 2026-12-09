@@ -290,7 +290,7 @@ def test_a_deprecated_key_deploys_with_a_warning(
     session: Session, env: None, principal: PrincipalRef
 ) -> None:
     """A deploy and a dry run that use a deprecated key succeed and say so, file and line first."""
-    key = DeprecatedKey("lakana.yaml", "defaults.layer", date(2026, 12, 7), "defaults.tier")
+    key = DeprecatedKey("lakana.yaml", ("defaults", "layer"), date(2026, 12, 7), "defaults.tier")
     warnings = deprecated_key_warnings(
         Checkout(config_text="defaults:\n  layer: silver\n", assets=()), [key]
     )

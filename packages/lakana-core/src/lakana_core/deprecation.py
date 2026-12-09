@@ -3,8 +3,9 @@
 A deprecated key of a YAML project file the deploy reads (`lakana.yaml`, a translation, a glossary
 file) or of the ``/* lakana */`` header of an SQL asset or a check keeps working; a deploy and a dry
 run that find one succeed and show a warning that names the file, the line, the key and what to
-write instead (`deprecated_key_warnings`). A Python asset's decorator and the access file have no
-such warning yet. A renamed setting keeps its old environment
+write instead (`deprecated_key_warnings`); a `lakana.yaml` key is also found under every
+``environments.<name>`` override. A Python asset's decorator, the access file and the templates of
+``lakana init`` have no such warning yet. A renamed setting keeps its old environment
 variable as an alias: the server and the worker read it under the new name, log a warning with
 the code `setting_deprecated` at start-up, and refuse to start when the old and the new name are
 both set to different values (`read_renamed_settings`).
@@ -25,7 +26,7 @@ from typing import TYPE_CHECKING, Literal
 from lakana_core.log_events import LogEvent, log_event
 from lakana_core.projects.discovery import CONFIG_FILE, Checkout
 from lakana_core.projects.frontmatter import front_matter_block
-from lakana_core.projects.yaml_loader import exact_key_line
+from lakana_core.projects.yaml_loader import matching_key_lines
 
 if TYPE_CHECKING:
     from lakana_core.projects.glossary import DiscoveredGlossaryFile
@@ -42,18 +43,25 @@ class DeprecatedKey:
         The kind of file: ``lakana.yaml``; ``front matter`` for the ``/* lakana */`` header of an
         SQL asset; ``check header`` for that of a check under ``checks/``; ``translation`` for a
         file under ``translations/``; ``glossary`` for a file under ``glossary/``.
-    key
-        The dotted key from the top (``defaults.layer``).
+    path
+        The keys from the top of the file (or of the header), each a whole key, so that a
+        table name with dots is one part: ``("defaults", "layer")``. A part ``*`` matches any
+        one key at its level: ``("*", "synonyms")`` is the field of every glossary term,
+        ``("*", "columns", "*", "label")`` that of every column of every table of a
+        translation. A `lakana.yaml` key is also found under every ``environments.<name>``
+        override.
     since
         The day it was deprecated.
     instead
-        What to write instead, as the user writes it.
+        What to write instead, as the user writes it (``defaults.tier``); a match under an
+        ``environments.<name>`` override of `lakana.yaml` is told to write it under that
+        override.
     removed_in
         The release it is removed in.
     """
 
     file: Literal["lakana.yaml", "front matter", "check header", "translation", "glossary"]
-    key: str
+    path: tuple[str, ...]
     since: date
     instead: str
     removed_in: str = "1.0.0"
@@ -187,16 +195,46 @@ def deprecated_key_warnings(
     keys = DEPRECATED_KEYS if keys is None else keys
     found: list[str] = []
     for kind, path, text, offset in _project_files(checkout):
+        lines: list[tuple[int, str]] = []
         for key in keys:
             if key.file != kind:
                 continue
-            line = exact_key_line(text, key.key.split("."))
-            if line is None:
-                continue
-            message = _message(
-                key.key, since=key.since, instead=key.instead, removed_in=key.removed_in
-            )
-            found.append(f"{path}:{offset + line}: {message} The deploy reads it until then.")
+            for keys_found, line, instead in _matches(text, key):
+                message = _message(
+                    ".".join(keys_found),
+                    since=key.since,
+                    instead=instead,
+                    removed_in=key.removed_in,
+                )
+                lines.append(
+                    (line, f"{path}:{offset + line}: {message} The deploy reads it until then.")
+                )
+        found += [warning for _, warning in sorted(lines)]
+    return found
+
+
+def _matches(text: str, key: DeprecatedKey) -> list[tuple[tuple[str, ...], int, str]]:
+    """Find a deprecated key in a file, with what to write instead at each place.
+
+    Parameters
+    ----------
+    text
+        The file's YAML text.
+    key
+        The deprecated key.
+
+    Returns
+    -------
+    list of tuple
+        Each match's keys from the top, its line and what to write there: `key.instead`, or
+        under an ``environments.<name>`` override of `lakana.yaml`, that override's path to it.
+    """
+    found = [(keys, line, key.instead) for keys, line in matching_key_lines(text, key.path)]
+    if key.file == "lakana.yaml":
+        found += [
+            (keys, line, f"environments.{keys[1]}.{key.instead}")
+            for keys, line in matching_key_lines(text, ("environments", "*", *key.path))
+        ]
     return found
 
 

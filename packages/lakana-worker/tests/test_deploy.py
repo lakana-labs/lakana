@@ -3164,7 +3164,9 @@ def test_a_deploy_with_a_deprecated_key_succeeds_and_warns(
     session: Session, principal: PrincipalRef, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The key still works; the dry run and the deploy name its file, line and replacement."""
-    key = DeprecatedKey("lakana.yaml", "jobs.daily.select", date(2026, 12, 7), "jobs.daily.tables")
+    key = DeprecatedKey(
+        "lakana.yaml", ("jobs", "daily", "select"), date(2026, 12, 7), "jobs.daily.tables"
+    )
     monkeypatch.setattr(deprecation, "DEPRECATED_KEYS", (key,))
     commit(world.repo_path, {"lakana.yaml": _JOBS_YAML})
     expected = (
