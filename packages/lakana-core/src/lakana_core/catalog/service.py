@@ -387,7 +387,6 @@ from lakana_core.identifiers import (
 from lakana_core.identity.sessions import require_step_up
 from lakana_core.languages import DEFAULT_MAIN_LANGUAGE, canonical_language, language_problem
 from lakana_core.log_events import LogEvent, log_event
-from lakana_core.ml.tracking import TRACKING_OF_PROPERTY
 from lakana_core.models import (
     LIVE_ENVIRONMENT,
     AuditEvent,
@@ -437,6 +436,7 @@ from lakana_core.policy.schema_change import (
     broken_policies,
     changed_columns,
 )
+from lakana_core.projects.asset_model import TRACKING_OF_PROPERTY
 from lakana_core.projects.credential_scan import Span, hidden_message
 from lakana_core.projects.credential_texts import hide_once, store_spans
 from lakana_core.projects.definition import (

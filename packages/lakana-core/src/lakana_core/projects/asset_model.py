@@ -72,6 +72,13 @@ METRICS_SUFFIX = "__metrics"
 """What the name of the table of a model's metrics adds to the model's name."""
 
 
+TRACKING_OF_PROPERTY = "lakana.tracking-of"
+"""The property the model commit sets on a table it creates for a model: the model's artifact id.
+
+A ``lakana.*`` property is Lakana's own: no table is created with one through a route, and no
+commit sets or removes one, so the mark cannot be forged."""
+
+
 def tracking_names(model: str) -> tuple[str, str]:
     """Name the two tables Lakana writes a model's params and metrics to.
 
