@@ -269,7 +269,19 @@ server, which refuses one it does not know in words.
 
 ## How Lakana keeps the promise
 
-The REST API is checked on every change: its OpenAPI document is generated from the code, and a
-breaking difference cannot land unless the change is marked breaking ([How Lakana keeps the
-promise](rest-api.md#how-lakana-keeps-the-promise)). The same kind of check for the other surfaces
-is added before v1.0.0.
+Every change is checked against the promise before it lands:
+
+- **The REST API** has its OpenAPI document generated from the code; a breaking difference cannot
+  land unless the change is marked breaking ([How Lakana keeps the
+  promise](rest-api.md#how-lakana-keeps-the-promise)).
+- **The Python SDK, the command line, the settings and the project files** each have a list,
+  generated from the code, of what this page promises about them: every documented name of the
+  SDK with its parameters, every command with its options and their spellings and the exit codes,
+  every setting with its type and default, and every key of the project files with the values it
+  accepts. Every change compares its lists with those of the branch it merges into, by the rules
+  of this page, and a breaking difference cannot land unless the change is marked breaking.
+- **The stored formats and the exit codes** are also pinned in Lakana's tests, so a change to one
+  is a deliberate edit that says whether it breaks.
+
+A breaking change marked as such still waits for the next major release from v1.0.0; before it,
+the change is announced as described in [When it applies](#when-it-applies).
