@@ -68,6 +68,7 @@ from lakana_core.secrets.service import SecretService
 from lakana_core.statement_limit import check_statement_length
 from lakana_core.storage.resolver import StorageResolver
 from lakana_server.browser_session import BACKGROUND_HEADER, CSRF_HEADER, read_session_cookie
+from lakana_server.client_version import refuse_newer_client
 from lakana_server.errors import CsrfRefused, PasskeyRequired, TokenOnlyRoute
 from lakana_server.sign_in_audit import Credential
 
@@ -584,10 +585,50 @@ def get_principal(
     PasskeyRequired
         If a session from a setup, invite or recovery link, whose person has no usable
         passkey, asks for anything outside `PASSKEY_FIRST_ROUTES` (403).
+    ClientNewerThanServer
+        Once the caller is authenticated, if its client (`X-Lakana-Client-Version`) is newer
+        than the server by ``major.minor`` (400, `lakana_server.client_version`).
     """
     already = getattr(request.state, PRINCIPAL_STATE_KEY, None)
     if isinstance(already, PrincipalRef):
         return already
+    principal = _verified_principal(request, authorization, session, pats, task_tokens)
+    refuse_newer_client(request)
+    return principal
+
+
+def _verified_principal(
+    request: Request,
+    authorization: str | None,
+    session: Session,
+    pats: PatService,
+    task_tokens: TaskTokenService,
+) -> PrincipalRef:
+    """Verify the request's credential, as `get_principal` describes.
+
+    Parameters
+    ----------
+    request
+        The current request.
+    authorization
+        The raw `Authorization` header value, or `None` if absent.
+    session
+        The request's database session.
+    pats
+        Verifies PAT-shaped tokens.
+    task_tokens
+        Verifies task-token-shaped tokens.
+
+    Returns
+    -------
+    PrincipalRef
+        The authenticated principal.
+
+    Raises
+    ------
+    AuthenticationError
+        If the credential is missing, malformed or fails verification.
+    """
     audit = AuditService(session)
     if authorization is None:
         cookie = read_session_cookie(request)

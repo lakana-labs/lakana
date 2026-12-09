@@ -3,6 +3,7 @@
 import httpx
 import pytest
 
+import lakana
 from lakana.errors import (
     AuthenticationError,
     Conflict,
@@ -11,6 +12,7 @@ from lakana.errors import (
     PayloadTooLarge,
     PermissionDenied,
     ServerError,
+    ServerTooOld,
     ValidationError,
     raise_for_response,
 )
@@ -174,3 +176,24 @@ def test_an_unknown_code_is_kept_as_text(body: object, code: str | None) -> None
     with pytest.raises(NotFound) as excinfo:
         raise_for_response(_response(404, json=body))
     assert excinfo.value.code == code
+
+
+def test_a_client_newer_than_the_server_raises_server_too_old() -> None:
+    """The server's refusal of a newer client is `ServerTooOld`, with its words and code."""
+    body = {
+        "detail": "This lakana 1.5.0 needs a server running 1.5 or later.",
+        "type": "ClientNewerThanServer",
+        "code": "client_newer_than_server",
+    }
+    with pytest.raises(ServerTooOld) as caught:
+        raise_for_response(_response(400, json=body))
+    assert str(caught.value) == body["detail"]
+    assert (caught.value.status, caught.value.code) == (400, "client_newer_than_server")
+    assert ServerTooOld is lakana.ServerTooOld
+
+
+def test_another_400_is_not_server_too_old() -> None:
+    """Only the code names the refusal: a plain 400 stays a `LakanaError`."""
+    with pytest.raises(LakanaError) as caught:
+        raise_for_response(_response(400, json={"detail": "no", "code": "bad_request"}))
+    assert type(caught.value) is LakanaError
