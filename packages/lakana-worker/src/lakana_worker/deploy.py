@@ -212,6 +212,38 @@ def _python_issues(
     return issues
 
 
+def asset_description_version(asset: ParsedAsset, models: Set[str]) -> int:
+    """Choose the task-description version a Python asset's tasks will be sent.
+
+    Reads the asset as a deploy has it; `lakana_worker.runners.task_description` reads the same
+    choices from the task, through the same `description_version`.
+
+    Parameters
+    ----------
+    asset
+        A Python asset.
+    models
+        Names of every model an asset may read: an input of one is a model input.
+
+    Returns
+    -------
+    int
+        The description version.
+    """
+    # As the task is run: an artifact or a model always replaces.
+    write = normalized_write(asset.metadata)[0] if asset.output == "table" else "replace"
+    return description_version(
+        write=write,
+        connections=bool(asset.connections),
+        history=write == "history",
+        training_sets=bool(asset.training_sets),
+        batches=asset.batched is not None or asset.yields,
+        models=asset.output == "model"
+        or bool(asset.scoring_sets)
+        or any(table in models for _, table in asset.inputs),
+    )
+
+
 def _description_issues(
     assets: Sequence[ParsedAsset], models: Set[str], lock: bytes | None
 ) -> list[ProjectIssue]:
@@ -244,20 +276,7 @@ def _description_issues(
     for asset in assets:
         if asset.kind != "python":
             continue
-        # As the task is run: an artifact or a model always replaces.
-        write = normalized_write(asset.metadata)[0] if asset.output == "table" else "replace"
-        needed = DESCRIPTION_SINCE[
-            description_version(
-                write=write,
-                connections=bool(asset.connections),
-                history=write == "history",
-                training_sets=bool(asset.training_sets),
-                batches=asset.batched is not None or asset.yields,
-                models=asset.output == "model"
-                or bool(asset.scoring_sets)
-                or any(table in models for _, table in asset.inputs),
-            )
-        ]
+        needed = DESCRIPTION_SINCE[asset_description_version(asset, models)]
         floor = release_minor(needed)
         if have is not None and floor is not None and have < floor:
             issues.append(
