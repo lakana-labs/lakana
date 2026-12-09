@@ -16,7 +16,7 @@ from __future__ import annotations
 import inspect
 import re
 import unicodedata
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypeVar, cast
@@ -375,15 +375,72 @@ _SCORING_TIME_EMPTY = (
     "time= must not be empty; name the spine's column that holds each row's time, or leave time= "
     "out to score every row as of the run's time"
 )
-PIN_REFUSED = (
-    'input {parameter!r}: a version is pinned as "<model>@<number>", such as '
-    '"gold.churn_model@7"; {value!r} is not'
+POINTER_PATTERN = re.compile(r"\A[a-z][a-z0-9_]{0,31}\Z")
+"""A pointer's name: a lowercase letter, then up to 31 lowercase letters, digits and underscores;
+`lakana.yaml` accepts the same (a parity test pins both)."""
+RESERVED_POINTERS = frozenset({"current", "latest"})
+"""Names no pointer takes; `lakana.yaml` refuses the same."""
+MAX_SHADOWS = 15
+"""The most pointers one model input shadows: a model has at most 16 pointers, one acted on."""
+SELECTOR_REFUSED = (
+    'input {parameter!r}: write a model input as "<model>@<number>" for a version or '
+    '"<model>@<pointer>" for a pointer, such as "gold.churn_model@7" or '
+    '"gold.churn_model@champion"; {value!r} is neither'
 )
 """Why an input name with ``@`` is refused; deploy says the same (a parity test pins both)."""
-PIN = re.compile(r"\A(?P<name>[^@]+)@(?P<version>[1-9][0-9]{0,9})\Z")
-"""An input pinned to a model version: ``<dotted name>@<number>``."""
+SELECTOR = re.compile(r"\A(?P<name>[^@]+)@(?P<selector>[^@]+)\Z")
+"""An input that names a model's version or pointer: ``<dotted name>@<number or pointer>``."""
+VERSION_NUMBER = re.compile(r"\A[1-9][0-9]{0,9}\Z")
+"""A version number as a selector writes it: ASCII digits, no sign, no leading zero."""
 MAX_PIN_VERSION = 2**31 - 1
-"""The largest version number a pin may name."""
+"""The largest version number a selector may name."""
+POINTER_REFUSED = (
+    "{argument}= {value} is not a pointer name: use 1 to 32 lowercase letters, digits and "
+    "underscores, starting with a letter, such as champion; current and latest are not allowed"
+)
+"""Why ``act=`` or a pointer of ``shadow=`` is refused; deploy says the same."""
+MODEL_INPUT_NAME = (
+    'model_input() takes the model\'s dotted name without "@", such as "gold.churn_model"; '
+    "choose a pointer with act= or a version with version="
+)
+ACT_AND_VERSION = (
+    "model_input() takes act= or version=, not both: act= names a pointer, version= one version"
+)
+VERSION_REFUSED = "version= must be a whole number from 1 to 2147483647, got {value}"
+SHADOW_SHAPE = 'shadow= must be a list of pointer names, such as ["challenger"]'
+SHADOW_NEEDS_ACT = (
+    'shadow= needs act=: name the pointer whose rows are acted on, such as act="champion"'
+)
+POINTER_TWICE = "pointer {name} is named twice; act= and shadow= name each pointer once"
+TOO_MANY_SHADOWS = (
+    "shadow= names {count} pointers; a model has at most 16 pointers, so at most 15 are shadowed"
+)
+PREDICTION_NAME = "{argument}= must be a column name or None, got {value}"
+PREDICTION_SAME = "prediction_columns() names two columns {name}; give each its own name"
+PREDICTION_NONE = "prediction_columns() leaves every column out; remove predictions= instead"
+PREDICTION_MODEL = (
+    'model= names the parameter of the model input, such as model="model"; {value} is not a '
+    "parameter name"
+)
+PREDICTIONS_SHAPE = "predictions= takes lakana.prediction_columns(...)"
+PREDICTIONS_NOT_AN_INPUT = (
+    "predictions: model= names {value}, which is not an input of this asset; name the model "
+    "input the rows come from"
+)
+PREDICTIONS_WHICH = (
+    "predictions: this asset reads {count} models; name the one its rows come from with "
+    "lakana.prediction_columns(model=...)"
+)
+SHADOW_NEEDS_COLUMNS = (
+    "input {parameter!r} shadows {pointers}, so its rows need the columns that tell the "
+    "pointers apart: add predictions=lakana.prediction_columns() and keep its version, pointer "
+    "and act columns"
+)
+"""Why a shadowing asset without the identifying columns is refused; deploy says the same."""
+SHADOW_NOT_PREDICTED = (
+    "input {parameter!r} shadows a pointer, but the rows come from input {model!r}; shadow "
+    "only the model input predictions= names"
+)
 
 
 @dataclass(frozen=True)
@@ -456,8 +513,327 @@ def scoring_set(*, spine: str, model: str, time: str | None = None) -> ScoringSe
     return ScoringSet(spine=spine, model=model, time=time)
 
 
+def _pointer_problem(argument: str, value: object) -> str | None:
+    """Judge one pointer name given to `model_input`.
+
+    Parameters
+    ----------
+    argument
+        ``act`` or ``shadow``, for the message.
+    value
+        The value given.
+
+    Returns
+    -------
+    str or None
+        `POINTER_REFUSED` for anything but a pointer name, else `None`.
+    """
+    if (
+        not isinstance(value, str)
+        or POINTER_PATTERN.match(value) is None
+        or value in RESERVED_POINTERS
+    ):
+        return POINTER_REFUSED.format(argument=argument, value=_said(value))
+    return None
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModelInput:
+    """A model input, as `model_input` returns it: which versions of a model the asset reads.
+
+    Parameters
+    ----------
+    name
+        The model's dotted name.
+    act
+        The pointer whose version scores the rows to act on, such as ``"champion"``; `None`
+        with no `version` reads the latest version.
+    version
+        One fixed version; `None` when the input reads a pointer or the latest version.
+    shadow
+        The pointers also scored, in order: their rows are written beside the acted-on ones and
+        marked not to act on.
+    """
+
+    name: str
+    act: str | None = None
+    version: int | None = None
+    shadow: tuple[str, ...] = ()
+
+
+def model_input(
+    name: str,
+    *,
+    act: str | None = None,
+    version: int | None = None,
+    shadow: Sequence[str] = (),
+) -> ModelInput:
+    """Declare a model input: the version a scoring asset acts on, and those it shadow-scores.
+
+    The function's parameter receives a loaded `lakana.Model`, and the function is written for
+    one model: with `shadow`, Lakana calls it once per pointer, the acted-on one first, each
+    time with that pointer's version and the scoring sets joined to that version's features,
+    and writes the rows of every call to the asset's one table. The columns of
+    `prediction_columns`, which an asset that shadows must keep, tell the rows apart.
+
+    ``"gold.churn_model@champion"`` is short for ``model_input("gold.churn_model",
+    act="champion")``, and ``"gold.churn_model@7"`` for ``model_input("gold.churn_model",
+    version=7)``. A plain ``"gold.churn_model"`` reads the latest version.
+
+    Write it as the value of an input of `asset`, with literals only.
+
+    Parameters
+    ----------
+    name
+        The model's dotted name, such as ``"gold.churn_model"``, without ``@``.
+    act
+        The pointer to score with and act on, such as ``"champion"``, set under
+        ``environments.<env>.models.pointers`` in the `lakana.yaml` of the repository that trains
+        the model. A run fails before it starts when the pointer is not set.
+    version
+        One fixed version instead, which must exist in the environment the asset is deployed to.
+    shadow
+        Other pointers scored in the same run, such as ``["challenger"]``; needs `act`. Their
+        rows are marked not to act on. A shadow pointer the environment does not set is skipped,
+        with a line in the task's log.
+
+    Returns
+    -------
+    ModelInput
+        What was given.
+
+    Raises
+    ------
+    ValueError
+        For a `name` that is not a dotted name of two or more parts or holds ``@``, both `act`
+        and `version`, an `act` or a `shadow` pointer that is not a pointer name (1 to 32
+        lowercase letters, digits and underscores, starting with a letter; not ``current`` or
+        ``latest``), a `version` that is not a whole number from 1 to 2147483647, a `shadow`
+        that is not a list of pointer names, is given without `act` or holds more than 15, and
+        a pointer named twice.
+    """
+    problem = model_input_problem(name, act, version, shadow)
+    if problem is not None:
+        raise ValueError(problem)
+    return ModelInput(name=name, act=act, version=version, shadow=tuple(shadow))
+
+
+def model_input_problem(name: object, act: object, version: object, shadow: object) -> str | None:
+    """Apply the checks of `model_input`, in its order and with its words.
+
+    Parameters
+    ----------
+    name
+        The model's name, as given.
+    act
+        ``act=``, as given.
+    version
+        ``version=``, as given.
+    shadow
+        ``shadow=``, as given.
+
+    Returns
+    -------
+    str or None
+        The first refusal, or `None`.
+    """
+    if not _dotted(name) or "@" in cast("str", name):
+        return MODEL_INPUT_NAME
+    if act is not None and version is not None:
+        return ACT_AND_VERSION
+    if act is not None:
+        problem = _pointer_problem("act", act)
+        if problem is not None:
+            return problem
+    if version is not None and (
+        isinstance(version, bool)
+        or not isinstance(version, int)
+        or not 1 <= version <= MAX_PIN_VERSION
+    ):
+        return VERSION_REFUSED.format(value=_rows_shown(version))
+    if not isinstance(shadow, (list, tuple)):
+        return SHADOW_SHAPE
+    if shadow and act is None:
+        return SHADOW_NEEDS_ACT
+    if len(shadow) > MAX_SHADOWS:
+        return TOO_MANY_SHADOWS.format(count=len(shadow))
+    seen = {act}
+    for pointer in shadow:
+        problem = _pointer_problem("shadow", pointer)
+        if problem is not None:
+            return problem
+        if pointer in seen:
+            return POINTER_TWICE.format(name=_said(pointer))
+        seen.add(pointer)
+    return None
+
+
+def selected(value: str) -> ModelInput:
+    """Read an input name as the model input it selects.
+
+    Parameters
+    ----------
+    value
+        The input's dotted name, perhaps ending in ``@<number>`` or ``@<pointer>``.
+
+    Returns
+    -------
+    ModelInput
+        The name with `version` (``@7``) or `act` (``@champion``) set; neither for a name
+        without ``@``, which reads a table, an artifact, or a model's latest version.
+
+    Raises
+    ------
+    ValueError
+        With the value (`SELECTOR_REFUSED` is the caller's) for an ``@`` followed by neither a
+        version number from 1 to 2147483647 nor a pointer name, or after a name that is not
+        dotted.
+    """
+    if "@" not in value:
+        return ModelInput(name=value)
+    match = SELECTOR.match(value)
+    if match is None or not _dotted(match["name"]):
+        raise ValueError(value)
+    name, chosen = match["name"], match["selector"]
+    if VERSION_NUMBER.match(chosen) and int(chosen) <= MAX_PIN_VERSION:
+        return ModelInput(name=name, version=int(chosen))
+    if _pointer_problem("act", chosen) is None:
+        return ModelInput(name=name, act=chosen)
+    raise ValueError(value)
+
+
+@dataclass(frozen=True, kw_only=True)
+class PredictionColumns:
+    """The columns Lakana adds to a scoring asset's rows, as `prediction_columns` returns them.
+
+    Parameters
+    ----------
+    version
+        The column of the model version that scored the row; `None` leaves it out.
+    pointer
+        The column of the pointer the version was read by; `None` leaves it out.
+    act
+        The column that says whether the row is to be acted on; `None` leaves it out.
+    scored_at
+        The column of the run's time; `None` leaves it out.
+    model
+        The parameter of the model input the rows come from; `None` when the asset reads one
+        model.
+    """
+
+    version: str | None = "model_version"
+    pointer: str | None = "model_pointer"
+    act: str | None = "act"
+    scored_at: str | None = "scored_at"
+    model: str | None = None
+
+    def names(self) -> dict[str, str]:
+        """Name the columns Lakana adds.
+
+        Returns
+        -------
+        dict
+            ``version``, ``pointer``, ``act`` and ``scored_at`` to its column, for each kept.
+        """
+        given = {
+            "version": self.version,
+            "pointer": self.pointer,
+            "act": self.act,
+            "scored_at": self.scored_at,
+        }
+        return {role: column for role, column in given.items() if column is not None}
+
+
+def prediction_columns(
+    *,
+    version: str | None = "model_version",
+    pointer: str | None = "model_pointer",
+    act: str | None = "act",
+    scored_at: str | None = "scored_at",
+    model: str | None = None,
+) -> PredictionColumns:
+    """Ask Lakana to add, to every row a scoring asset writes, which model version scored it.
+
+    Write it as ``predictions=lakana.prediction_columns()`` in `asset`. Lakana adds only these
+    columns to the frame the function returns and assumes nothing else about it: several rows
+    per entity (a forecast's horizons) and several prediction columns (its quantiles) are kept
+    as they are. A frame that already has a column of one of these names is refused when the
+    task checks the result. Rename a column with its argument, or leave it out with `None`.
+
+    Parameters
+    ----------
+    version
+        The column of the model version that scored the row (32-bit integer).
+    pointer
+        The column of the pointer the version was read by (string); null for a fixed version or
+        the latest version.
+    act
+        The column that marks the rows to act on (boolean): true for the acted-on pointer's
+        rows, false for a shadow's. Downstream reads the rows where it is true.
+    scored_at
+        The column of the run's time (timestamp, UTC): when it was scheduled, else when it
+        started.
+    model
+        The parameter of the model input the rows come from; only needed when the asset reads
+        two or more models.
+
+    Returns
+    -------
+    PredictionColumns
+        What was given.
+
+    Raises
+    ------
+    ValueError
+        For a column name that is not a string, is empty or holds a control, format or surrogate
+        character or a line separator; for two columns with one name; when every column is left
+        out; and for a `model` that is not a parameter name.
+    """
+    problem = prediction_columns_problem(
+        {"version": version, "pointer": pointer, "act": act, "scored_at": scored_at}, model
+    )
+    if problem is not None:
+        raise ValueError(problem)
+    return PredictionColumns(
+        version=version, pointer=pointer, act=act, scored_at=scored_at, model=model
+    )
+
+
+def prediction_columns_problem(columns: Mapping[str, object], model: object) -> str | None:
+    """Apply the checks of `prediction_columns`, in its order and with its words.
+
+    Parameters
+    ----------
+    columns
+        ``version``, ``pointer``, ``act`` and ``scored_at`` to the name given, in that order.
+    model
+        ``model=``, as given.
+
+    Returns
+    -------
+    str or None
+        The first refusal, or `None`.
+    """
+    seen: set[str] = set()
+    for argument, name in columns.items():
+        if name is None:
+            continue
+        if not isinstance(name, str) or not name:
+            return PREDICTION_NAME.format(argument=argument, value=_said(name))
+        if _unsafe(name):
+            return f"{argument}= {_IDENTIFIER_MESSAGE}"
+        if name in seen:
+            return PREDICTION_SAME.format(name=_said(name))
+        seen.add(name)
+    if not seen:
+        return PREDICTION_NONE
+    if model is not None and (not isinstance(model, str) or not model.isidentifier()):
+        return PREDICTION_MODEL.format(value=_said(model))
+    return None
+
+
 def _said(value: object) -> str:
-    """Show a refused ``model=`` in a message, as deploy does.
+    """Show a refused value in a message, as deploy does.
 
     Parameters
     ----------
@@ -472,35 +848,30 @@ def _said(value: object) -> str:
     return ascii(value[:60]) if isinstance(value, str) else type(value).__name__
 
 
-def pinned(value: str) -> tuple[str, int | None]:
-    """Split an input name into the name and the version it pins.
+def model_inputs(inputs: Mapping[str, object]) -> dict[str, ModelInput]:
+    """Find the inputs that name a model's version or pointer in code.
 
     Parameters
     ----------
-    value
-        The input's dotted name, perhaps ending in ``@<number>``.
+    inputs
+        The decorator's `inputs`, checked.
 
     Returns
     -------
-    tuple
-        The name without the pin, and the version (`None` when nothing is pinned).
-
-    Raises
-    ------
-    ValueError
-        With `PIN_REFUSED` (``{parameter!r}`` left to the caller) for an ``@`` not followed by a
-        version number from 1 to 2147483647.
+    dict
+        Parameter → its model input: every `ModelInput`, and every name with ``@``.
     """
-    if "@" not in value:
-        return value, None
-    match = PIN.match(value)
-    if match is None or int(match["version"]) > MAX_PIN_VERSION or not _dotted(match["name"]):
-        raise ValueError(value)
-    return match["name"], int(match["version"])
+    found: dict[str, ModelInput] = {}
+    for parameter, value in inputs.items():
+        if isinstance(value, ModelInput):
+            found[parameter] = value
+        elif isinstance(value, str) and "@" in value:
+            found[parameter] = selected(value)
+    return found
 
 
 def _check_inputs(inputs: Mapping[str, object] | None) -> None:
-    """Refuse a pin that is not a version number, and a scoring set whose model is no input.
+    """Refuse a selector that is neither a version nor a pointer, and a stray scoring set.
 
     Parameters
     ----------
@@ -510,21 +881,70 @@ def _check_inputs(inputs: Mapping[str, object] | None) -> None:
     Raises
     ------
     ValueError
-        With `PIN_REFUSED` for an input name with ``@`` not followed by a version number, and
-        `_SCORING_MODEL` for a scoring set whose ``model=`` is not another input of the asset
-        that names a model.
+        With `SELECTOR_REFUSED` for an input name with ``@`` not followed by a version number or
+        a pointer name, and `_SCORING_MODEL` for a scoring set whose ``model=`` is not another
+        input of the asset that names a model.
     """
     given = dict(inputs or {})
     for parameter, value in given.items():
         if isinstance(value, str):
             try:
-                pinned(value)
+                selected(value)
             except ValueError:
-                raise ValueError(PIN_REFUSED.format(parameter=parameter, value=value)) from None
+                raise ValueError(
+                    SELECTOR_REFUSED.format(parameter=parameter, value=value)
+                ) from None
     for value in given.values():
         source = value.source if isinstance(value, Batched) else value
-        if isinstance(source, ScoringSet) and not isinstance(given.get(source.model), str):
+        if isinstance(source, ScoringSet) and not isinstance(
+            given.get(source.model), (str, ModelInput)
+        ):
             raise ValueError(_SCORING_MODEL.format(value=_said(source.model)))
+
+
+def predictions_problem(
+    predictions: PredictionColumns | None, inputs: Mapping[str, object]
+) -> str | None:
+    """Judge `predictions` against the model inputs the asset names in code.
+
+    A plain name may read a model too, which only the deploy knows; it checks the rest.
+
+    Parameters
+    ----------
+    predictions
+        The decorator's `predictions`.
+    inputs
+        The decorator's `inputs`, checked.
+
+    Returns
+    -------
+    str or None
+        The first refusal, or `None`: `PREDICTIONS_NOT_AN_INPUT` for a ``model=`` that is no
+        input, `PREDICTIONS_WHICH` when ``model=`` is left out with two or more inputs named by
+        version or pointer, `SHADOW_NEEDS_COLUMNS` for a shadow without the version, pointer
+        and act columns, and `SHADOW_NOT_PREDICTED` for a shadow on another input than the one
+        `predictions` names.
+    """
+    selectors = model_inputs(inputs)
+    model = None if predictions is None else predictions.model
+    if predictions is not None and model is not None and model not in inputs:
+        return PREDICTIONS_NOT_AN_INPUT.format(value=_said(model))
+    if predictions is not None and model is None and len(selectors) > 1:
+        return PREDICTIONS_WHICH.format(count=len(selectors))
+    for parameter, chosen in selectors.items():
+        if not chosen.shadow:
+            continue
+        if predictions is None or None in (
+            predictions.version,
+            predictions.pointer,
+            predictions.act,
+        ):
+            return SHADOW_NEEDS_COLUMNS.format(
+                parameter=parameter, pointers=", ".join(chosen.shadow)
+            )
+        if model not in (None, parameter):
+            return SHADOW_NOT_PREDICTED.format(parameter=parameter, model=model)
+    return None
 
 
 DEFAULT_BATCH_ROWS = 100_000
@@ -696,11 +1116,11 @@ class AssetSpec:
     Parameters
     ----------
     inputs
-        Parameter name → dotted table name (a model's perhaps pinned as ``name@<number>``), a
-        `TrainingSet`, a `ScoringSet`, or a `Batched` wrapping one. Every parameter of the
-        function receives that table, the joined training set or scoring set, as a
-        `polars.DataFrame` (a batched one as an iterable of them, one per batch), an artifact
-        as a path, and a model as a loaded `lakana.Model`.
+        Parameter name → dotted table name (a model's perhaps with ``@<number>`` or
+        ``@<pointer>``), a `ModelInput`, a `TrainingSet`, a `ScoringSet`, or a `Batched` wrapping
+        one. Every parameter of the function receives that table, the joined training set or
+        scoring set, as a `polars.DataFrame` (a batched one as an iterable of them, one per
+        batch), an artifact as a path, and a model as a loaded `lakana.Model`.
     description
         Human description; deploy falls back to the docstring's first paragraph.
     owner
@@ -762,9 +1182,12 @@ class AssetSpec:
     health
         Table health signal → ``warn``, ``block`` or ``off``, or ``signal.column`` → effect for
         one column, as the manifest stores it.
+    predictions
+        The columns Lakana adds to a scoring asset's rows (`prediction_columns`); `None` adds
+        none.
     """
 
-    inputs: dict[str, str | TrainingSet | ScoringSet | Batched]
+    inputs: dict[str, str | ModelInput | TrainingSet | ScoringSet | Batched]
     description: str | None
     owner: str | None
     tags: tuple[str, ...]
@@ -791,6 +1214,7 @@ class AssetSpec:
     measures: dict[str, dict[str, object]] = field(default_factory=dict)
     label: str | None = None
     health: dict[str, str] = field(default_factory=dict)
+    predictions: PredictionColumns | None = None
 
 
 def _unsafe(text: str) -> bool:
@@ -1727,7 +2151,7 @@ def asset(
     function: object = None,
     /,
     *,
-    inputs: Mapping[str, str | TrainingSet | ScoringSet | Batched] | None = None,
+    inputs: Mapping[str, str | ModelInput | TrainingSet | ScoringSet | Batched] | None = None,
     description: str | None = None,
     label: str | None = None,
     owner: str | None = None,
@@ -1754,6 +2178,7 @@ def asset(
     checks: Mapping[str, str] | None = None,
     measures: Mapping[str, Mapping[str, object]] | None = None,
     health: str | bool | Mapping[str, object] | None = None,
+    predictions: PredictionColumns | None = None,
 ) -> Callable[[F], F]:
     """Declare a Python asset; returns the function unchanged with its metadata attached.
 
@@ -1765,11 +2190,12 @@ def asset(
     function
         Never pass this. It only catches a bare ``@asset``.
     inputs
-        Parameter name → dotted table name, a `training_set` joined point in time, or a
-        `scoring_set`; each but a model may be wrapped in `batched` to arrive in batches (one
-        input at most). A model input (the name of an asset with ``output="model"``) arrives
-        as a loaded `lakana.Model`; ``"gold.churn_model@7"`` pins its version 7, which must
-        exist in the environment the asset is deployed to.
+        Parameter name → dotted table name, a `training_set` joined point in time, a
+        `scoring_set` or a `model_input`; each but a model may be wrapped in `batched` to arrive
+        in batches (one input at most). A model input (the name of an asset with
+        ``output="model"``) arrives as a loaded `lakana.Model` of its latest version;
+        ``"gold.churn_model@champion"`` reads the version the pointer ``champion`` names in the
+        environment, and ``"gold.churn_model@7"`` pins version 7, which must exist there.
     description
         Human description.
     label
@@ -1873,6 +2299,11 @@ def asset(
         Health signals to warn on, block on or switch off: ``"off"``, or a dict such as
         ``{"volume": "block", "range": {"price": "off"}}``; see the table health reference. Not
         allowed with ``output="artifact"``.
+    predictions
+        For a scoring asset: `prediction_columns`, the columns Lakana adds to every row the
+        function returns (the model version, the pointer, whether to act on the row, and the
+        run's time). Needed by an asset whose model input shadows a pointer. Not allowed with
+        ``output="artifact"`` or ``output="model"``.
 
     Returns
     -------
@@ -1896,8 +2327,11 @@ def asset(
         `valid_from` or `close_missing` that deploy would refuse, and a
         `kind`, `grain`, `time`, `references`, `checks`, `measures` or `health` deploy would
         refuse (also any of them on an artifact asset), two `batched` inputs, an input name
-        with ``@`` not followed by a version number, and a `scoring_set` whose ``model=`` is
-        not another input of the asset. The decorator
+        with ``@`` not followed by a version number or a pointer name, a `scoring_set` whose
+        ``model=`` is not another input of the asset, a `predictions` that is not
+        `prediction_columns`, names no input or does not say which of two models it means, and a
+        model input that shadows a pointer without `predictions` keeping its version, pointer
+        and act columns, or that is not the one `predictions` names. The decorator
         it returns raises it for a generator function (one that yields) with
         ``output="artifact"`` or ``output="model"``, a write other than ``replace`` or
         ``append``, or `connections`. A model asset is refused what an artifact asset is.
@@ -1942,6 +2376,7 @@ def asset(
             ("checks", checks),
             ("measures", measures),
             ("health", health),
+            ("predictions", predictions),
         ):
             if given is not None:
                 raise ValueError(f"{name} does not apply to an artifact asset; remove it")
@@ -1959,6 +2394,11 @@ def asset(
         raise ValueError(f"a Python asset supports only 'table', got {materialize!r}")
     _check_batched(inputs)
     _check_inputs(inputs)
+    if predictions is not None and not isinstance(predictions, PredictionColumns):
+        raise ValueError(PREDICTIONS_SHAPE)
+    problem = predictions_problem(predictions, inputs or {})
+    if problem is not None:
+        raise ValueError(problem)
     declared = _check_connections(connections)
     mode, key_columns, watermark_column = _check_write(
         write, key, watermark, valid_from, close_missing
@@ -2000,6 +2440,7 @@ def asset(
         measures=measured,
         label=checked_label,
         health=flat_health,
+        predictions=predictions,
     )
 
     def decorate(target: F) -> F:

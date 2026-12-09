@@ -11,7 +11,16 @@ import pytest
 
 import lakana
 import lakana.assets
-from lakana.assets import ASSET_ATTRIBUTE, AssetSpec, Batched, ScoringSet, TrainingSet, asset
+from lakana.assets import (
+    ASSET_ATTRIBUTE,
+    AssetSpec,
+    Batched,
+    ModelInput,
+    PredictionColumns,
+    ScoringSet,
+    TrainingSet,
+    asset,
+)
 
 
 def test_decorator_returns_the_function_with_metadata() -> None:
@@ -1334,28 +1343,294 @@ def test_a_pinned_name_is_accepted() -> None:
         return None
 
     assert getattr(scores, ASSET_ATTRIBUTE).inputs["model"] == "gold.churn_model@7"
-    assert lakana.assets.pinned("gold.churn_model@7") == ("gold.churn_model", 7)
-    assert lakana.assets.pinned("gold.churn_model") == ("gold.churn_model", None)
+    assert lakana.assets.selected("gold.churn_model@7") == ModelInput(
+        name="gold.churn_model", version=7
+    )
+    assert lakana.assets.selected("gold.churn_model") == ModelInput(name="gold.churn_model")
+
+
+def test_a_pointer_selector_is_accepted() -> None:
+    @lakana.asset(inputs={"model": "gold.churn_model@champion", "other": "gold.m@a_1"})
+    def scores(model: object, other: object) -> None:
+        return None
+
+    assert getattr(scores, ASSET_ATTRIBUTE).inputs["model"] == "gold.churn_model@champion"
+    assert lakana.assets.selected("gold.churn_model@champion") == lakana.model_input(
+        "gold.churn_model", act="champion"
+    )
+    assert lakana.assets.selected("gold.m@" + "a" * 32).act == "a" * 32
 
 
 @pytest.mark.parametrize(
     "value",
     [
-        "gold.churn_model@champion",
         "gold.churn_model@",
         "gold.churn_model@0",
         "gold.churn_model@07",
         "gold.churn_model@-1",
         "gold.churn_model@2147483648",
         "gold.churn_model@7@8",
+        "gold.churn_model@Champion",
+        "gold.churn_model@latest",
+        "gold.churn_model@current",
+        "gold.churn_model@a-b",
+        "gold.churn_model@" + "a" * 33,
         "churn_model@7",
+        "churn_model@champion",
         "@7",
     ],
 )
-def test_a_pin_that_is_not_a_number_is_refused(value: str) -> None:
+def test_a_selector_that_is_neither_a_version_nor_a_pointer_is_refused(value: str) -> None:
     with pytest.raises(ValueError) as caught:
         lakana.asset(inputs={"model": value})
     assert str(caught.value) == (
-        "input 'model': a version is pinned as \"<model>@<number>\", such as "
-        f'"gold.churn_model@7"; {value!r} is not'
+        "input 'model': write a model input as \"<model>@<number>\" for a version or "
+        '"<model>@<pointer>" for a pointer, such as "gold.churn_model@7" or '
+        f'"gold.churn_model@champion"; {value!r} is neither'
     )
+
+
+def test_model_input_keeps_what_it_was_given() -> None:
+    given = lakana.model_input("gold.churn_model", act="champion", shadow=["challenger", "c2"])
+    assert given == ModelInput(name="gold.churn_model", act="champion", shadow=("challenger", "c2"))
+    assert lakana.model_input("gold.m", version=7) == ModelInput(name="gold.m", version=7)
+    assert lakana.model_input("gold.m") == ModelInput(name="gold.m")
+
+    @lakana.asset(
+        inputs={
+            "model": given,
+            "rows": lakana.scoring_set(spine="gold.customers", model="model"),
+        },
+        predictions=lakana.prediction_columns(),
+    )
+    def scores(model: object, rows: object) -> None:
+        return None
+
+    spec = getattr(scores, ASSET_ATTRIBUTE)
+    assert spec.inputs["model"] == given
+    assert spec.predictions == PredictionColumns()
+
+
+_POINTER = (
+    "{argument}= {value} is not a pointer name: use 1 to 32 lowercase letters, digits and "
+    "underscores, starting with a letter, such as champion; current and latest are not allowed"
+)
+_MODEL_INPUT_NAME = (
+    'model_input() takes the model\'s dotted name without "@", such as "gold.churn_model"; '
+    "choose a pointer with act= or a version with version="
+)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"name": "churn_model"}, _MODEL_INPUT_NAME),
+        ({"name": "gold.churn_model@champion"}, _MODEL_INPUT_NAME),
+        ({"name": 3}, _MODEL_INPUT_NAME),
+        (
+            {"name": "gold.m", "act": "champion", "version": 3},
+            "model_input() takes act= or version=, not both: act= names a pointer, version= one "
+            "version",
+        ),
+        (
+            {"name": "gold.m", "act": "Champion"},
+            _POINTER.format(argument="act", value="'Champion'"),
+        ),
+        ({"name": "gold.m", "act": "latest"}, _POINTER.format(argument="act", value="'latest'")),
+        ({"name": "gold.m", "act": 7}, _POINTER.format(argument="act", value="int")),
+        (
+            {"name": "gold.m", "version": 0},
+            "version= must be a whole number from 1 to 2147483647, got 0",
+        ),
+        (
+            {"name": "gold.m", "version": True},
+            "version= must be a whole number from 1 to 2147483647, got True",
+        ),
+        (
+            {"name": "gold.m", "version": 2**31},
+            "version= must be a whole number from 1 to 2147483647, got 2147483648",
+        ),
+        (
+            {"name": "gold.m", "act": "champion", "shadow": "challenger"},
+            'shadow= must be a list of pointer names, such as ["challenger"]',
+        ),
+        (
+            {"name": "gold.m", "shadow": ["challenger"]},
+            'shadow= needs act=: name the pointer whose rows are acted on, such as act="champion"',
+        ),
+        (
+            {"name": "gold.m", "act": "champion", "shadow": ["x-y"]},
+            _POINTER.format(argument="shadow", value="'x-y'"),
+        ),
+        (
+            {"name": "gold.m", "act": "champion", "shadow": ["champion"]},
+            "pointer 'champion' is named twice; act= and shadow= name each pointer once",
+        ),
+        (
+            {"name": "gold.m", "act": "champion", "shadow": ["c", "c"]},
+            "pointer 'c' is named twice; act= and shadow= name each pointer once",
+        ),
+        (
+            {"name": "gold.m", "act": "champion", "shadow": [f"c{i}" for i in range(16)]},
+            "shadow= names 16 pointers; a model has at most 16 pointers, so at most 15 are "
+            "shadowed",
+        ),
+    ],
+)
+def test_shadow_needs_act_and_distinct_pointers(kwargs: dict[str, Any], message: str) -> None:
+    name = kwargs.pop("name")
+    with pytest.raises(ValueError) as caught:
+        lakana.model_input(name, **kwargs)
+    assert str(caught.value) == message
+
+
+def test_fifteen_shadows_are_accepted() -> None:
+    shadows = [f"c{i}" for i in range(15)]
+    assert lakana.model_input("gold.m", act="champion", shadow=shadows).shadow == tuple(shadows)
+
+
+def test_prediction_columns_defaults_and_renames() -> None:
+    assert lakana.prediction_columns() == PredictionColumns(
+        version="model_version", pointer="model_pointer", act="act", scored_at="scored_at"
+    )
+    assert lakana.prediction_columns().names() == {
+        "version": "model_version",
+        "pointer": "model_pointer",
+        "act": "act",
+        "scored_at": "scored_at",
+    }
+    renamed = lakana.prediction_columns(version="v", pointer=None, scored_at="at", model="m")
+    assert renamed.names() == {"version": "v", "act": "act", "scored_at": "at"}
+    assert renamed.model == "m"
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"version": ""}, "version= must be a column name or None, got ''"),
+        ({"pointer": 3}, "pointer= must be a column name or None, got int"),
+        (
+            {"act": "a\u200bb"},
+            "act= must not contain a control, format or surrogate character or a line separator",
+        ),
+        (
+            {"act": "model_version"},
+            "prediction_columns() names two columns 'model_version'; give each its own name",
+        ),
+        (
+            {"version": None, "pointer": None, "act": None, "scored_at": None},
+            "prediction_columns() leaves every column out; remove predictions= instead",
+        ),
+        (
+            {"model": "a b"},
+            "model= names the parameter of the model input, such as model=\"model\"; 'a b' is "
+            "not a parameter name",
+        ),
+    ],
+)
+def test_prediction_columns_refuses_what_deploy_refuses(
+    kwargs: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValueError) as caught:
+        lakana.prediction_columns(**kwargs)
+    assert str(caught.value) == message
+
+
+_NEEDS_COLUMNS = (
+    "input 'model' shadows challenger, so its rows need the columns that tell the pointers "
+    "apart: add predictions=lakana.prediction_columns() and keep its version, pointer and act "
+    "columns"
+)
+
+
+@pytest.mark.parametrize(
+    "predictions",
+    [
+        None,
+        PredictionColumns(version=None),
+        PredictionColumns(pointer=None),
+        PredictionColumns(act=None),
+    ],
+)
+def test_shadow_needs_the_identifying_columns(predictions: PredictionColumns | None) -> None:
+    shadowing = lakana.model_input("gold.m", act="champion", shadow=["challenger"])
+    with pytest.raises(ValueError) as caught:
+        lakana.asset(inputs={"model": shadowing}, predictions=predictions)
+    assert str(caught.value) == _NEEDS_COLUMNS
+    kept = lakana.asset(
+        inputs={"model": shadowing}, predictions=lakana.prediction_columns(scored_at=None)
+    )
+    assert callable(kept)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        (
+            {"inputs": {"model": "gold.m@champion"}, "predictions": "yes"},
+            "predictions= takes lakana.prediction_columns(...)",
+        ),
+        (
+            {"output": "model", "predictions": PredictionColumns()},
+            "predictions does not apply to an artifact asset; remove it",
+        ),
+        (
+            {"output": "artifact", "predictions": PredictionColumns()},
+            "predictions does not apply to an artifact asset; remove it",
+        ),
+        (
+            {"inputs": {"model": "gold.m@1"}, "predictions": PredictionColumns(model="other")},
+            "predictions: model= names 'other', which is not an input of this asset; name the "
+            "model input the rows come from",
+        ),
+        (
+            {
+                "inputs": {"a": "gold.m@1", "b": lakana.model_input("gold.n", act="champion")},
+                "predictions": PredictionColumns(),
+            },
+            "predictions: this asset reads 2 models; name the one its rows come from with "
+            "lakana.prediction_columns(model=...)",
+        ),
+        (
+            {
+                "inputs": {
+                    "a": "gold.m@1",
+                    "model": lakana.model_input("gold.n", act="champion", shadow=["challenger"]),
+                },
+                "predictions": PredictionColumns(model="a"),
+            },
+            "input 'model' shadows a pointer, but the rows come from input 'a'; shadow only the "
+            "model input predictions= names",
+        ),
+    ],
+)
+def test_predictions_need_a_table_output_and_a_model_input(
+    kwargs: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValueError) as caught:
+        lakana.asset(**kwargs)
+    assert str(caught.value) == message
+
+
+def test_predictions_name_one_of_two_models() -> None:
+    @lakana.asset(
+        inputs={"a": "gold.m@1", "b": lakana.model_input("gold.n", act="c", shadow=["d"])},
+        predictions=lakana.prediction_columns(model="b"),
+    )
+    def scores(a: object, b: object) -> None:
+        return None
+
+    assert getattr(scores, ASSET_ATTRIBUTE).predictions == PredictionColumns(model="b")
+
+
+def test_a_scoring_set_may_name_a_model_input() -> None:
+    @lakana.asset(
+        inputs={
+            "model": lakana.model_input("gold.m", act="champion"),
+            "rows": lakana.scoring_set(spine="gold.c", model="model"),
+        }
+    )
+    def scores(model: object, rows: object) -> None:
+        return None
+
+    assert isinstance(getattr(scores, ASSET_ATTRIBUTE).inputs["model"], ModelInput)
