@@ -38,6 +38,7 @@ from lakana.errors import (
     QueryFailed,
     RunFailed,
     ServerError,
+    ServerTooOld,
     ValidationError,
 )
 from lakana.evaluation import compare, evaluate
@@ -67,6 +68,7 @@ __all__ = [
     "RunFailed",
     "SavedQuery",
     "ServerError",
+    "ServerTooOld",
     "ValidationError",
     "__version__",
     "asset",

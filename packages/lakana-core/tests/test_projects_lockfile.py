@@ -13,6 +13,7 @@ from lakana_core.projects.lockfile import (
     LOCK_FILE,
     PYPROJECT_FILE,
     lock_digest,
+    locked_lakana,
     lockfile_issues,
     pinning_issues,
     python_admitted,
@@ -154,6 +155,63 @@ def test_the_rule_is_named_for_the_platform_version() -> None:
     assert "before 1.0 the minor versions must match" in before
 
 
+def test_from_1_0_an_older_minor_lock_is_compatible() -> None:
+    assert versions_compatible("1.2.7", "1.4.0") is True
+    lock = _lock(("lakana", "1.2.7"), ("polars", "1.44.2"))
+    assert _messages(_PYPROJECT, lock, platform_version="1.4.0") == []
+
+
+def test_from_1_0_a_newer_minor_lock_is_refused() -> None:
+    assert versions_compatible("1.5.0", "1.4.3") is False
+    assert versions_compatible("1.4.9", "1.4.3") is True
+
+
+def test_another_major_is_refused() -> None:
+    assert versions_compatible("1.9.0", "2.0.0") is False
+    assert versions_compatible("2.0.0", "1.9.0") is False
+
+
+def test_before_1_0_the_minor_must_match() -> None:
+    assert versions_compatible("0.24.0", "0.25.1") is False
+    assert versions_compatible("0.25.0", "0.25.1") is True
+
+
+def test_the_refusal_names_both_versions_and_the_step() -> None:
+    newer = _lock(("lakana", "1.5.0"), ("polars", "1.44.2"))
+    assert _messages(_PYPROJECT, newer, platform_version="1.4.2") == [
+        "uv.lock: has lakana 1.5.0, but this instance runs 1.4.2 (a project may lock an older "
+        "lakana 1.x than the instance, never a newer one); upgrade the instance, or depend on "
+        "lakana 1.4 and run `uv lock`"
+    ]
+    other = _lock(("lakana", "2.0.0"), ("polars", "1.44.2"))
+    assert _messages(_PYPROJECT, other, platform_version="1.4.2") == [
+        "uv.lock: has lakana 2.0.0, but this instance runs 1.4.2 (the major versions must "
+        "match); update the dependency and run `uv lock`"
+    ]
+
+
+def test_a_task_of_an_older_lock_runs() -> None:
+    """The check before each execution passes an older 1.x lock as the deploy did."""
+    lock = _lock(("lakana", "1.0.0"), ("polars", "1.44.2"))
+    assert _messages(_PYPROJECT, lock, platform_version="1.9.4", deploying=False) == []
+
+
+@pytest.mark.parametrize(
+    ("lock", "expected"),
+    [
+        (_lock(("lakana", "1.2.0"), ("polars", "1")), "1.2.0"),
+        (_lock(("polars", "1")), None),
+        (b'[[package]]\nname = "lakana"\n', None),
+        (_lock(("lakana", "1.2.0"), ("lakana", "1.3.0")), None),
+        (b"\xff", None),
+        (b"version = \n", None),
+        (None, None),
+    ],
+)
+def test_locked_lakana(lock: bytes | None, expected: str | None) -> None:
+    assert locked_lakana(lock) == expected
+
+
 def test_requires_python_falls_back_to_pyproject() -> None:
     lock = _lock(("lakana", "0.8.3"), ("polars", "1.44.2"), requires_python=None)
     assert _messages(_PYPROJECT, lock) == []
@@ -216,7 +274,8 @@ def test_wrong_types_are_not_exceptions() -> None:
         ("0.8.3", "0.8.1.dev3+g1a2b3c4", True),
         ("0.9.0", "0.8.0", False),
         ("0.7.9", "0.8.0", False),
-        ("1.4.0", "1.0.2", True),
+        ("1.4.0", "1.0.2", False),
+        ("1.0.2", "1.4.0", True),
         ("1.0.0", "1.9.0", True),
         ("2.0.0", "1.9.0", False),
         ("0.9.0", "1.0.0", False),

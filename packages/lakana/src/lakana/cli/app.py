@@ -74,6 +74,7 @@ from lakana.errors import (
     PermissionDenied,
     QueryFailed,
     ServerError,
+    ServerTooOld,
     ValidationError,
 )
 
@@ -88,6 +89,7 @@ EXIT_CODES: tuple[tuple[type[LakanaError], int], ...] = (
     (PayloadTooLarge, 10),
     (ServerError, 11),
     (LakanaConnectionError, 11),
+    (ServerTooOld, 16),
 )
 """SDK error type → process exit code. Documented in `packages/lakana/README.md`."""
 
