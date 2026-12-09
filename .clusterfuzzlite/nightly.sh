@@ -11,8 +11,11 @@
 # way ClusterFuzzLite does (`run_fuzzer`, which also unpacks each fuzzer's seed corpus).
 #
 # A crash's input goes to ARTIFACTS/<fuzzer>-crash-<hash>; a kept input that crashes now fails that
-# night's run, which runs every kept input first (the pruning then drops it). Exits 1 when a fuzzer crashed or a pruning failed,
-# after every fuzzer has run; a corpus whose pruning failed is kept as it was.
+# night's run, which runs every kept input first (the pruning then drops it). A fuzzer that exits
+# non-zero without writing any such file did not crash on an input: it failed to start (the
+# runner's glibc older than the builder's, #895), and is reported as that. Exits 1 when a fuzzer
+# failed or a pruning failed, after every fuzzer has run; a corpus whose pruning failed is kept
+# as it was.
 set -uo pipefail
 shopt -s nullglob
 
@@ -50,8 +53,15 @@ for package in "$out"/*_fuzzer.pkg; do
   fuzzers=$((fuzzers + 1))
   mkdir -p "$corpus/$name"
   echo "::group::Fuzz $name for $seconds s"
-  run "$name" run_fuzzer "$name" -max_total_time="$seconds" -artifact_prefix="/artifacts/$name-" \
-    || { echo "::error::$name crashed; its input is in the fuzz-crash-nightly artifact"; failed=1; }
+  before=$(find "$artifacts" -maxdepth 1 -name "$name-*" | wc -l)
+  if ! run "$name" run_fuzzer "$name" -max_total_time="$seconds" -artifact_prefix="/artifacts/$name-"; then
+    failed=1
+    if [ "$(find "$artifacts" -maxdepth 1 -name "$name-*" | wc -l)" -gt "$before" ]; then
+      echo "::error::$name crashed; its input is in the fuzz-crash-nightly artifact"
+    else
+      echo "::error::$name failed without writing a crash input: it did not start or the container failed (is the runner image older than the builder's, .clusterfuzzlite/Dockerfile.runner?); see the log above"
+    fi
+  fi
   echo "::endgroup::"
   echo "::group::Prune the corpus of $name"
   # -merge=1 TARGET CORPUS: copies into TARGET only the inputs of CORPUS that add coverage.
