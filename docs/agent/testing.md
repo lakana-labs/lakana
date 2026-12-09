@@ -2202,10 +2202,11 @@ systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 \
 point (every `[project.scripts]` target of the four packages, plus the modules started with
 `python -m`: `lakana.runner` and `lakana.cli.deploy.setup`) and, in processes that purge
 `lakana*` from `sys.modules` before each import, every module of the four packages except the
-migrations, 20 modules per process, one process after another. A purged module is not freed (the
+migrations, 10 modules per process, one process after another. A purged module is not freed (the
 libraries it imported keep its classes), so one process for all of them grew to 2.5 GB and, beside
 the two workers of `unit (3.14, 2/5)`, took the shard to 5.7 to 6.1 GB of its 6 GB memory limit
-(#1008); 20 per process peak at about 0.9 GB in the same two minutes. A package-level import cycle shows only when its first member is imported by itself
+(#1008). With 20 per process a child peaked at 0.85 GB and the shard at 4.8 GB; 10 per process
+peak at about 0.55 GB, in 131 s instead of 111 s for the single process. A package-level import cycle shows only when its first member is imported by itself
 (the worker's console script could not start because of one), and every other test imports the
 catalog or a web application first. It lives under `scripts/` because it names modules of all
 four packages; it only starts subprocesses, so import-linter has nothing to object to. A new

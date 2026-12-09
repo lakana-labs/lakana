@@ -45,8 +45,9 @@ print(json.dumps(failures))
 # Modules per child of `test_every_module_imports_alone`, one child after another. A purged
 # module is not freed (the libraries it imported keep references to its classes), so one child
 # for every module grew to 2.5 GB and, next to the two test workers of a unit shard, took the
-# shard to the memory limit (#1008); 20 per child peak at about 0.9 GB in the same time.
-_MODULES_PER_CHILD = 20
+# shard to the memory limit (#1008). 20 per child peaked at 0.85 GB and the shard at 4.8 GB;
+# 10 per child peak at about 0.55 GB, in 131 s instead of 111.
+_MODULES_PER_CHILD = 10
 
 
 _DROPPED_PREFIXES = ("COV_CORE_", "COVERAGE_", "PYTEST_", "XDIST_")
