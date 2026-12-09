@@ -66,6 +66,17 @@ class ValidationError(LakanaError):
     code = "invalid"
 
 
+class NameReservedError(ValidationError):
+    """A new table, view, artifact or asset name ends in two underscores and a word.
+
+    Lakana keeps such names for its own tables, such as a model's ``<model>__params``
+    (`lakana_core.identifiers.refuse_reserved_suffix`). Mapped to 422, like every
+    `ValidationError`.
+    """
+
+    code = "name_reserved"
+
+
 class SqlPosition(NamedTuple):
     """A place in submitted SQL, counted from 1 as an editor counts.
 

@@ -83,7 +83,14 @@ from lakana_core.ci_oidc.scope import (
 from lakana_core.connections.service import missing_connections
 from lakana_core.db import db_now
 from lakana_core.errors import ConflictError, GraphBusyError, NotFoundError, ValidationError
-from lakana_core.identifiers import NamespacePath, TableRef, check_new_name, shown
+from lakana_core.identifiers import (
+    NamespacePath,
+    TableRef,
+    check_new_name,
+    check_new_table_name,
+    refuse_reserved_suffix,
+    shown,
+)
 from lakana_core.identity.named import principal_name
 from lakana_core.identity.sessions import require_step_up
 from lakana_core.jobs.audit import start_detail
@@ -5015,7 +5022,7 @@ class DeployService:
         for asset in ordered:
             issues.extend(self._kind_issues(p, environment, asset, artifacts, own))
         issues.extend(self._tracking_issues(p, environment, ordered, elsewhere))
-        issues.extend(self._new_name_issues(env, ordered))
+        issues.extend(self._new_name_issues(env, ordered, elsewhere))
         return issues
 
     def _tracking_issues(
@@ -5144,18 +5151,23 @@ class DeployService:
         )
 
     def _new_name_issues(
-        self, env: Environment, assets: Sequence[ParsedAsset]
+        self, env: Environment, assets: Sequence[ParsedAsset], elsewhere: Collection[str]
     ) -> list[ProjectIssue]:
         """Refuse at deploy a table or namespace name the run would refuse to create (#609).
 
         A run creates the table of an asset, and the namespaces above it, as new names, which
-        must meet `check_new_name`. An asset whose table exists, or whose name a dropped table
-        the catalog still holds has (`find_tombstone`, a rebuild's), keeps deploying: its name
-        is not new. The sentence is the one the run would give, so ``price$.sql`` fails here
-        and an NFD file name is told its NFC form. Existence is read from the rows, whoever
-        may read them: a deployer learns only that a name today's rules refuse exists.
-        Artifact names follow their own rules and are left out; a model's tables of params and
-        metrics are created by its runs, and checked here as tables.
+        must meet `check_new_table_name` (`check_new_name` for a namespace). An asset whose
+        table exists, or whose name a dropped table the catalog still holds has
+        (`find_tombstone`, a rebuild's), keeps deploying: its name is not new. The sentence is
+        the one the run would give, so ``price$.sql`` fails here and an NFD file name is told
+        its NFC form. Existence is read from the rows, whoever may read them: a deployer learns
+        only that a name today's rules refuse exists. An artifact's name follows its own rules
+        and meets only `refuse_reserved_suffix` here; a model's tables of params and metrics
+        (`tracking_names`) are created by its commits as Lakana's own and meet
+        `check_new_name`, so their ``__params`` and ``__metrics`` are not refused. An asset
+        named like the tracking table of a model of this deploy, or that another repository
+        produces, is told only that clash (`_tracking_issues`, or the table's other
+        repository), not that the name is reserved.
 
         Parameters
         ----------
@@ -5163,6 +5175,9 @@ class DeployService:
             The environment.
         assets
             The parsed assets, in a stable order.
+        elsewhere
+            The tables other repositories' current deployments produce, their models'
+            tracking tables included (`_produced_elsewhere`).
 
         Returns
         -------
@@ -5175,18 +5190,22 @@ class DeployService:
                 select(Namespace.path).where(Namespace.environment_id == env.id)
             ).all()
         )
-        created = [
-            (asset, table)
-            for asset in assets
-            for table in (
-                tracking_names(asset.table)
-                if asset.output == "model"
-                else ()
-                if stores_artifact(asset.output)
-                else (asset.table,)
+        # What each new name is: a table or view, an artifact (a name, no directory), or a
+        # model's table of params or metrics, which Lakana names itself.
+        tracked = set(elsewhere)
+        tracked.update(
+            name for a in assets if a.output == "model" for name in tracking_names(a.table)
+        )
+        created: list[tuple[ParsedAsset, str, Literal["table", "artifact", "tracking"]]] = []
+        for asset in assets:
+            if asset.table in tracked:
+                continue
+            created.append(
+                (asset, asset.table, "artifact" if stores_artifact(asset.output) else "table")
             )
-        ]
-        for asset, table in created:
+            if asset.output == "model":
+                created.extend((asset, table, "tracking") for table in tracking_names(asset.table))
+        for asset, table, kind in created:
             *parts, name = table.split(".")
             try:
                 namespace = NamespacePath.from_parts(parts, allow_dots=True)
@@ -5205,10 +5224,16 @@ class DeployService:
                         or find_tombstone(self._session, env.id, namespace, name) is not None
                     ):
                         continue
+                if kind == "artifact":
+                    refuse_reserved_suffix(name, what="Artifact name")
+                    continue
                 for depth, part in enumerate(parts, start=1):
                     if NamespacePath(tuple(parts[:depth])).joined() not in namespaces:
                         check_new_name(part, what="Namespace component")
-                check_new_name(name, what="Table name")
+                if kind == "tracking":
+                    check_new_name(name, what="Table name")
+                else:
+                    check_new_table_name(name)
             except ValidationError as exc:
                 issues.append(ProjectIssue(asset.path, None, str(exc)))
         return issues

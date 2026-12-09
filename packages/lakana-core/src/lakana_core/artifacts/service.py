@@ -159,6 +159,7 @@ from lakana_core.identifiers import (
     TableRef,
     refuse_hidden_characters,
     refuse_outer_whitespace,
+    refuse_reserved_suffix,
     shown,
     validate_path_component,
 )
@@ -1488,6 +1489,8 @@ class ArtifactService:
             If the name is not a valid artifact name, holds an invisible or line-breaking
             character (`refuse_hidden_characters`) or starts or ends with a space
             (`refuse_outer_whitespace`).
+        NameReservedError
+            If the name ends in two underscores and a word (`refuse_reserved_suffix`).
         NotFoundError
             If the name space does not exist.
         ConflictError
@@ -1498,6 +1501,7 @@ class ArtifactService:
         # A `%` stays allowed: an artifact holds no table directory.
         refuse_hidden_characters(ref.name, what="Artifact name")
         refuse_outer_whitespace(ref.name, what="Artifact name")
+        refuse_reserved_suffix(ref.name, what="Artifact name")
         namespace_id = self._session.execute(
             select(Namespace.id)
             .join(Environment, Namespace.environment_id == Environment.id)

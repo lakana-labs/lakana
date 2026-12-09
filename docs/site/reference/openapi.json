@@ -41046,8 +41046,9 @@
         "properties": {
           "name": {
             "type": "string",
+            "pattern": "^(?![\\s\\S]*__[A-Za-z0-9]+$)",
             "title": "Name",
-            "description": "Table name."
+            "description": "Table name. It may not end in two underscores and a word (``x__params``), which Lakana keeps for its own tables."
           },
           "location_pattern": {
             "type": "string",
@@ -50054,8 +50055,9 @@
         "properties": {
           "name": {
             "type": "string",
+            "pattern": "^(?![\\s\\S]*__[A-Za-z0-9]+$)",
             "title": "Name",
-            "description": "Table name."
+            "description": "Table name. It may not end in two underscores and a word (``x__params``), which Lakana keeps for its own tables."
           },
           "schema": {
             "items": {
@@ -51444,8 +51446,9 @@
           },
           "new_name": {
             "type": "string",
+            "pattern": "^(?![\\s\\S]*__[A-Za-z0-9]+$)",
             "title": "New Name",
-            "description": "The new name. It follows the rules of a new name: no dot, among others."
+            "description": "The new name. It follows the rules of a new name: no dot, and no two underscores and a word at the end (``x__params``), among others."
           },
           "break_glass_reason": {
             "anyOf": [
@@ -53115,14 +53118,15 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 255
+                "maxLength": 255,
+                "pattern": "^(?![\\s\\S]*__[A-Za-z0-9]+$)"
               },
               {
                 "type": "null"
               }
             ],
             "title": "New Name",
-            "description": "Restore it under this name in the same namespace, for when a table of its own name exists now; `null` (the default) restores it under the name it had."
+            "description": "Restore it under this name in the same namespace, for when a table of its own name exists now; `null` (the default) restores it under the name it had. It follows the rules of a new name: no dot, and no two underscores and a word at the end, among others."
           },
           "break_glass_reason": {
             "anyOf": [

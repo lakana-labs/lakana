@@ -9,12 +9,15 @@ person is never left with a dropped table and no run.
 from __future__ import annotations
 
 import dataclasses
+import logging
 import uuid
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 from core_test_helpers import (
     ARTIFACT_REF,
@@ -23,6 +26,7 @@ from core_test_helpers import (
     _prepared_catalog,
     artifact_service,
     deploy_assets,
+    python_task_run,
     store_version,
 )
 from pyiceberg.schema import Schema
@@ -35,6 +39,7 @@ from lakana_core.auth import (
     AllowAllAuthorization,
     AuthorizationService,
     PrincipalRef,
+    RunContext,
     SecurableKind,
 )
 from lakana_core.catalog.rebuild import (
@@ -50,6 +55,7 @@ from lakana_core.catalog.tombstones import drop_row
 from lakana_core.errors import (
     AlreadyExistsError,
     ConflictError,
+    NameReservedError,
     NotFoundError,
     PermissionDenied,
     ValidationError,
@@ -68,6 +74,7 @@ from lakana_core.models import (
     TableLocation,
     TableLocationState,
     TaskRun,
+    WriteMode,
 )
 from lakana_core.runs.selection import Selection
 from lakana_core.runs.service import NO_RUN_PRINCIPAL_MESSAGE, ActiveRunError, RunService
@@ -531,6 +538,100 @@ def test_a_rebuild_of_a_view_with_a_stored_symbol_name_drops_nothing(
     assert "Rename the asset's file in git and deploy" in message
     assert session.scalars(select(Table.id).where(Table.name == "v$")).one() == view_id
     assert session.scalars(select(Run)).all() == []
+
+
+def _run_principal(session: Session, principal: PrincipalRef, ref: TableRef) -> PrincipalRef:
+    """Act as the running task of `ref`'s asset, as the rebuild's run does.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The run's principal.
+    ref
+        The asset's table.
+
+    Returns
+    -------
+    PrincipalRef
+        `principal` with the task's run context.
+    """
+    task = python_task_run(session, principal.id, asset=ref.dotted(), kind="sql")
+    return dataclasses.replace(principal, run_context=RunContext(task_run_id=task.id, claim=1))
+
+
+@pytest.mark.parametrize("kind", ["table", "view", "external table"])
+def test_a_rebuild_of_a_stored_reserved_name_keeps_working(
+    session: Session,
+    tmp_path: Path,
+    principal: PrincipalRef,
+    caplog: pytest.LogCaptureFixture,
+    kind: str,
+) -> None:
+    """#963 refuses new names only: the rebuild drops it, and its run creates it again, warned."""
+    catalog = _catalog(session, tmp_path)
+    plain = TableRef("dev", _SILVER, "old")
+    if kind == "table":
+        catalog.create_table(principal, plain, schema=_minimal_schema())
+    elif kind == "view":
+        catalog.create_or_replace_view(
+            principal, plain, sql="SELECT 1 AS id", references=[], columns=[]
+        )
+    else:
+        (tmp_path / "raw" / "old").mkdir(parents=True)
+        pq.write_table(pa.table({"id": [1]}), tmp_path / "raw" / "old" / "part-0.parquet")
+        catalog.create_external_table(
+            principal, plain, location_pattern="raw/old/*.parquet", format="parquet"
+        )
+    session.execute(update(Table).where(Table.name == "old").values(name="old__v1"))
+    session.commit()
+    stored = TableRef("dev", _SILVER, "old__v1")
+    materialize = "view" if kind == "view" else "table"
+    deploy_assets(session, "dev", "analytics", {"silver.old__v1": {"materialize": materialize}})
+    authz = AllowAllAuthorization()
+    # No undo period: the table keeps no tombstone that would let its name through.
+    rebuild = TableRebuild(session, catalog, RunService(session, authz), authz, undo_days=0)
+
+    result = rebuild.rebuild(principal, stored, reason=_REASON)
+
+    assert session.get(Run, result.run_id) is not None
+    assert session.scalars(select(Table).where(Table.name == "old__v1")).all() == []
+    run = _run_principal(session, principal, stored)
+    with caplog.at_level(logging.WARNING, logger="lakana_core.catalog.service"):
+        if kind == "view":
+            catalog.create_or_replace_view(
+                run, stored, sql="SELECT 1 AS id", references=[], columns=[]
+            )
+        else:
+            catalog.write_batches(
+                run,
+                stored,
+                mode=WriteMode.CREATE,
+                schema=_minimal_schema().as_arrow(),
+                batches=iter(()),
+            )
+    assert session.scalars(select(Table.name).where(Table.name == "old__v1")).one() == "old__v1"
+    (warning,) = [r.getMessage() for r in caplog.records if "old__v1" in r.getMessage()]
+    assert warning == (
+        "silver.old__v1 ends in two underscores and a word, which Lakana keeps for its own "
+        "tables. A run of its asset created it because a current deployment declares it; from "
+        "1.0.0 it is refused. Rename it in its project, in git, or rename the table: "
+        "lakana table rename --parts silver old__v1 --to old_v1 --env dev"
+    )
+
+
+def test_a_run_may_not_take_a_reserved_name_no_deployment_declares(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """Only the name its project declares, which existed when it was deployed."""
+    catalog = _catalog(session, tmp_path)
+    deploy_assets(session, "dev", "analytics", {"silver.clean": {}})
+    new = TableRef("dev", _SILVER, "new__v1")
+    run = _run_principal(session, principal, new)
+
+    with pytest.raises(NameReservedError, match="`new__v1` ends in two underscores"):
+        catalog.create_or_replace_view(run, new, sql="SELECT 1 AS id", references=[], columns=[])
 
 
 def test_a_rebuild_whose_drop_keeps_no_tombstone_of_a_stored_name_rolls_the_drop_back(
