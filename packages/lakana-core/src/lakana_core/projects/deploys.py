@@ -180,6 +180,8 @@ from lakana_core.projects.definition import (
     REASON_MESSAGES,
     ContentGate,
     DefinitionReason,
+    definition_for,
+    deployed_definitions,
     withheld_reason,
 )
 from lakana_core.projects.deploy_jobs import (
@@ -5135,7 +5137,9 @@ class DeployService:
         Such a tombstone keeps the name Lakana's: it does not make the name an old one for an
         asset (#1016), or a run would create it under the exemption for a declared name
         (`CatalogService._check_new_table_name`). A model's own tracking table may take it
-        back.
+        back, and so may an asset a current deployment declares under the name: it took the
+        table over from a model that left, and the table's metadata kept the mark until a
+        rebuild dropped it.
 
         Parameters
         ----------
@@ -5152,13 +5156,16 @@ class DeployService:
         -------
         bool
             `True` when the name is reserved, the deploy does not create a model's tracking
-            table under it, and its newest tombstone carries a model's mark
-            (`CatalogService._dropped_tracking_table`).
+            table under it, no current deployment declares it, and its newest tombstone
+            carries a model's mark (`CatalogService._dropped_tracking_table`).
         """
         if kind == "tracking" or RESERVED_SUFFIX.search(name) is None:
             return False
+        ref = TableRef.from_dotted(env.name, table)
+        if definition_for(deployed_definitions(self._session, env.id), ref) is not None:
+            return False
         catalog = CatalogService(self._session, StorageResolver(self._session), self._authz)
-        return catalog._dropped_tracking_table(env, TableRef.from_dotted(env.name, table))
+        return catalog._dropped_tracking_table(env, ref)
 
     def validate_glossary(
         self,
