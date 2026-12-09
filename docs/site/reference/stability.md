@@ -175,15 +175,17 @@ line names its version in the header `X-Lakana-Client-Version`. Only the major a
 count, so a patch release of either side passes both ways:
 
 - **An older SDK or command line works against a newer server.** Upgrade the server first.
-- **A newer SDK or command line against an older server is refused in words**, before the request
-  does anything: a 400 with the code `client_newer_than_server`, whose message names both versions
+- **A newer SDK or command line against an older server is refused in words**, once its
+  credential is checked and before the request does anything else: a 400 with the code `client_newer_than_server`, whose message names both versions
   and both ways out ("This lakana 1.5.0 needs a server running 1.5 or later, and this server
   runs 1.4.2. Upgrade the server, or install lakana 1.4 …"). The SDK raises
   `lakana.errors.ServerTooOld`; the command line exits 16.
 
 A request without the header (the web interface, `curl`, another engine) is never refused, nor is
 a development version on either side (`1.5.0.dev3+g1a2b3c4`), `GET /api/v1/info` (which tells a
-client the server's version) or the Iceberg REST routes.
+client the server's version) or the Iceberg REST routes. Since the refusal names the server's
+version, only a signed-in caller gets it: a request without a valid credential is answered 401
+first, and a route that needs no credential (such as `/healthz`) never checks the client.
 
 **A project's lock against the worker.** From v1.0.0 a project's `uv.lock` may name a `lakana`
 of the worker's major version and any minor up to the worker's: a project locked to an older

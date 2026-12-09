@@ -494,6 +494,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(lifespan=lifespan)
     install_exception_handlers(app)
+    app.state.client_version = ClientVersionCheck(
+        platform_version(), [*info_router.routes, *iceberg_router.routes]
+    )
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:
@@ -548,12 +551,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         max_bytes=resolved_settings.request_body.max_bytes,
         exempt=streaming_routes(ROUTERS),
         iceberg=iceberg_router.routes,
-    )
-    # Outside the body limit: a client too new for this server is refused before its body is read.
-    app.add_middleware(
-        ClientVersionCheck,
-        server_version=platform_version(),
-        exempt=[*info_router.routes, *iceberg_router.routes],
     )
     app.add_middleware(DeprecationHeaders)
     if resolved_settings.ui.enabled:

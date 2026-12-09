@@ -74,13 +74,39 @@ def test_a_newer_minor_client_is_refused_in_words(versioned: TestClient) -> None
     )
 
 
-def test_the_refusal_is_the_same_on_every_route(versioned: TestClient) -> None:
-    for path in ("/api/v1/environments", "/api/v1/no-such-route", "/"):
-        assert _sent(versioned, "2.0.0", path)[0] == 400
+def test_the_refusal_is_the_same_on_every_signed_in_route(versioned: TestClient) -> None:
+    assert _sent(versioned, "2.0.0", "/api/v1/environments")[0] == 400
     response = versioned.post(
         "/api/v1/principals", headers={**AUTH_HEADER, CLIENT_VERSION_HEADER: "1.5.0"}, json={}
     )
-    assert (response.status_code, response.json()["code"]) == (400, "client_newer_than_server")
+    assert response.json() == {
+        "detail": REFUSAL,
+        "type": "ClientNewerThanServer",
+        "code": "client_newer_than_server",
+    }
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "credential",
+    [{}, {"Authorization": "Bearer lakana_pat_testkey_wrongsecret"}, {"Authorization": "x"}],
+)
+def test_a_caller_without_a_valid_token_learns_no_version(
+    versioned: TestClient, credential: dict[str, str]
+) -> None:
+    """Only a signed-in caller learns the server's version: the others get the 401 first."""
+    for path in ("/api/v1/environments", "/api/v1/info", "/api/v1/no-such-route"):
+        response = versioned.get(path, headers={**credential, CLIENT_VERSION_HEADER: "9.0.0"})
+        assert response.status_code in (401, 404), (path, response.text)
+        assert SERVER not in response.text
+        assert "client_newer_than_server" not in response.text
+
+
+def test_an_open_route_never_checks_the_client(versioned: TestClient) -> None:
+    for version in (None, "9.0.0"):
+        headers = {} if version is None else {CLIENT_VERSION_HEADER: version}
+        response = versioned.get("/healthz", headers=headers)
+        assert (response.status_code, response.json()) == (200, {"status": "ok"})
 
 
 def test_a_newer_patch_passes(versioned: TestClient) -> None:
@@ -114,9 +140,9 @@ def test_info_answers_a_newer_client(versioned: TestClient) -> None:
 
 
 def test_the_iceberg_routes_never_check_the_client(versioned: TestClient) -> None:
-    status, body = _sent(versioned, "9.0.0", "/v1/config?warehouse=dev")
-    assert status != 400, body
-    assert "client_newer_than_server" not in str(body)
+    path = "/v1/config?warehouse=dev"
+    assert _sent(versioned, "9.0.0", path) == _sent(versioned, None, path)
+    assert _sent(versioned, "9.0.0", path) == (200, {"defaults": {}, "overrides": {}})
 
 
 def test_a_development_server_checks_no_client(

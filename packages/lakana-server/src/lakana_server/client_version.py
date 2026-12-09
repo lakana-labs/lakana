@@ -1,10 +1,15 @@
-"""The version check: a client newer than the server is refused in words, before any route runs.
+"""The version check: a signed-in client newer than the server is refused in words.
 
 The SDK and the CLI send their own version in `CLIENT_VERSION_HEADER` with every request. A
 client whose ``major.minor`` is newer than the server's may call routes or send fields this
 server does not have, so it is refused with a 400 that names both versions and both ways out.
 An older client, or one that differs only in the patch version, always passes: a CLI fix
 release never forces a server upgrade.
+
+The refusal names the server's version, which only a signed-in caller may learn (as from
+`GET /api/v1/info`). So the check runs in `get_principal`, after the credential is verified: a
+caller without a valid one gets the 401 first, and a route that takes no credential (`/healthz`,
+the CI token exchange, the sign-in links) never checks the client.
 
 Never checked, so nothing that worked before is refused:
 
@@ -20,9 +25,8 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-from fastapi.responses import JSONResponse
+from fastapi import Request
 from starlette.routing import BaseRoute, Match
-from starlette.types import ASGIApp, Receive, Scope, Send
 
 from lakana_core.errors import LakanaError
 
@@ -36,8 +40,6 @@ CLIENT_TOO_NEW = (
 )
 """The refusal of a client whose ``major.minor`` is newer than the server's."""
 
-_HEADER = CLIENT_VERSION_HEADER.lower().encode("ascii")
-
 _RELEASE = re.compile(
     r"\A([0-9]{1,9})\.([0-9]{1,9})\.[0-9]{1,9}(?:(?:a|b|rc)[0-9]{1,9})?(?:\.post[0-9]{1,9})?\Z",
     re.ASCII,
@@ -48,8 +50,8 @@ _RELEASE = re.compile(
 class ClientNewerThanServer(LakanaError):
     """A client's ``major.minor`` is newer than the server's (HTTP 400).
 
-    Server-only, like `PayloadTooLargeError`: the refusal is written by `ClientVersionCheck`
-    before any route runs.
+    Server-only, like `PayloadTooLargeError`: raised by `refuse_newer_client` once the caller
+    is authenticated.
     """
 
     code = "client_newer_than_server"
@@ -95,12 +97,12 @@ def client_too_new(client: str, server: str) -> bool:
 
 
 class ClientVersionCheck:
-    """Refuse a request whose client is newer than the server, before routing.
+    """Decide whether a request's client is newer than the server.
+
+    Kept on `app.state.client_version` by `create_app`; `refuse_newer_client` asks it.
 
     Parameters
     ----------
-    app
-        The application this wraps.
     server_version
         The server's own version.
     exempt
@@ -108,31 +110,27 @@ class ClientVersionCheck:
         the router matches them, so a `root_path` is handled the same.
     """
 
-    def __init__(self, app: ASGIApp, server_version: str, exempt: Iterable[BaseRoute]) -> None:
-        self.app = app
+    def __init__(self, server_version: str, exempt: Iterable[BaseRoute]) -> None:
         self.server_version = server_version
         self._exempt = list(exempt)
 
-    def _refusal(self, scope: Scope) -> str | None:
+    def refusal(self, request: Request) -> str | None:
         """Write the refusal for a request, if it is refused.
 
         Parameters
         ----------
-        scope
-            The request scope.
+        request
+            The request.
 
         Returns
         -------
         str or None
             The message, or `None` for a request that passes.
         """
-        sent = dict(scope["headers"]).get(_HEADER)
-        if sent is None:
+        client = request.headers.get(CLIENT_VERSION_HEADER)
+        if client is None or not client_too_new(client, self.server_version):
             return None
-        client = sent.decode("latin-1")
-        if not client_too_new(client, self.server_version):
-            return None
-        if any(route.matches(scope)[0] != Match.NONE for route in self._exempt):
+        if any(route.matches(request.scope)[0] != Match.NONE for route in self._exempt):
             return None
         major, minor = _minor(client) or (0, 0)
         server_major, server_minor = _minor(self.server_version) or (0, 0)
@@ -143,25 +141,24 @@ class ClientVersionCheck:
             server_minor=f"{server_major}.{server_minor}",
         )
 
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Pass the request on, or refuse it with 400.
 
-        Parameters
-        ----------
-        scope
-            The request scope.
-        receive
-            The ASGI receive channel.
-        send
-            The ASGI send channel.
-        """
-        message = self._refusal(scope) if scope["type"] == "http" else None
-        if message is None:
-            await self.app(scope, receive, send)
-            return
-        content = {
-            "detail": message,
-            "type": ClientNewerThanServer.__name__,
-            "code": ClientNewerThanServer.code,
-        }
-        await JSONResponse(content, status_code=400)(scope, receive, send)
+def refuse_newer_client(request: Request) -> None:
+    """Refuse an authenticated request whose client is newer than the server.
+
+    Call only after the caller's credential is verified: the refusal names the server's
+    version.
+
+    Parameters
+    ----------
+    request
+        The request.
+
+    Raises
+    ------
+    ClientNewerThanServer
+        When the client's ``major.minor`` is newer than the server's (400).
+    """
+    check = getattr(request.app.state, "client_version", None)
+    message = check.refusal(request) if isinstance(check, ClientVersionCheck) else None
+    if message is not None:
+        raise ClientNewerThanServer(message)

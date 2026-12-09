@@ -6559,6 +6559,14 @@ already allows.
   numbers that an upload's refusal names anyway, sent so the CLI can scan a tree against them
   before it sends a byte). The version is deliberately not on `/healthz`. `lakana --version` asks it once (no retry) under one 3 s deadline for the whole lookup and never fails
   because of the answer.
+- The refusal of a client newer than the server (400 `client_newer_than_server`, #975) names the
+  server's version too, so it keeps the same rule: `refuse_newer_client`
+  (`lakana_server/client_version.py`) runs inside `get_principal`, after the credential is verified,
+  never in a middleware before it. A request with no credential or a wrong one gets the 401 first and
+  learns nothing of the version; a route that takes no credential (`/healthz`, the CI token exchange,
+  the sign-in links) never checks the client. `test_a_caller_without_a_valid_token_learns_no_version`
+  pins it. A header value is echoed only after it matched the release pattern (digits and dots, an
+  `a`/`b`/`rc` or `.post` suffix), so it cannot carry text into the message.
 
 **All five M3 sub-projects have shipped** — M3a (identity and
 credentials), M3b (authorization and grants), M3c (row filters and column masks), M3d
