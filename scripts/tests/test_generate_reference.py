@@ -737,15 +737,18 @@ def test_every_route_that_needs_a_caller_documents_the_refusal_of_a_missing_one(
     assert missing == []
 
 
-@pytest.mark.slow
 def test_every_route_documents_429_with_retry_after() -> None:
     """Any route may answer 429 for a limit an operator sets, so a later limit is additive (#974).
 
-    The answer is the usual error body, and `Retry-After` says when to ask again.
+    The answer is the usual error body, and `Retry-After` says when to ask again. Read from the
+    committed document, which `generate_reference.py --check` keeps equal to the code.
     """
+    committed = Path(__file__).resolve().parents[2] / "docs" / "site" / OPENAPI_PAGE
+    doc = json.loads(committed.read_text(encoding="utf-8"))
     lacking = [
         f"{method} {path}"
-        for method, path, operation in _operations()
+        for path, item in doc["paths"].items()
+        for method, operation in item.items()
         if operation["responses"].get("429")
         != {
             "description": (
