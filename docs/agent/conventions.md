@@ -635,7 +635,7 @@ concurrency limit answers 429, not 503 (today's 503s move in #970).
   | 17 | a download did not match its manifest |
   | 130 | Ctrl-C |
 
-  Not on `main` yet: rows 1, 6, 7, 8 and 11 as written, 13 to 17, and the table's place in the
+  Not on `main` yet: rows 1, 6, 7, 8 and 11 as written, 13 to 15 and 17, and the table's place in the
   generated CLI reference come with phase 2 (#971). Today a 400, a 410, `InvalidResponse`,
   `ArtifactCorrupt`, "maintenance not applied", a failed deploy, rollback or run, and a
   `--timeout` exit 1, 9 or 11; the table in `packages/lakana/README.md` (`EXIT_CODES` in

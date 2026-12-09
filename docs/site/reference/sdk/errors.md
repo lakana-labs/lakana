@@ -135,6 +135,14 @@ Subclass of `lakana.LakanaError`.
 
 The server failed unexpectedly (HTTP 5xx).
 
+## `lakana.ServerTooOld`
+
+Subclass of `lakana.LakanaError`.
+
+The server is older than this client and refused it (HTTP 400).
+
+The server compares ``major.minor`` only: it refuses a client whose minor version is newer than its own, because such a client may call routes or send fields the server does not have. The message names both versions and both ways out: upgrade the server, or install the `lakana` of the server's minor version. An older client is never refused.
+
 ## `lakana.ValidationError`
 
 Subclass of `lakana.LakanaError`.

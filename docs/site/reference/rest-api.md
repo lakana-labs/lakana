@@ -99,6 +99,11 @@ releases:
   limits to other routes, such as ones an operator sets;
 - sends only the parameters and fields it needs, and relies on the documented defaults for the
   rest.
+- may name its version in the `X-Lakana-Client-Version` header, as the SDK and the command line
+  do: a server whose `major.minor` is older then answers 400 `client_newer_than_server`, in
+  words, instead of failing later on a route or field it does not have. A client that sends no
+  header is never refused ([Versions that work
+  together](stability.md#versions-that-work-together)).
 
 ## Deprecations
 

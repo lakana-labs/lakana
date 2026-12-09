@@ -67,7 +67,9 @@ steps, with the commands, are in
 [Upgrade to the release with artifacts](../how-to/upgrade-to-artifacts.md#the-order), step 5.
 
 This step is a known cost. [Issue 73](https://github.com/lakana-labs/lakana/issues/73) looks at
-reducing it. From v1.0.0 the check only requires the major versions to match.
+reducing it. From v1.0.0 a project may lock an older minor version than the instance's
+(within its major version), so a worker upgrade no longer asks for this step ([Versions that
+work together](../reference/stability.md#versions-that-work-together)).
 
 ## When a dependency's new release breaks Lakana
 
@@ -146,6 +148,19 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 | 0.9.0 | Upgrade every worker before you deploy Python assets; rewrite `asset(deps=...)` as `asset(inputs=...)`; move helper modules out of `assets/`; an older bundle needs three additions. | [Upgrading](../how-to/deploy-with-compose.md#upgrading), [Projects and deploys](../how-to/projects.md) |
 
 ## Notes for the next release
+
+### A command line or SDK newer than the server is refused in words
+
+The SDK and the command line now send their version with every request
+(`X-Lakana-Client-Version`), and a server whose minor version is older than theirs refuses them
+with a 400, `client_newer_than_server`, whose message names both versions and how to go on:
+upgrade the server, or install the `lakana` of the server's minor version. "Upgrade the server
+before the CLI and the SDK" has always been the order; it is now enforced, in words, instead of
+a missing route or field failing later. The SDK raises `lakana.errors.ServerTooOld` and the
+command line exits 16. A patch release of either side, an older client, the web interface and
+other engines are never refused ([Versions that work
+together](../reference/stability.md#versions-that-work-together)). From v1.0.0 a project's
+`uv.lock` may also name an older minor `lakana` than the worker's.
 
 ### Every error answer carries a `code`
 
