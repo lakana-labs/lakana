@@ -18,7 +18,7 @@ import shutil
 import tempfile
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from importlib.metadata import version as _package_version
@@ -213,7 +213,7 @@ def _python_issues(
 
 
 def _description_issues(
-    assets: Sequence[ParsedAsset], models: set[str], lock: bytes | None
+    assets: Sequence[ParsedAsset], models: Set[str], lock: bytes | None
 ) -> list[ProjectIssue]:
     """Refuse an asset whose task description the project's locked `lakana` cannot read.
 
