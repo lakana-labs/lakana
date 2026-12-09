@@ -43,7 +43,6 @@ from lakana_core.models import (
     AuditEventType,
     Environment,
     LineageEdge,
-    MlModelPointer,
     Namespace,
     Table,
 )
@@ -1660,7 +1659,7 @@ def test_shadow_scoring_writes_both_versions_to_one_table(
 
 
 @pytest.mark.integration
-def test_promotion_is_adeploy_project(stack: Stack, shadowed: _Shadowed) -> None:
+def test_promotion_is_a_deploy(stack: Stack, shadowed: _Shadowed) -> None:
     """Moving `champion` to 2 in lakana.yaml and deploying makes the next run act on 2."""
     admin, env = stack.admin, shadowed.project.environment
     promoted = _redeploy(stack, shadowed.project, {}, _pointers(env, "{champion: 2}"))
@@ -1670,15 +1669,9 @@ def test_promotion_is_adeploy_project(stack: Stack, shadowed: _Shadowed) -> None
         (r["model_version"], r["model_pointer"], r["act"], r["seen_version"])
         for r in _scored(stack, env)
     } == {(2, "champion", True, 2)}
-    with Session(stack.db) as session:
-        history = session.execute(
-            select(MlModelPointer.version, MlModelPointer.commit_sha, MlModelPointer.replaced_at)
-            .join(Environment, Environment.id == MlModelPointer.environment_id)
-            .where(Environment.name == env, MlModelPointer.pointer == "champion")
-            .order_by(MlModelPointer.set_at)
-        ).all()
-    assert [(version, sha) for version, sha, _ in history] == [
-        (1, shadowed.commit),
-        (2, promoted),
+    # The history a user reads: newest first, each move with the commit that made it.
+    history = admin.models.pointers.history(env, "gold.churn_model", "champion")
+    assert [(m.change, m.from_version, m.to_version, m.commit_sha) for m in history.items] == [
+        ("moved", 1, 2, promoted),
+        ("set", None, 1, shadowed.commit),
     ]
-    assert history[0].replaced_at is not None and history[1].replaced_at is None
