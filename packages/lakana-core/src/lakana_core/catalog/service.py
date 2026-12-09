@@ -269,6 +269,7 @@ from lakana_core.catalog.raw_browse import (
     raw_entries,
     read_children,
 )
+from lakana_core.catalog.reserved_names import recreated_warning
 from lakana_core.catalog.retention import (
     DEFAULT_EXPIRY_WARNING_DAYS,
     NOT_MANAGED_MESSAGE,
@@ -314,6 +315,7 @@ from lakana_core.catalog.tombstones import (
     DroppedTable,
     drop_row,
     dropped_columns,
+    dropped_row,
     find_tombstone,
     list_environment_tombstones,
     list_tombstones,
@@ -357,6 +359,7 @@ from lakana_core.errors import (
     ConflictError,
     KeptAfterCheckError,
     LakanaError,
+    NameReservedError,
     NoCheckedSnapshotError,
     NotFoundError,
     NotPublishedError,
@@ -376,6 +379,8 @@ from lakana_core.identifiers import (
     check_environment_name,
     check_new_column_name,
     check_new_name,
+    check_new_table_name,
+    refuse_reserved_suffix,
     shown,
     validate_path_component,
 )
@@ -431,6 +436,7 @@ from lakana_core.policy.schema_change import (
     broken_policies,
     changed_columns,
 )
+from lakana_core.projects.asset_model import TRACKING_OF_PROPERTY
 from lakana_core.projects.credential_scan import Span, hidden_message
 from lakana_core.projects.credential_texts import hide_once, store_spans
 from lakana_core.projects.definition import (
@@ -3513,6 +3519,7 @@ class CatalogService:
             location=location,
             holder_run_id=claim_holder(p, None),
             refuse_declared_for=p,
+            creator=p,
         )
         self._commit_sent = False
         try:
@@ -3544,6 +3551,8 @@ class CatalogService:
         location: str | None,
         holder_run_id: uuid.UUID | None,
         refuse_declared_for: PrincipalRef | None,
+        creator: PrincipalRef,
+        lakana_table: bool = False,
     ) -> _PreparedTable:
         """Validate a new managed table, build its metadata and claim its location.
 
@@ -3575,6 +3584,13 @@ class CatalogService:
             The caller to refuse when a deployed project declares `ref`
             (`refuse_declared_name`), or `None` for a project's own run, which creates the
             tables its project declares.
+        creator
+            Who creates the table: a run of the project that declares it may take a reserved
+            name that existed before the rule (`_check_new_table_name`).
+        lakana_table
+            The model commit creates one of the model's tables of params and metrics
+            (`WriteOperation.MODEL_TRACKING`, which the guard allows only on the model's own
+            `tracking_names`), so the name may end in two underscores and a word.
 
         Returns
         -------
@@ -3617,7 +3633,9 @@ class CatalogService:
         # call is needed here the way one was while `location=` could
         # bypass it.
         table_id = uuid.uuid4()
-        stored = self._stored_dropped_names(env, ref, schema)
+        stored = self._stored_dropped_names(
+            env, ref, schema, creator=creator, lakana_table=lakana_table
+        )
         table_location = resolved.table_location(
             ref.namespace, ref.name, table_id, stored_name=stored is not None
         )
@@ -3890,7 +3908,7 @@ class CatalogService:
             If the principal may not create tables here.
         """
         validate_path_component(ref.name, what="Table name")
-        check_new_name(ref.name, what="Table name")
+        self._check_new_table_name(p, ref)
         self._authz.authorize(
             p, Action.CREATE_TABLE, Securable.table_scope(ref.environment, ref.namespace, ref.name)
         )
@@ -4012,8 +4030,53 @@ class CatalogService:
             ) from exc
         return row
 
+    def _check_new_table_name(
+        self, p: PrincipalRef, ref: TableRef, environment_id: uuid.UUID | None = None
+    ) -> None:
+        """Apply the rules of a new table, view or external table name (`check_new_table_name`).
+
+        A name that ends in two underscores and a word (#963) is let through, with a warning in
+        the log (`recreated_warning`), only for a run of a project that a current deployment
+        declares the name for: a deploy from #963 on refuses such a new name, so a declared one
+        existed, or was declared before the rule, and a rebuild keeps working. A person, a
+        rename and an undrop never take it.
+
+        Parameters
+        ----------
+        p
+            Who creates the table.
+        ref
+            The new table.
+        environment_id
+            Its environment's id, when the caller has it.
+
+        Raises
+        ------
+        ValidationError
+            From `check_new_name`.
+        NameReservedError
+            From `refuse_reserved_suffix`, unless the exception above applies.
+        """
+        check_new_name(ref.name, what="Table name")
+        try:
+            refuse_reserved_suffix(ref.name, what="Table name")
+        except NameReservedError:
+            if p.run_context is None:
+                raise
+            if environment_id is None:
+                environment_id = self._find_environment(ref.environment).id
+            if definition_for(deployed_definitions(self._session, environment_id), ref) is None:
+                raise
+            logger.warning("%s", recreated_warning(ref))
+
     def _stored_dropped_names(
-        self, env: Environment, ref: TableRef, schema: Schema
+        self,
+        env: Environment,
+        ref: TableRef,
+        schema: Schema,
+        *,
+        creator: PrincipalRef,
+        lakana_table: bool = False,
     ) -> frozenset[str] | None:
         """Find out whether a new table takes a name the catalog still holds for a dropped one.
 
@@ -4030,6 +4093,12 @@ class CatalogService:
             The new table.
         schema
             Its schema.
+        creator
+            Who creates it (`_check_new_table_name`).
+        lakana_table
+            The table is one Lakana names itself, a model's table of params or metrics, so a
+            name ending in two underscores and a word is not refused (`check_new_name` instead
+            of `_check_new_table_name`).
 
         Returns
         -------
@@ -4040,19 +4109,51 @@ class CatalogService:
         Raises
         ------
         ValidationError
-            From `validate_path_component`, or from `check_new_name` or
-            `refuse_hidden_column_names` when no dropped table holds the name.
+            From `validate_path_component`, or from `_check_new_table_name` (`check_new_name`
+            for `lakana_table`) or `refuse_hidden_column_names` when no dropped table holds
+            the name.
         """
         validate_path_component(ref.name, what="Table name")
         try:
-            check_new_name(ref.name, what="Table name")
+            if lakana_table:
+                check_new_name(ref.name, what="Table name")
+            else:
+                self._check_new_table_name(creator, ref, env.id)
             refuse_hidden_column_names(schema)
-        except ValidationError:
+        except ValidationError as refused:
             stored = dropped_columns(self._session, env.id, ref.namespace, ref.name)
             if stored is None:
                 raise
+            if isinstance(refused, NameReservedError) and self._dropped_tracking_table(env, ref):
+                raise
             return stored
         return None
+
+    def _dropped_tracking_table(self, env: Environment, ref: TableRef) -> bool:
+        """Say whether the newest dropped table of a name was a model's table of params or metrics.
+
+        Such a name was Lakana's, not one a person named before #963, so its tombstone does not
+        let anyone but the model commit take it again (`_stored_dropped_names`).
+
+        Parameters
+        ----------
+        env
+            The environment.
+        ref
+            The name.
+
+        Returns
+        -------
+        bool
+            `True` when the dropped table's metadata carries a model's mark
+            (`TRACKING_OF_PROPERTY`).
+        """
+        row = dropped_row(self._session, env.id, ref.namespace, ref.name)
+        location = None if row is None else row.get("metadata_location")
+        if not isinstance(location, str):
+            return False
+        file_io = self._storage.for_environment(ref.environment).file_io
+        return TRACKING_OF_PROPERTY in read_metadata(file_io, location).properties
 
     def _lookup_table(self, ns: Namespace, name: str) -> Table | None:
         """Look up a table row within a namespace, without authorizing.
@@ -9692,7 +9793,8 @@ class CatalogService:
             The operation the protected-write guard judges every check of this write as;
             `None` for the write's own (`WRITE`, then `COMMIT`). Only the server's own callers
             set it, never from a request: the model commit appends a version's params and
-            metrics as `WriteOperation.MODEL_TRACKING`.
+            metrics as `WriteOperation.MODEL_TRACKING`, which may also create those tables under
+            their names ending in two underscores and a word (`check_new_table_name`).
         properties
             Table properties of a table `create` makes, Lakana's own (`lakana.*`) included;
             ignored by `replace` and `append`. Only the server's own callers set it, never from
@@ -10135,7 +10237,7 @@ class CatalogService:
                 )
         if existing is None:
             validate_path_component(ref.name, what="Table name")
-            check_new_name(ref.name, what="Table name")
+            self._check_new_table_name(p, ref)
         if existing is not None and existing.table_type is TableType.ARTIFACT:
             raise AlreadyExistsError(
                 f"{ref.dotted()} is an artifact; a view can't replace it. Drop it first "
@@ -10704,6 +10806,8 @@ class CatalogService:
             holder_run_id=claim_holder(p, query_run_id),
             # A project's run creates the tables its project declares; a person may not.
             refuse_declared_for=p if p.run_context is None else None,
+            creator=p,
+            lakana_table=guard_as is WriteOperation.MODEL_TRACKING,
         )
         writer = DataFileWriter(prepared.metadata, prepared.resolved.file_io, max_rows=max_rows)
         try:
@@ -11369,7 +11473,7 @@ class CatalogService:
         target = ref if new_name is None else replace(ref, name=new_name)
         if new_name is not None:
             validate_path_component(new_name, what="Table name")
-            check_new_name(new_name, what="Table name")
+            check_new_table_name(new_name)
         self._authz.authorize(
             p, Action.DROP_TABLE, Securable.namespace_scope(ref.environment, ref.namespace)
         )
@@ -11796,7 +11900,7 @@ class CatalogService:
             destination.
         """
         validate_path_component(destination.name, what="Table name")
-        check_new_name(destination.name, what="Table name")
+        check_new_table_name(destination.name)
         self._authz.authorize(
             p,
             Action.DROP_TABLE,

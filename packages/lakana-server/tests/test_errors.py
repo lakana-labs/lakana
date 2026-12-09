@@ -417,6 +417,7 @@ _CODES: dict[str, str] = {
     "lakana_core.errors.KeptAfterCheckError": "kept_after_check",
     "lakana_core.errors.LakanaError": "internal_error",
     "lakana_core.errors.LinkUnusableError": "link_unusable",
+    "lakana_core.errors.NameReservedError": "name_reserved",
     "lakana_core.errors.NoCheckedSnapshotError": "no_checked_snapshot",
     "lakana_core.errors.NoPasskeyError": "no_passkey",
     "lakana_core.errors.NoWorkerError": "no_worker",

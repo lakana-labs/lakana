@@ -622,6 +622,51 @@ def test_rename_to_a_dotted_name_is_422(client: TestClient, storage_root: str) -
     )
 
 
+_RESERVED = (
+    "Table name `sales__v2` ends in two underscores and a word, which Lakana keeps for its own "
+    "tables (such as a model's `__params`); choose another name, for example `sales_v2`."
+)
+
+
+def test_iceberg_rest_create_refuses_a_reserved_name(client: TestClient, storage_root: str) -> None:
+    """A Spark or PyIceberg client meets the rule of #963 in the Iceberg shape."""
+    _setup(client, storage_root)
+    response = client.post(
+        "/v1/dev/namespaces/gold/tables",
+        headers=AUTH_HEADER,
+        json={"name": "sales__v2", "schema": _SCHEMA, "properties": {}},
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["message"] == _RESERVED
+    assert (
+        client.get("/v1/dev/namespaces/gold/tables/sales__v2", headers=AUTH_HEADER).status_code
+        == 404
+    )
+
+
+def test_iceberg_rest_rename_refuses_a_reserved_name(client: TestClient, storage_root: str) -> None:
+    """The table keeps its old name."""
+    _setup(client, storage_root)
+    client.post(
+        "/v1/dev/namespaces/gold/tables",
+        headers=AUTH_HEADER,
+        json={"name": "sales", "schema": _SCHEMA, "properties": {}},
+    )
+    response = client.post(
+        "/v1/dev/tables/rename",
+        headers=AUTH_HEADER,
+        json={
+            "source": {"namespace": ["gold"], "name": "sales"},
+            "destination": {"namespace": ["gold"], "name": "sales__v2"},
+        },
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["message"] == _RESERVED
+    assert (
+        client.get("/v1/dev/namespaces/gold/tables/sales", headers=AUTH_HEADER).status_code == 200
+    )
+
+
 def _rows_in_sales(settings: Settings, *, first_build_failed: bool) -> int:
     """Create `gold.sales` with one row through core, optionally as a rolled-back first build.
 
