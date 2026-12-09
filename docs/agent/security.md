@@ -8874,8 +8874,17 @@ A pull request from a branch of this repository that changes a module the harnes
 fuzzed for about five minutes by ClusterFuzzLite's `run_fuzzers` (the path filter in `fuzz.yml`;
 the test fails when a module the seeds load is missing from it). Every night `main` is fuzzed for
 an hour, 20 minutes per fuzzer, and each corpus is then pruned to the inputs that add coverage
-(`.clusterfuzzlite/nightly.sh`, which runs ClusterFuzzLite's build with the pinned `base-runner`
-image as `run_fuzzer` does).
+(`.clusterfuzzlite/nightly.sh`, which runs ClusterFuzzLite's build in the pinned `base-runner`
+image as `run_fuzzer` does). **The runner must match the builder.** The fuzzers are PyInstaller
+packages that bundle the builder's libstdc++, which needs a glibc as new as the builder's: a
+runner on Ubuntu 20.04 against a builder on 24.04 killed every fuzzer at start-up from 5 Dec 2026
+(#895), while pull-request runs passed on the action's own matching runner. So the runner's pin is
+the one `FROM` line of `.clusterfuzzlite/Dockerfile.runner` (never built; the workflow reads the
+line and passes it to `nightly.sh`), next to the builder's `Dockerfile`: Dependabot's docker
+ecosystem reads both and bumps them in one `fuzz-images` pull request
+(`test_the_runner_is_bumped_with_the_builder`). `nightly.sh` tells a fuzzer that exited non-zero
+and wrote no crash input (it did not start) from a crash, and only a crash claims its input is in
+the artifact.
 
 **The corpus is kept with `actions/cache`, never with ClusterFuzzLite's filestore.** The nightly
 job restores the newest `fuzz-corpus-*` cache into `cifuzz-corpus/<fuzzer>`, fuzzes from it and
