@@ -830,15 +830,15 @@ jobs:
           retention-days: 7
 
   # The integration tier, in jobs side by side so each failure is named by its own job and no
-  # job waits for another: the tests against Postgres and SeaweedFS in two shards, the Docker
-  # isolation tests, and the Python-asset tests with their wheel index. `integration`, the
+  # job waits for another: the tests against Postgres and SeaweedFS in three shards, the Docker
+  # isolation tests, and the Python-asset tests with their wheel index in two. `integration`, the
   # required check, passes only when all of them did. No test waits without a bound, and nothing
   # here may hold a runner if one does. Every pytest here keeps its temp files under
   # $RUNNER_TEMP, on the work disk: /tmp on GitHub's hosted runners can have a disk quota, and
   # the Python-asset tests, which copy the wheel directory into every project and build a venv
   # per project, exceeded it.
   integration-services:
-    name: integration (services, ${{ matrix.shard }}/2)
+    name: integration (services, ${{ matrix.shard }}/3)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.draft != 'true' && needs.changes.outputs.already_tested != 'true' }}
     runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
@@ -846,7 +846,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -855,14 +855,17 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --all-packages --locked
+      # Three shards since December 2026: with two, `integration (services, 2/2)` took 15 to 16
+      # minutes of its 15 (#1005).
       # The tests that install no packages and start no task container: a package index outage
       # must not take them down with the Python-asset tests.
       - name: Integration tests
         env:
-          LAKANA_TEST_SHARD: ${{ matrix.shard }}/2
+          LAKANA_TEST_SHARD: ${{ matrix.shard }}/3
         run: >-
           uv run pytest -m "integration and not docker" --basetemp "$RUNNER_TEMP/pytest-integration"
           --ignore=packages/lakana-server/tests/test_python_assets_integration.py
+          --ignore=packages/lakana-server/tests/test_python_assets_models_integration.py
           --junitxml=junit-integration-${{ matrix.shard }}.xml -o junit_family=xunit1
       - name: Upload the junit report of this shard
         if: ${{ !cancelled() }}
@@ -913,13 +916,18 @@ jobs:
   # that may ask a package index, and only for wheels the cache does not hold: the locked wheels
   # are cached by uv.lock, the lakana wheel is rebuilt from this checkout every time. Its own
   # step, so its failure is named as such. This job and integration (docker) need the index, so
-  # each builds it itself from the same cache.
+  # each builds it itself from the same cache. The tests are in two files, one per shard: in one
+  # job they took 13 to 18 minutes of the 15-minute budget (#1005).
   integration-assets:
-    name: integration (python assets)
+    name: integration (python assets, ${{ matrix.shard }}/2)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.draft != 'true' && needs.changes.outputs.already_tested != 'true' }}
     runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -939,9 +947,20 @@ jobs:
       - name: Python-asset integration tests
         env:
           LAKANA_TEST_WHEELHOUSE: ${{ runner.temp }}/wheelhouse
+          LAKANA_TEST_SHARD: ${{ matrix.shard }}/2
         run: >-
           uv run pytest -m integration --basetemp "$RUNNER_TEMP/pytest-assets"
           packages/lakana-server/tests/test_python_assets_integration.py
+          packages/lakana-server/tests/test_python_assets_models_integration.py
+          --junitxml=junit-integration-assets-${{ matrix.shard }}.xml -o junit_family=xunit1
+      - name: Upload the junit report of this shard
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: junit-integration-assets-${{ matrix.shard }}
+          path: junit-integration-assets-${{ matrix.shard }}.xml
+          if-no-files-found: warn
+          retention-days: 7
 
   # The required check `integration`: green only when every integration job above was.
   integration:

@@ -14,6 +14,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
+from lakana_server.api.responses import document_every_route
 from lakana_server.deps import authenticate_before_body, get_principal
 
 
@@ -352,7 +353,8 @@ def describe_openapi(app: FastAPI, routers: Iterable[APIRouter]) -> None:
     route's ``Parameters`` section; a successful answer the ``Returns`` text (else its status's
     name) instead of "Successful Response"; a 422 `VALIDATION_MEANING` instead of "Validation
     Error"; a model's field its entry of the model's ``Parameters`` section, and the model only
-    its public text (`public_text`), in the components and in a body written in place.
+    its public text (`public_text`), in the components and in a body written in place. Every
+    route documents a 429 with `Retry-After` (`document_every_route`).
 
     Parameters
     ----------
@@ -400,6 +402,7 @@ def describe_openapi(app: FastAPI, routers: Iterable[APIRouter]) -> None:
         for name, schema in document.get("components", {}).get("schemas", {}).items():
             _describe_schema(schema, models.get(name))
         _document_validation_code(document)
+        document_every_route(document)
         return document
 
     app.openapi = openapi

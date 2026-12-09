@@ -1481,7 +1481,7 @@ def test_the_result_route_documents_every_format(openapi_schema: dict[str, Any])
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     }
     assert content["application/json"]["schema"] == {"$ref": "#/components/schemas/ResultPageOut"}
-    codes = {"200", "401", "403", "404", "409", "410", "422", "503"}
+    codes = {"200", "401", "403", "404", "409", "410", "422", "429", "503"}
     assert {code for code in op["responses"]} == codes
     limit = next(p for p in op["parameters"] if p["name"] == "limit")
     assert (limit["schema"]["anyOf"][0]["minimum"], limit["schema"]["anyOf"][0]["maximum"]) == (
