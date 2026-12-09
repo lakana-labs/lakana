@@ -99,6 +99,9 @@ class ColumnProfile:
         The approximate number of distinct values.
     not_finite
         The rows holding NaN or an infinity, left out of the quantiles and the mean.
+    values
+        The sampled values behind ``quantiles`` (finite ones) or ``top`` (non-null ones); `None`
+        for a column without values.
     """
 
     name: str
@@ -112,6 +115,7 @@ class ColumnProfile:
     other: int | None = None
     distinct: int | None = None
     not_finite: int = 0
+    values: int | None = None
 
     def to_json(self) -> dict[str, object]:
         """Give the column as it is stored.
@@ -135,6 +139,7 @@ class ColumnProfile:
             "other": self.other,
             "distinct": self.distinct,
             "not_finite": self.not_finite,
+            "values": self.values,
         }
 
 
@@ -222,6 +227,7 @@ def build_column(
     top: Iterable[tuple[str, int]] | None = None,
     other: int | None = None,
     distinct: int | None = None,
+    values: int | None = None,
 ) -> ColumnProfile:
     """Build a column profile from what a scan read, so that it can always be stored.
 
@@ -254,6 +260,8 @@ def build_column(
         The sampled non-null rows outside ``top``.
     distinct
         The approximate number of distinct values.
+    values
+        The sampled values behind the quantiles or the top values.
 
     Returns
     -------
@@ -281,6 +289,7 @@ def build_column(
         other=None if other is None and top is None else (other or 0) + rest,
         distinct=distinct,
         not_finite=not_finite,
+        values=values,
     )
 
 
@@ -527,6 +536,10 @@ def _column(document: object, index: int) -> ColumnProfile:
     hidden = fields.get("counts_only")
     if not isinstance(hidden, bool):
         raise fields.refuse("counts_only", f"{hidden!r} is not true or false")
+    if hidden:
+        for key in ("quantiles", "mean", "top", "other", "distinct", "values"):
+            if fields.get(key) is not None:
+                raise fields.refuse(key, "a counts-only column holds no values")
     mean = fields.get("mean")
     return ColumnProfile(
         name=name,
@@ -540,6 +553,7 @@ def _column(document: object, index: int) -> ColumnProfile:
         other=fields.optional_count("other"),
         distinct=fields.optional_count("distinct"),
         not_finite=fields.optional_count("not_finite") or 0,
+        values=fields.optional_count("values"),
     )
 
 

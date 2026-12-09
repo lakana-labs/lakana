@@ -42,6 +42,8 @@ def _number(
     nulls: int = 0,
     hidden: bool = False,
     kind: str = "number",
+    not_finite: int = 0,
+    values: int | None = None,
 ) -> ColumnProfile:
     """Build a number column.
 
@@ -57,6 +59,10 @@ def _number(
         Whether it is counts only.
     kind
         Its kind.
+    not_finite
+        The rows holding NaN or an infinity.
+    values
+        The sampled finite values, or `None` for every finite one.
 
     Returns
     -------
@@ -70,6 +76,8 @@ def _number(
         nulls=nulls,
         counts_only=hidden,
         quantiles=None if hidden else quantiles,
+        not_finite=not_finite,
+        values=values,
     )
 
 
@@ -226,7 +234,7 @@ def test_counts_only_is_judged_on_nulls_alone() -> None:
 
 def test_too_few_rows_is_no_metrics() -> None:
     enough = _number(_normal(0.0))
-    few = _number(_normal(0.0), rows=MIN_ROWS + 50, nulls=51)
+    few = _number(_normal(0.0), rows=MIN_ROWS - 1)
     for left, right in ((enough, few), (few, enough), (_number(None, rows=0), enough)):
         judgement = judge_column(left, right)
         assert (judgement.state, judgement.reason, judgement.measure, judgement.psi) == (
@@ -235,9 +243,58 @@ def test_too_few_rows_is_no_metrics() -> None:
             None,
             None,
         )
-    assert judge_column(enough, _number(_normal(0.0), rows=MIN_ROWS + 50, nulls=50)).reason is None
     retyped = judge_column(enough, _number(_normal(0.0), kind="date"))
     assert (retyped.state, retyped.reason) == ("no_metrics", "retyped")
+
+
+def test_a_column_that_goes_entirely_null_fires() -> None:
+    judgement = judge_column(_number(_normal(0.0), nulls=20), _number(None, nulls=1_000))
+    assert judgement == Judgement(
+        state="fired", measure="null_rate", psi=None, null_rate=1.0, usual_null_rate=0.02,
+        reason=None,
+    )  # fmt: skip
+    restricted = judge_column(
+        _number(None, rows=100, nulls=95, hidden=True),
+        _number(None, rows=100, nulls=0, hidden=True),
+    )
+    assert (restricted.state, restricted.measure) == ("fired", "null_rate")
+
+
+def test_too_few_non_null_rows_are_judged_on_the_null_rate() -> None:
+    reference = _number(_normal(0.0), nulls=950)
+    judgement = judge_column(reference, _number(_normal(3.0), nulls=960))
+    assert (judgement.state, judgement.measure, judgement.psi, judgement.reason) == (
+        "ok",
+        "null_rate",
+        None,
+        None,
+    )
+    sparse_sample = _number(_normal(3.0), values=MIN_ROWS - 1)
+    judgement = judge_column(_number(_normal(0.0)), sparse_sample)
+    assert (judgement.state, judgement.measure, judgement.psi) == ("ok", "null_rate", None)
+    assert judge_column(_number(_normal(0.0)), _number(_normal(3.0), values=MIN_ROWS)).psi
+
+
+def test_a_column_that_turns_entirely_nan_is_not_ok() -> None:
+    judgement = judge_column(_number(_normal(0.0)), _number(None, not_finite=1_000))
+    assert judgement == Judgement(
+        state="no_metrics", measure=None, psi=None, null_rate=0.0, usual_null_rate=0.0,
+        reason="not_finite",
+    )  # fmt: skip
+    mostly_nan = _number(_normal(0.0), not_finite=990, values=10)
+    for left, right in ((_number(_normal(0.0)), mostly_nan), (mostly_nan, _number(_normal(0.0)))):
+        assert (judge_column(left, right).state, judge_column(left, right).reason) == (
+            "no_metrics",
+            "not_finite",
+        )
+    nulls_too = judge_column(_number(_normal(0.0)), _number(None, nulls=500, not_finite=500))
+    assert (nulls_too.state, nulls_too.measure, nulls_too.reason) == ("fired", "null_rate", None)
+
+
+def test_when_both_measures_fire_the_measure_is_psi() -> None:
+    judgement = judge_column(_number(_normal(0.0), nulls=20), _number(_normal(3.0), nulls=400))
+    assert (judgement.state, judgement.measure, judgement.nulls_fired) == ("fired", "psi", True)
+    assert not judge_column(_number(_normal(0.0)), _number(_normal(3.0))).nulls_fired
 
 
 @pytest.mark.parametrize("threshold", [0.04, 2.01, math.nan, math.inf])

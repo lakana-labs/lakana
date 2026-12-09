@@ -184,10 +184,11 @@ def _check(read: ProfileRead) -> None:
 def profile_sql(read: ProfileRead, *, sample_rows: int | None = None) -> tuple[str, list[object]]:
     """Write the query that profiles a read.
 
-    One row per segment (one row without segments): the segment's values ``g0`` …, ``row_count``,
-    ``sampled``, and per column ``i`` its nulls ``n<i>``; a ranged column also its non-finite
-    rows ``f<i>``, percentiles ``q<i>`` and mean ``m<i>``; a category column its sampled
-    non-null rows ``k<i>``, distinct count ``d<i>`` and top values ``t<i>``. At most
+    One row per segment (one row without segments): the segment's values ``g0`` …,
+    ``row_count``, ``sampled``, and per column ``i`` its nulls ``n<i>``; a ranged column also
+    its non-finite rows ``f<i>``, percentiles ``q<i>``, mean ``m<i>`` and sampled finite values
+    ``v<i>``; a category column its sampled non-null rows ``k<i>``, distinct count ``d<i>`` and
+    top values ``t<i>``. At most
     `MAX_SEGMENTS` + 1 rows come back.
 
     Parameters
@@ -230,7 +231,8 @@ def profile_sql(read: ProfileRead, *, sample_rows: int | None = None) -> tuple[s
                 f"quantile_cont({_value(column, kind)}, {_POINTS}) FILTER (WHERE {finite}) AS q{i}"
             )
             stats.append(f"avg({_value(column, kind)}) FILTER (WHERE {finite}) AS m{i}")
-            out.extend([f"c.f{i}", f"st.q{i}", f"st.m{i}"])
+            stats.append(f"count(*) FILTER (WHERE {finite}) AS v{i}")
+            out.extend([f"c.f{i}", f"st.q{i}", f"st.m{i}", f"st.v{i}"])
             continue
         stats.append(f"count({column}) AS k{i}")
         stats.append(f"approx_count_distinct({column}) AS d{i}")
@@ -305,16 +307,17 @@ def _column(
     if read.hidden(name) or kind == "other":
         return build_column(name, kind, rows=rows, nulls=nulls, counts_only=read.hidden(name))
     if kind in _RANGED:
-        not_finite, quantiles, mean = next(fields), next(fields), next(fields)
+        not_finite, quantiles, mean, finite = (next(fields) for _ in range(4))
         return build_column(
             name, kind, rows=rows, nulls=nulls, not_finite=int(not_finite or 0),
-            quantiles=quantiles, mean=mean,
+            quantiles=quantiles, mean=mean, values=int(finite or 0),
         )  # fmt: skip
     sampled, distinct, top = next(fields), next(fields), next(fields) or []
     pairs = [(entry["v"], int(entry["n"])) for entry in top]
     return build_column(
         name, kind, rows=rows, nulls=nulls, top=pairs,
         other=int(sampled or 0) - sum(n for _, n in pairs), distinct=int(distinct or 0),
+        values=int(sampled or 0),
     )  # fmt: skip
 
 
@@ -331,7 +334,10 @@ def _widths(read: ProfileRead) -> list[int]:
     list of int
         One width per column.
     """
-    return [1 if read.hidden(name) or kind == "other" else 4 for name, kind in read.columns]
+    return [
+        1 if read.hidden(name) or kind == "other" else 5 if kind in _RANGED else 4
+        for name, kind in read.columns
+    ]
 
 
 def profiles_from_rows(

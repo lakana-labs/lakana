@@ -79,7 +79,7 @@ def test_the_profiler_reads_every_kind() -> None:
     assert math.isclose(i.mean, 499.5)
     x = profile.column("x")
     assert x is not None
-    assert (x.nulls, x.not_finite) == (100, 2)
+    assert (x.nulls, x.not_finite, x.values) == (100, 2, 898)
     assert x.quantiles is not None
     assert all(math.isfinite(v) for v in x.quantiles)
     amount = profile.column("amount")
@@ -97,7 +97,7 @@ def test_the_profiler_reads_every_kind() -> None:
     s = profile.column("s")
     assert s is not None
     assert s.top == (("a", 334), ("b", 333), ("z" * MAX_VALUE_TEXT, 333))
-    assert (s.other, s.distinct, s.quantiles) == (0, 3, None)
+    assert (s.other, s.distinct, s.quantiles, s.values) == (0, 3, None, 1_000)
     flag = profile.column("flag")
     assert flag is not None
     assert flag.top == (("false", 500), ("true", 500))
@@ -131,6 +131,9 @@ def test_counts_are_exact_and_quantiles_sampled(monkeypatch: pytest.MonkeyPatch)
     assert (profile.rows, profile.sampled) == (50_000, 1_000)
     v, s = profile.columns
     assert (v.rows, v.nulls) == (50_000, 10_000)
+    assert v.values is not None
+    assert 700 <= v.values <= 900
+    assert s.values == 1_000
     assert s.top is not None
     assert len(s.top) == TOP_VALUES
     assert sum(c for _, c in s.top) + (s.other or 0) == 1_000
@@ -164,7 +167,7 @@ def test_counts_only_columns_get_no_values() -> None:
             None,
             None,
         )
-        assert column.not_finite == 0
+        assert (column.not_finite, column.values) == (0, None)
     x = profile.column("x")
     assert x is not None
     assert x.nulls == 100

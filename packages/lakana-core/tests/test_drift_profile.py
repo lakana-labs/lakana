@@ -76,6 +76,7 @@ def test_a_profile_round_trips_through_json() -> None:
         "other": 100,
         "distinct": 12,
         "not_finite": 0,
+        "values": None,
     }
     assert parse_profile(document) == profile
     assert profile.column("country") is profile.columns[1]
@@ -246,3 +247,18 @@ def test_parse_names_the_field_that_is_wrong(change: dict[str, object], message:
     with pytest.raises(ValueError) as error:
         parse_profile(broken)
     assert str(error.value) == message
+
+
+@pytest.mark.parametrize("field", ["quantiles", "mean", "top", "other", "distinct", "values"])
+def test_parse_refuses_values_in_a_counts_only_column(field: str) -> None:
+    document = json.loads(json.dumps(_profile().to_json()))
+    number, category = document["columns"][0], document["columns"][1]
+    source = category if field in {"top", "other", "distinct"} else number
+    hidden = {**number, "counts_only": True, "quantiles": None, "mean": None, field: source[field]}
+    if field == "values":
+        hidden["values"] = 5
+    with pytest.raises(ValueError) as error:
+        parse_profile({**document, "columns": [hidden]})
+    assert str(error.value) == (
+        f"profile field columns[0].{field}: a counts-only column holds no values"
+    )

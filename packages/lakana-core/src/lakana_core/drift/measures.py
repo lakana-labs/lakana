@@ -235,7 +235,8 @@ class Judgement:
     usual_null_rate
         The reference's null rate.
     reason
-        Why nothing was judged, with ``no_metrics``: ``too_few_rows`` or ``retyped``.
+        Why nothing was judged, with ``no_metrics``: ``too_few_rows``, ``not_finite`` or
+        ``retyped``.
     """
 
     state: str
@@ -244,6 +245,17 @@ class Judgement:
     null_rate: float
     usual_null_rate: float
     reason: str | None
+
+    @property
+    def nulls_fired(self) -> bool:
+        """Say whether the null rate moved far enough to fire.
+
+        Returns
+        -------
+        bool
+            Whether it moved by `NULL_RATE_SHIFT` or more.
+        """
+        return _shifted(self.null_rate, self.usual_null_rate)
 
     def observed(self, new: ColumnProfile) -> dict[str, object]:
         """Give the new values, as the health signal stores them.
@@ -301,6 +313,82 @@ class Judgement:
         return found | summary(reference)
 
 
+def _shifted(rate: float, usual_rate: float) -> bool:
+    """Say whether a null rate moved far enough to fire.
+
+    Parameters
+    ----------
+    rate
+        The new null rate.
+    usual_rate
+        The reference's null rate.
+
+    Returns
+    -------
+    bool
+        Whether it moved by `NULL_RATE_SHIFT` or more.
+    """
+    return abs(rate - usual_rate) >= NULL_RATE_SHIFT - _TOLERANCE
+
+
+def _finite_rows(column: ColumnProfile) -> int:
+    """Count the rows of a column that hold a value a profile can describe.
+
+    Parameters
+    ----------
+    column
+        The column.
+
+    Returns
+    -------
+    int
+        Rows that are neither null nor NaN nor infinite.
+    """
+    return column.rows - column.nulls - column.not_finite
+
+
+def _has_values(column: ColumnProfile) -> bool:
+    """Say whether a column has enough values for the PSI.
+
+    Parameters
+    ----------
+    column
+        The column.
+
+    Returns
+    -------
+    bool
+        Whether it holds percentiles or top values from at least `MIN_ROWS` finite rows, both
+        in all its rows and in the sample they come from.
+    """
+    if column.quantiles is None and column.top is None:
+        return False
+    sampled = column.values
+    if sampled is None:
+        sampled = (
+            sum(c for _, c in column.top) + (column.other or 0)
+            if column.top is not None
+            else _finite_rows(column)
+        )
+    return min(_finite_rows(column), sampled) >= MIN_ROWS
+
+
+def _lost_to_not_finite(column: ColumnProfile) -> bool:
+    """Say whether NaN or infinite values left a column without enough values.
+
+    Parameters
+    ----------
+    column
+        The column.
+
+    Returns
+    -------
+    bool
+        Whether it has `MIN_ROWS` non-null rows but fewer finite ones.
+    """
+    return column.rows - column.nulls >= MIN_ROWS and _finite_rows(column) < MIN_ROWS
+
+
 def judge_column(
     reference: ColumnProfile, new: ColumnProfile, *, threshold: float = PSI_THRESHOLD
 ) -> Judgement:
@@ -318,9 +406,11 @@ def judge_column(
     Returns
     -------
     Judgement
-        ``no_metrics`` with fewer than `MIN_ROWS` non-null rows on either side
-        (``too_few_rows``) or a changed kind (``retyped``); else ``fired`` or ``ok``. A side
-        that is counts only is judged on its null rate alone.
+        ``no_metrics`` with fewer than `MIN_ROWS` rows on either side (``too_few_rows``) or a
+        changed kind (``retyped``). The PSI needs `MIN_ROWS` finite values on each side, in
+        all rows and in the sample; without them, or when a side is counts only, the column is
+        judged on its null rate alone, except that a side whose values are lost to NaN or
+        infinities gives ``no_metrics`` (``not_finite``) unless the null rate fires.
 
     Raises
     ------
@@ -359,15 +449,19 @@ def judge_column(
 
     if reference.kind != new.kind:
         return unjudged("retyped")
-    if min(reference.rows - reference.nulls, new.rows - new.nulls) < MIN_ROWS:
+    if min(reference.rows, new.rows) < MIN_ROWS:
         return unjudged("too_few_rows")
-    psi: float | None = None
+    nulls_fired = _shifted(rate, usual_rate)
     restricted = reference.counts_only or new.counts_only
-    if not restricted and reference.quantiles is not None and new.quantiles is not None:
-        psi = psi_number(reference.quantiles, new.quantiles)
-    elif not restricted and reference.top is not None and new.top is not None:
-        psi = psi_category(reference, new)
-    nulls_fired = abs(rate - usual_rate) >= NULL_RATE_SHIFT - _TOLERANCE
+    psi: float | None = None
+    if not restricted and _has_values(reference) and _has_values(new):
+        if reference.quantiles is not None and new.quantiles is not None:
+            psi = psi_number(reference.quantiles, new.quantiles)
+        elif reference.top is not None and new.top is not None:
+            psi = psi_category(reference, new)
+    lost = any(_lost_to_not_finite(column) for column in (reference, new))
+    if psi is None and not restricted and not nulls_fired and lost:
+        return unjudged("not_finite")
     psi_fired = psi is not None and psi >= threshold
     measure = "psi" if psi_fired or (psi is not None and not nulls_fired) else "null_rate"
     return Judgement(
