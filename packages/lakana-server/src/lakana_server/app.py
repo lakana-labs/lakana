@@ -61,6 +61,7 @@ from lakana_server.api.platform.grants import router as grants_router
 from lakana_server.api.platform.graph import router as graph_router
 from lakana_server.api.platform.groups import router as groups_router
 from lakana_server.api.platform.home import router as home_router
+from lakana_server.api.platform.info import platform_version
 from lakana_server.api.platform.info import router as info_router
 from lakana_server.api.platform.interface_state import router as interface_state_router
 from lakana_server.api.platform.invites import router as invites_router
@@ -114,6 +115,7 @@ from lakana_server.api.routing import describe_openapi
 from lakana_server.auth_rate_limit import AuthAuditLimiter
 from lakana_server.body_limit import BodyLimitMiddleware, streaming_routes
 from lakana_server.browser_guard import BrowserGuard
+from lakana_server.client_version import ClientVersionCheck
 from lakana_server.concurrency import (
     JSON_PAGES_PER_PRINCIPAL,
     JSON_PAGES_PER_PROCESS,
@@ -524,6 +526,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         max_bytes=resolved_settings.request_body.max_bytes,
         exempt=streaming_routes(ROUTERS),
         iceberg=iceberg_router.routes,
+    )
+    # Outside the body limit: a client too new for this server is refused before its body is read.
+    app.add_middleware(
+        ClientVersionCheck,
+        server_version=platform_version(),
+        exempt=[*info_router.routes, *iceberg_router.routes],
     )
     app.add_middleware(DeprecationHeaders)
     if resolved_settings.ui.enabled:

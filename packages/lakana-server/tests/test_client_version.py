@@ -1,0 +1,150 @@
+"""Tests for the version check: a client newer than the server is refused in words."""
+
+from collections.abc import Iterator
+
+import pytest
+from fastapi.testclient import TestClient
+
+from lakana_server.app import create_app
+from lakana_server.client_version import CLIENT_VERSION_HEADER, client_too_new
+from lakana_server.settings import Settings
+from tests.conftest import AUTH_HEADER
+
+SERVER = "1.4.2"
+"""The version the app under test says it runs."""
+
+ROUTE = "/api/v1/whoami"
+"""An ordinary platform route."""
+
+REFUSAL = (
+    "This lakana 1.5.0 needs a server running 1.5 or later, and this server runs 1.4.2. "
+    "Upgrade the server, or install lakana 1.4 (`uv tool install 'lakana==1.4.*'`)."
+)
+
+
+@pytest.fixture
+def versioned(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    """Provide a client for an app that runs `SERVER`.
+
+    Parameters
+    ----------
+    settings
+        The suite's settings.
+    monkeypatch
+        Sets the server's version.
+
+    Yields
+    ------
+    TestClient
+        A client for the app.
+    """
+    monkeypatch.setattr("lakana_server.app.platform_version", lambda: SERVER)
+    with TestClient(create_app(settings)) as client:
+        yield client
+
+
+def _sent(client: TestClient, version: str | None, path: str = ROUTE) -> tuple[int, object]:
+    """Send a GET with a client version.
+
+    Parameters
+    ----------
+    client
+        The test client.
+    version
+        The header's value, or `None` to send none.
+    path
+        The route.
+
+    Returns
+    -------
+    tuple of int and object
+        The status and the JSON body.
+    """
+    headers = dict(AUTH_HEADER)
+    if version is not None:
+        headers[CLIENT_VERSION_HEADER] = version
+    response = client.get(path, headers=headers)
+    return response.status_code, response.json()
+
+
+def test_a_newer_minor_client_is_refused_in_words(versioned: TestClient) -> None:
+    assert _sent(versioned, "1.5.0") == (
+        400,
+        {"detail": REFUSAL, "type": "ClientNewerThanServer", "code": "client_newer_than_server"},
+    )
+
+
+def test_the_refusal_is_the_same_on_every_route(versioned: TestClient) -> None:
+    for path in ("/api/v1/environments", "/api/v1/no-such-route", "/"):
+        assert _sent(versioned, "2.0.0", path)[0] == 400
+    response = versioned.post(
+        "/api/v1/principals", headers={**AUTH_HEADER, CLIENT_VERSION_HEADER: "1.5.0"}, json={}
+    )
+    assert (response.status_code, response.json()["code"]) == (400, "client_newer_than_server")
+
+
+def test_a_newer_patch_passes(versioned: TestClient) -> None:
+    assert _sent(versioned, "1.4.9")[0] == 200
+
+
+def test_an_older_client_passes(versioned: TestClient) -> None:
+    for version in ("1.4.0", "1.0.0", "0.25.3"):
+        assert _sent(versioned, version)[0] == 200, version
+
+
+def test_a_request_without_a_version_is_never_refused(versioned: TestClient) -> None:
+    assert _sent(versioned, None)[0] == 200
+
+
+def test_a_development_version_is_never_refused(versioned: TestClient) -> None:
+    for version in ("1.5.0.dev3+g1a2b3c4", "1.5.0+local", "0+unknown", "", "x" * 10_000, "1.5"):
+        assert _sent(versioned, version)[0] == 200, version
+
+
+def test_a_pre_release_counts_as_its_minor(versioned: TestClient) -> None:
+    assert _sent(versioned, "1.5.0rc1")[0] == 400
+    assert _sent(versioned, "1.4.3rc1")[0] == 200
+
+
+def test_info_answers_a_newer_client(versioned: TestClient) -> None:
+    status, body = _sent(versioned, "9.0.0", "/api/v1/info")
+    assert status == 200
+    assert isinstance(body, dict)
+    assert "version" in body
+
+
+def test_the_iceberg_routes_never_check_the_client(versioned: TestClient) -> None:
+    status, body = _sent(versioned, "9.0.0", "/v1/config?warehouse=dev")
+    assert status != 400, body
+    assert "client_newer_than_server" not in str(body)
+
+
+def test_a_development_server_checks_no_client(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("lakana_server.app.platform_version", lambda: "1.4.3.dev2+g1a2b3c4")
+    with TestClient(create_app(settings)) as client:
+        assert _sent(client, "9.0.0")[0] == 200
+
+
+@pytest.mark.parametrize(
+    ("client", "server", "expected"),
+    [
+        ("1.5.0", "1.4.2", True),
+        ("2.0.0", "1.9.9", True),
+        ("0.26.0", "0.25.4", True),
+        ("1.4.9", "1.4.0", False),
+        ("1.3.0", "1.4.0", False),
+        ("0.9.0", "1.0.0", False),
+        ("1.5.0.post1", "1.4.0", True),
+        ("1.5.0b2", "1.4.0", True),
+        ("1.5.0.dev1", "1.4.0", False),
+        ("1.5.0", "1.4.0.dev1", False),
+        ("1.5.0", "0+unknown", False),
+        ("v1.5.0", "1.4.0", False),
+        ("\u0661.\u0665.\u0660", "1.4.0", False),
+        ("9" * 10_000 + ".0.0", "1.4.0", False),
+    ],
+)
+def test_client_too_new(client: str, server: str, expected: bool) -> None:
+    assert client_too_new(client, server) is expected

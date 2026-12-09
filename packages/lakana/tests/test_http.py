@@ -7,6 +7,7 @@ from typing import cast
 import httpx
 import pytest
 
+import lakana
 from lakana._config import ResolvedConfig
 from lakana._http import HttpTransport, query_params
 from lakana._routes import Route
@@ -375,3 +376,21 @@ def test_an_answer_that_cannot_be_decoded_is_an_invalid_response_for_every_metho
             transport.request(route)
     with pytest.raises(InvalidResponse, match="could not be decoded"):
         transport.request(Route("GET", "/x"), retry=False)
+
+
+def test_the_sdk_sends_its_version() -> None:
+    """Every request names the SDK's version, so a server can refuse a client newer than it."""
+    seen: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("X-Lakana-Client-Version"))
+        return httpx.Response(200, json={})
+
+    transport = _transport_with_transport(handler)
+    transport.request(Route("GET", "/x"))
+    transport.request(Route("POST", "/x"), headers={"X-Other": "1"})
+    transport.request(Route("POST", "/x"), authenticated=False)
+    with transport.stream(Route("GET", "/x")) as body:
+        b"".join(body)
+
+    assert seen == [lakana.__version__] * 4

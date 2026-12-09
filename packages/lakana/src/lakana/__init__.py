@@ -30,6 +30,7 @@ from lakana.errors import (
     QueryFailed,
     RunFailed,
     ServerError,
+    ServerTooOld,
     ValidationError,
 )
 from lakana.ml import Feature, Model, log_metrics, log_params
@@ -58,6 +59,7 @@ __all__ = [
     "RunFailed",
     "SavedQuery",
     "ServerError",
+    "ServerTooOld",
     "ValidationError",
     "__version__",
     "asset",
