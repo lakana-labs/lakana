@@ -799,6 +799,12 @@ def _point(session: Session, version: int, pointer: str = "champion") -> MlModel
         environment_id=environment.id,
         artifact_id=artifact_id,
         pointer=pointer,
+        seq=len(
+            session.scalars(
+                select(MlModelPointer.id).where(MlModelPointer.pointer == pointer)
+            ).all()
+        )
+        + 1,
         version=version,
         job_version_id=uuid.uuid4(),
         commit_sha="a" * 40,

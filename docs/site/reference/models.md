@@ -349,8 +349,8 @@ on one version (`champion: 5, challenger: 5`, as just after a promotion) are bot
 the deploy warns.
 
 **What the deploy records.** Every move is kept: when each pointer was set, the version it named,
-the commit and the project version of the deploy that set it, who deployed it, and when a later
-deploy replaced it. A deploy, and a dry run before it, lists its moves; `lakana deploy` prints them:
+the commit and the project version of the deploy that set it, who deployed it, and when and by
+whom a later deploy, rollback or undeploy replaced it. A deploy, and a dry run before it, lists its moves; `lakana deploy` prints them:
 
 <!-- output -->
 ```text
@@ -367,6 +367,24 @@ out of the answer, as an adopted table you may not read is, and so is the warnin
 pointers on one version and, in a project version, the model's pointers (counted in
 `hidden_pointer_models`). A deploy that moves nothing records
 nothing.
+
+**Reading them.** Everyone who may read the model may read its pointers and their history, in
+the environment the pointers are set in:
+
+| Command | What it shows |
+|---|---|
+| `lakana model pointer list gold.churn_model --env prod` | Each pointer that stands now, by name: the version it names, when the deploy that set it ran, its commit and who ran it. |
+| `lakana model pointer show gold.churn_model champion --env prod` | One pointer, with the version it names: its format, whether loading it runs code, and its metrics. |
+| `lakana model pointer history gold.churn_model champion --env prod` | Every move of one pointer, newest first: when, `change`, the version before and after, the commit and who. |
+| `lakana model show` and `lakana model version list` | The pointers of a model, and those that name each version. |
+
+A move is read back from the recorded periods: a pointer set where none stood is `set`, one that
+named another version is `moved` (or `claimed`, on the same version), and one that a deploy,
+rollback or undeploy took away is `removed`, with `to` empty; an undeploy's removal has no
+commit. A pointer that does not stand answers 404 with code `model_pointer_not_found`:
+``gold.churn_model has no pointer `challenger` in prod.``; its history answers the same only
+when it never stood. A task token reads the versions and the commits, but not who deployed them
+or the project version (both `null`).
 
 A pointer belongs to the repository whose `lakana.yaml` holds it. When a model moves to another
 repository and that repository names a pointer on the version it already stands on, the pointer
@@ -700,7 +718,10 @@ for you, on every route and in every SDK method:
 - **The features are shown to every reader of the model.** They are the columns the model takes,
   which a scoring asset needs, and a file in most formats holds them anyway.
 - A task token sees no run identifiers (`task_run_id`, `run_id`, `project_version_id` are
-  `null`), as for an artifact.
+  `null`), as for an artifact, and of a pointer not who deployed it nor its project version.
+- **A model's pointers are shown with the model.** They and their history are read with
+  `READ_TABLE` on the model, like its versions; a model you may not read is not listed, so
+  neither are its pointers.
 
 A model a reader may not read answers 403 with the same text as a model that does not exist. An
 artifact that is not a model answers 404:
@@ -737,6 +758,7 @@ json` error shows it too, and the SDK's exceptions have it as `code`. The model'
 | `model_read_not_yours`, `model_read_not_an_input`, `model_read_outside_input`, `model_training_set_changed`, `model_feature_columns`, `model_record_invalid` | 422 | The record is refused ([Who may store a version](#who-may-store-a-version)). |
 | `model_feature_columns_unknown` | 409 | The columns a feature table had at the read cannot be found. |
 | `model_version_pointed` | 409 | A version deleted by hand is the one a [pointer](#pointers) names. |
+| `model_pointer_not_found` | 404 | A [pointer](#pointers) read by name does not stand in the environment, or (for its history) never stood there. |
 
 Any other refusal has the default code of its kind, such as `not_found`, `permission_denied`,
 `invalid` or, for a request that does not fit the route (a `limit` above 1,000),
@@ -744,7 +766,7 @@ Any other refusal has the default code of its kind, such as `not_found`, `permis
 
 ## REST
 
-Five routes under `/api/v1/environments/{env}`. `{path}` is the namespace and `{name}` the model.
+Eight routes under `/api/v1/environments/{env}`. `{path}` is the namespace and `{name}` the model.
 The file's begin, blobs and download are the [artifact routes](artifacts.md#rest).
 
 | Method and path | Action | Required permission |
@@ -754,17 +776,23 @@ The file's begin, blobs and download are the [artifact routes](artifacts.md#rest
 | `GET /namespaces/{path}/models/{name}` | Show one model. | `READ_TABLE` |
 | `GET /namespaces/{path}/models/{name}/versions` (optional `limit`, `cursor` queries) | List the versions with their records, newest first, deleted ones included, without files and features: `{items: [...], next_cursor}`. `limit` is 1 to 1,000 (default 100). | `READ_TABLE` |
 | `GET /namespaces/{path}/models/{name}/versions/{version}` | Show one version with its files, features and record; `{version}` is a number or `current` (the highest live model version). | `READ_TABLE` |
+| `GET /namespaces/{path}/models/{name}/pointers` (optional `limit`, `cursor` queries) | List the [pointers](#pointers) that stand, by name: `{items: [{pointer, version, set_at, commit_sha, deployed_by, project_version_id}], next_cursor}`. `limit` is 1 to 1,000 (default 100). | `READ_TABLE` |
+| `GET /namespaces/{path}/models/{name}/pointers/{pointer}` | Show one pointer as the list does, plus `version_record`: the version it names, with its files and record, without features. 404 `model_pointer_not_found` when it does not stand. | `READ_TABLE` |
+| `GET /namespaces/{path}/models/{name}/pointers/{pointer}/history` (optional `limit`, `cursor` queries) | Every move of one pointer, newest first: `{items: [{pointer, from, to, change, at, commit_sha, deployed_by, project_version_id}], next_cursor}`. `change` is `set`, `moved`, `claimed` or `removed`, an open list as in a deploy's `pointer_moves`. 404 `model_pointer_not_found` when it never stood. | `READ_TABLE` |
 
 A version has every field of an artifact version, the fields of [What a version
 records](#what-a-version-records), and `tracked` ([Params and metrics in
 SQL](#params-and-metrics-in-sql)): `true` or `false` (`null` only for a version a development build stored
 before this was added). A commit answers the version; when it says `tracked: false`,
 the same commit again writes what is missing. `current_version` of a model is its highest live version that
-carries a record. The request body is limited like every JSON body (1 MiB by default).
+carries a record. A model has `pointers` (`{"champion": 3}`), and a version the pointers that
+name it (`["champion"]`); both are empty when none stands. `deployed_by` is a principal's name,
+`null` once it is deleted and for a task token. The request body is limited like every JSON body
+(1 MiB by default).
 
 ## SDK
 
-`client.models` and `client.models.versions`, in the Python SDK. Every method takes the
+`client.models`, `client.models.versions` and `client.models.pointers`, in the Python SDK. Every method takes the
 environment first, then the model's name; every optional argument is a keyword:
 
 | Method | What it does |
@@ -775,11 +803,17 @@ environment first, then the model's name; every optional argument is a keyword:
 | `models.versions.list(environment, qualified_name, *, limit=None, cursor=None)` | One page of the versions, newest first: a `ModelVersionPage` of `ModelVersion` without features and files. |
 | `models.versions.iter(environment, qualified_name, *, page_size=100)` | Every version, newest first, page after page. |
 | `models.versions.get(environment, qualified_name, *, version=None)` | One version with its files, features and record; the current one when `version` is `None`. |
+| `models.pointers.list(environment, qualified_name, *, limit=None, cursor=None)` | One page of the pointers that stand, by name: a `ModelPointerPage` of `ModelPointer`. |
+| `models.pointers.iter(environment, qualified_name, *, page_size=100)` | Every pointer, page after page. |
+| `models.pointers.get(environment, qualified_name, pointer)` | One pointer, as `ModelPointer` with `version_record`, the `ModelVersion` it names (without features). |
+| `models.pointers.history(environment, qualified_name, pointer, *, limit=None, cursor=None)` | One page of the moves of a pointer, newest first: a `ModelPointerMovePage` of `ModelPointerMove` (`from_version`, `to_version`, `change`, `at`, `commit_sha`, `deployed_by`, `project_version_id`). A `change` the SDK does not know is kept as text. |
+| `models.pointers.iter_history(environment, qualified_name, pointer, *, page_size=100)` | Every move, newest first, page after page. |
 | `models.store(environment, qualified_name, path, *, record, sources=None)` | Store a model file with its record. Only the task harness of a model asset calls it; anyone else is refused. When the commit answers `tracked: false`, it sends the same commit once more. |
 
 A `ModelVersion` has `artifact` (the `ArtifactVersion`, with its files and run), `version`,
 `format`, `runs_code`, `library`, `library_version`, `model_class`, `features`,
-`feature_names`, `training_sets`, `inputs`, `restricted`, `params`, `metrics` and `tracked`. Every method is
+`feature_names`, `training_sets`, `inputs`, `restricted`, `params`, `metrics`, `tracked` and
+`pointers`; a `ModelInfo` has `pointers` too. Every method is
 listed with its parameters and errors in the [SDK reference](sdk/models.md).
 
 ## Audit events

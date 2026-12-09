@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, Query
 from lakana_core.artifacts.service import ArtifactSource
 from lakana_core.auth import PrincipalRef
 from lakana_core.identifiers import NamespacePath
+from lakana_core.ml.pointers import PointerHistoryEntry, PointerView
 from lakana_core.ml.record import parse_model_record
 from lakana_core.ml.service import MlModelService, ModelInfo, ModelVersionView
 from lakana_server.api.platform.artifacts import (
@@ -38,6 +39,11 @@ from lakana_server.api.platform.schemas import (
     ModelInputOut,
     ModelOut,
     ModelPage,
+    ModelPointerDetailOut,
+    ModelPointerMoveOut,
+    ModelPointerMovePage,
+    ModelPointerOut,
+    ModelPointerPage,
     ModelTrainingSetOut,
     ModelTrainingTableOut,
     ModelVersionOut,
@@ -87,6 +93,7 @@ def model_out(info: ModelInfo) -> ModelOut:
             if info.defined_by is None
             else DefinedByOut(repository=info.defined_by.repository, path=info.defined_by.path)
         ),
+        pointers=dict(info.pointers),
     )
 
 
@@ -152,6 +159,59 @@ def model_version_out(
         params=dict(view.params),
         metrics=dict(view.metrics),
         tracked=view.tracked,
+        pointers=list(view.pointers),
+    )
+
+
+def pointer_out(view: PointerView, *, withhold: bool) -> ModelPointerOut:
+    """Map a standing pointer to the response model.
+
+    Parameters
+    ----------
+    view
+        The pointer.
+    withhold
+        Leave out who deployed it and the project version, for a task token.
+
+    Returns
+    -------
+    ModelPointerOut
+        The response body.
+    """
+    return ModelPointerOut(
+        pointer=view.pointer,
+        version=view.version,
+        set_at=view.set_at,
+        commit_sha=view.commit_sha,
+        deployed_by=None if withhold else view.deployed_by,
+        project_version_id=None if withhold else view.project_version_id,
+    )
+
+
+def pointer_move_out(move: PointerHistoryEntry, *, withhold: bool) -> ModelPointerMoveOut:
+    """Map one move of a pointer to the response model.
+
+    Parameters
+    ----------
+    move
+        The move.
+    withhold
+        Leave out who made it and the project version, for a task token.
+
+    Returns
+    -------
+    ModelPointerMoveOut
+        The response body.
+    """
+    return ModelPointerMoveOut(
+        pointer=move.pointer,
+        from_version=move.before,
+        to_version=move.after,
+        change=move.change,
+        at=move.at,
+        commit_sha=move.commit_sha,
+        deployed_by=None if withhold else move.deployed_by,
+        project_version_id=None if withhold else move.project_version_id,
     )
 
 
@@ -443,3 +503,187 @@ def get_model_version(
     number = parse_version(version, allow_current=True)
     found = service.get_version(principal, artifact_ref(env, path, name), number)
     return model_version_out(found, withhold_producer=is_task_caller(principal))
+
+
+@router.get("/{name}/pointers", response_model=ModelPointerPage, responses=errors(403, 404))
+def list_model_pointers(
+    env: str,
+    path: str,
+    name: str,
+    limit: int = Query(default=100, ge=1, le=1000),
+    cursor: TableCursorParam = None,
+    principal: PrincipalRef = Depends(get_principal),
+    service: MlModelService = Depends(get_model_service),
+) -> ModelPointerPage:
+    """List the pointers of a model in this environment, one page at a time.
+
+    Lists each pointer that stands now (`champion`, `challenger`, ...), by name, with the
+    version it names and the deploy that set it: when, the commit, who and the project
+    version. A task token sees neither who deployed it nor the project version. Needs
+    `READ_TABLE` on the name. Answers 403 with one text whether or not the model exists, 404
+    when the caller may read the name and no model has it, and 422 when the cursor is not one
+    this list issued.
+
+    Parameters
+    ----------
+    env
+        The environment the pointers stand in.
+    path
+        The model's namespace, dot-joined.
+    name
+        The model's name.
+    limit
+        Most pointers returned (1 to 1,000).
+    cursor
+        The `next_cursor` of the previous page.
+    principal
+        The authenticated caller.
+    service
+        The model service for this request.
+
+    Returns
+    -------
+    ModelPointerPage
+        This page of pointers and the cursor of the next.
+
+    Raises
+    ------
+    lakana_core.errors.PermissionDenied
+        Mapped to 403 for a caller without `READ_TABLE`, the same text for a missing model.
+    lakana_core.errors.NotFoundError
+        Mapped to 404 when the caller may read the name and it names no model.
+    lakana_core.errors.ValidationError
+        Mapped to 422 for a cursor this list did not issue.
+    """
+    withhold = is_task_caller(principal)
+    page = service.list_pointers(
+        principal, artifact_ref(env, path, name), limit=limit, cursor=cursor
+    )
+    return ModelPointerPage(
+        items=[pointer_out(view, withhold=withhold) for view in page.items],
+        next_cursor=page.next_cursor,
+    )
+
+
+@router.get(
+    "/{name}/pointers/{pointer}",
+    response_model=ModelPointerDetailOut,
+    responses=errors(403, 404),
+)
+def get_model_pointer(
+    env: str,
+    path: str,
+    name: str,
+    pointer: str,
+    principal: PrincipalRef = Depends(get_principal),
+    service: MlModelService = Depends(get_model_service),
+) -> ModelPointerDetailOut:
+    """Show one pointer of a model and the version it names.
+
+    Answers the pointer as the list does, plus `version_record`: the version it names, with
+    its files and record filtered for the caller, without features. Needs `READ_TABLE` on the
+    name. Answers 403 with one text whether or not the model or the pointer exists, and 404
+    (`model_pointer_not_found`) when the caller may read the name and the pointer does not
+    stand in this environment.
+
+    Parameters
+    ----------
+    env
+        Environment name.
+    path
+        Dot-joined namespace path.
+    name
+        Model name.
+    pointer
+        The pointer's name, such as `champion`.
+    principal
+        The authenticated caller.
+    service
+        The model service for this request.
+
+    Returns
+    -------
+    ModelPointerDetailOut
+        The pointer and its version.
+
+    Raises
+    ------
+    lakana_core.errors.PermissionDenied
+        Mapped to 403, with one text whether or not the model or the pointer exists.
+    lakana_core.errors.NotFoundError
+        Mapped to 404, if the caller may read the name and the model or the pointer is absent.
+    """
+    withhold = is_task_caller(principal)
+    found = service.get_pointer(principal, artifact_ref(env, path, name), pointer)
+    return ModelPointerDetailOut(
+        **pointer_out(found.pointer, withhold=withhold).model_dump(),
+        version_record=model_version_out(found.version, withhold_producer=withhold),
+    )
+
+
+@router.get(
+    "/{name}/pointers/{pointer}/history",
+    response_model=ModelPointerMovePage,
+    responses=errors(403, 404),
+)
+def list_model_pointer_history(
+    env: str,
+    path: str,
+    name: str,
+    pointer: str,
+    limit: int = Query(default=100, ge=1, le=1000),
+    cursor: TableCursorParam = None,
+    principal: PrincipalRef = Depends(get_principal),
+    service: MlModelService = Depends(get_model_service),
+) -> ModelPointerMovePage:
+    """List every move of one pointer of a model, newest first.
+
+    Each move is a deploy, rollback or undeploy that set the pointer, moved it, claimed it for
+    another repository or removed it: `from` and `to` (null when it did not stand, or was
+    removed), `change`, when, the commit, who and the project version. A task token sees
+    neither who made a move nor the project version. Needs `READ_TABLE` on the name. Answers
+    403 with one text whether or not the model or the pointer exists, 404
+    (`model_pointer_not_found`) when the caller may read the name and the pointer never stood
+    in this environment, and 422 when the cursor is not one this list issued.
+
+    Parameters
+    ----------
+    env
+        The environment the pointer moved in.
+    path
+        The model's namespace, dot-joined.
+    name
+        The model's name.
+    pointer
+        The pointer's name, such as `champion`.
+    limit
+        Most moves returned (1 to 1,000).
+    cursor
+        Where the previous page ended: its `next_cursor`.
+    principal
+        Who asks.
+    service
+        The model service for this request.
+
+    Returns
+    -------
+    ModelPointerMovePage
+        This page of moves and the cursor of the next.
+
+    Raises
+    ------
+    lakana_core.errors.PermissionDenied
+        Mapped to 403 for a caller without `READ_TABLE`, the same text whatever exists.
+    lakana_core.errors.NotFoundError
+        Mapped to 404 when the caller may read the name and the model or the pointer is absent.
+    lakana_core.errors.ValidationError
+        Mapped to 422 for a cursor this list did not issue.
+    """
+    withhold = is_task_caller(principal)
+    page = service.pointer_history(
+        principal, artifact_ref(env, path, name), pointer, limit=limit, cursor=cursor
+    )
+    return ModelPointerMovePage(
+        items=[pointer_move_out(move, withhold=withhold) for move in page.items],
+        next_cursor=page.next_cursor,
+    )

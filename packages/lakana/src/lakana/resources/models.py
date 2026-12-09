@@ -22,6 +22,10 @@ from lakana._models import (
     ModelInfo,
     ModelInput,
     ModelPage,
+    ModelPointer,
+    ModelPointerMove,
+    ModelPointerMovePage,
+    ModelPointerPage,
     ModelTrainingSet,
     ModelTrainingTable,
     ModelVersion,
@@ -69,9 +73,140 @@ def model_from_json(data: object) -> ModelInfo:
             latest_format=data.get("latest_format"),
             runs_code_versions=int(data["runs_code_versions"]),
             defined_by=defined_by_from_json(data.get("defined_by")),
+            pointers={str(k): _number(v) for k, v in data.get("pointers", {}).items()},
+        )
+    except (AssertionError, AttributeError, KeyError, TypeError, ValueError):
+        raise InvalidResponse(_ODD.format(what="a model")) from None
+
+
+def _number(value: object) -> int:
+    """Check a version number the server sent.
+
+    Parameters
+    ----------
+    value
+        The decoded value.
+
+    Returns
+    -------
+    int
+        `value`.
+
+    Raises
+    ------
+    TypeError
+        If it is not a whole number (a boolean is none).
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(value)
+    return value
+
+
+def _maybe_number(value: object) -> int | None:
+    """Check a version number the server sent, or its absence.
+
+    Parameters
+    ----------
+    value
+        The decoded value.
+
+    Returns
+    -------
+    int or None
+        `value`.
+    """
+    return None if value is None else _number(value)
+
+
+def _maybe_text(value: object) -> str | None:
+    """Check a text the server sent, or its absence.
+
+    Parameters
+    ----------
+    value
+        The decoded value.
+
+    Returns
+    -------
+    str or None
+        `value`.
+
+    Raises
+    ------
+    TypeError
+        If it is neither text nor null.
+    """
+    if value is None or isinstance(value, str):
+        return value
+    raise TypeError(value)
+
+
+def pointer_from_json(data: object) -> ModelPointer:
+    """Build a `ModelPointer` from the platform API's JSON body.
+
+    Parameters
+    ----------
+    data
+        The decoded `ModelPointerOut` or `ModelPointerDetailOut` body.
+
+    Returns
+    -------
+    ModelPointer
+        The pointer, with `version_record` when the body has one.
+
+    Raises
+    ------
+    InvalidResponse
+        If a field a pointer always has is missing or has the wrong type.
+    """
+    try:
+        assert isinstance(data, dict)  # nosec B101 -- a non-object takes the error path below
+        record = data.get("version_record")
+        return ModelPointer(
+            pointer=str(data["pointer"]),
+            version=_number(data["version"]),
+            set_at=str(data["set_at"]),
+            commit_sha=str(data["commit_sha"]),
+            deployed_by=_maybe_text(data.get("deployed_by")),
+            project_version_id=_maybe_text(data.get("project_version_id")),
+            version_record=None if record is None else model_version_from_json(record),
         )
     except (AssertionError, KeyError, TypeError, ValueError):
-        raise InvalidResponse(_ODD.format(what="a model")) from None
+        raise InvalidResponse(_ODD.format(what="a model pointer")) from None
+
+
+def pointer_move_from_json(data: object) -> ModelPointerMove:
+    """Build a `ModelPointerMove` from the platform API's JSON body.
+
+    Parameters
+    ----------
+    data
+        The decoded `ModelPointerMoveOut` body.
+
+    Returns
+    -------
+    ModelPointerMove
+        The move; a `change` this release does not know is kept as it came.
+
+    Raises
+    ------
+    InvalidResponse
+        If a field a move always has is missing or has the wrong type.
+    """
+    try:
+        assert isinstance(data, dict)  # nosec B101 -- a non-object takes the error path below
+        return ModelPointerMove(
+            pointer=str(data["pointer"]),
+            from_version=_maybe_number(data["from"]),
+            to_version=_maybe_number(data["to"]),
+            change=str(data["change"]),
+            at=str(data["at"]),
+            commit_sha=_maybe_text(data.get("commit_sha")),
+            deployed_by=_maybe_text(data.get("deployed_by")),
+            project_version_id=_maybe_text(data.get("project_version_id")),
+        )
+    except (AssertionError, KeyError, TypeError, ValueError):
+        raise InvalidResponse(_ODD.format(what="a model pointer's move")) from None
 
 
 def _training_set(data: dict[str, Any]) -> ModelTrainingSet:
@@ -153,9 +288,33 @@ def model_version_from_json(data: dict[str, Any]) -> ModelVersion:
             params=dict(data.get("params", {})),
             metrics={str(k): float(v) for k, v in data.get("metrics", {}).items()},
             tracked=tracked,
+            pointers=tuple(_text(name) for name in data.get("pointers", [])),
         )
     except (KeyError, TypeError, ValueError, AttributeError):
         raise InvalidResponse(_ODD.format(what="a model version")) from None
+
+
+def _text(value: object) -> str:
+    """Check a name the server sent.
+
+    Parameters
+    ----------
+    value
+        The decoded value.
+
+    Returns
+    -------
+    str
+        `value`.
+
+    Raises
+    ------
+    TypeError
+        If it is not text.
+    """
+    if not isinstance(value, str):
+        raise TypeError(value)
+    return value
 
 
 def _page(response: Any, what: str) -> tuple[builtins.list[Any], str | None]:  # ruff: ignore[any-type]
@@ -318,6 +477,231 @@ class ModelVersions:
         return model_version_from_json(_object(response, "a model version"))
 
 
+class ModelPointers:
+    """The pointers of a model (``champion``, ``challenger``, ...) and every move they made.
+
+    A project sets them in its ``lakana.yaml``; a deploy moves them. Here they are read.
+
+    Parameters
+    ----------
+    transport
+        The shared HTTP transport.
+    artifacts
+        The client's artifacts, whose name handling the routes share.
+    """
+
+    def __init__(self, transport: HttpTransport, artifacts: Artifacts) -> None:
+        self._transport = transport
+        self._artifacts = artifacts
+
+    def _params(self, environment: str, qualified_name: str, pointer: str) -> dict[str, str]:
+        """Build the path parameters that name one pointer.
+
+        Parameters
+        ----------
+        environment
+            The environment name.
+        qualified_name
+            Dot-joined ``"namespace.name"``.
+        pointer
+            The pointer's name.
+
+        Returns
+        -------
+        dict
+            `env`, `path`, `name` and `pointer`.
+        """
+        return {**self._artifacts._path_params(environment, qualified_name), "pointer": pointer}
+
+    def list(
+        self,
+        environment: str,
+        qualified_name: str,
+        *,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> ModelPointerPage:
+        """List one page of the pointers that stand on a model, by name.
+
+        `iter` walks every page.
+
+        Parameters
+        ----------
+        environment
+            The environment name.
+        qualified_name
+            Dot-joined ``"namespace.name"``.
+        limit
+            Most pointers returned (1 to 1,000); `None` leaves it to the server (100).
+        cursor
+            A previous page's `next_cursor`.
+
+        Returns
+        -------
+        ModelPointerPage
+            Each pointer with the version it names and the deploy that set it, and the cursor
+            of the next page (`None` on the last).
+
+        Raises
+        ------
+        lakana.errors.PermissionDenied
+            Without read access to the model (the same whether it exists or not).
+        lakana.errors.NotFound
+            When the name is no model's.
+        lakana.errors.ValidationError
+            For a `cursor` the server did not issue.
+        lakana.errors.InvalidResponse
+            When the answer is not a page of pointers as a Lakana server sends it.
+        """
+        response = self._transport.request(
+            ROUTES["models.pointers.list"],
+            path_params=self._artifacts._path_params(environment, qualified_name),
+            params=query_params(limit=limit, cursor=cursor),
+        )
+        items, next_cursor = _page(response, "the list of model pointers")
+        return ModelPointerPage(
+            items=[pointer_from_json(item) for item in items], next_cursor=next_cursor
+        )
+
+    def iter(
+        self, environment: str, qualified_name: str, *, page_size: int = 100
+    ) -> Iterator[ModelPointer]:
+        """Yield every pointer that stands on a model, by name, fetching pages as needed.
+
+        Parameters
+        ----------
+        environment
+            The environment name.
+        qualified_name
+            Dot-joined ``"namespace.name"``.
+        page_size
+            Pointers per request (1 to 1,000).
+
+        Returns
+        -------
+        Iterator of ModelPointer
+            Each pointer, once.
+        """
+        return every_page(
+            lambda cursor: self.list(environment, qualified_name, limit=page_size, cursor=cursor)
+        )
+
+    def get(self, environment: str, qualified_name: str, pointer: str) -> ModelPointer:
+        """Show one pointer and the version it names.
+
+        Parameters
+        ----------
+        environment
+            The environment name.
+        qualified_name
+            Dot-joined ``"namespace.name"``.
+        pointer
+            The pointer's name, such as ``"champion"``.
+
+        Returns
+        -------
+        ModelPointer
+            The pointer, with `version_record`: the version it names, with its files and
+            record, without features.
+
+        Raises
+        ------
+        lakana.errors.PermissionDenied
+            If you may not read the name.
+        lakana.errors.NotFound
+            If no model has this name, or the pointer does not stand in the environment
+            (`code` ``model_pointer_not_found``).
+        lakana.errors.InvalidResponse
+            If the server's answer is not what a Lakana server sends.
+        """
+        response = self._transport.request(
+            ROUTES["models.pointers.get"],
+            path_params=self._params(environment, qualified_name, pointer),
+        )
+        return pointer_from_json(_object(response, "a model pointer"))
+
+    def history(
+        self,
+        environment: str,
+        qualified_name: str,
+        pointer: str,
+        *,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> ModelPointerMovePage:
+        """List one page of the moves of a pointer, newest first.
+
+        `iter_history` walks every page.
+
+        Parameters
+        ----------
+        environment
+            The environment name.
+        qualified_name
+            Dot-joined ``"namespace.name"``.
+        pointer
+            The pointer's name, such as ``"champion"``.
+        limit
+            Most moves returned (1 to 1,000); `None` leaves it to the server (100).
+        cursor
+            A previous page's `next_cursor`.
+
+        Returns
+        -------
+        ModelPointerMovePage
+            Each move: from and to which version, when, the commit and who; and the cursor of
+            the next page (`None` on the last).
+
+        Raises
+        ------
+        lakana.errors.PermissionDenied
+            Without read access to the model (the same whether it exists or not).
+        lakana.errors.NotFound
+            When the name is no model's, or the pointer never stood in the environment (`code`
+            ``model_pointer_not_found``).
+        lakana.errors.ValidationError
+            For a `cursor` the server did not issue.
+        lakana.errors.InvalidResponse
+            When the answer is not a page of moves as a Lakana server sends it.
+        """
+        response = self._transport.request(
+            ROUTES["models.pointers.history"],
+            path_params=self._params(environment, qualified_name, pointer),
+            params=query_params(limit=limit, cursor=cursor),
+        )
+        items, next_cursor = _page(response, "the moves of a model pointer")
+        return ModelPointerMovePage(
+            items=[pointer_move_from_json(item) for item in items], next_cursor=next_cursor
+        )
+
+    def iter_history(
+        self, environment: str, qualified_name: str, pointer: str, *, page_size: int = 100
+    ) -> Iterator[ModelPointerMove]:
+        """Yield every move of a pointer, newest first, fetching pages as needed.
+
+        Parameters
+        ----------
+        environment
+            The environment name.
+        qualified_name
+            Dot-joined ``"namespace.name"``.
+        pointer
+            The pointer's name.
+        page_size
+            Moves per request (1 to 1,000).
+
+        Returns
+        -------
+        Iterator of ModelPointerMove
+            Each move, once.
+        """
+        return every_page(
+            lambda cursor: self.history(
+                environment, qualified_name, pointer, limit=page_size, cursor=cursor
+            )
+        )
+
+
 class Models:
     """Trained models and their versions, stored in the artifact store.
 
@@ -333,6 +717,8 @@ class Models:
         self._transport = transport
         self._artifacts = artifacts
         self.versions = ModelVersions(transport, artifacts)
+        """Each method takes the environment, then the model's name."""
+        self.pointers = ModelPointers(transport, artifacts)
         """Each method takes the environment, then the model's name."""
 
     # jscpd:ignore-start

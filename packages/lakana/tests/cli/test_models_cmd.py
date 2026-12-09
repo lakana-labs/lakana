@@ -204,3 +204,186 @@ def test_model_version_show_shows_what_it_was_trained_on(tmp_path: Path) -> None
         "dev",
     )
     assert json.loads(as_json.stdout)["features"][0] == {"name": "tenure", "type": "long"}
+
+
+_POINTER: dict[str, Any] = {
+    "pointer": "champion",
+    "version": 2,
+    "set_at": "2026-12-07T12:00:00Z",
+    "commit_sha": "d" * 40,
+    "deployed_by": "ana",
+    "project_version_id": "5c1f2a3b-0000-4000-8000-000000000001",
+}
+_MOVES: list[dict[str, Any]] = [
+    {
+        "pointer": "champion",
+        "from": 1,
+        "to": 2,
+        "change": "moved",
+        "at": "2026-12-07T12:00:00Z",
+        "commit_sha": "d" * 40,
+        "deployed_by": "ana",
+        "project_version_id": None,
+    },
+    {
+        "pointer": "champion",
+        "from": None,
+        "to": 1,
+        "change": "set",
+        "at": "2026-12-06T12:00:00Z",
+        "commit_sha": "e" * 40,
+        "deployed_by": None,
+        "project_version_id": None,
+    },
+]
+
+
+def test_cli_pointer_list_shows_each_pointer_and_pages(tmp_path: Path) -> None:
+    api = FakeApi()
+    api.on("GET", f"{_CHURN}/pointers", json={"items": [_POINTER], "next_cursor": "p-1"})
+    result = invoke(
+        make_state(tmp_path, api), "model", "pointer", "list", "gold.churn_model", "--env", "dev"
+    )
+    assert result.exit_code == 0, result.stderr
+    text = _flat(result.stdout)
+    assert "champion 2 2026-12-07T12:00:00Z" in text
+    assert "d" * 40 in text and "ana" in text
+    assert "More results: lakana model pointer list gold.churn_model --env dev --cursor p-1" in text
+    as_json = invoke(
+        make_state(tmp_path, api),
+        "--output",
+        "json",
+        "model",
+        "pointer",
+        "list",
+        "gold.churn_model",
+        "--env",
+        "dev",
+    )
+    page = json.loads(as_json.stdout)
+    assert (page["items"][0]["pointer"], page["next_cursor"]) == ("champion", "p-1")
+    assert page["items"][0]["version_record"] is None
+
+
+def test_cli_pointer_get_prints_version_and_commit(tmp_path: Path) -> None:
+    api = FakeApi()
+    api.on("GET", f"{_CHURN}/pointers/champion", json={**_POINTER, "version_record": _VERSION})
+    result = invoke(
+        make_state(tmp_path, api),
+        "model",
+        "pointer",
+        "show",
+        "gold.churn_model",
+        "champion",
+        "--env",
+        "dev",
+    )
+    assert result.exit_code == 0, result.stderr
+    text = _flat(result.stdout)
+    assert "version 2" in text
+    assert f"commit_sha {'d' * 40}" in text
+    assert "deployed_by ana" in text
+    assert "auc=0.91" in text and "runs_code True" in text
+    as_json = invoke(
+        make_state(tmp_path, api),
+        "--output",
+        "json",
+        "model",
+        "pointer",
+        "show",
+        "gold.churn_model",
+        "champion",
+        "--env",
+        "dev",
+    )
+    body = json.loads(as_json.stdout)
+    assert (body["version"], body["version_record"]["format"]) == (2, "pickle")
+    api.on(
+        "GET",
+        f"{_CHURN}/pointers/shadow",
+        status=404,
+        json={
+            "detail": "gold.churn_model has no pointer `shadow` in dev.",
+            "type": "NotFoundError",
+            "code": "model_pointer_not_found",
+        },
+    )
+    missing = invoke(
+        make_state(tmp_path, api),
+        "model",
+        "pointer",
+        "show",
+        "gold.churn_model",
+        "shadow",
+        "--env",
+        "dev",
+    )
+    assert missing.exit_code == 6
+    assert "gold.churn_model has no pointer `shadow` in dev." in missing.stderr
+
+
+def test_cli_pointer_history_lists_every_move(tmp_path: Path) -> None:
+    api = FakeApi()
+    api.on(
+        "GET", f"{_CHURN}/pointers/champion/history", json={"items": _MOVES, "next_cursor": "h-1"}
+    )
+    result = invoke(
+        make_state(tmp_path, api),
+        "model",
+        "pointer",
+        "history",
+        "gold.churn_model",
+        "champion",
+        "--env",
+        "dev",
+        "--limit",
+        "2",
+    )
+    assert result.exit_code == 0, result.stderr
+    text = _flat(result.stdout)
+    assert "2026-12-07T12:00:00Z moved 1 2" in text
+    assert "2026-12-06T12:00:00Z set 1" in text
+    assert (
+        "More results: lakana model pointer history gold.churn_model champion --env dev "
+        "--limit 2 --cursor h-1"
+    ) in text
+    assert api.requests[-1].url.params["limit"] == "2"
+    as_json = invoke(
+        make_state(tmp_path, api),
+        "--output",
+        "json",
+        "model",
+        "pointer",
+        "history",
+        "gold.churn_model",
+        "champion",
+        "--env",
+        "dev",
+    )
+    page = json.loads(as_json.stdout)
+    assert [(m["from"], m["to"], m["change"]) for m in page["items"]] == [
+        (1, 2, "moved"),
+        (None, 1, "set"),
+    ]
+    assert page["next_cursor"] == "h-1"
+
+
+def test_cli_version_list_shows_pointers(tmp_path: Path) -> None:
+    api = FakeApi()
+    older = {**_VERSION, "version": 1, "pointers": ["challenger", "shadow"]}
+    api.on(
+        "GET",
+        f"{_CHURN}/versions",
+        json={"items": [{**_VERSION, "pointers": ["champion"]}, older], "next_cursor": None},
+    )
+    result = invoke(
+        make_state(tmp_path, api), "model", "version", "list", "gold.churn_model", "--env", "dev"
+    )
+    assert result.exit_code == 0, result.stderr
+    text = _flat(result.stdout)
+    assert "pointers" in text
+    assert "2 champion" in text
+    assert "1 challenger, shadow" in text
+    api.on("GET", _CHURN, json={**_MODEL, "pointers": {"champion": 2}})
+    shown = invoke(make_state(tmp_path, api), "model", "show", "gold.churn_model", "--env", "dev")
+    assert '"champion": 2' in _flat(shown.stdout)

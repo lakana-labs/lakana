@@ -4737,3 +4737,75 @@ def test_0100_on_postgres() -> None:
             assert conn.execute(constraints).all() == []
             assert conn.execute(column).all() == []
         engine.dispose()
+
+
+def test_0101_on_postgres() -> None:
+    """0101 numbers a pointer's periods and adds who ended one; a downgrade drops both.
+
+    Of two rows set at one time, the closed one is numbered first, whatever their ids.
+    """
+    revision_0100 = "c419648d1da8"
+    revision_0101 = "7e2b9d4c1a35"
+    constraints = sqlalchemy.text(
+        "SELECT constraint_name, constraint_type FROM information_schema.table_constraints"
+        " WHERE table_name = 'ml_model_pointers' AND constraint_name IN"
+        " ('fk_ml_model_pointers_replaced_by_principal_principals',"
+        " 'uq_ml_model_pointers_artifact_id_pointer_seq') ORDER BY constraint_name"
+    )
+    columns = sqlalchemy.text(
+        "SELECT column_name, data_type, is_nullable FROM information_schema.columns"
+        " WHERE table_name = 'ml_model_pointers'"
+        " AND column_name IN ('seq', 'replaced_by_principal') ORDER BY column_name"
+    )
+    with PostgresContainer("postgres:16", driver="pg8000") as pg:
+        url = pg.get_connection_url()
+        migrate.upgrade(url, revision_0100)
+        engine = sqlalchemy.create_engine(url)
+        with engine.connect() as conn:
+            assert conn.execute(columns).all() == []
+        artifact = uuid.uuid4()
+        at = datetime(2026, 12, 7, 13, tzinfo=UTC)
+        with engine.begin() as conn:
+            # The seeding is about these rows; their model, environment and job version are not
+            # needed, so the foreign keys are switched off for the insert only.
+            conn.execute(sqlalchemy.text("SET LOCAL session_replication_role = replica"))
+            for row_id, replaced in (
+                (uuid.UUID(int=0), None),
+                (uuid.UUID(int=2**128 - 1), at),
+            ):
+                conn.execute(
+                    sqlalchemy.text(
+                        "INSERT INTO ml_model_pointers (id, environment_id, artifact_id, pointer,"
+                        " version, job_version_id, commit_sha, set_at, replaced_at) VALUES"
+                        " (:id, :e, :a, 'champion', 1, :j, 'abc', :at, :replaced)"
+                    ),
+                    {
+                        "id": row_id,
+                        "e": uuid.uuid4(),
+                        "a": artifact,
+                        "j": uuid.uuid4(),
+                        "at": at,
+                        "replaced": replaced,
+                    },
+                )
+        migrate.upgrade(url, revision_0101)
+        assert _alembic_version(engine) == revision_0101
+        with engine.connect() as conn:
+            numbered = conn.execute(
+                sqlalchemy.text("SELECT seq, replaced_at FROM ml_model_pointers ORDER BY seq")
+            ).all()
+            assert [(r[0], r[1] is None) for r in numbered] == [(1, False), (2, True)]
+            assert [tuple(r) for r in conn.execute(columns)] == [
+                ("replaced_by_principal", "uuid", "YES"),
+                ("seq", "integer", "NO"),
+            ]
+            assert [tuple(r) for r in conn.execute(constraints)] == [
+                ("fk_ml_model_pointers_replaced_by_principal_principals", "FOREIGN KEY"),
+                ("uq_ml_model_pointers_artifact_id_pointer_seq", "UNIQUE"),
+            ]
+        migrate.downgrade(url, revision_0100)
+        assert _alembic_version(engine) == revision_0100
+        with engine.connect() as conn:
+            assert conn.execute(columns).all() == []
+            assert conn.execute(constraints).all() == []
+        engine.dispose()

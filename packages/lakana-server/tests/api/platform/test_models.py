@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import pytest
@@ -12,7 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from lakana_core.models import Environment, QueryRun
+from lakana_core.models import Environment, MlModelPointer, Principal, QueryRun, Table
 from lakana_core.models.query_run import QueryOrigin, QueryRunStatus
 from tests.conftest import AUTH_HEADER
 from tests.server_test_helpers import (
@@ -352,6 +353,7 @@ def test_a_model_version_is_shown_with_its_record(trained: TestClient) -> None:
         "latest_format": "pickle",
         "runs_code_versions": 1,
         "defined_by": None,
+        "pointers": {},
     }
     page = trained.get(f"{_ENV}/models", headers=AUTH_HEADER).json()
     assert ([m["name"] for m in page["items"]], page["next_cursor"]) == (["churn"], None)
@@ -510,3 +512,202 @@ def test_a_limit_above_1000_is_refused(trained: TestClient, path: str) -> None:
     refused = trained.get(f"{_ENV}{path}?limit=1001", headers=AUTH_HEADER)
     assert refused.status_code == 422
     assert refused.json()["code"] == "invalid_request"
+
+
+_T0 = datetime(2026, 12, 7, 12, tzinfo=UTC)
+
+
+def _point(
+    client: TestClient,
+    pointer: str,
+    version: int,
+    set_at: datetime,
+    *,
+    replaced_at: datetime | None = None,
+    sha: str = "b" * 40,
+    seq: int = 1,
+    set_by: uuid.UUID | None = None,
+    replaced_by: uuid.UUID | None = None,
+) -> uuid.UUID:
+    """Store one period of a pointer of `models.churn`, as a deploy writes it.
+
+    Parameters
+    ----------
+    client
+        The test client.
+    pointer
+        The pointer.
+    version
+        The version it names.
+    set_at
+        When it was set.
+    replaced_at
+        When it was replaced; open when `None`.
+    sha
+        The commit that set it.
+    seq
+        Its place in the pointer's history.
+    set_by
+        The project version that set it; a new id when `None`.
+    replaced_by
+        The project version that replaced it.
+
+    Returns
+    -------
+    uuid.UUID
+        The project version that set it.
+    """
+    app = cast("FastAPI", client.app)
+    job_version_id = set_by or uuid.uuid4()
+    with Session(app.state.engine) as session:
+        env_id = session.scalars(select(Environment.id).where(Environment.name == "dev")).one()
+        artifact_id = session.scalars(select(Table.id).where(Table.name == "churn")).one()
+        admin = session.scalars(select(Principal.id).where(Principal.name == "admin")).one()
+        session.add(
+            MlModelPointer(
+                id=uuid.uuid4(),
+                environment_id=env_id,
+                artifact_id=artifact_id,
+                pointer=pointer,
+                seq=seq,
+                version=version,
+                job_version_id=job_version_id,
+                commit_sha=sha,
+                deployed_by=admin,
+                set_at=set_at,
+                replaced_at=replaced_at,
+                replaced_by=replaced_by,
+                replaced_by_principal=admin if replaced_at is not None else None,
+            )
+        )
+        session.commit()
+    return job_version_id
+
+
+@pytest.fixture
+def pointed(trained: TestClient) -> TestClient:
+    """Provide a client whose `models.churn` has versions 1 and 2, `champion` moved 1 → 2.
+
+    Parameters
+    ----------
+    trained
+        The client with version 1.
+
+    Returns
+    -------
+    TestClient
+        The same client; `challenger` names 1.
+    """
+    assert _commit_version(trained, _trainer(trained))["version"] == 2
+    moved = uuid.uuid4()
+    later = _T0 + timedelta(hours=1)
+    _point(trained, "champion", 1, _T0, replaced_at=later, sha="a" * 40, replaced_by=moved)
+    _point(trained, "champion", 2, later, seq=2, set_by=moved)
+    _point(trained, "challenger", 1, later, set_by=moved)
+    return trained
+
+
+def test_pointers_are_listed_with_their_deploy(pointed: TestClient) -> None:
+    page = pointed.get(f"{_MODELS}/pointers", headers=AUTH_HEADER).json()
+    assert page["next_cursor"] is None
+    assert [
+        (p["pointer"], p["version"], p["commit_sha"], p["deployed_by"]) for p in page["items"]
+    ] == [("challenger", 1, "b" * 40, "admin"), ("champion", 2, "b" * 40, "admin")]
+    assert all(p["project_version_id"] for p in page["items"])
+    assert page["items"][0]["set_at"].startswith("2026-12-07T13:00:00")
+    first = pointed.get(f"{_MODELS}/pointers?limit=1", headers=AUTH_HEADER).json()
+    rest = pointed.get(
+        f"{_MODELS}/pointers",
+        params={"limit": 1, "cursor": first["next_cursor"]},
+        headers=AUTH_HEADER,
+    ).json()
+    assert [p["pointer"] for p in first["items"] + rest["items"]] == ["challenger", "champion"]
+    assert rest["next_cursor"] is None
+    model = pointed.get(_MODELS, headers=AUTH_HEADER).json()
+    assert model["pointers"] == {"challenger": 1, "champion": 2}
+    (listed,) = pointed.get(f"{_ENV}/models", headers=AUTH_HEADER).json()["items"]
+    assert listed["pointers"] == {"challenger": 1, "champion": 2}
+
+
+def test_a_pointer_resolves_to_its_version(pointed: TestClient) -> None:
+    body = pointed.get(f"{_MODELS}/pointers/champion", headers=AUTH_HEADER).json()
+    assert (body["pointer"], body["version"], body["deployed_by"]) == ("champion", 2, "admin")
+    record = body["version_record"]
+    assert (record["version"], record["features"], record["pointers"]) == (2, [], ["champion"])
+    assert [f["path"] for f in record["files"]] == ["model.pkl"]
+    missing = pointed.get(f"{_MODELS}/pointers/shadow", headers=AUTH_HEADER)
+    assert missing.status_code == 404
+    assert missing.json()["detail"] == "models.churn has no pointer `shadow` in dev."
+    assert missing.json()["code"] == "model_pointer_not_found"
+    never = pointed.get(f"{_MODELS}/pointers/shadow/history", headers=AUTH_HEADER)
+    assert (never.status_code, never.json()["code"]) == (404, "model_pointer_not_found")
+
+
+def test_history_is_paged_newest_first(pointed: TestClient) -> None:
+    body = pointed.get(f"{_MODELS}/pointers/champion/history", headers=AUTH_HEADER).json()
+    assert body["next_cursor"] is None
+    assert [(m["from"], m["to"], m["change"], m["commit_sha"]) for m in body["items"]] == [
+        (1, 2, "moved", "b" * 40),
+        (None, 1, "set", "a" * 40),
+    ]
+    assert {m["deployed_by"] for m in body["items"]} == {"admin"}
+    first = pointed.get(f"{_MODELS}/pointers/champion/history?limit=1", headers=AUTH_HEADER).json()
+    rest = pointed.get(
+        f"{_MODELS}/pointers/champion/history",
+        params={"limit": 1, "cursor": first["next_cursor"]},
+        headers=AUTH_HEADER,
+    ).json()
+    assert first["items"] + rest["items"] == body["items"]
+    assert rest["next_cursor"] is None
+    refused = pointed.get(f"{_MODELS}/pointers/champion/history?limit=1001", headers=AUTH_HEADER)
+    assert (refused.status_code, refused.json()["code"]) == (422, "invalid_request")
+
+
+@pytest.mark.parametrize("grants", ["none", "environment only"])
+def test_a_reader_without_read_gets_the_same_answer_for_missing_and_existing_pointers(
+    pointed: TestClient, grants: str
+) -> None:
+    caller = _token_for(pointed, "caller", [] if grants == "none" else [_READ_ENV])
+    ghost = _MODELS.replace("churn", "ghost")
+    for suffix in (
+        "/pointers",
+        "/pointers/champion",
+        "/pointers/shadow",
+        "/pointers/champion/history",
+        "/pointers/shadow/history",
+    ):
+        real = pointed.get(_MODELS + suffix, headers=caller)
+        missing = pointed.get(ghost + suffix, headers=caller)
+        assert real.status_code == 403, suffix
+        assert (real.status_code, real.json()["detail"].replace("churn", "x")) == (
+            missing.status_code,
+            missing.json()["detail"].replace("ghost", "x"),
+        ), suffix
+    if grants == "environment only":
+        page = pointed.get(f"{_ENV}/models", headers=caller).json()
+        assert page == {"items": [], "next_cursor": None}
+
+
+def test_versions_carry_their_pointers(pointed: TestClient) -> None:
+    listed = pointed.get(f"{_MODELS}/versions", headers=AUTH_HEADER).json()["items"]
+    assert [(v["version"], v["pointers"]) for v in listed] == [
+        (2, ["champion"]),
+        (1, ["challenger"]),
+    ]
+    for number, named in (("1", ["challenger"]), ("2", ["champion"]), ("current", ["champion"])):
+        got = pointed.get(f"{_MODELS}/versions/{number}", headers=AUTH_HEADER).json()
+        assert got["pointers"] == named, number
+
+
+def test_a_task_token_sees_no_deployer(pointed: TestClient) -> None:
+    reader = bound_task_token(pointed, "gold.scores", {"inputs": {"m": "models.churn"}})
+    (listed, _) = pointed.get(f"{_MODELS}/pointers", headers=reader.headers).json()["items"]
+    assert (listed["deployed_by"], listed["project_version_id"]) == (None, None)
+    assert listed["commit_sha"] == "b" * 40
+    one = pointed.get(f"{_MODELS}/pointers/champion", headers=reader.headers).json()
+    assert (one["deployed_by"], one["project_version_id"]) == (None, None)
+    assert one["version_record"]["run_id"] is None
+    history = pointed.get(f"{_MODELS}/pointers/champion/history", headers=reader.headers).json()[
+        "items"
+    ]
+    assert {(m["deployed_by"], m["project_version_id"]) for m in history} == {(None, None)}
