@@ -156,7 +156,10 @@ from lakana.assets import (
     ASSET_ATTRIBUTE,
     DECIMALS_MODES,
     MAX_BATCH_ROWS,
+    MAX_SHADOWS,
     MIN_BATCH_ROWS,
+    POINTER_PATTERN,
+    RESERVED_POINTERS,
     WRITE_CHOICES,
     AssetSpec,
     _unsafe,
@@ -673,6 +676,46 @@ class ScoringSetRead:
     tables: tuple[str, ...]
     model: str
     columns: tuple[str, ...]
+    versions: dict[int, ScoringSetRead] = field(default_factory=dict)
+    """The read of each version the model input's pointers name, when it names pointers."""
+
+
+@dataclass(frozen=True)
+class PointedVersion:
+    """One version a model input's pointer named when the run was created.
+
+    Parameters
+    ----------
+    pointer
+        The pointer's name.
+    version
+        The version.
+    act
+        Whether its rows are acted on.
+    """
+
+    pointer: str
+    version: int
+    act: bool
+
+
+@dataclass(frozen=True)
+class PredictionsRead:
+    """The columns Lakana adds to a scoring asset's rows.
+
+    Parameters
+    ----------
+    model
+        The parameter of the model input the rows come from.
+    columns
+        ``version``, ``pointer``, ``act`` and ``scored_at`` to its column, for each kept.
+    scored_at
+        The run's time, which every row gets.
+    """
+
+    model: str
+    columns: dict[str, str]
+    scored_at: dt.datetime
 
 
 @dataclass(frozen=True)
@@ -765,6 +808,11 @@ class TaskDescription:
     load_pickle
         The model inputs the project lets the task load when a version is stored with pickle
         (`models.load_pickle`); only a version 7 document has any.
+    models
+        Each model input that names pointers to the versions they named, the acted-on one
+        first; only a version 7 document has any.
+    predictions
+        The columns Lakana adds to the rows; only a version 7 document has them.
     """
 
     server_url: str
@@ -800,6 +848,8 @@ class TaskDescription:
     skops_trusted: tuple[str, ...] = ()
     scoring_sets: dict[str, ScoringSetRead] = field(default_factory=dict)
     load_pickle: tuple[str, ...] = ()
+    models: dict[str, tuple[PointedVersion, ...]] = field(default_factory=dict)
+    predictions: PredictionsRead | None = None
 
 
 def _text(document: dict[str, object], key: str) -> str:
@@ -1413,7 +1463,12 @@ def _scoring_sets(
         raise ValueError(_SCORING_SETS_SHAPE)
     reads: dict[str, ScoringSetRead] = {}
     for parameter, read in raw.items():
-        if not isinstance(read, dict) or set(read) != {"sql", "tables", "model", "columns"}:
+        if not isinstance(read, dict) or set(read) - {"versions"} != {
+            "sql",
+            "tables",
+            "model",
+            "columns",
+        }:
             raise ValueError(_SCORING_SETS_SHAPE)
         sql, model = read["sql"], read["model"]
         tables = _texts(read["tables"], empty=False)
@@ -1430,8 +1485,224 @@ def _scoring_sets(
             or kinds.get(model) != "model"
         ):
             raise ValueError(_SCORING_SETS_SHAPE)
-        reads[parameter] = ScoringSetRead(sql, tables, cast("str", model), columns)
+        versions = _scoring_set_versions(read.get("versions", {}), cast("str", model))
+        reads[parameter] = ScoringSetRead(sql, tables, cast("str", model), columns, versions)
     return reads
+
+
+_VERSIONS_SHAPE = (
+    "task description: a scoring set's versions must map each version's number to "
+    '{"sql": str, "tables": [str, ...], "columns": [str, ...]}'
+)
+_MODELS_SHAPE = (
+    "task description: models must map each model input to its pointers, the acted-on one "
+    'first: [{"pointer": str, "version": int, "act": bool}, ...]'
+)
+_PREDICTIONS_SHAPE = (
+    'task description: predictions must be {"model": <a model input>, "columns": '
+    '{"version" | "pointer" | "act" | "scored_at": str}, "scored_at": <an ISO time with its '
+    "zone>}"
+)
+_PREDICTION_ROLES = frozenset({"version", "pointer", "act", "scored_at"})
+
+
+def _scoring_set_versions(raw: object, model: str) -> dict[int, ScoringSetRead]:
+    """Read a scoring set's ``versions``.
+
+    Parameters
+    ----------
+    raw
+        The decoded value.
+    model
+        The scoring set's model input.
+
+    Returns
+    -------
+    dict
+        Each version's number to its read; empty for ``{}``.
+
+    Raises
+    ------
+    ValueError
+        Unless `raw` maps decimal numbers from 1 to 2147483647 to ``{"sql", "tables",
+        "columns"}`` with a non-empty SQL and at least one table and one column.
+    """
+    if not isinstance(raw, dict):
+        raise ValueError(_VERSIONS_SHAPE)
+    versions: dict[int, ScoringSetRead] = {}
+    for number, read in raw.items():
+        version = _version_number(number)
+        if (
+            version is None
+            or not isinstance(read, dict)
+            or set(read) != {"sql", "tables", "columns"}
+        ):
+            raise ValueError(_VERSIONS_SHAPE)
+        sql = read["sql"]
+        tables = _texts(read["tables"], empty=False)
+        columns = _texts(read["columns"], empty=False)
+        if not isinstance(sql, str) or not sql or tables is None or columns is None:
+            raise ValueError(_VERSIONS_SHAPE)
+        versions[version] = ScoringSetRead(sql, tables, model, columns)
+    return versions
+
+
+def _version_number(value: object) -> int | None:
+    """Read a version's number, as a JSON number or as an object's key.
+
+    Parameters
+    ----------
+    value
+        The decoded value.
+
+    Returns
+    -------
+    int or None
+        The number from 1 to 2147483647; `None` for anything else.
+    """
+    if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 10:
+        value = int(value) if not value.startswith("0") else None
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 2**31 - 1:
+        return None
+    return value
+
+
+def _models(
+    document: dict[str, object], kinds: dict[str, str], versions: dict[str, int]
+) -> dict[str, tuple[PointedVersion, ...]]:
+    """Read the ``models`` of a version 7 document.
+
+    Parameters
+    ----------
+    document
+        The decoded description.
+    kinds
+        Each input's kind.
+    versions
+        Each artifact and model input's version.
+
+    Returns
+    -------
+    dict
+        Each model input that names pointers to their versions; empty without the key.
+
+    Raises
+    ------
+    ValueError
+        If another version carries it, or it does not map model inputs to a list of one acted-on
+        pointer (whose version is the input's) and then at most 15 shadows, each a distinct
+        pointer name with a version.
+    """
+    if "models" not in document:
+        return {}
+    if document["version"] != MODEL_DESCRIPTION_VERSION:
+        raise ValueError("task description: models is for a version 7 document only")
+    raw = document["models"]
+    if not isinstance(raw, dict):
+        raise ValueError(_MODELS_SHAPE)
+    found: dict[str, tuple[PointedVersion, ...]] = {}
+    for parameter, pointed in raw.items():
+        if kinds.get(parameter) != "model" or not isinstance(pointed, list):
+            raise ValueError(_MODELS_SHAPE)
+        if not 1 <= len(pointed) <= MAX_SHADOWS + 1:
+            raise ValueError(_MODELS_SHAPE)
+        named: list[PointedVersion] = []
+        for index, item in enumerate(pointed):
+            if not isinstance(item, dict) or set(item) != {"pointer", "version", "act"}:
+                raise ValueError(_MODELS_SHAPE)
+            pointer, act = item["pointer"], item["act"]
+            version = _version_number(item["version"])
+            if (
+                not isinstance(pointer, str)
+                or POINTER_PATTERN.match(pointer) is None
+                or pointer in RESERVED_POINTERS
+                or act is not (index == 0)
+                or version is None
+                or isinstance(item["version"], str)
+            ):
+                raise ValueError(_MODELS_SHAPE)
+            named.append(PointedVersion(pointer, version, act))
+        if len({item.pointer for item in named}) != len(named):
+            raise ValueError(_MODELS_SHAPE)
+        if versions.get(parameter) != named[0].version:
+            raise ValueError(_MODELS_SHAPE)
+        found[parameter] = tuple(named)
+    return found
+
+
+def _check_scoring_versions(
+    scoring_sets: dict[str, ScoringSetRead], models: dict[str, tuple[PointedVersion, ...]]
+) -> None:
+    """Check that a scoring set has a read for each version its model input's pointers name.
+
+    Parameters
+    ----------
+    scoring_sets
+        The scoring sets.
+    models
+        The pointed model inputs.
+
+    Raises
+    ------
+    ValueError
+        For a scoring set of a pointed model input without a read of one of its versions, or
+        with a read of a version none of its pointers names.
+    """
+    for read in scoring_sets.values():
+        pointed = models.get(read.model)
+        wanted = set() if pointed is None else {item.version for item in pointed}
+        if set(read.versions) != wanted:
+            raise ValueError(_VERSIONS_SHAPE)
+
+
+def _predictions(document: dict[str, object], kinds: dict[str, str]) -> PredictionsRead | None:
+    """Read the ``predictions`` of a version 7 document.
+
+    Parameters
+    ----------
+    document
+        The decoded description.
+    kinds
+        Each input's kind.
+
+    Returns
+    -------
+    PredictionsRead or None
+        The columns; `None` without the key.
+
+    Raises
+    ------
+    ValueError
+        If another version carries it, or it is not a model input, at least one of the four
+        roles to distinct column names, and a time with its zone.
+    """
+    if "predictions" not in document:
+        return None
+    if document["version"] != MODEL_DESCRIPTION_VERSION:
+        raise ValueError("task description: predictions is for a version 7 document only")
+    raw = document["predictions"]
+    if not isinstance(raw, dict) or set(raw) != {"model", "columns", "scored_at"}:
+        raise ValueError(_PREDICTIONS_SHAPE)
+    model, columns, scored_at = raw["model"], raw["columns"], raw["scored_at"]
+    if not isinstance(model, str) or kinds.get(model) != "model":
+        raise ValueError(_PREDICTIONS_SHAPE)
+    if (
+        not isinstance(columns, dict)
+        or not columns
+        or not set(columns) <= _PREDICTION_ROLES
+        or not all(
+            isinstance(name, str) and name and not _unsafe(name) for name in columns.values()
+        )
+        or len(set(columns.values())) != len(columns)
+    ):
+        raise ValueError(_PREDICTIONS_SHAPE)
+    try:
+        at = dt.datetime.fromisoformat(scored_at) if isinstance(scored_at, str) else None
+    except ValueError:
+        at = None
+    if at is None or at.tzinfo is None:
+        raise ValueError(_PREDICTIONS_SHAPE)
+    return PredictionsRead(model, dict(columns), at.astimezone(dt.UTC))
 
 
 def _batches(
@@ -1557,6 +1828,8 @@ def parse_description(text: str) -> TaskDescription:
     writes = _write_fields(document) if document["version"] in (3, 4, 5, 6, 7) else _Writes()
     training_sets = _training_sets(document, inputs)
     scoring_sets = _scoring_sets(document, kinds, training_sets)
+    models = _models(document, kinds, versions)
+    _check_scoring_versions(scoring_sets, models)
     batched, yields = _batches(document, kinds, {**training_sets, **scoring_sets}, writes.write)
     evolve_schema = document.get("evolve_schema", False)
     if not isinstance(evolve_schema, bool):
@@ -1595,6 +1868,8 @@ def parse_description(text: str) -> TaskDescription:
         skops_trusted=_skops_trusted(document),
         scoring_sets=scoring_sets,
         load_pickle=_load_pickle(document),
+        models=models,
+        predictions=_predictions(document, kinds),
     )
 
 

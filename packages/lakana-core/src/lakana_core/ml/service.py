@@ -79,6 +79,7 @@ from lakana_core.models import (
     ArtifactVersion,
     AuditEventType,
     JobVersion,
+    MlModelPointer,
     MlModelVersion,
     QueryRun,
     Run,
@@ -1485,6 +1486,43 @@ def resolve_version(
             ArtifactVersion.version == pin,
             ArtifactVersion.deleted_at.is_(None),
         )
+    )
+
+
+def pointer_at(session: Session, artifact_id: uuid.UUID, pointer: str, at: datetime) -> int | None:
+    """Read the version a pointer named at a moment: the one place a pointer becomes a version.
+
+    A run reads its pointers as they stood when it was created, so a deploy that moves one
+    while the run is in progress does not change what the run's later tasks load. Authorizes
+    nothing and is for the worker only, as `resolve_version`.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    artifact_id
+        The model's artifact.
+    pointer
+        The pointer's name.
+    at
+        The moment, such as the run's creation.
+
+    Returns
+    -------
+    int or None
+        The version of the pointer's row set at or before `at` and not replaced by then;
+        `None` when the pointer did not stand then.
+    """
+    return session.scalar(
+        select(MlModelPointer.version)
+        .where(
+            MlModelPointer.artifact_id == artifact_id,
+            MlModelPointer.pointer == pointer,
+            MlModelPointer.set_at <= at,
+            (MlModelPointer.replaced_at.is_(None)) | (MlModelPointer.replaced_at > at),
+        )
+        .order_by(MlModelPointer.set_at.desc())
+        .limit(1)
     )
 
 

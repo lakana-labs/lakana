@@ -60,6 +60,7 @@ from lakana_core.ml.service import (
     NOT_A_MODEL,
     MlModelService,
     model_record,
+    pointer_at,
     resolve_version,
 )
 from lakana_core.models import (
@@ -1499,6 +1500,34 @@ def test_a_model_input_resolves_its_own_runs_version_else_current(session: Sessi
     stored_model_version(session, "dev", "gold.m", 3, deleted=True)
     assert resolve_version(session, "dev", "gold.m", pin=None, run_id=uuid.uuid4()) == 2
     assert resolve_version(session, "dev", "gold.none", pin=None, run_id=uuid.uuid4()) is None
+
+
+def test_a_pointer_resolves_as_it_stood_at_a_moment(session: Session) -> None:
+    """Each row of a pointer's history answers for the moments it stood."""
+    artifact = stored_model_version(session, "dev", "gold.m", 1)
+    stored_model_version(session, "dev", "gold.m", 2)
+    environment = session.scalars(select(Environment.id).where(Environment.name == "dev")).one()
+    first, moved = datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 2, 1, tzinfo=UTC)
+    for version, set_at, replaced_at in ((1, first, moved), (2, moved, None)):
+        session.add(
+            MlModelPointer(
+                id=uuid.uuid4(),
+                environment_id=environment,
+                artifact_id=artifact,
+                pointer="champion",
+                version=version,
+                job_version_id=uuid.uuid4(),
+                commit_sha="f" * 40,
+                set_at=set_at,
+                replaced_at=replaced_at,
+            )
+        )
+    session.commit()
+    assert pointer_at(session, artifact, "champion", first - timedelta(seconds=1)) is None
+    assert pointer_at(session, artifact, "champion", first) == 1
+    assert pointer_at(session, artifact, "champion", moved - timedelta(seconds=1)) == 1
+    assert pointer_at(session, artifact, "champion", moved) == 2
+    assert pointer_at(session, artifact, "challenger", moved) is None
 
 
 def test_a_pinned_input_reads_that_version(session: Session) -> None:

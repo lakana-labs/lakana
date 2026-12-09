@@ -128,6 +128,7 @@ from lakana_core.models import (
     EnvironmentDeployment,
     IncrementalFileRead,
     JobVersion,
+    MlModelPointer,
     MlModelVersion,
     Namespace,
     PackageIndex,
@@ -205,6 +206,8 @@ from lakana_worker.runners import (
     DockerRunner,
     FeatureColumns,
     LocalProcessRunner,
+    PointedModel,
+    Predictions,
     PythonTask,
     RunOutcome,
     ScoringSetRead,
@@ -9938,6 +9941,252 @@ def test_a_deleted_pin_fails_in_words(py: PyWorld) -> None:
         "version that exists and deploy"
     )
     assert py.runner.tasks == []
+
+
+_FAR = datetime(2999, 1, 1, tzinfo=UTC)
+
+
+def _point(
+    py: PyWorld,
+    pointer: str,
+    version: int,
+    *,
+    set_at: datetime = datetime(2020, 1, 1, tzinfo=UTC),
+    replaced_at: datetime | None = None,
+) -> None:
+    """Store one row of a pointer of `models.churn` in `dev`.
+
+    Parameters
+    ----------
+    py
+        The world.
+    pointer
+        The pointer.
+    version
+        The version it names.
+    set_at
+        When it was set.
+    replaced_at
+        When a later deploy moved it; `None` while it stands.
+    """
+    with py.world.session() as session:
+        environment_id = session.scalars(
+            select(Environment.id).where(Environment.name == "dev")
+        ).one()
+        artifact_id = session.scalars(select(ArtifactVersion.artifact_id)).first()
+        assert artifact_id is not None
+        session.add(
+            MlModelPointer(
+                id=uuid.uuid4(),
+                environment_id=environment_id,
+                artifact_id=artifact_id,
+                pointer=pointer,
+                version=version,
+                job_version_id=uuid.uuid4(),
+                commit_sha="f" * 40,
+                set_at=set_at,
+                replaced_at=replaced_at,
+            )
+        )
+        session.commit()
+
+
+def _train_version_on(py: PyWorld, version: int, training: list[dict[str, Any]]) -> None:
+    """Change the training record of one version of `models.churn`.
+
+    Parameters
+    ----------
+    py
+        The world.
+    version
+        The version.
+    training
+        Its `training_json`.
+    """
+    with py.world.session() as session:
+        row = session.scalars(select(MlModelVersion).where(MlModelVersion.version == version)).one()
+        row.training_json = training
+        session.commit()
+
+
+_SHADOWING = {"model": {"act": "champion", "version": None, "shadow": ["challenger"]}}
+
+
+def test_a_pointer_resolves_as_it_stood_when_the_run_was_created(py: PyWorld) -> None:
+    """A deploy that moves the pointer after the run was created changes nothing it loads."""
+    _model_version(py, count=3)
+    _point(py, "champion", 1, replaced_at=_FAR)
+    _point(py, "champion", 2, set_at=_FAR)
+    _point(py, "old", 3, replaced_at=datetime(2021, 1, 1, tzinfo=UTC))
+    py.deploy(
+        entry={
+            **_SCORING_ENTRY,
+            "model_selectors": {"model": {"act": "champion", "version": None, "shadow": []}},
+        }
+    )
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert dict(task.input_versions) == {"model": 1}
+    assert dict(task.models) == {"model": (PointedModel("champion", 1, True),)}
+    assert task.predictions is None
+
+
+def test_a_shadow_task_gets_the_new_description_keys(py: PyWorld) -> None:
+    _model_version(py, count=2)
+    _point(py, "champion", 2)
+    _point(py, "challenger", 1)
+    columns = {"version": "v", "pointer": "p", "act": "a", "scored_at": None}
+    py.deploy(
+        entry={
+            **_SCORING_ENTRY,
+            "model_selectors": _SHADOWING,
+            "predictions": {"model": "model", "columns": columns},
+        }
+    )
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert dict(task.input_versions) == {"model": 2}
+    assert dict(task.models) == {
+        "model": (PointedModel("champion", 2, True), PointedModel("challenger", 1, False))
+    }
+    assert task.predictions == Predictions(
+        "model", {"version": "v", "pointer": "p", "act": "a"}, _run_time(py)
+    )
+
+
+def test_an_unset_act_pointer_fails_in_words(py: PyWorld) -> None:
+    _model_version(py)
+    _point(py, "challenger", 1)
+    py.deploy(entry={**_SCORING_ENTRY, "model_selectors": _SHADOWING})
+    task, message = _fails(py, py.engine(_refused))
+    assert (task.status, task.failure_code) == (TaskStatus.FAILED, "upstream_missing")
+    assert message == (
+        "models.churn has no pointer `champion` in dev; set it under "
+        "environments.dev.models.pointers in the lakana.yaml of the repository that trains it, "
+        "and deploy that repository"
+    )
+    assert py.runner.tasks == []
+
+
+def test_a_pointed_version_deleted_since_fails_in_words(py: PyWorld) -> None:
+    _model_version(py)
+    _point(py, "champion", 1)
+    _point(py, "challenger", 4)
+    py.deploy(entry={**_SCORING_ENTRY, "model_selectors": _SHADOWING})
+    task, message = _fails(py, py.engine(_refused))
+    assert task.failure_code == "code_changed"
+    assert message == (
+        "models.churn version 4, which pointer `challenger` names in dev, was deleted; set the "
+        "pointer to a version that exists and deploy"
+    )
+
+
+def test_an_unset_shadow_pointer_is_skipped_with_a_log_line(
+    py: PyWorld, caplog: pytest.LogCaptureFixture
+) -> None:
+    _model_version(py)
+    _point(py, "champion", 1)
+    py.deploy(entry={**_SCORING_ENTRY, "model_selectors": _SHADOWING})
+    engine = py.engine(_refused)
+    with caplog.at_level(logging.INFO, logger="lakana_worker.python_tasks"):
+        run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert dict(task.models) == {"model": (PointedModel("champion", 1, True),)}
+    assert any(
+        "scores models.churn without pointer challenger" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_each_pointer_gets_its_versions_scoring_set(py: PyWorld) -> None:
+    """The challenger takes one feature, and a table the champion was not trained on."""
+    _spine(py, None)
+    _feature_table(py, "score", "plan_price")
+    _model_version(py, count=2)
+    extra = {"table": "bronze.extra", "key": ["customer_id"], "time": None, "columns": ["x"]}
+    trained = [{**_TRAINED_ON[0], "tables": [*_TRAINED_ON[0]["tables"], extra]}]
+    _train_version_on(py, 2, trained)
+    with py.world.session() as session:
+        row = session.scalars(select(MlModelVersion).where(MlModelVersion.version == 2)).one()
+        row.features_json = [{"name": "score", "type": "double"}, {"name": "x", "type": "double"}]
+        session.commit()
+    _point(py, "champion", 1)
+    _point(py, "challenger", 2)
+    scoring = {
+        "rows": {
+            "spine": "bronze.spine",
+            "time": None,
+            "model": "model",
+            "features": [_FEATS_JOIN],
+            "pointed": ["bronze.extra"],
+        }
+    }
+    py.deploy(entry={**_SCORING_ENTRY, "scoring_sets": scoring, "model_selectors": _SHADOWING})
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    at = _run_time(py)
+    both = FeatureJoin("bronze.feats", ("customer_id",), "day", ("score", "plan_price"))
+    one = FeatureJoin("bronze.feats", ("customer_id",), "day", ("score",))
+    other = FeatureJoin("bronze.extra", ("customer_id",), None, ("x",))
+    champion = ScoringSetRead(
+        point_in_time_sql("bronze.spine", "", (both,), at=at),
+        ("bronze.feats", "bronze.spine"),
+        "model",
+        ("score", "plan_price"),
+    )
+    challenger = ScoringSetRead(
+        point_in_time_sql("bronze.spine", "", (one, other), at=at),
+        ("bronze.extra", "bronze.feats", "bronze.spine"),
+        "model",
+        ("score", "x"),
+    )
+    read = task.scoring_sets["rows"]
+    assert dataclasses.replace(read, versions={}) == champion
+    assert dict(read.versions) == {1: champion, 2: challenger}
+
+
+def test_a_moved_pointer_with_an_unfrozen_table_fails_in_words(py: PyWorld) -> None:
+    """Another repository moved the challenger to a version on a table this deploy never froze."""
+    _spine(py, None)
+    _feature_table(py, "score", "plan_price")
+    _model_version(py, count=2)
+    extra = {"table": "bronze.extra", "key": ["customer_id"], "time": None, "columns": ["x"]}
+    _train_version_on(py, 2, [{**_TRAINED_ON[0], "tables": [*_TRAINED_ON[0]["tables"], extra]}])
+    with py.world.session() as session:
+        row = session.scalars(select(MlModelVersion).where(MlModelVersion.version == 2)).one()
+        row.features_json = [{"name": "score", "type": "double"}, {"name": "x", "type": "double"}]
+        session.commit()
+    _point(py, "champion", 1)
+    _point(py, "challenger", 2)
+    _scoring(py, model_selectors=_SHADOWING)
+    task, message = _fails(py, py.engine(_refused))
+    assert task.failure_code == "code_changed"
+    assert message == (
+        "models.churn version 2 was trained on bronze.extra, which this deploy of gold.scores "
+        "does not read; deploy the repository of gold.scores again so that its scoring set reads "
+        "the features of this version"
+    )
+
+
+def test_a_task_without_pointers_keeps_its_description(py: PyWorld) -> None:
+    _model_version(py)
+    _point(py, "champion", 1)
+    py.deploy(entry=_SCORING_ENTRY)
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert dict(task.input_versions) == {"model": 1}
+    assert task.models == {} and task.predictions is None
+
+
+def test_damaged_prediction_columns_make_the_asset_unrunnable(py: PyWorld) -> None:
+    py.deploy(entry={**_SCORING_ENTRY, "predictions": {"model": "model"}})
+    task, message = _fails(py, py.engine(_refused))
+    assert task.failure_code == "code_changed"
+    assert message.startswith("the project version's inputs for gold.scores are not a mapping")
 
 
 def test_a_model_input_without_a_version_says_what_to_run(py: PyWorld) -> None:

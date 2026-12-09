@@ -76,7 +76,7 @@ from lakana_core.errors import (
 from lakana_core.identifiers import TableRef
 from lakana_core.identity.task_tokens import TaskTokenService
 from lakana_core.kept_mark import KeptSeen
-from lakana_core.ml.service import model_record, resolve_version
+from lakana_core.ml.service import model_record, pointer_at, resolve_version
 from lakana_core.models import (
     LIVE_ENVIRONMENT,
     Connection,
@@ -115,6 +115,7 @@ from lakana_core.projects.manifest import (
     entry_input_kinds,
     entry_model_selectors,
     entry_output,
+    entry_predictions,
     entry_scoring_sets,
     entry_training_sets,
     entry_yields,
@@ -176,6 +177,8 @@ from lakana_worker.runners import (
     CodeUnpackError,
     CodeUnpackFailed,
     FeatureColumns,
+    PointedModel,
+    Predictions,
     PythonTask,
     Runner,
     RunOutcome,
@@ -313,6 +316,17 @@ PIN_GONE = (
     "a version that exists and deploy"
 )
 """Why a pinned model input whose version is gone fails (code changed)."""
+POINTER_NOT_SET = (
+    "{name} has no pointer `{pointer}` in {env}; set it under environments.{env}.models.pointers "
+    "in the lakana.yaml of the repository that trains it, and deploy that repository"
+)
+"""Why a task whose acted-on pointer did not stand when its run was created fails (upstream
+missing) [D3]."""
+POINTER_VERSION_GONE = (
+    "{name} version {version}, which pointer `{pointer}` names in {env}, was deleted; set the "
+    "pointer to a version that exists and deploy"
+)
+"""Why a task whose pointer names a version deleted since fails (code changed)."""
 SCORING_TABLE_NOT_DEPLOYED = (
     "{name} version {version} was trained on {table}, which this deploy of {asset} does not read; "
     "deploy the repository of {asset} again so that its scoring set reads the features of this "
@@ -651,6 +665,83 @@ def _record_of(
     ref = TableRef.from_dotted(environment, name)
     table_id = resolve_table_id(session, environment, ref.namespace.joined(), ref.name)
     return None if table_id is None else model_record(session, table_id, version)
+
+
+def _resolve_pointers(
+    session: Session, environment: str, name: str, selector: ModelSelector, run: Run
+) -> tuple[tuple[PointedModel, ...], dict[int, MlModelVersion]]:
+    """Turn a model input's pointers into versions as they stood when the run was created.
+
+    Parameters
+    ----------
+    session
+        The supervisor's session.
+    environment
+        Environment name.
+    name
+        The model's dotted name; the run principal may read it.
+    selector
+        The model input's selector, with `act`.
+    run
+        The run.
+
+    Returns
+    -------
+    tuple
+        The versions, the acted-on pointer's first and then the shadows in their order (a
+        shadow that did not stand is left out, with a log line), and each version's record.
+
+    Raises
+    ------
+    TaskFailure
+        Permanent: `POINTER_NOT_SET` (upstream missing) for an acted-on pointer that did not
+        stand, `POINTER_VERSION_GONE` (code changed) for a version deleted since, and
+        `VERSION_NOT_A_MODEL` (upstream missing) for one without a model record.
+    """
+    ref = TableRef.from_dotted(environment, name)
+    table_id = resolve_table_id(session, environment, ref.namespace.joined(), ref.name)
+    named: list[PointedModel] = []
+    records: dict[int, MlModelVersion] = {}
+    for pointer in selector.pointers():
+        act = pointer == selector.act
+        version = (
+            None if table_id is None else pointer_at(session, table_id, pointer, run.created_at)
+        )
+        if version is None:
+            if act:
+                raise TaskFailure(
+                    FailureKind.PERMANENT,
+                    POINTER_NOT_SET.format(name=name, pointer=pointer, env=environment),
+                    FailureCode.UPSTREAM_MISSING,
+                )
+            logger.info(
+                "Run %s scores %s without pointer %s: %s did not set it when the run was created.",
+                run.id,
+                name,
+                pointer,
+                environment,
+            )
+            continue
+        if version not in records:
+            live = resolve_version(session, environment, name, pin=version, run_id=run.id)
+            if live is None:
+                raise TaskFailure(
+                    FailureKind.PERMANENT,
+                    POINTER_VERSION_GONE.format(
+                        name=name, version=version, pointer=pointer, env=environment
+                    ),
+                    FailureCode.CODE_CHANGED,
+                )
+            record = _record_of(session, environment, name, version)
+            if record is None:
+                raise TaskFailure(
+                    FailureKind.PERMANENT,
+                    VERSION_NOT_A_MODEL.format(name=name, version=version),
+                    FailureCode.UPSTREAM_MISSING,
+                )
+            records[version] = record
+        named.append(PointedModel(pointer, version, act))
+    return tuple(named), records
 
 
 def _placed_features(
@@ -1024,6 +1115,10 @@ class _Prepared:
         or reads a model.
     scoring_sets
         Parameter → the read of each scoring set, for the model version the task loads.
+    models
+        Model input's parameter → the versions its pointers name, the acted-on one first.
+    predictions
+        The columns Lakana adds to the rows (`entry_predictions`); `None` for none.
     """
 
     environment: str
@@ -1054,6 +1149,8 @@ class _Prepared:
     load_pickle: tuple[str, ...] = ()
     skops_trusted: tuple[str, ...] = ()
     scoring_sets: dict[str, ScoringSetRead] = field(default_factory=dict)
+    models: dict[str, tuple[PointedModel, ...]] = field(default_factory=dict)
+    predictions: Predictions | None = None
 
     @property
     def connections(self) -> dict[str, dict[str, object]]:
@@ -1898,6 +1995,8 @@ class PythonRuntime:
                     skops_trusted=prepared.skops_trusted,
                     scoring_sets=prepared.scoring_sets,
                     load_pickle=prepared.load_pickle,
+                    models=prepared.models,
+                    predictions=prepared.predictions,
                 ),
                 sink,
                 stop,
@@ -2303,7 +2402,14 @@ class PythonRuntime:
             )
         batched, yields = entry_batched(entry), entry_yields(entry)
         scoring_sets, selectors = entry_scoring_sets(entry), entry_model_selectors(entry)
-        if batched is None or yields is None or scoring_sets is None or selectors is None:
+        predictions_read, declared = entry_predictions(entry)
+        if (
+            batched is None
+            or yields is None
+            or scoring_sets is None
+            or selectors is None
+            or not predictions_read
+        ):
             raise TaskFailure(
                 FailureKind.PERMANENT, self._bad_inputs(claimed.asset), FailureCode.CODE_CHANGED
             )
@@ -2381,9 +2487,22 @@ class PythonRuntime:
 
         require_upstreams(session, run, env.name, version, claimed.asset, may_read=may_read)
         records: dict[str, MlModelVersion] = {}
+        pointed: dict[str, tuple[PointedModel, ...]] = {}
+        pointed_records: dict[str, dict[int, MlModelVersion]] = {}
         kinds, versions = self._resolve_inputs(
-            session, may_read, principal, env.name, run.id, inputs, entry, selectors, records
+            session,
+            may_read,
+            principal,
+            env.name,
+            run,
+            inputs,
+            entry,
+            selectors,
+            records,
+            pointed=pointed,
+            pointed_records=pointed_records,
         )
+        at = run.scheduled_for or run.started_at or run.created_at
         catalog = CatalogService(session, StorageResolver(session, engine.key_provider), authz)
         reads = self._training_set_reads(
             catalog, principal, env.name, training_sets, may_read, model=output == "model"
@@ -2396,7 +2515,8 @@ class PythonRuntime:
             scoring_sets,
             records,
             may_read,
-            run.scheduled_for or run.started_at or run.created_at,
+            at,
+            pointed_records,
         )
         models_read = sorted({inputs[p] for p, kind in kinds.items() if kind == "model"})
         ensure_namespaces(session, catalog, principal, env.name, ref.namespace.parts)
@@ -2457,6 +2577,10 @@ class PythonRuntime:
             skops_trusted=models.skops_trusted if output == "model" or models_read else (),
             scoring_sets=scored,
             load_pickle=tuple(name for name in models_read if name in models.load_pickle),
+            models=pointed,
+            predictions=None
+            if declared is None or declared.model is None
+            else Predictions(declared.model, declared.names(), at),
         )
         return prepared, tarball
 
@@ -2629,16 +2753,21 @@ class PythonRuntime:
         may_read: Callable[[str], bool],
         principal: PrincipalRef,
         environment: str,
-        run_id: uuid.UUID,
+        run: Run,
         inputs: dict[str, str],
         entry: Mapping[str, object],
         selectors: Mapping[str, ModelSelector],
         records: dict[str, MlModelVersion],
+        *,
+        pointed: dict[str, tuple[PointedModel, ...]],
+        pointed_records: dict[str, dict[int, MlModelVersion]],
     ) -> tuple[dict[str, str], dict[str, int]]:
         """Check every input's kind against the catalog and pick the artifact and model versions.
 
-        A model input resolves through `resolve_version` (its pin, else as an artifact does) and
-        must have a model record.
+        A model input resolves through `resolve_version` (its pin, else as an artifact does), or
+        through its pointers as they stood when the run was created (`pointer_at`, so one run
+        loads one champion however often a deploy moves it meanwhile), and must have a model
+        record.
 
         The kinds in the manifest were recorded at deploy and may be wrong
         (a producer that had not run, a name another repository claimed since),
@@ -2666,8 +2795,9 @@ class PythonRuntime:
             The run principal, for the message, with the task's run context.
         environment
             Environment name.
-        run_id
-            The run, whose own producer's version wins over the current one.
+        run
+            The run, whose own producer's version wins over the current one, and whose
+            creation fixes what a pointer names.
         inputs
             Parameter → dotted name.
         entry
@@ -2675,7 +2805,14 @@ class PythonRuntime:
         selectors
             Parameter → a model input's version or pointers (`entry_model_selectors`).
         records
-            Filled with each model input's parameter → the training record of its version.
+            Filled with each model input's parameter → the training record of its version (of
+            the acted-on pointer's, for one that names pointers).
+        pointed
+            Filled with each model input that names pointers → the versions they name, the
+            acted-on one first; a shadow pointer that did not stand is left out, with a log
+            line.
+        pointed_records
+            Filled with each model input that names pointers → each version's training record.
 
         Returns
         -------
@@ -2687,8 +2824,10 @@ class PythonRuntime:
         TaskFailure
             Permanent: an input recorded as one kind that is another now, an
             artifact or model input that has no version yet, or one the run principal may
-            not read; a pinned version that is gone (`PIN_GONE`); a model version stored as a
-            plain artifact (`VERSION_NOT_A_MODEL`).
+            not read; a pinned version that is gone (`PIN_GONE`); an acted-on pointer that did
+            not stand (`POINTER_NOT_SET`, upstream missing); a pointed version that is gone
+            (`POINTER_VERSION_GONE`); a model version stored as a plain artifact
+            (`VERSION_NOT_A_MODEL`).
         """
         kinds = entry_input_kinds(entry)
         versions: dict[str, int] = {}
@@ -2718,12 +2857,20 @@ class PythonRuntime:
                         "redeploy so that the asset reads it as a table",
                         FailureCode.CODE_CHANGED,
                     )
-                pin = selectors[parameter].version if parameter in selectors else None
+                selector = selectors.get(parameter)
+                pin = selector.version if selector is not None else None
+                if kinds[parameter] == "model" and selector is not None and selector.act:
+                    named, by_version = _resolve_pointers(session, environment, name, selector, run)
+                    pointed[parameter] = named
+                    pointed_records[parameter] = by_version
+                    records[parameter] = by_version[named[0].version]
+                    versions[parameter] = named[0].version
+                    continue
                 if kinds[parameter] == "model":
-                    version = resolve_version(session, environment, name, pin=pin, run_id=run_id)
+                    version = resolve_version(session, environment, name, pin=pin, run_id=run.id)
                 else:
                     if name not in found:
-                        found[name] = run_input_version(session, environment, name, run_id)
+                        found[name] = run_input_version(session, environment, name, run.id)
                     version = found[name]
                 if version is None and pin is not None:
                     raise TaskFailure(
@@ -2870,14 +3017,16 @@ class PythonRuntime:
         records: Mapping[str, MlModelVersion],
         may_read: Callable[[str], bool],
         at: datetime,
+        pointed_records: Mapping[str, Mapping[int, MlModelVersion]] | None = None,
     ) -> dict[str, ScoringSetRead]:
         """Build each scoring set's read from the training record of the model version loaded.
 
         The version's features, in its order, are placed in the tables its record names; each
-        table must be one the deploy froze for the scoring set (with its key and time), so the
-        token's scope and the lineage stay what the deploy decided, and each column must still
-        be in its table when the run principal may describe it. A spine without `time=` is
-        joined as of the run's time.
+        table must be one the deploy froze for the scoring set (with its key and time, or among
+        the tables of the versions its pointers named then), so the token's scope and the
+        lineage stay what the deploy decided, and each column must still be in its table when
+        the run principal may describe it. A spine without `time=` is joined as of the run's
+        time. A model input that names pointers gets a read per version, in `versions`.
 
         Parameters
         ----------
@@ -2898,11 +3047,14 @@ class PythonRuntime:
             Whether the run principal may read a name.
         at
             The run's time: when it was scheduled, else when it started.
+        pointed_records
+            Model input's parameter → the record of each version its pointers name
+            (`_resolve_inputs`); `None` for none.
 
         Returns
         -------
         dict
-            Parameter → its read.
+            Parameter → its read: the acted-on version's, with each version's in `versions`.
 
         Raises
         ------
@@ -2914,37 +3066,102 @@ class PythonRuntime:
         """
         reads: dict[str, ScoringSetRead] = {}
         for parameter, scoring in scoring_sets.items():
-            record = records[scoring.model_parameter]
-            said = {"name": scoring.model, "version": record.version}
-            placed = _placed_features(record, said)
-            deployed = {join.table: join for join in scoring.features}
-            joins: list[FeatureJoin] = []
-            for table, (key, time, columns) in placed.items():
-                join = deployed.get(table)
-                if join is None or join.key != key or join.time != time:
-                    text = (
-                        SCORING_TABLE_NOT_DEPLOYED.format(**said, table=table, asset=asset)
-                        if may_read(table)
-                        else SCORING_TABLE_HIDDEN.format(**said, asset=asset)
-                    )
-                    raise TaskFailure(FailureKind.PERMANENT, text, FailureCode.CODE_CHANGED)
-                _check_columns_kept(catalog, principal, environment, table, columns, said, may_read)
-                joins.append(FeatureJoin(table, key, time, tuple(columns)))
-            try:
-                sql = point_in_time_sql(
-                    scoring.spine,
-                    scoring.time or "",
-                    joins,
-                    at=None if scoring.time is not None else at,
+            read = PythonRuntime._scoring_set_read(
+                catalog,
+                principal,
+                environment,
+                asset,
+                scoring,
+                records[scoring.model_parameter],
+                may_read,
+                at,
+            )
+            by_version = (pointed_records or {}).get(scoring.model_parameter, {})
+            if by_version:
+                read = dataclasses.replace(
+                    read,
+                    versions={
+                        version: read
+                        if version == records[scoring.model_parameter].version
+                        else PythonRuntime._scoring_set_read(
+                            catalog, principal, environment, asset, scoring, record, may_read, at
+                        )
+                        for version, record in by_version.items()
+                    },
                 )
-            except ValidationError as exc:
-                raise TaskFailure(
-                    FailureKind.PERMANENT, str(exc), FailureCode.QUERY_INVALID
-                ) from exc
-            names = [str(feature.get("name")) for feature in record.features_json]
-            tables = tuple(sorted({scoring.spine, *placed}))
-            reads[parameter] = ScoringSetRead(sql, tables, scoring.model_parameter, tuple(names))
+            reads[parameter] = read
         return reads
+
+    @staticmethod
+    def _scoring_set_read(
+        catalog: CatalogService,
+        principal: PrincipalRef,
+        environment: str,
+        asset: str,
+        scoring: ResolvedScoringSet,
+        record: MlModelVersion,
+        may_read: Callable[[str], bool],
+        at: datetime,
+    ) -> ScoringSetRead:
+        """Build one scoring set's read for one model version (`_scoring_set_reads`).
+
+        Parameters
+        ----------
+        catalog
+            The catalog, as the run principal.
+        principal
+            The run principal.
+        environment
+            Environment name.
+        asset
+            The asset, for the messages.
+        scoring
+            The scoring set the manifest recorded.
+        record
+            The training record of the version.
+        may_read
+            Whether the run principal may read a name.
+        at
+            The run's time.
+
+        Returns
+        -------
+        ScoringSetRead
+            The read, without `versions`.
+
+        Raises
+        ------
+        TaskFailure
+            As `_scoring_set_reads`.
+        """
+        said = {"name": scoring.model, "version": record.version}
+        placed = _placed_features(record, said)
+        deployed = {join.table: join for join in scoring.features}
+        joins: list[FeatureJoin] = []
+        for table, (key, time, columns) in placed.items():
+            join = deployed.get(table)
+            frozen = table in scoring.pointed
+            if not frozen and (join is None or join.key != key or join.time != time):
+                text = (
+                    SCORING_TABLE_NOT_DEPLOYED.format(**said, table=table, asset=asset)
+                    if may_read(table)
+                    else SCORING_TABLE_HIDDEN.format(**said, asset=asset)
+                )
+                raise TaskFailure(FailureKind.PERMANENT, text, FailureCode.CODE_CHANGED)
+            _check_columns_kept(catalog, principal, environment, table, columns, said, may_read)
+            joins.append(FeatureJoin(table, key, time, tuple(columns)))
+        try:
+            sql = point_in_time_sql(
+                scoring.spine,
+                scoring.time or "",
+                joins,
+                at=None if scoring.time is not None else at,
+            )
+        except ValidationError as exc:
+            raise TaskFailure(FailureKind.PERMANENT, str(exc), FailureCode.QUERY_INVALID) from exc
+        names = [str(feature.get("name")) for feature in record.features_json]
+        tables = tuple(sorted({scoring.spine, *placed}))
+        return ScoringSetRead(sql, tables, scoring.model_parameter, tuple(names))
 
     @staticmethod
     def _bad_inputs(asset: str) -> str:
