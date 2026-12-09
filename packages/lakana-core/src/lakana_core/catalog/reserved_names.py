@@ -6,6 +6,10 @@ external table, artifact or asset name like that is refused; one created before 
 working until 1.0.0. The server names each at start-up, with the command that renames it
 (`reserved_names_warning`), so an operator can rename them before they are refused.
 
+A table, view or external table that a deployed project declares under such a name was deployed
+while the name existed, so a run of its asset may create it again, after a rebuild for example;
+the server logs a warning each time (`recreated_warning`).
+
 A model's own tables of params and metrics are Lakana's and are never listed: a name that is a
 model's `tracking_names`, beside the model's artifact in the same namespace.
 """
@@ -21,7 +25,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lakana_core.catalog.legacy_names import KEEPS
-from lakana_core.identifiers import RESERVED_SUFFIX, NamespacePath, shown, unreserved_name
+from lakana_core.identifiers import (
+    RESERVED_SUFFIX,
+    NamespacePath,
+    TableRef,
+    shown,
+    unreserved_name,
+)
 from lakana_core.models import LIVE_ENVIRONMENT, Environment, MlModelVersion, Namespace, Table
 from lakana_core.projects.asset_model import METRICS_SUFFIX, PARAMS_SUFFIX
 
@@ -173,4 +183,26 @@ def reserved_names_warning(session: Session) -> str | None:
         f"its own tables. They still work; a new name like them is refused since "
         f"{RESERVED_SINCE.isoformat()}, and these are refused from {RESERVED_REMOVED_IN}. Rename "
         f"each; a rename keeps {KEEPS}.\n" + "\n".join(lines)
+    )
+
+
+def recreated_warning(ref: TableRef) -> str:
+    """Write the warning logged when a run creates a declared table under a reserved name again.
+
+    Parameters
+    ----------
+    ref
+        The table, view or external table.
+
+    Returns
+    -------
+    str
+        What happened, until when it works, and the command that renames it.
+    """
+    name = ReservedName(ref.environment, ref.namespace.parts, ref.name)
+    return (
+        f"{shown(ref.dotted())} ends in two underscores and a word, which Lakana keeps for its own "
+        f"tables. A run of its asset created it again because the name existed before the rule; "
+        f"from {RESERVED_REMOVED_IN} it is refused. Rename it in its project, in git, or rename "
+        f"the table: {name.command()}"
     )

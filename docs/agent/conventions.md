@@ -762,7 +762,11 @@ bypass it only through `tracking_names`: the deploy checks a model's `<model>__p
 write as `WriteOperation.MODEL_TRACKING`, which the guard allows only on the model's own
 `tracking_names` (`_prepare_table(lakana_table=True)`); never through a flag a request can set. A
 stored name like that is deprecated until 1.0.0 and listed at start-up
-(`lakana_core.catalog.reserved_names`). The request fields that name a new table declare the rule
+(`lakana_core.catalog.reserved_names`). A run of the project that a current deployment declares
+such a name for may create it again, with a warning in the log, since the deploy let it through
+only because it existed: a rebuild of a table, view or external table keeps working
+(`CatalogService._check_new_table_name`; the rebuild itself checks only `check_new_name`). A
+person, a rename and an undrop never take it. The request fields that name a new table declare the rule
 as a JSON Schema `pattern` (`NewTableName`, `RESERVED_SUFFIX_PATTERN`) that pydantic does not
 enforce, so the refusal is the server's sentence with the code `name_reserved`. The `.`
 rule keeps the dotted display form (`gold.sales`) unambiguous: `["a.b"]` and

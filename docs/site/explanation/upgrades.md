@@ -172,7 +172,8 @@ are not affected. `openapi.json` declares the rule as a `pattern` on the fields 
 table.
 
 **Tables you already have keep working until 1.0.0,** which refuses them too: they are read,
-written, listed, dropped, restored and deployed as before. The server lists each one in a warning
+written, listed, dropped, restored, deployed and rebuilt (`lakana table rebuild`) as before; a run
+that creates one again logs a warning with the rename command. The server lists each one in a warning
 in its log at start, with the command that renames it, such as
 `lakana table rename --parts gold orders__v2 --to orders_v2 --env prod`. A rename keeps the
 table's grants, row filters, column masks and history; then rename the asset's file in git, and

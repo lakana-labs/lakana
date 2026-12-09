@@ -2709,11 +2709,11 @@ def test_a_clash_with_a_tracking_name_is_refused(
     """An asset of the project, another repository's asset, or an object in the environment."""
     model = _python("gold.churn", {}, output="model")
     assert _model_issues(session, principal, [model]) == []
-    # An asset of the project that takes the name, which is Lakana's own (#963) as well.
+    # An asset of the project that takes the name: told the clash, not also that the name is
+    # reserved (#963).
     params = dataclasses.replace(make_asset("gold.churn__params", ("bronze.events",)))
     assert _model_issues(session, principal, [model, params]) == [
-        TRACKING_CLASH.format(name="gold.churn__params", what="params", model="gold.churn"),
-        NAME_RESERVED.format(what="Table name", name="churn__params", suggestion="churn_params"),
+        TRACKING_CLASH.format(name="gold.churn__params", what="params", model="gold.churn")
     ]
     # Another repository's asset of that name; and another repository's model, whose tables
     # this project's asset would take.
@@ -2724,8 +2724,7 @@ def test_a_clash_with_a_tracking_name_is_refused(
     deploy_assets(session, "dev", "other", {"gold.risk": {"kind": "python", "output": "model"}})
     risk_params = make_asset("gold.risk__params", ("bronze.events",))
     assert _model_issues(session, principal, [risk_params]) == [
-        "table 'gold.risk__params' is produced by repository 'other' in dev",
-        NAME_RESERVED.format(what="Table name", name="risk__params", suggestion="risk_params"),
+        "table 'gold.risk__params' is produced by repository 'other' in dev"
     ]
 
 
