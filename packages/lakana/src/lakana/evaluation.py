@@ -115,17 +115,13 @@ def _array(values: object) -> pa.Array:
     pyarrow.Array
         The values.
     """
+    to_arrow = getattr(values, "to_arrow", None)
+    if callable(to_arrow):
+        values = to_arrow()
     if isinstance(values, pa.ChunkedArray):
         return values.combine_chunks()
     if isinstance(values, pa.Array):
         return values
-    to_arrow = getattr(values, "to_arrow", None)
-    if callable(to_arrow):
-        converted = to_arrow()
-        if isinstance(converted, pa.ChunkedArray):
-            return converted.combine_chunks()
-        if isinstance(converted, pa.Array):
-            return converted
     return pa.array(values)
 
 

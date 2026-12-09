@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import sys
+from typing import Any
 
 import polars as pl
 import pyarrow as pa
@@ -367,3 +368,43 @@ def test_compare_refuses_columns_that_would_clash() -> None:
     with pytest.raises(ValueError) as caught:
         compare(_scores_frame(), label="churned", prediction=[], task="classification")
     assert str(caught.value) == "prediction= must name at least one column"
+
+
+def test_a_label_with_many_values_names_the_first_eight() -> None:
+    with pytest.raises(ValueError) as caught:
+        evaluate([0.5 * i for i in range(12)], [0.1] * 12, task="classification")
+    assert str(caught.value) == (
+        "label must hold 0 and 1 or true and false for a classification, and holds "
+        "0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5 and 4 more; "
+        'map it to 0 and 1, or use task="regression"'
+    )
+
+
+def test_compare_refuses_column_names_that_are_not_text() -> None:
+    given: Any = ["churn_score", 3]
+    with pytest.raises(ValueError) as caught:
+        compare(
+            _scores_frame(),
+            label="churned",
+            prediction=given,
+            task="classification",
+        )
+    assert str(caught.value) == "prediction= must be a column name or a list of column names"
+
+
+def test_compare_groups_by_view_columns() -> None:
+    frame = _scores_frame()
+    frame = frame.append_column("pointer_view", frame["model_pointer"].cast(pa.string_view()))
+    frame = frame.append_column(
+        "pointer_bytes", frame["model_pointer"].cast(pa.binary()).cast(pa.binary_view())
+    )
+    out = compare(
+        frame,
+        label="churned",
+        prediction="churn_score",
+        by=["pointer_view", "pointer_bytes"],
+        task="classification",
+    )
+    assert out.schema.field("pointer_view").type == pa.string_view()
+    assert sorted(set(out["pointer_view"].to_pylist())) == ["challenger", "champion"]
+    assert set(out["pointer_bytes"].to_pylist()) == {b"challenger", b"champion"}
