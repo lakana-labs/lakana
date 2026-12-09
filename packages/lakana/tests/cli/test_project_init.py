@@ -864,6 +864,21 @@ def test_a_template_name_with_a_colon_is_refused_in_words(tmp_path: Path, name: 
     assert not (tmp_path / "p").exists()
 
 
+def test_a_template_name_that_is_no_template_is_refused_in_words(tmp_path: Path) -> None:
+    """A bare name that is no template says so, and lists the templates there are."""
+    result = invoke(
+        make_state(tmp_path, FakeApi()), "init", str(tmp_path / "p"), "--template", "dbt"
+    )
+
+    assert result.exit_code == 2
+    plain = re.sub(r"\s+", " ", re.sub(r"[│╭╮╰╯─]", " ", result.output))
+    assert (
+        "Invalid value for '--template': 'dbt' is not a template; use one of python, "
+        "ingest-files, ingest-sql, ingest-rest or medallion."
+    ) in plain
+    assert not (tmp_path / "p").exists()
+
+
 def test_the_template_project_test_parses_its_asset(tmp_path: Path) -> None:
     """The project's own test runs green on what the template wrote."""
     invoke(

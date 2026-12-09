@@ -194,9 +194,10 @@ your project:
 - **Table states.** The `state` of a table (`published`, `not_published` or `kept` today) is an
   [open list](#open-lists): a later release may add states, for example for a table that is
   written, checked and published in separate steps.
-- **`429 Too Many Requests` with `Retry-After`** may be the answer of any route of the REST API,
-  for a limit an operator sets. Every route documents it today, though only the sign-in routes
-  have a limit yet; `Retry-After` holds the whole seconds to wait ([What your client should allow
+- **`429 Too Many Requests` with `Retry-After`** may be the answer of any route of the REST API.
+  Every route documents it today, though only the sign-in routes answer it yet, for limits built
+  into Lakana; a later release may add limits to other routes, such as ones an operator sets.
+  `Retry-After` holds the whole seconds to wait ([What your client should allow
   for](rest-api.md#what-your-client-should-allow-for)).
 
 ## What your code should allow for

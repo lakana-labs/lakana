@@ -7,13 +7,15 @@ import enum
 from lakana_core.auth import Action
 
 
+# Custom roles (#443) are not supported yet. A bare role name is Lakana's: these five and any
+# built-in role a later release adds. A custom role will always hold CUSTOM_ROLE_MARK, so the two
+# can never collide, and a built-in role's actions only ever grow (#974).
 class Role(enum.StrEnum):
-    """A named bundle of Actions, so most grants never need to list raw actions.
+    """A built-in role: a named set of actions, so that most grants need not list actions.
 
-    Custom (user-defined) roles are not supported yet (#443). These five are a fixed,
-    server-side constant. A bare role name is Lakana's, today's five and any built-in role added
-    later; a custom role will always hold `CUSTOM_ROLE_MARK` (``team:auditor``), so the two can
-    never collide. A built-in role's actions only ever grow (#974).
+    A later release may add a built-in role, and a role's actions may grow but never shrink. A
+    role name with a colon, such as team:auditor, is kept for custom roles, which Lakana does not
+    have yet.
     """
 
     VIEWER = "VIEWER"

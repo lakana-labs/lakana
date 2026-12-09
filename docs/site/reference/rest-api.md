@@ -94,8 +94,9 @@ releases:
   lists](stability.md#open-lists) that grow in minor releases;
 - treats an error status it does not know by its class (`4xx`: the request, `5xx`: the server);
 - expects `429 Too Many Requests` from any route, and then waits the whole seconds of its
-  `Retry-After` header before it asks again: every route documents it, for a limit an operator
-  sets. Today only the sign-in routes have such a limit;
+  `Retry-After` header before it asks again: every route documents it. Today only the sign-in
+  routes answer it, for limits built into Lakana (some of them settings); a later release may add
+  limits to other routes, such as ones an operator sets;
 - sends only the parameters and fields it needs, and relies on the documented defaults for the
   rest.
 
