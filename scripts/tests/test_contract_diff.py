@@ -267,6 +267,31 @@ def test_an_option_compares_its_default_values_and_requirement() -> None:
     ]
 
 
+def test_a_flag_that_takes_a_value_or_a_value_option_turned_flag_is_breaking() -> None:
+    """`--all --repo x` reads `--repo` as the value of a former flag; the reverse drops a value."""
+    flag = {"lakana x": _cmd(_opt("--all", default=False, flag=True))}
+    valued = {"lakana x": _cmd(_opt("--all", default=False))}
+    assert _breaking(flag, valued, "cli") == ["lakana x: option `--all`: now takes a value"]
+    assert _breaking(valued, flag, "cli") == ["lakana x: option `--all`: now a flag"]
+
+
+def test_an_option_that_can_no_longer_be_repeated_is_breaking() -> None:
+    """`--status a --status b` stops working; gaining `repeatable` is additive."""
+    many = {"lakana x": _cmd(_opt("--status", repeatable=True))}
+    one = {"lakana x": _cmd(_opt("--status"))}
+    assert _breaking(many, one, "cli") == ["lakana x: option `--status`: no longer repeatable"]
+    assert _breaking(one, many, "cli") == []
+    assert _additive(one, many, "cli") == ["lakana x: option `--status`: now repeatable"]
+
+
+def test_an_argument_that_can_no_longer_be_repeated_is_breaking() -> None:
+    """`lakana x a b` stops working when the argument takes one value."""
+    arg = {"name": "names", "kind": "positional", "required": False, "default": None}
+    many = {"lakana x": _cmd(arguments=[{**arg, "repeatable": True}])}
+    one = {"lakana x": _cmd(arguments=[arg])}
+    assert _breaking(many, one, "cli") == ["lakana x: argument `names`: no longer repeatable"]
+
+
 def test_a_moved_or_added_argument_is_compared_by_position() -> None:
     """An argument is typed by position, like a positional parameter."""
     arg = {"kind": "positional", "required": True, "default": None}
@@ -298,6 +323,21 @@ def test_a_removed_setting_is_breaking() -> None:
     assert _breaking(
         {"LAKANA_X": setting}, {"LAKANA_X": {**setting, "type": "path"}}, "settings"
     ) == ["LAKANA_X: type text is now path"]
+
+
+def test_a_setting_renamed_the_documented_way_is_additive() -> None:
+    """`RenamedSetting` keeps the old name read: the old item goes, the new one lists it."""
+    setting = {"type": "text", "default": "x", "required": False, "readers": ["server"]}
+    before = {"LAKANA_OLD": setting}
+    after = {"LAKANA_NEW": {**setting, "old_names": ["LAKANA_OLD"]}}
+    assert _breaking(before, after, "settings") == []
+    assert _additive(before, after, "settings") == [
+        "LAKANA_OLD: renamed to `LAKANA_NEW`; the old name is still read",
+        "LAKANA_NEW: added",
+    ]
+    assert _breaking(after, {"LAKANA_NEW": setting}, "settings") == [
+        "LAKANA_NEW: old name `LAKANA_OLD` removed"
+    ]
 
 
 def test_a_new_required_setting_or_key_is_breaking() -> None:

@@ -12,7 +12,9 @@ may stop working or do something else:
 
 - a name removed: a method, function, class, field, command, setting, key of a project file;
 - a parameter, argument, option or one of its spellings removed; a parameter that can no
-  longer be passed by position or by keyword; a positional parameter or argument moved;
+  longer be passed by position or by keyword; a positional parameter or argument moved; an
+  option that turns from a flag into one that takes a value or back; an option or argument
+  that can no longer be repeated;
 - a parameter, option, setting or key that becomes required, or a new one that is required
   (a new key of a project file only when the place above it existed);
 - a changed default;
@@ -23,10 +25,14 @@ may stop working or do something else:
 - a changed kind (a method that became a property) or base class of an error.
 
 Everything else that changes a snapshot is **additive**: a new name, an optional parameter or
-option, a new spelling or allowed value, a wider type or bound, a deprecation. Positions of the
+option, a new spelling or allowed value, a wider type or bound, an option that can now be
+repeated, a deprecation, and a setting renamed the documented way (the old item gone, its name
+among the new item's ``old_names``, so it is still read). Positions of the
 fields of a data class are not compared (they are built by keyword), and neither is anything a
 snapshot holds that this script does not know, such as whether help hides a command: text is
-neither breaking nor additive.
+neither breaking nor additive. Not compared because no snapshot holds them: the types of the SDK's
+parameters and answers, and the type of a CLI option's value; a setting's type is compared as
+its text, so any change of it counts as breaking.
 
 Usage: ``python3 scripts/contract_diff.py BASE HEAD [--require-breaking-title]``; the title is
 read from ``PR_TITLE``. A missing BASE (a branch that predates the snapshot) is not an error.
@@ -165,6 +171,12 @@ class _Diff:
         if not now and not was and base.get("default") != head.get("default"):
             old, new = _shown(base.get("default")), _shown(head.get("default"))
             self.add(True, where, f"default {old} is now {new}")
+        if bool(base.get("flag")) != bool(head.get("flag")):
+            self.add(True, where, "now a flag" if head.get("flag") else "now takes a value")
+        if base.get("repeatable") and not head.get("repeatable"):
+            self.add(True, where, "no longer repeatable")
+        elif head.get("repeatable") and not base.get("repeatable"):
+            self.add(False, where, "now repeatable")
         self.types(where, base.get("type"), head.get("type"))
         self.allowed(where, base.get("values"), head.get("values"))
         self.bounds(where, base.get("bounds") or {}, head.get("bounds") or {})
@@ -420,9 +432,14 @@ def compare(base: Mapping[str, Any], head: Mapping[str, Any]) -> list[Change]:
             "give it two snapshots of the same surface."
         )
     old, new = base["items"], head["items"]
+    renamed = {name: key for key, item in new.items() for name in item.get("old_names") or []}
     diff = _Diff()
     for key in sorted(old):
-        if key not in new:
+        if key in new:
+            continue
+        if key in renamed:
+            diff.add(False, key, f"renamed to `{renamed[key]}`; the old name is still read")
+        else:
             diff.add(True, key, "removed")
     for key in sorted(new):
         if key in old:

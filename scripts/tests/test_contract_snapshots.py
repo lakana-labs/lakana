@@ -14,11 +14,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from lakana._deprecation import deprecated, deprecated_alias
 from lakana.cli._deprecation import deprecated_command, deprecated_option
-from lakana_core.deprecation import RenamedSetting
+from lakana_core.deprecation import DeprecatedKey, RenamedSetting
 from scripts.reference.contract import (
     CONTRACT_DIR,
     SURFACES,
     cli_items,
+    mark_deprecated_keys,
     real_snapshot,
     real_snapshots,
     render_snapshot,
@@ -536,3 +537,38 @@ def test_the_project_files_snapshot_covers_every_kind_of_file() -> None:
     assert items["front matter:write"]["type"] == ["null", "string"]
     assert "ADMIN" in items["access file:grants[].role"]["values"]
     assert items["lakana.yaml:jobs.*.schedule"]["type"] == ["null", "object"]
+
+
+def test_a_deprecated_project_file_key_carries_its_marker() -> None:
+    """`DEPRECATED_KEYS` shows in the snapshot, so the diff says when a key is deprecated."""
+    items = {"lakana.yaml:defaults.layer": {"type": ["string"]}, "glossary:*.synonyms": {}}
+    mark_deprecated_keys(
+        items,
+        [
+            DeprecatedKey("lakana.yaml", ("defaults", "layer"), SINCE, "defaults.tier"),
+            DeprecatedKey("glossary", ("*", "synonyms"), SINCE, "aliases", removed_in="2.0.0"),
+        ],
+    )
+    assert items["lakana.yaml:defaults.layer"]["deprecated"] == {
+        "since": "2026-12-07",
+        "removed_in": "1.0.0",
+        "instead": "defaults.tier",
+    }
+    assert items["glossary:*.synonyms"]["deprecated"]["removed_in"] == "2.0.0"
+
+
+def test_a_deprecated_key_no_model_reads_is_refused_by_name() -> None:
+    """A mistyped path would otherwise mark nothing."""
+    with pytest.raises(ValueError, match=r"deprecates lakana\.yaml:defaults\.layr, which no model"):
+        mark_deprecated_keys({}, [DeprecatedKey("lakana.yaml", ("defaults", "layr"), SINCE, "x")])
+
+
+def test_the_templates_of_lakana_init_are_in_the_cli_snapshot() -> None:
+    """A template removed from `lakana init --template` shows as a removed value."""
+    from lakana.cli.project_init import Template
+
+    (template,) = [
+        o for o in _committed("cli")["lakana init"]["options"] if "--template" in o["spellings"]
+    ]
+    assert template["values"] == [t.value for t in Template]
+    assert "python" in template["values"]

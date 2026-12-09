@@ -124,24 +124,30 @@ also have a pinned list in a test.
     attributes, methods and resources (`lakana.Client.tables.get`), and the data classes (by
     their import path, or `data class X` for one without), each with its parameters (name, kind,
     whether required, default) or fields, and the deprecation marker.
-  - `cli.json`: every command, hidden aliases included (`lakana runs list`), with its arguments,
-    its options (every spelling, required, default, allowed values, hidden, deprecated), and each
-    exit code of `EXIT_CODES` with the errors it means (`exit code 6`).
+  - `cli.json`: every command, hidden aliases included (`lakana runs list`), with its arguments
+    (required, default, `repeatable`, allowed values) and its options (every spelling, required,
+    default, allowed values, `flag`, `repeatable`, hidden, deprecated), and each exit code of
+    `EXIT_CODES` with the errors it means (`exit code 6`). An option read with a `parser=` keeps
+    its allowed values when its annotation is an enum (`lakana init --template`).
   - `settings.json`: every `LAKANA_*` variable with its type, default, bounds, allowed values,
     readers and old names (`RENAMED_SETTINGS`).
   - `project-files.json`: every key of `lakana.yaml`, an asset's header, a check's header, a
     translation and a glossary file, from the JSON schema of the model that reads it
     (`lakana.yaml:jobs.*.schedule`: types, required, default, values, bounds, pattern), and the
-    keys and fixed values of the access file, read from `lakana_core.access.file`'s own lists.
+    keys and fixed values of the access file, read from `lakana_core.access.file`'s own lists. A
+    key in `DEPRECATED_KEYS` carries a `deprecated` marker; a path no model reads fails the
+    generator by name.
 
   Text (help, docstrings, descriptions) is in none of them, so rewording changes no snapshot.
-  Types of SDK parameters and return values are not in `sdk.json` either: a changed return type is
-  breaking by the stability page, and the reviewer judges it.
+  Not in them either, so the reviewer judges these: the types of SDK parameters and return values
+  (a changed return type is breaking by the stability page), the type of a CLI option's value,
+  and the shape of `--output json`; a setting's type is compared only as its text.
 - **A breaking difference needs `!`.** One step per snapshot runs
   `python3 scripts/contract_diff.py BASE HEAD --require-breaking-title`; its docstring lists what
   is breaking (a removed name, parameter, option or spelling; a parameter made required, moved or
   no longer passable by keyword or position; a changed default; a narrower value; a setting no
-  longer read by a component or under an old name; an exit code that no longer means an error it
+  longer read by a component or under an old name; a flag turned into a value option or back; an
+  option or argument that can no longer be repeated; an exit code that no longer means an error it
   meant) and what is additive, and its tests have a case for each. Run it against `main` before
   opening the PR:
 

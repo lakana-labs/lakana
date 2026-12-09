@@ -40,7 +40,7 @@ from scripts.reference.settings import bounds_of, merged_variables, type_text
 if TYPE_CHECKING:
     from pydantic_settings import BaseSettings
 
-    from lakana_core.deprecation import RenamedSetting
+    from lakana_core.deprecation import DeprecatedKey, RenamedSetting
 
 CONTRACT_DIR = "docs/contract"
 """The repository directory of the snapshots."""
@@ -671,6 +671,36 @@ def access_file_items() -> dict[str, Item]:
     return items
 
 
+def mark_deprecated_keys(items: dict[str, Item], keys: Iterable[DeprecatedKey]) -> None:
+    """Mark the deprecated keys of the project files, as the SDK and the CLI mark theirs.
+
+    Parameters
+    ----------
+    items
+        The project files' items, changed in place.
+    keys
+        The deprecated keys (``DEPRECATED_KEYS``).
+
+    Raises
+    ------
+    ValueError
+        When a deprecated key names no key the models read.
+    """
+    for entry in keys:
+        key = f"{entry.file}:{'.'.join(entry.path)}"
+        if key not in items:
+            raise ValueError(
+                f"DEPRECATED_KEYS deprecates {key}, which no model of the project files reads; "
+                "the model keeps accepting a deprecated key, so spell its path as "
+                "docs/contract/project-files.json does."
+            )
+        items[key]["deprecated"] = {
+            "since": entry.since.isoformat(),
+            "removed_in": entry.removed_in,
+            "instead": entry.instead,
+        }
+
+
 def project_file_items() -> dict[str, Item]:
     """Describe every project file a deploy or ``lakana access apply`` reads.
 
@@ -679,15 +709,17 @@ def project_file_items() -> dict[str, Item]:
     dict of str to dict
         The items of `lakana.yaml`, the header of an SQL asset (``front matter``, also the
         arguments of a Python asset's decorator), the header of a check (``check header``), a
-        file under ``translations/`` and one under ``glossary/``, and the access file.
+        file under ``translations/`` and one under ``glossary/``, and the access file; a
+        deprecated key (``DEPRECATED_KEYS``) carries its marker.
     """
+    from lakana_core.deprecation import DEPRECATED_KEYS
     from lakana_core.projects.checks import CheckMetadata
     from lakana_core.projects.frontmatter import AssetMetadata
     from lakana_core.projects.glossary import TermSpec, TermTexts
     from lakana_core.projects.project_config import ProjectConfig
     from lakana_core.projects.translations import TableTranslation
 
-    return {
+    items = {
         **schema_items("lakana.yaml", ProjectConfig.model_json_schema()),
         **schema_items("front matter", AssetMetadata.model_json_schema()),
         **schema_items("check header", CheckMetadata.model_json_schema()),
@@ -696,6 +728,8 @@ def project_file_items() -> dict[str, Item]:
         **schema_items("glossary", TermSpec.model_json_schema(), at="*"),
         **access_file_items(),
     }
+    mark_deprecated_keys(items, DEPRECATED_KEYS)
+    return items
 
 
 def real_snapshot(surface: str) -> str:
