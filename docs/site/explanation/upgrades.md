@@ -166,8 +166,10 @@ A project that trains a model can name its versions per environment in `lakana.y
 checks each pointer and records every move, and promoting is a commit and a deploy
 ([Pointers](../reference/models.md#pointers)). Migration `0100` adds the empty table
 `ml_model_pointers` and the column `deploy_runs.pointer_moves_json`; migration `0101` adds
-`ml_model_pointers.replaced_by_principal` (who moved or removed a pointer); nothing has to be
-filled. A deploy's answer gains `pointer_moves`, and the audit log the event `MODEL_POINTER_MOVED`.
+`ml_model_pointers.seq` (the place of each period in its pointer's history; existing rows are
+numbered by when they were set, a replaced row before the one that replaced it) and
+`ml_model_pointers.replaced_by_principal` (who moved or removed a pointer, empty for rows closed
+before); nothing else has to be filled. A deploy's answer gains `pointer_moves`, and the audit log the event `MODEL_POINTER_MOVED`.
 A model's pointers and every move they made are read with `lakana model pointer list`, `show`
 and `history`, `client.models.pointers` and three new routes; a model and a model version gain
 `pointers`. A version

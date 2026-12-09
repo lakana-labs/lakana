@@ -4,7 +4,9 @@ A pointer's history is read from its rows. Two columns make that exact:
 
 - `seq`, the period's place in the pointer's history (1, 2, ...), unique per model and pointer.
   Times alone cannot order the rows: SQLite's clock has one-second resolution, so two deploys in
-  one second write equal times. Existing rows are numbered by `set_at`, then `id`.
+  one second write equal times. Existing rows are numbered by `set_at`, then a closed row before
+  the open one, then by `replaced_at`, then `id`: of two rows set in one second, the one already
+  replaced came first.
 - `replaced_by_principal`, who ran the deploy, rollback or undeploy that moved or removed the
   pointer: a removal opens no row whose `deployed_by` would say it. Rows closed before keep null;
   the audit event `MODEL_POINTER_MOVED` of that move names the principal.
@@ -40,7 +42,7 @@ def upgrade() -> None:
     rows = conn.execute(
         sa.text(
             "SELECT id, artifact_id, pointer FROM ml_model_pointers"
-            " ORDER BY artifact_id, pointer, set_at, id"
+            " ORDER BY artifact_id, pointer, set_at, replaced_at IS NULL, replaced_at, id"
         )
     ).all()
     counts: dict[tuple[object, str], int] = {}

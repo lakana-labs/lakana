@@ -4740,7 +4740,10 @@ def test_0100_on_postgres() -> None:
 
 
 def test_0101_on_postgres() -> None:
-    """0101 numbers a pointer's periods and adds who ended one; a downgrade drops both."""
+    """0101 numbers a pointer's periods and adds who ended one; a downgrade drops both.
+
+    Of two rows set at one time, the closed one is numbered first, whatever their ids.
+    """
     revision_0100 = "c419648d1da8"
     revision_0101 = "7e2b9d4c1a35"
     constraints = sqlalchemy.text(
@@ -4760,9 +4763,38 @@ def test_0101_on_postgres() -> None:
         engine = sqlalchemy.create_engine(url)
         with engine.connect() as conn:
             assert conn.execute(columns).all() == []
+        artifact = uuid.uuid4()
+        at = datetime(2026, 12, 7, 13, tzinfo=UTC)
+        with engine.begin() as conn:
+            # The seeding is about these rows; their model, environment and job version are not
+            # needed, so the foreign keys are switched off for the insert only.
+            conn.execute(sqlalchemy.text("SET LOCAL session_replication_role = replica"))
+            for row_id, replaced in (
+                (uuid.UUID(int=0), None),
+                (uuid.UUID(int=2**128 - 1), at),
+            ):
+                conn.execute(
+                    sqlalchemy.text(
+                        "INSERT INTO ml_model_pointers (id, environment_id, artifact_id, pointer,"
+                        " version, job_version_id, commit_sha, set_at, replaced_at) VALUES"
+                        " (:id, :e, :a, 'champion', 1, :j, 'abc', :at, :replaced)"
+                    ),
+                    {
+                        "id": row_id,
+                        "e": uuid.uuid4(),
+                        "a": artifact,
+                        "j": uuid.uuid4(),
+                        "at": at,
+                        "replaced": replaced,
+                    },
+                )
         migrate.upgrade(url, revision_0101)
         assert _alembic_version(engine) == revision_0101
         with engine.connect() as conn:
+            numbered = conn.execute(
+                sqlalchemy.text("SELECT seq, replaced_at FROM ml_model_pointers ORDER BY seq")
+            ).all()
+            assert [(r[0], r[1] is None) for r in numbered] == [(1, False), (2, True)]
             assert [tuple(r) for r in conn.execute(columns)] == [
                 ("replaced_by_principal", "uuid", "YES"),
                 ("seq", "integer", "NO"),

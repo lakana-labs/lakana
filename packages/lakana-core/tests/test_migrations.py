@@ -7569,8 +7569,9 @@ def test_0101_orders_a_pointers_periods_and_names_who_ended_them(
 ) -> None:
     """Revision `0101`: `seq` numbered per model and pointer, and `replaced_by_principal`.
 
-    Existing rows are numbered by `set_at`, then `id`; two rows of one pointer cannot share a
-    number; a downgrade drops both columns.
+    Existing rows are numbered by `set_at`, a closed row before the open one set in the same
+    second, then `replaced_at` and `id`; two rows of one pointer cannot share a number; a
+    downgrade drops both columns.
 
     Parameters
     ----------
@@ -7586,10 +7587,13 @@ def test_0101_orders_a_pointers_periods_and_names_who_ended_them(
         " job_version_id, commit_sha, set_at, replaced_at) VALUES (:id, :e, :a, :p, 1, :j, 'abc',"
         " :set_at, :replaced)"
     )
+    # The last two rows of `champion` were set in one second (SQLite's clock); the open one has
+    # the smaller id, so ordering by `set_at` and `id` alone would number it first.
     rows = [
-        ("champion", "2026-12-07 13:00:00", None),
-        ("champion", "2026-12-07 12:00:00", "2026-12-07 13:00:00"),
-        ("challenger", "2026-12-07 12:30:00", None),
+        ("champion", "2026-12-07 12:00:00", "2026-12-07 13:00:00", uuid.uuid4().hex),
+        ("champion", "2026-12-07 13:00:00", "2026-12-07 13:00:00", "f" * 32),
+        ("champion", "2026-12-07 13:00:00", None, "0" * 32),
+        ("challenger", "2026-12-07 12:30:00", None, uuid.uuid4().hex),
     ]
 
     def columns() -> dict[str, dict[str, Any]]:
@@ -7599,11 +7603,11 @@ def test_0101_orders_a_pointers_periods_and_names_who_ended_them(
         assert "seq" not in columns()
         with engine.begin() as conn:
             conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
-            for pointer, set_at, replaced in rows:
+            for pointer, set_at, replaced, row_id in rows:
                 conn.execute(
                     insert,
                     {
-                        "id": uuid.uuid4().hex,
+                        "id": row_id,
                         "e": uuid.uuid4().hex,
                         "a": artifact,
                         "j": uuid.uuid4().hex,
@@ -7618,14 +7622,17 @@ def test_0101_orders_a_pointers_periods_and_names_who_ended_them(
         with engine.connect() as conn:
             numbered = conn.execute(
                 sa.text(
-                    "SELECT pointer, set_at, seq, replaced_by_principal FROM ml_model_pointers"
-                    " ORDER BY pointer, seq"
+                    "SELECT pointer, set_at, replaced_at, seq, replaced_by_principal"
+                    " FROM ml_model_pointers ORDER BY pointer, seq"
                 )
             ).all()
-        assert [(r[0], r[1][:19], r[2], r[3]) for r in numbered] == [
-            ("challenger", "2026-12-07 12:30:00", 1, None),
-            ("champion", "2026-12-07 12:00:00", 1, None),
-            ("champion", "2026-12-07 13:00:00", 2, None),
+        assert [
+            (r[0], r[1][:19], None if r[2] is None else r[2][:19], r[3], r[4]) for r in numbered
+        ] == [
+            ("challenger", "2026-12-07 12:30:00", None, 1, None),
+            ("champion", "2026-12-07 12:00:00", "2026-12-07 13:00:00", 1, None),
+            ("champion", "2026-12-07 13:00:00", "2026-12-07 13:00:00", 2, None),
+            ("champion", "2026-12-07 13:00:00", None, 3, None),
         ]
         uniques = inspect(engine).get_unique_constraints("ml_model_pointers")
         assert [u["column_names"] for u in uniques] == [["artifact_id", "pointer", "seq"]]
@@ -7641,7 +7648,7 @@ def test_0101_orders_a_pointers_periods_and_names_who_ended_them(
                 sa.text(
                     "INSERT INTO ml_model_pointers (id, environment_id, artifact_id, pointer,"
                     " seq, version, job_version_id, commit_sha, set_at) VALUES (:id, :e, :a,"
-                    " 'champion', 2, 1, :j, 'abc', '2026-12-07 14:00:00')"
+                    " 'champion', 3, 1, :j, 'abc', '2026-12-07 14:00:00')"
                 ),
                 {
                     "id": uuid.uuid4().hex,
