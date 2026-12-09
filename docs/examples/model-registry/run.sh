@@ -193,6 +193,9 @@ assert text.count(old) == 1, text
 open("lakana.yaml", "w").write(text.replace(old, open(sys.argv[1]).read()))
 PY
 cp "$EXAMPLE_DIR"/challenger/assets/gold/*.* assets/gold/
+# The plain scoring asset now scores with the champion, in the same commit.
+sed -i 's/"model": "gold.churn_model",/"model": "gold.churn_model@champion",/' assets/gold/churn_scores.py
+grep -Fq '"model": "gold.churn_model@champion",' assets/gold/churn_scores.py
 capture_start
 # docs:start pointers
 git add -A
@@ -202,6 +205,7 @@ lakana deploy --env dev
 capture_end
 grep -Fq "gold.churn_model champion: set to 2" "$captured"
 grep -Fq "gold.churn_model challenger: set to 3" "$captured"
+if grep -Fq "warning:" "$captured"; then echo "the pointers deploy warned" >&2; exit 1; fi
 
 capture_start
 # docs:start compare
@@ -223,6 +227,11 @@ assert json.loads(sys.argv[1]) == [
     {"model_version": 3, "model_pointer": "challenger", "act": False, "n": 200},
 ], sys.argv[1]
 ' "$out"
+
+# gold.churn_scores reads the champion, version 2.
+lakana run --env dev --select gold.churn_scores >/dev/null
+out=$(lakana --output json sql "SELECT DISTINCT model_version FROM gold.churn_scores")
+python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [{"model_version": 2}], sys.argv[1]' "$out"
 
 capture_start
 # docs:start comparison
@@ -273,6 +282,7 @@ lakana deploy --env dev
 # docs:end promote
 capture_end
 grep -Fq "gold.churn_model champion: 2 → 3" "$captured"
+test "$(grep -c "warning:" "$captured")" -eq 1
 promoted=$(git rev-parse HEAD)
 
 capture_start
@@ -289,7 +299,9 @@ assert moves[0] == ("moved", 2, 3, sys.argv[2]) and moves[1][:3] == ("set", None
 ' "$out" "$promoted"
 
 # The next run acts on version 3; the unset challenger is left out.
-lakana run --env dev --select gold.churn_holdout_scores >/dev/null
+lakana run --env dev --select gold.churn_holdout_scores --select gold.churn_scores >/dev/null
+out=$(lakana --output json sql "SELECT DISTINCT model_version FROM gold.churn_scores")
+python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [{"model_version": 3}], sys.argv[1]' "$out"
 capture_start
 # docs:start acted-rows
 lakana sql "SELECT model_version, model_pointer, act, count(*) AS customers FROM gold.churn_holdout_scores GROUP BY ALL ORDER BY model_version"

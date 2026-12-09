@@ -469,8 +469,10 @@ def churn_comparison(scores: pl.DataFrame) -> pl.DataFrame:
     )
 ```
 
-Commit and deploy. The deploy checks that both versions exist in `dev` and lists the pointers it
-sets:
+In the same commit, change the model input of `gold.churn_scores` to
+`"gold.churn_model@champion"`, so that it scores with the champion rather than the latest
+version. Commit and deploy. The deploy checks that both versions exist in `dev` and lists the
+pointers it sets:
 
 <!-- source: docs/examples/model-registry/run.sh#pointers -->
 ```bash
@@ -483,13 +485,14 @@ lakana deploy --env dev
 ```text
 Queued deploy b60eb9fa-aea1-4565-b378-1da9aef48238
 Deployed churn in dev at e933748904ec548599e9dbfe420d18f8aa9d1c9a
-┏━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ change ┃ table                     ┃
-┡━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ added  │ gold.churn_comparison     │
-│ added  │ gold.churn_holdout        │
-│ added  │ gold.churn_holdout_scores │
-└────────┴───────────────────────────┘
+┏━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ change      ┃ table                     ┃
+┡━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ added       │ gold.churn_comparison     │
+│ added       │ gold.churn_holdout        │
+│ added       │ gold.churn_holdout_scores │
+│ sql_changed │ gold.churn_scores         │
+└─────────────┴───────────────────────────┘
 Checks:
   gold.churn_holdout: key_not_null (generated), key_unique (generated)
   gold.churn_spine: key_not_null (generated), key_unique (generated)
@@ -498,12 +501,8 @@ Checks:
 Model pointers:
   gold.churn_model challenger: set to 3
   gold.churn_model champion: set to 2
-warning: Input `model` reads the latest version of `gold.churn_model`, but `dev` names a champion; write "gold.churn_model@champion" to score with it.
 Hint: run 'lakana run --env dev' to run what you just deployed.
 ```
-
-The warning is about `gold.churn_scores`, which still reads the latest version; write
-`"gold.churn_model@champion"` there to score with the champion.
 
 Run the holdout, its scores and the comparison:
 
@@ -581,7 +580,6 @@ Model pointers:
   gold.churn_model challenger: removed (was 3)
   gold.churn_model champion: 2 → 3
 warning: Input `model` shadows pointer `challenger` of `gold.churn_model`, which dev does not set; its runs score without it until it is set.
-warning: Input `model` reads the latest version of `gold.churn_model`, but `dev` names a champion; write "gold.churn_model@champion" to score with it.
 Hint: run 'lakana run --env dev' to run what you just deployed.
 ```
 
