@@ -119,13 +119,24 @@ jobs:
           path: cifuzz-corpus
           key: fuzz-corpus-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: fuzz-corpus-
+      # The runner must match the builder above: the fuzzers bundle the builder's libstdc++ and
+      # die at start-up on an older glibc (#895). Its pin is the one FROM line of
+      # .clusterfuzzlite/Dockerfile.runner, which Dependabot bumps with the builder's.
+      - name: Take the runner image from its Dockerfile
+        id: runner
+        run: |
+          image=$(sed -n 's/^FROM \(gcr\.io\/oss-fuzz-base\/base-runner:[^ ]*@sha256:[0-9a-f]\{64\}\)$/\1/p' \
+            .clusterfuzzlite/Dockerfile.runner)
+          if [ -z "$image" ] || [ "$(printf '%s\n' "$image" | wc -l)" != 1 ]; then
+            echo "::error::.clusterfuzzlite/Dockerfile.runner needs exactly one base-runner FROM line pinned by digest"
+            exit 1
+          fi
+          echo "image=$image" >> "$GITHUB_OUTPUT"
       - name: Fuzz for an hour, then prune the corpus
         run: .clusterfuzzlite/nightly.sh build-out cifuzz-corpus out/artifacts "$FUZZ_SECONDS" "$RUNNER_IMAGE"
         env:
           FUZZ_SECONDS: "1200"     # per fuzzer; three fuzzers
-          # Pinned by tag and digest. Dependabot does not read it: bump it by hand
-          # (`docker buildx imagetools inspect gcr.io/oss-fuzz-base/base-runner:latest`).
-          RUNNER_IMAGE: gcr.io/oss-fuzz-base/base-runner:latest@sha256:29e4fcca00f6b844d732ee7427e86dae478db7f78d3ef7128ba1505ea4ab7126
+          RUNNER_IMAGE: ${{ steps.runner.outputs.image }}
       # A miss after a corpus was kept (the cache service failed, or the entry was evicted) would
       # save a corpus grown from the seeds alone as the newest, and every later night would
       # start from it. So the corpus is saved only after a hit, or when main has none yet.
