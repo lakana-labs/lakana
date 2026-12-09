@@ -19,7 +19,8 @@ A Python asset trains a model with `@asset(output="model")` and returns `lakana.
 ([Storing a version](#storing-a-version)). A scoring asset names the model as an input and gets it
 loaded ([Loading a model](#loading-a-model)), with the rows to score joined to exactly its
 features ([Scoring sets](#scoring-sets)), and may pin a version ([Pinned
-versions](#pinned-versions)). `lakana model list` and `lakana model show` show the models, and
+versions](#pinned-versions)) or a [pointer](#pointers) such as `champion`, with a challenger
+scored in [shadow](#shadow-scoring) and the two [compared](#comparing-versions). `lakana model list` and `lakana model show` show the models, and
 `lakana model version list` and `lakana model version show` their versions and records. A walk-through: [Train a model and score with its
 features](../how-to/train-and-score-a-model.md).
 
@@ -555,6 +556,60 @@ asset's column, or Lakana's with lakana.prediction_columns(act=...)``, phase `va
 one the asset declares as a measure or a reference, in any case, at the deploy. A frame with several
 rows per spine row, such as a forecast, or with several prediction columns, such as quantiles, is
 kept as it is: each row gets the columns.
+
+## Comparing versions
+
+Lakana gives the comparison; a person decides on a promotion. The comparison is data in your own
+tables: the metrics a training asset logs are rows of `<model>__metrics`
+([Params and metrics in SQL](#params-and-metrics-in-sql)), and a comparison asset writes the
+metrics of the rows a champion and a challenger scored to a table. Two functions of the SDK
+compute the usual metrics, with pyarrow alone and no model library:
+
+| Function | Returns |
+|---|---|
+| `lakana.evaluate(label, prediction, *, task, threshold=0.5)` | A `dict` of metric name to value, for `lakana.log_metrics`. `label` and `prediction` are pyarrow arrays, polars Series or anything `pyarrow.array` takes. |
+| `lakana.compare(frame, *, label, prediction, task, by="model_version", threshold=0.5)` | The same metrics per group, as a long frame of the type given (a `pyarrow.Table` or a `polars.DataFrame`). `prediction` may name several columns, such as a forecast's quantiles, and `by` any columns, such as `["model_version", "model_pointer"]`. |
+
+**Metrics.** `task` is `"classification"` or `"regression"`. The tasks are an open list: a later
+release may add more (such as quantile or multi-class), and a task the SDK does not know is
+refused, naming the two.
+
+| Task | Metric | What it is |
+|---|---|---|
+| `classification` | `auc` | Area under the ROC curve; a tie counts as half. |
+| | `log_loss` | Mean negative log-likelihood, each probability clipped to the float's epsilon from 0 and 1. |
+| | `brier` | Mean squared difference of probability and label. |
+| | `accuracy` | Share of rows called right, a row being called positive when its prediction is at least `threshold`. |
+| | `precision` | Of the rows called positive, the share that are. |
+| | `recall` | Of the positive rows, the share called positive. |
+| | `f1` | The harmonic mean of precision and recall. |
+| | `positive_rate` | Share of rows called positive. |
+| `regression` | `mae` | Mean absolute error. |
+| | `rmse` | Root of the mean squared error. |
+| | `r2` | Coefficient of determination: one minus the squared error over the label's variance. |
+| | `bias` | Mean of prediction minus label: positive when the model guesses high. |
+
+A classification is binary: the label holds 0 and 1, or false and true; any other value is
+refused, naming the values found. The prediction is the probability (or a score) of the positive
+class.
+
+**What is left out.** A row whose label or prediction is null or NaN is left out, and `compare`
+counts the rows used in `rows`. A metric that is undefined for the rows given is left out, never
+`NaN`: `auc` of a label with one class, `precision` when no row is called positive, `recall` with
+no positive label, `f1` with neither, `log_loss` and `brier` when a prediction lies outside 0 and
+1, `r2` of a constant label, and every metric when no row is left. An infinite value is refused.
+
+**What `compare` returns.** The columns of `by`, with their types, then `prediction` (the
+prediction column's name, text), `metric` (text), `value` (a float) and `rows` (an integer). Groups
+come in the order of their values, nulls last (a latest-version row has no `model_pointer`); within
+a group, the prediction columns in the order given and the metrics in the order of the table
+above. A column of `by` named `prediction`, `metric`, `value` or `rows`, and a column named twice,
+are refused.
+
+The function names, the task names, the metric names and the columns of `compare` are a promise:
+they do not change without a major release. The parameters and errors are in the
+[SDK reference](sdk/evaluation.md); a comparison asset that writes the table, and the promotion
+after it: [Promote a challenger](../how-to/train-and-score-a-model.md#promote-a-challenger).
 
 ## What a version records
 

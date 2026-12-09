@@ -209,7 +209,10 @@ interface.
     a model can be traced to the exact code, data and parameters that produced it. Built so far:
     feature tables and training sets, batched inputs and outputs, and model versions with their
     training record, loaded by a scoring asset with exactly their features (`lakana.scoring_set`)
-    and pinned by number.
+    and pinned by number; pointers such as `champion` and `challenger` per environment, set in
+    git and moved by a deploy; a challenger scored in shadow beside the champion in the same run;
+    and `lakana.evaluate` and `lakana.compare`, which compute the usual metrics for comparing
+    versions in the team's own tables.
 8. **M12, stable contract.** The written stability promise for every public surface (#966), and
     every surface brought to it before v1.0.0. The first phase runs beside M8: the rules, reserved
     names, open value lists, the rule for a client and a server of different versions, and room

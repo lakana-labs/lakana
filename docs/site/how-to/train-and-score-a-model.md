@@ -11,7 +11,8 @@ The shortest path is three files: a training set's model asset that returns `lak
 scoring asset that reads the model and `lakana.scoring_set(...)`, and, when the model holds a type
 of your own, one line in `lakana.yaml`. The example on this page is in
 `docs/examples/model-registry`, and is tested: it trains the same churn model with scikit-learn,
-LightGBM and XGBoost and scores with each.
+LightGBM and XGBoost and scores with each, then trains a challenger, compares it with the champion
+on the same rows and promotes it ([Promote a challenger](#promote-a-challenger)).
 
 ## Add the model libraries to the project
 
@@ -39,7 +40,9 @@ dependencies = [
 ## Train the model
 
 A model asset declares `output="model"`, reads a [training set](build-a-training-set.md) and
-returns the trained model in `lakana.Model`, with the columns it takes:
+returns the trained model in `lakana.Model`, with the columns it takes. This one keeps one
+customer in ten out of the fit and logs how the model does on them with `lakana.evaluate`, so
+every version records comparable metrics:
 
 <!-- source: docs/examples/model-registry/project/assets/gold/churn_model.py -->
 ```python
@@ -53,6 +56,7 @@ from churn.clip import Clip
 from lakana import asset
 
 FEATURES = ["tenure_days", "orders_90d", "plan_price"]
+C = 1.0
 
 
 @asset(
@@ -66,11 +70,13 @@ FEATURES = ["tenure_days", "orders_90d", "plan_price"]
 )
 def churn_model(train: pl.DataFrame) -> lakana.Model:
     """Who is likely to stop ordering in the next 30 days."""
-    x, y = train.select(FEATURES).to_numpy(), train["churned"].to_numpy()
-    model = make_pipeline(Clip(upper=500.0), StandardScaler(), LogisticRegression(C=1.0))
-    model.fit(x, y)
-    lakana.log_metrics(train_accuracy=float(model.score(x, y)))
-    return lakana.Model(model, params={"C": 1.0, "clip": 500.0}, features=FEATURES)
+    held_out = pl.col("customer_id").str.ends_with("0")
+    fit, holdout = train.filter(~held_out), train.filter(held_out)
+    model = make_pipeline(Clip(upper=500.0), StandardScaler(), LogisticRegression(C=C))
+    model.fit(fit.select(FEATURES).to_numpy(), fit["churned"].to_numpy())
+    scores = model.predict_proba(holdout.select(FEATURES).to_numpy())[:, 1]
+    lakana.log_metrics(lakana.evaluate(holdout["churned"], scores, task="classification"))
+    return lakana.Model(model, params={"C": C, "clip": 500.0}, features=FEATURES)
 ```
 
 The pipeline is stored with skops, a format whose loading runs no code it carries. Its first step
@@ -256,22 +262,23 @@ lakana model version show gold.churn_model --env dev
 
 <!-- output: model-registry#version -->
 ```text
-┌───────────────┬────────────────────────────────────────────────────────────────┐
-│ version       │ 1                                                              │
-│ created_at    │ 2026-12-06T06:56:46.910030Z                                    │
-│ format        │ skops                                                          │
-│ runs_code     │ False                                                          │
-│ library       │ scikit-learn 1.9.1                                             │
-│ model_class   │ sklearn.pipeline.Pipeline                                      │
-│ features      │ tenure_days (double), orders_90d (double), plan_price (double) │
-│ training_sets │ train: gold.churn_spine with gold.customer_features            │
-│ params        │ C=1.0, clip=500.0                                              │
-│ metrics       │ train_accuracy=0.9125                                          │
-│ restricted    │                                                                │
-│ commit_sha    │ fec8198759ef337b6f84e3b447feeb4a4bae317f                       │
-│ run_id        │ 66d8576a-6dde-4c23-bda3-8b6845a6d483                           │
-│ deleted_at    │                                                                │
-└───────────────┴────────────────────────────────────────────────────────────────┘
+┌───────────────┬──────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ version       │ 1                                                                                                    │
+│ created_at    │ 2026-12-09T12:51:19.300331Z                                                                          │
+│ format        │ skops                                                                                                │
+│ runs_code     │ False                                                                                                │
+│ library       │ scikit-learn 1.9.1                                                                                   │
+│ model_class   │ sklearn.pipeline.Pipeline                                                                            │
+│ features      │ tenure_days (double), orders_90d (double), plan_price (double)                                       │
+│ training_sets │ train: gold.churn_spine with gold.customer_features                                                  │
+│ params        │ C=1.0, clip=500.0                                                                                    │
+│ metrics       │ accuracy=0.905, auc=0.718431, brier=0.0945273, f1=0.612245, log_loss=0.385084, positive_rate=0.095,  │
+│               │ precision=0.789474, recall=0.5                                                                       │
+│ restricted    │                                                                                                      │
+│ commit_sha    │ f3fcebedc8c93fd5b32f9f063417da22f65103b5                                                             │
+│ run_id        │ 98dd33bb-b9aa-4846-9a50-9c9c43869cb7                                                                 │
+│ deleted_at    │                                                                                                      │
+└───────────────┴──────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 The other two models of the example are LightGBM and XGBoost, stored in each library's own format
@@ -326,6 +333,294 @@ def churn_scores_gbm(model: lakana.Model, rows: pl.DataFrame) -> pl.DataFrame:
 A LightGBM model comes back as a `lightgbm.Booster`, so the scoring asset calls `predict`; an
 XGBoost classifier comes back as its own class.
 
+## Promote a challenger
+
+A challenger is a new version of the model that you want to judge before it decides anything.
+Lakana scores it beside the champion, on the same rows in the same run, and marks its rows not to
+act on; a comparison asset turns both into metrics in a table; and promoting it is a commit to
+`lakana.yaml` and a deploy, so the promotion is reviewed like any other change.
+
+### Train the challenger on its own
+
+The challenger here is the same asset with stronger regularisation: change `C = 1.0` to
+`C = 0.1` in `assets/gold/churn_model.py`, commit, deploy and run only the model asset, which
+stores version 3:
+
+<!-- source: docs/examples/model-registry/run.sh#challenger -->
+```bash
+git commit -qam "Train a challenger with stronger regularisation"
+lakana deploy --env dev
+lakana run --env dev --select gold.churn_model
+```
+
+Train a model on its own, by hand or on a schedule, never in the run that scores with it: a
+scoring run then always reads the version a pointer names, not one its own run just stored.
+
+Every version logged its holdout metrics, which are rows of `gold.churn_model__metrics`:
+
+<!-- source: docs/examples/model-registry/run.sh#metrics -->
+```bash
+lakana sql "SELECT name, round(max(value) FILTER (WHERE version = 2), 3) AS version_2, round(max(value) FILTER (WHERE version = 3), 3) AS version_3 FROM gold.churn_model__metrics GROUP BY name ORDER BY name"
+```
+
+<!-- output: model-registry#metrics -->
+```text
+┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━┓
+┃ name          ┃ version_2 ┃ version_3 ┃
+┡━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━┩
+│ accuracy      │ 0.905     │ 0.915     │
+│ auc           │ 0.718     │ 0.718     │
+│ brier         │ 0.095     │ 0.095     │
+│ f1            │ 0.612     │ 0.638     │
+│ log_loss      │ 0.385     │ 0.38      │
+│ positive_rate │ 0.095     │ 0.085     │
+│ precision     │ 0.789     │ 0.882     │
+│ recall        │ 0.5       │ 0.5       │
+└───────────────┴───────────┴───────────┘
+8 rows
+```
+
+### Score it in shadow
+
+Name the versions with pointers, under the environment in `lakana.yaml`: `champion` is the
+version whose scores are acted on, `challenger` the one to judge.
+
+<!-- source: docs/examples/model-registry/challenger/pointers.yaml -->
+```yaml
+environments:
+  prod:
+    secrets_scan: block
+  dev:
+    models:
+      pointers:
+        gold.churn_model: {champion: 2, challenger: 3}
+```
+
+To judge the challenger you need rows whose outcome you know. `gold.churn_holdout` holds the
+customers the model never trained on, a month later, with whether each churned:
+
+<!-- source: docs/examples/model-registry/challenger/assets/gold/churn_holdout.sql -->
+```sql
+/* lakana
+description: Customers the churn model never trained on, a month later, and whether each churned.
+kind: fact
+grain: One row per customer and moment.
+key: [customer_id, as_of]
+time: as_of
+columns:
+  churned: Whether the customer stopped ordering in the 30 days after `as_of`; the label.
+*/
+SELECT
+  customer_id,
+  DATE '2026-03-01' AS as_of,
+  (n * 37 % 700 < 220 AND n * 11 % 12 < 4) OR n % 19 = 0 AS churned
+FROM silver.customers
+WHERE n % 10 = 0
+```
+
+The scoring asset acts on `champion` and scores `challenger` in shadow. It is written for one
+model: Lakana calls it once per pointer, each time with that pointer's version and its features,
+and writes the rows of both calls to one table. `lakana.prediction_columns()` adds the columns
+that tell them apart (`model_version`, `model_pointer`, `act` and `scored_at`):
+
+<!-- source: docs/examples/model-registry/challenger/assets/gold/churn_holdout_scores.py -->
+```python
+import polars as pl
+
+import lakana
+from lakana import asset
+
+
+@asset(
+    inputs={
+        "model": lakana.model_input("gold.churn_model", act="champion", shadow=["challenger"]),
+        "rows": lakana.scoring_set(spine="gold.churn_holdout", model="model", time="as_of"),
+    },
+    predictions=lakana.prediction_columns(),
+)
+def churn_holdout_scores(model: lakana.Model, rows: pl.DataFrame) -> pl.DataFrame:
+    """Each held-out customer's churn score, by the champion and by the challenger in shadow."""
+    x = rows.select(model.feature_names).to_numpy()
+    return rows.select("customer_id", "as_of", "churned").with_columns(
+        churn_score=pl.Series(model.model.predict_proba(x)[:, 1])
+    )
+```
+
+The comparison asset reads those rows and computes the metrics per version and pointer with
+`lakana.compare`:
+
+<!-- source: docs/examples/model-registry/challenger/assets/gold/churn_comparison.py -->
+```python
+import polars as pl
+
+import lakana
+from lakana import asset
+
+
+@asset(inputs={"scores": "gold.churn_holdout_scores"})
+def churn_comparison(scores: pl.DataFrame) -> pl.DataFrame:
+    """The champion's and the challenger's metrics on the same held-out customers."""
+    return lakana.compare(
+        scores,
+        label="churned",
+        prediction="churn_score",
+        by=["model_version", "model_pointer"],
+        task="classification",
+    )
+```
+
+Commit and deploy. The deploy checks that both versions exist in `dev` and lists the pointers it
+sets:
+
+<!-- source: docs/examples/model-registry/run.sh#pointers -->
+```bash
+git add -A
+git commit -qm "Score the challenger in shadow and compare it with the champion"
+lakana deploy --env dev
+```
+
+<!-- output: model-registry#pointers -->
+```text
+Queued deploy b60eb9fa-aea1-4565-b378-1da9aef48238
+Deployed churn in dev at e933748904ec548599e9dbfe420d18f8aa9d1c9a
+┏━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ change ┃ table                     ┃
+┡━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ added  │ gold.churn_comparison     │
+│ added  │ gold.churn_holdout        │
+│ added  │ gold.churn_holdout_scores │
+└────────┴───────────────────────────┘
+Checks:
+  gold.churn_holdout: key_not_null (generated), key_unique (generated)
+  gold.churn_spine: key_not_null (generated), key_unique (generated)
+  gold.customer_features: key_not_null (generated), key_unique (generated)
+  silver.customers: key_not_null (generated), key_unique (generated)
+Model pointers:
+  gold.churn_model challenger: set to 3
+  gold.churn_model champion: set to 2
+warning: Input `model` reads the latest version of `gold.churn_model`, but `dev` names a champion; write "gold.churn_model@champion" to score with it.
+Hint: run 'lakana run --env dev' to run what you just deployed.
+```
+
+The warning is about `gold.churn_scores`, which still reads the latest version; write
+`"gold.churn_model@champion"` there to score with the champion.
+
+Run the holdout, its scores and the comparison:
+
+<!-- source: docs/examples/model-registry/run.sh#compare -->
+```bash
+lakana run --env dev --select 'gold.churn_holdout*' --select gold.churn_comparison
+```
+
+Each customer now has a row from each pointer, and only the champion's are to be acted on; a
+downstream asset that acts on the scores reads `WHERE act`:
+
+<!-- source: docs/examples/model-registry/run.sh#shadow-rows -->
+```bash
+lakana sql "SELECT model_version, model_pointer, act, count(*) AS customers FROM gold.churn_holdout_scores GROUP BY ALL ORDER BY model_version"
+```
+
+<!-- output: model-registry#shadow-rows -->
+```text
+┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━┓
+┃ model_version ┃ model_pointer ┃ act   ┃ customers ┃
+┡━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━┩
+│ 2             │ champion      │ True  │ 200       │
+│ 3             │ challenger    │ False │ 200       │
+└───────────────┴───────────────┴───────┴───────────┘
+2 rows
+```
+
+The comparison table holds one row per version, pointer and metric, computed on the same 200
+customers:
+
+<!-- source: docs/examples/model-registry/run.sh#comparison -->
+```bash
+lakana sql "SELECT metric, round(max(value) FILTER (WHERE model_pointer = 'champion'), 3) AS champion, round(max(value) FILTER (WHERE model_pointer = 'challenger'), 3) AS challenger FROM gold.churn_comparison GROUP BY metric ORDER BY metric"
+```
+
+<!-- output: model-registry#comparison -->
+```text
+┏━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━┓
+┃ metric        ┃ champion ┃ challenger ┃
+┡━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━┩
+│ accuracy      │ 0.925    │ 0.935      │
+│ auc           │ 0.908    │ 0.909      │
+│ brier         │ 0.067    │ 0.068      │
+│ f1            │ 0.681    │ 0.711      │
+│ log_loss      │ 0.243    │ 0.247      │
+│ positive_rate │ 0.095    │ 0.085      │
+│ precision     │ 0.842    │ 0.941      │
+│ recall        │ 0.571    │ 0.571      │
+└───────────────┴──────────┴────────────┘
+8 rows
+```
+
+### Promote it
+
+Lakana gives the comparison; the decision is yours. To promote version 3, change the pointer line
+in `lakana.yaml` to `gold.churn_model: {champion: 3}`, commit and deploy:
+
+<!-- source: docs/examples/model-registry/run.sh#promote -->
+```bash
+git commit -qam "Promote version 3 of the churn model to champion"
+lakana deploy --env dev
+```
+
+<!-- output: model-registry#promote -->
+```text
+Queued deploy 7d388454-ad9c-4307-bc86-b1a25c9db2ef
+Deployed churn in dev at 19d4416eb6da805ba1fb03a0e3625dddb4e5bd67
+No changes.
+Checks:
+  gold.churn_holdout: key_not_null (generated), key_unique (generated)
+  gold.churn_spine: key_not_null (generated), key_unique (generated)
+  gold.customer_features: key_not_null (generated), key_unique (generated)
+  silver.customers: key_not_null (generated), key_unique (generated)
+Model pointers:
+  gold.churn_model challenger: removed (was 3)
+  gold.churn_model champion: 2 → 3
+warning: Input `model` shadows pointer `challenger` of `gold.churn_model`, which dev does not set; its runs score without it until it is set.
+warning: Input `model` reads the latest version of `gold.churn_model`, but `dev` names a champion; write "gold.churn_model@champion" to score with it.
+Hint: run 'lakana run --env dev' to run what you just deployed.
+```
+
+Leaving `challenger` out removes it, so the next runs score with the champion alone until a new
+challenger is set; the deploy warns about that. Rolling back is `git revert` of the commit and a
+deploy. Every move is kept, with the commit that made it:
+
+<!-- source: docs/examples/model-registry/run.sh#history -->
+```bash
+lakana model pointer history gold.churn_model champion --env dev
+```
+
+<!-- output: model-registry#history -->
+```text
+┏━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━┳━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━┓
+┃ at                   ┃ change ┃ from ┃ to ┃ commit_sha                               ┃ deployed_by ┃
+┡━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━╇━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━┩
+│ 2026-12-09T12:52:54Z │ moved  │ 2    │ 3  │ 19d4416eb6da805ba1fb03a0e3625dddb4e5bd67 │ admin       │
+│ 2026-12-09T12:52:29Z │ set    │      │ 2  │ e933748904ec548599e9dbfe420d18f8aa9d1c9a │ admin       │
+└──────────────────────┴────────┴──────┴────┴──────────────────────────────────────────┴─────────────┘
+```
+
+The next run acts on version 3:
+
+<!-- source: docs/examples/model-registry/run.sh#acted-rows -->
+```bash
+lakana sql "SELECT model_version, model_pointer, act, count(*) AS customers FROM gold.churn_holdout_scores GROUP BY ALL ORDER BY model_version"
+```
+
+<!-- output: model-registry#acted-rows -->
+```text
+┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━┳━━━━━━┳━━━━━━━━━━━┓
+┃ model_version ┃ model_pointer ┃ act  ┃ customers ┃
+┡━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━╇━━━━━━╇━━━━━━━━━━━┩
+│ 3             │ champion      │ True │ 200       │
+└───────────────┴───────────────┴──────┴───────────┘
+1 rows
+```
+
 ## What to know next
 
 - Each run of the scoring asset loads the version its own run stored, else the current one. To
@@ -335,5 +630,9 @@ XGBoost classifier comes back as its own class.
 - A model stored with pickle runs code when it is loaded; a scoring asset loads one only when its
   own `lakana.yaml` lists the model under `models.load_pickle`
   ([Loading a model](../reference/models.md#loading-a-model)).
+- Who may set a pointer, which version a run reads and what a shadow pointer may not do:
+  [Pointers](../reference/models.md#pointers) and
+  [Shadow scoring](../reference/models.md#shadow-scoring). Every metric `lakana.evaluate` and
+  `lakana.compare` compute: [Comparing versions](../reference/models.md#comparing-versions).
 - Every message a model input or a scoring set can fail with, and what to do:
   [Models](../reference/models.md).
