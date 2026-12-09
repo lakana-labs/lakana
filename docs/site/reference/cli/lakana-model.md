@@ -47,7 +47,7 @@ Usage: `lakana model version list [OPTIONS] {name}`
 
 List the versions of model NAME (namespace.name), newest first, deleted ones too.
 
-Each line shows the format, whether loading the version runs code (`runs_code`: stored with pickle; load it only if you trust everyone who may deploy the asset that trains it), the library that made it, its metrics and when it was deleted. `lakana model version show NAME NUMBER` shows one version with its features and training data. The last line names the command for the next page when there is one. `--output json` prints the page: `{"items": [...], "next_cursor": ...}`.
+Each line shows the pointers that name the version (`champion`, ...), the format, whether loading the version runs code (`runs_code`: stored with pickle; load it only if you trust everyone who may deploy the asset that trains it), the library that made it, its metrics and when it was deleted. `lakana model version show NAME NUMBER` shows one version with its features and training data. The last line names the command for the next page when there is one. `--output json` prints the page: `{"items": [...], "next_cursor": ...}`.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -69,3 +69,54 @@ Shows its features in the order the model takes them, its training sets, params,
 | `NAME` | text | required | The model, as namespace.name: gold.churn_model. |
 | `NUMBER` | whole number, 1 or more | none | The version number; the current version when left out. |
 | `--env` | text | none | Environment (default: the profile's). |
+
+## `lakana model pointer`
+
+Usage: `lakana model pointer [OPTIONS] COMMAND [ARGS]...`
+
+Show a model's pointers (champion, challenger, ...): the version each names and every deploy that moved it. A project sets them in lakana.yaml.
+
+### `lakana model pointer list`
+
+Usage: `lakana model pointer list [OPTIONS] {name}`
+
+List the pointers of model NAME (namespace.name) in the environment, by name.
+
+Each line shows the version the pointer names and the deploy that set it: when, the commit and who. `lakana model pointer history NAME POINTER` shows every move of one. The last line names the command for the next page when there is one. `--output json` prints the page: `{"items": [...], "next_cursor": ...}`.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `NAME` | text | required | The model, as namespace.name: gold.churn_model. |
+| `--env` | text | none | Environment (default: the profile's). |
+| `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
+| `--cursor` | text | none | Continue after the page that printed this cursor. |
+
+### `lakana model pointer show`
+
+Usage: `lakana model pointer show [OPTIONS] {name} {pointer}`
+
+Show pointer POINTER of model NAME (namespace.name): the version it names and its deploy.
+
+Shows the version, when the deploy that set it ran, its commit and who ran it, and the version's format, whether loading it runs code, and its metrics. `lakana model version show NAME NUMBER` shows the version with what it was trained on. `--output json` gives the pointer with the whole version record (`version_record`).
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `NAME` | text | required | The model, as namespace.name: gold.churn_model. |
+| `POINTER` | text | required | The pointer's name, such as champion. |
+| `--env` | text | none | Environment (default: the profile's). |
+
+### `lakana model pointer history`
+
+Usage: `lakana model pointer history [OPTIONS] {name} {pointer}`
+
+List every move of pointer POINTER of model NAME (namespace.name), newest first.
+
+Each line is a deploy, rollback or undeploy that set, moved, claimed or removed the pointer: when, the change, the version before and after, the commit and who. The last line names the command for the next page when there is one. `--output json` prints the page: `{"items": [...], "next_cursor": ...}`, each move with `from` and `to`.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `NAME` | text | required | The model, as namespace.name: gold.churn_model. |
+| `POINTER` | text | required | The pointer's name, such as champion. |
+| `--env` | text | none | Environment (default: the profile's). |
+| `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
+| `--cursor` | text | none | Continue after the page that printed this cursor. |

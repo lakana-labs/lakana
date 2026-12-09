@@ -13,11 +13,11 @@ from __future__ import annotations
 
 import enum
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from lakana_core.artifacts.store import lock_artifact
@@ -54,6 +54,8 @@ SAME_VERSION_TWICE = (
     "more than once."
 )
 """The warning for two pointers of one model on one version, as just after a promotion."""
+POINTER_NOT_FOUND = "{model} has no pointer `{pointer}` in {environment}."
+"""A read of a pointer that does not stand now (or, for its history, never stood)."""
 
 _CONFIG = "lakana.yaml"
 
@@ -549,17 +551,26 @@ def apply_pointers(
             row = standing[move.model, move.pointer].row
             row.replaced_at = now
             row.replaced_by = None if job_version is None else job_version.id
+            row.replaced_by_principal = principal.id
     session.flush()
     for move in moves:
         ref = TableRef.from_dotted(environment, move.model)
         if move.after is not None:
             assert job_version is not None  # nosec B101 -- an undeploy only removes
+            artifact_id = artifact_ids[move.model]
+            last = session.scalar(
+                select(func.max(MlModelPointer.seq)).where(
+                    MlModelPointer.artifact_id == artifact_id,
+                    MlModelPointer.pointer == move.pointer,
+                )
+            )
             session.add(
                 MlModelPointer(
                     id=uuid.uuid4(),
                     environment_id=environment_id,
-                    artifact_id=artifact_ids[move.model],
+                    artifact_id=artifact_id,
                     pointer=move.pointer,
+                    seq=(last or 0) + 1,
                     version=move.after,
                     job_version_id=job_version.id,
                     commit_sha=job_version.commit_sha,
@@ -579,3 +590,268 @@ def apply_pointers(
             },
         )
     session.flush()
+
+
+@dataclass(frozen=True, kw_only=True)
+class PointerView:
+    """A pointer as it stands, as a reader of its model sees it.
+
+    Parameters
+    ----------
+    pointer
+        Its name.
+    version
+        The version it names.
+    set_at
+        When the deploy that set it ran.
+    commit_sha
+        That deploy's commit.
+    deployed_by
+        Who ran it; `None` once that principal is deleted.
+    project_version_id
+        The project version that deploy made current.
+    """
+
+    pointer: str
+    version: int
+    set_at: datetime
+    commit_sha: str
+    deployed_by: str | None
+    project_version_id: uuid.UUID
+
+
+@dataclass(frozen=True, kw_only=True)
+class PointerHistoryEntry:
+    """One move of a pointer, read back from its rows.
+
+    Parameters
+    ----------
+    pointer
+        Its name.
+    before
+        The version it named before; `None` when it did not stand.
+    after
+        The version it names after; `None` when it was removed.
+    change
+        `before` and `after` in one word.
+    at
+        When the deploy, rollback or undeploy that made the move ran.
+    commit_sha
+        The commit of the project version it made current; `None` for an undeploy, and for a
+        removal whose project version is gone.
+    deployed_by
+        Who made it; `None` once that principal is deleted, and for a removal recorded before
+        migration 0101.
+    project_version_id
+        The project version it made current; `None` for an undeploy.
+    """
+
+    pointer: str
+    before: int | None
+    after: int | None
+    change: PointerChange
+    at: datetime
+    commit_sha: str | None
+    deployed_by: str | None
+    project_version_id: uuid.UUID | None
+
+
+def pointer_view(row: MlModelPointer, names: Mapping[uuid.UUID, str]) -> PointerView:
+    """Present an open row.
+
+    Parameters
+    ----------
+    row
+        The row.
+    names
+        Principal id → name.
+
+    Returns
+    -------
+    PointerView
+        The pointer.
+    """
+    return PointerView(
+        pointer=row.pointer,
+        version=row.version,
+        set_at=row.set_at,
+        commit_sha=row.commit_sha,
+        deployed_by=None if row.deployed_by is None else names.get(row.deployed_by),
+        project_version_id=row.job_version_id,
+    )
+
+
+def _stamp(at: datetime) -> str:
+    """Write a time so that its text sorts as the time does.
+
+    Parameters
+    ----------
+    at
+        The time.
+
+    Returns
+    -------
+    str
+        UTC, with microseconds always written.
+    """
+    return at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")
+
+
+def _follows(before: MlModelPointer, row: MlModelPointer) -> bool:
+    """Say whether a row was opened by the move that closed the row before it.
+
+    Parameters
+    ----------
+    before
+        The previous period.
+    row
+        The next one.
+
+    Returns
+    -------
+    bool
+        Whether one deploy closed `before` and opened `row`: the same project version, at the
+        same moment. Otherwise `before` was removed and `row` set later.
+    """
+    return (
+        before.replaced_at is not None
+        and before.replaced_by == row.job_version_id
+        and _stamp(before.replaced_at) == _stamp(row.set_at)
+    )
+
+
+def keyed_history(
+    rows: Iterable[MlModelPointer],
+    *,
+    commits: Mapping[uuid.UUID, str],
+    names: Mapping[uuid.UUID, str],
+) -> list[tuple[tuple[str, str], PointerHistoryEntry]]:
+    """Read one pointer's rows as its moves, each with the key a page resumes by.
+
+    The rows are taken in `seq` order. A row opened by the move that closed the row before it is
+    a move from that row's version (``moved``, or ``claimed`` on the same version); any other
+    row is ``set``; a closed row that no such move followed is ``removed``.
+
+    Parameters
+    ----------
+    rows
+        Every row of one model's pointer, in any order.
+    commits
+        Project version id → commit, for the project versions that closed a row.
+    names
+        Principal id → name.
+
+    Returns
+    -------
+    list of tuple
+        ``(key, move)``, newest first; the key is the row's `seq` and the kind of move, unique
+        among the moves.
+    """
+    ordered = sorted(rows, key=lambda row: row.seq)
+    moves: list[tuple[tuple[str, str], PointerHistoryEntry]] = []
+    for index, row in enumerate(ordered):
+        before = ordered[index - 1] if index else None
+        previous = before.version if before is not None and _follows(before, row) else None
+        if previous is None:
+            change = PointerChange.SET
+        elif previous == row.version:
+            change = PointerChange.CLAIMED
+        else:
+            change = PointerChange.MOVED
+        place = f"{row.seq:010d}"
+        moves.append(
+            (
+                (place, "0"),
+                PointerHistoryEntry(
+                    pointer=row.pointer,
+                    before=previous,
+                    after=row.version,
+                    change=change,
+                    at=row.set_at,
+                    commit_sha=row.commit_sha,
+                    deployed_by=None if row.deployed_by is None else names.get(row.deployed_by),
+                    project_version_id=row.job_version_id,
+                ),
+            )
+        )
+        after = ordered[index + 1] if index + 1 < len(ordered) else None
+        if row.replaced_at is not None and (after is None or not _follows(row, after)):
+            moves.append(
+                (
+                    (place, "1"),
+                    PointerHistoryEntry(
+                        pointer=row.pointer,
+                        before=row.version,
+                        after=None,
+                        change=PointerChange.REMOVED,
+                        at=row.replaced_at,
+                        commit_sha=None
+                        if row.replaced_by is None
+                        else commits.get(row.replaced_by),
+                        deployed_by=(
+                            None
+                            if row.replaced_by_principal is None
+                            else names.get(row.replaced_by_principal)
+                        ),
+                        project_version_id=row.replaced_by,
+                    ),
+                )
+            )
+    return sorted(moves, key=lambda pair: pair[0], reverse=True)
+
+
+def history_entries(
+    rows: Iterable[MlModelPointer],
+    *,
+    commits: Mapping[uuid.UUID, str],
+    names: Mapping[uuid.UUID, str],
+) -> list[PointerHistoryEntry]:
+    """Read one pointer's rows as its moves (`keyed_history` without the keys).
+
+    Parameters
+    ----------
+    rows
+        Every row of one model's pointer.
+    commits
+        Project version id → commit.
+    names
+        Principal id → name.
+
+    Returns
+    -------
+    list of PointerHistoryEntry
+        Newest first.
+    """
+    return [move for _, move in keyed_history(rows, commits=commits, names=names)]
+
+
+def standing_by_artifact(
+    session: Session, artifact_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, dict[str, int]]:
+    """Read where each pointer of some models stands now.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    artifact_ids
+        The models' artifacts.
+
+    Returns
+    -------
+    dict
+        Artifact id → pointer → version, by pointer name; a model without pointers is absent.
+    """
+    if not artifact_ids:
+        return {}
+    found: dict[uuid.UUID, dict[str, int]] = {}
+    for artifact_id, pointer, version in session.execute(
+        select(MlModelPointer.artifact_id, MlModelPointer.pointer, MlModelPointer.version)
+        .where(
+            MlModelPointer.artifact_id.in_(list(artifact_ids)),
+            MlModelPointer.replaced_at.is_(None),
+        )
+        .order_by(MlModelPointer.pointer)
+    ):
+        found.setdefault(artifact_id, {})[pointer] = version
+    return found

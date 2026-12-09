@@ -74,6 +74,7 @@ Answer fields: `ModelVersionOut`
 | `params` | mapping of text to text or true or false or whole number or number | no | Its params. |
 | `metrics` | mapping of text to number | no | Its metrics. |
 | `tracked` | true or false or null | no | Whether its params and metrics are rows of the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``: `true` once written; `false` while the model commit has not written them (a repeated commit of the version's upload writes what is missing); `null` only for a version a development build stored before this was added, whose rows are never written. |
+| `pointers` | list of text | no | The pointers that name this version now, by name; empty when none does. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}`
 
@@ -111,6 +112,7 @@ Answer fields: `ModelOut`
 | `latest_format` | text or null | yes | The format of its newest model version; `None` before the first. |
 | `runs_code_versions` | whole number | yes | How many live versions run code when loaded (format ``pickle``). |
 | `defined_by` | `DefinedByOut` or null | no | The deployed project file that declares it; `None` when none does. |
+| `pointers` | mapping of text to whole number | no | Each pointer that stands in this environment, by name, to the version it names (`{"champion": 3}`); empty when none does. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/versions`
 
@@ -202,6 +204,111 @@ Answer fields: `ModelVersionOut`
 | `params` | mapping of text to text or true or false or whole number or number | no | Its params. |
 | `metrics` | mapping of text to number | no | Its metrics. |
 | `tracked` | true or false or null | no | Whether its params and metrics are rows of the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``: `true` once written; `false` while the model commit has not written them (a repeated commit of the version's upload writes what is missing); `null` only for a version a development build stored before this was added, whose rows are never written. |
+| `pointers` | list of text | no | The pointers that name this version now, by name; empty when none does. |
+
+## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/pointers`
+
+List the pointers of a model in this environment, one page at a time
+
+Lists each pointer that stands now (`champion`, `challenger`, ...), by name, with the version it names and the deploy that set it: when, the commit, who and the project version. A task token sees neither who deployed it nor the project version. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model exists, 404 when the caller may read the name and no model has it, and 422 when the cursor is not one this list issued.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | The environment the pointers stand in. |
+| `path` | path | yes | text | The model's namespace, dot-joined. |
+| `name` | path | yes | text | The model's name. |
+| `limit` | query | no | whole number | Most pointers returned (1 to 1,000). |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `200` | This page of pointers and the cursor of the next. | `ModelPointerPage` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+
+Answer fields: `ModelPointerPage`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `ModelPointerOut` | yes | The pointers on this page. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` to fetch the next page; `None` on the last page. |
+
+## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/pointers/{pointer}`
+
+Show one pointer of a model and the version it names
+
+Answers the pointer as the list does, plus `version_record`: the version it names, with its files and record filtered for the caller, without features. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model or the pointer exists, and 404 (`model_pointer_not_found`) when the caller may read the name and the pointer does not stand in this environment.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | Environment name. |
+| `path` | path | yes | text | Dot-joined namespace path. |
+| `name` | path | yes | text | Model name. |
+| `pointer` | path | yes | text | The pointer's name, such as `champion`. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `200` | The pointer and its version. | `ModelPointerDetailOut` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+
+Answer fields: `ModelPointerDetailOut`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pointer` | text | yes | Its name, such as `champion`. |
+| `version` | whole number | yes | The version it names. |
+| `set_at` | text (date-time) | yes | When the deploy that set it ran. |
+| `commit_sha` | text | yes | That deploy's commit. |
+| `deployed_by` | text or null | yes | The name of who ran it; null once that principal is deleted, and for a task token. |
+| `project_version_id` | text (uuid) or null | yes | The project version that deploy made current; null for a task token. |
+| `version_record` | `ModelVersionOut` | yes | That version with its record, filtered for you, without features. |
+
+## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/pointers/{pointer}/history`
+
+List every move of one pointer of a model, newest first
+
+Each move is a deploy, rollback or undeploy that set the pointer, moved it, claimed it for another repository or removed it: `from` and `to` (null when it did not stand, or was removed), `change`, when, the commit, who and the project version. A task token sees neither who made a move nor the project version. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model or the pointer exists, 404 (`model_pointer_not_found`) when the caller may read the name and the pointer never stood in this environment, and 422 when the cursor is not one this list issued.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | The environment the pointer moved in. |
+| `path` | path | yes | text | The model's namespace, dot-joined. |
+| `name` | path | yes | text | The model's name. |
+| `pointer` | path | yes | text | The pointer's name, such as `champion`. |
+| `limit` | query | no | whole number | Most moves returned (1 to 1,000). |
+| `cursor` | query | no | text or null | Where the previous page ended: its `next_cursor`. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `200` | This page of moves and the cursor of the next. | `ModelPointerMovePage` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+
+Answer fields: `ModelPointerMovePage`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `ModelPointerMoveOut` | yes | The moves on this page. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` to fetch the next page; `None` on the last page. |
 
 ## `GET /api/v1/environments/{env}/models`
 

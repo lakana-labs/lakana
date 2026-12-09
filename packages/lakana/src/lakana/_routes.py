@@ -236,6 +236,16 @@ ROUTES: dict[str, Route] = {
     "models.versions.get": Route(
         "GET", "/api/v1/environments/{env}/namespaces/{path}/models/{name}/versions/{version}"
     ),
+    "models.pointers.list": Route(
+        "GET", "/api/v1/environments/{env}/namespaces/{path}/models/{name}/pointers"
+    ),
+    "models.pointers.get": Route(
+        "GET", "/api/v1/environments/{env}/namespaces/{path}/models/{name}/pointers/{pointer}"
+    ),
+    "models.pointers.history": Route(
+        "GET",
+        "/api/v1/environments/{env}/namespaces/{path}/models/{name}/pointers/{pointer}/history",
+    ),
     "queries.submit": Route("POST", "/api/v1/environments/{env}/queries"),
     "queries.list": Route("GET", "/api/v1/environments/{env}/queries"),
     "queries.get": Route("GET", "/api/v1/environments/{env}/queries/{query_id}"),

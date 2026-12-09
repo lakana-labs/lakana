@@ -25,7 +25,7 @@ from lakana.resources.audit_events import _audit_event_from_json
 from lakana.resources.connections import _connection_from_json
 from lakana.resources.graph import _page_from_json as _graph_page_from_json
 from lakana.resources.jobs import job_from_json
-from lakana.resources.models import model_version_from_json
+from lakana.resources.models import model_version_from_json, pointer_move_from_json
 from lakana.resources.queries import _status_from_json
 from lakana.resources.runs import run_from_json
 from lakana.resources.tables import _health_from_json, _table_from_json, health_summary_from_json
@@ -173,6 +173,12 @@ _CASES: dict[str, tuple[Callable[[], object], Callable[[Any], object]]] = {
     "model input kind": (
         lambda: model_version_from_json({**_VERSION, "inputs": [{**_INPUT, "kind": _UNKNOWN}]}),
         lambda v: v.inputs[0].kind,
+    ),
+    "pointer move change": (
+        lambda: pointer_move_from_json(
+            {"pointer": "champion", "from": 1, "to": 2, "change": _UNKNOWN, "at": "2026-12-07"}
+        ),
+        lambda m: m.change,
     ),
     "health signal name": (
         lambda: _health_from_json(

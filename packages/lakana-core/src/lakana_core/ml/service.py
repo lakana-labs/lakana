@@ -34,10 +34,11 @@ applied, so a reader never learns that a filter or mask exists.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from sqlalchemy import func, select
@@ -73,13 +74,23 @@ from lakana_core.identifiers import NamespacePath, TableRef, shown
 from lakana_core.identity.task_tokens import tables_behind
 from lakana_core.ml.formats import RUNS_CODE_FORMATS
 from lakana_core.ml.identity import declared_models, is_model, model_task
+from lakana_core.ml.pointers import (
+    POINTER_NOT_FOUND,
+    PointerHistoryEntry,
+    PointerView,
+    keyed_history,
+    pointer_view,
+    standing_by_artifact,
+)
 from lakana_core.ml.record import FeatureColumn, ModelRecord, TrainingRecord, TrainingTable
 from lakana_core.ml.tracking import is_tracked, tracked_state, write_tracking
 from lakana_core.models import (
     ArtifactVersion,
     AuditEventType,
     JobVersion,
+    MlModelPointer,
     MlModelVersion,
+    Principal,
     QueryRun,
     Run,
     Table,
@@ -179,6 +190,8 @@ class ModelInfo:
         How many of its live versions run code when loaded (format ``pickle``).
     defined_by
         The deployed project file that declares it; `None` when none does.
+    pointers
+        Each pointer that stands in its environment, by name, to the version it names.
     """
 
     ref: TableRef
@@ -188,6 +201,7 @@ class ModelInfo:
     latest_format: str | None
     runs_code_versions: int
     defined_by: DefiningFile | None = None
+    pointers: Mapping[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -252,6 +266,8 @@ class ModelVersionView:
         Whether its params and metrics are rows of ``<model>__params`` and
         ``<model>__metrics``: `False` until the model commit has written them, `None` for a
         version stored before they went to tables, whose rows are never written.
+    pointers
+        The pointers that name it now, by name.
     """
 
     version: VersionView
@@ -267,6 +283,23 @@ class ModelVersionView:
     params: Mapping[str, str | int | float | bool]
     metrics: Mapping[str, float]
     tracked: bool | None = None
+    pointers: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class PointerDetail:
+    """A pointer with the version it names.
+
+    Parameters
+    ----------
+    pointer
+        The pointer.
+    version
+        The version it names, with its record filtered for the reader and without features.
+    """
+
+    pointer: PointerView
+    version: ModelVersionView
 
 
 def _table_names(row: MlModelVersion) -> set[str]:
@@ -1097,6 +1130,7 @@ class MlModelService:
         ref: TableRef,
         row: Table,
         entries: Mapping[str, tuple[DefiningFile, Mapping[str, object]]],
+        pointers: Mapping[str, int],
     ) -> ModelInfo:
         """Present a model.
 
@@ -1108,6 +1142,8 @@ class MlModelService:
             Its artifact's row.
         entries
             `deployed_entries` of the environment.
+        pointers
+            Its pointers that stand, by name.
 
         Returns
         -------
@@ -1150,6 +1186,7 @@ class MlModelService:
             latest_format=None if latest is None else latest.format,
             runs_code_versions=int(runs_code),
             defined_by=found if owned_by_git(found, "ARTIFACT") else None,
+            pointers=dict(pointers),
         )
 
     def list_models(
@@ -1229,7 +1266,11 @@ class MlModelService:
             cursor=cursor,
             limit_max=PAGE_LIMIT_MAX,
         )
-        return Page([self._info(ref, row, entries) for ref, row in page.items], page.next_cursor)
+        standing = standing_by_artifact(self._session, [row.id for _, row in page.items])
+        return Page(
+            [self._info(ref, row, entries, standing.get(row.id, {})) for ref, row in page.items],
+            page.next_cursor,
+        )
 
     def get_model(self, p: PrincipalRef, ref: TableRef) -> ModelInfo:
         """Show one model.
@@ -1258,11 +1299,17 @@ class MlModelService:
         row = self._model_row(p, ref)
         environment_id = resolve_environment_id(self._session, ref.environment)
         entries = deployed_entries(self._session, environment_id) if environment_id else {}
-        return self._info(ref, row, entries)
+        standing = standing_by_artifact(self._session, [row.id])
+        return self._info(ref, row, entries, standing.get(row.id, {}))
 
     @staticmethod
     def _view(
-        version: VersionView, row: MlModelVersion, shown_to: _Shown, *, with_features: bool
+        version: VersionView,
+        row: MlModelVersion,
+        shown_to: _Shown,
+        *,
+        with_features: bool,
+        pointers: Sequence[str] = (),
     ) -> ModelVersionView:
         """Present a version with its record, filtered.
 
@@ -1276,6 +1323,8 @@ class MlModelService:
             The reader's filter.
         with_features
             Include the features (not in a listing).
+        pointers
+            The pointers that name it now.
 
         Returns
         -------
@@ -1300,6 +1349,7 @@ class MlModelService:
             params=dict(row.params_json),
             metrics=dict(row.metrics_json),
             tracked=tracked_state(row),
+            pointers=tuple(sorted(pointers)),
         )
 
     def commit_view(
@@ -1379,9 +1429,16 @@ class MlModelService:
             limit_max=PAGE_LIMIT_MAX,
         )
         shown_to = self._shown(p, ref.environment, [records[v.version] for v in page.items])
+        named = self._named_versions(row.id)
         return Page(
             [
-                self._view(version, records[version.version], shown_to, with_features=False)
+                self._view(
+                    version,
+                    records[version.version],
+                    shown_to,
+                    with_features=False,
+                    pointers=named.get(version.version, ()),
+                )
                 for version in page.items
             ],
             page.next_cursor,
@@ -1440,7 +1497,251 @@ class MlModelService:
                 code="model_version_without_record",
             )
         return self._view(
-            found, record, self._shown(p, ref.environment, [record]), with_features=True
+            found,
+            record,
+            self._shown(p, ref.environment, [record]),
+            with_features=True,
+            pointers=self._named_versions(row.id).get(number, ()),
+        )
+
+    def _named_versions(self, artifact_id: uuid.UUID) -> dict[int, list[str]]:
+        """Read which pointers name each version of a model now.
+
+        Parameters
+        ----------
+        artifact_id
+            The model's artifact.
+
+        Returns
+        -------
+        dict
+            Version → the pointers that name it.
+        """
+        named: dict[int, list[str]] = {}
+        for pointer, version in (
+            standing_by_artifact(self._session, [artifact_id]).get(artifact_id, {}).items()
+        ):
+            named.setdefault(version, []).append(pointer)
+        return named
+
+    def _principal_names(self, ids: Iterable[uuid.UUID | None]) -> dict[uuid.UUID, str]:
+        """Read the names of some principals.
+
+        Parameters
+        ----------
+        ids
+            Their ids; `None` is skipped.
+
+        Returns
+        -------
+        dict
+            Id → name, for each principal that still exists.
+        """
+        wanted = {i for i in ids if i is not None}
+        if not wanted:
+            return {}
+        return {
+            principal_id: name
+            for principal_id, name in self._session.execute(
+                select(Principal.id, Principal.name).where(Principal.id.in_(wanted))
+            )
+        }
+
+    def _pointer_rows(self, artifact_id: uuid.UUID, pointer: str | None) -> list[MlModelPointer]:
+        """Read the rows of a model's pointers.
+
+        Parameters
+        ----------
+        artifact_id
+            The model's artifact.
+        pointer
+            One pointer's every row; the open row of each pointer when `None`.
+
+        Returns
+        -------
+        list of MlModelPointer
+            The rows, in no order.
+        """
+        query = select(MlModelPointer).where(MlModelPointer.artifact_id == artifact_id)
+        if pointer is None:
+            query = query.where(MlModelPointer.replaced_at.is_(None))
+        else:
+            query = query.where(MlModelPointer.pointer == pointer)
+        return list(self._session.scalars(query))
+
+    def list_pointers(
+        self,
+        p: PrincipalRef,
+        ref: TableRef,
+        *,
+        limit: int = LIST_LIMIT_DEFAULT,
+        cursor: str | None = None,
+    ) -> Page[PointerView]:
+        """List the pointers that stand on a model in its environment, by name.
+
+        Parameters
+        ----------
+        p
+            The reader.
+        ref
+            The model.
+        limit
+            Most pointers returned (1 to `PAGE_LIMIT_MAX`).
+        cursor
+            The `next_cursor` of the previous page.
+
+        Returns
+        -------
+        Page of PointerView
+            One page, each pointer with the deploy that set it.
+
+        Raises
+        ------
+        PermissionDenied
+            Without `READ_TABLE` on the model, whether it exists or not.
+        NotFoundError
+            When nothing has the name, or an artifact that is not a model has it.
+        ValidationError
+            For a table's or a view's name, a `limit` out of range, or a `cursor` from
+            elsewhere.
+        """
+        row = self._model_row(p, ref)
+        rows = self._pointer_rows(row.id, None)
+        page = page_in_order(
+            rows,
+            kind="model-pointers",
+            key_of=lambda found: (found.pointer,),
+            limit=limit,
+            cursor=cursor,
+            limit_max=PAGE_LIMIT_MAX,
+        )
+        names = self._principal_names(found.deployed_by for found in page.items)
+        return Page([pointer_view(found, names) for found in page.items], page.next_cursor)
+
+    def get_pointer(self, p: PrincipalRef, ref: TableRef, pointer: str) -> PointerDetail:
+        """Show where one pointer of a model stands, with the version it names.
+
+        Parameters
+        ----------
+        p
+            The reader.
+        ref
+            The model.
+        pointer
+            The pointer's name.
+
+        Returns
+        -------
+        PointerDetail
+            The pointer and its version, the version without features.
+
+        Raises
+        ------
+        PermissionDenied
+            If the reader may not read the name.
+        NotFoundError
+            If no artifact has the name, it is not a model, or the pointer does not stand
+            (`model_pointer_not_found`).
+        ValidationError
+            If the name belongs to a table or a view.
+        """
+        row = self._model_row(p, ref)
+        found = [r for r in self._pointer_rows(row.id, pointer) if r.replaced_at is None]
+        if not found:
+            raise self._no_pointer(ref, pointer)
+        (standing,) = found
+        version = self.get_version(p, ref, standing.version)
+        return PointerDetail(
+            pointer=pointer_view(standing, self._principal_names([standing.deployed_by])),
+            version=dataclasses.replace(version, features=()),
+        )
+
+    def pointer_history(
+        self,
+        p: PrincipalRef,
+        ref: TableRef,
+        pointer: str,
+        *,
+        limit: int = LIST_LIMIT_DEFAULT,
+        cursor: str | None = None,
+    ) -> Page[PointerHistoryEntry]:
+        """List every move of one pointer of a model, newest first.
+
+        Parameters
+        ----------
+        p
+            The reader.
+        ref
+            The model.
+        pointer
+            The pointer's name.
+        limit
+            Most moves returned (1 to `PAGE_LIMIT_MAX`).
+        cursor
+            The `next_cursor` of the previous page.
+
+        Returns
+        -------
+        Page of PointerHistoryEntry
+            One page of moves: when, from and to which version, the commit and who.
+
+        Raises
+        ------
+        PermissionDenied
+            If the reader may not read the name.
+        NotFoundError
+            If no artifact has the name, it is not a model, or the pointer never stood
+            (`model_pointer_not_found`).
+        ValidationError
+            If the name belongs to a table or a view, `limit` is out of range, or `cursor` is
+            not one this list issued.
+        """
+        row = self._model_row(p, ref)
+        rows = self._pointer_rows(row.id, pointer)
+        if not rows:
+            raise self._no_pointer(ref, pointer)
+        closers = {r.replaced_by for r in rows if r.replaced_by is not None}
+        commits = {
+            version_id: sha
+            for version_id, sha in self._session.execute(
+                select(JobVersion.id, JobVersion.commit_sha).where(JobVersion.id.in_(closers))
+            )
+        }
+        names = self._principal_names(
+            [r.deployed_by for r in rows] + [r.replaced_by_principal for r in rows]
+        )
+        page = page_in_order(
+            keyed_history(rows, commits=commits, names=names),
+            kind="model-pointer-history",
+            key_of=lambda pair: pair[0],
+            limit=limit,
+            cursor=cursor,
+            descending=True,
+            limit_max=PAGE_LIMIT_MAX,
+        )
+        return Page([move for _, move in page.items], page.next_cursor)
+
+    @staticmethod
+    def _no_pointer(ref: TableRef, pointer: str) -> NotFoundError:
+        """Build the refusal of a pointer that does not stand.
+
+        Parameters
+        ----------
+        ref
+            The model.
+        pointer
+            The name asked for.
+
+        Returns
+        -------
+        NotFoundError
+            404, code `model_pointer_not_found`.
+        """
+        return NotFoundError(
+            POINTER_NOT_FOUND.format(
+                model=ref.dotted(), pointer=shown(pointer), environment=ref.environment
+            ),
+            code="model_pointer_not_found",
         )
 
 
