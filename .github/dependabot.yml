@@ -54,7 +54,7 @@ updates:
       prefix: "deps"
 
   - package-ecosystem: "docker"
-    directory: "/.clusterfuzzlite"   # ClusterFuzzLite's builder image (latest, by digest) and the uv image
+    directory: "/.clusterfuzzlite"   # ClusterFuzzLite's builder (Dockerfile), the nightly runner (Dockerfile.runner) and the uv image: one group, so builder and runner never differ
     schedule:
       interval: "weekly"
     groups:

@@ -184,7 +184,12 @@ _BASE_IMAGE = re.compile(r"^FROM (?P<image>[\w./-]+:[\w.-]+)@sha256:[0-9a-f]{64}
 
 @pytest.mark.parametrize(
     "dockerfile",
-    ["Dockerfile", "packages/lakana-worker/tests/sshd/Dockerfile", ".clusterfuzzlite/Dockerfile"],
+    [
+        "Dockerfile",
+        "packages/lakana-worker/tests/sshd/Dockerfile",
+        ".clusterfuzzlite/Dockerfile",
+        ".clusterfuzzlite/Dockerfile.runner",
+    ],
 )
 def test_every_base_image_is_pinned_by_tag_and_digest(dockerfile: str) -> None:
     """A tag moves; a digest does not. Dependabot's docker ecosystem bumps both together."""
