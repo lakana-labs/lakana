@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import sys
+from decimal import Decimal
 from typing import Any
 
 import polars as pl
@@ -179,7 +180,9 @@ def test_a_classification_label_outside_zero_and_one_is_refused_naming_its_value
 def test_values_that_are_not_numbers_are_refused() -> None:
     with pytest.raises(ValueError) as caught:
         evaluate([1.0, 2.0], ["a", "b"], task="regression")
-    assert str(caught.value) == "prediction must hold numbers, and holds string values"
+    assert str(caught.value) == (
+        "prediction must hold numbers, and holds string values; cast the column to a number type"
+    )
     with pytest.raises(ValueError) as caught:
         evaluate([1.0, float("inf")], [1.0, 2.0], task="regression")
     assert str(caught.value) == (
@@ -408,3 +411,67 @@ def test_compare_groups_by_view_columns() -> None:
     assert out.schema.field("pointer_view").type == pa.string_view()
     assert sorted(set(out["pointer_view"].to_pylist())) == ["challenger", "champion"]
     assert set(out["pointer_bytes"].to_pylist()) == {b"challenger", b"champion"}
+
+
+def test_a_constant_label_has_no_r2_even_when_its_mean_is_not_exact() -> None:
+    # The mean of three 0.1 is not exactly 0.1 in floating point, so the spread is not 0.
+    got = evaluate([0.1] * 3, [0.2, 0.0, 0.1], task="regression")
+    assert "r2" not in got
+    assert list(got) == ["mae", "rmse", "bias"]
+
+
+def test_a_decimal_or_float_label_of_exactly_zero_and_one_is_a_classification_label() -> None:
+    # DuckDB types CASE WHEN ... THEN 1.0 ELSE 0.0 END as DECIMAL(2,1).
+    decimals = pa.array([Decimal(f"{y}.0") for y in LABELS], pa.decimal128(2, 1))
+    _close(evaluate(decimals, SCORES, task="classification"), CLASSIFICATION)
+    _close(evaluate([float(y) for y in LABELS], SCORES, task="classification"), CLASSIFICATION)
+    with pytest.raises(ValueError) as caught:
+        evaluate(
+            pa.array([Decimal("0.0"), Decimal("1.0"), Decimal("2.5")], pa.decimal128(2, 1)),
+            [0.1, 0.2, 0.3],
+            task="classification",
+        )
+    assert str(caught.value) == (
+        "label must hold 0 and 1 or true and false for a classification, and holds 0, 1, 2.5; "
+        'map it to 0 and 1, or use task="regression"'
+    )
+
+
+def test_compare_decodes_categorical_columns_to_group_by() -> None:
+    frame = pl.from_arrow(_scores_frame())
+    assert isinstance(frame, pl.DataFrame)
+    for kind in (pl.Categorical, pl.Enum(["champion", "challenger"])):
+        out = compare(
+            frame.with_columns(pl.col("model_pointer").cast(kind)),
+            label="churned",
+            prediction="churn_score",
+            by=["model_version", "model_pointer"],
+            task="classification",
+        )
+        assert out.schema["model_pointer"] == pl.String
+        assert out["model_pointer"].unique(maintain_order=True).to_list() == [
+            "champion",
+            "challenger",
+        ]
+    table = _scores_frame()
+    encoded = table.set_column(
+        table.schema.get_field_index("model_pointer"),
+        "model_pointer",
+        table["model_pointer"].dictionary_encode(),
+    )
+    out = compare(
+        encoded,
+        label="churned",
+        prediction="churn_score",
+        by="model_pointer",
+        task="classification",
+    )
+    assert out.schema.field("model_pointer").type == pa.string()
+    assert out["model_pointer"].unique().to_pylist() == ["challenger", "champion"]
+
+
+def test_a_column_named_like_the_row_index_is_grouped_by_as_it_is() -> None:
+    frame = pa.table({"__lakana_row": [7, 7, 8, 8], "y": TRUE, "p": PREDICTED})
+    out = compare(frame, label="y", prediction="p", by="__lakana_row", task="regression")
+    assert out["__lakana_row"].to_pylist() == [7] * 4 + [8] * 4
+    assert {r["rows"] for r in out.to_pylist()} == {2}

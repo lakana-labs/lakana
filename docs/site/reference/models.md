@@ -570,9 +570,10 @@ compute the usual metrics, with pyarrow alone and no model library:
 | `lakana.evaluate(label, prediction, *, task, threshold=0.5)` | A `dict` of metric name to value, for `lakana.log_metrics`. `label` and `prediction` are pyarrow arrays, polars Series or anything `pyarrow.array` takes. |
 | `lakana.compare(frame, *, label, prediction, task, by="model_version", threshold=0.5)` | The same metrics per group, as a long frame of the type given (a `pyarrow.Table` or a `polars.DataFrame`). `prediction` may name several columns, such as a forecast's quantiles, and `by` any columns, such as `["model_version", "model_pointer"]`. |
 
-**Metrics.** `task` is `"classification"` or `"regression"`. The tasks are an open list: a later
-release may add more (such as quantile or multi-class), and a task the SDK does not know is
-refused, naming the two.
+**Metrics.** `task` is `"classification"` or `"regression"`. Both are open lists: a later release
+may add tasks (such as quantile or multi-class), and a task the SDK does not know is refused,
+naming the two; it may also add metrics to a task, so adding one is additive, and code that reads
+`evaluate`'s dict or the comparison table keeps a metric it does not know.
 
 | Task | Metric | What it is |
 |---|---|---|
@@ -589,8 +590,9 @@ refused, naming the two.
 | | `r2` | Coefficient of determination: one minus the squared error over the label's variance. |
 | | `bias` | Mean of prediction minus label: positive when the model guesses high. |
 
-A classification is binary: the label holds 0 and 1, or false and true; any other value is
-refused, naming the values found. The prediction is the probability (or a score) of the positive
+A classification is binary: the label holds 0 and 1 (as integers, floats or decimals, such as the
+`DECIMAL` DuckDB gives `CASE WHEN ... THEN 1.0 ELSE 0.0 END`), or false and true; any other value
+is refused, naming the values found. The prediction is the probability (or a score) of the positive
 class.
 
 **What is left out.** A row whose label or prediction is null or NaN is left out, and `compare`
@@ -603,11 +605,12 @@ no positive label, `f1` with neither, `log_loss` and `brier` when a prediction l
 prediction column's name, text), `metric` (text), `value` (a float) and `rows` (an integer). Groups
 come in the order of their values, nulls last (a latest-version row has no `model_pointer`); within
 a group, the prediction columns in the order given and the metrics in the order of the table
-above. A column of `by` named `prediction`, `metric`, `value` or `rows`, and a column named twice,
-are refused.
+above. A dictionary column of `by`, such as a polars `Categorical` or `Enum`, is grouped by its
+values and returned as them. A column of `by` named `prediction`, `metric`, `value` or `rows`, and
+a column named twice, are refused.
 
 The function names, the task names, the metric names and the columns of `compare` are a promise:
-they do not change without a major release. The parameters and errors are in the
+none is renamed or removed without a major release. The parameters and errors are in the
 [SDK reference](sdk/evaluation.md); a comparison asset that writes the table, and the promotion
 after it: [Promote a challenger](../how-to/train-and-score-a-model.md#promote-a-challenger).
 

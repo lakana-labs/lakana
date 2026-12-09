@@ -153,7 +153,9 @@ def _numbers(values: pa.Array, what: str) -> pa.Array:
         or pa.types.is_decimal(kind)
         or pa.types.is_null(kind)
     ):
-        raise ValueError(f"{what} must hold numbers, and holds {kind} values")
+        raise ValueError(
+            f"{what} must hold numbers, and holds {kind} values; cast the column to a number type"
+        )
     floats = pc.cast(values, pa.float64())
     if pc.any(pc.is_inf(floats)).as_py():
         raise ValueError(
@@ -179,6 +181,8 @@ def _binary(values: pa.Array, what: str) -> None:
     """
     if pa.types.is_boolean(values.type) or pa.types.is_null(values.type):
         return
+    if pa.types.is_decimal(values.type):
+        values = pc.cast(values, pa.float64())
     found = pc.unique(values)
     if len(found) == 0:
         return
@@ -324,8 +328,10 @@ def _regression(label: pa.Array, prediction: pa.Array) -> dict[str, float]:
     errors = pc.subtract(prediction, label)
     squared = _mean(pc.power(errors, 2))
     got = {"mae": _mean(pc.abs(errors)), "rmse": math.sqrt(squared)}
-    spread = pc.sum(pc.power(pc.subtract(label, _mean(label)), 2)).as_py()
-    if spread > 0:
+    # A constant label is told by its range: the spread around a float mean need not be 0.
+    bounds = pc.min_max(label)
+    if bounds["min"].as_py() != bounds["max"].as_py():
+        spread = pc.sum(pc.power(pc.subtract(label, _mean(label)), 2)).as_py()
         got["r2"] = 1 - squared * len(label) / spread
     got["bias"] = _mean(errors)
     return got
@@ -392,13 +398,15 @@ def evaluate(
     to the range from the float's epsilon to one minus it, as scikit-learn does, so a
     probability of exactly 0 or 1 gives a large, finite loss. ``task="regression"`` returns
     ``mae``, ``rmse``, ``r2`` and ``bias`` (the mean of prediction minus label). The tasks are
-    an open list: a later release may add more, such as quantile or multi-class tasks.
+    an open list: a later release may add more, such as quantile or multi-class tasks, and may
+    add metrics to a task, so code that reads the result keeps a metric it does not know.
 
     Parameters
     ----------
     label
         The true values: a pyarrow array, a polars Series, or anything `pyarrow.array` takes,
-        such as a list or a NumPy array. For a classification, 0 and 1 or false and true.
+        such as a list or a NumPy array. For a classification, 0 and 1 (as integers, floats or
+        decimals) or false and true.
     prediction
         The predictions, one per label: for a classification, the probability (or score) of
         the positive class.
@@ -537,13 +545,31 @@ def _check_columns(table: pa.Table, label: str, predictions: list[str], by: list
         seen.add(name)
 
 
+def _decoded(column: pa.ChunkedArray) -> pa.ChunkedArray:
+    """Decode a dictionary column, such as a polars Categorical or Enum, to its values.
+
+    Parameters
+    ----------
+    column
+        A column to group by.
+
+    Returns
+    -------
+    pyarrow.ChunkedArray
+        The column, with its values' type when it was a dictionary.
+    """
+    if pa.types.is_dictionary(column.type):
+        return pc.cast(column, column.type.value_type)
+    return column
+
+
 def _plain(column: pa.ChunkedArray) -> pa.ChunkedArray:
     """Cast a view column to its plain type, which grouping takes.
 
     Parameters
     ----------
     column
-        A column to group by.
+        A decoded column to group by.
 
     Returns
     -------
@@ -642,10 +668,13 @@ def compare(
     predictions = _names(prediction, "prediction")
     groups = _names(by, "by")
     _check_columns(table, label, predictions, groups)
+    decoded = {name: _decoded(table.column(name)) for name in groups}
     index = "__lakana_row"
+    while index in groups:
+        index += "_"
     keyed = pa.table(
         {
-            **{name: _plain(table.column(name)) for name in groups},
+            **{name: _plain(column) for name, column in decoded.items()},
             index: pa.array(range(table.num_rows), pa.int64()),
         }
     )
@@ -679,7 +708,7 @@ def compare(
                 out["rows"].append(used)
     schema = pa.schema(
         [
-            *(table.schema.field(name) for name in groups),
+            *(pa.field(name, column.type) for name, column in decoded.items()),
             pa.field("prediction", pa.string()),
             pa.field("metric", pa.string()),
             pa.field("value", pa.float64()),

@@ -41,11 +41,11 @@ Use it in a training asset on held-out rows, and log what it returns: ``lakana.l
 
 A row whose label or prediction is null (or NaN) is left out. A metric that is undefined for the rows given is left out rather than returned as NaN: the AUC of a label with one class, the precision when no row is called positive, the log loss and Brier score of scores outside 0 and 1, and the R² of a constant label.
 
-``task="classification"`` (binary) returns ``auc``, ``log_loss``, ``brier``, ``accuracy``, ``precision``, ``recall``, ``f1`` and ``positive_rate``; the last five count a row as positive when its prediction is at least `threshold`. The log loss clips each probability to the range from the float's epsilon to one minus it, as scikit-learn does, so a probability of exactly 0 or 1 gives a large, finite loss. ``task="regression"`` returns ``mae``, ``rmse``, ``r2`` and ``bias`` (the mean of prediction minus label). The tasks are an open list: a later release may add more, such as quantile or multi-class tasks.
+``task="classification"`` (binary) returns ``auc``, ``log_loss``, ``brier``, ``accuracy``, ``precision``, ``recall``, ``f1`` and ``positive_rate``; the last five count a row as positive when its prediction is at least `threshold`. The log loss clips each probability to the range from the float's epsilon to one minus it, as scikit-learn does, so a probability of exactly 0 or 1 gives a large, finite loss. ``task="regression"`` returns ``mae``, ``rmse``, ``r2`` and ``bias`` (the mean of prediction minus label). The tasks are an open list: a later release may add more, such as quantile or multi-class tasks, and may add metrics to a task, so code that reads the result keeps a metric it does not know.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `label` | `object` | required | The true values: a pyarrow array, a polars Series, or anything `pyarrow.array` takes, such as a list or a NumPy array. For a classification, 0 and 1 or false and true. |
+| `label` | `object` | required | The true values: a pyarrow array, a polars Series, or anything `pyarrow.array` takes, such as a list or a NumPy array. For a classification, 0 and 1 (as integers, floats or decimals) or false and true. |
 | `prediction` | `object` | required | The predictions, one per label: for a classification, the probability (or score) of the positive class. |
 | `task` | `str` | required | ``"classification"`` or ``"regression"``. |
 | `threshold` | `float` | `0.5` | For a classification, the prediction from which a row counts as positive. |
