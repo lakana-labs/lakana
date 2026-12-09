@@ -399,7 +399,7 @@ Returns: `ExternalTable`. The registered table and its inferred schema.
 
 ### `client.tables.append`
 
-Signature: `client.tables.append(environment: str, qualified_name: str, data: pa.Table | pa.RecordBatch | object, *, sources: Sequence[str] | None = None, source_versions: Mapping[str, int] | None = None, break_glass_reason: str | None = None, expected_snapshot_id: int | str | None = None) -> AppendResult`
+Signature: `client.tables.append(environment: str, qualified_name: str, data: pa.Table | pa.RecordBatch | object, *, sources: Sequence[str] | None = None, source_versions: Mapping[str, int | Sequence[int]] | None = None, break_glass_reason: str | None = None, expected_snapshot_id: int | str | None = None) -> AppendResult`
 
 Append rows to a managed table.
 
@@ -413,7 +413,7 @@ Sent with its own timeout of 300 seconds, longer than `Client`'s general default
 | `qualified_name` | `str` | required | Dot-joined `"namespace.table"` name. |
 | `data` | `pa.Table | pa.RecordBatch | object` | required | The rows to append: a `pa.Table`, a `pa.RecordBatch`, or anything `pyarrow.table()` accepts. |
 | `sources` | `Sequence[str] | None` | `None` | Dotted names of the tables `data` was derived from, recorded as lineage. Each must exist and be readable by the caller. |
-| `source_versions` | `Mapping[str, int] | None` | `None` | The version of each source that is an artifact, by dotted name, when the caller read a specific one; the lineage records it instead of the current version. |
+| `source_versions` | `Mapping[str, int | Sequence[int]] | None` | `None` | The version (or a sequence of versions) of each artifact source, by dotted name, when the caller read specific ones; the lineage records them, not the current one. |
 | `break_glass_reason` | `str | None` | `None` | Write to a protected environment outside a run: 10-500 characters, needs `MANAGE_ENVIRONMENT`, audited. The next run of the deployed code may overwrite the fix. |
 | `expected_snapshot_id` | `int | str | None` | `None` | The table's current snapshot as you read it (`Table.snapshot_id`), or ``"none"`` for "no snapshot yet". The write commits only while that still holds; otherwise `Conflict` is raised and nothing is retried. |
 
@@ -428,7 +428,7 @@ Returns: `AppendResult`. How many rows and files were written, and the committed
 
 ### `client.tables.replace`
 
-Signature: `client.tables.replace(environment: str, qualified_name: str, data: pa.Table | pa.RecordBatch | object, *, evolve_schema: bool = False, sources: Sequence[str] | None = None, source_versions: Mapping[str, int] | None = None, break_glass_reason: str | None = None, expected_snapshot_id: int | str | None = None) -> WriteResult`
+Signature: `client.tables.replace(environment: str, qualified_name: str, data: pa.Table | pa.RecordBatch | object, *, evolve_schema: bool = False, sources: Sequence[str] | None = None, source_versions: Mapping[str, int | Sequence[int]] | None = None, break_glass_reason: str | None = None, expected_snapshot_id: int | str | None = None) -> WriteResult`
 
 Replace every row of a managed table.
 
@@ -441,7 +441,7 @@ One snapshot: readers see the old rows or the new ones, never a mix, and time tr
 | `data` | `pa.Table | pa.RecordBatch | object` | required | The new rows: a `pa.Table`, a `pa.RecordBatch`, or anything `pyarrow.table()` accepts. |
 | `evolve_schema` | `bool` | `False` | Let the table adopt `data`'s schema instead of refusing a mismatch. |
 | `sources` | `Sequence[str] | None` | `None` | Dotted names of the tables `data` was derived from. |
-| `source_versions` | `Mapping[str, int] | None` | `None` | The version of each source that is an artifact, by dotted name, when the caller read a specific one. |
+| `source_versions` | `Mapping[str, int | Sequence[int]] | None` | `None` | The version (or a sequence of versions) of each artifact source, by dotted name, when the caller read specific ones. |
 | `break_glass_reason` | `str | None` | `None` | Write to a protected environment outside a run: 10-500 characters, needs `MANAGE_ENVIRONMENT`, audited. The next run of the deployed code may overwrite the fix. |
 | `expected_snapshot_id` | `int | str | None` | `None` | The table's current snapshot as you read it (`Table.snapshot_id`), or ``"none"`` for "no snapshot yet". The write commits only while that still holds; otherwise `Conflict` is raised and nothing is retried. On `replace`, ``"none"`` also creates a missing table from `data`. |
 
@@ -456,7 +456,7 @@ Returns: `WriteResult`. What was written, and how the schema changed.
 
 ### `client.tables.begin_upload`
 
-Signature: `client.tables.begin_upload(environment: str, qualified_name: str, *, write: str = 'replace', evolve_schema: bool = False, sources: Sequence[str] | None = None, source_versions: Mapping[str, int] | None = None, break_glass_reason: str | None = None, expected_snapshot_id: int | str | None = None) -> TableUpload`
+Signature: `client.tables.begin_upload(environment: str, qualified_name: str, *, write: str = 'replace', evolve_schema: bool = False, sources: Sequence[str] | None = None, source_versions: Mapping[str, int | Sequence[int]] | None = None, break_glass_reason: str | None = None, expected_snapshot_id: int | str | None = None) -> TableUpload`
 
 Begin a write of more rows than one request may carry, committed as one snapshot.
 
@@ -469,7 +469,7 @@ Send the rows with `TableUpload.add`, as many times as needed (each call is spli
 | `write` | `str` | `'replace'` | ``"replace"`` (the default) replaces every row; ``"append"`` adds the rows. A merge or a history write needs every row at once and is refused. |
 | `evolve_schema` | `bool` | `False` | Let the table adopt the rows' schema instead of refusing a mismatch. |
 | `sources` | `Sequence[str] | None` | `None` | Dotted names of the tables the rows were derived from. |
-| `source_versions` | `Mapping[str, int] | None` | `None` | The version of each source that is an artifact, by dotted name, when the rows were computed from a specific one. |
+| `source_versions` | `Mapping[str, int | Sequence[int]] | None` | `None` | The version (or a sequence of versions) of each artifact source, by dotted name, when the rows were computed from specific ones. |
 | `break_glass_reason` | `str | None` | `None` | Write to a protected environment outside a run: 10-500 characters, needs `MANAGE_ENVIRONMENT`, audited. |
 | `expected_snapshot_id` | `int | str | None` | `None` | The table's current snapshot as you read it (`Table.snapshot_id`), or ``"none"`` for "no snapshot yet", which also creates a missing table at the commit. The commit writes only while that still holds; otherwise it raises `Conflict`. |
 
@@ -523,7 +523,7 @@ Returns: `LoadResult`. What was written, and whether the table was created.
 
 ### `client.tables.merge`
 
-Signature: `client.tables.merge(environment: str, qualified_name: str, data: pa.Table | pa.RecordBatch | object, *, key: str | Sequence[str], sources: Sequence[str] | None = None, source_versions: Mapping[str, int] | None = None, break_glass_reason: str | None = None, expected_snapshot_id: int | str | None = None) -> MergeResult`
+Signature: `client.tables.merge(environment: str, qualified_name: str, data: pa.Table | pa.RecordBatch | object, *, key: str | Sequence[str], sources: Sequence[str] | None = None, source_versions: Mapping[str, int | Sequence[int]] | None = None, break_glass_reason: str | None = None, expected_snapshot_id: int | str | None = None) -> MergeResult`
 
 Merge rows into a managed table on a key.
 
@@ -536,7 +536,7 @@ A row whose `key` matches a row of the table replaces it; any other row is inser
 | `data` | `pa.Table | pa.RecordBatch | object` | required | The rows: a `pa.Table`, a `pa.RecordBatch`, or anything `pyarrow.table()` accepts. |
 | `key` | `str | Sequence[str]` | required | The column, or the columns, that identify a row. |
 | `sources` | `Sequence[str] | None` | `None` | Dotted names of the tables `data` was derived from, recorded as lineage. Each must exist and be readable by the caller. |
-| `source_versions` | `Mapping[str, int] | None` | `None` | The version of each source that is an artifact, by dotted name, when the caller read a specific one. |
+| `source_versions` | `Mapping[str, int | Sequence[int]] | None` | `None` | The version (or a sequence of versions) of each artifact source, by dotted name, when the caller read specific ones. |
 | `break_glass_reason` | `str | None` | `None` | Write to a protected environment outside a run: 10-500 characters, needs `MANAGE_ENVIRONMENT`, audited. The next run of the deployed code may overwrite the fix. |
 | `expected_snapshot_id` | `int | str | None` | `None` | The table's current snapshot as you read it (`Table.snapshot_id`), or ``"none"`` for "no snapshot yet". The merge commits only while that still holds; otherwise `Conflict` is raised and nothing is retried. ``"none"`` also creates a missing table from `data`. |
 
@@ -552,7 +552,7 @@ Returns: `MergeResult`. The committed snapshot's id and how many rows were inser
 
 ### `client.tables.history`
 
-Signature: `client.tables.history(environment: str, qualified_name: str, data: pa.Table | pa.RecordBatch | object, *, key: str | Sequence[str], valid_from: str | None = None, close_missing: bool = False, sources: Sequence[str] | None = None, source_versions: Mapping[str, int] | None = None, break_glass_reason: str | None = None, expected_snapshot_id: int | str | None = None) -> HistoryResult`
+Signature: `client.tables.history(environment: str, qualified_name: str, data: pa.Table | pa.RecordBatch | object, *, key: str | Sequence[str], valid_from: str | None = None, close_missing: bool = False, sources: Sequence[str] | None = None, source_versions: Mapping[str, int | Sequence[int]] | None = None, break_glass_reason: str | None = None, expected_snapshot_id: int | str | None = None) -> HistoryResult`
 
 Keep the versions of a dimension's rows: send the current state of every row.
 
@@ -567,7 +567,7 @@ Against the table's open versions, a new key opens a version, a key whose values
 | `valid_from` | `str | None` | `None` | The column each later version's start is read from (a date or a timestamp), or `None` for the time the call's run began; a key's first version starts at 0001-01-01 UTC either way. |
 | `close_missing` | `bool` | `False` | Close the open version of each key the rows lack. |
 | `sources` | `Sequence[str] | None` | `None` | Dotted names of the tables `data` was derived from, recorded as lineage. |
-| `source_versions` | `Mapping[str, int] | None` | `None` | The version of each source that is an artifact, by dotted name. |
+| `source_versions` | `Mapping[str, int | Sequence[int]] | None` | `None` | The version (or a sequence of versions) of each artifact source, by dotted name. |
 | `break_glass_reason` | `str | None` | `None` | Write to a protected environment outside a run: 10-500 characters, audited. |
 | `expected_snapshot_id` | `int | str | None` | `None` | The table's current snapshot as you read it, or ``"none"``, which also creates a missing table with every row as an open version. |
 

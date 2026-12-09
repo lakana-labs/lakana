@@ -22,6 +22,8 @@ from lakana_core.projects.asset_model import (
     MAX_KEEP_VERSIONS,
     MODEL_KINDS,
     VERSIONED_OUTPUTS,
+    ModelSelector,
+    PredictionsDecl,
     ResolvedReference,
     key_columns,
     normalized_write,
@@ -36,6 +38,8 @@ from lakana_core.projects.measures import MeasureEntry, measure_entries, read_me
 from lakana_core.projects.parse import ParsedAsset
 from lakana_core.projects.point_in_time import FeatureJoin
 from lakana_core.projects.project_config import (
+    POINTER_PATTERN,
+    RESERVED_POINTERS,
     SUPPORTED_TASK_PYTHONS,
     JobConfig,
     ModelsConfig,
@@ -107,10 +111,15 @@ Version 17 is written only when a Python asset declares ``output="model"`` or `l
 the two tables Lakana writes the model's params and metrics to, read with `entry_tracking`), the
 manifest has a top-level `models` when `models:` is not empty (read with
 `manifest_models_config`) and a `checks` list. A Python asset that reads a model is version 17
-too: its `input_kinds` say ``model`` for the model input (read with `entry_input_kinds`), a
-pinned one has `model_pins` (``{"<parameter>": <version>}``, read with `entry_model_pins`), and
-a scoring set is in `scoring_sets` (``{"<parameter>": {"spine", "time", "model",
-"features"}}``, read with `entry_scoring_sets`).
+too: its `input_kinds` say ``model`` for the model input (read with `entry_input_kinds`), one
+written with ``@`` or `lakana.model_input` is in `model_selectors` (``{"<parameter>": {"act",
+"version", "shadow"}}``, read with `entry_model_selectors`, which still reads the `model_pins`
+of a manifest written before them as versions), a scoring set is in `scoring_sets`
+(``{"<parameter>": {"spine", "time", "model", "features"}}``, read with `entry_scoring_sets`;
+its features are the producer's training set's, and an optional `pointed` lists the other
+recorded tables of every version a pointer of the model names), and the columns Lakana adds
+to its rows in `predictions` (``{"model": "<parameter>", "columns": {"version", "pointer",
+"act", "scored_at"}}``, read with `entry_predictions`).
 """
 
 VERSION_WITHOUT_CHECKS = 3
@@ -374,8 +383,17 @@ def _entry(
             parameter: "model" if table in models else "artifact" if table in artifacts else "table"
             for parameter, table in asset.inputs
         }
-        if asset.model_pins:
-            entry["model_pins"] = {pin.parameter: pin.version for pin in asset.model_pins}
+        if asset.model_selectors:
+            entry["model_selectors"] = {
+                selector.parameter: {
+                    "act": selector.act,
+                    "version": selector.version,
+                    "shadow": list(selector.shadow),
+                }
+                for selector in asset.model_selectors
+            }
+        if asset.predictions is not None:
+            entry["predictions"] = _predictions_entry(asset, models)
         if scoring_sets:
             entry["scoring_sets"] = {s.parameter: _scoring_set_entry(s) for s in scoring_sets}
         if stores_artifact(asset.output):
@@ -415,6 +433,38 @@ def _entry(
     return entry
 
 
+def _predictions_entry(asset: ParsedAsset, models: frozenset[str]) -> dict[str, Any]:
+    """Serialize the columns Lakana adds to a scoring asset's rows.
+
+    Parameters
+    ----------
+    asset
+        The parsed asset, with `predictions`.
+    models
+        Names of every model the asset may read.
+
+    Returns
+    -------
+    dict
+        ``{"model": <parameter>, "columns": {"version", "pointer", "act", "scored_at"}}``: the
+        parameter `prediction_columns(model=...)` names, else the asset's one model input
+        (the deploy refuses an asset with none or several).
+    """
+    declared = cast("PredictionsDecl", asset.predictions)
+    model = declared.model or next(
+        (parameter for parameter, table in asset.inputs if table in models), None
+    )
+    return {
+        "model": model,
+        "columns": {
+            "version": declared.version,
+            "pointer": declared.pointer,
+            "act": declared.act,
+            "scored_at": declared.scored_at,
+        },
+    }
+
+
 def _feature_entries(features: Sequence[FeatureJoin]) -> list[dict[str, Any]]:
     """Serialize the feature tables of a training or a scoring set.
 
@@ -451,14 +501,18 @@ def _scoring_set_entry(scoring: ResolvedScoringSet) -> dict[str, Any]:
     -------
     dict
         ``spine``, ``time`` (null for the run's time), ``model`` (the model input's parameter)
-        and the producer's feature tables, frozen.
+        and the producer's feature tables, frozen; ``pointed`` (the other tables of the versions
+        the model input's pointers name) only when there are any.
     """
-    return {
+    entry: dict[str, Any] = {
         "spine": scoring.spine,
         "time": scoring.time,
         "model": scoring.model_parameter,
         "features": _feature_entries(scoring.features),
     }
+    if scoring.pointed:
+        entry["pointed"] = list(scoring.pointed)
+    return entry
 
 
 def _training_set_entry(training_set: ResolvedTrainingSet) -> dict[str, Any]:
@@ -760,7 +814,7 @@ def build_manifest(
     }
     known_models = models | {a.table for a in assets if a.kind == "python" and a.output == "model"}
     reads_models = any(
-        a.model_pins or scored.get(a.table) or any(t in known_models for _, t in a.inputs)
+        a.model_selectors or scored.get(a.table) or any(t in known_models for _, t in a.inputs)
         for a in assets
         if a.kind == "python"
     )
@@ -1569,8 +1623,75 @@ def entry_training_sets(entry: object) -> dict[str, ResolvedTrainingSet] | None:
     return read
 
 
-def entry_model_pins(entry: object) -> dict[str, int] | None:
-    """Read the model inputs a Python asset pins to one version.
+_SELECTOR_KEYS = frozenset({"act", "version", "shadow"})
+_MAX_SHADOWS = 15
+
+
+def _pointer_name(value: object) -> bool:
+    """Say whether a stored value is a pointer's name.
+
+    Parameters
+    ----------
+    value
+        The stored value; untrusted.
+
+    Returns
+    -------
+    bool
+        True for a string `POINTER_PATTERN` matches that is no reserved name.
+    """
+    return (
+        isinstance(value, str)
+        and POINTER_PATTERN.match(value) is not None
+        and value not in RESERVED_POINTERS
+    )
+
+
+def _stored_selector(parameter: str, raw: object) -> ModelSelector | None:
+    """Read one stored model selector.
+
+    Parameters
+    ----------
+    parameter
+        Its parameter.
+    raw
+        Its value; untrusted.
+
+    Returns
+    -------
+    ModelSelector or None
+        The selector; `None` unless `raw` is exactly ``{"act", "version", "shadow"}`` with a
+        pointer name or null, a version from 1 to 2147483647 or null (not both set), and a list
+        of at most 15 distinct pointer names other than `act`, empty without `act`.
+    """
+    if not isinstance(raw, dict) or raw.keys() != _SELECTOR_KEYS:
+        return None
+    act, version, shadow = raw["act"], raw["version"], raw["shadow"]
+    if act is not None and not _pointer_name(act):
+        return None
+    if version is not None and (
+        isinstance(version, bool)
+        or not isinstance(version, int)
+        or not 1 <= version <= bounds.MAX_INT32
+    ):
+        return None
+    if act is not None and version is not None:
+        return None
+    if not isinstance(shadow, list) or len(shadow) > _MAX_SHADOWS:
+        return None
+    if (shadow and act is None) or not all(_pointer_name(name) for name in shadow):
+        return None
+    if len({act, *shadow}) != len(shadow) + 1:
+        return None
+    return ModelSelector(parameter, act=act, version=version, shadow=tuple(shadow))
+
+
+def entry_model_selectors(entry: object) -> dict[str, ModelSelector] | None:
+    """Read which version or pointers each model input of a Python asset reads.
+
+    What a pointer resolves to decides which model a task loads and which tables its scoring
+    set reads, so it reads all or nothing. A manifest written before `model_selectors` keeps
+    its pins in `model_pins` (``{"<parameter>": <version>}``), read as version selectors.
 
     Parameters
     ----------
@@ -1580,26 +1701,83 @@ def entry_model_pins(entry: object) -> dict[str, int] | None:
     Returns
     -------
     dict or None
-        Parameter → the version it pins; `{}` for an entry without the key (and for anything that
-        is not a mapping); `None` when the key is there but is not exactly a mapping of model
-        inputs of the entry (`entry_input_kinds` says ``model``) to versions from 1 to
-        2147483647, so a damaged entry never reads another version than it says.
+        Parameter → its selector; `{}` for an entry with neither key (and for anything that is
+        not a mapping); `None` when a key is there but is not exactly a mapping of model inputs
+        of the entry (`entry_input_kinds` says ``model``) to the shape `build_manifest` writes,
+        or both keys are, so a damaged entry never reads another version than it says.
     """
-    if not isinstance(entry, Mapping) or "model_pins" not in entry:
+    if not isinstance(entry, Mapping):
         return {}
-    raw = entry["model_pins"]
+    if "model_selectors" in entry and "model_pins" in entry:
+        return None
     kinds = entry_input_kinds(entry)
+    if "model_pins" in entry:
+        pins = entry["model_pins"]
+        if not isinstance(pins, dict):
+            return None
+        raw: object = {
+            parameter: {"act": None, "version": version, "shadow": []}
+            for parameter, version in pins.items()
+        }
+    elif "model_selectors" in entry:
+        raw = entry["model_selectors"]
+    else:
+        return {}
     if not isinstance(raw, dict):
         return None
-    for parameter, version in raw.items():
-        if (
-            kinds.get(parameter) != "model"
-            or isinstance(version, bool)
-            or not isinstance(version, int)
-            or not 1 <= version <= bounds.MAX_INT32
-        ):
+    read: dict[str, ModelSelector] = {}
+    for parameter, stored in raw.items():
+        if kinds.get(parameter) != "model":
             return None
-    return dict(raw)
+        selector = _stored_selector(parameter, stored)
+        if selector is None:
+            return None
+        read[parameter] = selector
+    return read
+
+
+_PREDICTIONS_KEYS = frozenset({"model", "columns"})
+_PREDICTION_ROLES = frozenset({"version", "pointer", "act", "scored_at"})
+
+
+def entry_predictions(entry: object) -> tuple[bool, PredictionsDecl | None]:
+    """Read the columns Lakana adds to a scoring asset's rows.
+
+    Parameters
+    ----------
+    entry
+        One element of `manifest_json["assets"]`; untrusted.
+
+    Returns
+    -------
+    tuple
+        Whether the entry reads, and its columns (`None` without the key, or when it does not
+        read). The key reads only as exactly ``{"model", "columns"}`` with a model input of the
+        entry and ``version``, ``pointer``, ``act`` and ``scored_at`` each a non-empty string
+        or null, distinct and not all null.
+    """
+    if not isinstance(entry, Mapping) or "predictions" not in entry:
+        return True, None
+    raw = entry["predictions"]
+    if not isinstance(raw, dict) or raw.keys() != _PREDICTIONS_KEYS:
+        return False, None
+    model, columns = raw["model"], raw["columns"]
+    if not isinstance(model, str) or entry_input_kinds(entry).get(model) != "model":
+        return False, None
+    if not isinstance(columns, dict) or columns.keys() != _PREDICTION_ROLES:
+        return False, None
+    named = [name for name in columns.values() if name is not None]
+    if not named or not all(isinstance(name, str) and name for name in named):
+        return False, None
+    if len(set(named)) != len(named):
+        return False, None
+    return True, PredictionsDecl(
+        version=columns["version"],
+        pointer=columns["pointer"],
+        act=columns["act"],
+        scored_at=columns["scored_at"],
+        model=model,
+    )
 
 
 _SCORING_SET_KEYS = frozenset({"spine", "time", "model", "features"})
@@ -1624,12 +1802,21 @@ def _stored_scoring_set(
     ResolvedScoringSet or None
         The scoring set; `None` unless `parameter` is a string that is no input of the entry and
         `raw` a mapping of exactly `spine` (a non-empty string), `time` (one or null), `model`
-        (an input of kind ``model``) and `features` (a non-empty list of stored features).
+        (an input of kind ``model``) and `features` (a non-empty list of stored features), and
+        optionally `pointed` (a non-empty list of distinct non-empty strings).
     """
     if not isinstance(parameter, str) or not isinstance(raw, dict):
         return None
     inputs = entry_inputs(entry)
-    if raw.keys() != _SCORING_SET_KEYS or parameter in inputs:
+    if set(raw.keys()) - {"pointed"} != _SCORING_SET_KEYS or parameter in inputs:
+        return None
+    pointed = raw.get("pointed", [])
+    if "pointed" in raw and not (
+        isinstance(pointed, list)
+        and pointed
+        and all(isinstance(table, str) and table for table in pointed)
+        and len(set(pointed)) == len(pointed)
+    ):
         return None
     spine, time, model, stored = raw["spine"], raw["time"], raw["model"], raw["features"]
     if not isinstance(spine, str) or not spine or not (time is None or isinstance(time, str)):
@@ -1642,7 +1829,13 @@ def _stored_scoring_set(
     if any(feature is None for feature in features):
         return None
     return ResolvedScoringSet(
-        parameter, spine, time, model, inputs[model], cast("tuple[FeatureJoin, ...]", features)
+        parameter,
+        spine,
+        time,
+        model,
+        inputs[model],
+        cast("tuple[FeatureJoin, ...]", features),
+        tuple(sorted(pointed)),
     )
 
 

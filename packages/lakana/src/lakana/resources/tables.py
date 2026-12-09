@@ -110,7 +110,7 @@ _UNSET = _Unset.UNSET
 
 
 def _add_source_versions(
-    params: dict[str, object], source_versions: Mapping[str, int] | None
+    params: dict[str, object], source_versions: Mapping[str, int | Sequence[int]] | None
 ) -> None:
     """Add the `source_version` parameters of an Arrow write, sorted by name.
 
@@ -119,18 +119,20 @@ def _add_source_versions(
     params
         The query parameters, extended in place.
     source_versions
-        Artifact version by dotted name; nothing is added when empty or `None`.
+        Artifact version (or versions) by dotted name; nothing is added when empty or `None`.
     """
     if source_versions:
         params["source_version"] = [
-            f"{version}:{name}" for name, version in sorted(source_versions.items())
+            f"{version}:{name}"
+            for name, given in sorted(source_versions.items())
+            for version in ((given,) if isinstance(given, int) else sorted(given))
         ]
 
 
 def _write_params(
     params: dict[str, object],
     sources: Sequence[str] | None,
-    source_versions: Mapping[str, int] | None,
+    source_versions: Mapping[str, int | Sequence[int]] | None,
     break_glass_reason: str | None,
     expected_snapshot_id: int | str | None,
 ) -> None:
@@ -2260,7 +2262,7 @@ class Tables:
         data: pa.Table | pa.RecordBatch | object,
         *,
         sources: Sequence[str] | None = None,
-        source_versions: Mapping[str, int] | None = None,
+        source_versions: Mapping[str, int | Sequence[int]] | None = None,
         break_glass_reason: str | None = None,
         expected_snapshot_id: int | str | None = None,
     ) -> AppendResult:
@@ -2295,8 +2297,8 @@ class Tables:
             Dotted names of the tables `data` was derived from, recorded as
             lineage. Each must exist and be readable by the caller.
         source_versions
-            The version of each source that is an artifact, by dotted name, when the caller
-            read a specific one; the lineage records it instead of the current version.
+            The version (or a sequence of versions) of each artifact source, by dotted name,
+            when the caller read specific ones; the lineage records them, not the current one.
         break_glass_reason
             Write to a protected environment outside a run: 10-500 characters, needs
             `MANAGE_ENVIRONMENT`, audited. The next run of the deployed code may overwrite
@@ -2352,7 +2354,7 @@ class Tables:
         *,
         evolve_schema: bool = False,
         sources: Sequence[str] | None = None,
-        source_versions: Mapping[str, int] | None = None,
+        source_versions: Mapping[str, int | Sequence[int]] | None = None,
         break_glass_reason: str | None = None,
         expected_snapshot_id: int | str | None = None,
     ) -> WriteResult:
@@ -2377,8 +2379,8 @@ class Tables:
         sources
             Dotted names of the tables `data` was derived from.
         source_versions
-            The version of each source that is an artifact, by dotted name, when the caller
-            read a specific one.
+            The version (or a sequence of versions) of each artifact source, by dotted name,
+            when the caller read specific ones.
         break_glass_reason
             Write to a protected environment outside a run: 10-500 characters, needs
             `MANAGE_ENVIRONMENT`, audited. The next run of the deployed code may overwrite
@@ -2434,7 +2436,7 @@ class Tables:
         write: str = "replace",
         evolve_schema: bool = False,
         sources: Sequence[str] | None = None,
-        source_versions: Mapping[str, int] | None = None,
+        source_versions: Mapping[str, int | Sequence[int]] | None = None,
         break_glass_reason: str | None = None,
         expected_snapshot_id: int | str | None = None,
     ) -> TableUpload:
@@ -2460,8 +2462,8 @@ class Tables:
         sources
             Dotted names of the tables the rows were derived from.
         source_versions
-            The version of each source that is an artifact, by dotted name, when the rows were
-            computed from a specific one.
+            The version (or a sequence of versions) of each artifact source, by dotted name,
+            when the rows were computed from specific ones.
         break_glass_reason
             Write to a protected environment outside a run: 10-500 characters, needs
             `MANAGE_ENVIRONMENT`, audited.
@@ -2491,7 +2493,10 @@ class Tables:
             "write": write,
             "evolve_schema": evolve_schema,
             "sources": list(sources or []),
-            "source_versions": dict(source_versions or {}),
+            "source_versions": {
+                name: given if isinstance(given, int) else sorted(given)
+                for name, given in (source_versions or {}).items()
+            },
         }
         if break_glass_reason is not None:
             body["break_glass_reason"] = break_glass_reason
@@ -2625,7 +2630,7 @@ class Tables:
         *,
         key: str | Sequence[str],
         sources: Sequence[str] | None = None,
-        source_versions: Mapping[str, int] | None = None,
+        source_versions: Mapping[str, int | Sequence[int]] | None = None,
         break_glass_reason: str | None = None,
         expected_snapshot_id: int | str | None = None,
     ) -> MergeResult:
@@ -2655,8 +2660,8 @@ class Tables:
             Dotted names of the tables `data` was derived from, recorded as lineage. Each must
             exist and be readable by the caller.
         source_versions
-            The version of each source that is an artifact, by dotted name, when the caller
-            read a specific one.
+            The version (or a sequence of versions) of each artifact source, by dotted name,
+            when the caller read specific ones.
         break_glass_reason
             Write to a protected environment outside a run: 10-500 characters, needs
             `MANAGE_ENVIRONMENT`, audited. The next run of the deployed code may overwrite
@@ -2719,7 +2724,7 @@ class Tables:
         valid_from: str | None = None,
         close_missing: bool = False,
         sources: Sequence[str] | None = None,
-        source_versions: Mapping[str, int] | None = None,
+        source_versions: Mapping[str, int | Sequence[int]] | None = None,
         break_glass_reason: str | None = None,
         expected_snapshot_id: int | str | None = None,
     ) -> HistoryResult:
@@ -2754,7 +2759,7 @@ class Tables:
         sources
             Dotted names of the tables `data` was derived from, recorded as lineage.
         source_versions
-            The version of each source that is an artifact, by dotted name.
+            The version (or a sequence of versions) of each artifact source, by dotted name.
         break_glass_reason
             Write to a protected environment outside a run: 10-500 characters, audited.
         expected_snapshot_id

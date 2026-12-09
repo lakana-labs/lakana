@@ -250,6 +250,8 @@ def fetch_artifact(
     workspace: Workspace,
     parameter: str,
     name: str,
+    *,
+    version: int | None = None,
 ) -> Path:
     """Download one artifact input into the attempt's directory.
 
@@ -274,6 +276,9 @@ def fetch_artifact(
         identifier by `parse_description`).
     name
         The artifact's dotted name.
+    version
+        The version to download, for a model input whose pointers name several; it goes to
+        ``<parameter>.v<version>``. `None` downloads the input's own version to ``<parameter>``.
 
     Returns
     -------
@@ -289,7 +294,8 @@ def fetch_artifact(
         If the download is refused, fails or does not match its manifest (an
         `InputError`).
     """
-    version = description.input_versions[parameter]
+    slot = parameter if version is None else f"{parameter}.v{version}"
+    version = description.input_versions[parameter] if version is None else version
     inputs = workspace.inputs
     if inputs is None or not _is_directory(inputs, workspace.inputs_identity):
         raise WorkspaceError(
@@ -302,7 +308,7 @@ def fetch_artifact(
         got = client.artifacts.download(
             description.environment,
             name,
-            parameter,
+            slot,
             version=version,
             read_only=True,
             dir_fd=directory,

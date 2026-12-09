@@ -14,9 +14,9 @@ import logging
 import re
 import unicodedata
 import uuid
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, TypeAlias
 
 import pyarrow as pa
 from pyiceberg.catalog.noop import NoopCatalog
@@ -167,7 +167,28 @@ def check_sources(values: Sequence[str]) -> None:
             raise ValidationError(_SOURCE_MESSAGE)
 
 
-def parse_source_versions(values: Sequence[str]) -> dict[str, int]:
+SourceVersions: TypeAlias = Mapping[str, int | Sequence[int]]
+"""Each artifact source's version, by dotted name: one, or several when the rows were computed
+from more than one version of it (a scoring asset that shadow-scores a challenger)."""
+
+
+def source_version_numbers(value: int | Sequence[int]) -> tuple[int, ...]:
+    """Read one entry of `SourceVersions` as its versions.
+
+    Parameters
+    ----------
+    value
+        One version, or several.
+
+    Returns
+    -------
+    tuple of int
+        The versions, sorted, each once.
+    """
+    return (value,) if isinstance(value, int) else tuple(sorted(set(value)))
+
+
+def parse_source_versions(values: Sequence[str]) -> dict[str, int | tuple[int, ...]]:
     """Parse the `source_version` request parameters of an Arrow write.
 
     The values come from a request and are untrusted. The version is plain
@@ -189,14 +210,15 @@ def parse_source_versions(values: Sequence[str]) -> dict[str, int]:
     Returns
     -------
     dict
-        Dotted name to version.
+        Dotted name to its version; to its versions, sorted, for a name given with more than
+        one (the rows were computed from each).
 
     Raises
     ------
     ValidationError
         If a value is not a string, a version, a colon and a dotted name; the
         version is zero, has a leading zero or exceeds 2**31 - 1 (the message
-        then adds what a version is); a name is given twice,
+        then adds what a version is); a name is given twice with the same version,
         or there are more than `MAX_SOURCE_VERSIONS` values.
     """
     if len(values) > MAX_SOURCE_VERSIONS:
@@ -204,7 +226,7 @@ def parse_source_versions(values: Sequence[str]) -> dict[str, int]:
             f"source_version may be given at most {MAX_SOURCE_VERSIONS} times; "
             "name only the artifacts the task read."
         )
-    versions: dict[str, int] = {}
+    versions: dict[str, set[int]] = {}
     for value in values:
         # The length is checked first: nothing below may cost more than a legal name does.
         if not isinstance(value, str) or len(value) > MAX_SOURCE_NAME + 11:
@@ -224,10 +246,13 @@ def parse_source_versions(values: Sequence[str]) -> dict[str, int]:
             name = TableRef.from_dotted("-", raw_name).dotted()
         except ValidationError:
             raise ValidationError(_SOURCE_VERSION_MESSAGE) from None
-        if name in versions:
+        if int(head) in versions.get(name, ()):
             raise ValidationError(_SOURCE_VERSION_MESSAGE)
-        versions[name] = int(head)
-    return versions
+        versions.setdefault(name, set()).add(int(head))
+    return {
+        name: next(iter(found)) if len(found) == 1 else tuple(sorted(found))
+        for name, found in versions.items()
+    }
 
 
 def parse_expected_snapshot(value: str | None) -> ExpectedSnapshot | None:

@@ -36,6 +36,7 @@ from lakana_core.batches import DEFAULT_BATCH_ROWS, MAX_BATCH_ROWS, MIN_BATCH_RO
 from lakana_core.connections.kinds import NAME
 from lakana_core.ml import formats as core_formats
 from lakana_core.ml import record as core_record
+from lakana_core.projects import model_selectors
 from lakana_core.projects.asset_model import (
     EVOLVE_NEEDS_REPLACE,
     FEATURE_KEY_NONE,
@@ -55,15 +56,21 @@ from lakana_core.projects.asset_model import (
     TIME_WITH_HISTORY,
     WRITE_CHOICES,
     BatchedDecl,
-    ModelPin,
+    ModelSelector,
     ParsedAsset,
+    PredictionsDecl,
     ScoringSetDecl,
     TrainingSetDecl,
     key_issues,
 )
 from lakana_core.projects.deploys import ARTIFACT_PARAMETER, _artifact_parameter_issues
 from lakana_core.projects.discovery import DiscoveredAsset
-from lakana_core.projects.project_config import AssetDefaults, normalize_source
+from lakana_core.projects.project_config import (
+    POINTER_PATTERN,
+    RESERVED_POINTERS,
+    AssetDefaults,
+    normalize_source,
+)
 from lakana_core.projects.python_assets import parse_python_asset
 
 _PATH = "assets/gold/scores.py"
@@ -1325,10 +1332,10 @@ def test_a_scoring_set_is_read_alike_by_deploy_and_the_decorator(rows: str) -> N
     assert parsed.scoring_sets == (
         ("rows", ScoringSetDecl(declared.spine, declared.model, declared.time)),
     )
-    name, version = sdk_assets.pinned(cast("str", spec.inputs["model"]))
-    assert version is not None
-    assert parsed.inputs == (("model", name),)
-    assert parsed.model_pins == (ModelPin("model", version),)
+    chosen = sdk_assets.selected(cast("str", spec.inputs["model"]))
+    assert chosen.version is not None
+    assert parsed.inputs == (("model", chosen.name),)
+    assert parsed.model_selectors == (ModelSelector("model", version=chosen.version),)
 
 
 _SCORING_REFUSALS = {
@@ -1344,7 +1351,8 @@ _SCORING_REFUSALS = {
         True,
     ),
     "model-not-an-input": ('"gold.m"', 'lakana.scoring_set(spine="gold.c", model="x")', False),
-    "pin-word": ('"gold.m@champion"', '"gold.c"', False),
+    "pin-word": ('"gold.m@Champion"', '"gold.c"', False),
+    "pin-reserved": ('"gold.m@latest"', '"gold.c"', False),
     "pin-zero": ('"gold.m@0"', '"gold.c"', False),
     "pin-large": ('"gold.m@2147483648"', '"gold.c"', False),
     "pin-one-part": ('"m@7"', '"gold.c"', False),
@@ -1360,3 +1368,176 @@ def test_deploy_refuses_a_scoring_set_or_a_pin_with_the_sdk_s_words(name: str) -
     refusal = _call(source)
     assert refusal is not None
     assert _deploy_messages(source) == [f"input 'rows': {refusal}" if prefixed else refusal]
+
+
+_SHADOWING = """\
+import lakana
+
+
+@lakana.asset(inputs={"model": MODEL, "rows": "gold.c"}, predictions=PREDICTIONS)
+def scores(model, rows):
+    return None
+"""
+"""A scoring asset; MODEL and PREDICTIONS stand for the literals of its model and predictions."""
+
+
+def _shadows(count: int) -> str:
+    """Write a model input that acts on `a` and shadows `count` pointers.
+
+    Parameters
+    ----------
+    count
+        How many pointers it shadows.
+
+    Returns
+    -------
+    str
+        The literal.
+    """
+    names = ", ".join(f'"s{n}"' for n in range(count))
+    return f'lakana.model_input("gold.m", act="a", shadow=[{names}])'
+
+
+def _shadowing(model: str, predictions: str = "lakana.prediction_columns()") -> str:
+    """Write a scoring asset that asks for Lakana's columns.
+
+    Parameters
+    ----------
+    model
+        The model input's literal.
+    predictions
+        The literal of `predictions=`.
+
+    Returns
+    -------
+    str
+        The file.
+    """
+    return _SHADOWING.replace("MODEL", model).replace("PREDICTIONS", predictions)
+
+
+@pytest.mark.parametrize(
+    ("model", "predictions"),
+    [
+        ('"gold.m@champion"', "lakana.prediction_columns()"),
+        ('lakana.model_input("gold.m", act="champion")', "None"),
+        ('lakana.model_input("gold.m", version=4)', "None"),
+        ('lakana.model_input("gold.m")', "None"),
+        (
+            'lakana.model_input("gold.m", act="champion", shadow=["challenger", "next"])',
+            "lakana.prediction_columns()",
+        ),
+        (
+            'lakana.model_input("gold.m", act="champion", shadow=["c"])',
+            'lakana.prediction_columns(version="v", pointer="p", act="a", scored_at=None, '
+            'model="model")',
+        ),
+        (
+            'lakana.model_input("gold.m", act="a", shadow=['
+            + ", ".join(f'"s{n}"' for n in range(15))
+            + "])",
+            "lakana.prediction_columns()",
+        ),
+    ],
+)
+def test_model_input_and_prediction_columns_are_read_alike(model: str, predictions: str) -> None:
+    source = _shadowing(model, predictions)
+    assert _call(source) is None
+    parsed = _discovered(source)
+    assert parsed is not None
+    namespace: dict[str, object] = {"__name__": "parity"}
+    exec(compile(source, _PATH, "exec"), namespace)  # nosec B102 -- the test's own literal
+    spec = getattr(namespace["scores"], ASSET_ATTRIBUTE)
+    declared = spec.inputs["model"]
+    chosen = sdk_assets.selected(declared) if isinstance(declared, str) else declared
+    assert parsed.inputs == (("model", chosen.name), ("rows", "gold.c"))
+    expected = ModelSelector("model", act=chosen.act, version=chosen.version, shadow=chosen.shadow)
+    assert parsed.model_selectors == (expected,)
+    columns = spec.predictions
+    assert parsed.predictions == (
+        None
+        if columns is None
+        else PredictionsDecl(
+            version=columns.version,
+            pointer=columns.pointer,
+            act=columns.act,
+            scored_at=columns.scored_at,
+            model=columns.model,
+        )
+    )
+
+
+_SELECTOR_REFUSALS = {
+    "act-reserved": ('lakana.model_input("gold.m", act="current")', "None", True),
+    "act-upper": ('lakana.model_input("gold.m", act="Champion")', "None", True),
+    "act-number": ('lakana.model_input("gold.m", act=3)', "None", True),
+    "act-and-version": ('lakana.model_input("gold.m", act="a", version=2)', "None", True),
+    "name-at": ('lakana.model_input("gold.m@2")', "None", True),
+    "name-one-part": ('lakana.model_input("m")', "None", True),
+    "version-zero": ('lakana.model_input("gold.m", version=0)', "None", True),
+    "version-bool": ('lakana.model_input("gold.m", version=True)', "None", True),
+    "version-huge": ('lakana.model_input("gold.m", version=1180591620717411303424)', "None", True),
+    "shadow-string": ('lakana.model_input("gold.m", act="a", shadow="b")', "None", True),
+    "shadow-no-act": ('lakana.model_input("gold.m", shadow=["b"])', "None", True),
+    "shadow-twice": ('lakana.model_input("gold.m", act="a", shadow=["b", "b"])', "None", True),
+    "shadow-act": ('lakana.model_input("gold.m", act="a", shadow=["a"])', "None", True),
+    "shadow-reserved": ('lakana.model_input("gold.m", act="a", shadow=["latest"])', "None", True),
+    "too-many": (
+        'lakana.model_input("gold.m", act="a", shadow=['
+        + ", ".join(f'"s{n}"' for n in range(16))
+        + "])",
+        "lakana.prediction_columns()",
+        True,
+    ),
+    "columns-none": (
+        '"gold.m@a"',
+        "lakana.prediction_columns(version=None, pointer=None, act=None, scored_at=None)",
+        False,
+    ),
+    "columns-same": ('"gold.m@a"', 'lakana.prediction_columns(version="act")', False),
+    "columns-number": ('"gold.m@a"', "lakana.prediction_columns(pointer=3)", False),
+    "columns-empty": ('"gold.m@a"', 'lakana.prediction_columns(act="")', False),
+    "columns-unsafe": ('"gold.m@a"', 'lakana.prediction_columns(act="a\\u200bb")', False),
+    "columns-model": ('"gold.m@a"', 'lakana.prediction_columns(model="a b")', False),
+    "predictions-shape": ('"gold.m@a"', '"columns"', False),
+    "predictions-not-an-input": ('"gold.m@a"', 'lakana.prediction_columns(model="x")', False),
+    "shadow-without-columns": (
+        'lakana.model_input("gold.m", act="a", shadow=["b"])',
+        "None",
+        False,
+    ),
+    "shadow-without-pointer": (
+        'lakana.model_input("gold.m", act="a", shadow=["b"])',
+        "lakana.prediction_columns(pointer=None)",
+        False,
+    ),
+    "shadow-not-predicted": (
+        'lakana.model_input("gold.m", act="a", shadow=["b"])',
+        'lakana.prediction_columns(model="rows")',
+        False,
+    ),
+}
+"""Each refusal of a model input or of `predictions=`, and whether deploy names the input first."""
+
+
+@pytest.mark.parametrize("name", sorted(_SELECTOR_REFUSALS))
+def test_deploy_refuses_a_model_input_or_predictions_with_the_sdk_s_words(name: str) -> None:
+    model, predictions, prefixed = _SELECTOR_REFUSALS[name]
+    source = _shadowing(model, predictions)
+    refusal = _call(source)
+    assert refusal is not None
+    assert _deploy_messages(source) == [f"input 'model': {refusal}" if prefixed else refusal]
+
+
+def test_the_model_input_rules_are_the_same_in_core_and_the_sdk() -> None:
+    assert sdk_assets.MAX_SHADOWS == model_selectors.MAX_SHADOWS == 15
+    assert sdk_assets.POINTER_PATTERN.pattern == POINTER_PATTERN.pattern
+    assert sdk_assets.RESERVED_POINTERS == RESERVED_POINTERS
+    defaults = sdk_assets.prediction_columns()
+    assert {
+        "version": defaults.version,
+        "pointer": defaults.pointer,
+        "act": defaults.act,
+        "scored_at": defaults.scored_at,
+    } == model_selectors.DEFAULT_PREDICTION_COLUMNS
+    assert PredictionsDecl().names() == defaults.names()
