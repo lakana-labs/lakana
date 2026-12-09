@@ -649,7 +649,9 @@ class Artifacts:
   `sources` list of names for sources whose version you do not name. The REST routes take a
   repeatable `source_version=<version>:<name>`, which may name one source at several versions
   but not the same version twice, and a repeatable `source=<name>`; one write names at most 64
-  of the two kinds, each. The lineage records an edge per version. A source you may not read is refused. A version that was deleted after the code read it is still accepted as a source, and the lineage records its number; a version number that never existed is refused.
+  of the two kinds, each. The lineage records an edge per version. A source you may not read is
+  refused. A version that was deleted after the code read it is still accepted as a source, and the
+  lineage records its number; a version number that never existed is refused.
 - Errors are the usual ones from `lakana.errors`: `PermissionDenied`, `NotFound`, `Conflict`,
   `ValidationError` (a path or limit problem, with the message above), `ArtifactCorrupt` (a
   download that does not match its manifest) and `LakanaConnectionError`.

@@ -10234,8 +10234,11 @@ def test_a_pointed_table_keyed_on_the_spines_column_in_another_case_is_read(py: 
 def test_a_pointed_key_the_spine_lacks_does_not_name_an_unreadable_table(py: PyWorld) -> None:
     task, message = _pointed_on(py, "account_id", readable=False)
     assert (task.status, task.failure_code) == (TaskStatus.FAILED, "code_changed")
-    assert "bronze.extra" not in message and "account_id" not in message
-    assert message.startswith("models.churn version 2 was trained on a table this deploy of ")
+    assert message == (
+        "Scoring set `rows`: `bronze.spine` lacks a key column of a feature table that "
+        "`models.churn` version 2 was trained on; give the spine the key columns of that "
+        "version's feature tables."
+    )
 
 
 def test_a_moved_pointer_with_an_unfrozen_table_fails_in_words(py: PyWorld) -> None:

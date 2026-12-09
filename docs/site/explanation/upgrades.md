@@ -345,8 +345,8 @@ A reader of a project version who may not read one of an asset's tables got the 
 without its SQL, references and inputs, but with its `training_sets`, which name the same tables.
 From 0.24.0, which added training sets, until this release such a reader could see the names of the
 spine and feature tables there. The entry now leaves out `training_sets`, `scoring_sets`,
-`model_selectors` and `predictions` with the references. Nothing to do; a reader who may read every table sees them as
-before.
+`model_selectors` and `predictions` with the references. Nothing to do; a reader who may read
+every table sees them as before.
 
 ### Score with a model's features
 

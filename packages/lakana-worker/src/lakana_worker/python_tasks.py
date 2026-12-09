@@ -327,6 +327,13 @@ POINTED_SPINE_NO_KEY = (
     "`{table}` that `{name}` version {version} was trained on; give the spine the column."
 )
 """Why a task fails whose pointer names a version keyed on a column the spine lacks."""
+POINTED_SPINE_NO_KEY_HIDDEN = (
+    "Scoring set `{parameter}`: `{spine}` lacks a key column of a feature table that `{name}` "
+    "version {version} was trained on; give the spine the key columns of that version's "
+    "feature tables."
+)
+"""`POINTED_SPINE_NO_KEY` for a table the run principal may not read: neither it nor its key is
+named."""
 POINTER_VERSION_GONE = (
     "{name} version {version}, which pointer `{pointer}` names in {env}, was deleted; set the "
     "pointer to a version that exists and deploy"
@@ -3215,7 +3222,9 @@ class PythonRuntime:
                             table=table,
                         )
                         if may_read(table)
-                        else SCORING_TABLE_HIDDEN.format(**said, asset=asset)
+                        else POINTED_SPINE_NO_KEY_HIDDEN.format(
+                            **said, parameter=scoring.parameter, spine=scoring.spine
+                        )
                     )
                     raise TaskFailure(FailureKind.PERMANENT, text, FailureCode.CODE_CHANGED)
             _check_columns_kept(catalog, principal, environment, table, columns, said, may_read)

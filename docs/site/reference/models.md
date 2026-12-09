@@ -279,6 +279,7 @@ what the deploy froze:
 | `<name> version <version> was trained on <table>, which this deploy of <asset> does not read; deploy the repository of <asset> again so that its scoring set reads the features of this version` | Deploy the scoring repository again after the model's training set changed. A table the run principal may not read is not named: `... was trained on a table this deploy of <asset> does not read; ...`. |
 | `<name> version <version> was trained on <table>.<column>, which <table> no longer has; restore the column, or train the model again without it` | As it says. |
 | `<name> version <version> takes the feature <column>, which no table of its training set gives, so Lakana cannot join it; train the model again from a training set` | The version was trained without a training set. |
+| ``Scoring set `<parameter>`: `<spine>` has no column `<column>`, the key of the feature table `<table>` that `<name>` version <version> was trained on; give the spine the column.`` | A [pointer](#scoring-by-pointer) names a version trained on a feature table the deploy did not check against the spine; give the spine the column, or point at another version. A table the run principal may not read is not named: ``Scoring set `<parameter>`: `<spine>` lacks a key column of a feature table that `<name>` version <version> was trained on; give the spine the key columns of that version's feature tables.`` |
 
 A spine column that the version's features hold too (a column added since the deploy, or one the
 deploy could not see) fails the task for good at phase `inputs`: ``Scoring set `<parameter>`:
@@ -460,14 +461,12 @@ names a `champion` of that model, the deploy warns:
 ``Input `model` reads the latest version of `gold.churn_model`, but `prod` names a champion;
 write "gold.churn_model@champion" to score with it.``
 
-**What fails at run time.** A pointer the environment did not set when the run was created fails
-the task before it starts, with `upstream_missing`, and a pointer whose version was deleted since
-with `code_changed` ([Loading a model](#loading-a-model)); neither is retried. A pointer can name
-a version trained on a feature table the deploy never saw, so the task also checks, before it
-starts, that the spine has that table's key columns (in any case), and fails for good with
-`code_changed` otherwise: ``Scoring set `rows`: `silver.customers` has no column `account_id`, the
-key of the feature table `gold.accounts` that `gold.churn_model` version 8 was trained on; give
-the spine the column.`` When you may not read the feature table, the message does not name it.
+**What fails at run time.** A pointer the environment did not set when the run was created fails the
+task before it starts, with `upstream_missing`, and a pointer whose version was deleted since with
+`code_changed` ([Loading a model](#loading-a-model)); neither is retried. A pointer can name a
+version trained on a feature table the deploy never saw, so the task also checks, before it starts,
+that the spine has that table's key columns (in any case), and fails for good with `code_changed`
+otherwise ([Scoring sets](#scoring-sets), "At run time").
 
 ## Shadow scoring
 
@@ -550,12 +549,12 @@ the rows come from, needed only when the asset reads more than one model. These 
 are a promise: they do not change without a major release.
 
 The function returns its own columns; Lakana adds these after it returns. A column the function
-returns with one of these names, in any case (`ACT` is `act` to a query), is refused (``the asset returned a column `act`, and Lakana adds a
-column of that name for the model's act; rename the asset's column, or Lakana's with
-lakana.prediction_columns(act=...)``, phase `validate`), and so is one the asset declares as a
-measure or a reference, in any case, at the deploy. A frame with several rows per spine row, such as a
-forecast, or with several prediction columns, such as quantiles, is kept as it is: each row gets
-the columns.
+returns with one of these names, in any case (`ACT` is `act` to a query), is refused (``the asset
+returned a column `act`, and Lakana adds a column of that name for the model's act; rename the
+asset's column, or Lakana's with lakana.prediction_columns(act=...)``, phase `validate`), and so is
+one the asset declares as a measure or a reference, in any case, at the deploy. A frame with several
+rows per spine row, such as a forecast, or with several prediction columns, such as quantiles, is
+kept as it is: each row gets the columns.
 
 ## What a version records
 
