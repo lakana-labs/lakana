@@ -28,7 +28,7 @@ from lakana_core.catalog.service import CatalogService
 from lakana_core.catalog.tombstones import drop_row
 from lakana_core.db import db_now
 from lakana_core.errors import ConflictError, ValidationError
-from lakana_core.identifiers import TableRef, check_new_name
+from lakana_core.identifiers import TableRef, check_new_table_name
 from lakana_core.identity.sessions import require_step_up
 from lakana_core.models import AuditEventType, RunKind, TableType
 from lakana_core.projects.definition import defining_ref
@@ -203,7 +203,7 @@ class TableRebuild:
             `REBUILD_STORED_NAME`, naming what is wrong with the name.
         """
         try:
-            check_new_name(ref.name, what="Table name")
+            check_new_table_name(ref.name)
         except ValidationError as exc:
             raise ConflictError(
                 REBUILD_STORED_NAME.format(name=ref.dotted(), kind=kind, problem=str(exc))

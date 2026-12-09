@@ -533,6 +533,28 @@ def test_a_rebuild_of_a_view_with_a_stored_symbol_name_drops_nothing(
     assert session.scalars(select(Run)).all() == []
 
 
+def test_a_rebuild_of_a_view_with_a_stored_reserved_name_drops_nothing(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """Its run could not create `v__old` again (#963): refused first, with the reason."""
+    catalog = _catalog(session, tmp_path)
+    view = TableRef("dev", _SILVER, "vx")
+    catalog.create_or_replace_view(principal, view, sql="SELECT 1 AS id", references=[], columns=[])
+    session.execute(update(Table).where(Table.name == "vx").values(name="v__old"))
+    session.commit()
+    stored = TableRef("dev", _SILVER, "v__old")
+    deploy_assets(session, "dev", "analytics", {"silver.v__old": {"materialize": "view"}})
+
+    with pytest.raises(ConflictError) as refused:
+        _rebuild(session, catalog).rebuild(principal, stored, reason=_REASON)
+
+    message = str(refused.value)
+    assert message.startswith("`silver.v__old` was not dropped")
+    assert "ends in two underscores and a word" in message
+    assert session.scalars(select(Table.name).where(Table.name == "v__old")).one() == "v__old"
+    assert session.scalars(select(Run)).all() == []
+
+
 def test_a_rebuild_whose_drop_keeps_no_tombstone_of_a_stored_name_rolls_the_drop_back(
     session: Session, tmp_path: Path, principal: PrincipalRef
 ) -> None:

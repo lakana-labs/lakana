@@ -34,11 +34,18 @@ from lakana_core.auth import (
     Securable,
     TaskScope,
 )
-from lakana_core.catalog.git_owned import GIT_OWNED_CREATE, GIT_OWNED_DROP, refuse_owned_drop
+from lakana_core.catalog.git_owned import (
+    GIT_OWNED_CREATE,
+    GIT_OWNED_DROP,
+    refuse_declared_name,
+    refuse_owned_drop,
+)
 from lakana_core.catalog.identity import resolve_table_id
+from lakana_core.catalog.reserved_names import reserved_names_warning
 from lakana_core.catalog.service import CatalogService
 from lakana_core.errors import (
     ConflictError,
+    NameReservedError,
     PermissionDenied,
     StorageUnavailableError,
     ValidationError,
@@ -468,6 +475,19 @@ def test_a_version_without_params_records_that_nothing_was_added(
     assert second.params_snapshot_id == 0
     assert second.metrics_snapshot_id
     assert _scan(catalog, principal, _METRICS).num_rows == 1
+
+
+def test_the_model_commit_creates_its_reserved_names_and_start_up_names_none_of_them(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """``churn__params`` is refused to a person (#963), and the model commit still creates it."""
+    artifacts, models = _services(session, tmp_path)
+    with pytest.raises(NameReservedError):
+        _catalog(session).create_table(principal, _PARAMS, schema=_minimal_schema())
+    _commit(artifacts, models, _trainer(session, principal))
+
+    assert _scan(_catalog(session), principal, _PARAMS).num_rows == 4
+    assert reserved_names_warning(session) is None
 
 
 def test_a_repeated_commit_writes_missing_tracking_rows(
@@ -937,14 +957,18 @@ def test_renames_and_commits_cannot_reach_a_tracking_table(
 def test_a_rename_onto_a_tracking_name_is_refused(
     session: Session, tmp_path: Path, principal: PrincipalRef
 ) -> None:
-    """Before the model's first version, its table's name is declared all the same."""
+    """Before the model's first version too: the name is Lakana's (#963) and declared."""
     other = TableRef("dev", _GOLD, "other")
     catalog = _prepared_catalog(
         session, tmp_path, AllowAllAuthorization(), namespaces=[_GOLD], tables=[other]
     )
     deploy_assets(session, "dev", _REPO, {"gold.churn": _model_entry()})
-    with pytest.raises(ConflictError) as caught:
+    with pytest.raises(NameReservedError, match="`churn__metrics` ends in two underscores"):
         catalog.rename_table(principal, other, _METRICS)
+    with pytest.raises(ConflictError) as caught:
+        refuse_declared_name(
+            session, AllowAllAuthorization(), principal, _METRICS, _env_id(session)
+        )
     assert str(caught.value) == GIT_OWNED_CREATE.format(
         name="gold.churn__metrics", repository=_REPO, path="assets/gold/churn.py"
     )

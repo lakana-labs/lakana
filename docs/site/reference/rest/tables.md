@@ -24,7 +24,7 @@ Request body (application/json, required): `TableCreate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes | Table name. |
+| `name` | text | yes | Table name. It may not end in two underscores and a word (``x__params``), which Lakana keeps for its own tables. |
 | `schema` | list of `ColumnIn` | yes | Sent as ``schema``: the table's columns, in order, at most 1000. Field ids are assigned `1..n` in this order. |
 | `break_glass_reason` | text or null | no | Write to a protected environment outside a run; needs `MANAGE_ENVIRONMENT`, audited. |
 
@@ -696,7 +696,7 @@ Request body (application/json, required): `UndropIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `new_name` | text or null | no | Restore it under this name in the same namespace, for when a table of its own name exists now; `null` (the default) restores it under the name it had. |
+| `new_name` | text or null | no | Restore it under this name in the same namespace, for when a table of its own name exists now; `null` (the default) restores it under the name it had. It follows the rules of a new name: no dot, and no two underscores and a word at the end, among others. |
 | `break_glass_reason` | text or null | no | Write to a protected environment outside a run; needs `MANAGE_ENVIRONMENT`, audited. |
 
 Answers:
@@ -906,7 +906,7 @@ Request body (application/json, required): `ExternalTableCreate`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | text | yes | Table name. |
+| `name` | text | yes | Table name. It may not end in two underscores and a word (``x__params``), which Lakana keeps for its own tables. |
 | `location_pattern` | text | yes | A pattern shaped `"raw/<dir...>/<basename-glob>"`. The directory part is this table's exclusive claim within the environment; the final component is a basename-only glob matched against direct children of that directory only. |
 | `format` | text | yes | `"parquet"`, `"csv"`, or `"json"`. |
 | `break_glass_reason` | text or null | no | Write to a protected environment outside a run; needs `MANAGE_ENVIRONMENT`, audited. |

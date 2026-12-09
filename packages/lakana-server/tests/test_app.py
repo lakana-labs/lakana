@@ -34,6 +34,8 @@ from lakana_core.models import (
     PersonalAccessToken,
     Principal,
     PrincipalType,
+    Table,
+    TableType,
 )
 from lakana_server import app as app_module
 from lakana_server.app import create_app
@@ -969,6 +971,76 @@ def test_startup_names_each_name_with_a_dot_inside_one_part_and_its_command(
     assert found[0].endswith(
         "- dev: namespace le.gacy: lakana ns rename --parts le.gacy --to le_gacy --env dev"
     )
+
+
+def test_the_server_warns_about_existing_reserved_names(
+    settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Once, with the count and how to rename each; nothing when there are none (#963)."""
+    with (
+        _app_logger_enabled(),
+        caplog.at_level(logging.WARNING),
+        TestClient(create_app(settings)) as client,
+    ):
+        assert client.get("/healthz").status_code == 200
+    assert not [r for r in caplog.records if "two underscores" in r.getMessage()]
+    caplog.clear()
+    with TestClient(create_app(settings)) as client, Session(client.app.state.engine) as session:
+        env = Environment(
+            id=uuid.uuid4(),
+            name="dev",
+            storage_root="file:///dev/null",
+            storage_options={},
+            properties={},
+        )
+        session.add(env)
+        session.flush()
+        namespace = Namespace(id=uuid.uuid4(), environment_id=env.id, path="gold", properties={})
+        session.add(namespace)
+        session.flush()
+        session.add(
+            Table(
+                id=uuid.uuid4(),
+                namespace_id=namespace.id,
+                name="orders__old",
+                table_type=TableType.VIEW,
+            )
+        )
+        session.commit()
+    with (
+        _app_logger_enabled(),
+        caplog.at_level(logging.WARNING),
+        TestClient(create_app(settings)) as client,
+    ):
+        assert client.get("/healthz").status_code == 200
+    found = [r.getMessage() for r in caplog.records if "two underscores" in r.getMessage()]
+    assert len(found) == 1
+    assert found[0].startswith("1 table name(s) end in two underscores and a word")
+    assert found[0].endswith(
+        "- dev: gold.orders__old: lakana table rename --parts gold orders__old --to orders_old "
+        "--env dev"
+    )
+
+
+def test_startup_goes_on_when_the_reserved_names_cannot_be_read(
+    settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A database error while looking for them is logged; the server still starts."""
+    from sqlalchemy.exc import OperationalError
+
+    with (
+        _app_logger_enabled(),
+        caplog.at_level(logging.WARNING),
+        mock.patch.object(
+            app_module,
+            "reserved_names_warning",
+            side_effect=OperationalError("s", {}, Exception("x")),
+        ),
+        TestClient(create_app(settings)) as client,
+    ):
+        assert client.get("/healthz").status_code == 200
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("end in two underscores and a word could not be listed" in m for m in messages)
 
 
 def test_startup_goes_on_when_the_names_with_a_dot_cannot_be_read(

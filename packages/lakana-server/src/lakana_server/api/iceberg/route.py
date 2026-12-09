@@ -27,6 +27,7 @@ from lakana_core.errors import (
     ConflictError,
     KeptAfterCheckError,
     LakanaError,
+    NameReservedError,
     NotFoundError,
     NotPublishedError,
     PermissionDenied,
@@ -53,6 +54,7 @@ _STATUS_CODES: dict[type[Exception], int] = {
     AlreadyExistsError: 409,
     ConflictError: 409,
     ValidationError: 422,
+    NameReservedError: 422,
     PermissionDenied: 403,
     StorageUnavailableError: 503,
     pydantic.ValidationError: 422,
@@ -66,7 +68,8 @@ snapshot is to it, and the message says why. `KeptAfterCheckError` (a task refus
 that was kept after a failed check) is a 404 for the same reason: to the task's engine
 the table is not there to read. `StorageUnavailableError` (the environment's storage did not
 answer) is a 503 with `Retry-After: 5`, which an engine may try again. The lookup is by
-exact type, so a subclass of a mapped error needs its own entry.
+exact type, so a subclass of a mapped error needs its own entry (`NameReservedError`, a
+new table name that ends in two underscores and a word, is a 422 like any `ValidationError`).
 
 `pydantic.ValidationError` is listed explicitly and is distinct from
 `lakana_core.errors.ValidationError`, which is also in this table under its

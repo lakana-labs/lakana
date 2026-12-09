@@ -24,7 +24,7 @@ import sqlalchemy as sa
 from minio import Minio
 from pyiceberg.schema import Schema
 from pyiceberg.types import LongType, NestedField
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.wait_strategies import LogMessageWaitStrategy
@@ -45,7 +45,7 @@ from lakana_core.catalog.json_schema import ColumnSpec
 from lakana_core.catalog.service import CatalogService, TableDescription
 from lakana_core.config import ArtifactsConfig, StorageConfig
 from lakana_core.errors import AlreadyExistsError, PermissionDenied
-from lakana_core.identifiers import NamespacePath, TableRef
+from lakana_core.identifiers import NamespacePath, TableRef, unreserved_name
 from lakana_core.models import (
     Environment,
     EnvironmentDeployment,
@@ -287,7 +287,9 @@ def _prepared_catalog(
         Table references to create, with a minimal schema, before the
         returned catalog is bound to `authz`. Each ref's namespace must
         already exist, whether from `namespaces` or an earlier call
-        against the same session.
+        against the same session. A name ending in two underscores and a
+        word is created under `unreserved_name` and renamed in its row, as a
+        table from before the rule.
 
     Returns
     -------
@@ -312,8 +314,21 @@ def _prepared_catalog(
         with contextlib.suppress(AlreadyExistsError):
             setup.create_namespace(_bootstrap_principal(session), "dev", namespace)
     for ref in tables:
+        # A name Lakana keeps (#963) is stored as an older release stored it: under another
+        # name, then renamed in its row.
+        stored = unreserved_name(ref.name)
         with contextlib.suppress(AlreadyExistsError):
-            setup.create_table(_bootstrap_principal(session), ref, schema=_minimal_schema())
+            setup.create_table(
+                _bootstrap_principal(session),
+                dataclasses.replace(ref, name=stored),
+                schema=_minimal_schema(),
+            )
+            if stored != ref.name:
+                table_id = resolve_table_id(
+                    session, ref.environment, ref.namespace.joined(), stored
+                )
+                session.execute(update(Table).where(Table.id == table_id).values(name=ref.name))
+                session.commit()
     return CatalogService(session, StorageResolver(session), authz)
 
 

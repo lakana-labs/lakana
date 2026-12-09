@@ -37,6 +37,7 @@ from lakana_core.catalog.writes import MAX_SOURCE_NAME, MAX_SOURCE_VERSIONS
 from lakana_core.connections.kinds import ConnectionKind
 from lakana_core.grants.roles import Role
 from lakana_core.home.attention import AttentionKind
+from lakana_core.identifiers import RESERVED_SUFFIX_PATTERN
 from lakana_core.ml.pointers import PointerChange
 from lakana_core.models import AuditEventType
 
@@ -78,6 +79,12 @@ StorageOptions = Annotated[dict[str, str], BeforeValidator(_check_storage_option
 """An environment's storage options; a bad shape is refused without echoing any of it."""
 
 OptionalStorageOptions = Annotated[dict[str, str] | None, BeforeValidator(_check_storage_options)]
+
+NewTableName = Annotated[str, Field(json_schema_extra={"pattern": RESERVED_SUFFIX_PATTERN})]
+"""A name a request gives a new table, view or external table. ``openapi.json`` declares that it
+may not end in two underscores and a word, which Lakana keeps for its own tables (#963); the
+server checks it, with the rest of the rules of a new name, and answers 422 with the code
+``name_reserved`` (pydantic does not, so the answer says what to do)."""
 """`StorageOptions`, or `None` when the request leaves them unchanged."""
 
 
@@ -500,7 +507,8 @@ class TableRenameIn(BaseModel):
     name
         The table's name as it is now; it may hold a dot.
     new_name
-        The new name. It follows the rules of a new name: no dot, among others.
+        The new name. It follows the rules of a new name: no dot, and no two underscores and
+        a word at the end (``x__params``), among others.
     break_glass_reason
         Write to a protected environment outside a run; needs `MANAGE_ENVIRONMENT`,
         audited.
@@ -508,7 +516,7 @@ class TableRenameIn(BaseModel):
 
     namespace: list[str] = Field(min_length=1)
     name: str
-    new_name: str
+    new_name: NewTableName
     break_glass_reason: str | None = Field(default=None, max_length=500)
 
 
@@ -999,7 +1007,8 @@ class ExternalTableCreate(BaseModel):
     Parameters
     ----------
     name
-        Table name.
+        Table name. It may not end in two underscores and a word (``x__params``), which
+        Lakana keeps for its own tables.
     location_pattern
         A pattern shaped `"raw/<dir...>/<basename-glob>"`. The directory
         part is this table's exclusive claim within the environment; the
@@ -1012,7 +1021,7 @@ class ExternalTableCreate(BaseModel):
         audited.
     """
 
-    name: str
+    name: NewTableName
     location_pattern: str
     format: str
     break_glass_reason: str | None = Field(default=None, max_length=500)
@@ -1092,7 +1101,8 @@ class TableCreate(BaseModel):
     Parameters
     ----------
     name
-        Table name.
+        Table name. It may not end in two underscores and a word (``x__params``), which
+        Lakana keeps for its own tables.
     columns
         Sent as ``schema``: the table's columns, in order, at most 1000. Field ids are assigned
         `1..n` in this order.
@@ -1108,7 +1118,7 @@ class TableCreate(BaseModel):
     shadows it; `ExternalTableOut` has the same shape (`table_schema` aliased to `schema`).
     """
 
-    name: str
+    name: NewTableName
     columns: list[ColumnIn] = Field(alias="schema", max_length=1000)
     break_glass_reason: str | None = Field(default=None, max_length=500)
 
@@ -2200,7 +2210,8 @@ class UndropIn(BaseModel):
     ----------
     new_name
         Restore it under this name in the same namespace, for when a table of its own name
-        exists now; `null` (the default) restores it under the name it had.
+        exists now; `null` (the default) restores it under the name it had. It follows the rules
+        of a new name: no dot, and no two underscores and a word at the end, among others.
     break_glass_reason
         Write to a protected environment outside a run; needs `MANAGE_ENVIRONMENT`,
         audited.
@@ -2208,7 +2219,7 @@ class UndropIn(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    new_name: str | None = Field(default=None, max_length=255)
+    new_name: NewTableName | None = Field(default=None, max_length=255)
     break_glass_reason: str | None = Field(default=None, max_length=500)
 
 

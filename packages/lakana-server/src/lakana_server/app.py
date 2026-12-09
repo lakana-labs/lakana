@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -18,6 +19,7 @@ from lakana_core.audit.content import install_query_text
 from lakana_core.audit.denial_limiter import DenialAuditLimiter
 from lakana_core.bootstrap import bootstrap_if_needed
 from lakana_core.catalog.legacy_names import legacy_names_warning
+from lakana_core.catalog.reserved_names import reserved_names_warning
 from lakana_core.ci_oidc.verification import IdTokenVerifier
 from lakana_core.config import warn_about_tokens_in_url_paths
 from lakana_core.db import create_engine
@@ -254,6 +256,30 @@ def _record_provider_issuer(session: Session, issuer: str | None) -> None:
         logger.warning(warning)
 
 
+def _log_startup_warning(
+    engine: Engine, warning: Callable[[Session], str | None], unreadable: str
+) -> None:
+    """Log the start-up warning a check of the stored rows writes, if it writes one.
+
+    Parameters
+    ----------
+    engine
+        The database.
+    warning
+        Reads the rows and writes the warning, or `None` when there is nothing to say.
+    unreadable
+        What to log instead when the database fails; start-up goes on.
+    """
+    try:
+        with Session(engine) as session:
+            text = warning(session)
+    except SQLAlchemyError:
+        logger.warning(unreadable, exc_info=True)
+    else:
+        if text is not None:
+            logger.warning(text)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build the Lakana control-plane application.
 
@@ -291,8 +317,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             `MANAGE_TOKEN`: such a grant has no effect, because those actions
             work only with the `ADMIN` role; and, in another, every namespace
             or table name with a dot inside one part, with the command that
-            renames it (`lakana_core.catalog.legacy_names`). A database error
-            while looking for either is logged and start-up goes on.
+            renames it (`lakana_core.catalog.legacy_names`); and, in a third, every table
+            name that ends in two underscores and a word, which Lakana keeps for its own
+            tables, with the command that renames it (`lakana_core.catalog.reserved_names`).
+            A database error while looking for any of them is logged and start-up goes on.
         """
         warn_about_tokens_in_url_paths(
             logger,
@@ -434,32 +462,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         token.split("_", 3)[2],
                         resolved_settings.bootstrap_token_file,
                     )
-            try:
-                with Session(engine) as session:
-                    ineffective = ineffective_grants_warning(session)
-            except SQLAlchemyError:
-                logger.warning(
-                    "The grants that have no effect could not be listed at start-up (a "
-                    "database error); start-up continues. `lakana grant list` marks them "
-                    "with a note once the database answers.",
-                    exc_info=True,
-                )
-            else:
-                if ineffective is not None:
-                    logger.warning(ineffective)
-            try:
-                with Session(engine) as session:
-                    legacy = legacy_names_warning(session)
-            except SQLAlchemyError:
-                logger.warning(
-                    "The names with a dot inside one part could not be listed at start-up (a "
-                    "database error); start-up continues. Needs your attention on Home lists "
-                    "them once the database answers.",
-                    exc_info=True,
-                )
-            else:
-                if legacy is not None:
-                    logger.warning(legacy)
+            _log_startup_warning(
+                engine,
+                ineffective_grants_warning,
+                "The grants that have no effect could not be listed at start-up (a database "
+                "error); start-up continues. `lakana grant list` marks them with a note once "
+                "the database answers.",
+            )
+            _log_startup_warning(
+                engine,
+                legacy_names_warning,
+                "The names with a dot inside one part could not be listed at start-up (a "
+                "database error); start-up continues. Needs your attention on Home lists them "
+                "once the database answers.",
+            )
+            _log_startup_warning(
+                engine,
+                reserved_names_warning,
+                "The table names that end in two underscores and a word could not be listed at "
+                "start-up (a database error); start-up continues. The next start lists them.",
+            )
             yield
         finally:
             try:

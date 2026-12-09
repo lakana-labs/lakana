@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Final
 
-from lakana_core.errors import ValidationError
+from lakana_core.errors import NameReservedError, ValidationError
 from lakana_core.separator_like import SEPARATOR_LIKE_CHARACTERS
 
 NAMESPACE_SEPARATOR: Final[str] = "\x1f"
@@ -667,6 +667,91 @@ def check_new_column_name(name: str) -> None:
     refuse_hidden_characters(name, what="Column name")
     refuse_outer_whitespace(name, what="Column name")
     refuse_look_alike_characters(name, what="Column name", composed_check=check_new_column_name)
+
+
+RESERVED_SUFFIX: Final[re.Pattern[str]] = re.compile(r"__[A-Za-z0-9]+\Z")
+"""The end of a name Lakana keeps for its own tables: two underscores and an ASCII word after
+the last ``__`` (``x__params``, ``x__V2``, ``x___a``). ``a__b_c`` and ``x__größe`` do not match."""
+
+RESERVED_SUFFIX_PATTERN: Final[str] = r"^(?![\s\S]*__[A-Za-z0-9]+$)"
+"""`RESERVED_SUFFIX` as a JSON Schema ``pattern``: a name the rule accepts matches it."""
+
+NAME_RESERVED = (
+    "{what} `{name}` ends in two underscores and a word, which Lakana keeps for its own tables "
+    "(such as a model's `__params`); choose another name, for example `{suggestion}`."
+)
+"""The refusal of a reserved name (`refuse_reserved_suffix`)."""
+
+
+def unreserved_name(name: str) -> str:
+    """Propose a name like `name` that does not end in two underscores and a word.
+
+    Parameters
+    ----------
+    name
+        A name `RESERVED_SUFFIX` matches.
+
+    Returns
+    -------
+    str
+        The name with the underscores before its last word written as one: ``x__params``
+        becomes ``x_params``, ``x___a`` becomes ``x_a``. A name that does not match is
+        returned unchanged.
+    """
+    found = RESERVED_SUFFIX.search(name)
+    if found is None:
+        return name
+    return f"{name[: found.start()].rstrip('_')}_{found.group()[2:]}"
+
+
+def refuse_reserved_suffix(name: str, *, what: str) -> None:
+    """Refuse a new table, view, artifact or asset name that Lakana keeps for its own tables.
+
+    Only a name being created is refused (#963): a table named before the rule stays readable,
+    listable, droppable and renamable away until 1.0.0, and the server names each at start-up
+    (`lakana_core.catalog.reserved_names`). Lakana's own tables, a model's
+    `lakana_core.projects.asset_model.tracking_names`, are created without this check.
+
+    Parameters
+    ----------
+    name
+        The new name.
+    what
+        Noun describing the name, such as ``"Table name"``.
+
+    Raises
+    ------
+    NameReservedError
+        If the name ends in two underscores and a word (`RESERVED_SUFFIX`); the message
+        proposes a name (`unreserved_name`).
+    """
+    if RESERVED_SUFFIX.search(name) is not None:
+        raise NameReservedError(
+            NAME_RESERVED.format(
+                what=what, name=shown(name), suggestion=shown(unreserved_name(name))
+            )
+        )
+
+
+def check_new_table_name(name: str, *, what: str = "Table name") -> None:
+    """Apply every rule a new table, view or external table name must meet.
+
+    Parameters
+    ----------
+    name
+        The new name, already checked by `validate_path_component`.
+    what
+        Noun describing the name, as for `validate_path_component`.
+
+    Raises
+    ------
+    ValidationError
+        From `check_new_name`.
+    NameReservedError
+        From `refuse_reserved_suffix`.
+    """
+    check_new_name(name, what=what)
+    refuse_reserved_suffix(name, what=what)
 
 
 def check_new_name(component: str, *, what: str) -> None:

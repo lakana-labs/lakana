@@ -32,7 +32,7 @@ from lakana_core.deprecation import DeprecatedKey, deprecated_key_warnings
 from lakana_core.errors import ConflictError, NotFoundError, PermissionDenied, ValidationError
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.grants.service import GrantService
-from lakana_core.identifiers import NamespacePath, TableRef
+from lakana_core.identifiers import NAME_RESERVED, NamespacePath, TableRef
 from lakana_core.jobs.cron import next_fire_after
 from lakana_core.ml.tracking import TRACKING_CLASH, TRACKING_EXISTS
 from lakana_core.models import (
@@ -772,6 +772,55 @@ def test_a_new_name_the_run_would_refuse_fails_the_deploy_and_a_stored_one_deplo
             "digits, '_', '-' and the plain space.",
         ),
     ]
+
+
+def test_an_asset_with_a_reserved_name_fails_the_deploy(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """A table, a view or an artifact asset; a stored one and ``__`` inside a name deploy."""
+    repo = _repo(session)
+    catalog = CatalogService(session, StorageResolver(session), AllowAllAuthorization())
+    catalog.create_table(
+        principal,
+        TableRef("dev", _SILVER, "oldx"),
+        schema=Schema(NestedField(1, "id", LongType(), required=False)),
+    )
+    session.execute(update(Table).where(Table.name == "oldx").values(name="old__v1"))
+    session.commit()
+    service = DeployService(session, AllowAllAuthorization())
+    assets = [
+        make_asset("silver.old__v1", ("bronze.events",)),
+        make_asset("silver.orders__v2", ("bronze.events",)),
+        make_asset("silver.a__b_c", ("bronze.events",)),
+        _python("silver.churn__v2", {"events": "bronze.events"}, output="artifact"),
+    ]
+
+    issues = service.validate_against_environment(
+        principal, "dev", repo.id, assets, build_graph(assets)
+    )
+
+    assert [(i.path, i.message) for i in issues] == [
+        (
+            "assets/silver/churn__v2.py",
+            NAME_RESERVED.format(what="Artifact name", name="churn__v2", suggestion="churn_v2"),
+        ),
+        (
+            "assets/silver/orders__v2.sql",
+            NAME_RESERVED.format(what="Table name", name="orders__v2", suggestion="orders_v2"),
+        ),
+    ]
+
+
+def test_tracking_tables_still_deploy(session: Session, env: None, principal: PrincipalRef) -> None:
+    """A model's ``__params`` and ``__metrics`` are Lakana's own names: its deploy passes."""
+    repo = _repo(session)
+    service = DeployService(session, AllowAllAuthorization())
+    assets = [_python("silver.churn", {"events": "bronze.events"}, output="model")]
+
+    assert (
+        service.validate_against_environment(principal, "dev", repo.id, assets, build_graph(assets))
+        == []
+    )
 
 
 def test_existing_unowned(session: Session, env: None, principal: PrincipalRef) -> None:
@@ -2660,10 +2709,11 @@ def test_a_clash_with_a_tracking_name_is_refused(
     """An asset of the project, another repository's asset, or an object in the environment."""
     model = _python("gold.churn", {}, output="model")
     assert _model_issues(session, principal, [model]) == []
-    # An asset of the project that takes the name.
+    # An asset of the project that takes the name, which is Lakana's own (#963) as well.
     params = dataclasses.replace(make_asset("gold.churn__params", ("bronze.events",)))
     assert _model_issues(session, principal, [model, params]) == [
-        TRACKING_CLASH.format(name="gold.churn__params", what="params", model="gold.churn")
+        TRACKING_CLASH.format(name="gold.churn__params", what="params", model="gold.churn"),
+        NAME_RESERVED.format(what="Table name", name="churn__params", suggestion="churn_params"),
     ]
     # Another repository's asset of that name; and another repository's model, whose tables
     # this project's asset would take.
@@ -2674,7 +2724,8 @@ def test_a_clash_with_a_tracking_name_is_refused(
     deploy_assets(session, "dev", "other", {"gold.risk": {"kind": "python", "output": "model"}})
     risk_params = make_asset("gold.risk__params", ("bronze.events",))
     assert _model_issues(session, principal, [risk_params]) == [
-        "table 'gold.risk__params' is produced by repository 'other' in dev"
+        "table 'gold.risk__params' is produced by repository 'other' in dev",
+        NAME_RESERVED.format(what="Table name", name="risk__params", suggestion="risk_params"),
     ]
 
 

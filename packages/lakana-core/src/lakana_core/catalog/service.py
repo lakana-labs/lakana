@@ -376,6 +376,7 @@ from lakana_core.identifiers import (
     check_environment_name,
     check_new_column_name,
     check_new_name,
+    check_new_table_name,
     shown,
     validate_path_component,
 )
@@ -3544,6 +3545,7 @@ class CatalogService:
         location: str | None,
         holder_run_id: uuid.UUID | None,
         refuse_declared_for: PrincipalRef | None,
+        lakana_table: bool = False,
     ) -> _PreparedTable:
         """Validate a new managed table, build its metadata and claim its location.
 
@@ -3575,6 +3577,10 @@ class CatalogService:
             The caller to refuse when a deployed project declares `ref`
             (`refuse_declared_name`), or `None` for a project's own run, which creates the
             tables its project declares.
+        lakana_table
+            The model commit creates one of the model's tables of params and metrics
+            (`WriteOperation.MODEL_TRACKING`, which the guard allows only on the model's own
+            `tracking_names`), so the name may end in two underscores and a word.
 
         Returns
         -------
@@ -3617,7 +3623,7 @@ class CatalogService:
         # call is needed here the way one was while `location=` could
         # bypass it.
         table_id = uuid.uuid4()
-        stored = self._stored_dropped_names(env, ref, schema)
+        stored = self._stored_dropped_names(env, ref, schema, lakana_table=lakana_table)
         table_location = resolved.table_location(
             ref.namespace, ref.name, table_id, stored_name=stored is not None
         )
@@ -3890,7 +3896,7 @@ class CatalogService:
             If the principal may not create tables here.
         """
         validate_path_component(ref.name, what="Table name")
-        check_new_name(ref.name, what="Table name")
+        check_new_table_name(ref.name)
         self._authz.authorize(
             p, Action.CREATE_TABLE, Securable.table_scope(ref.environment, ref.namespace, ref.name)
         )
@@ -4013,7 +4019,7 @@ class CatalogService:
         return row
 
     def _stored_dropped_names(
-        self, env: Environment, ref: TableRef, schema: Schema
+        self, env: Environment, ref: TableRef, schema: Schema, *, lakana_table: bool = False
     ) -> frozenset[str] | None:
         """Find out whether a new table takes a name the catalog still holds for a dropped one.
 
@@ -4030,6 +4036,10 @@ class CatalogService:
             The new table.
         schema
             Its schema.
+        lakana_table
+            The table is one Lakana names itself, a model's table of params or metrics, so a
+            name ending in two underscores and a word is not refused (`check_new_name` instead
+            of `check_new_table_name`).
 
         Returns
         -------
@@ -4040,12 +4050,16 @@ class CatalogService:
         Raises
         ------
         ValidationError
-            From `validate_path_component`, or from `check_new_name` or
-            `refuse_hidden_column_names` when no dropped table holds the name.
+            From `validate_path_component`, or from `check_new_table_name` (`check_new_name`
+            for `lakana_table`) or `refuse_hidden_column_names` when no dropped table holds
+            the name.
         """
         validate_path_component(ref.name, what="Table name")
         try:
-            check_new_name(ref.name, what="Table name")
+            if lakana_table:
+                check_new_name(ref.name, what="Table name")
+            else:
+                check_new_table_name(ref.name)
             refuse_hidden_column_names(schema)
         except ValidationError:
             stored = dropped_columns(self._session, env.id, ref.namespace, ref.name)
@@ -9692,7 +9706,8 @@ class CatalogService:
             The operation the protected-write guard judges every check of this write as;
             `None` for the write's own (`WRITE`, then `COMMIT`). Only the server's own callers
             set it, never from a request: the model commit appends a version's params and
-            metrics as `WriteOperation.MODEL_TRACKING`.
+            metrics as `WriteOperation.MODEL_TRACKING`, which may also create those tables under
+            their names ending in two underscores and a word (`check_new_table_name`).
         properties
             Table properties of a table `create` makes, Lakana's own (`lakana.*`) included;
             ignored by `replace` and `append`. Only the server's own callers set it, never from
@@ -10135,7 +10150,7 @@ class CatalogService:
                 )
         if existing is None:
             validate_path_component(ref.name, what="Table name")
-            check_new_name(ref.name, what="Table name")
+            check_new_table_name(ref.name)
         if existing is not None and existing.table_type is TableType.ARTIFACT:
             raise AlreadyExistsError(
                 f"{ref.dotted()} is an artifact; a view can't replace it. Drop it first "
@@ -10704,6 +10719,7 @@ class CatalogService:
             holder_run_id=claim_holder(p, query_run_id),
             # A project's run creates the tables its project declares; a person may not.
             refuse_declared_for=p if p.run_context is None else None,
+            lakana_table=guard_as is WriteOperation.MODEL_TRACKING,
         )
         writer = DataFileWriter(prepared.metadata, prepared.resolved.file_io, max_rows=max_rows)
         try:
@@ -11369,7 +11385,7 @@ class CatalogService:
         target = ref if new_name is None else replace(ref, name=new_name)
         if new_name is not None:
             validate_path_component(new_name, what="Table name")
-            check_new_name(new_name, what="Table name")
+            check_new_table_name(new_name)
         self._authz.authorize(
             p, Action.DROP_TABLE, Securable.namespace_scope(ref.environment, ref.namespace)
         )
@@ -11796,7 +11812,7 @@ class CatalogService:
             destination.
         """
         validate_path_component(destination.name, what="Table name")
-        check_new_name(destination.name, what="Table name")
+        check_new_table_name(destination.name)
         self._authz.authorize(
             p,
             Action.DROP_TABLE,
