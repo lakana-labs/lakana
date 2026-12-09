@@ -159,6 +159,25 @@ every client keeps working. The SDK's exceptions
 have it as `code`, and the CLI's `--output json` error shows it. Tell refusals apart by `code`
 from now on: `type` will be removed before v1.0.0.
 
+### Table names that end in two underscores and a word are Lakana's (breaking)
+
+No migration. Lakana keeps table names that end in two underscores and a word, such as
+`x__params` or `orders__v2`, for tables of its own, such as a model's `<model>__params` and
+`<model>__metrics`. A new table, view, external table, artifact or asset with such a name is now
+refused, with a name to use instead: ``` Table name `orders__v2` ends in two underscores and a word, which Lakana keeps for its own tables (such as a model's `__params`); choose another name, for example `orders_v2`.```
+The REST API answers `422` with the code `name_reserved`, also for a rename
+or an undrop to such a name and over the Iceberg REST catalog, and a deploy of an asset with such
+a name fails, naming the file. Names with `__` in the middle (`raw__orders_2024`) and namespaces
+are not affected. `openapi.json` declares the rule as a `pattern` on the fields that name a new
+table.
+
+**Tables you already have keep working until 1.0.0,** which refuses them too: they are read,
+written, listed, dropped, restored and deployed as before. The server lists each one in a warning
+in its log at start, with the command that renames it, such as
+`lakana table rename --parts gold orders__v2 --to orders_v2 --env prod`. A rename keeps the
+table's grants, row filters, column masks and history; then rename the asset's file in git, and
+change the queries and views that named the old name.
+
 ### Clients keep values they do not know
 
 Statuses, kinds, event types, reasons and formats are [open lists](../reference/stability.md#open-lists):
