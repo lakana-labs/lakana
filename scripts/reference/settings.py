@@ -194,6 +194,11 @@ def render_settings(
     -------
     str
         The Markdown page.
+
+    Raises
+    ------
+    ValueError
+        When a renamed setting's new name is not a variable of the models.
     """
     merged: dict[str, dict[str, Any]] = {}
     for reader, settings in sources:
@@ -204,6 +209,11 @@ def render_settings(
                 known["text"] = entry["text"]
             known["readers"].append(reader)
     for setting in renamed:
+        if setting.new not in merged:
+            raise ValueError(
+                f"RENAMED_SETTINGS renames {setting.old} to {setting.new}, which no settings model "
+                "reads. Spell the new name as the settings reference does."
+            )
         merged[setting.new]["text"] += (
             f" Its old name `{setting.old}` is still read; it is deprecated since"
             f" {setting.since.isoformat()} and removed in {setting.removed_in}."

@@ -76,6 +76,7 @@ from lakana_core.projects.deploys import (
     OrphanReport,
 )
 from lakana_core.projects.diff import DeployDiff, diff_manifests
+from lakana_core.projects.discovery import Checkout
 from lakana_core.projects.frontmatter import AssetMetadata
 from lakana_core.projects.issues import (
     WITHHELD_DEPLOY_MESSAGE,
@@ -290,7 +291,9 @@ def test_a_deprecated_key_deploys_with_a_warning(
 ) -> None:
     """A deploy and a dry run that use a deprecated key succeed and say so, file and line first."""
     key = DeprecatedKey("lakana.yaml", "defaults.layer", date(2026, 12, 7), "defaults.tier")
-    warnings = deprecated_key_warnings("defaults:\n  layer: silver\n", [], [key])
+    warnings = deprecated_key_warnings(
+        Checkout(config_text="defaults:\n  layer: silver\n", assets=()), [key]
+    )
     expected = (
         'lakana.yaml:2: "defaults.layer" is deprecated since 2026-12-07 and is removed in 1.0.0; '
         'use "defaults.tier". The deploy reads it until then.'

@@ -176,9 +176,10 @@ def test_the_command_refuses_a_setting_set_under_two_names(
         command.cli(["healthcheck"])
 
     assert refused.value.code == 1
-    assert capsys.readouterr().err.startswith(
+    assert capsys.readouterr().err == (
         "The worker's settings could not be read: LAKANA_OLD_DB and LAKANA_DATABASE__URL are both "
-        "set, to different values."
+        "set, to different values. LAKANA_OLD_DB is the old name of LAKANA_DATABASE__URL: remove "
+        "LAKANA_OLD_DB and keep the value you want in LAKANA_DATABASE__URL.\n"
     )
 
 

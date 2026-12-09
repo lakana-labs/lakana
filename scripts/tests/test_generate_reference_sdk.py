@@ -980,9 +980,9 @@ class Olds:
         """
         return Alpha(name)
 
-    get = deprecated_alias("get", fetch, since=date(2026, 12, 7))
+    get = deprecated_alias("client.olds.get", fetch, since=date(2026, 12, 7))
 
-    @deprecated(since=date(2026, 12, 7), instead="client.olds.fetch")
+    @deprecated(name="client.olds.read", since=date(2026, 12, 7), instead="client.olds.fetch")
     def read(self, name: str) -> Alpha:
         """Read one alpha the old way.
 

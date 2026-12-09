@@ -17,7 +17,7 @@ from lakana._deprecation import (
 SINCE = date(2026, 12, 7)
 
 
-@deprecated(since=SINCE, instead="client.things.list")
+@deprecated(name="client.things.list_page", since=SINCE, instead="client.things.list")
 def list_page(limit: int = 10) -> list[int]:
     """List some things the old way.
 
@@ -50,7 +50,7 @@ def list_things(limit: int = 10) -> list[int]:
     return list(range(limit))
 
 
-list_all = deprecated_alias("list_all", list_things, since=SINCE)
+list_all = deprecated_alias("lakana.list_all", list_things, since=SINCE)
 
 
 def search(text: str, *, kind: str | None = None, kinds: list[str] | None = None) -> str:
@@ -85,7 +85,7 @@ def test_a_deprecated_method_warns_once_per_call_site() -> None:
 
     assert [w.category for w in caught] == [DeprecationWarning, DeprecationWarning]
     assert str(caught[0].message) == (
-        '"list_page" is deprecated since 2026-12-07 and is removed in 1.0.0; '
+        '"client.things.list_page" is deprecated since 2026-12-07 and is removed in 1.0.0; '
         'use "client.things.list".'
     )
 
@@ -104,11 +104,12 @@ def test_a_deprecated_alias_calls_the_target() -> None:
         assert list_all(3) == [0, 1, 2]
 
     assert str(caught[0].message) == (
-        '"list_all" is deprecated since 2026-12-07 and is removed in 1.0.0; use "list_things".'
+        '"lakana.list_all" is deprecated since 2026-12-07 and is removed in 1.0.0; '
+        'use "lakana.list_things".'
     )
     assert caught[0].filename == __file__
     assert getattr(list_all, "__name__", None) == "list_all"
-    assert list_all.__doc__ == 'Deprecated: use "list_things".'
+    assert list_all.__doc__ == 'Deprecated: use "lakana.list_things".'
 
 
 def test_the_marker_is_readable_for_the_snapshot() -> None:
@@ -120,7 +121,7 @@ def test_the_marker_is_readable_for_the_snapshot() -> None:
     assert getattr(list_all, DEPRECATED_ATTR) == {
         "since": "2026-12-07",
         "removed_in": "1.0.0",
-        "instead": "list_things",
+        "instead": "lakana.list_things",
     }
     assert not hasattr(list_things, DEPRECATED_ATTR)
     assert list_page.__name__ == "list_page"
@@ -143,7 +144,7 @@ def test_a_deprecated_argument_warns_only_when_given() -> None:
 
 
 def test_a_removal_release_other_than_1_0_0_is_named() -> None:
-    @deprecated(since=SINCE, instead="new", removed_in="2.0.0")
+    @deprecated(name="old", since=SINCE, instead="new", removed_in="2.0.0")
     def old() -> None:
         """Do nothing the old way."""
 

@@ -321,6 +321,16 @@ def test_a_renamed_setting_names_its_old_name_under_the_new() -> None:
     assert "| `TINY_OLD_FLAG` |" not in page
 
 
+def test_a_renamed_setting_with_a_mistyped_new_name_is_refused_by_name() -> None:
+    renamed = [RenamedSetting("TINY_OLD_FLAG", "TINY_FLAGG", date(2026, 12, 7))]
+    with pytest.raises(ValueError) as caught:
+        render_settings([("worker", _Settings)], renamed)
+    assert str(caught.value) == (
+        "RENAMED_SETTINGS renames TINY_OLD_FLAG to TINY_FLAGG, which no settings model reads. "
+        "Spell the new name as the settings reference does."
+    )
+
+
 def test_a_setting_added_to_a_model_shows_up() -> None:
     """The page follows the models."""
 

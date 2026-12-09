@@ -541,13 +541,9 @@ def _render_member(
     bound = kind != _STATIC
     lines += [f"Signature: `{format_signature(call, func, bound=bound)}`", ""]
     if marker is not None:
-        # An alias names the method it calls by its bare name, beside it on the same object.
-        instead = marker["instead"]
-        if "." not in instead:
-            instead = f"{call.rpartition('.')[0]}.{instead}"
         lines += [
             f"**Deprecated** since {marker['since']}, removed in {marker['removed_in']}: use"
-            f" `{instead}`.",
+            f" `{marker['instead']}`.",
             "",
         ]
     lines += _doc_text(doc)

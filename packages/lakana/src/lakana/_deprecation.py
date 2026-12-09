@@ -70,10 +70,11 @@ def _marker(*, since: date, instead: str, removed_in: str) -> dict[str, str]:
 def _warning(
     target: Callable[P, R],
     *,
+    name: str,
     since: date,
     removed_in: str,
     instead: str | None = None,
-    alias: str | None = None,
+    alias: bool = False,
 ) -> Callable[P, R]:
     """Wrap a function so that each call warns, then runs it.
 
@@ -81,15 +82,19 @@ def _warning(
     ----------
     target
         The function that does the work.
+    name
+        The deprecated name as a user writes it (``client.grants.list_page``); its last part
+        is the wrapper's own name for an alias.
     since
         The day of the deprecation.
     removed_in
         The release it is removed in.
     instead
-        What to use instead; `None` for an alias, which names `target`.
+        What to use instead; `None` for an alias, which names `target` beside `name`
+        (``client.grants.list``).
     alias
-        The old name the wrapper takes, for an alias of a renamed `target`; `None` to deprecate
-        `target` itself.
+        Whether the wrapper is the old name of a renamed `target`, rather than `target` itself
+        deprecated.
 
     Returns
     -------
@@ -117,25 +122,27 @@ def _warning(
         warnings.warn(message, DeprecationWarning, stacklevel=2)
         return target(*args, **kwargs)
 
-    instead = instead or wrapper.__name__
-    if alias is not None:
-        wrapper.__qualname__ = f"{wrapper.__qualname__.rpartition('.')[0]}.{alias}".lstrip(".")
-        wrapper.__name__ = alias
+    prefix, _, own = name.rpartition(".")
+    instead = instead or ".".join(filter(None, (prefix, wrapper.__name__)))
+    if alias:
+        wrapper.__qualname__ = f"{wrapper.__qualname__.rpartition('.')[0]}.{own}".lstrip(".")
+        wrapper.__name__ = own
         wrapper.__doc__ = f'Deprecated: use "{instead}".'
-    message = deprecation_message(
-        wrapper.__name__, since=since, instead=instead, removed_in=removed_in
-    )
+    message = deprecation_message(name, since=since, instead=instead, removed_in=removed_in)
     setattr(wrapper, DEPRECATED_ATTR, _marker(since=since, instead=instead, removed_in=removed_in))
     return wrapper
 
 
 def deprecated(
-    *, since: date, instead: str, removed_in: str = "1.0.0"
+    *, name: str, since: date, instead: str, removed_in: str = "1.0.0"
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
     """Deprecate a function or method: each call warns, and it keeps working.
 
     Parameters
     ----------
+    name
+        The deprecated name as a user writes it, by its full path (``client.grants.list_page``,
+        ``lakana.connect``), so that the warning says which method it is.
     since
         The day it was deprecated.
     instead
@@ -162,7 +169,7 @@ def deprecated(
         Callable
             The warning wrapper.
         """
-        return _warning(func, since=since, removed_in=removed_in, instead=instead)
+        return _warning(func, name=name, since=since, removed_in=removed_in, instead=instead)
 
     return decorate
 
@@ -172,13 +179,15 @@ def deprecated_alias(
 ) -> Callable[P, R]:
     """Keep an old name of a renamed function or method, which warns and calls the new one.
 
-    In a class body, ``list_page = deprecated_alias("list_page", list, since=...)`` keeps
-    ``list_page`` as a method.
+    In a class body, ``list_page = deprecated_alias("client.grants.list_page", list,
+    since=...)`` keeps ``list_page`` as a method; the warning names ``client.grants.list`` as
+    the replacement.
 
     Parameters
     ----------
     old_name
-        The old name.
+        The old name as a user writes it, by its full path; its last part is the alias's own
+        name.
     target
         The function under its new name.
     since
@@ -189,9 +198,9 @@ def deprecated_alias(
     Returns
     -------
     Callable
-        A function named `old_name` that warns and calls `target`.
+        A function named after the last part of `old_name` that warns and calls `target`.
     """
-    return _warning(target, since=since, removed_in=removed_in, alias=old_name)
+    return _warning(target, name=old_name, since=since, removed_in=removed_in, alias=True)
 
 
 def warn_deprecated_argument(

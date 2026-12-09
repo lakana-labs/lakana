@@ -1007,7 +1007,7 @@ def _deploy(
             raise ProjectValidationError(issues)
         if clock() > deadline:
             raise GitError(_TIME_LIMIT_MESSAGE)
-        deprecations = deprecated_key_warnings(checkout.config_text, checkout.assets)
+        deprecations = deprecated_key_warnings(checkout)
         manifest = build_manifest(
             assets,
             graph,
