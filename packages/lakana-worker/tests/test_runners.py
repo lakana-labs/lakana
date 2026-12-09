@@ -24,6 +24,7 @@ from typing import Any
 import pytest
 
 import lakana_worker.runners as runners_module
+from lakana import runner
 from lakana.runner import TaskDescription, parse_description
 from lakana_core.projects.history_columns import HistorySpec
 from lakana_core.runs.failures import FailureCode
@@ -2774,3 +2775,8 @@ def test_the_sdk_parses_a_scoring_description(harness: Harness) -> None:
         "model",
         ("tenure", "plan"),
     )
+
+
+def test_every_description_version_the_harness_reads_has_its_first_release() -> None:
+    assert sorted(runners_module.DESCRIPTION_SINCE) == list(runner.DESCRIPTION_VERSIONS)
+    assert set(runners_module.DESCRIPTION_SINCE.values()) == {"1.0.0"}

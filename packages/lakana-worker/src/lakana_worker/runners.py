@@ -127,6 +127,70 @@ _ML_DESCRIPTION_VERSION = 7
 ``scoring_sets`` and ``load_pickle``; ``input_kinds`` may say ``"model"``. A harness of an earlier
 release refuses it, so a project that pins an older `lakana` fails with the harness's own message
 instead of storing a model without its record, or handing a scoring function a path."""
+DESCRIPTION_SINCE: dict[int, str] = dict.fromkeys(
+    (
+        _DESCRIPTION_VERSION,
+        _WRITES_DESCRIPTION_VERSION,
+        _HISTORY_DESCRIPTION_VERSION,
+        _TRAINING_SET_DESCRIPTION_VERSION,
+        _BATCHES_DESCRIPTION_VERSION,
+        _ML_DESCRIPTION_VERSION,
+    ),
+    "1.0.0",
+)
+"""The first `lakana` release whose harness reads each task-description version.
+
+From 1.0 a project may lock an older 1.x than the worker (`versions_compatible`), so a deploy
+refuses an asset whose description its locked `lakana` cannot read, naming the release it needs.
+Every 1.x harness reads versions 2 to 7, so each maps to 1.0.0; a version added later maps to the
+release that first reads it. Before 1.0 the lock's minor matches the worker's and this is not
+checked."""
+
+
+def description_version(
+    *,
+    write: str,
+    connections: bool,
+    history: bool,
+    training_sets: bool,
+    batches: bool,
+    models: bool,
+) -> int:
+    """Choose the task-description version an asset needs: the oldest that carries its fields.
+
+    Parameters
+    ----------
+    write
+        ``replace``, ``append``, ``merge`` or ``history``.
+    connections
+        Whether the asset declares a connection.
+    history
+        Whether it is a history asset.
+    training_sets
+        Whether it has a training set.
+    batches
+        Whether it reads an input in batches or yields its result.
+    models
+        Whether it trains a model, reads one or has a scoring set.
+
+    Returns
+    -------
+    int
+        A key of `DESCRIPTION_SINCE`.
+    """
+    if models:
+        return _ML_DESCRIPTION_VERSION
+    if batches:
+        return _BATCHES_DESCRIPTION_VERSION
+    if training_sets:
+        return _TRAINING_SET_DESCRIPTION_VERSION
+    if history:
+        return _HISTORY_DESCRIPTION_VERSION
+    if write != "replace" or connections:
+        return _WRITES_DESCRIPTION_VERSION
+    return _DESCRIPTION_VERSION
+
+
 _DESCRIPTION_REFUSED = 2
 """The exit status with which the harness refuses a task description it cannot use."""
 _DESCRIPTION_MESSAGE = (
@@ -1028,8 +1092,19 @@ def task_description(
         deploy refuses a lock with another minor version anyway. A task with a record of files
         read gets ``files_read_path``, the record's path in `work_dir` (`write_files_read`).
     """
+    batches = bool(task.batched) or task.yields
+    models = (
+        task.output == "model" or bool(task.scoring_sets) or "model" in task.input_kinds.values()
+    )
     document: dict[str, object] = {
-        "version": _DESCRIPTION_VERSION,
+        "version": description_version(
+            write=task.write,
+            connections=bool(task.connections),
+            history=task.history is not None,
+            training_sets=bool(task.training_sets),
+            batches=batches,
+            models=models,
+        ),
         "server_url": task.server_url,
         "token": task.token,
         "environment": task.environment,
@@ -1048,9 +1123,7 @@ def task_description(
     }
     if task.evolve_schema:
         document["evolve_schema"] = True
-    batches = bool(task.batched) or task.yields
     if task.write != "replace" or task.connections or task.training_sets or batches:
-        document["version"] = _WRITES_DESCRIPTION_VERSION
         document["write"] = task.write
         # A model's key on an append or a replace only identifies a row; the harness of the
         # `lakana` a project pinned takes a key for a merge or a history write only.
@@ -1067,28 +1140,25 @@ def task_description(
         if task.files_read is not None:
             document["files_read_path"] = f"{work_dir}/{FILES_READ_FILE}"
     if task.history is not None:
-        document["version"] = _HISTORY_DESCRIPTION_VERSION
         document["history"] = {
             "valid_from": task.history.valid_from,
             "close_missing": task.history.close_missing,
         }
     if task.training_sets:
-        document["version"] = _TRAINING_SET_DESCRIPTION_VERSION
         document["training_sets"] = {
             parameter: {"sql": read.sql, "tables": list(read.tables)}
             for parameter, read in task.training_sets.items()
         }
     if batches:
-        document["version"] = _BATCHES_DESCRIPTION_VERSION
         document["batched"] = dict(task.batched)
         document["yields"] = task.yields
-    if task.output == "model" or task.scoring_sets or "model" in task.input_kinds.values():
+    if models:
         _model_description(document, task)
     return json.dumps(document).encode("utf-8")
 
 
 def _model_description(document: dict[str, object], task: PythonTask) -> None:
-    """Make a description version `_ML_DESCRIPTION_VERSION`, for an asset that uses models.
+    """Fill a description of version `_ML_DESCRIPTION_VERSION`, for an asset that uses models.
 
     Version 6's keys all present (the write keys, ``batched`` and ``yields``), each training set
     with its spine, time and the feature columns its read takes, ``skops_trusted``,
@@ -1103,7 +1173,6 @@ def _model_description(document: dict[str, object], task: PythonTask) -> None:
         The task. A model asset replaces, so it has no record of files read; a scoring asset
         may append, and keeps the record version 3 gave it.
     """
-    document["version"] = _ML_DESCRIPTION_VERSION
     document.setdefault("write", task.write)
     document.setdefault("key", [])
     document.setdefault("watermark", None)

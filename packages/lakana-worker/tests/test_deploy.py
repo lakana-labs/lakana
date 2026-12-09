@@ -108,6 +108,7 @@ from lakana_worker.deploy import (
 )
 from lakana_worker.git import AUTH_FAILED_MESSAGE, FetchedCommit, GitError
 from lakana_worker.python_support import PythonSupport
+from lakana_worker.runners import DESCRIPTION_SINCE
 
 
 class World(NamedTuple):
@@ -1597,6 +1598,56 @@ def test_an_incompatible_lock_fails_the_deploy(
     run = _submit_and_run(session, principal, world, settings=_python_settings(world))
     assert run.error_message is not None
     assert run.error_message.startswith("uv.lock: has lakana 999.0.0, but this instance runs ")
+
+
+def _older_lock_files() -> dict[str, str]:
+    """Build a project with one Python asset, locked to lakana 1.2.0.
+
+    Returns
+    -------
+    dict of str to str
+        The files to commit.
+    """
+    return {
+        "assets/gold/scores.py": _PY_ASSET,
+        "pyproject.toml": _PYPROJECT,
+        "uv.lock": _lock_text("1.2.0"),
+    }
+
+
+def test_a_project_locked_to_an_older_minor_deploys_on_a_newer_worker(
+    session: Session, principal: PrincipalRef, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("lakana_worker.deploy.platform_version", lambda: "1.4.0")
+    commit(world.repo_path, _older_lock_files())
+    run = _submit_and_run(session, principal, world, settings=_python_settings(world))
+    assert (run.status, run.error_message) == (DeployStatus.SUCCEEDED, None)
+
+
+def test_an_asset_needing_a_newer_description_than_the_lock_is_refused_at_deploy(
+    session: Session, principal: PrincipalRef, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("lakana_worker.deploy.platform_version", lambda: "1.4.0")
+    monkeypatch.setitem(DESCRIPTION_SINCE, 2, "1.3.0")
+    commit(world.repo_path, _older_lock_files())
+    run = _submit_and_run(session, principal, world, settings=_python_settings(world))
+    assert run.status is DeployStatus.FAILED
+    assert run.error_message == (
+        "assets/gold/scores.py: this asset needs lakana 1.3.0 or later to run, and uv.lock has "
+        "lakana 1.2.0; run `uv lock --upgrade-package lakana`, commit and deploy again"
+    )
+
+
+def test_before_1_0_the_description_is_not_checked_against_the_lock(
+    session: Session, principal: PrincipalRef, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(DESCRIPTION_SINCE, 2, "9.0.0")
+    commit(
+        world.repo_path,
+        {"assets/gold/scores.py": _PY_ASSET, "pyproject.toml": _PYPROJECT, "uv.lock": _lock_text()},
+    )
+    run = _submit_and_run(session, principal, world, settings=_python_settings(world))
+    assert run.status is DeployStatus.SUCCEEDED
 
 
 @pytest.mark.parametrize("name", ["pyproject.toml", "uv.lock"])
