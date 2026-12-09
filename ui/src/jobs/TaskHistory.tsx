@@ -16,9 +16,9 @@ import { ReadFailed } from "../catalog/ReadFailed";
 import { PendingButton } from "../shell/PendingButton";
 import { useLaterPages } from "../shell/useLaterPages";
 import { useResource } from "../shell/useResource";
-import { markedName, VisibleText } from "../shell/VisibleText";
+import { markedName } from "../shell/VisibleText";
 import { problemText } from "../sign-in/messages";
-import type { StatusKind } from "../status/status";
+import { statusOf, type StatusKind } from "../status/status";
 import { StatusLabel } from "../status/StatusLabel";
 import { formatDuration } from "./format";
 import { taskPath } from "./paths";
@@ -82,7 +82,7 @@ interface HistoryRowProps {
 function HistoryRow({ environment, runId, asset, entry }: HistoryRowProps): JSX.Element {
   const { t, i18n } = useTranslation();
   const mine = entry.run_id === runId;
-  const kind = STATUS_KINDS[entry.status];
+  const kind = statusOf(STATUS_KINDS, entry.status);
   const unmeasured = <Unknown words={t("jobs.attempts.notMeasured")} />;
   const bytes = (value: number | null): JSX.Element | string =>
     value === null ? unmeasured : formatBytes(value, i18n.language);
@@ -116,8 +116,8 @@ function HistoryRow({ environment, runId, asset, entry }: HistoryRowProps): JSX.
       </td>
       <td className="number">{entry.attempt}</td>
       <td>
-        {kind === undefined ? (
-          <VisibleText text={entry.status} />
+        {kind === "other" ? (
+          <StatusLabel kind={kind} value={entry.status} />
         ) : (
           <StatusLabel kind={kind} label={t(`jobs.attempts.outcomes.${entry.status}`)} />
         )}

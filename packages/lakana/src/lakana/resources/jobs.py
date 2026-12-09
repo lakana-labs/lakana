@@ -30,10 +30,6 @@ def _when(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value) if value is not None else None
 
 
-_KINDS = ("schedule", "deploy", "on_demand")
-"""The trigger kinds this SDK reads; any other is left out."""
-
-
 def trigger_from_json(data: dict[str, Any]) -> Trigger:
     """Build a `Trigger` from a `TriggerOut` body.
 
@@ -106,11 +102,7 @@ def job_from_json(data: dict[str, Any]) -> Job:
         last_run_status=data["last_run_status"],
         last_run_trigger=data["last_run_trigger"],
         last_run_at=_when(data["last_run_at"]),
-        triggers=tuple(
-            trigger_from_json(item)
-            for item in data.get("triggers", [])
-            if item.get("kind") in _KINDS
-        ),
+        triggers=tuple(trigger_from_json(item) for item in data.get("triggers", [])),
         actions=tuple(data.get("actions", [])),
         commit_sha=data.get("commit_sha"),
         source_url=data.get("source_url"),

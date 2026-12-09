@@ -55,6 +55,15 @@ describe("DeployRow", () => {
     expect(row).not.toHaveTextContent("current");
   });
 
+  it("shows a status and a kind it does not know by their code", () => {
+    const row = renderRow(aDeploy({ status: "verifying" as never, kind: "canary" as never }));
+
+    expect(row.querySelector(".status-glyph-other")).not.toBeNull();
+    expect(row).toHaveTextContent("verifying");
+    expect(row).toHaveTextContent("canary");
+    expect(row).not.toHaveTextContent("jobs.deploys");
+  });
+
   it("writes each kind in words, and a ref or no commit before one is known", () => {
     const dryRun = renderRow(aDeploy({ kind: "dry_run", resolved_sha: null, status: "running" }));
     expect(dryRun).toHaveTextContent("Dry run");

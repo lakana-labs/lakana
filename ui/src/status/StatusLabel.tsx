@@ -6,6 +6,7 @@
 import type { JSX } from "react";
 import { useTranslation } from "react-i18next";
 
+import { VisibleText } from "../shell/VisibleText";
 import { StatusGlyph } from "./StatusGlyph";
 import type { StatusKind } from "./status";
 
@@ -18,6 +19,11 @@ export interface StatusLabelProps {
    * when absent. The glyph and the tint stay the state's.
    */
   label?: string;
+  /**
+   * The server's own value, the word of an `other` state: a value the interface does not know is
+   * named as the server sent it, its hidden characters marked.
+   */
+  value?: string;
 }
 
 /**
@@ -34,6 +40,7 @@ export const PILL_TONES: Readonly<
   queued: "neutral",
   "upstream-failed": "neutral",
   cancelled: "neutral",
+  other: "neutral",
 };
 
 /**
@@ -43,14 +50,19 @@ export const PILL_TONES: Readonly<
  * @param props - The state and, optionally, its words.
  * @param props.kind - The state to show.
  * @param props.label - The words to name it with instead of the state's own.
+ * @param props.value - The server's value, the word of an `other` state.
  * @returns The pill.
  */
-export function StatusLabel({ kind, label }: StatusLabelProps): JSX.Element {
+export function StatusLabel({ kind, label, value }: StatusLabelProps): JSX.Element {
   const { t } = useTranslation();
+  let word: JSX.Element | string = label ?? t(`status.${kind}`);
+  if (label === undefined && kind === "other" && value !== undefined) {
+    word = <VisibleText text={value} />;
+  }
   return (
     <span className={`status-label pill pill-${PILL_TONES[kind]}`}>
       <StatusGlyph kind={kind} size={12} />
-      <span>{label ?? t(`status.${kind}`)}</span>
+      <span>{word}</span>
     </span>
   );
 }

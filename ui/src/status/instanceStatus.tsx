@@ -13,7 +13,8 @@ import { useTranslation } from "react-i18next";
 import type { InstanceStatusOut, StatusDetailOut } from "../api";
 import { StatusGlyph } from "./StatusGlyph";
 import "./instanceStatus.css";
-import type { StatusKind } from "./status";
+import { wordFor } from "../i18n/serverWord";
+import { statusOf, type StatusKind } from "./status";
 
 const GIB = 2 ** 30;
 
@@ -44,7 +45,7 @@ function gib(t: TFunction, bytes: number): string {
  */
 export function statusSentences(t: TFunction, status: InstanceStatusOut): string[] {
   if (status.causes.length === 0) {
-    return [t(`home.status.without.${status.state}`)];
+    return [wordFor(t, `home.status.without.${status.state}`, status.state)];
   }
   return status.causes.map((cause) =>
     cause === "worker_lost"
@@ -52,7 +53,7 @@ export function statusSentences(t: TFunction, status: InstanceStatusOut): string
           count: status.workers_total - status.workers_alive,
           total: status.workers_total,
         })
-      : t(`home.status.causes.${cause}`),
+      : wordFor(t, `home.status.causes.${cause}`, cause),
   );
 }
 
@@ -73,8 +74,8 @@ export function InstanceState({ state }: InstanceStateProps): JSX.Element {
   const { t } = useTranslation();
   return (
     <p className="instance-state">
-      <StatusGlyph kind={INSTANCE_GLYPHS[state]} />
-      <span>{t(`home.status.states.${state}`)}</span>
+      <StatusGlyph kind={statusOf(INSTANCE_GLYPHS, state)} />
+      <span>{wordFor(t, `home.status.states.${state}`, state)}</span>
     </p>
   );
 }

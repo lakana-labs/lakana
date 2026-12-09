@@ -259,7 +259,10 @@ export function AllJobs({
               t("jobs.list.all.never")
             ) : (
               <span className="jobs-last-run">
-                <StatusLabel kind={runStatusKind(job.last_run_status)} />{" "}
+                <StatusLabel
+                  kind={runStatusKind(job.last_run_status)}
+                  value={job.last_run_status}
+                />{" "}
                 <time dateTime={job.last_run_at}>{when(job.last_run_at)}</time>
               </span>
             )}

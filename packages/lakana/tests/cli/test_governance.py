@@ -839,7 +839,7 @@ def test_secret_bind_to_a_connection(tmp_path: Path) -> None:
 
 
 def test_audit_list_by_kind(tmp_path: Path) -> None:
-    """`--kind connection` sends `kind=connection`; another kind is refused before a request."""
+    """`--kind` sends the kind as given, also one this release does not list (#964)."""
     api = FakeApi()
     api.on("GET", "/api/v1/audit-events", json={"items": [], "next_cursor": None})
 
@@ -849,9 +849,12 @@ def test_audit_list_by_kind(tmp_path: Path) -> None:
 
     assert result.exit_code == 0, result.output
     assert everything.exit_code == 0, everything.output
-    assert [r.url.params.get("kind") for r in api.requests] == ["connection", "connection"]
-    assert other.exit_code == 2
-    assert "connection" in other.output
+    assert other.exit_code == 0, other.output
+    assert [r.url.params.get("kind") for r in api.requests] == [
+        "connection",
+        "connection",
+        "secret",
+    ]
 
 
 def test_secret_create_bound_to_a_connection(tmp_path: Path) -> None:

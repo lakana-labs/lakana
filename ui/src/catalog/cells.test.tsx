@@ -111,9 +111,9 @@ describe("kindWord", () => {
     expect(kindWord(t, "TABLE", "fact")).toBe("Fact");
   });
 
-  it("falls back to the entry kind", () => {
+  it("falls back to the entry kind, and shows a modelling kind it does not know as sent", () => {
     expect(kindWord(t, "VIEW", null)).toBe("View");
-    expect(kindWord(t, "TABLE", "unheard-of")).toBe("Table");
+    expect(kindWord(t, "TABLE", "unheard-of")).toBe("unheard-of");
   });
 });
 

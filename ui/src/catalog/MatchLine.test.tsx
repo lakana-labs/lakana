@@ -26,6 +26,12 @@ function line(match: Partial<TableMatchOut>, q = "store_id"): HTMLElement {
 }
 
 describe("MatchLine", () => {
+  it("names a field it does not know as sent, never interpolated", () => {
+    const container = line({ kind: "table", matched: "{{owner}}" as never, column: null });
+
+    expect(container).toHaveTextContent("{{owner}}");
+  });
+
   it("names the column and its type with the match marked", () => {
     const container = line({});
 

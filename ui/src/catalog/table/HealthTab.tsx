@@ -18,6 +18,7 @@ import { ApiError, getTableHealth, type TableHealthOut, type TableRef } from "..
 import { personPath } from "../../access/personPath";
 import { useMe } from "../../shell/me";
 import { VisibleText } from "../../shell/VisibleText";
+import { wordFor } from "../../i18n/serverWord";
 import { StatusGlyph } from "../../status/StatusGlyph";
 import { When } from "../cells";
 import { formatBytes } from "../format";
@@ -348,7 +349,10 @@ function Maintenance({ health }: HealthProps): JSX.Element {
       ) : (
         <dl className="maintenance">
           {fact("finished", <When iso={last.finished_at} never="" />)}
-          {fact("status", t(`table.healthTab.maintenance.statuses.${last.status}`))}
+          {fact(
+            "status",
+            wordFor(t, `table.healthTab.maintenance.statuses.${last.status}`, last.status),
+          )}
           {fact("snapshots", String(last.snapshots_expired))}
           {fact(
             "files",

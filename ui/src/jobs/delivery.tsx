@@ -9,7 +9,7 @@ import { Trans, useTranslation } from "react-i18next";
 
 import type { NotificationOut } from "../api/jobs";
 import { DOCS_URL } from "../shell/docs";
-import type { StatusKind } from "../status/status";
+import { statusOf, type StatusKind } from "../status/status";
 import { VisibleText } from "../shell/VisibleText";
 import { StatusLabel } from "../status/StatusLabel";
 import "./notifyStrings";
@@ -17,7 +17,7 @@ import "./notifyStrings";
 /** The how-to's table of what a delivery can show, on the documentation site. */
 const OUTCOMES_URL = `${DOCS_URL}how-to/get-told-when-a-job-fails/#what-a-delivery-can-show`;
 
-/** Where a delivery is, in the words of its states. */
+/** Where a delivery is, in the words of its states; another is a newer server's state, as sent. */
 type DeliveryStep = "delivered" | "failed" | "queued" | "sending" | "retrying";
 
 /** The state each step shows. */
@@ -31,7 +31,8 @@ const KINDS: Readonly<Record<DeliveryStep, StatusKind>> = {
 
 /**
  * Where a delivery is: delivered, failed, queued (pending, no worker has tried it yet), sending
- * (its first attempt has no answer yet) or retrying (pending after an attempt that answered).
+ * (its first attempt has no answer yet) or retrying (pending after an attempt that answered); a
+ * state a newer server adds is returned as sent.
  *
  * @param notification - The delivery's state, attempts and last answer.
  * @returns The step.
@@ -58,7 +59,7 @@ function deliveryStep(
 export function deliveryKind(
   notification: Pick<NotificationOut, "state" | "attempts" | "last_result">,
 ): StatusKind {
-  return KINDS[deliveryStep(notification)];
+  return statusOf(KINDS, deliveryStep(notification));
 }
 
 /** Properties of {@link DeliveryState}. */
@@ -78,7 +79,12 @@ export interface DeliveryStateProps {
 export function DeliveryState({ notification }: DeliveryStateProps): JSX.Element {
   const { t } = useTranslation();
   const step = deliveryStep(notification);
-  return <StatusLabel kind={KINDS[step]} label={t(`jobs.notify.states.${step}`)} />;
+  const kind = statusOf(KINDS, step);
+  return kind === "other" ? (
+    <StatusLabel kind={kind} value={step} />
+  ) : (
+    <StatusLabel kind={kind} label={t(`jobs.notify.states.${step}`)} />
+  );
 }
 
 /** Properties of {@link DeliveryReason}. */

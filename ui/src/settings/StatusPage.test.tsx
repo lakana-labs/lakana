@@ -91,6 +91,13 @@ describe("StatusPage", () => {
     expect(server.sent.filter((request) => request.path === "/api/v1/scheduler")).toEqual([]);
   });
 
+  it("shows what a worker takes as sent when it does not know it", async () => {
+    asManager({ ...DETAIL, workers: [{ ...WORKER, takes: "gpu" }] });
+
+    const region = await screen.findByRole("region", { name: "Workers" });
+    expect(within(region).getByText("gpu")).toBeInTheDocument();
+  });
+
   it("shows compute, memory, workers and scheduler to a manager", async () => {
     asManager({
       ...DETAIL,

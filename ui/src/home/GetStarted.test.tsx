@@ -131,6 +131,15 @@ describe("GetStarted", () => {
     });
   });
 
+  it("shows a step it does not know by its id, with no way to take it", async () => {
+    withSteps([{ id: "train_a_model", done: false }]);
+
+    const list = await screen.findByRole("region", { name: "Get started" });
+    const step = within(list).getByText("train_a_model").closest("li") as HTMLElement;
+    expect(within(step).queryByRole("link")).not.toBeInTheDocument();
+    expect(list).not.toHaveTextContent("home.getStarted");
+  });
+
   it("marks a done step with the succeeded glyph and the word Done", async () => {
     withSteps(STEPS.map((id) => ({ id, done: id === "invite_team" })));
 

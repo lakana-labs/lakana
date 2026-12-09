@@ -7,6 +7,7 @@ import type { TFunction } from "i18next";
 
 import { ACTIONS, type Action, type Role } from "../api/grants";
 import type { ScopeOut } from "../api/table";
+import { wordFor } from "../i18n/serverWord";
 import "./accessStrings";
 
 /** What a grant or a permission is on, as the server names it. */
@@ -29,7 +30,7 @@ export interface WhereFacts {
  * @returns The words.
  */
 export function actionWords(t: TFunction, action: Action): string {
-  return t(`access.actions.${action}`);
+  return wordFor(t, `access.actions.${action}`, action);
 }
 
 /**
@@ -40,7 +41,7 @@ export function actionWords(t: TFunction, action: Action): string {
  * @returns The name.
  */
 export function roleName(t: TFunction, role: Role): string {
-  return t(`access.roles.${role}.name`);
+  return wordFor(t, `access.roles.${role}.name`, role);
 }
 
 /**
@@ -51,7 +52,7 @@ export function roleName(t: TFunction, role: Role): string {
  * @returns The summary.
  */
 export function roleSummary(t: TFunction, role: Role): string {
-  return t(`access.roles.${role}.summary`);
+  return wordFor(t, `access.roles.${role}.summary`, role);
 }
 
 /**
@@ -63,7 +64,8 @@ export function roleSummary(t: TFunction, role: Role): string {
  * @returns The words.
  */
 export function whereText(t: TFunction, on: WhereFacts): string {
-  return t(`access.where.${on.kind}`, {
+  const names = [on.environment, on.namespace, on.table].filter((name) => name !== null);
+  return wordFor(t, `access.where.${on.kind}`, [on.kind, ...names].join(" "), {
     environment: on.environment ?? "",
     namespace: on.namespace ?? "",
     table: on.table ?? "",

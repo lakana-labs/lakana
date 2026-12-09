@@ -44,6 +44,17 @@ describe("Overview", () => {
     expect(screen.queryByText("From the project in Git")).not.toBeInTheDocument();
   });
 
+  it("names a description's source it does not know as sent", async () => {
+    renderShell(PAGE, {
+      routes: {
+        [`GET ${TABLE_PATH}`]: { status: 200, body: table({ description_source: "template" }) },
+      },
+    });
+
+    expect(await screen.findByText("template")).toBeVisible();
+    expect(screen.queryByText(/table\.description/)).not.toBeInTheDocument();
+  });
+
   it("says there is no description yet, without a source", async () => {
     renderShell(PAGE, {
       routes: {

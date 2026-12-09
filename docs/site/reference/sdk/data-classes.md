@@ -717,7 +717,7 @@ What a poll of a device sign-in answered.
 
 | Field | Type | Description |
 |---|---|---|
-| `state` | `Literal['pending', 'approved', 'denied', 'expired', 'slow_down']` | ``pending`` while nobody decided, ``approved`` with the token, ``denied``, ``expired``, or ``slow_down`` when asked too soon or too often (wait longer: 5 seconds more, and at least `retry_after`). |
+| `state` | `str` | ``pending`` while nobody decided, ``approved`` with the token, ``denied``, ``expired``, or ``slow_down`` when asked too soon or too often (wait longer: 5 seconds more, and at least `retry_after`). The list is open: wait through a state you do not know, as through ``pending``. |
 | `token` | `IssuedToken | None` | The new token, only with ``approved``. |
 | `retry_after` | `float | None` | With ``slow_down``, the whole seconds the server asked to wait (its `Retry-After`, at most 60), when it named them. |
 
@@ -1206,7 +1206,7 @@ One step of a join path (`client.graph.join_path`).
 | `to_name` | `str` | Its dotted name. |
 | `from_columns` | `tuple[str, ...]` | The columns of `from_table` to join on. |
 | `to_columns` | `tuple[str, ...]` | The columns of `to_table` they equal, in the same order. |
-| `direction` | `str` | ``many_to_one`` along the reference, ``one_to_many`` against it. |
+| `direction` | `str` | ``many_to_one`` along the reference, ``one_to_many`` against it. A closed set: a finer cardinality, such as one to one, goes into `fans_out` or a new field, never into `direction`. |
 | `fans_out` | `bool` | `True` for a ``one_to_many`` step: each row of `from_table` may meet many rows. |
 | `from_model_kind` | `str | None` | `from_table`'s declared kind, such as ``fact``. |
 | `from_grain` | `str | None` | Its grain, in your language. |
@@ -3058,7 +3058,7 @@ One way a job starts.
 
 | Field | Type | Description |
 |---|---|---|
-| `kind` | `str` | ``schedule`` (the job starts at the times a cron expression names), ``deploy`` (it starts after each deploy that changes the project version) or ``on_demand`` (a start through the API, the SDK or the CLI, which every job has). A newer server may add kinds; the SDK leaves out one it does not know. |
+| `kind` | `str` | ``schedule`` (the job starts at the times a cron expression names), ``deploy`` (it starts after each deploy that changes the project version) or ``on_demand`` (a start through the API, the SDK or the CLI, which every job has). The list is open: a newer server may add kinds, and the SDK keeps one it does not know as it was sent. |
 | `cron` | `str | None` | For ``schedule``, the cron expression; `None` otherwise. |
 | `timezone` | `str | None` | For ``schedule``, the IANA zone; `None` otherwise. |
 | `paused` | `bool | None` | For ``schedule``, whether it is paused; `None` otherwise. |

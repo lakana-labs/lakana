@@ -141,6 +141,14 @@ describe("RepositoriesPlace", () => {
     },
   );
 
+  it("lists a kind it does not know as sent", async () => {
+    renderShell("/settings/repositories", { routes: listed([{ ...ANALYTICS, kind: "svn" }]) });
+
+    const region = await screen.findByRole("region", { name: "Repositories" });
+    const row = within(region).getAllByRole("row")[1] as HTMLTableRowElement;
+    expect(row.cells[2]).toHaveTextContent("svn");
+  });
+
   it("lists the repositories with URL, kind, credential and ref", async () => {
     renderShell("/settings/repositories", { routes: listed([ANALYTICS, DBT, LOCAL]) });
 

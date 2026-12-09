@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import shlex
-from enum import StrEnum
 from typing import Annotated
 
 import typer
@@ -11,26 +10,6 @@ import typer
 from lakana._models import SearchHit, SearchKindGroup
 from lakana.cli import _output
 from lakana.cli._state import CliState, resolve_environment, state_of
-
-
-class Kind(StrEnum):
-    """The values `--kind` accepts."""
-
-    table = "table"
-    column = "column"
-    run = "run"
-    principal = "principal"
-    term = "term"
-
-
-class ModelKind(StrEnum):
-    """The values `--model-kind` accepts."""
-
-    fact = "fact"
-    dimension = "dimension"
-    wide = "wide"
-    staging = "staging"
-    feature = "feature"
 
 
 def _name(hit: SearchHit) -> str:
@@ -241,12 +220,20 @@ def _no_match(state: CliState, text: str) -> None:
 def search(
     ctx: typer.Context,
     text: Annotated[str, typer.Argument(metavar="TEXT", help="What to find; 1 to 200 characters.")],
-    kind: Annotated[Kind | None, typer.Option("--kind", help="Only this kind of result.")] = None,
+    kind: Annotated[
+        str | None,
+        typer.Option(
+            "--kind",
+            help="Only this kind of result: table, column, run, principal or term, or a kind a "
+            "newer server adds.",
+        ),
+    ] = None,
     model_kind: Annotated[
-        ModelKind | None,
+        str | None,
         typer.Option(
             "--model-kind",
-            help="Only tables whose asset header declares this kind; other results are left out.",
+            help="Only tables whose asset header declares this kind (fact, dimension, wide, "
+            "staging or feature); other results are left out.",
         ),
     ] = None,
     limit: Annotated[
@@ -322,8 +309,8 @@ def search(
     page = state.client().search(
         environment,
         text,
-        kind=kind.value if kind is not None else None,
-        model_kind=model_kind.value if model_kind is not None else None,
+        kind=kind,
+        model_kind=model_kind,
         limit=limit,
         offset=offset,
         lang=lang,
@@ -344,9 +331,9 @@ def search(
     if page.has_more:
         options: list[str] = []
         if kind is not None:
-            options += ["--kind", kind.value]
+            options += ["--kind", shlex.quote(_output.inline(kind))]
         if model_kind is not None:
-            options += ["--model-kind", model_kind.value]
+            options += ["--model-kind", shlex.quote(_output.inline(model_kind))]
         if limit != 20:
             options += ["--limit", str(limit)]
         if lang is not None:

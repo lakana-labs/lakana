@@ -14,7 +14,7 @@ import { Link } from "react-router";
 import type { PackageIndexCredentialOut, PackageIndexOut } from "../api";
 import { EnvironmentLabel } from "../shell/EnvironmentLabel";
 import { markedName } from "../shell/VisibleText";
-import { StatusLabel } from "../status/StatusLabel";
+import { ServerState } from "../status/ServerState";
 import type { StatusKind } from "../status/status";
 import "./packageIndexPageStrings";
 import { useSettingsViewer } from "./viewer";
@@ -88,7 +88,11 @@ export function PackageIndexCredentials({ index }: PackageIndexCredentialsProps)
                       </span>
                     </td>
                     <td>
-                      <StatusLabel kind={KINDS[row.state]} label={t(`${P}.states.${row.state}`)} />
+                      <ServerState
+                        glyphs={KINDS}
+                        word={(state) => t(`${P}.states.${state}`)}
+                        value={row.state}
+                      />
                     </td>
                   </tr>
                 ))}

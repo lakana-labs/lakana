@@ -29,7 +29,7 @@ function visionFilter(id: string, matrix: readonly (readonly number[])[]): strin
 }
 
 for (const scheme of ["light", "dark"] as const) {
-  test(`the seven glyphs at 12 px, in colour, in greyscale and through colour-blindness simulations (${scheme})`, async ({
+  test(`the eight glyphs at 12 px, in colour, in greyscale and through colour-blindness simulations (${scheme})`, async ({
     page,
     browserName,
   }) => {

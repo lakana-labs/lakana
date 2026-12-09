@@ -159,6 +159,18 @@ every client keeps working. The SDK's exceptions
 have it as `code`, and the CLI's `--output json` error shows it. Tell refusals apart by `code`
 from now on: `type` will be removed before v1.0.0.
 
+### Clients keep values they do not know
+
+Statuses, kinds, event types, reasons and formats are [open lists](../reference/stability.md#open-lists):
+a newer server may add a value, and Lakana's own clients now keep it instead of failing or
+dropping it. `Job.triggers` in the Python SDK now also holds a trigger of a kind the SDK does not
+know (it used to be left out), so code that reads every trigger should allow for a kind besides
+`schedule`, `deploy` and `on_demand`. `lakana search --kind` and `--model-kind`, `lakana audit
+list --kind` and `lakana connection create --kind` pass a value they do not list on to the server,
+which refuses one it does not know; `lakana connection create` and `update` send the options of
+such a kind as given. `lakana login --device` waits through a sign-in state it does not know, up
+to the code's expiry. The web interface shows such a value by its code, beside a new neutral glyph.
+
 ### Name a model's versions per environment
 
 A project that trains a model can name its versions per environment in `lakana.yaml`, under

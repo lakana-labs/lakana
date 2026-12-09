@@ -113,8 +113,10 @@ describe("HitText", () => {
     expect(container.querySelector(".second")).toHaveTextContent(/^$/);
     cleanup();
 
+    // A status this interface does not know is the other state, named by its code (#964).
     const unknown = show(aRunHit({ status: "paused" }));
-    expect(unknown.querySelector(".status-label")).toBeNull();
+    expect(unknown.querySelector(".status-label")).toHaveTextContent("paused");
+    expect(unknown.querySelector(".status-glyph-other")).not.toBeNull();
     expect(unknown.querySelector(".second")).toHaveTextContent("2 hours ago");
   });
 

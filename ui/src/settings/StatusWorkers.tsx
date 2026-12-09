@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next";
 
 import type { StatusWorkerOut } from "../api";
 import { useWhen } from "../shell/useWhen";
-import { VisibleText } from "../shell/VisibleText";
+import { markedText, VisibleText } from "../shell/VisibleText";
 import { StatusGlyph } from "../status/StatusGlyph";
 import { type ListSortSpec, sortRows } from "../shell/listSort";
 import { SortHeader } from "../shell/SortHeader";
@@ -25,11 +25,23 @@ import "./statusStrings";
 const inGib = (bytes: number): number => bytes / 2 ** 30;
 
 /** The word for the work a worker takes, by its code. */
-const TAKES = {
+const TAKES: Readonly<Record<string, string>> = {
   all: "settings.statusPage.takesAll",
   interactive: "settings.statusPage.takesInteractive",
   pipeline: "settings.statusPage.takesPipeline",
-} as const;
+};
+
+/**
+ * What a worker takes, in words: a value a newer server sends is shown as sent.
+ *
+ * @param t - The translation function.
+ * @param takes - The worker's `takes`.
+ * @returns The words.
+ */
+function takesWords(t: TFunction, takes: string): string {
+  const key = Object.hasOwn(TAKES, takes) ? TAKES[takes] : undefined;
+  return key === undefined ? markedText(takes) : t(key);
+}
 
 /**
  * What a worker is doing: idle, or the kind of its run.
@@ -147,7 +159,7 @@ export function StatusWorkers({ workers, version }: StatusWorkersProps): JSX.Ele
             host: (worker) => worker.host,
             // Lost first going up, as the list starts.
             state: (worker) => (worker.status === "lost" ? 0 : 1),
-            takes: (worker) => t(TAKES[worker.takes]),
+            takes: (worker) => takesWords(t, worker.takes),
             doing: (worker) => doing(t, worker),
             memory: (worker) => worker.memory?.used_bytes ?? null,
             version: (worker) => worker.version,
@@ -173,7 +185,7 @@ export function StatusWorkers({ workers, version }: StatusWorkersProps): JSX.Ele
                     )}
                   </span>
                 </td>
-                <td>{t(TAKES[worker.takes])}</td>
+                <td>{takesWords(t, worker.takes)}</td>
                 <td>{doing(t, worker)}</td>
                 <td className="number">{memoryText(t, worker)}</td>
                 <td>

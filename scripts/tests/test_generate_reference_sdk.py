@@ -721,6 +721,16 @@ def test_every_export_is_on_the_index() -> None:
         assert f"`lakana.{name}`" in index or f"`{name}`" in index
 
 
+def test_the_index_carries_the_body_of_the_package_docstring() -> None:
+    package = _module(Client=FakeClient)
+    package.__doc__ = "Fake SDK.\n\nSome lists are open: keep a <value> you do not know.\n"
+    index = render_sdk_pages(package, FakeClient, "fake.resources")["reference/sdk/index.md"]
+    assert "Fake SDK." not in index
+    intro, _, rest = index.partition("## Exported names")
+    assert "Some lists are open: keep a &lt;value&gt; you do not know.\n\n" in intro
+    assert rest
+
+
 def test_the_index_names_each_kind_and_links_each_page() -> None:
     package = _module(
         Client=FakeClient,

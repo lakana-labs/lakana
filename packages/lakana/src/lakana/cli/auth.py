@@ -262,7 +262,7 @@ def _device_login(state: CliState, base_url: str) -> str:
                     exit_code=1,
                     kind="LoginCancelled",
                 )
-            elif polled.state != "pending":
+            elif polled.state == "expired":
                 raise CliError(CODE_EXPIRED, exit_code=1, kind="LoginTimeout")
 
 

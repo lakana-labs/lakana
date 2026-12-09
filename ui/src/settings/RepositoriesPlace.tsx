@@ -14,6 +14,7 @@ import { ViewList } from "../catalog/views/ViewList";
 import { CopyLine } from "../shell/CopyLine";
 import { useResource } from "../shell/useResource";
 import { VisibleText } from "../shell/VisibleText";
+import { wordFor } from "../i18n/serverWord";
 import { credentialText, lacksCredential } from "./credentialText";
 import { mayManageRepositories } from "./places";
 import "./repositories.css";
@@ -70,7 +71,7 @@ function RepositoryList({ manages, heading }: RepositoryListProps): JSX.Element 
   const rows = sortRows(read.data ?? [], sorting.sort, {
     name: (repo) => repo.name,
     url: (repo) => repo.url,
-    kind: (repo) => t(`${p}.kinds.${repo.kind}`),
+    kind: (repo) => wordFor(t, `${p}.kinds.${repo.kind}`, repo.kind),
     credential: (repo) => credentialText(t, repo),
     // The remote's default sorts last.
     ref: (repo) => repo.default_ref,
@@ -107,7 +108,7 @@ function RepositoryList({ manages, heading }: RepositoryListProps): JSX.Element 
           <td className="repository-url">
             <VisibleText text={repo.url} />
           </td>
-          <td>{t(`${p}.kinds.${repo.kind}`)}</td>
+          <td>{wordFor(t, `${p}.kinds.${repo.kind}`, repo.kind)}</td>
           <td className={lacksCredential(repo) ? "repository-uncredentialed" : undefined}>
             {credentialText(t, repo)}
           </td>

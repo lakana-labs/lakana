@@ -38327,7 +38327,7 @@
               "one_to_many"
             ],
             "title": "Direction",
-            "description": "`many_to_one` along the reference (from the table that declares it), `one_to_many` against it."
+            "description": "`many_to_one` along the reference (from the table that declares it), `one_to_many` against it. A closed set: a finer cardinality, such as one to one, goes into `fans_out` or a new field, never into `direction`."
           },
           "fans_out": {
             "type": "boolean",

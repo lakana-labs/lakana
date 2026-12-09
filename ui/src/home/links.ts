@@ -4,7 +4,7 @@
  *
  * @packageDocumentation
  */
-import type { AttentionItemOut, AttentionKind } from "../api";
+import type { AttentionItemOut, AttentionKind, RecentOut } from "../api";
 import { splitDotted, tablePath } from "../catalog/paths";
 import { deploysPath, jobPath, jobRunPath, splitJobRef } from "../jobs/paths";
 import { runPath } from "../queries/paths";
@@ -85,11 +85,25 @@ export function objectPath(
 }
 
 /**
+ * The path a row of Recent opens: the object's place, or none for a kind a newer server sends,
+ * which the interface has no place for.
+ *
+ * @param item - The row.
+ * @returns The interface path; null when the object has no place.
+ */
+export function recentPath(item: RecentOut): string | null {
+  return Object.hasOwn(PLACES, item.kind)
+    ? objectPath(item.kind, item.environment, item.ref)
+    : null;
+}
+
+/**
  * The path a row of Needs your attention opens: a failed run's or check's run, a failed
  * deploy's repository on the Deploys tab of its environment (where its deploys are listed,
  * newest first, each failed one with why it failed), a stored credential's repository there too
  * (its versions are its deploys), or the object's place. A name to rename opens nothing: no
- * page can name it, and its row shows the command that renames it.
+ * page can name it, and its row shows the command that renames it. Nor does a kind a newer server
+ * sends, which the interface has no place for.
  *
  * @param item - The row.
  * @returns The interface path; null when the object has no place.
@@ -104,7 +118,10 @@ export function attentionPath(item: AttentionItemOut): string | null {
   if (item.kind === "credential_stored") {
     return item.credential ? deploysPath(item.environment, item.credential.repository) : null;
   }
-  return objectPath(ATTENTION_OBJECTS[item.kind], item.environment, item.ref);
+  const object: ObjectKind | undefined = Object.hasOwn(ATTENTION_OBJECTS, item.kind)
+    ? ATTENTION_OBJECTS[item.kind]
+    : undefined;
+  return object === undefined ? null : objectPath(object, item.environment, item.ref);
 }
 
 /**
