@@ -32,6 +32,7 @@ import { useFocusAfter } from "../shell/useFocusAfter";
 import { useResource } from "../shell/useResource";
 import { useWhen } from "../shell/useWhen";
 import { markedText, VisibleText } from "../shell/VisibleText";
+import { wordFor } from "../i18n/serverWord";
 import { credentialText } from "./credentialText";
 import { DetailRead } from "./DetailRead";
 import { httpsForm, recogniseHost } from "./hosts";
@@ -108,7 +109,7 @@ function Overview({ repo }: BlockProps): JSX.Element {
           )}
         </dd>
         <dt>{t(`${P}.kind`)}</dt>
-        <dd>{t(`${P}.kinds.${repo.kind}`)}</dd>
+        <dd>{wordFor(t, `${P}.kinds.${repo.kind}`, repo.kind)}</dd>
         <dt>{t(`${P}.defaultRef`)}</dt>
         <dd>
           {repo.default_ref === null ? (

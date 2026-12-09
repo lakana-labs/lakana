@@ -221,11 +221,11 @@ def test_search_passes_the_offset_on_and_refuses_a_negative_one(tmp_path: Path) 
     assert result.exit_code == 0 and refused.exit_code == 2
 
 
-def test_search_refuses_a_limit_outside_the_range_and_an_unknown_kind(tmp_path: Path) -> None:
+def test_search_refuses_a_limit_outside_the_range(tmp_path: Path) -> None:
     api = FakeApi()
     state = make_state(tmp_path, api)
 
-    for args in (("x", "--limit", "0"), ("x", "--limit", "101"), ("x", "--kind", "nope")):
+    for args in (("x", "--limit", "0"), ("x", "--limit", "101")):
         result = invoke(state, "search", *args, "--env", "dev")
         assert result.exit_code == 2, args
     assert api.requests == []
@@ -266,13 +266,6 @@ def test_search_without_model_kind_sends_none_and_the_hint_keeps_it(tmp_path: Pa
         tmp_path, _page(_hit("table", "a.b"), has_more=True), "x", "--model-kind", "fact"
     )
     assert "--model-kind fact" in _plain(result.stdout)
-
-
-def test_search_refuses_an_unknown_model_kind(tmp_path: Path) -> None:
-    api = FakeApi()
-    refused = invoke(make_state(tmp_path, api), "search", "x", "--model-kind", "cube")
-    assert refused.exit_code != 0
-    assert api.requests == []
 
 
 def test_search_sends_lang_and_shows_which_language_matched(tmp_path: Path) -> None:

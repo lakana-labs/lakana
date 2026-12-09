@@ -6,6 +6,7 @@
 import type { TFunction } from "i18next";
 
 import type { SecretOut } from "../api/secrets";
+import { wordFor } from "../i18n/serverWord";
 import "./secretStrings";
 
 /** Where the Secrets page remembers the environment last chosen. */
@@ -60,7 +61,8 @@ export function secretUseText(
   if (secret.use === "environment") {
     return t("secrets.uses.environment", { environment: secret.environment });
   }
+  const target = secret.use_target ?? "";
   return secret.use_target === null
-    ? t(`secrets.uses.${secret.use}Gone`)
-    : t(`secrets.uses.${secret.use}`, { target: secret.use_target });
+    ? wordFor(t, `secrets.uses.${secret.use}Gone`, secret.use)
+    : wordFor(t, `secrets.uses.${secret.use}`, `${secret.use} ${target}`, { target });
 }

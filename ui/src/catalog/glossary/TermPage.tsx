@@ -11,6 +11,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
 import { getTerm, type RelatedTermOut, type TermLinkOut } from "../../api";
+import { wordFor } from "../../i18n/serverWord";
 import { markedName, VisibleText } from "../../shell/VisibleText";
 import { Page } from "../../shell/Page";
 import { useRecordedRead } from "../../shell/useRecordedRead";
@@ -85,7 +86,7 @@ function UseRow({ environment, link }: UseRowProps): JSX.Element {
         )}
         {gone !== null && <span className="term-quiet"> {gone}</span>}
       </td>
-      <td>{t(`catalog.glossary.kinds.${link.kind}`)}</td>
+      <td>{wordFor(t, `catalog.glossary.kinds.${link.kind}`, link.kind)}</td>
       <td>
         {open && (
           <span className="chevron" aria-hidden="true">

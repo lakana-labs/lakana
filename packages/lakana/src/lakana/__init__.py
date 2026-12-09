@@ -1,4 +1,12 @@
-"""Lakana SDK: a typed Python client for the Lakana platform API."""
+"""Lakana SDK: a typed Python client for the Lakana platform API.
+
+Every set of values in an answer is open, unless the stability promise names it closed: run,
+task and query statuses, kinds, states, reasons, codes, event types, formats, health signals and
+the `code` of an error may each gain a value in a minor release. The SDK keeps a value it does
+not know as the server sent it, a plain string, and never fails on it; such fields are typed
+`str` for that reason. Treat a value you do not know as "other", as the [stability
+promise](../stability.md#open-lists) asks of every client.
+"""
 
 from __future__ import annotations
 

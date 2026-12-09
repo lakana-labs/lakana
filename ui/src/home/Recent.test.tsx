@@ -25,6 +25,19 @@ async function region(): Promise<HTMLElement> {
 describe("Recent", () => {
   beforeAll(preloadJobsScreen);
 
+  it("shows a kind it does not know by its code, opening nothing", async () => {
+    const newer = [{ kind: "model", environment: "prod", ref: "gold.churn", opened_at: AT }];
+    renderShell("/", {
+      routes: { "GET /api/v1/principals/admin/recent": { status: 200, body: newer } },
+    });
+
+    const list = await region();
+    const row = (await within(list).findByText("gold.churn")).closest("tr") as HTMLElement;
+    expect(within(row).getByText("model")).toBeInTheDocument();
+    expect(within(row).queryByRole("link")).toBeNull();
+    expect(list).not.toHaveTextContent("home.recent");
+  });
+
   it("says that opened tables appear here, and that the rest follows later", async () => {
     renderShell("/");
 

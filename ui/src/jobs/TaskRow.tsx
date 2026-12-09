@@ -149,7 +149,7 @@ export function TaskRow({ environment, run, task }: TaskRowProps): JSX.Element {
     <>
       <tr>
         <td>
-          <StatusLabel kind={taskStatusKind(task.status)} />
+          <StatusLabel kind={taskStatusKind(task.status)} value={task.status} />
         </td>
         <td>
           <Link className="row-name" to={taskPath(environment, run.id, task.asset)}>

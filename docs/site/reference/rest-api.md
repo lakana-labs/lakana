@@ -90,7 +90,8 @@ releases:
 
 - ignores response fields it does not know;
 - accepts a value of a field it does not know (an allowed value added since it was written), for
-  example by treating it as "other";
+  example by treating it as "other": statuses, kinds, event types, reasons and codes are [open
+  lists](stability.md#open-lists) that grow in minor releases;
 - treats an error status it does not know by its class (`4xx`: the request, `5xx`: the server);
 - sends only the parameters and fields it needs, and relies on the documented defaults for the
   rest.

@@ -94,6 +94,17 @@ export function mergeGraphs(up: GraphOut, down: GraphOut): GraphOut {
 /** The order of the drawn kinds within a column. */
 const KIND_ORDER: Readonly<Record<string, number>> = { table: 0, asset: 1, connection: 2 };
 
+/**
+ * Where a node's kind sorts within a column: a kind a newer server sends sorts after the ones the
+ * interface knows, never in an undefined place.
+ *
+ * @param kind - The node's kind.
+ * @returns Its position.
+ */
+export function kindOrder(kind: string): number {
+  return Object.hasOwn(KIND_ORDER, kind) ? (KIND_ORDER[kind] as number) : 3;
+}
+
 /** A graph's edges, in the form the walk needs. */
 type Edge = GraphOut["edges"][number];
 
@@ -191,7 +202,7 @@ export function layout(
     .sort(
       (a, b) =>
         a.column - b.column ||
-        (KIND_ORDER[a.node.kind] as number) - (KIND_ORDER[b.node.kind] as number) ||
+        kindOrder(a.node.kind) - kindOrder(b.node.kind) ||
         compare(a.node.name, b.node.name),
     );
   const first = (drawn[0] as (typeof drawn)[number]).column;

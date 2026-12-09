@@ -807,6 +807,10 @@ def _emit_defined_by(state: CliState, table: Table) -> None:
         _output.emit(state, _output.inline(f"Defined in: {found.repository}/{found.path}"))
 
 
+_DESCRIPTION_SOURCES = {"project": "from the project", "edited": "edited"}
+"""Where a text comes from, in words; a source a newer server adds is printed as sent (#964)."""
+
+
 def _emit_texts(state: CliState, table: Table) -> None:
     """Print a table's label, description and translation coverage, when it has them.
 
@@ -818,13 +822,19 @@ def _emit_texts(state: CliState, table: Table) -> None:
         The table.
     """
     if table.label:
-        source = " (edited)" if table.label_source == "edited" else ""
+        source = (
+            ""
+            if table.label_source in (None, "project")
+            else f" ({_DESCRIPTION_SOURCES.get(table.label_source, table.label_source)})"
+        )
         _output.emit(
             state,
             _output.inline(f"Label{source}{_marker(table.label_language, table)}: {table.label}"),
         )
     if table.description:
-        source = "edited" if table.description_source == "edited" else "from the project"
+        source = _DESCRIPTION_SOURCES.get(
+            table.description_source or "project", _output.inline(table.description_source or "")
+        )
         marker = _marker(table.description_language, table)
         _output.emit(state, f"Description ({source}){marker}: {table.description}")
     if table.translations:

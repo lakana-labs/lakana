@@ -22,6 +22,7 @@ import "./jobStrings";
 import { DEFAULT_PERIOD, type Period, PERIOD_CHOICES, readPeriod, sinceOf } from "./period";
 import { RunDuration } from "./RunDuration";
 import { runStatusKind } from "./status";
+import { triggerWord } from "./trigger";
 import { useRunPages } from "./useRunPages";
 
 /** The states the list can be narrowed to; `all` is no narrowing. */
@@ -189,7 +190,7 @@ export function JobRuns({
         {rows.map((run) => (
           <tr key={run.id}>
             <td>
-              <StatusLabel kind={runStatusKind(run.status)} />
+              <StatusLabel kind={runStatusKind(run.status)} value={run.status} />
             </td>
             <td>
               <Link
@@ -203,7 +204,7 @@ export function JobRuns({
             <td className="number">
               <RunDuration run={run} />
             </td>
-            <td>{t(`jobs.trigger.${run.trigger ?? "none"}`)}</td>
+            <td>{triggerWord(t, run.trigger ?? "none")}</td>
             <td>
               {run.failed_tasks > 0 &&
                 t("jobs.runs.failedOf", { failed: run.failed_tasks, total: run.total_tasks })}

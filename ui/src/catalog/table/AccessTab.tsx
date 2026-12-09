@@ -28,6 +28,7 @@ import { useListSort } from "../../shell/useListSort";
 import { useFocusAfter } from "../../shell/useFocusAfter";
 import { type Resource, useResource } from "../../shell/useResource";
 import { VisibleText } from "../../shell/VisibleText";
+import { wordFor } from "../../i18n/serverWord";
 import { StatusGlyph } from "../../status/StatusGlyph";
 import { When } from "../cells";
 import { ReadFailed } from "../ReadFailed";
@@ -280,7 +281,7 @@ function GrantsAt({ level, heading }: GrantsAtProps): JSX.Element {
                       {/* A grant gives a role or a single action, never both. */}
                       {grant.role !== null &&
                         t("table.access.who.role", {
-                          role: t(`table.access.roles.${grant.role}`),
+                          role: wordFor(t, `table.access.roles.${grant.role}`, grant.role),
                         })}
                       {grant.action !== null && <VisibleText text={grant.action} breakable />}
                     </td>

@@ -44,7 +44,7 @@ export function RunCells({ run }: RunCellsProps): JSX.Element {
   return (
     <>
       <td>
-        <StatusLabel kind={runStatusKind(run.status)} />
+        <StatusLabel kind={runStatusKind(run.status)} value={run.status} />
       </td>
       <td>
         <Link className="row-name" to={jobRunPath(run.environment, run.id)}>
