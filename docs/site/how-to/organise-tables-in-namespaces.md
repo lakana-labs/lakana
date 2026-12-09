@@ -174,6 +174,19 @@ both hold a dot, the outer one is listed first; the inner one is listed under it
 the outer one is renamed. After the rename, change the queries, views and project files that
 named the table.
 
+### A table name that ends in two underscores and a word
+
+Lakana keeps table names that end in two underscores and a word, such as `x__params`, for tables
+of its own, such as a model's [params and metrics](../reference/models.md). A new table, view,
+external table or artifact with such a name is refused (`ends in two underscores and a word, which
+Lakana keeps for its own tables`, with a name to use instead); `__` in the middle of a name, as in
+`raw__orders_2024`, is fine. One created before the rule keeps working until 1.0.0. The server's
+log at start lists each one, in one warning, with the command that renames it, such as
+`lakana table rename --parts gold orders__old --to orders_old --env dev`. The rename keeps the
+table's grants, row filters, column masks and history; then change the queries, views and project
+files that named the old name. An artifact cannot be renamed: store it under a new name, then drop
+the old one with `lakana artifact drop`.
+
 ## In a protected environment
 
 A protected environment accepts writes only from runs of the deployed code (see

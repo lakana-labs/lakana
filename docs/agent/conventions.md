@@ -753,7 +753,26 @@ which skips a name one of the table's schemas already holds), in `create_or_repl
 skips a column the replaced view already had) and in `create_external_table` (the names inferred
 from the caller's sample file). A new artifact name meets `refuse_hidden_characters` as well
 (`ArtifactService._create`), since it is listed among the namespace's tables, but not the `%`
-rule. The `.`
+rule. A new table, view, external table or artifact name may not end in two underscores and an
+ASCII word (`RESERVED_SUFFIX`, `refuse_reserved_suffix`, #963): Lakana keeps those names for its
+own tables. `check_new_table_name` is `check_new_name` plus that rule, and is what every table-name
+site above calls; namespace components and column names are not covered. Lakana's own tables
+bypass it only through `tracking_names`: the deploy checks a model's `<model>__params` and
+`<model>__metrics` with `check_new_name`, and the catalog creates them without the rule only for a
+write as `WriteOperation.MODEL_TRACKING`, which the guard allows only on the model's own
+`tracking_names` (`_prepare_table(lakana_table=True)`); never through a flag a request can set. A
+stored name like that is deprecated until 1.0.0 and listed at start-up
+(`lakana_core.catalog.reserved_names`). A run of the project that a current deployment declares
+such a name for may create it again, with a warning in the log, since the deploy let it through
+only because it existed: a rebuild of a table, view or external table keeps working
+(`CatalogService._check_new_table_name`; the rebuild itself checks only `check_new_name`). A
+person, a rename and an undrop never take it, and a dropped model's tracking table (its metadata
+carries `TRACKING_OF_PROPERTY`) does not let its tombstone pass the name to anyone else
+(`_dropped_tracking_table`). An artifact has no run exemption: a new artifact under such a name is
+refused at its first upload, and the start-up warning tells an artifact to be stored under a new
+name and dropped, since it cannot be renamed. The request fields that name a new table declare the rule
+as a JSON Schema `pattern` (`NewTableName`, `RESERVED_SUFFIX_PATTERN`) that pydantic does not
+enforce, so the refusal is the server's sentence with the code `name_reserved`. The `.`
 rule keeps the dotted display form (`gold.sales`) unambiguous: `["a.b"]` and
 `["a", "b"]` would otherwise render identically.
 
