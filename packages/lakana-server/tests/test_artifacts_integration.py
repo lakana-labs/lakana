@@ -2,7 +2,7 @@
 
 Multipart uploads, the commit guard's race, the bound token, retention, deletion and the sweep.
 Nothing here installs a package; 'train, then predict' with the real harness is in
-`test_python_assets_integration.py`.
+`test_python_assets_models_integration.py`.
 """
 
 from __future__ import annotations
