@@ -40,6 +40,7 @@ from lakana.errors import (
     ServerError,
     ValidationError,
 )
+from lakana.evaluation import compare, evaluate
 from lakana.ml import Feature, Model, log_metrics, log_params
 from lakana.resources.queries import ResultFileFormat
 
@@ -70,6 +71,8 @@ __all__ = [
     "__version__",
     "asset",
     "batched",
+    "compare",
+    "evaluate",
     "log_metrics",
     "log_params",
     "model_input",

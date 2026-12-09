@@ -35,6 +35,8 @@ Every set of values in an answer is open, unless the stability promise names it 
 | `lakana.__version__` | version text |  |
 | `lakana.asset` | function | [Assets](assets.md) |
 | `lakana.batched` | function | [Assets](assets.md) |
+| `lakana.compare` | function | [Evaluation](evaluation.md) |
+| `lakana.evaluate` | function | [Evaluation](evaluation.md) |
 | `lakana.log_metrics` | function | [ML](ml.md) |
 | `lakana.log_params` | function | [ML](ml.md) |
 | `lakana.model_input` | function | [Assets](assets.md) |
