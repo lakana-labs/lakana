@@ -6919,3 +6919,529 @@ def test_a_scoring_set_column_given_twice_is_refused_for_good(world: _World, sec
         "without it"
     )
     assert world.client.tables.calls == []
+
+
+_CHALLENGER_SQL = 'SELECT s.*, f0."tenure"\nFROM "gold"."customers" AS s -- v4'
+"""The challenger's scoring set: version 4 takes one feature."""
+_CHALLENGER_ROWS = pa.table(
+    {"customer_id": pa.array([1, 2], pa.int64()), "tenure": pa.array([10.0, 20.0])}
+)
+_SCORED_AT = "2026-12-01T06:30:00+00:00"
+
+
+def _shadow_world(
+    world: _World,
+    body: str,
+    *,
+    yields: bool = False,
+    batched: int | None = None,
+    columns: dict[str, str] | None = None,
+    challenger: int = 4,
+) -> dict[str, object]:
+    """Write an asset that scores with the champion (3) and shadows the challenger.
+
+    Parameters
+    ----------
+    world
+        The world.
+    body
+        The function's body.
+    yields
+        Whether the function yields.
+    batched
+        The rows of one batch of `rows`, or `None` to read it whole.
+    columns
+        Lakana's columns; the defaults when `None`.
+    challenger
+        The challenger's version.
+
+    Returns
+    -------
+    dict
+        The description overrides.
+    """
+    overrides = _scoring_world(world, body, batched=batched)
+    overrides["yields"] = yields
+    world.client.artifacts.files[f"model.v{challenger}"] = pickle.dumps({"weights": [3]})
+    world.client.artifacts.files["model.v3"] = pickle.dumps({"weights": [1, 2]})
+    world.client.models.stored["gold.m", challenger] = _model_version(
+        features=(ModelFeature("tenure", "double"),)
+    )
+    world.client.queries.results[_CHALLENGER_SQL] = _CHALLENGER_ROWS
+    read = cast("dict[str, dict[str, object]]", overrides["scoring_sets"])["rows"]
+    versions = {"3": {k: read[k] for k in ("sql", "tables", "columns")}}
+    if challenger != 3:
+        versions[str(challenger)] = {
+            "sql": _CHALLENGER_SQL,
+            "tables": ["gold.customers", "gold.f", "gold.g"],
+            "columns": ["tenure"],
+        }
+    overrides["scoring_sets"] = {"rows": {**read, "versions": versions}}
+    overrides["models"] = {
+        "model": [
+            {"pointer": "champion", "version": 3, "act": True},
+            {"pointer": "challenger", "version": challenger, "act": False},
+        ]
+    }
+    overrides["predictions"] = {
+        "model": "model",
+        "columns": columns
+        or {
+            "version": "model_version",
+            "pointer": "model_pointer",
+            "act": "act",
+            "scored_at": "scored_at",
+        },
+        "scored_at": _SCORED_AT,
+    }
+    return overrides
+
+
+_SCORE_BODY = (
+    "return rows.select('customer_id', score=pl.lit(float(len(model.feature_names))), "
+    "seen=pl.lit(model.pointer))"
+)
+
+
+def test_one_call_per_pointer_with_its_model(world: _World) -> None:
+    overrides = _shadow_world(world, _SCORE_BODY)
+    assert world.run(**overrides) == 0, world.record()
+    (call,) = world.client.tables.calls
+    data = cast("pa.Table", call["data"])
+    assert data.column_names == [
+        "customer_id",
+        "score",
+        "seen",
+        "model_version",
+        "model_pointer",
+        "act",
+        "scored_at",
+    ]
+    assert data.column("score").to_pylist() == [2.0, 2.0, 1.0, 1.0]
+    assert data.column("seen").to_pylist() == ["champion"] * 2 + ["challenger"] * 2
+    assert data.column("model_version").to_pylist() == [3, 3, 4, 4]
+    assert data.schema.field("model_version").type == pa.int32()
+    assert data.schema.field("scored_at").type == pa.timestamp("us", tz="UTC")
+    assert set(data.column("scored_at").to_pylist()) == {
+        datetime.datetime(2026, 12, 1, 6, 30, tzinfo=datetime.UTC)
+    }
+    assert [d["directory"] for d in world.client.artifacts.downloads] == ["model.v3", "model.v4"]
+    assert (_CHALLENGER_SQL, "dev") in world.client.queries.submitted
+
+
+def test_only_the_act_pointers_rows_are_acted_on(world: _World) -> None:
+    overrides = _shadow_world(world, _SCORE_BODY)
+    assert world.run(**overrides) == 0, world.record()
+    (call,) = world.client.tables.calls
+    data = cast("pa.Table", call["data"])
+    assert data.column("act").to_pylist() == [True, True, False, False]
+    assert data.column("model_pointer").to_pylist() == ["champion"] * 2 + ["challenger"] * 2
+
+
+@pytest.mark.parametrize("returned", ["act", "ACT", "Act"])
+def test_a_returned_column_named_like_lakanas_is_refused(world: _World, returned: str) -> None:
+    """DuckDB folds names to one case, so `ACT` would stand for Lakana's `act` in SQL."""
+    overrides = _shadow_world(world, f"return rows.select('customer_id', {returned}=pl.lit(1))")
+    assert world.run(**overrides) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("validate", False)
+    assert record["message"] == (
+        f"the asset returned a column `{returned}`, and Lakana adds a column of that name for the "
+        "model's act; rename the asset's column, or Lakana's with "
+        "lakana.prediction_columns(act=...)"
+    )
+    assert world.client.tables.calls == []
+
+
+def test_a_forecast_frame_keeps_its_rows_and_columns_per_pointer(world: _World) -> None:
+    """Three horizons and two quantile columns per customer, for each pointer."""
+    body = (
+        "frame = rows.select('customer_id').join(pl.DataFrame({'horizon': [1, 2, 3]}), "
+        "how='cross')\n"
+        "return frame.with_columns(p10=pl.lit(1.0), p90=pl.lit(2.0))"
+    )
+    overrides = _shadow_world(
+        world, body, columns={"version": "model_version", "pointer": "model_pointer"}
+    )
+    assert world.run(**overrides) == 0, world.record()
+    (call,) = world.client.tables.calls
+    data = cast("pa.Table", call["data"])
+    assert data.num_rows == 12
+    assert data.column_names == [
+        "customer_id",
+        "horizon",
+        "p10",
+        "p90",
+        "model_version",
+        "model_pointer",
+    ]
+    assert data.column("model_pointer").to_pylist() == ["champion"] * 6 + ["challenger"] * 6
+
+
+def test_batched_shadow_scoring_commits_once(world: _World) -> None:
+    body = "for frame in rows:\n    yield frame.select('customer_id')"
+    overrides = _shadow_world(world, body, yields=True, batched=1000)
+    world.client.queries.results[_SCORE_SQL] = [_SCORE_ROWS, _SCORE_ROWS]
+    world.client.queries.results[_CHALLENGER_SQL] = [_CHALLENGER_ROWS]
+    assert world.run(**overrides) == 0, world.record()
+    (upload,) = world.client.tables.uploads
+    assert upload.committed == 1
+    assert [part.column("model_pointer").to_pylist() for part in upload.parts] == [
+        ["champion"] * 2,
+        ["champion"] * 2,
+        ["challenger"] * 2,
+    ]
+    assert upload.options["source_versions"] == {"gold.m": (3, 4)}
+
+
+def test_a_shadow_batch_without_rows_is_left_out(world: _World) -> None:
+    """A later pointer's empty batch adds nothing, whatever its columns."""
+    body = (
+        "if model.pointer == 'challenger':\n"
+        "    yield pl.DataFrame({'other': []})\n"
+        "    return\n"
+        "yield rows.select('customer_id')"
+    )
+    overrides = _shadow_world(world, body, yields=True)
+    assert world.run(**overrides) == 0, world.record()
+    (upload,) = world.client.tables.uploads
+    assert [part.num_rows for part in upload.parts] == [2]
+
+
+def test_shadow_batches_with_other_columns_name_both_pointers(world: _World) -> None:
+    body = (
+        "if model.pointer == 'challenger':\n"
+        "    yield rows.select('customer_id', 'tenure')\n"
+        "    return\n"
+        "yield rows.select('customer_id')"
+    )
+    overrides = _shadow_world(world, body, yields=True)
+    assert world.run(**overrides) == 1
+    record = world.record()
+    assert record["phase"] == "validate"
+    assert record["message"] == (
+        "the rows scored with pointer `challenger` do not have the columns of those scored with "
+        "pointer `champion`: its columns are `customer_id`, `tenure`, `model_version`, "
+        "`model_pointer`, `act`, `scored_at`, not `customer_id`, `model_version`, "
+        "`model_pointer`, `act`, `scored_at`; return the same columns for every pointer"
+    )
+    (upload,) = world.client.tables.uploads
+    assert (upload.committed, upload.aborted) == (0, 1)
+
+
+def test_without_prediction_columns_nothing_is_added(world: _World) -> None:
+    body = "assert model.pointer == 'champion', model.pointer\nreturn rows.select('customer_id')"
+    overrides = _scoring_world(world, body)
+    overrides["models"] = {"model": [{"pointer": "champion", "version": 3, "act": True}]}
+    read = cast("dict[str, dict[str, object]]", overrides["scoring_sets"])["rows"]
+    overrides["scoring_sets"] = {
+        "rows": {**read, "versions": {"3": {k: read[k] for k in ("sql", "tables", "columns")}}}
+    }
+    assert world.run(**overrides) == 0, world.record()
+    (call,) = world.client.tables.calls
+    assert cast("pa.Table", call["data"]).column_names == ["customer_id"]
+
+
+def test_prediction_columns_without_pointers_name_the_version(world: _World) -> None:
+    overrides = _scoring_world(world, "return rows.select('customer_id')")
+    overrides["predictions"] = {
+        "model": "model",
+        "columns": {"version": "v", "pointer": "p", "act": "a"},
+        "scored_at": _SCORED_AT,
+    }
+    assert world.run(**overrides) == 0, world.record()
+    (call,) = world.client.tables.calls
+    data = cast("pa.Table", call["data"])
+    assert data.to_pydict() == {
+        "customer_id": [1, 2],
+        "v": [3, 3],
+        "p": [None, None],
+        "a": [True, True],
+    }
+
+
+def test_two_pointers_on_one_version_load_it_once(world: _World) -> None:
+    overrides = _shadow_world(world, _SCORE_BODY, challenger=3)
+    assert world.run(**overrides) == 0, world.record()
+    (call,) = world.client.tables.calls
+    data = cast("pa.Table", call["data"])
+    assert data.column("model_version").to_pylist() == [3, 3, 3, 3]
+    assert [d["directory"] for d in world.client.artifacts.downloads] == ["model"]
+    assert call["source_versions"] == {"gold.m": 3}
+
+
+def test_lineage_names_both_versions(world: _World) -> None:
+    overrides = _shadow_world(world, _SCORE_BODY)
+    assert world.run(**overrides) == 0, world.record()
+    (call,) = world.client.tables.calls
+    assert call["sources"] == ["gold.customers", "gold.f", "gold.g", "gold.m"]
+    assert call["source_versions"] == {"gold.m": (3, 4)}
+
+
+def test_pointers_with_different_schemas_fail_in_words(world: _World) -> None:
+    body = (
+        "if model.pointer == 'challenger':\n"
+        "    return rows.select('customer_id', score=pl.lit('x'))\n"
+        "return rows.select('customer_id', score=pl.lit(1.0))"
+    )
+    overrides = _shadow_world(world, body)
+    assert world.run(**overrides) == 1
+    record = world.record()
+    assert record["phase"] == "validate"
+    assert record["message"] == (
+        "the rows scored with pointer `challenger` do not have the columns of those scored with "
+        "pointer `champion`: column `score` is string, not double; return the same columns for "
+        "every pointer"
+    )
+    assert world.client.tables.calls == []
+
+
+def test_an_empty_frame_from_one_pointer_is_fine(world: _World) -> None:
+    body = (
+        "if model.pointer == 'challenger':\n"
+        "    return pl.DataFrame({'customer_id': []})\n"
+        "return rows.select('customer_id')"
+    )
+    overrides = _shadow_world(world, body)
+    assert world.run(**overrides) == 0, world.record()
+    (call,) = world.client.tables.calls
+    assert cast("pa.Table", call["data"]).num_rows == 2
+
+
+def test_no_rows_from_any_pointer_writes_the_columns(world: _World) -> None:
+    overrides = _shadow_world(world, "return rows.select('customer_id').head(0)")
+    assert world.run(**overrides) == 0, world.record()
+    (call,) = world.client.tables.calls
+    data = cast("pa.Table", call["data"])
+    assert (data.num_rows, data.num_columns) == (0, 5)
+
+
+def test_a_shadow_call_gets_its_context(world: _World) -> None:
+    body = "assert ctx is not None\nreturn rows.select('customer_id')"
+    overrides = _shadow_world(world, body)
+    path = world.root / "assets" / "gold" / "scores.py"
+    path.write_text(path.read_text().replace("def f(model, rows):", "def f(model, rows, ctx):"))
+    assert world.run(**overrides) == 0, world.record()
+
+
+def test_a_batched_plain_input_is_read_once_per_pointer(world: _World) -> None:
+    body = "return pl.DataFrame({'parts': [len(list(obs))]})"
+    overrides = _shadow_world(world, body)
+    path = world.root / "assets" / "gold" / "scores.py"
+    path.write_text(
+        path.read_text()
+        .replace("'rows': lakana", "'obs': lakana.batched('silver.obs', rows=1000), 'rows': lakana")
+        .replace("def f(model, rows):", "def f(model, rows, obs):")
+    )
+    overrides["inputs"] = {"model": "gold.m", "obs": "silver.obs"}
+    overrides["input_kinds"] = {"model": "model", "obs": "table"}
+    overrides["batched"] = {"obs": 1000}
+    world.client.queries.results['SELECT * FROM "silver"."obs"'] = [_part(1), _part(2)]
+    assert world.run(**overrides) == 0, world.record()
+    (call,) = world.client.tables.calls
+    assert cast("pa.Table", call["data"]).column("parts").to_pylist() == [2, 2]
+
+
+_MODELS_SHAPE = "models must map each model input to its pointers"
+_VERSIONS_SHAPE = "a scoring set's versions must map each version's number"
+_PREDICTIONS_SHAPE = "predictions must be"
+
+
+@pytest.mark.parametrize(
+    ("change", "fragment"),
+    [
+        ({"models": []}, _MODELS_SHAPE),
+        ({"models": {"rows": []}}, _MODELS_SHAPE),
+        ({"models": {"model": []}}, _MODELS_SHAPE),
+        ({"models": {"model": ["x"]}}, _MODELS_SHAPE),
+        ({"models": {"model": [{"pointer": "champion", "version": 3}]}}, _MODELS_SHAPE),
+        (
+            {"models": {"model": [{"pointer": "Champion", "version": 3, "act": True}]}},
+            _MODELS_SHAPE,
+        ),
+        (
+            {"models": {"model": [{"pointer": "latest", "version": 3, "act": True}]}},
+            _MODELS_SHAPE,
+        ),
+        (
+            {"models": {"model": [{"pointer": "champion", "version": 3, "act": False}]}},
+            _MODELS_SHAPE,
+        ),
+        (
+            {"models": {"model": [{"pointer": "champion", "version": "3", "act": True}]}},
+            _MODELS_SHAPE,
+        ),
+        (
+            {"models": {"model": [{"pointer": "champion", "version": 0, "act": True}]}},
+            _MODELS_SHAPE,
+        ),
+        (
+            {"models": {"model": [{"pointer": "champion", "version": 4, "act": True}]}},
+            _MODELS_SHAPE,
+        ),
+        (
+            {
+                "models": {
+                    "model": [
+                        {"pointer": "champion", "version": 3, "act": True},
+                        {"pointer": "champion", "version": 4, "act": False},
+                    ]
+                }
+            },
+            _MODELS_SHAPE,
+        ),
+        (
+            {
+                "models": {
+                    "model": [{"pointer": "champion", "version": 3, "act": True}]
+                    + [{"pointer": f"p{n}", "version": 4, "act": False} for n in range(16)]
+                }
+            },
+            _MODELS_SHAPE,
+        ),
+        ("versions-missing", _VERSIONS_SHAPE),
+        ("versions-shape", _VERSIONS_SHAPE),
+        ("versions-key", _VERSIONS_SHAPE),
+        ("versions-read", _VERSIONS_SHAPE),
+        ("versions-empty-sql", _VERSIONS_SHAPE),
+        ({"predictions": "x"}, _PREDICTIONS_SHAPE),
+        (
+            {"predictions": {"model": "rows", "columns": {}, "scored_at": _SCORED_AT}},
+            _PREDICTIONS_SHAPE,
+        ),
+        (
+            {"predictions": {"model": "model", "columns": {}, "scored_at": _SCORED_AT}},
+            _PREDICTIONS_SHAPE,
+        ),
+        (
+            {"predictions": {"model": "model", "columns": {"x": "y"}, "scored_at": _SCORED_AT}},
+            _PREDICTIONS_SHAPE,
+        ),
+        (
+            {
+                "predictions": {
+                    "model": "model",
+                    "columns": {"version": "a", "act": "a"},
+                    "scored_at": _SCORED_AT,
+                }
+            },
+            _PREDICTIONS_SHAPE,
+        ),
+        (
+            {"predictions": {"model": "model", "columns": {"act": "a"}, "scored_at": "never"}},
+            _PREDICTIONS_SHAPE,
+        ),
+        (
+            {"predictions": {"model": "model", "columns": {"act": "a"}, "scored_at": 3}},
+            _PREDICTIONS_SHAPE,
+        ),
+        (
+            {
+                "predictions": {
+                    "model": "model",
+                    "columns": {"act": "a"},
+                    "scored_at": "2026-12-01T06:30:00",
+                }
+            },
+            _PREDICTIONS_SHAPE,
+        ),
+    ],
+)
+def test_a_shadow_description_checks_its_fields(
+    world: _World, change: dict[str, object] | str, fragment: str
+) -> None:
+    overrides = _shadow_world(world, "return rows")
+    read = cast("dict[str, dict[str, Any]]", overrides["scoring_sets"])["rows"]
+    if change == "versions-missing":
+        overrides["scoring_sets"] = {"rows": {**read, "versions": {"3": read["versions"]["3"]}}}
+    elif change == "versions-shape":
+        overrides["scoring_sets"] = {"rows": {**read, "versions": []}}
+    elif change == "versions-key":
+        overrides["scoring_sets"] = {"rows": {**read, "versions": {**read["versions"], "04": {}}}}
+    elif change == "versions-read":
+        overrides["scoring_sets"] = {"rows": {**read, "versions": {**read["versions"], "4": "x"}}}
+    elif change == "versions-empty-sql":
+        broken = {**read["versions"]["4"], "sql": ""}
+        overrides["scoring_sets"] = {
+            "rows": {**read, "versions": {**read["versions"], "4": broken}}
+        }
+    else:
+        overrides.update(cast("dict[str, object]", change))
+    with pytest.raises(ValueError, match=re.escape(fragment)):
+        parse_description(world.description(**overrides))
+
+
+@pytest.mark.parametrize("key", ["models", "predictions"])
+def test_models_and_predictions_are_for_version_7_only(world: _World, key: str) -> None:
+    overrides = {**_v6("replace", batched={}, yields=False), key: {}}
+    with pytest.raises(ValueError, match=f"{key} is for a version 7 document only"):
+        parse_description(world.description(**overrides))
+
+
+def test_a_plain_input_is_read_once_for_every_pointer(world: _World) -> None:
+    overrides = _shadow_world(world, "")
+    _write_asset(
+        world,
+        "return rows.select('customer_id', n=pl.lit(obs.height))",
+        signature="model, rows, obs",
+        inputs=(
+            "inputs={'model': 'gold.m', 'obs': 'silver.weather', "
+            "'rows': lakana.scoring_set(spine='gold.customers', model='model')}"
+        ),
+    )
+    path = world.root / "assets" / "gold" / "scores.py"
+    path.write_text("import lakana\n" + path.read_text())
+    overrides["inputs"] = {"model": "gold.m", "obs": "silver.weather"}
+    overrides["input_kinds"] = {"model": "model", "obs": "table"}
+    assert world.run(**overrides) == 0, world.record()
+    (call,) = world.client.tables.calls
+    assert cast("pa.Table", call["data"]).column("n").to_pylist() == [2, 2, 2, 2]
+    assert [sql for sql, _ in world.client.queries.submitted].count(_SELECT) == 1
+
+
+def test_a_shadow_result_that_is_no_frame_is_refused(world: _World) -> None:
+    overrides = _shadow_world(world, "return 3")
+    assert world.run(**overrides) == 1
+    assert world.record()["phase"] == "validate"
+    assert world.client.tables.calls == []
+
+
+_NULLABLE = (
+    "required = pa.schema([pa.field('n', pa.int64(), nullable=False)])\n"
+    "if model.pointer == 'champion':\n"
+    "    return pa.table({{'n': pa.array([1], pa.int64())}}, schema=required)\n"
+    "return pa.table({{'n': pa.array([{value}], pa.int64())}})"
+)
+"""The champion's column may not be null; the challenger's may."""
+
+
+def test_a_later_pointers_column_is_cast_to_the_first_ones(world: _World) -> None:
+    overrides = _shadow_world(world, _NULLABLE.format(value=2))
+    assert world.run(**overrides) == 0, world.record()
+    (call,) = world.client.tables.calls
+    data = cast("pa.Table", call["data"])
+    assert data.column("n").to_pylist() == [1, 2]
+    assert data.schema.field("n").nullable is False
+
+
+def test_a_later_pointers_value_that_does_not_fit_fails_in_words(world: _World) -> None:
+    overrides = _shadow_world(world, _NULLABLE.format(value=None))
+    assert world.run(**overrides) == 1
+    record = world.record()
+    assert record["phase"] == "validate"
+    assert record["message"].startswith(
+        "the rows scored with pointer `challenger` do not have the columns of those scored with "
+        "pointer `champion`: Casting field 'n' with null values to non-nullable"
+    )
+    assert world.client.tables.calls == []
+
+
+def test_a_yielding_shadow_asset_that_returns_is_scored_per_pointer(world: _World) -> None:
+    """A function described as yielding that returns one frame is one batch per pointer."""
+    overrides = _shadow_world(world, "return rows.select('customer_id')", yields=True)
+    assert world.run(**overrides) == 0, world.record()
+    (upload,) = world.client.tables.uploads
+    assert [part.column("model_pointer").to_pylist() for part in upload.parts] == [
+        ["champion"] * 2,
+        ["challenger"] * 2,
+    ]

@@ -940,6 +940,10 @@ def _deploy(
             assets,
             training_sets=training_sets,
             models=models,
+            pointers=config.models.pointers,
+        )
+        selector_problems, selector_warnings = service.selector_issues(
+            principal, environment_name, repository_id, assets, models, config.models.pointers
         )
         assets = with_scoring_set_reads(assets, scoring_sets)
         graph = build_graph(assets)
@@ -996,7 +1000,7 @@ def _deploy(
             + reference_issues
             + training_set_issues
             + scoring_set_issues
-            + service.pin_issues(principal, environment_name, assets, models)
+            + selector_problems
             + service.pointer_issues(principal, environment_name, assets, config.models.pointers)
             + layer_issues(project.layers, assets)
             + service.validate_glossary(
@@ -1053,6 +1057,7 @@ def _deploy(
                 manifest=manifest,
                 credentials=credentials,
                 pointers=config.models.pointers,
+                warnings=selector_warnings,
                 deprecations=deprecations,
             )
             return
@@ -1121,6 +1126,7 @@ def _deploy(
                 credentials=credentials,
                 credential_texts=shown_spans,
                 pointers=config.models.pointers,
+                warnings=selector_warnings,
                 deprecations=deprecations,
             )
             if uploaded is not None:

@@ -311,7 +311,8 @@ class Model:
 
     A scoring asset that names the model as an input (``inputs={"model": "gold.churn_model"}``)
     receives it loaded, as a `Model` whose `model` is the trained model and whose `features`,
-    `version`, `params`, `metrics`, `format` and `runs_code` are those of the version it loaded.
+    `version`, `params`, `metrics`, `format` and `runs_code` are those of the version it loaded,
+    and whose `pointer` names the pointer it was read by (``"gold.churn_model@champion"``).
 
     Attributes
     ----------
@@ -321,6 +322,9 @@ class Model:
         The names of `features`, in order.
     version : int or None
         The version a loaded model was stored as; `None` before it is stored.
+    pointer : str or None
+        The pointer a loaded model was read by, such as ``"champion"``; `None` for a model read
+        by its version or as the latest, and before it is stored.
     metrics : dict
         A loaded model's metrics; empty before it is stored.
     runs_code : bool
@@ -352,6 +356,7 @@ class Model:
         self._features_given = _features(features)
         self.features: tuple[Feature, ...] = ()
         self.version: int | None = None
+        self.pointer: str | None = None
         self.metrics: dict[str, float] = {}
         self.runs_code = False
 
@@ -366,6 +371,7 @@ class Model:
         params: Mapping[str, str | int | float | bool],
         metrics: Mapping[str, float],
         runs_code: bool,
+        pointer: str | None = None,
     ) -> Model:
         """Build the `Model` a scoring asset's model input receives, from a stored version.
 
@@ -387,6 +393,8 @@ class Model:
             Its metrics.
         runs_code
             Whether loading it ran code it carries (``pickle``).
+        pointer
+            The pointer it was read by; `None` for none.
 
         Returns
         -------
@@ -400,6 +408,7 @@ class Model:
         loaded.params = dict(params)
         loaded.metrics = dict(metrics)
         loaded.runs_code = runs_code
+        loaded.pointer = pointer
         return loaded
 
     @property
@@ -422,7 +431,8 @@ class Model:
             A short description; never the params' values.
         """
         kind = type(self.model).__qualname__
-        return f"lakana.Model({kind}, format={self.format!r}, version={self.version!r})"
+        pointer = "" if self.pointer is None else f", pointer={self.pointer!r}"
+        return f"lakana.Model({kind}, format={self.format!r}, version={self.version!r}{pointer})"
 
 
 def _log() -> context.ModelLog:

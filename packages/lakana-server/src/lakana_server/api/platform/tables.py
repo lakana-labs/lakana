@@ -824,7 +824,7 @@ def _arrow_write_target(
     source: list[str] | None,
     source_version: list[str] | None,
     expected_snapshot_id: str | None,
-) -> tuple[ExpectedSnapshot | None, dict[str, int], TableRef]:
+) -> tuple[ExpectedSnapshot | None, dict[str, int | tuple[int, ...]], TableRef]:
     """Check the query parameters every Arrow write takes, before the body is read.
 
     Parameters
@@ -2769,8 +2769,8 @@ async def append_table_data(
     source
         Dotted names of the tables the rows came from.
     source_version
-        ``<version>:<dotted name>`` for each source that is an artifact, when the
-        task read a specific version; the edge records it instead of the current one.
+        ``<version>:<dotted name>`` for each artifact version the task read, when it
+        read specific ones; each gets an edge instead of the current version.
         A malformed value is a 422 before the body is read.
     expected_snapshot_id
         The table's current snapshot as the caller read it, or `none`; the
@@ -2873,8 +2873,8 @@ async def replace_table_data(
     source
         Dotted names of the tables the rows came from.
     source_version
-        ``<version>:<dotted name>`` for each source that is an artifact, when the
-        task read a specific version; the edge records it instead of the current one.
+        ``<version>:<dotted name>`` for each artifact version the task read, when it
+        read specific ones; each gets an edge instead of the current version.
         A malformed value is a 422 before the body is read.
     expected_snapshot_id
         The table's current snapshot as the caller read it, or `none`; the
@@ -3036,7 +3036,11 @@ def begin_table_upload(
     """
     ref = _table_ref(env, path, name)
     versions = parse_source_versions(
-        [f"{version}:{source}" for source, version in sorted(body.source_versions.items())]
+        [
+            f"{version}:{source}"
+            for source, given in sorted(body.source_versions.items())
+            for version in (given if isinstance(given, list) else [given])
+        ]
     )
     upload = uploads.begin(
         with_break_glass(principal, body.break_glass_reason),
@@ -3303,8 +3307,8 @@ async def merge_table_data(
     source
         Dotted names of the tables the rows came from.
     source_version
-        ``<version>:<dotted name>`` for each source that is an artifact, when the
-        task read a specific version; the edge records it instead of the current one.
+        ``<version>:<dotted name>`` for each artifact version the task read, when it
+        read specific ones; each gets an edge instead of the current version.
         A malformed value is a 422 before the body is read.
     expected_snapshot_id
         The table's current snapshot as the caller read it, or `none`; the merge commits only

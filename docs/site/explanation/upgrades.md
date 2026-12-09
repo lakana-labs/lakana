@@ -223,6 +223,21 @@ done. Add the pointers to that commit, or deploy one that has them, instead. Dro
 removes its pointers and their history (the audit events stay). Going back drops the table and the
 column, with every pointer and its history; the model versions stay.
 
+### Score with a pointer, and shadow-score a challenger
+
+A scoring asset can read the version a pointer names, `"gold.churn_model@champion"`, and score
+with a challenger beside it in the same run:
+`lakana.model_input("gold.churn_model", act="champion", shadow=["challenger"])` calls the
+function once per pointer and writes every call's rows to the one table, told apart by the
+opt-in `predictions=lakana.prediction_columns()` (`model_version`, `model_pointer`, `act`,
+`scored_at`) ([Shadow scoring](../reference/models.md#shadow-scoring)). Such a project deploys
+manifest version 17 and its tasks get task description version 7, as other model readers do:
+upgrade the server and every worker first, and lock the project with the `lakana` of this release.
+A project that pins or reads the latest version is unchanged. A deploy now warns when a plain
+model input reads a model whose environment names a `champion`, and when a pointer an input reads
+is not set. A table write may now name several versions of one source (`source_versions` takes a
+list), and its lineage records an edge per version; a client that sends one number is unchanged.
+
 ### A deploy warns of a project file that looks like it holds a credential
 
 Migration `0093` adds a column to the deploys and one to the project versions (both empty) and
@@ -330,9 +345,9 @@ for projects without a model, and manifest version 17 stays.
 A reader of a project version who may not read one of an asset's tables got the asset's entry
 without its SQL, references and inputs, but with its `training_sets`, which name the same tables.
 From 0.24.0, which added training sets, until this release such a reader could see the names of the
-spine and feature tables there. The entry now leaves out `training_sets`, `scoring_sets` and
-`model_pins` with the references. Nothing to do; a reader who may read every table sees them as
-before.
+spine and feature tables there. The entry now leaves out `training_sets`, `scoring_sets`,
+`model_selectors` and `predictions` with the references. Nothing to do; a reader who may read
+every table sees them as before.
 
 ### Score with a model's features
 

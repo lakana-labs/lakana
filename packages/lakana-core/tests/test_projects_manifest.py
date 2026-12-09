@@ -11,7 +11,8 @@ from test_projects_dag import make_asset
 
 from lakana_core.projects.asset_model import (
     BatchedDecl,
-    ModelPin,
+    ModelSelector,
+    PredictionsDecl,
     ResolvedReference,
     ScoringSetDecl,
     TrainingSetDecl,
@@ -54,8 +55,9 @@ from lakana_core.projects.manifest import (
     entry_inputs,
     entry_keep_versions,
     entry_model,
-    entry_model_pins,
+    entry_model_selectors,
     entry_output,
+    entry_predictions,
     entry_scoring_sets,
     entry_training_sets,
     entry_translations,
@@ -2117,8 +2119,7 @@ def _scoring_asset(**changes: object) -> ParsedAsset:
         inputs=(("model", "gold.churn_model"),),
         references=("gold.c", "gold.churn_model", "gold.f"),
         scoring_sets=(("rows", ScoringSetDecl("gold.c", "model")),),
-        model_pins=(ModelPin("model", 7),),
-        **changes,
+        **{"model_selectors": (ModelSelector("model", version=7),), **changes},
     )
 
 
@@ -2135,8 +2136,10 @@ def test_a_model_input_is_recorded_as_a_model() -> None:
     assert manifest["version"] == ML_MODELS_VERSION
     assert entry["input_kinds"] == {"model": "model"}
     assert entry_input_kinds(entry) == {"model": "model"}
-    assert entry["model_pins"] == {"model": 7}
-    assert entry_model_pins(entry) == {"model": 7}
+    assert entry["model_selectors"] == {"model": {"act": None, "version": 7, "shadow": []}}
+    assert entry_model_selectors(entry) == {"model": ModelSelector("model", version=7)}
+    assert "predictions" not in entry
+    assert entry_predictions(entry) == (True, None)
     assert entry["scoring_sets"] == {
         "rows": {
             "spine": "gold.c",
@@ -2152,7 +2155,7 @@ def test_a_model_input_is_recorded_as_a_model() -> None:
 
 def test_a_model_input_alone_makes_manifest_17() -> None:
     """A model input is a model even without a pin or a scoring set; a project's own counts."""
-    plain = dataclasses.replace(_scoring_asset(), scoring_sets=(), model_pins=())
+    plain = dataclasses.replace(_scoring_asset(), scoring_sets=(), model_selectors=())
     for models, assets in (
         (frozenset({"gold.churn_model"}), [plain]),
         (frozenset(), [plain, _model_asset()]),
@@ -2163,8 +2166,8 @@ def test_a_model_input_alone_makes_manifest_17() -> None:
         assert manifest["version"] == ML_MODELS_VERSION
         entry = next(e for e in manifest["assets"] if e["table"] == "gold.scores")
         assert entry["input_kinds"] == {"model": "model"}
-        assert "model_pins" not in entry and "scoring_sets" not in entry
-        assert entry_model_pins(entry) == {} and entry_scoring_sets(entry) == {}
+        assert "model_selectors" not in entry and "scoring_sets" not in entry
+        assert entry_model_selectors(entry) == {} and entry_scoring_sets(entry) == {}
 
 
 def test_a_batched_scoring_set_is_read() -> None:
@@ -2221,11 +2224,168 @@ def test_a_malformed_scoring_set_entry_reads_as_none(tampered: object) -> None:
     "tampered", ["7", {"model": 0}, {"model": True}, {"model": 2**31}, {"rows": 7}, [7]]
 )
 def test_a_malformed_pin_entry_reads_as_none(tampered: object) -> None:
-    assert entry_model_pins({**_scoring_entry(), "model_pins": tampered}) is None
+    entry = {**_scoring_entry(), "model_pins": tampered}
+    del entry["model_selectors"]
+    assert entry_model_selectors(entry) is None
+
+
+def test_slice_3_model_pins_still_read() -> None:
+    entry = {**_scoring_entry(), "model_pins": {"model": 7}}
+    del entry["model_selectors"]
+    assert entry_model_selectors(entry) == {"model": ModelSelector("model", version=7)}
+    # Both keys never read: a damaged entry must not read another version than it says.
+    assert entry_model_selectors({**entry, "model_selectors": {}}) is None
+    # Anything but an entry has no model inputs.
+    assert entry_model_selectors(["model"]) == {}
+
+
+def _selector(**changes: object) -> dict[str, object]:
+    """Build a stored selector.
+
+    Parameters
+    ----------
+    **changes
+        Keys to replace.
+
+    Returns
+    -------
+    dict
+        ``{"act": "champion", "version": None, "shadow": ["challenger"]}`` with `changes`.
+    """
+    return {"act": "champion", "version": None, "shadow": ["challenger"], **changes}
+
+
+def test_a_pointer_selector_is_recorded() -> None:
+    selector = ModelSelector("model", act="champion", shadow=("challenger",))
+    entry = build_manifest(
+        [asset := _scoring_asset(model_selectors=(selector,))],
+        build_graph([asset]),
+        ResolvedProjectConfig(),
+        models=frozenset({"gold.churn_model"}),
+        scoring_sets={"gold.scores": (_SCORE,)},
+    )["assets"][0]
+    assert entry["model_selectors"] == {"model": _selector()}
+    assert entry_model_selectors(entry) == {"model": selector}
+
+
+@pytest.mark.parametrize(
+    "tampered",
+    [
+        "x",
+        {"model": "x"},
+        {"model": {"act": "champion"}},
+        {"model": _selector(act="Champion")},
+        {"model": _selector(act="latest")},
+        {"model": _selector(act=None)},
+        {"model": _selector(version=3)},
+        {"model": _selector(act=None, shadow=[], version=0)},
+        {"model": _selector(act=None, shadow=[], version=True)},
+        {"model": _selector(act=None, shadow=[], version=2**31)},
+        {"model": _selector(shadow="challenger")},
+        {"model": _selector(shadow=["champion"])},
+        {"model": _selector(shadow=["c", "c"])},
+        {"model": _selector(shadow=[f"p{n}" for n in range(16)])},
+        {"rows": _selector()},
+    ],
+    ids=repr,
+)
+def test_a_malformed_selector_entry_reads_as_none(tampered: object) -> None:
+    assert entry_model_selectors({**_scoring_entry(), "model_selectors": tampered}) is None
+
+
+def test_fifteen_shadows_read() -> None:
+    shadows = [f"p{n}" for n in range(15)]
+    entry = {**_scoring_entry(), "model_selectors": {"model": _selector(shadow=shadows)}}
+    assert entry_model_selectors(entry) == {
+        "model": ModelSelector("model", act="champion", shadow=tuple(shadows))
+    }
+
+
+def test_prediction_columns_are_recorded() -> None:
+    asset = _scoring_asset(predictions=PredictionsDecl(scored_at=None, version="mv"))
+    entry = build_manifest(
+        [asset],
+        build_graph([asset]),
+        ResolvedProjectConfig(),
+        models=frozenset({"gold.churn_model"}),
+        scoring_sets={"gold.scores": (_SCORE,)},
+    )["assets"][0]
+    columns = {"version": "mv", "pointer": "model_pointer", "act": "act", "scored_at": None}
+    assert entry["predictions"] == {"model": "model", "columns": columns}
+    assert entry_predictions(entry) == (
+        True,
+        PredictionsDecl(version="mv", scored_at=None, model="model"),
+    )
+
+
+def _columns(**changes: object) -> dict[str, object]:
+    """Build stored prediction columns.
+
+    Parameters
+    ----------
+    **changes
+        Roles to rename.
+
+    Returns
+    -------
+    dict
+        The default names with `changes`.
+    """
+    return {
+        "version": "model_version",
+        "pointer": "model_pointer",
+        "act": "act",
+        "scored_at": "scored_at",
+        **changes,
+    }
+
+
+@pytest.mark.parametrize(
+    "tampered",
+    [
+        "x",
+        {"model": "model"},
+        {"model": "rows", "columns": _columns()},
+        {"model": 3, "columns": _columns()},
+        {"model": "model", "columns": "x"},
+        {"model": "model", "columns": {"version": "v"}},
+        {
+            "model": "model",
+            "columns": _columns(version=None, pointer=None, act=None, scored_at=None),
+        },
+        {"model": "model", "columns": _columns(version="")},
+        {"model": "model", "columns": _columns(version=3)},
+        {"model": "model", "columns": _columns(version="act")},
+    ],
+    ids=repr,
+)
+def test_malformed_prediction_columns_do_not_read(tampered: object) -> None:
+    assert entry_predictions({**_scoring_entry(), "predictions": tampered}) == (False, None)
+
+
+def test_a_scoring_set_records_the_pointed_versions_tables() -> None:
+    scoring = dataclasses.replace(_SCORE, pointed=("gold.f2", "gold.f3"))
+    entry = build_manifest(
+        [asset := _scoring_asset()],
+        build_graph([asset]),
+        ResolvedProjectConfig(),
+        models=frozenset({"gold.churn_model"}),
+        scoring_sets={"gold.scores": (scoring,)},
+    )["assets"][0]
+    assert entry["scoring_sets"]["rows"]["pointed"] == ["gold.f2", "gold.f3"]
+    assert entry_scoring_sets(entry) == {"rows": scoring}
+    assert scoring.tables() == ("gold.c", "gold.f", "gold.f2", "gold.f3")
+
+
+@pytest.mark.parametrize("pointed", [[], "gold.f2", [""], [3], ["gold.f2", "gold.f2"]], ids=repr)
+def test_malformed_pointed_tables_read_as_none(pointed: object) -> None:
+    entry = _scoring_entry()
+    stored = {**entry["scoring_sets"]["rows"], "pointed": pointed}
+    assert entry_scoring_sets({**entry, "scoring_sets": {"rows": stored}}) is None
 
 
 def test_a_pin_on_a_table_input_reads_as_none() -> None:
     entry = {**_scoring_entry(), "input_kinds": {"model": "table"}}
-    assert entry_model_pins(entry) is None
+    assert entry_model_selectors(entry) is None
     assert entry_scoring_sets(entry) is None
     assert entry_input_kinds({**entry, "input_kinds": {"model": "view"}}) == {"model": "table"}

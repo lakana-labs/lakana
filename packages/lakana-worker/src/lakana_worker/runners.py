@@ -44,6 +44,7 @@ import uuid
 import zlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
@@ -126,7 +127,10 @@ _ML_DESCRIPTION_VERSION = 7
 ``features`` the read takes), ``output`` (``"model"`` for one that trains), ``skops_trusted``,
 ``scoring_sets`` and ``load_pickle``; ``input_kinds`` may say ``"model"``. A harness of an earlier
 release refuses it, so a project that pins an older `lakana` fails with the harness's own message
-instead of storing a model without its record, or handing a scoring function a path."""
+instead of storing a model without its record, or handing a scoring function a path. An asset whose
+model input names pointers also gets ``models`` (each pointer's version, the acted-on one first)
+and a scoring set ``versions`` (its read per version), and one that asks for Lakana's columns
+``predictions``; each is sent only when it applies, so a description without them is unchanged."""
 _DESCRIPTION_REFUSED = 2
 """The exit status with which the harness refuses a task description it cannot use."""
 _DESCRIPTION_MESSAGE = (
@@ -256,6 +260,46 @@ class ScoringSetRead:
     tables: tuple[str, ...]
     model: str
     columns: tuple[str, ...]
+    versions: Mapping[int, ScoringSetRead] = field(default_factory=dict)
+    """The read of each version the model input's pointers name, when it names pointers."""
+
+
+@dataclass(frozen=True)
+class PointedModel:
+    """One version a model input's pointer named when the run was created.
+
+    Parameters
+    ----------
+    pointer
+        The pointer's name.
+    version
+        The version it named.
+    act
+        Whether it is the pointer whose rows are acted on.
+    """
+
+    pointer: str
+    version: int
+    act: bool
+
+
+@dataclass(frozen=True)
+class Predictions:
+    """The columns Lakana adds to a scoring asset's rows.
+
+    Parameters
+    ----------
+    model
+        The parameter of the model input the rows come from.
+    columns
+        ``version``, ``pointer``, ``act`` and ``scored_at`` to its column, for each kept.
+    scored_at
+        The run's time, which every row gets.
+    """
+
+    model: str
+    columns: Mapping[str, str]
+    scored_at: datetime
 
 
 @dataclass(frozen=True)
@@ -368,6 +412,11 @@ class PythonTask:
     load_pickle
         The models among the asset's inputs that the project lets it load when stored with
         pickle (`models.load_pickle`).
+    models
+        Model input's parameter → the versions its pointers name, the acted-on one first; only
+        for an input that names pointers.
+    predictions
+        The columns Lakana adds to the rows; `None` for none.
     """
 
     code_dir: Path
@@ -410,6 +459,8 @@ class PythonTask:
     skops_trusted: tuple[str, ...] = ()
     scoring_sets: Mapping[str, ScoringSetRead] = field(default_factory=dict)
     load_pickle: tuple[str, ...] = ()
+    models: Mapping[str, tuple[PointedModel, ...]] = field(default_factory=dict)
+    predictions: Predictions | None = None
 
 
 @dataclass(frozen=True)
@@ -1092,8 +1143,9 @@ def _model_description(document: dict[str, object], task: PythonTask) -> None:
 
     Version 6's keys all present (the write keys, ``batched`` and ``yields``), each training set
     with its spine, time and the feature columns its read takes, ``skops_trusted``,
-    ``scoring_sets`` (each scoring set's read: ``sql``, ``tables``, ``model``, ``columns``) and
-    ``load_pickle``.
+    ``scoring_sets`` (each scoring set's read: ``sql``, ``tables``, ``model``, ``columns`` and,
+    for a model input that names pointers, ``versions``), ``load_pickle``, and ``models`` and
+    ``predictions`` when the task has them.
 
     Parameters
     ----------
@@ -1134,15 +1186,55 @@ def _model_description(document: dict[str, object], task: PythonTask) -> None:
         }
     document["skops_trusted"] = list(task.skops_trusted)
     document["scoring_sets"] = {
-        parameter: {
-            "sql": read.sql,
-            "tables": list(read.tables),
-            "model": read.model,
-            "columns": list(read.columns),
-        }
-        for parameter, read in task.scoring_sets.items()
+        parameter: _scoring_set_description(read) for parameter, read in task.scoring_sets.items()
     }
     document["load_pickle"] = list(task.load_pickle)
+    if task.models:
+        document["models"] = {
+            parameter: [
+                {"pointer": named.pointer, "version": named.version, "act": named.act}
+                for named in pointed
+            ]
+            for parameter, pointed in task.models.items()
+        }
+    if task.predictions is not None:
+        document["predictions"] = {
+            "model": task.predictions.model,
+            "columns": dict(task.predictions.columns),
+            "scored_at": task.predictions.scored_at.astimezone(UTC).isoformat(),
+        }
+
+
+def _scoring_set_description(read: ScoringSetRead) -> dict[str, object]:
+    """Describe one scoring set's read.
+
+    Parameters
+    ----------
+    read
+        The read.
+
+    Returns
+    -------
+    dict
+        ``sql``, ``tables``, ``model`` and ``columns``, and ``versions`` (each version's
+        ``sql``, ``tables`` and ``columns``, keyed by its number as a string) when it has any.
+    """
+    described: dict[str, object] = {
+        "sql": read.sql,
+        "tables": list(read.tables),
+        "model": read.model,
+        "columns": list(read.columns),
+    }
+    if read.versions:
+        described["versions"] = {
+            str(version): {
+                "sql": each.sql,
+                "tables": list(each.tables),
+                "columns": list(each.columns),
+            }
+            for version, each in read.versions.items()
+        }
+    return described
 
 
 def _has_module(venv: Path, module: str) -> bool:

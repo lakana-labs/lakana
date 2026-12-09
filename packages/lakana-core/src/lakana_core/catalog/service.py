@@ -337,11 +337,13 @@ from lakana_core.catalog.writes import (
     ExpectedSnapshot,
     LineageSource,
     SnapshotPin,
+    SourceVersions,
     WriteResult,
     check_sources,
     cleanup_location,
     expected_snapshot_value,
     max_rows_message,
+    source_version_numbers,
     stage_snapshot,
     target_changed_message,
 )
@@ -8305,7 +8307,7 @@ class CatalogService:
         data: pa.Table,
         *,
         sources: Sequence[str] = (),
-        source_versions: Mapping[str, int] | None = None,
+        source_versions: SourceVersions | None = None,
         expected_snapshot_id: ExpectedSnapshot | None = None,
         files_read: FilesReadReport | None = None,
     ) -> AppendResult:
@@ -8509,7 +8511,7 @@ class CatalogService:
         *,
         evolve_schema: bool = False,
         sources: Sequence[str] = (),
-        source_versions: Mapping[str, int] | None = None,
+        source_versions: SourceVersions | None = None,
         expected_snapshot_id: ExpectedSnapshot | None = None,
         files_read: FilesReadReport | None = None,
     ) -> WriteResult:
@@ -8685,7 +8687,7 @@ class CatalogService:
         *,
         key: Sequence[str],
         sources: Sequence[str] = (),
-        source_versions: Mapping[str, int] | None = None,
+        source_versions: SourceVersions | None = None,
         expected_snapshot_id: ExpectedSnapshot | None = None,
         pin: SnapshotPin | None = None,
         query_run_id: uuid.UUID | None = None,
@@ -8866,7 +8868,7 @@ class CatalogService:
         valid_from: str | None = None,
         close_missing: bool = False,
         sources: Sequence[str] = (),
-        source_versions: Mapping[str, int] | None = None,
+        source_versions: SourceVersions | None = None,
         expected_snapshot_id: ExpectedSnapshot | None = None,
         pin: SnapshotPin | None = None,
         query_run_id: uuid.UUID | None = None,
@@ -9629,7 +9631,7 @@ class CatalogService:
         environment: str,
         dotted_names: Sequence[str],
         *,
-        versions: Mapping[str, int] | None = None,
+        versions: SourceVersions | None = None,
         snapshots: Mapping[str, int | None] | None = None,
     ) -> list[LineageSource]:
         """Resolve the tables a write read from into lineage sources.
@@ -9659,7 +9661,8 @@ class CatalogService:
             Dotted table or view names, possibly repeated.
         versions
             The version of each artifact among `dotted_names` that the caller
-            read, by dotted name (see `parse_source_versions`).
+            read, by dotted name (see `parse_source_versions`); an artifact read at several
+            versions gets one source per version.
         snapshots
             The snapshot each Iceberg table among `dotted_names` was read at, by dotted name, as
             the server recorded it for the reads of a task attempt (never a request's value): a
@@ -9669,7 +9672,8 @@ class CatalogService:
         Returns
         -------
         list of LineageSource
-            One per distinct table, in first-seen order.
+            One per distinct table (per version, for an artifact `versions` gives several of),
+            in first-seen order.
 
         Raises
         ------
@@ -9689,7 +9693,7 @@ class CatalogService:
         stray = sorted(set(wanted) - {ref.dotted() for ref in refs})
         if stray:
             raise ValidationError(_not_an_artifact_source(stray[0]))
-        sources: dict[uuid.UUID, LineageSource] = {}
+        sources: dict[tuple[uuid.UUID, int | None], LineageSource] = {}
         for ref in refs:
             self._authz.authorize(
                 p,
@@ -9698,7 +9702,18 @@ class CatalogService:
             )
             _, row = self._find_table(ref)
             snapshot_id = None
-            version = wanted.get(ref.dotted())
+            numbers = source_version_numbers(wanted[ref.dotted()]) if ref.dotted() in wanted else ()
+            if row.table_type is TableType.ARTIFACT and len(numbers) > 1:
+                # A write computed from several versions of one artifact names each.
+                for number in numbers:
+                    if version_row(self._session, row.id, number) is None:
+                        raise ValidationError(f"{ref.dotted()} has no version {number}.")
+                    sources.setdefault(
+                        (row.id, number),
+                        LineageSource(table_id=row.id, name=ref.dotted(), snapshot_id=number),
+                    )
+                continue
+            version = numbers[0] if numbers else None
             if row.table_type is TableType.ARTIFACT:
                 if version is None:
                     snapshot_id = current_version(self._session, row.id)
@@ -9715,7 +9730,8 @@ class CatalogService:
                 file_io = self._storage.for_environment(environment).file_io
                 snapshot_id = read_metadata(file_io, row.metadata_location).current_snapshot_id
             sources.setdefault(
-                row.id, LineageSource(table_id=row.id, name=ref.dotted(), snapshot_id=snapshot_id)
+                (row.id, None),
+                LineageSource(table_id=row.id, name=ref.dotted(), snapshot_id=snapshot_id),
             )
         return list(sources.values())
 

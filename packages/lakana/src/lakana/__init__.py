@@ -12,7 +12,15 @@ from __future__ import annotations
 
 from lakana._models import SavedQuery
 from lakana._version import resolve_version
-from lakana.assets import asset, batched, output_dir, scoring_set, training_set
+from lakana.assets import (
+    asset,
+    batched,
+    model_input,
+    output_dir,
+    prediction_columns,
+    scoring_set,
+    training_set,
+)
 from lakana.client import Client
 from lakana.errors import (
     ArtifactCorrupt,
@@ -64,7 +72,9 @@ __all__ = [
     "batched",
     "log_metrics",
     "log_params",
+    "model_input",
     "output_dir",
+    "prediction_columns",
     "scoring_set",
     "training_set",
 ]
