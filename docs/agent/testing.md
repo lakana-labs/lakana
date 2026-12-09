@@ -94,6 +94,10 @@ gh run download RUN_ID -p 'junit-*' -D ~/.cache/lakana-junit
 uv run python scripts/time_budgets.py durations --output scripts/test-durations.json ~/.cache/lakana-junit/*/*.xml
 ```
 
+One run's times carry its runners' speed: the same files ran 1.3 times as long in one shard as in
+another in the same run. The refresh of 9 December 2026 (#1008) therefore took the mean of two
+runs, each written by the command above to a file of its own.
+
 Within a shard the run is parallel too: the 3.11 shards use `-n auto --maxprocesses 3 --dist
 loadfile` (pytest-xdist). **The 3.14 shards, which measure coverage, use `--maxprocesses 2`**:
 they need more memory per process (below). The required checks `test (3.11)` and `test (3.14)`
