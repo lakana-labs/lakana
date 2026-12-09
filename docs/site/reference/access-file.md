@@ -92,7 +92,7 @@ A grant or a policy says who it is for with `to:`, written `kind:name`:
 | Key | Meaning |
 |---|---|
 | `to` | Required. A subject. |
-| `role` or `action` | Exactly one. A role (`VIEWER`, `ANALYST`, `DATA_SCIENTIST`, `DATA_ENGINEER`, `ADMIN`) or a single action such as `READ_TABLE`. [Grants, permissions, principals and groups](access.md) lists the actions. |
+| `role` or `action` | Exactly one. A role (`VIEWER`, `ANALYST`, `DATA_SCIENTIST`, `DATA_ENGINEER`, `ADMIN`) or a single action such as `READ_TABLE`. [Grants, permissions, principals and groups](access.md) lists the actions. A role name with `:` (`team:auditor`) is kept for custom roles, which Lakana does not have yet; a bare role name is always a built-in role ([Reserved for Lakana](stability.md#reserved-for-lakana)). |
 | `on` or `table` | Exactly one. `on: instance`, `on: prod` (an environment) or `on: prod.gold.sales` (a namespace); `table: prod.gold.sales.orders` (environment, namespace, table). |
 
 ### Policies
@@ -355,6 +355,7 @@ way, where CI only plans.
 | `access.yaml: x (line 3): unknown key; the allowed keys are ...` | A misspelt or unsupported key; the message lists the allowed ones. |
 | `access.yaml: grants[3] (line 20): give exactly one of role or action` | Remove one of the two. Likewise `give exactly one of on or table`. |
 | `... unknown role 'X'; the roles are ...`, `... unknown action 'X'; the actions are ...` | Use one of the listed names. |
+| `... 'team:auditor' is the name of a custom role (a name with ':'), and this version of Lakana has none; use one of the roles ...` | Use one of the listed built-in roles. |
 | `... 'alice' names no kind; write user:alice, group:alice or service:alice` | Write the subject with its kind. |
 | `... prod is outside manages (instance); add prod to manages or remove the entry` | The entry lies in a scope the file does not own. |
 | `... groups exist instance-wide; add instance to manages, or leave groups out and create groups with lakana group create` | Groups, memberships and service accounts need `manages: [instance]`. |
