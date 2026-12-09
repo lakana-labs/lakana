@@ -72,7 +72,7 @@ def test_every_reference_name_is_in_the_sdk_snapshot() -> None:
     items = _committed("sdk")
     classes: dict[str, str] = {}
     for key, item in items.items():
-        if item.get("kind") in {"data class", "enum"}:
+        if item.get("kind") in {"data class", "enum", "class"}:
             classes[key.removeprefix("data class ").rpartition(".")[2]] = key
     headings = [
         match.group(1)
@@ -371,7 +371,21 @@ class _Public:
     """A data class with an import path."""
 
 
+class _Built:
+    """A class with a constructor of its own, built by the user."""
+
+    def __init__(self, model: object, *, params: dict | None = None) -> None:
+        self.model = model
+        self.params: dict = params or {}
+        self._hidden = 1
+        if params:
+            self.version: int | None = None
+        self.model.x = 1  # an attribute of another object, not of the class
+        self.params["a"], self.extra = 1, 2  # neither a plain attribute
+
+
 _Public.__module__ = "tiny.models"
+_Built.__module__ = "tiny.models"
 _Row.__module__ = "tiny._models"
 
 
@@ -392,7 +406,7 @@ def test_the_sdk_snapshot_describes_exports_resources_and_data_classes() -> None
         functions={},
         modules={"things": [SdkResource("things", _Things, "")]},
         attributes=[ClientAttribute("token", "str", "")],
-        classes=[_Kind, _Public, _Row],
+        classes=[_Built, _Kind, _Public, _Row],
     )
     items = sdk_items(api, "tiny", _Client)
     assert items["tiny.Client"] == {
@@ -437,6 +451,19 @@ def test_the_sdk_snapshot_describes_exports_resources_and_data_classes() -> None
     assert items["tiny.Client.things.make"]["kind"] == "static"
     assert items["tiny.Kind"] == {"kind": "enum", "values": ["a", "b"]}
     assert items["tiny.models._Public"] == {"kind": "data class", "fields": []}
+    assert items["tiny.models._Built"] == {
+        "kind": "class",
+        "parameters": [
+            {"name": "model", "kind": "positional or keyword", "required": True},
+            {"name": "params", "kind": "keyword only", "required": False, "default": "None"},
+        ],
+    }
+    built = sorted(k for k in items if k.startswith("tiny.models._Built."))
+    assert built == [
+        "tiny.models._Built.model",
+        "tiny.models._Built.params",
+        "tiny.models._Built.version",
+    ]
     assert items["data class _Row"]["fields"] == [
         {"name": "name", "required": True},
         {"name": "size", "required": False, "default": "3"},

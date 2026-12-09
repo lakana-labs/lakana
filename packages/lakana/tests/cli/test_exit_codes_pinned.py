@@ -29,9 +29,10 @@ def test_exit_codes_are_pinned() -> None:
         ("PayloadTooLarge", 10),
         ("ServerError", 11),
         ("LakanaConnectionError", 11),
+        ("ServerTooOld", 16),
     ]
     assert DOWN_EXIT_CODE == 12
     text = _README.read_text(encoding="utf-8")
     table = text[text.index("| Exit code | Meaning |") :].split("\n\n", 1)[0]
     documented = sorted(int(code) for code in re.findall(r"^\| (\d+) \|", table, re.M))
-    assert documented == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 130]
+    assert documented == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 16, 130]

@@ -14,10 +14,12 @@ rewording one never touches a snapshot.
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import enum
 import inspect
 import json
+import textwrap
 import types
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal, Union, get_args, get_origin
@@ -192,6 +194,65 @@ def _member_items(prefix: str, cls: type) -> dict[str, Item]:
     return items
 
 
+def _init_attributes(cls: type) -> list[str]:
+    """Find the public attributes a class's own constructor sets.
+
+    Parameters
+    ----------
+    cls
+        A class that defines ``__init__``.
+
+    Returns
+    -------
+    list of str
+        Each ``self.<name> = ...`` (annotated or not) of a public name, sorted.
+    """
+    init = ast.parse(textwrap.dedent(inspect.getsource(cls.__init__))).body[0]
+    names: set[str] = set()
+    for node in ast.walk(init):
+        targets = (
+            node.targets
+            if isinstance(node, ast.Assign)
+            else [node.target]
+            if isinstance(node, ast.AnnAssign)
+            else []
+        )
+        for target in targets:
+            if (
+                isinstance(target, ast.Attribute)
+                and isinstance(target.value, ast.Name)
+                and target.value.id == "self"
+                and not target.attr.startswith("_")
+            ):
+                names.add(target.attr)
+    return sorted(names)
+
+
+def _class_items(key: str, cls: type) -> dict[str, Item]:
+    """Describe a class the reference documents, with its members.
+
+    Parameters
+    ----------
+    key
+        Its key: the import path, or ``data class X``.
+    cls
+        The class.
+
+    Returns
+    -------
+    dict of str to dict
+        The class (`_data_class_item`; a class that is no data class and has a constructor of
+        its own, such as ``lakana.Model``, as ``class`` with the constructor's ``parameters``),
+        each attribute its constructor sets, and its methods and properties.
+    """
+    if dataclasses.is_dataclass(cls) or issubclass(cls, enum.Enum) or "__init__" not in vars(cls):
+        items = {key: _data_class_item(cls)}
+    else:
+        items = {key: {"kind": "class", "parameters": _parameters(cls.__init__, bound=True)}}
+        items |= {f"{key}.{name}": {"kind": "attribute"} for name in _init_attributes(cls)}
+    return items | _member_items(key, cls)
+
+
 def _data_class_item(cls: type) -> Item:
     """Describe a data class or an enumeration.
 
@@ -272,8 +333,7 @@ def sdk_items(api: SdkApi, package: str, client_cls: type) -> dict[str, Item]:
     exported = api.public
     for cls in api.classes:
         key = import_path(cls, exported, package) or f"data class {cls.__name__}"
-        items[key] = _data_class_item(cls)
-        items |= _member_items(key, cls)
+        items |= _class_items(key, cls)
     return items
 
 

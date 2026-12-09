@@ -3,6 +3,7 @@
   "items": {
     "exit code 10": {"kind": "exit code", "meaning": ["PayloadTooLarge"]},
     "exit code 11": {"kind": "exit code", "meaning": ["LakanaConnectionError", "ServerError"]},
+    "exit code 16": {"kind": "exit code", "meaning": ["ServerTooOld"]},
     "exit code 3": {"kind": "exit code", "meaning": ["ConfigError"]},
     "exit code 4": {"kind": "exit code", "meaning": ["AuthenticationError"]},
     "exit code 5": {"kind": "exit code", "meaning": ["PermissionDenied"]},

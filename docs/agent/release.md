@@ -123,7 +123,9 @@ also have a pinned list in a test.
   - `sdk.json`: exactly what the SDK reference documents (D1): the exports, the client's
     attributes, methods and resources (`lakana.Client.tables.get`), and the data classes (by
     their import path, or `data class X` for one without), each with its parameters (name, kind,
-    whether required, default) or fields, and the deprecation marker.
+    whether required, default) or fields, and the deprecation marker. A documented class that is
+    no data class and has its own constructor (`lakana.Model`) has the constructor's parameters
+    and an item per attribute the constructor sets (`lakana.Model.pointer`).
   - `cli.json`: every command, hidden aliases included (`lakana runs list`), with its arguments
     (required, default, `repeatable`, allowed values) and its options (every spelling, required,
     default, allowed values, `flag`, `repeatable`, hidden, deprecated), and each exit code of
