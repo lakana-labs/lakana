@@ -174,8 +174,9 @@ table.
 **Tables, views and artifacts you already have keep working until 1.0.0,** which refuses them
 too: they are read, written, listed, dropped, restored, deployed and rebuilt (`lakana table
 rebuild`) as before, and a run of an asset a current deployment declares under such a name may
-create it, with a warning in the server's log. The server lists each one in a warning in its log
-at start, with what to do:
+create a table, view or external table under it, with a warning in the server's log (a new
+artifact under such a name is refused at its first upload). The server lists each one in a
+warning in its log at start, with what to do:
 
 - **A table, view or external table:** rename it, such as
   `lakana table rename --parts gold orders__v2 --to orders_v2 --env prod`. A rename keeps the
