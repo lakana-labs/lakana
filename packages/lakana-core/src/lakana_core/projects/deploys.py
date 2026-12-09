@@ -6131,7 +6131,8 @@ class DeployService:
             each model's lock and recorded with their moves (`_record_pointers`). `None` sets
             none, and removes the pointers this repository set.
         warnings
-            The deploy's warnings about model inputs (`selector_issues`), stored before the deprecations.
+            The deploy's warnings about model inputs (`selector_issues`), stored before
+            the deprecations.
         deprecations
             A warning per deprecated key the project files use
             (`lakana_core.deprecation.deprecated_key_warnings`), last among the run's warnings.
@@ -6302,7 +6303,8 @@ class DeployService:
             moves a deploy would make are stored on the run (`pointer_moves_json`), and nothing
             else. `None` stores the removal of the pointers this repository set.
         warnings
-            The dry run's warnings about model inputs (`selector_issues`), stored before the deprecations.
+            The dry run's warnings about model inputs (`selector_issues`), stored before
+            the deprecations.
         deprecations
             A warning per deprecated key the project files use, last among the run's warnings.
 
