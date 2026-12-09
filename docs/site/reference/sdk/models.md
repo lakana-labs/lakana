@@ -158,3 +158,109 @@ Returns: `ModelVersion`. The version. Check `runs_code` before you load its file
 | `lakana.PermissionDenied` | If you may not read the name. |
 | `lakana.NotFound` | If the model, or the version, does not exist, or the model has no version yet. |
 | `lakana.InvalidResponse` | If the server's answer is not what a Lakana server sends. |
+
+## `client.models.pointers`
+
+Each method takes the environment, then the model's name.
+
+The pointers of a model (``champion``, ``challenger``, ...) and every move they made.
+
+A project sets them in its ``lakana.yaml``; a deploy moves them. Here they are read.
+
+### `client.models.pointers.list`
+
+Signature: `client.models.pointers.list(environment: str, qualified_name: str, *, limit: int | None = None, cursor: str | None = None) -> ModelPointerPage`
+
+List one page of the pointers that stand on a model, by name.
+
+`iter` walks every page.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | Dot-joined ``"namespace.name"``. |
+| `limit` | `int | None` | `None` | Most pointers returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
+
+Returns: `ModelPointerPage`. Each pointer with the version it names and the deploy that set it, and the cursor of the next page (`None` on the last).
+
+| Error | When |
+|---|---|
+| `lakana.PermissionDenied` | Without read access to the model (the same whether it exists or not). |
+| `lakana.NotFound` | When the name is no model's. |
+| `lakana.ValidationError` | For a `cursor` the server did not issue. |
+| `lakana.InvalidResponse` | When the answer is not a page of pointers as a Lakana server sends it. |
+
+### `client.models.pointers.iter`
+
+Signature: `client.models.pointers.iter(environment: str, qualified_name: str, *, page_size: int = 100) -> Iterator[ModelPointer]`
+
+Yield every pointer that stands on a model, by name, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | Dot-joined ``"namespace.name"``. |
+| `page_size` | `int` | `100` | Pointers per request (1 to 1,000). |
+
+Returns: `Iterator of ModelPointer`. Each pointer, once.
+
+### `client.models.pointers.get`
+
+Signature: `client.models.pointers.get(environment: str, qualified_name: str, pointer: str) -> ModelPointer`
+
+Show one pointer and the version it names.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | Dot-joined ``"namespace.name"``. |
+| `pointer` | `str` | required | The pointer's name, such as ``"champion"``. |
+
+Returns: `ModelPointer`. The pointer, with `version_record`: the version it names, with its files and record, without features.
+
+| Error | When |
+|---|---|
+| `lakana.PermissionDenied` | If you may not read the name. |
+| `lakana.NotFound` | If no model has this name, or the pointer does not stand in the environment (`code` ``model_pointer_not_found``). |
+| `lakana.InvalidResponse` | If the server's answer is not what a Lakana server sends. |
+
+### `client.models.pointers.history`
+
+Signature: `client.models.pointers.history(environment: str, qualified_name: str, pointer: str, *, limit: int | None = None, cursor: str | None = None) -> ModelPointerMovePage`
+
+List one page of the moves of a pointer, newest first.
+
+`iter_history` walks every page.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | Dot-joined ``"namespace.name"``. |
+| `pointer` | `str` | required | The pointer's name, such as ``"champion"``. |
+| `limit` | `int | None` | `None` | Most moves returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
+
+Returns: `ModelPointerMovePage`. Each move: from and to which version, when, the commit and who; and the cursor of the next page (`None` on the last).
+
+| Error | When |
+|---|---|
+| `lakana.PermissionDenied` | Without read access to the model (the same whether it exists or not). |
+| `lakana.NotFound` | When the name is no model's, or the pointer never stood in the environment (`code` ``model_pointer_not_found``). |
+| `lakana.ValidationError` | For a `cursor` the server did not issue. |
+| `lakana.InvalidResponse` | When the answer is not a page of moves as a Lakana server sends it. |
+
+### `client.models.pointers.iter_history`
+
+Signature: `client.models.pointers.iter_history(environment: str, qualified_name: str, pointer: str, *, page_size: int = 100) -> Iterator[ModelPointerMove]`
+
+Yield every move of a pointer, newest first, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | Dot-joined ``"namespace.name"``. |
+| `pointer` | `str` | required | The pointer's name. |
+| `page_size` | `int` | `100` | Moves per request (1 to 1,000). |
+
+Returns: `Iterator of ModelPointerMove`. Each move, once.

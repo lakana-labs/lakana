@@ -8,7 +8,7 @@ from typing import Annotated
 
 import typer
 
-from lakana._models import ModelInfo, ModelVersion
+from lakana._models import ModelInfo, ModelPointer, ModelPointerMove, ModelVersion
 from lakana.cli import _output
 from lakana.cli._paging import CURSOR, PAGE_LIMIT, more_results
 from lakana.cli._state import CliState, resolve_environment, state_of
@@ -25,9 +25,18 @@ version_app = typer.Typer(
     no_args_is_help=True,
 )
 model_app.add_typer(version_app, name="version")
+pointer_app = typer.Typer(
+    help=(
+        "Show a model's pointers (champion, challenger, ...): the version each names and every "
+        "deploy that moved it. A project sets them in lakana.yaml."
+    ),
+    no_args_is_help=True,
+)
+model_app.add_typer(pointer_app, name="pointer")
 
 _ENV = Annotated[str | None, typer.Option("--env", help="Environment (default: the profile's).")]
 _NAME = Annotated[str, typer.Argument(help="The model, as namespace.name: gold.churn_model.")]
+_POINTER = Annotated[str, typer.Argument(help="The pointer's name, such as champion.")]
 
 
 @dataclass(frozen=True)
@@ -171,6 +180,8 @@ class _VersionRow:
     ----------
     version
         The number.
+    pointers
+        The pointers that name it now, comma-separated.
     created_at
         When it was stored.
     format
@@ -188,6 +199,7 @@ class _VersionRow:
     """
 
     version: int
+    pointers: str
     created_at: str
     format: str
     runs_code: bool
@@ -223,9 +235,10 @@ def list_versions(
 ) -> None:
     """List the versions of model NAME (namespace.name), newest first, deleted ones too.
 
-    Each line shows the format, whether loading the version runs code (`runs_code`: stored with
-    pickle; load it only if you trust everyone who may deploy the asset that trains it), the
-    library that made it, its metrics and when it was deleted. `lakana model version show NAME
+    Each line shows the pointers that name the version (`champion`, ...), the format, whether
+    loading the version runs code (`runs_code`: stored with pickle; load it only if you trust
+    everyone who may deploy the asset that trains it), the library that made it, its metrics
+    and when it was deleted. `lakana model version show NAME
     NUMBER` shows one version with its features and training data. The last line names the
     command for the next page when there is one. `--output json` prints the page: `{"items":
     [...], "next_cursor": ...}`.
@@ -272,6 +285,7 @@ def _version_rows(state: CliState, found: list[ModelVersion]) -> None:
     rows = [
         _VersionRow(
             v.version,
+            ", ".join(v.pointers),
             v.artifact.created_at,
             v.format,
             v.runs_code,
@@ -416,6 +430,237 @@ def show_version(
         _output.emit(state, found)
         return
     _output.emit(state, _panel(found))
+
+
+@pointer_app.command("list")
+def list_pointers(
+    ctx: typer.Context,
+    name: _NAME,
+    env: _ENV = None,
+    limit: PAGE_LIMIT = None,
+    cursor: CURSOR = None,
+) -> None:
+    """List the pointers of model NAME (namespace.name) in the environment, by name.
+
+    Each line shows the version the pointer names and the deploy that set it: when, the
+    commit and who. `lakana model pointer history NAME POINTER` shows every move of one. The
+    last line names the command for the next page when there is one. `--output json` prints the
+    page: `{"items": [...], "next_cursor": ...}`.
+
+    Parameters
+    ----------
+    ctx
+        The Typer context.
+    name
+        The model, as `namespace.name`.
+    env
+        The environment the pointers stand in.
+    limit
+        `--limit`: the most pointers on the page.
+    cursor
+        `--cursor`: where to go on from.
+    """
+    state = state_of(ctx)
+    page = state.client().models.pointers.list(
+        resolve_environment(state, env), name, limit=limit, cursor=cursor
+    )
+    if state.output == "json":
+        _output.print_json(page)
+    else:
+        _output.emit(
+            state,
+            page.items,
+            columns=["pointer", "version", "set_at", "commit_sha", "deployed_by"],
+            droppable=["deployed_by"],
+        )
+    more_results(
+        state,
+        ["lakana", "model", "pointer", "list", shlex.quote(_output.inline(name))],
+        {"--env": env, "--limit": limit},
+        page.next_cursor,
+    )
+
+
+@dataclass(frozen=True)
+class _PointerPanel:
+    """What `lakana model pointer show` shows of one pointer.
+
+    Parameters
+    ----------
+    pointer
+        Its name.
+    version
+        The version it names.
+    set_at
+        When the deploy that set it ran.
+    commit_sha
+        That deploy's commit.
+    deployed_by
+        Who ran it.
+    format
+        How the version's file is stored.
+    runs_code
+        Whether loading the version runs code.
+    metrics
+        The version's metrics, as ``name=value``.
+    """
+
+    pointer: str
+    version: int
+    set_at: str
+    commit_sha: str
+    deployed_by: str | None
+    format: str
+    runs_code: bool | None
+    metrics: str
+
+
+def _pointer_panel(found: ModelPointer) -> _PointerPanel:
+    """Turn a pointer into the fields `lakana model pointer show` shows.
+
+    Parameters
+    ----------
+    found
+        The pointer, with its version.
+
+    Returns
+    -------
+    _PointerPanel
+        The fields.
+    """
+    record = found.version_record
+    return _PointerPanel(
+        found.pointer,
+        found.version,
+        found.set_at,
+        found.commit_sha,
+        found.deployed_by,
+        "" if record is None else record.format,
+        None if record is None else record.runs_code,
+        ""
+        if record is None
+        else ", ".join(f"{key}={value:g}" for key, value in sorted(record.metrics.items())),
+    )
+
+
+@pointer_app.command("show")
+def show_pointer(ctx: typer.Context, name: _NAME, pointer: _POINTER, env: _ENV = None) -> None:
+    """Show pointer POINTER of model NAME (namespace.name): the version it names and its deploy.
+
+    Shows the version, when the deploy that set it ran, its commit and who ran it, and the
+    version's format, whether loading it runs code, and its metrics. `lakana model version show
+    NAME NUMBER` shows the version with what it was trained on. `--output json` gives the
+    pointer with the whole version record (`version_record`).
+
+    Parameters
+    ----------
+    ctx
+        The Typer context.
+    name
+        The qualified model name, such as `gold.churn_model`.
+    pointer
+        The pointer's name.
+    env
+        The environment.
+    """
+    state = state_of(ctx)
+    found = state.client().models.pointers.get(resolve_environment(state, env), name, pointer)
+    if state.output == "json":
+        _output.emit(state, found)
+        return
+    _output.emit(state, _pointer_panel(found))
+
+
+def _from(move: ModelPointerMove) -> int | None:
+    """Read the version a move started from.
+
+    Parameters
+    ----------
+    move
+        The move.
+
+    Returns
+    -------
+    int or None
+        `from_version`.
+    """
+    return move.from_version
+
+
+def _to(move: ModelPointerMove) -> int | None:
+    """Read the version a move ended on.
+
+    Parameters
+    ----------
+    move
+        The move.
+
+    Returns
+    -------
+    int or None
+        `to_version`.
+    """
+    return move.to_version
+
+
+@pointer_app.command("history")
+def pointer_history(
+    ctx: typer.Context,
+    name: _NAME,
+    pointer: _POINTER,
+    env: _ENV = None,
+    limit: PAGE_LIMIT = None,
+    cursor: CURSOR = None,
+) -> None:
+    """List every move of pointer POINTER of model NAME (namespace.name), newest first.
+
+    Each line is a deploy, rollback or undeploy that set, moved, claimed or removed the
+    pointer: when, the change, the version before and after, the commit and who. The last
+    line names the command for the next page when there is one. `--output json` prints the
+    page: `{"items": [...], "next_cursor": ...}`, each move with `from` and `to`.
+
+    Parameters
+    ----------
+    ctx
+        The Typer context.
+    name
+        The qualified model name, such as `gold.churn_model`.
+    pointer
+        The pointer's name.
+    env
+        The environment.
+    limit
+        `--limit`: the most moves on the page.
+    cursor
+        `--cursor`: the page to continue from.
+    """
+    state = state_of(ctx)
+    page = state.client().models.pointers.history(
+        resolve_environment(state, env), name, pointer, limit=limit, cursor=cursor
+    )
+    if state.output == "json":
+        _output.print_json(page)
+    else:
+        _output.emit(
+            state,
+            page.items,
+            columns=["at", "change", "from", "to", "commit_sha", "deployed_by"],
+            derived={"from": _from, "to": _to},
+            droppable=["deployed_by"],
+        )
+    more_results(
+        state,
+        [
+            "lakana",
+            "model",
+            "pointer",
+            "history",
+            shlex.quote(_output.inline(name)),
+            shlex.quote(_output.inline(pointer)),
+        ],
+        {"--env": env, "--limit": limit},
+        page.next_cursor,
+    )
 
 
 def register(app: typer.Typer) -> None:

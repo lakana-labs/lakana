@@ -86,6 +86,9 @@ COMMANDS: dict[str, tuple[str, ...]] = {
     "model show": ("models.get",),
     "model version list": ("models.versions.list", "models.versions.iter"),
     "model version show": ("models.versions.get",),
+    "model pointer list": ("models.pointers.list", "models.pointers.iter"),
+    "model pointer show": ("models.pointers.get",),
+    "model pointer history": ("models.pointers.history", "models.pointers.iter_history"),
     "sql": (
         "client.sql",
         "queries.submit",
