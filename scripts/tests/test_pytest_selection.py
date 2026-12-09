@@ -156,6 +156,18 @@ def test_a_file_without_a_measurement_counts_one_second() -> None:
     assert shards == {"old.py": 1, "new.py": 2}
 
 
+def test_a_new_file_does_not_move_a_measured_one() -> None:
+    """Files without a measurement are placed last, so adding them keeps every other shard.
+
+    By its one second `new.py` would sort before `small.py` (0.5 s) and send it elsewhere.
+    """
+    weights = {"big.py": 10.0, "mid.py": 9.6, "small.py": 0.5}
+    before = assign_files(weights, weights, 2)
+    after = assign_files([*weights, "new.py"], weights, 2)
+    assert before == {"big.py": 1, "mid.py": 2, "small.py": 2}
+    assert after == {**before, "new.py": 1}
+
+
 def test_the_spread_does_not_depend_on_the_order_of_collection() -> None:
     """Every shard and every xdist worker must compute the same answer."""
     files = [f"f{i}.py" for i in range(20)]

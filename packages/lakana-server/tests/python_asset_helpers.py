@@ -2,10 +2,10 @@
 
 The services, a real HTTP server, a bound token.
 
-Two modules use them: `test_bound_tokens_integration.py` (Postgres and
-SeaweedFS, no package installation) and `test_python_assets_integration.py`
-(the same plus the real `uv` and the real harness, which need the offline
-wheel index of `scripts/build_wheelhouse.sh`).
+Two kinds of module use them: `test_bound_tokens_integration.py` (Postgres and
+SeaweedFS, no package installation) and the Python-asset modules through
+`python_asset_stack.py` (the same plus the real `uv` and the real harness,
+which need the offline wheel index of `scripts/build_wheelhouse.sh`).
 """
 
 from __future__ import annotations

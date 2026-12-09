@@ -6,8 +6,10 @@ hook runs after pytest's own ``-m`` selection, and only once when both files loa
 - **Shards.** ``LAKANA_TEST_SHARD=I/N`` keeps shard I of N (counted from one). Whole test files
   are spread over the shards, the longest first, each to the shard with the least time so far;
   the seconds per file come from ``scripts/test-durations.json`` (written by
-  ``scripts/time_budgets.py durations``), and a file without an entry counts one second. Every
-  shard and every xdist worker computes the same answer from the same collection.
+  ``scripts/time_budgets.py durations``). A file without an entry counts one second and is
+  placed after every file that has one, so a new test file never moves an existing one to
+  another shard. Every shard and every xdist worker computes the same answer from the same
+  collection.
 - **Quarantine.** A test marked ``@pytest.mark.quarantine(issue=N)`` is skipped, with a reason
   naming issue #N. ``LAKANA_TEST_QUARANTINED=1`` turns the selection around: only quarantined
   tests run (the non-blocking ``quarantined tests`` job of ``ci.yml``).
@@ -105,6 +107,10 @@ def read_durations(path: Path | None) -> dict[str, float]:
 def assign_files(files: Iterable[str], weights: dict[str, float], count: int) -> dict[str, int]:
     """Spread test files over shards by their seconds, the longest first.
 
+    The files without measured seconds come after all the others, so that adding one never
+    changes where a measured file goes (#1008: three new files once moved the heaviest files
+    into one shard).
+
     Parameters
     ----------
     files
@@ -121,7 +127,9 @@ def assign_files(files: Iterable[str], weights: dict[str, float], count: int) ->
     """
     totals = [0.0] * count
     shards: dict[str, int] = {}
-    for file in sorted(set(files), key=lambda f: (-weights.get(f, UNKNOWN_FILE_SECONDS), f)):
+    for file in sorted(
+        set(files), key=lambda f: (f not in weights, -weights.get(f, UNKNOWN_FILE_SECONDS), f)
+    ):
         lightest = min(range(count), key=lambda i: (totals[i], i))
         totals[lightest] += weights.get(file, UNKNOWN_FILE_SECONDS)
         shards[file] = lightest + 1
