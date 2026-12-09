@@ -179,7 +179,6 @@ from lakana_core.projects.definition import (
     REASON_MESSAGES,
     ContentGate,
     DefinitionReason,
-    deployed_tracking,
     withheld_reason,
 )
 from lakana_core.projects.deploy_jobs import (
@@ -4906,7 +4905,7 @@ class DeployService:
         for asset in ordered:
             issues.extend(self._kind_issues(p, environment, asset, artifacts, own))
         issues.extend(self._tracking_issues(p, environment, ordered, elsewhere))
-        issues.extend(self._new_name_issues(env, ordered))
+        issues.extend(self._new_name_issues(env, ordered, elsewhere))
         return issues
 
     def _tracking_issues(
@@ -5035,7 +5034,7 @@ class DeployService:
         )
 
     def _new_name_issues(
-        self, env: Environment, assets: Sequence[ParsedAsset]
+        self, env: Environment, assets: Sequence[ParsedAsset], elsewhere: Collection[str]
     ) -> list[ProjectIssue]:
         """Refuse at deploy a table or namespace name the run would refuse to create (#609).
 
@@ -5049,9 +5048,9 @@ class DeployService:
         and meets only `refuse_reserved_suffix` here; a model's tables of params and metrics
         (`tracking_names`) are created by its commits as Lakana's own and meet
         `check_new_name`, so their ``__params`` and ``__metrics`` are not refused. An asset
-        named like the tracking table of a model of the project or of a current deployment is
-        told only that (`_tracking_issues`, or the table's other repository), not that the
-        name is reserved.
+        named like the tracking table of a model of this deploy, or that another repository
+        produces, is told only that clash (`_tracking_issues`, or the table's other
+        repository), not that the name is reserved.
 
         Parameters
         ----------
@@ -5059,6 +5058,9 @@ class DeployService:
             The environment.
         assets
             The parsed assets, in a stable order.
+        elsewhere
+            The tables other repositories' current deployments produce, their models'
+            tracking tables included (`_produced_elsewhere`).
 
         Returns
         -------
@@ -5073,7 +5075,7 @@ class DeployService:
         )
         # What each new name is: a table or view, an artifact (a name, no directory), or a
         # model's table of params or metrics, which Lakana names itself.
-        tracked = set(deployed_tracking(self._session, env.id))
+        tracked = set(elsewhere)
         tracked.update(
             name for a in assets if a.output == "model" for name in tracking_names(a.table)
         )

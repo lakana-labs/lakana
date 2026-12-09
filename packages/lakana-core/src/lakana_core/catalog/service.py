@@ -315,6 +315,7 @@ from lakana_core.catalog.tombstones import (
     DroppedTable,
     drop_row,
     dropped_columns,
+    dropped_row,
     find_tombstone,
     list_environment_tombstones,
     list_tombstones,
@@ -386,6 +387,7 @@ from lakana_core.identifiers import (
 from lakana_core.identity.sessions import require_step_up
 from lakana_core.languages import DEFAULT_MAIN_LANGUAGE, canonical_language, language_problem
 from lakana_core.log_events import LogEvent, log_event
+from lakana_core.ml.tracking import TRACKING_OF_PROPERTY
 from lakana_core.models import (
     LIVE_ENVIRONMENT,
     AuditEvent,
@@ -4035,9 +4037,9 @@ class CatalogService:
 
         A name that ends in two underscores and a word (#963) is let through, with a warning in
         the log (`recreated_warning`), only for a run of a project that a current deployment
-        declares the name for: the deploy refuses such a name unless it existed, so the run
-        creates an existing name again, after a rebuild for example. A person, a rename and an
-        undrop never take it.
+        declares the name for: a deploy from #963 on refuses such a new name, so a declared one
+        existed, or was declared before the rule, and a rebuild keeps working. A person, a
+        rename and an undrop never take it.
 
         Parameters
         ----------
@@ -4118,12 +4120,40 @@ class CatalogService:
             else:
                 self._check_new_table_name(creator, ref, env.id)
             refuse_hidden_column_names(schema)
-        except ValidationError:
+        except ValidationError as refused:
             stored = dropped_columns(self._session, env.id, ref.namespace, ref.name)
             if stored is None:
                 raise
+            if isinstance(refused, NameReservedError) and self._dropped_tracking_table(env, ref):
+                raise
             return stored
         return None
+
+    def _dropped_tracking_table(self, env: Environment, ref: TableRef) -> bool:
+        """Say whether the newest dropped table of a name was a model's table of params or metrics.
+
+        Such a name was Lakana's, not one a person named before #963, so its tombstone does not
+        let anyone but the model commit take it again (`_stored_dropped_names`).
+
+        Parameters
+        ----------
+        env
+            The environment.
+        ref
+            The name.
+
+        Returns
+        -------
+        bool
+            `True` when the dropped table's metadata carries a model's mark
+            (`TRACKING_OF_PROPERTY`).
+        """
+        row = dropped_row(self._session, env.id, ref.namespace, ref.name)
+        location = None if row is None else row.get("metadata_location")
+        if not isinstance(location, str):
+            return False
+        file_io = self._storage.for_environment(ref.environment).file_io
+        return TRACKING_OF_PROPERTY in read_metadata(file_io, location).properties
 
     def _lookup_table(self, ns: Namespace, name: str) -> Table | None:
         """Look up a table row within a namespace, without authorizing.

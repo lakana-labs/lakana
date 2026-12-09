@@ -171,13 +171,19 @@ a name fails, naming the file. Names with `__` in the middle (`raw__orders_2024`
 are not affected. `openapi.json` declares the rule as a `pattern` on the fields that name a new
 table.
 
-**Tables you already have keep working until 1.0.0,** which refuses them too: they are read,
-written, listed, dropped, restored, deployed and rebuilt (`lakana table rebuild`) as before; a run
-that creates one again logs a warning with the rename command. The server lists each one in a warning
-in its log at start, with the command that renames it, such as
-`lakana table rename --parts gold orders__v2 --to orders_v2 --env prod`. A rename keeps the
-table's grants, row filters, column masks and history; then rename the asset's file in git, and
-change the queries and views that named the old name.
+**Tables, views and artifacts you already have keep working until 1.0.0,** which refuses them
+too: they are read, written, listed, dropped, restored, deployed and rebuilt (`lakana table
+rebuild`) as before, and a run of an asset a current deployment declares under such a name may
+create it, with a warning in the server's log. The server lists each one in a warning in its log
+at start, with what to do:
+
+- **A table, view or external table:** rename it, such as
+  `lakana table rename --parts gold orders__v2 --to orders_v2 --env prod`. A rename keeps the
+  table's grants, row filters, column masks and history; then rename the asset's file in git, and
+  change the queries and views that named the old name.
+- **An artifact or a model,** which cannot be renamed: store it under a new name (rename its asset
+  in git and run it, or `lakana artifact upload`), then drop the old one with
+  `lakana artifact drop models.churn__v2 --env prod`.
 
 ### Clients keep values they do not know
 

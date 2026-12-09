@@ -766,7 +766,11 @@ stored name like that is deprecated until 1.0.0 and listed at start-up
 such a name for may create it again, with a warning in the log, since the deploy let it through
 only because it existed: a rebuild of a table, view or external table keeps working
 (`CatalogService._check_new_table_name`; the rebuild itself checks only `check_new_name`). A
-person, a rename and an undrop never take it. The request fields that name a new table declare the rule
+person, a rename and an undrop never take it, and a dropped model's tracking table (its metadata
+carries `TRACKING_OF_PROPERTY`) does not let its tombstone pass the name to anyone else
+(`_dropped_tracking_table`). An artifact has no run exemption: a new artifact under such a name is
+refused at its first upload, and the start-up warning tells an artifact to be stored under a new
+name and dropped, since it cannot be renamed. The request fields that name a new table declare the rule
 as a JSON Schema `pattern` (`NewTableName`, `RESERVED_SUFFIX_PATTERN`) that pydantic does not
 enforce, so the refusal is the server's sentence with the code `name_reserved`. The `.`
 rule keeps the dotted display form (`gold.sales`) unambiguous: `["a.b"]` and

@@ -750,6 +750,18 @@ def test_a_tracking_table_the_deployment_no_longer_declares_is_an_ordinary_table
     catalog.drop_table(principal, _PARAMS)
 
 
+def test_a_person_may_not_take_a_dropped_tracking_tables_name(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """Its tombstone held a name that was Lakana's, not a person's from before #963."""
+    catalog = _deployed(session, tmp_path, principal)
+    deploy_assets(session, "dev", _REPO, {})
+    catalog.drop_table(principal, _PARAMS)
+
+    with pytest.raises(NameReservedError, match="`churn__params` ends in two underscores"):
+        catalog.create_table(principal, _PARAMS, schema=_minimal_schema())
+
+
 def test_a_drop_of_a_tracking_table_is_refused_as_git_owned(
     session: Session, tmp_path: Path, principal: PrincipalRef
 ) -> None:

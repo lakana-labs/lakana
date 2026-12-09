@@ -184,7 +184,8 @@ Lakana keeps for its own tables`, with a name to use instead); `__` in the middl
 log at start lists each one, in one warning, with the command that renames it, such as
 `lakana table rename --parts gold orders__old --to orders_old --env dev`. The rename keeps the
 table's grants, row filters, column masks and history; then change the queries, views and project
-files that named the old name.
+files that named the old name. An artifact cannot be renamed: store it under a new name, then drop
+the old one with `lakana artifact drop`.
 
 ## In a protected environment
 

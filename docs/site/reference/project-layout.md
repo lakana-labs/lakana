@@ -17,8 +17,8 @@ hold only letters, decimal digits, `_`, `-` and the plain space; a column may ho
 as `count(*)`. A table, view or artifact the deploy creates may not end in two underscores and a
 word, such as `orders__v2`: Lakana keeps those names for its own tables, such as a model's
 `<model>__params` and `<model>__metrics`. `__` inside a name (`raw__orders_2024`) is fine, and so
-is a namespace such as `gold.team__a`. The deploy checks the file names of the tables and namespaces it would create, so
-`assets/gold/price$.sql` fails there, not at run time. One that already exists keeps its name. Each SQL file holds exactly one query (`SELECT`, `WITH … SELECT` or a set operation). A table produced by another
+is a namespace such as `gold.team__a`. The deploy checks the file names of the tables and
+namespaces it would create, so `assets/gold/price$.sql` fails there, not at run time. One that already exists keeps its name. Each SQL file holds exactly one query (`SELECT`, `WITH … SELECT` or a set operation). A table produced by another
 asset of the same repository is a DAG edge; anything else is an external input and must exist in
 the environment (readable by whoever deploys) or be produced by another repository's current
 deployment.

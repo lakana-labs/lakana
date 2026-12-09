@@ -194,7 +194,8 @@ your project:
   yours. A new table, view, external table, artifact or asset with such a name is refused with the
   code `name_reserved`, and the [REST API](rest-api.md) declares the rule as a `pattern` on each
   field that names a new table. A name like that created before the rule keeps working until
-  1.0.0; the server lists each one at start-up with the command that renames it.
+  1.0.0; the server lists each one at start-up with what to do: a table or view is renamed, an
+  artifact stored under a new name and the old one dropped.
 - **New kinds of project files.** A deploy today reads `lakana.yaml` and the folders `assets/`,
   `checks/`, `translations/` and `glossary/`, and ignores other top-level folders ([Other
   folders](project-layout.md#other-folders)). A later release reads a new kind of file, such as

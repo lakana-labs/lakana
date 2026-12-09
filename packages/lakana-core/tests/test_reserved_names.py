@@ -262,12 +262,32 @@ def test_the_server_warns_about_existing_reserved_names(
         ("dev", "gold.orders__old"),
     ]
     assert reserved_names_warning(session) == (
-        "2 table name(s) end in two underscores and a word, which Lakana keeps for its own "
-        "tables. They still work; a new name like them is refused since 2026-12-09, and these "
-        "are refused from 1.0.0. Rename each; a rename keeps grants, row filters, column masks "
-        "and history.\n"
+        "2 table, view or artifact name(s) end in two underscores and a word, which Lakana keeps "
+        "for its own tables. They still work; a new name like them is refused since 2026-12-09, "
+        "and these are refused from 1.0.0. Rename each table or view; a rename keeps grants, row "
+        "filters, column masks and history.\n"
         "- dev: gold.o'k__v2: lakana table rename --parts gold 'o'\"'\"'k__v2' --to "
         "'o'\"'\"'k_v2' --env dev\n"
         "- dev: gold.orders__old: lakana table rename --parts gold orders__old --to orders_old "
         "--env dev"
+    )
+
+
+def test_the_warning_tells_an_artifact_to_be_stored_anew_and_dropped(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """An artifact cannot be renamed, so its line gives the steps that work."""
+    service = artifact_service(session, tmp_path)
+    service.begin_upload(principal, ARTIFACT_REF, artifact_document({"m": b"weights"}))
+    session.commit()
+    session.execute(update(Table).where(Table.name == "churn").values(name="churn__v2"))
+    session.commit()
+
+    warning = reserved_names_warning(session)
+
+    assert warning is not None
+    assert warning.endswith(
+        "- dev: models.churn__v2: an artifact cannot be renamed: store it under a new name, such "
+        "as churn_v2 (rename its asset in git and run it, or `lakana artifact upload`), then "
+        "drop it: lakana artifact drop models.churn__v2 --env dev"
     )

@@ -79,13 +79,13 @@ StorageOptions = Annotated[dict[str, str], BeforeValidator(_check_storage_option
 """An environment's storage options; a bad shape is refused without echoing any of it."""
 
 OptionalStorageOptions = Annotated[dict[str, str] | None, BeforeValidator(_check_storage_options)]
+"""`StorageOptions`, or `None` when the request leaves them unchanged."""
 
 NewTableName = Annotated[str, Field(json_schema_extra={"pattern": RESERVED_SUFFIX_PATTERN})]
 """A name a request gives a new table, view or external table. ``openapi.json`` declares that it
 may not end in two underscores and a word, which Lakana keeps for its own tables (#963); the
 server checks it, with the rest of the rules of a new name, and answers 422 with the code
 ``name_reserved`` (pydantic does not, so the answer says what to do)."""
-"""`StorageOptions`, or `None` when the request leaves them unchanged."""
 
 
 class StorageConfigIn(BaseModel):

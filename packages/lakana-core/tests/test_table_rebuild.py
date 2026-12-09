@@ -615,8 +615,8 @@ def test_a_rebuild_of_a_stored_reserved_name_keeps_working(
     (warning,) = [r.getMessage() for r in caplog.records if "old__v1" in r.getMessage()]
     assert warning == (
         "silver.old__v1 ends in two underscores and a word, which Lakana keeps for its own "
-        "tables. A run of its asset created it again because the name existed before the rule; "
-        "from 1.0.0 it is refused. Rename it in its project, in git, or rename the table: "
+        "tables. A run of its asset created it because a current deployment declares it; from "
+        "1.0.0 it is refused. Rename it in its project, in git, or rename the table: "
         "lakana table rename --parts silver old__v1 --to old_v1 --env dev"
     )
 

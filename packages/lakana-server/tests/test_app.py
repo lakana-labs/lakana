@@ -1015,7 +1015,7 @@ def test_the_server_warns_about_existing_reserved_names(
         assert client.get("/healthz").status_code == 200
     found = [r.getMessage() for r in caplog.records if "two underscores" in r.getMessage()]
     assert len(found) == 1
-    assert found[0].startswith("1 table name(s) end in two underscores and a word")
+    assert found[0].startswith("1 table, view or artifact name(s) end in two underscores")
     assert found[0].endswith(
         "- dev: gold.orders__old: lakana table rename --parts gold orders__old --to orders_old "
         "--env dev"

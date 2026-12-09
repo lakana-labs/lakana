@@ -6,9 +6,10 @@ external table, artifact or asset name like that is refused; one created before 
 working until 1.0.0. The server names each at start-up, with the command that renames it
 (`reserved_names_warning`), so an operator can rename them before they are refused.
 
-A table, view or external table that a deployed project declares under such a name was deployed
-while the name existed, so a run of its asset may create it again, after a rebuild for example;
-the server logs a warning each time (`recreated_warning`).
+A table, view or external table that a current deployment declares under such a name may be
+created by a run of its asset, after a rebuild for example; the server logs a warning each time
+(`recreated_warning`). An artifact is not exempt that way: a new artifact under such a name is
+refused at its first upload.
 
 A model's own tables of params and metrics are Lakana's and are never listed: a name that is a
 model's `tracking_names`, beside the model's artifact in the same namespace.
@@ -32,7 +33,14 @@ from lakana_core.identifiers import (
     shown,
     unreserved_name,
 )
-from lakana_core.models import LIVE_ENVIRONMENT, Environment, MlModelVersion, Namespace, Table
+from lakana_core.models import (
+    LIVE_ENVIRONMENT,
+    Environment,
+    MlModelVersion,
+    Namespace,
+    Table,
+    TableType,
+)
 from lakana_core.projects.asset_model import METRICS_SUFFIX, PARAMS_SUFFIX
 
 RESERVED_SINCE = date(2026, 12, 9)
@@ -54,11 +62,14 @@ class ReservedName:
         The namespace's parts, outermost first.
     table
         The name.
+    artifact
+        It is an artifact (a model among them), which cannot be renamed.
     """
 
     environment: str
     namespace: tuple[str, ...]
     table: str
+    artifact: bool = False
 
     def dotted(self) -> str:
         """Return the dotted form, as it is shown everywhere else.
@@ -71,13 +82,24 @@ class ReservedName:
         return ".".join((*self.namespace, self.table))
 
     def command(self) -> str:
-        """Write the command that renames it, every argument quoted for a POSIX shell.
+        """Write the step that takes it out of the reserved names, commands quoted for a shell.
 
         Returns
         -------
         str
-            ``lakana table rename --parts … --to … --env …``, proposing `unreserved_name`.
+            For a table, view or external table, ``lakana table rename --parts … --to … --env
+            …``, proposing `unreserved_name`. An artifact cannot be renamed: store it under a
+            new name, then ``lakana artifact drop … --env …``.
         """
+        if self.artifact:
+            drop = shlex.join(
+                ["lakana", "artifact", "drop", self.dotted(), "--env", self.environment]
+            )
+            return (
+                "an artifact cannot be renamed: store it under a new name, such as "
+                f"{shown(unreserved_name(self.table))} (rename its asset in git and run it, or "
+                f"`lakana artifact upload`), then drop it: {drop}"
+            )
         return shlex.join(
             [
                 "lakana",
@@ -112,7 +134,7 @@ def find_reserved_names(session: Session) -> list[ReservedName]:
         metrics are left out.
     """
     rows = session.execute(
-        select(Environment.name, Namespace.id, Namespace.path, Table.name)
+        select(Environment.name, Namespace.id, Namespace.path, Table.name, Table.table_type)
         .join(Namespace, Namespace.id == Table.namespace_id)
         .join(Environment, Environment.id == Namespace.environment_id)
         .where(LIVE_ENVIRONMENT, Table.name.contains("__", autoescape=True))
@@ -126,8 +148,13 @@ def find_reserved_names(session: Session) -> list[ReservedName]:
         ).all()
     }
     found = [
-        ReservedName(environment, NamespacePath.parse(path).parts, name)
-        for environment, namespace_id, path, name in rows
+        ReservedName(
+            environment,
+            NamespacePath.parse(path).parts,
+            name,
+            artifact=table_type is TableType.ARTIFACT,
+        )
+        for environment, namespace_id, path, name, table_type in rows
         if RESERVED_SUFFIX.search(name) is not None
         and not _is_tracking_table(models, namespace_id, name)
     ]
@@ -179,10 +206,10 @@ def reserved_names_warning(session: Session) -> str | None:
         f"- {shown(name.environment)}: {shown(name.dotted())}: {name.command()}" for name in found
     ]
     return (
-        f"{len(found)} table name(s) end in two underscores and a word, which Lakana keeps for "
-        f"its own tables. They still work; a new name like them is refused since "
-        f"{RESERVED_SINCE.isoformat()}, and these are refused from {RESERVED_REMOVED_IN}. Rename "
-        f"each; a rename keeps {KEEPS}.\n" + "\n".join(lines)
+        f"{len(found)} table, view or artifact name(s) end in two underscores and a word, which "
+        f"Lakana keeps for its own tables. They still work; a new name like them is refused "
+        f"since {RESERVED_SINCE.isoformat()}, and these are refused from {RESERVED_REMOVED_IN}. "
+        f"Rename each table or view; a rename keeps {KEEPS}.\n" + "\n".join(lines)
     )
 
 
@@ -202,7 +229,7 @@ def recreated_warning(ref: TableRef) -> str:
     name = ReservedName(ref.environment, ref.namespace.parts, ref.name)
     return (
         f"{shown(ref.dotted())} ends in two underscores and a word, which Lakana keeps for its own "
-        f"tables. A run of its asset created it again because the name existed before the rule; "
-        f"from {RESERVED_REMOVED_IN} it is refused. Rename it in its project, in git, or rename "
-        f"the table: {name.command()}"
+        f"tables. A run of its asset created it because a current deployment declares it; from "
+        f"{RESERVED_REMOVED_IN} it is refused. Rename it in its project, in git, or rename the "
+        f"table: {name.command()}"
     )

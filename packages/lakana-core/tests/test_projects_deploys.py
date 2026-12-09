@@ -823,6 +823,20 @@ def test_tracking_tables_still_deploy(session: Session, env: None, principal: Pr
     )
 
 
+def test_an_asset_that_takes_its_own_former_models_tracking_name_is_refused(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """Dropping the model and adding `gold.churn__params` in one deploy is a new reserved name."""
+    deploy_assets(
+        session, "dev", "analytics", {"gold.churn": {"kind": "python", "output": "model"}}
+    )
+    params = make_asset("gold.churn__params", ("bronze.events",))
+
+    assert _model_issues(session, principal, [params]) == [
+        NAME_RESERVED.format(what="Table name", name="churn__params", suggestion="churn_params")
+    ]
+
+
 def test_existing_unowned(session: Session, env: None, principal: PrincipalRef) -> None:
     """A readable table no current project version produces is 'unowned'; a produced one is not."""
     repo = _repo(session)

@@ -656,6 +656,34 @@ def find_tombstone(
     return None
 
 
+def dropped_row(
+    session: Session, environment_id: uuid.UUID, namespace: NamespacePath, name: str
+) -> Mapping[str, Any] | None:
+    """Read the row the newest tombstone of a table name holds.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    environment_id
+        The environment.
+    namespace
+        The namespace the table was dropped from.
+    name
+        Its name when it was dropped, compared exactly.
+
+    Returns
+    -------
+    Mapping or None
+        The dropped row's columns as stored (``metadata_location`` among them); `None` when no
+        tombstone has that name.
+    """
+    for _record, snapshot in _tombstones(session, environment_id, namespace):
+        if snapshot["row"]["name"] == name:
+            return snapshot["row"]
+    return None
+
+
 def dropped_columns(
     session: Session, environment_id: uuid.UUID, namespace: NamespacePath, name: str
 ) -> frozenset[str] | None:
