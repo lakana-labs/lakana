@@ -138,8 +138,48 @@ def psi_category(reference: ColumnProfile, new: ColumnProfile) -> float:
     return _psi(usual, shared)
 
 
+def middle(column: ColumnProfile) -> tuple[float, float, float] | None:
+    """Give the 10th, 50th and 90th percentile of a column.
+
+    Parameters
+    ----------
+    column
+        The column.
+
+    Returns
+    -------
+    tuple of float or None
+        The three values, or `None` without percentiles.
+    """
+    if column.quantiles is None:
+        return None
+    step = (len(column.quantiles) - 1) // REFERENCE_BINS
+    q = column.quantiles
+    return q[step], q[5 * step], q[9 * step]
+
+
+def most_common(column: ColumnProfile) -> tuple[str, float] | None:
+    """Give the most common value of a column and its share.
+
+    Parameters
+    ----------
+    column
+        The column.
+
+    Returns
+    -------
+    tuple or None
+        The value and its share of the sampled non-null rows, or `None` without top values.
+    """
+    if not column.top:
+        return None
+    total = sum(c for _, c in column.top) + (column.other or 0)
+    value, count = column.top[0]
+    return value, count / total if total else 0.0
+
+
 def summary(column: ColumnProfile) -> dict[str, object]:
-    """Give the values of a column an alert names.
+    """Give the values of a column an alert names, as a signal stores them.
 
     Parameters
     ----------
@@ -149,21 +189,15 @@ def summary(column: ColumnProfile) -> dict[str, object]:
     Returns
     -------
     dict
-        ``kind``; with percentiles also ``median``, ``low`` and ``high`` (the 10th and 90th);
-        with top values also ``top`` (the most common) and its ``share`` of the sampled
-        non-null rows.
+        ``kind``; with percentiles also ``median``, ``low`` and ``high`` (the 10th and 90th
+        percentile); with top values also ``top`` (the most common) and its ``share`` of the
+        sampled non-null rows.
     """
     found: dict[str, object] = {"kind": column.kind}
-    if column.quantiles is not None:
-        step = (len(column.quantiles) - 1) // REFERENCE_BINS
-        found["median"] = column.quantiles[5 * step]
-        found["low"] = column.quantiles[step]
-        found["high"] = column.quantiles[9 * step]
-    elif column.top:
-        total = sum(c for _, c in column.top) + (column.other or 0)
-        value, count = column.top[0]
-        found["top"] = value
-        found["share"] = count / total if total else 0.0
+    if (spread := middle(column)) is not None:
+        found["low"], found["median"], found["high"] = spread
+    elif (common := most_common(column)) is not None:
+        found["top"], found["share"] = common
     return found
 
 

@@ -1,0 +1,335 @@
+"""The texts of a drift alert: the new value, the usual value, the measure, where, the next step.
+
+They have the shape of the table health alerts (`lakana_core.catalog.health_signals`), and
+`value_free_drift_alert` is the form for a reader nobody can ask (a webhook), naming no value.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from lakana_core.catalog.health_signals import _bound_text, _percent
+from lakana_core.drift.measures import NULL_RATE_SHIFT, Judgement, middle, most_common
+from lakana_core.drift.profile import ColumnProfile
+from lakana_core.identifiers import shown
+
+_DASH = "\N{EN DASH}"
+_TABLE_STEP = "check the source for changed units, meaning or mix of {column}"
+_FEATURE_STEP = (
+    "check what fills {column} upstream, or train a new version on recent data and move the "
+    "pointer to it"
+)
+
+
+@dataclass(frozen=True, kw_only=True)
+class DriftSubject:
+    """What a drift alert is about: a table's snapshot, or a model version's run.
+
+    Parameters
+    ----------
+    environment
+        The environment's name, for the commands.
+    observed_at
+        When the profile was judged.
+    reference
+        What the profile was compared with: ``previous`` or an ISO time for a table,
+        ``training`` for features, ``first run`` or ``previous`` for predictions.
+    table
+        The table's name, for table drift.
+    snapshot_id
+        The snapshot judged, for table drift.
+    reference_snapshot_id
+        The snapshot it was compared with, for table drift.
+    model
+        The model's name, for model drift.
+    version
+        The model version, for model drift.
+    pointer
+        The pointer the run scored through (``champion``), when it recorded one.
+    kind
+        ``feature`` or ``prediction``, for model drift.
+    segment
+        The segment of a prediction column (``{"horizon": 3}``), or `None`.
+    run_id
+        The scoring run, for model drift.
+    """
+
+    environment: str
+    observed_at: datetime
+    reference: str = "previous"
+    table: str | None = None
+    snapshot_id: int | None = None
+    reference_snapshot_id: int | None = None
+    model: str | None = None
+    version: int | None = None
+    pointer: str | None = None
+    kind: str | None = None
+    segment: Mapping[str, object] | None = None
+    run_id: str | None = None
+
+    @property
+    def at(self) -> str:
+        """Give the time of the judgement as an alert shows it.
+
+        Returns
+        -------
+        str
+            Day, month and time in UTC, ``03 Nov 06:00 UTC``.
+        """
+        return f"{self.observed_at.astimezone(UTC):%d %b %H:%M} UTC"
+
+    @property
+    def where(self) -> str:
+        """Say which data was judged, as an alert shows it.
+
+        Returns
+        -------
+        str
+            ``snapshot 4711 against snapshot 4690, 03 Nov 06:00 UTC`` for a table, ``run <id>,
+            03 Nov 06:00 UTC`` for a model.
+        """
+        if self.model is not None:
+            return f"run {shown(self.run_id)}, {self.at}"
+        against = (
+            ""
+            if self.reference_snapshot_id is None
+            else f" against snapshot {self.reference_snapshot_id}"
+        )
+        return f"snapshot {self.snapshot_id}{against}, {self.at}"
+
+
+def _segment(segment: Mapping[str, object] | None) -> str:
+    """Write a segment for an alert.
+
+    Parameters
+    ----------
+    segment
+        The segment's columns and values, or `None`.
+
+    Returns
+    -------
+    str
+        `` [horizon 3]``, or nothing without a segment.
+    """
+    if not segment:
+        return ""
+    parts = ", ".join(f"{shown(key)} {shown(str(value))}" for key, value in segment.items())
+    return f" [{parts}]"
+
+
+def _head(subject: DriftSubject, column: str) -> str:
+    """Write what drifted, before the values.
+
+    Parameters
+    ----------
+    subject
+        What was judged.
+    column
+        The column.
+
+    Returns
+    -------
+    str
+        ``gold.orders: drift of amount`` or the model form.
+    """
+    col = shown(column)
+    if subject.model is None:
+        return f"{shown(subject.table)}: drift of {col}"
+    pointer = "" if subject.pointer is None else f" ({shown(subject.pointer)})"
+    who = f"{shown(subject.model)} version {subject.version}{pointer}"
+    if subject.kind == "prediction":
+        earlier = "previous run" if subject.reference == "previous" else "first run"
+        return f"{who}: predictions in {col}{_segment(subject.segment)} drifted from its {earlier}"
+    return f"{who}: feature {col} drifted from its training data"
+
+
+def _model_command(subject: DriftSubject, kind: str) -> str:
+    """Write the command that lists a run's model drift.
+
+    Parameters
+    ----------
+    subject
+        The model version's run.
+    kind
+        ``feature`` or ``prediction``.
+
+    Returns
+    -------
+    str
+        The command, in backticks.
+    """
+    return (
+        f"`lakana model drift list {shown(subject.model)} --env {shown(subject.environment)} "
+        f"--run {shown(subject.run_id)} --kind {kind}`"
+    )
+
+
+def _next_step(subject: DriftSubject, column: str) -> str:
+    """Write the next step of an alert.
+
+    Parameters
+    ----------
+    subject
+        What was judged.
+    column
+        The column.
+
+    Returns
+    -------
+    str
+        What to check and, for a table, what happens when the change is expected.
+    """
+    col = shown(column)
+    if subject.model is None:
+        expected = (
+            "the next load is compared with this one"
+            if subject.reference == "previous"
+            else "move drift: reference: in the asset header to a time after it"
+        )
+        return f"{_TABLE_STEP.format(column=col)}; if the change is expected, {expected}"
+    if subject.kind == "prediction":
+        return (
+            f"{_model_command(subject, 'feature')} shows which features moved; train a new "
+            "version if they did"
+        )
+    return _FEATURE_STEP.format(column=col)
+
+
+def _values(judgement: Judgement, new: ColumnProfile, reference: ColumnProfile, usual: str) -> str:
+    """Write the new and the usual values of the measure that fired.
+
+    Parameters
+    ----------
+    judgement
+        The judgement.
+    new
+        The new column.
+    reference
+        The reference column.
+    usual
+        The word for the reference's values (``usually``, ``at training``).
+
+    Returns
+    -------
+    str
+        The values.
+    """
+    if judgement.measure != "psi":
+        return (
+            f"null rate {_percent(judgement.null_rate)} %, {usual} "
+            f"{_percent(judgement.usual_null_rate)} %"
+        )
+    spread, usual_spread = middle(new), middle(reference)
+    if spread is not None and usual_spread is not None:
+        low, median, high = (_bound_text(new.kind, v) for v in spread)
+        was_low, was_median, was_high = (_bound_text(new.kind, v) for v in usual_spread)
+        return (
+            f"median {median}, {usual} {was_median}; middle 80 % {low}{_DASH}{high}, {usual} "
+            f"{was_low}{_DASH}{was_high}"
+        )
+    value, share = most_common(new) or ("", 0.0)
+    was_value, was_share = most_common(reference) or ("", 0.0)
+    return (
+        f"most common {shown(value)} {_percent(share)} %, {usual} {shown(was_value)} "
+        f"{_percent(was_share)} %"
+    )
+
+
+def _measure(judgement: Judgement, threshold: float) -> str:
+    """Write the measure that fired and where it fires.
+
+    Parameters
+    ----------
+    judgement
+        The judgement.
+    threshold
+        The PSI from which the column fires.
+
+    Returns
+    -------
+    str
+        ``PSI 0.31, alerts from 0.20`` or the null rate's change.
+    """
+    if judgement.measure == "psi" and judgement.psi is not None:
+        return f"PSI {judgement.psi:.2f}, alerts from {threshold:.2f}"
+    points = abs(judgement.null_rate - judgement.usual_null_rate) * 100
+    return f"a change of {points:.1f} points, alerts from {NULL_RATE_SHIFT * 100:.1f}"
+
+
+def drift_alert(
+    subject: DriftSubject,
+    column: str,
+    judgement: Judgement,
+    new: ColumnProfile,
+    reference: ColumnProfile,
+    *,
+    threshold: float,
+) -> str | None:
+    """Write the alert of a column whose drift fired.
+
+    Parameters
+    ----------
+    subject
+        What was judged.
+    column
+        The column.
+    judgement
+        The judgement of the column.
+    new
+        The new column.
+    reference
+        The reference column.
+    threshold
+        The PSI from which the column fires.
+
+    Returns
+    -------
+    str or None
+        The new value, the usual value, the measure, where and the next step; `None` unless
+        the column fired.
+    """
+    if judgement.state != "fired":
+        return None
+    usual = (
+        "at training" if subject.model is not None and subject.kind != "prediction" else "usually"
+    )
+    return (
+        f"{_head(subject, column)}: {_values(judgement, new, reference, usual)} "
+        f"({_measure(judgement, threshold)}; {subject.where}); {_next_step(subject, column)}"
+    )
+
+
+def value_free_drift_alert(subject: DriftSubject, column: str) -> str:
+    """Write the alert of a column whose drift fired, without any value.
+
+    For a reader nobody can ask (a notification's webhook): it names what drifted, where, the
+    command that shows the values to readers who may see them, and the next step.
+
+    Parameters
+    ----------
+    subject
+        What was judged.
+    column
+        The column.
+
+    Returns
+    -------
+    str
+        The text.
+    """
+    if subject.model is None:
+        name = shown(subject.table)
+        return (
+            f"{_head(subject, column)} fired at snapshot {subject.snapshot_id} ({subject.at}); "
+            f"`lakana table health {name} --env {shown(subject.environment)} --signals --signal "
+            f"drift` shows the usual and new values to readers who may see them; "
+            f"{_TABLE_STEP.format(column=shown(column))}"
+        )
+    kind = "prediction" if subject.kind == "prediction" else "feature"
+    return (
+        f"{_head(subject, column)} at run {shown(subject.run_id)} ({subject.at}); "
+        f"{_model_command(subject, kind)} shows the usual and new values to readers who may see "
+        f"them; {_next_step(subject, column)}"
+    )
