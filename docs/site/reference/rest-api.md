@@ -93,6 +93,10 @@ releases:
   example by treating it as "other": statuses, kinds, event types, reasons and codes are [open
   lists](stability.md#open-lists) that grow in minor releases;
 - treats an error status it does not know by its class (`4xx`: the request, `5xx`: the server);
+- expects `429 Too Many Requests` from any route, and then waits the whole seconds of its
+  `Retry-After` header before it asks again: every route documents it. Today only the sign-in
+  routes answer it, for limits built into Lakana (some of them settings); a later release may add
+  limits to other routes, such as ones an operator sets;
 - sends only the parameters and fields it needs, and relies on the documented defaults for the
   rest.
 
@@ -129,7 +133,8 @@ The OpenAPI 3.1 document of the platform API is in three places:
 
 Every route in the document has a short summary and a description written for the people who
 call it: who may call it, what it does and the main refusals with their status codes. The error
-answers (`401`, `403`, `404`, `409` and others) are listed with the routes that return them, each
+answers (`401`, `403`, `404`, `409` and others) are listed with the routes that return them, and
+`429` with every route, each
 with the body `{"detail": "...", "type": "...", "code": "..."}`. A change of that wording is not a
 change of the contract. `code` is the error's stable name in lower snake case, such as `not_found`
 or `model_commit_task_only`: every error answer has one, from the default of its kind

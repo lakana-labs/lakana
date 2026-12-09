@@ -387,6 +387,40 @@ class Template(StrEnum):
     medallion = "medallion"
 
 
+EXTENSION_TEMPLATE_MARKS = (":", "/")
+"""A template name with one of these is kept for templates from extensions; Lakana's are bare."""
+
+
+def _template(value: str) -> Template:
+    """Read `--template`, saying in words why a name kept for extensions is refused.
+
+    Parameters
+    ----------
+    value
+        The option as typed.
+
+    Returns
+    -------
+    Template
+        The template.
+
+    Raises
+    ------
+    typer.BadParameter
+        If the name holds ``:`` or ``/``, or names no template.
+    """
+    known = [template.value for template in Template]
+    choices = f"{', '.join(known[:-1])} or {known[-1]}"
+    if any(mark in value for mark in EXTENSION_TEMPLATE_MARKS):
+        raise typer.BadParameter(
+            f"{value!r} is the name of a template from an extension (a name with ':' or '/'), "
+            f"and this version of Lakana has none; use one of {choices}."
+        )
+    if value not in known:
+        raise typer.BadParameter(f"{value!r} is not a template; use one of {choices}.")
+    return Template(value)
+
+
 _PYPROJECT_ASSETS = """\
 [project]
 name = "{repo}"
@@ -1198,6 +1232,7 @@ def init(
         Template | None,
         typer.Option(
             "--template",
+            parser=_template,
             help="Start from a template. python: the sample plus one Python asset, locked with "
             "`uv lock` (needs network access and a few more minutes). ingest-files, ingest-sql or "
             "ingest-rest: one asset that ingests from a source, instead of the sample. "

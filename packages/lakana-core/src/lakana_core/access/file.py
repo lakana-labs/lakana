@@ -26,7 +26,7 @@ from lakana_core.access.model import (
 )
 from lakana_core.auth import Action
 from lakana_core.errors import ValidationError
-from lakana_core.grants.roles import Role
+from lakana_core.grants.roles import CUSTOM_ROLE_MARK, Role
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.projects.yaml_loader import KeyLines, YamlError, load_yaml_with_lines, shown_key
 
@@ -796,7 +796,15 @@ def _grants(reader: _Reader, out: _Collector, value: object) -> None:
             reader.problem(path, "give exactly one of role or action")
         elif "role" in body:
             role = reader.name(body["role"], (*path, "role"), "a role")
-            if role is not None and role not in {r.value for r in Role}:
+            if role is not None and CUSTOM_ROLE_MARK in role:
+                reader.problem(
+                    (*path, "role"),
+                    f"'{shown_key(role)}' is the name of a custom role (a name with "
+                    f"'{CUSTOM_ROLE_MARK}'), and this version of Lakana has none; use one of the "
+                    f"roles {roles}",
+                )
+                role = None
+            elif role is not None and role not in {r.value for r in Role}:
                 reader.problem(
                     (*path, "role"), f"unknown role '{shown_key(role)}'; the roles are {roles}"
                 )

@@ -20,6 +20,7 @@ Answers:
 | `200` | The state, the causes the caller may see, the counts of workers and, for an administrator, the detail. | `InstanceStatusOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
 
 Answer fields: `InstanceStatusOut`
 

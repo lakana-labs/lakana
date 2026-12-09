@@ -560,6 +560,19 @@ def test_a_changed_status_code_is_breaking() -> None:
     assert _additive(base, head) == ["POST /api/v1/things: response 201: new"]
 
 
+def test_a_new_429_with_retry_after_is_additive() -> None:
+    """Documenting a rate limit's answer on a route breaks no client (#974)."""
+    base = _api()
+    head = _api()
+    head["paths"]["/api/v1/things"]["post"]["responses"]["429"] = {
+        "description": "Too many requests.",
+        "headers": {"Retry-After": {"schema": {"type": "integer", "minimum": 0}}},
+        "content": _json({"type": "object"}),
+    }
+    assert _breaking(base, head) == []
+    assert _additive(base, head) == ["POST /api/v1/things: response 429: new"]
+
+
 def test_a_removed_response_media_type_is_breaking() -> None:
     """A client asking for it gets something else."""
     base = _api(response=_obj({}))

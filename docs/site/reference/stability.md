@@ -196,16 +196,26 @@ your project:
   field that names a new table. A name like that created before the rule keeps working until
   1.0.0; the server lists each one at start-up with the command that renames it.
 - **New kinds of project files.** A deploy today reads `lakana.yaml` and the folders `assets/`,
-  `checks/`, `translations/` and `glossary/`, and ignores other top-level folders. A later release
-  reads a new kind of file only when `lakana.yaml` asks for it, so a folder of your own never
-  changes what a deploy does.
+  `checks/`, `translations/` and `glossary/`, and ignores other top-level folders ([Other
+  folders](project-layout.md#other-folders)). A later release reads a new kind of file, such as
+  data contracts in `contracts/`, an ontology in `ontology/` or decision guardrails in
+  `guardrails/`, only when `lakana.yaml` asks for it, so a folder of your own never changes what a
+  deploy does.
 - **Template names.** Templates of `lakana init` with a bare word as name (`python`) are Lakana's.
-  A name with `:` or `/` is kept for templates that come from extensions.
+  A name with `:` or `/` is kept for templates that come from extensions; `lakana init --template`
+  refuses one in words until they exist.
 - **Role names.** The bare role names, the five built-in roles of today and any built-in role
   added later, are Lakana's. A custom role will always carry a prefix with `:`, such as
-  `team:auditor`. A built-in role's permissions only ever grow.
-- **`429 Too Many Requests` with `Retry-After`** may be the answer of any route of the REST API,
-  for a limit an operator sets.
+  `team:auditor`; [the access file](access-file.md#grants) refuses such a role in words until
+  custom roles exist. A built-in role's permissions only ever grow.
+- **Table states.** The `state` of a table (`published`, `not_published` or `kept` today) is an
+  [open list](#open-lists): a later release may add states, for example for a table that is
+  written, checked and published in separate steps.
+- **`429 Too Many Requests` with `Retry-After`** may be the answer of any route of the REST API.
+  Every route documents it today, though only the sign-in routes answer it yet, for limits built
+  into Lakana; a later release may add limits to other routes, such as ones an operator sets.
+  `Retry-After` holds the whole seconds to wait ([What your client should allow
+  for](rest-api.md#what-your-client-should-allow-for)).
 
 ## What your code should allow for
 

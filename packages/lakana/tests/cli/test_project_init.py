@@ -21,6 +21,7 @@ from typer.testing import Result
 from lakana import __version__
 from lakana.cli._medallion import MEDALLION_QUERY, MEDALLION_TEMPLATE, medallion_files
 from lakana.cli._sample import SAMPLE
+from lakana.cli.project_init import EXTENSION_TEMPLATE_MARKS, Template
 
 _SAMPLE = {
     "assets/bronze/readings.sql",
@@ -830,6 +831,51 @@ def test_a_template_with_the_sample_is_refused(tmp_path: Path) -> None:
 
     assert result.exit_code == 2
     assert "leave out --sample" in result.output
+    assert not (tmp_path / "p").exists()
+
+
+def test_core_template_names_are_bare_words() -> None:
+    """Lakana's own templates keep plain names; `:` and `/` are kept for extensions (#974)."""
+    assert [template.value for template in Template] == [
+        "python",
+        "ingest-files",
+        "ingest-sql",
+        "ingest-rest",
+        "medallion",
+    ]
+    assert all(re.fullmatch(r"[a-z][a-z0-9-]*", template.value) for template in Template)
+    assert EXTENSION_TEMPLATE_MARKS == (":", "/")
+
+
+@pytest.mark.parametrize("name", ["acme:dbt", "acme/dbt", "python:v2"])
+def test_a_template_name_with_a_colon_is_refused_in_words(tmp_path: Path, name: str) -> None:
+    """A name kept for extension templates says so, and lists the templates there are."""
+    result = invoke(
+        make_state(tmp_path, FakeApi()), "init", str(tmp_path / "p"), "--template", name
+    )
+
+    assert result.exit_code == 2
+    plain = re.sub(r"\s+", " ", re.sub(r"[│╭╮╰╯─]", " ", result.output))
+    assert (
+        f"Invalid value for '--template': {name!r} is the name of a template from an "
+        "extension (a name with ':' or '/'), and this version of Lakana has none; use one of "
+        "python, ingest-files, ingest-sql, ingest-rest or medallion."
+    ) in plain
+    assert not (tmp_path / "p").exists()
+
+
+def test_a_template_name_that_is_no_template_is_refused_in_words(tmp_path: Path) -> None:
+    """A bare name that is no template says so, and lists the templates there are."""
+    result = invoke(
+        make_state(tmp_path, FakeApi()), "init", str(tmp_path / "p"), "--template", "dbt"
+    )
+
+    assert result.exit_code == 2
+    plain = re.sub(r"\s+", " ", re.sub(r"[│╭╮╰╯─]", " ", result.output))
+    assert (
+        "Invalid value for '--template': 'dbt' is not a template; use one of python, "
+        "ingest-files, ingest-sql, ingest-rest or medallion."
+    ) in plain
     assert not (tmp_path / "p").exists()
 
 

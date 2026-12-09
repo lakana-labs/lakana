@@ -29,8 +29,9 @@ from lakana_core.access.model import (
     fingerprint,
     sort_key,
 )
-from lakana_core.auth import SecurableKind
+from lakana_core.auth import Action, SecurableKind
 from lakana_core.errors import ValidationError
+from lakana_core.grants.roles import CUSTOM_ROLE_MARK, ROLE_ACTIONS, Role
 from lakana_core.identifiers import NamespacePath
 
 _FULL = """\
@@ -766,3 +767,63 @@ def test_describe_and_entry_json_cover_every_entry_type() -> None:
 def test_a_valid_file_name_is_returned() -> None:
     """The base name passes through."""
     assert validate_file_name("access.yaml") == "access.yaml"
+
+
+_BUILT_IN_ACTIONS = {
+    "VIEWER": {"READ_ENVIRONMENT", "READ_NAMESPACE", "READ_TABLE"},
+    "ANALYST": {"READ_ENVIRONMENT", "READ_NAMESPACE", "READ_TABLE", "SUBMIT_QUERY"},
+    "DATA_SCIENTIST": {
+        "READ_ENVIRONMENT",
+        "READ_NAMESPACE",
+        "READ_TABLE",
+        "SUBMIT_QUERY",
+        "CREATE_TABLE",
+        "WRITE_TABLE",
+    },
+    "DATA_ENGINEER": {
+        "READ_ENVIRONMENT",
+        "READ_NAMESPACE",
+        "READ_TABLE",
+        "SUBMIT_QUERY",
+        "CREATE_TABLE",
+        "WRITE_TABLE",
+        "CREATE_NAMESPACE",
+        "MANAGE_NAMESPACE",
+        "DROP_NAMESPACE",
+        "DROP_TABLE",
+        "MANAGE_CONNECTION",
+    },
+}
+"""What each built-in role could do on 9 Dec 2026; a later release may only add to it (#974).
+
+`ADMIN` is pinned by its rule instead: every action but `READ_QUERY_TEXT`.
+"""
+
+
+def test_built_in_role_names_are_bare_and_only_grow() -> None:
+    """The five names stay, none holds `:`, and no role loses an action it had."""
+    assert [role.value for role in Role] == [
+        "VIEWER",
+        "ANALYST",
+        "DATA_SCIENTIST",
+        "DATA_ENGINEER",
+        "ADMIN",
+    ]
+    assert all(CUSTOM_ROLE_MARK not in role.value for role in Role)
+    for name, pinned in _BUILT_IN_ACTIONS.items():
+        assert pinned <= {action.value for action in ROLE_ACTIONS[Role(name)]}, name
+    assert ROLE_ACTIONS[Role.ADMIN] >= frozenset(Action) - {Action.READ_QUERY_TEXT}
+
+
+@pytest.mark.parametrize("role", ["team:auditor", "acme:VIEWER", ":VIEWER"])
+def test_a_role_with_a_colon_is_refused_until_custom_roles_exist(role: str) -> None:
+    """A name kept for custom roles (#443) says so, instead of 'unknown role'."""
+    assert _problems(_grant(f"to: user:a, role: '{role}', on: prod")) == [
+        _at(
+            "grants[0].role",
+            4,
+            f"'{role}' is the name of a custom role (a name with ':'), and this version of "
+            "Lakana has none; use one of the roles VIEWER, ANALYST, DATA_SCIENTIST, "
+            "DATA_ENGINEER, ADMIN",
+        )
+    ]
