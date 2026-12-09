@@ -96,6 +96,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import copy
 import ctypes
 import datetime as dt
 import importlib.util
@@ -2364,6 +2365,7 @@ def _read_scoring_set(
     parameter: str,
     decimals: str,
     log: _ReadLog | None = None,
+    version: int | None = None,
 ) -> pl.DataFrame | _Batches:
     """Read one scoring set: the worker's point-in-time read, as the task's token.
 
@@ -2382,6 +2384,9 @@ def _read_scoring_set(
         ``float`` or ``exact``.
     log
         Where to note the read's query run and its schema; `None` notes nothing.
+    version
+        The version whose read to run, for a model input whose pointers name several; `None`
+        runs the read of the version the input loads.
 
     Returns
     -------
@@ -2394,6 +2399,7 @@ def _read_scoring_set(
         If the query is refused, fails or times out.
     """
     read = description.scoring_sets[parameter]
+    read = read if version is None else read.versions[version]
     what = "scoring set of " + ", ".join(read.tables)
     return _read_query(
         client, description, parameter, what, read.sql, decimals, log=log, ordered=read.columns
@@ -2406,6 +2412,9 @@ def _load_model_input(
     workspace: Workspace,
     parameter: str,
     name: str,
+    *,
+    version: int | None = None,
+    pointer: str | None = None,
 ) -> Model:
     """Load one model input: its record first, then its file, under this project's trust rules.
 
@@ -2426,6 +2435,11 @@ def _load_model_input(
         The input's parameter.
     name
         The model's dotted name.
+    version
+        The version to load, for a model input whose pointers name several; `None` loads the
+        input's own version.
+    pointer
+        The pointer that named the version, which the model's `pointer` says; `None` for none.
 
     Returns
     -------
@@ -2439,7 +2453,7 @@ def _load_model_input(
     ModelRefused
         For a model that may not or cannot be loaded, in words.
     """
-    number = description.input_versions[parameter]
+    number = description.input_versions[parameter] if version is None else version
     try:
         record = client.models.versions.get(description.environment, name, version=number)
     except (LakanaError, OSError) as exc:
@@ -2450,7 +2464,7 @@ def _load_model_input(
     allow_pickle = name in description.load_pickle
     if record.format == "pickle" and not allow_pickle:
         raise ModelRefused(PICKLE_NOT_ALLOWED.format(name=name, version=number))
-    path = fetch_artifact(client, description, workspace, parameter, name)
+    path = fetch_artifact(client, description, workspace, parameter, name, version=version)
     try:
         model = load_model(
             path,
@@ -2474,10 +2488,11 @@ def _load_model_input(
         params=record.params,
         metrics=record.metrics,
         runs_code=record.runs_code,
+        pointer=pointer,
     )
 
 
-def _sources(description: TaskDescription) -> dict[str, int | None]:
+def _sources(description: TaskDescription) -> dict[str, int | tuple[int, ...] | None]:
     """Name what the task read, for lineage.
 
     Parameters
@@ -2489,21 +2504,48 @@ def _sources(description: TaskDescription) -> dict[str, int | None]:
     -------
     dict
         Each input's dotted name to the artifact or model version the worker resolved
-        for it, `None` for a table (the harness does not know its snapshot), and every table
-        a training or a scoring set reads (its spine and each feature table), `None` too.
+        for it (each version, sorted, of a model input whose pointers name several), `None`
+        for a table (the harness does not know its snapshot), and every table a training or a
+        scoring set reads (its spine and each feature table, of every version), `None` too.
         The version is the description's, never one the function supplies.
     """
-    sources: dict[str, int | None] = {
+    sources: dict[str, int | tuple[int, ...] | None] = {
         name: description.input_versions.get(parameter)
         for parameter, name in description.inputs.items()
     }
+    for parameter, pointed in description.models.items():
+        numbers = sorted({named.version for named in pointed})
+        sources[description.inputs[parameter]] = numbers[0] if len(numbers) == 1 else tuple(numbers)
     for tables in (
         *(read.tables for read in description.training_sets.values()),
         *(read.tables for read in description.scoring_sets.values()),
+        *(
+            each.tables
+            for read in description.scoring_sets.values()
+            for each in read.versions.values()
+        ),
     ):
         for table in tables:
             sources.setdefault(table, None)
     return sources
+
+
+def _one_each(description: TaskDescription) -> dict[str, int | None]:
+    """Name what an artifact or a model task read, for lineage: one version per source.
+
+    Parameters
+    ----------
+    description
+        The task description of an artifact or a model asset, which never scores with several
+        versions of one model: Lakana's prediction columns, and with them the shadows, are for
+        a table asset only.
+
+    Returns
+    -------
+    dict
+        `_sources`, in which no source has several versions for such a task.
+    """
+    return cast("dict[str, int | None]", _sources(description))
 
 
 def _to_arrow(result: object, *, columns_optional: bool = False) -> pa.Table:
@@ -2801,7 +2843,7 @@ def _store_artifact(
         directory, entry = pin(result, output)
     with _Phase("upload"):
         try:
-            stored = upload_pinned(client, description, _sources(description), directory, entry)
+            stored = upload_pinned(client, description, _one_each(description), directory, entry)
         except ManifestError as exc:
             raise InvalidResult(str(exc)) from exc
         except ValidationError as exc:
@@ -3099,7 +3141,7 @@ def _store_model(
     with _Phase("upload"):
         try:
             stored = upload_pinned(
-                client, description, _sources(description), pinned, entry, record=record
+                client, description, _one_each(description), pinned, entry, record=record
             )
         except ValidationError as exc:
             raise UploadRefused(str(exc)) from exc
@@ -3232,7 +3274,10 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
         values: dict[str, object] = {}
         # Only a model's record names its reads; no other task notes them.
         log = _ReadLog() if description.output == "model" else None
+        per_call = _per_call(description)
         for parameter, name in description.inputs.items():
+            if parameter in per_call:
+                continue
             with _Phase("inputs"):
                 kind = description.input_kinds.get(parameter)
                 if kind == "artifact":
@@ -3240,8 +3285,14 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
                         client, description, workspace, parameter, name
                     )
                 elif kind == "model":
+                    pointed = description.models.get(parameter)
                     values[parameter] = _load_model_input(
-                        client, description, workspace, parameter, name
+                        client,
+                        description,
+                        workspace,
+                        parameter,
+                        name,
+                        pointer=pointed[0].pointer if pointed else None,
                     )
                 else:
                     values[parameter] = _read_input(
@@ -3253,15 +3304,48 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
                     client, description, parameter, decimals, log
                 )
         for parameter in description.scoring_sets:
+            if parameter in per_call:
+                continue
             with _Phase("inputs"):
                 values[parameter] = _read_scoring_set(client, description, parameter, decimals, log)
+        if description.predictions is not None:
+            calls = _calls(description, description.predictions)
+            loaded: dict[int, Model] = {}
+            each = [
+                _call_values(
+                    function,
+                    client,
+                    description,
+                    workspace,
+                    decimals,
+                    call,
+                    values,
+                    per_call,
+                    loaded,
+                )
+                for call in calls
+            ]
+            if description.yields:
+                # Inside the workspace: the generator may still read an artifact input's files.
+                return _upload_batches(
+                    client,
+                    description,
+                    _scored_batches(function, description, calls, each),
+                    {f"{n}:{k}": v for n, called in enumerate(each) for k, v in called.items()},
+                    predicted=True,
+                )
+            scored = _scored_frames(function, description, calls, each)
+            result = None
+        else:
+            scored = None
         logged = context.ModelLog() if description.output == "model" else None
         context._set_model_log(logged)
         try:
-            with _UserCode(values):
-                if _takes_context(function, description):
-                    values["ctx"] = AssetContext(description.watermark)
-                result = function(**values)
+            if scored is None:
+                with _UserCode(values):
+                    if _takes_context(function, description):
+                        values["ctx"] = AssetContext(description.watermark)
+                    result = function(**values)
         finally:
             context._set_model_log(None)
         if logged is not None and log is not None and workspace.output is not None:
@@ -3273,7 +3357,11 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
             return _upload_batches(client, description, result, values)
     with _Phase("validate"):
         replaces = description.write == "replace"
-        arrow = _to_arrow(result, columns_optional=not replaces)
+        arrow = (
+            _to_arrow(result, columns_optional=not replaces)
+            if scored is None
+            else _stacked(scored, description)
+        )
         skips_empty = description.write in ("append", "merge") or (
             description.write == "history" and not description.close_missing
         )
@@ -3296,6 +3384,373 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
             _check_history_rows(arrow, description.key, description.table, description.valid_from)
     with _Phase("upload"):
         return _upload(client, description, arrow)
+
+
+PREDICTION_COLUMN_CLASH = (
+    "the asset returned a column `{column}`, and Lakana adds a column of that name for the "
+    "model's {role}; rename the asset's column, or Lakana's with "
+    "lakana.prediction_columns({role}=...)"
+)
+"""A returned column named like one Lakana adds (phase ``validate``)."""
+POINTER_SCHEMAS = (
+    "the rows scored with pointer `{other}` do not have the columns of those scored with "
+    "pointer `{first}`: {difference}; return the same columns for every pointer"
+)
+"""Frames of two pointers that cannot be stacked into one table (phase ``validate``)."""
+
+
+@dataclass(frozen=True)
+class _Call:
+    """One call of a scoring function.
+
+    Parameters
+    ----------
+    pointer
+        The pointer that named the version; `None` for a model input without pointers.
+    version
+        The model version.
+    act
+        Whether its rows are acted on.
+    """
+
+    pointer: str | None
+    version: int
+    act: bool
+
+
+def _calls(description: TaskDescription, predictions: PredictionsRead) -> list[_Call]:
+    """List the calls of a function whose rows get Lakana's columns: one per pointer.
+
+    Parameters
+    ----------
+    description
+        The task description.
+    predictions
+        Its `predictions`.
+
+    Returns
+    -------
+    list of _Call
+        The acted-on pointer's first, then the shadows; one call of the input's version for a
+        model input without pointers.
+    """
+    pointed = description.models.get(predictions.model)
+    if not pointed:
+        return [_Call(None, description.input_versions[predictions.model], True)]
+    return [_Call(named.pointer, named.version, named.act) for named in pointed]
+
+
+def _per_call(description: TaskDescription) -> frozenset[str]:
+    """Name the parameters read once per call rather than once per task.
+
+    Parameters
+    ----------
+    description
+        The task description.
+
+    Returns
+    -------
+    frozenset of str
+        With `predictions`: the model input the rows come from, its scoring sets, and the
+        input read in batches (whose parts are read once); empty otherwise.
+    """
+    predictions = description.predictions
+    if predictions is None:
+        return frozenset()
+    scoring = {p for p, read in description.scoring_sets.items() if read.model == predictions.model}
+    return frozenset({predictions.model, *scoring, *description.batched})
+
+
+def _call_values(
+    function: Callable[..., object],
+    client: Client,
+    description: TaskDescription,
+    workspace: Workspace,
+    decimals: str,
+    call: _Call,
+    shared: dict[str, object],
+    per_call: frozenset[str],
+    loaded: dict[int, Model],
+) -> dict[str, object]:
+    """Read the arguments of one call: the shared ones, and its version's model and reads.
+
+    Parameters
+    ----------
+    function
+        The asset's function, which may take ``ctx``.
+    client
+        The SDK client holding the task's token.
+    description
+        The task description.
+    workspace
+        The attempt's directories.
+    decimals
+        ``float`` or ``exact``.
+    call
+        The call.
+    shared
+        The arguments every call gets.
+    per_call
+        The parameters read for each call (`_per_call`).
+    loaded
+        Each model version loaded so far: two pointers that name one version load it once,
+        and each call gets its own `Model` saying its pointer.
+
+    Returns
+    -------
+    dict
+        The call's arguments.
+
+    Raises
+    ------
+    Failure
+        Of phase ``inputs`` when a read fails.
+    """
+    predictions = cast("PredictionsRead", description.predictions)
+    values = dict(shared)
+    many = (
+        predictions.model in description.models
+        and len({named.version for named in description.models[predictions.model]}) > 1
+    )
+    for parameter, name in description.inputs.items():
+        if parameter not in per_call:
+            continue
+        with _Phase("inputs"):
+            if parameter == predictions.model:
+                if call.version not in loaded:
+                    loaded[call.version] = _load_model_input(
+                        client,
+                        description,
+                        workspace,
+                        parameter,
+                        name,
+                        version=call.version if many else None,
+                    )
+                model = copy.copy(loaded[call.version])
+                model.pointer = call.pointer
+                values[parameter] = model
+            else:
+                values[parameter] = _read_input(client, description, parameter, name, decimals)
+    for parameter, read in description.scoring_sets.items():
+        if parameter not in per_call:
+            continue
+        with _Phase("inputs"):
+            values[parameter] = _read_scoring_set(
+                client,
+                description,
+                parameter,
+                decimals,
+                version=call.version if read.versions else None,
+            )
+    if _takes_context(function, description):
+        values["ctx"] = AssetContext(description.watermark)
+    return values
+
+
+def _with_columns(arrow: pa.Table, call: _Call, predictions: PredictionsRead) -> pa.Table:
+    """Add Lakana's columns to the rows of one call.
+
+    Parameters
+    ----------
+    arrow
+        The rows, converted.
+    call
+        The call they came from.
+    predictions
+        Which columns to add, and their names.
+
+    Returns
+    -------
+    pa.Table
+        The rows with the columns, in the order version, pointer, act, scoring time: the version
+        as ``int32``, the pointer as a string (null without one), act as a boolean and the
+        scoring time as a timestamp in UTC.
+
+    Raises
+    ------
+    InvalidResult
+        For a returned column named like one of them (`PREDICTION_COLUMN_CLASH`).
+    """
+    for role, column in predictions.columns.items():
+        if column in arrow.column_names:
+            raise InvalidResult(PREDICTION_COLUMN_CLASH.format(column=shown(column), role=role))
+    rows = arrow.num_rows
+    added = {
+        "version": pa.array([call.version] * rows, pa.int32()),
+        "pointer": pa.array([call.pointer] * rows, pa.string()),
+        "act": pa.array([call.act] * rows, pa.bool_()),
+        "scored_at": pa.array([predictions.scored_at] * rows, pa.timestamp("us", tz="UTC")),
+    }
+    for role in ("version", "pointer", "act", "scored_at"):
+        if role in predictions.columns:
+            arrow = arrow.append_column(predictions.columns[role], added[role])
+    return arrow
+
+
+def _scored_frames(
+    function: Callable[..., object],
+    description: TaskDescription,
+    calls: list[_Call],
+    each: list[dict[str, object]],
+) -> list[tuple[_Call, pa.Table]]:
+    """Call the function once per pointer and add Lakana's columns to each result.
+
+    Parameters
+    ----------
+    function
+        The asset's function.
+    description
+        The task description, with `predictions`.
+    calls
+        The calls (`_calls`).
+    each
+        Each call's arguments (`_call_values`).
+
+    Returns
+    -------
+    list
+        Each call that has rows with its rows; the first call with its (empty) rows when none
+        has any.
+
+    Raises
+    ------
+    Failure
+        Of phase ``function`` for the function's own error, ``validate`` for a result that
+        cannot be written.
+    """
+    predictions = cast("PredictionsRead", description.predictions)
+    results: list[tuple[_Call, object]] = []
+    for call, values in zip(calls, each, strict=True):
+        with _UserCode(values):
+            results.append((call, function(**values)))
+    # A call without rows adds none, whatever its columns; the first call's stand for all.
+    kept = [(call, result) for call, result in results if _row_count(result) != 0] or results[:1]
+    scored: list[tuple[_Call, pa.Table]] = []
+    with _Phase("validate"):
+        for call, result in kept:
+            arrow = _to_arrow(result, columns_optional=description.write != "replace")
+            scored.append((call, _with_columns(arrow, call, predictions)))
+    return scored
+
+
+def _row_count(value: object) -> int | None:
+    """Count the rows of what a function returned or yielded, without converting it.
+
+    Parameters
+    ----------
+    value
+        The value.
+
+    Returns
+    -------
+    int or None
+        The rows of a `pyarrow.Table` or a `polars.DataFrame`; `None` for anything else, which
+        the conversion refuses in words.
+    """
+    if isinstance(value, pa.Table):
+        return value.num_rows
+    height = getattr(value, "height", None)
+    return height if isinstance(height, int) else None
+
+
+def _schema_difference(arrow: pa.Table, first: pa.Schema) -> str | None:
+    """Say how a table's columns differ from a schema, in the table's terms.
+
+    Parameters
+    ----------
+    arrow
+        The table.
+    first
+        The schema it must have.
+
+    Returns
+    -------
+    str or None
+        The first difference; `None` when the names and the types are the same.
+    """
+    if arrow.schema.names != first.names:
+        return f"its columns are {_listed(arrow.schema.names)}, not {_listed(first.names)}"
+    for column, expected in zip(arrow.schema, first, strict=True):
+        if column.type != expected.type and _type_name(column) != _type_name(expected):
+            return (
+                f"column `{shown(column.name)}` is {_type_name(column)}, not {_type_name(expected)}"
+            )
+    return None
+
+
+def _stacked(scored: list[tuple[_Call, pa.Table]], description: TaskDescription) -> pa.Table:
+    """Stack the rows of every call into one table.
+
+    Parameters
+    ----------
+    scored
+        Each call with its rows (`_scored_frames`), at least one.
+    description
+        The task description.
+
+    Returns
+    -------
+    pa.Table
+        The rows, in call order.
+
+    Raises
+    ------
+    InvalidResult
+        For rows of a pointer whose columns are not those of the first pointer with rows
+        (`POINTER_SCHEMAS`).
+    """
+    (first_call, first), *others = scored
+    stacked = [first]
+    for call, arrow in others:
+        difference = _schema_difference(arrow, first.schema)
+        if difference is None and not arrow.schema.equals(first.schema):
+            try:
+                arrow = arrow.cast(first.schema)
+            except (ValueError, pa.ArrowException) as exc:
+                difference = str(exc)
+        if difference is not None:
+            raise InvalidResult(
+                POINTER_SCHEMAS.format(
+                    first=first_call.pointer, other=call.pointer, difference=difference
+                )
+            )
+        stacked.append(arrow)
+    return pa.concat_tables(stacked)
+
+
+def _scored_batches(
+    function: Callable[..., object],
+    description: TaskDescription,
+    calls: list[_Call],
+    each: list[dict[str, object]],
+) -> Generator[tuple[_Call, object]]:
+    """Call the function once per pointer, as the upload asks for batches, and pass them on.
+
+    Parameters
+    ----------
+    function
+        The asset's function, which yields.
+    description
+        The task description.
+    calls
+        The calls (`_calls`).
+    each
+        Each call's arguments (`_call_values`).
+
+    Yields
+    ------
+    tuple
+        The call and one batch it yielded (or the one result it returned).
+    """
+    for call, values in zip(calls, each, strict=True):
+        result = function(**values)
+        produced = result if inspect.isgenerator(result) else iter((result,))
+        try:
+            for value in produced:
+                yield call, value
+        finally:
+            if inspect.isgenerator(produced):
+                produced.close()
 
 
 def _type_name(field: pa.Field) -> str:
@@ -3456,7 +3911,12 @@ def _refused(description: TaskDescription) -> contextlib.AbstractContextManager[
 
 
 def _upload_batches(
-    client: Client, description: TaskDescription, result: object, values: dict[str, object]
+    client: Client,
+    description: TaskDescription,
+    result: object,
+    values: dict[str, object],
+    *,
+    predicted: bool = False,
 ) -> dict[str, object]:
     """Send each batch the function yields, as it comes, and commit them as one snapshot.
 
@@ -3470,6 +3930,10 @@ def _upload_batches(
         What the function returned: a generator, or one DataFrame (one batch).
     values
         The function's arguments, so that a batched input's failure reads as phase ``inputs``.
+    predicted
+        Whether `result` yields ``(call, batch)`` pairs of a function called once per pointer
+        (`_scored_batches`): each batch gets Lakana's columns, a batch of a later pointer
+        without rows is left out, and one whose columns differ names both pointers.
 
     Returns
     -------
@@ -3494,6 +3958,7 @@ def _upload_batches(
         with _Phase("upload"), _refused(description):
             upload = _begin_upload(client, description)
         first: pa.Schema | None = None
+        first_call: _Call | None = None
         rows = number = 0
         while True:
             with _UserCode(values):
@@ -3501,6 +3966,27 @@ def _upload_batches(
             if value is _NO_BATCH:
                 break
             with _Phase("validate"):
+                if predicted:
+                    call, value = cast("tuple[_Call, object]", value)
+                    if first is not None and _row_count(value) == 0:
+                        continue
+                    converted = _with_columns(
+                        _to_arrow(value, columns_optional=True),
+                        call,
+                        cast("PredictionsRead", description.predictions),
+                    )
+                    if first is not None and first_call is not None and call != first_call:
+                        difference = _schema_difference(converted, first)
+                        if difference is not None:
+                            raise InvalidResult(
+                                POINTER_SCHEMAS.format(
+                                    first=first_call.pointer,
+                                    other=call.pointer,
+                                    difference=difference,
+                                )
+                            )
+                    first_call = call if first_call is None else first_call
+                    value = converted
                 arrow = _batch_to_arrow(value, first, number)
                 if first is None and description.watermark_column is not None:
                     _check_watermark_column(arrow, description.watermark_column)

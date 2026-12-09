@@ -44,6 +44,7 @@ from lakana_core.catalog.schema_compat import (
 from lakana_core.catalog.service import CatalogService
 from lakana_core.catalog.writes import (
     ExpectedSnapshot,
+    SourceVersions,
     WriteResult,
     check_sources,
     parse_expected_snapshot,
@@ -370,7 +371,7 @@ class TableUploadService:
         expected_snapshot_id: str | None,
         evolve_schema: bool,
         sources: Sequence[str],
-        source_versions: Mapping[str, int] | None,
+        source_versions: SourceVersions | None,
         now: datetime,
     ) -> TableUpload:
         """Begin an upload, after every check the write itself would run first.
@@ -397,7 +398,7 @@ class TableUploadService:
         sources
             Dotted names of the tables the rows came from.
         source_versions
-            The version of each source that is an artifact.
+            The version (or versions) of each source that is an artifact.
         now
             The time.
 

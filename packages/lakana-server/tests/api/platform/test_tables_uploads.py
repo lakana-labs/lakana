@@ -8,12 +8,15 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.ipc
 from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from lakana_core.catalog.table_uploads import UPLOAD_NOT_FOUND, UPLOAD_WRITE_MODE
+from lakana_core.models import LineageEdge
 from lakana_server.app import create_app
 from lakana_server.settings import AppendConfig, Settings
 from tests.conftest import AUTH_HEADER
-from tests.server_test_helpers import create_environment
+from tests.server_test_helpers import create_environment, create_namespace, upload_artifact
 
 _ARROW = {**AUTH_HEADER, "Content-Type": "application/vnd.apache.arrow.stream"}
 _TABLES = "/api/v1/environments/dev/namespaces/gold/tables"
@@ -189,3 +192,79 @@ def test_the_part_files_live_under_the_environments_uploads(
     client.put(f"{_TABLES}/t/uploads/{upload}/parts/0", headers=_ARROW, content=_ipc(_ids(5, 1)))
     stored = list(tmp_path.rglob("part-000000.arrow"))
     assert [p.parent.name for p in stored] == [upload]
+
+
+def _two_model_versions(client: TestClient) -> None:
+    """Store versions 1 and 2 of `models.churn`.
+
+    Parameters
+    ----------
+    client
+        The test client.
+    """
+    create_namespace(client, "dev", "models")
+    for content in (b"one", b"two"):
+        upload_artifact(client, "dev", "models.churn", {"m.bin": content}, is_directory=False)
+
+
+def _model_edges(client: TestClient) -> list[int]:
+    """Read the snapshots the lineage records of `models.churn` into `gold.t`.
+
+    Parameters
+    ----------
+    client
+        The test client.
+
+    Returns
+    -------
+    list
+        The source snapshot of each edge, sorted.
+    """
+    with Session(client.app.state.engine) as session:
+        edges = session.execute(
+            select(LineageEdge).where(LineageEdge.source_name == "models.churn")
+        ).scalars()
+        return sorted(edge.source_snapshot_id or 0 for edge in edges)
+
+
+def test_lineage_names_two_versions_of_one_source(client: TestClient) -> None:
+    """A table scored with a champion and a shadowed challenger names both versions."""
+    _setup(client)
+    _two_model_versions(client)
+    begun = client.post(
+        f"{_TABLES}/t/uploads",
+        headers=AUTH_HEADER,
+        json={"sources": ["models.churn"], "source_versions": {"models.churn": [2, 1]}},
+    )
+    assert begun.status_code == 201, begun.text
+    upload = begun.json()["upload_id"]
+    part = client.put(
+        f"{_TABLES}/t/uploads/{upload}/parts/0", headers=_ARROW, content=_ipc(_ids(5, 1))
+    )
+    assert part.status_code == 200, part.text
+    committed = client.post(f"{_TABLES}/t/uploads/{upload}/commit", headers=AUTH_HEADER)
+    assert committed.status_code == 200, committed.text
+    assert _model_edges(client) == [1, 2]
+
+
+def test_an_arrow_write_names_two_versions_of_one_source(client: TestClient) -> None:
+    _setup(client)
+    _two_model_versions(client)
+    written = client.post(
+        f"{_TABLES}/t/data",
+        headers=_ARROW,
+        params={"source": ["models.churn"], "source_version": ["1:models.churn", "2:models.churn"]},
+        content=_ipc(_ids(5, 1)),
+    )
+    assert written.status_code == 200, written.text
+    assert _model_edges(client) == [1, 2]
+
+
+def test_an_upload_refuses_an_empty_list_of_versions(client: TestClient) -> None:
+    _setup(client)
+    refused = client.post(
+        f"{_TABLES}/t/uploads",
+        headers=AUTH_HEADER,
+        json={"sources": ["models.churn"], "source_versions": {"models.churn": []}},
+    )
+    assert refused.status_code == 422

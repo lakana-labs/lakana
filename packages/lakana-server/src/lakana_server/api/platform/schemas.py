@@ -1243,7 +1243,8 @@ class TableUploadIn(BaseModel):
         Dotted names of the tables the rows came from; each must exist and be readable.
     source_versions
         The version of each source that is an artifact, by dotted name, when the rows were
-        computed from a specific one.
+        computed from a specific one; a list of versions when they were computed from several
+        (a scoring asset that shadow-scores a challenger).
     break_glass_reason
         Write to a protected environment outside a run: 10-500 characters, needs
         `MANAGE_ENVIRONMENT`, audited at the commit.
@@ -1255,7 +1256,9 @@ class TableUploadIn(BaseModel):
     sources: list[Annotated[str, Field(max_length=MAX_SOURCE_NAME)]] = Field(
         default=[], max_length=MAX_SOURCE_VERSIONS
     )
-    source_versions: dict[str, int] = Field(default={}, max_length=MAX_SOURCE_VERSIONS)
+    source_versions: dict[
+        str, int | Annotated[list[int], Field(min_length=1, max_length=MAX_SOURCE_VERSIONS)]
+    ] = Field(default={}, max_length=MAX_SOURCE_VERSIONS)
     break_glass_reason: str | None = Field(default=None, max_length=500)
 
     model_config = {"extra": "forbid"}
