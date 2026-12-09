@@ -431,10 +431,36 @@ def test_the_pull_request_run_is_short_and_the_nightly_run_is_an_hour() -> None:
     )
     fuzzers = len(list(FUZZ.glob("*_fuzzer.py")))
     assert int(nightly["env"]["FUZZ_SECONDS"]) * fuzzers == 3600
+    # The runner is read from the Dockerfile Dependabot bumps with the builder, never pinned here.
+    assert nightly["env"]["RUNNER_IMAGE"] == "${{ steps.runner.outputs.image }}"
+    assert _step("nightly", "image=$(sed")["id"] == "runner"
+
+
+def test_the_runner_is_bumped_with_the_builder() -> None:
+    """The fuzzers bundle the builder's libstdc++: a runner on an older glibc kills them (#895).
+
+    Dependabot's docker ecosystem reads every Dockerfile* of `/.clusterfuzzlite`, and its
+    `fuzz-images` group takes both images in one pull request.
+    """
+    directory = ROOT / ".clusterfuzzlite"
+    froms = {
+        name: [
+            line for line in (directory / name).read_text().splitlines() if line.startswith("FROM ")
+        ]
+        for name in ("Dockerfile", "Dockerfile.runner")
+    }
+    (runner,) = froms["Dockerfile.runner"]
     assert re.fullmatch(
-        r"gcr\.io/oss-fuzz-base/base-runner:latest@sha256:[0-9a-f]{64}",
-        nightly["env"]["RUNNER_IMAGE"],
+        r"FROM gcr\.io/oss-fuzz-base/base-runner:latest@sha256:[0-9a-f]{64}", runner
     )
+    assert any("gcr.io/oss-fuzz-base/base-builder-python:" in line for line in froms["Dockerfile"])
+    config = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text())
+    (update,) = [
+        u
+        for u in config["updates"]
+        if u["package-ecosystem"] == "docker" and u["directory"] == "/.clusterfuzzlite"
+    ]
+    assert update["groups"]["fuzz-images"]["patterns"] == ["*"]
 
 
 def test_only_this_repository_s_pull_requests_and_main_are_fuzzed() -> None:
@@ -615,14 +641,21 @@ def _fake_docker(tmp_path: Path, fails: str) -> Path:
         # One record per call, its arguments apart: a `bash -c` script holds line breaks.
         f"printf '%s\\037' \"$@\" >> {tmp_path}/calls\n"
         f"printf '\\036' >> {tmp_path}/calls\n"
-        f'if [[ -n "{fails}" && "{fails}" != =* && "$*" == *"{fails}"* ]]; then exit 1; fi\n'
+        # A fuzzer that crashes writes its input where -artifact_prefix says (the fixture's
+        # ARTIFACTS directory), unless the test makes it die at start-up instead.
+        f'if [[ -n "{fails}" && "{fails}" != =* && "$*" == *"{fails}"* ]]; then\n'
+        f'  [[ "$*" == *run_fuzzer\\ a_fuzzer* && -z "$NO_CRASH_FILE" ]] '
+        f'&& touch "{tmp_path}/artifacts/a_fuzzer-crash-1"\n'
+        "  exit 1\nfi\n"
         f'if [ "=${{@: -1}}" = "{fails}" ]; then exit 1; fi\n'
     )
     docker.chmod(0o755)
     return bin_dir
 
 
-def _nightly(tmp_path: Path, fails: str = "") -> tuple[int, list[list[str]]]:
+def _nightly(
+    tmp_path: Path, fails: str = "", crash_file: bool = True
+) -> tuple[int, list[list[str]]]:
     """Run ``.clusterfuzzlite/nightly.sh`` over two fake fuzzers with a fake ``docker``.
 
     Parameters
@@ -631,6 +664,9 @@ def _nightly(tmp_path: Path, fails: str = "") -> tuple[int, list[list[str]]]:
         A scratch directory.
     fails
         Passed to `_fake_docker`.
+    crash_file
+        Whether a failing fuzzer writes a crash input; false: it dies at start-up. The script's
+        output is left in ``tmp_path / "stdout"``.
 
     Returns
     -------
@@ -641,7 +677,10 @@ def _nightly(tmp_path: Path, fails: str = "") -> tuple[int, list[list[str]]]:
     out.mkdir()
     for name in ("a_fuzzer", "b_fuzzer"):
         (out / f"{name}.pkg").write_text("")
+    (tmp_path / "artifacts").mkdir()
     env = {**os.environ, "PATH": f"{_fake_docker(tmp_path, fails)}:{os.environ['PATH']}"}
+    if not crash_file:
+        env["NO_CRASH_FILE"] = "1"
     result = subprocess.run(
         [
             ROOT / ".clusterfuzzlite" / "nightly.sh",
@@ -656,6 +695,7 @@ def _nightly(tmp_path: Path, fails: str = "") -> tuple[int, list[list[str]]]:
         text=True,
         check=False,
     )
+    (tmp_path / "stdout").write_text(result.stdout)
     records = (tmp_path / "calls").read_text().split("\x1e")[:-1]
     return result.returncode, [record.split("\x1f")[:-1] for record in records]
 
@@ -721,6 +761,23 @@ def test_the_nightly_script_fuzzes_then_prunes_each_fuzzer_from_its_kept_corpus(
 def test_a_crash_fails_the_nightly_script_after_every_fuzzer_ran(tmp_path: Path) -> None:
     code, calls = _nightly(tmp_path, fails="run_fuzzer a_fuzzer -max_total_time")
     assert code == 1
+    assert any(_after_image(call)[:2] == ["run_fuzzer", "b_fuzzer"] for call in calls)
+
+
+def test_a_crash_names_its_input_and_a_start_up_failure_does_not(tmp_path: Path) -> None:
+    fails = "run_fuzzer a_fuzzer -max_total_time"
+    (tmp_path / "crash").mkdir()
+    (tmp_path / "start").mkdir()
+    code, _ = _nightly(tmp_path / "crash", fails=fails)
+    assert code == 1
+    crashed = (tmp_path / "crash" / "stdout").read_text()
+    assert "a_fuzzer crashed; its input is in the fuzz-crash-nightly artifact" in crashed
+
+    code, calls = _nightly(tmp_path / "start", fails=fails, crash_file=False)
+    assert code == 1
+    started = (tmp_path / "start" / "stdout").read_text()
+    assert "a_fuzzer failed without writing a crash input" in started
+    assert "its input is in" not in started
     assert any(_after_image(call)[:2] == ["run_fuzzer", "b_fuzzer"] for call in calls)
 
 
