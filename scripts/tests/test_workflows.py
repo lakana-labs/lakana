@@ -1967,10 +1967,15 @@ def test_the_compose_smoke_test_proves_the_task_ran_in_a_container_and_cleans_up
 POLARS_STEP = "Unit tests on the oldest supported Polars"
 """The name of the step of ``ci.yml`` that runs the Polars tests on the oldest Polars."""
 
+_PYTHON_ASSETS_EXCLUDED = (
+    "needs Postgres and SeaweedFS containers (an integration test, not run in the unit job); "
+    "the unit tests of the same code run on Polars 1.30 in the step"
+)
+
 POLARS_EXCLUDED = {
-    "packages/lakana-server/tests/test_python_assets_integration.py": (
-        "needs Postgres and SeaweedFS containers (an integration test, not run in the unit job); "
-        "the unit tests of the same code run on Polars 1.30 in the step"
+    "packages/lakana-server/tests/test_python_assets_integration.py": _PYTHON_ASSETS_EXCLUDED,
+    "packages/lakana-server/tests/test_python_assets_models_integration.py": (
+        _PYTHON_ASSETS_EXCLUDED
     ),
 }
 """Test files that import Polars and are deliberately not in the step, with the reason."""
@@ -2978,21 +2983,42 @@ def test_the_required_integration_check_passes_only_when_every_integration_job_d
     assert "uses" not in step
 
 
-def test_the_services_tests_run_in_two_shards_and_the_python_assets_build_their_index() -> None:
-    """The longest integration step is split; the wheel index is built only where it is used.
+PYTHON_ASSET_FILES = (
+    "packages/lakana-server/tests/test_python_assets_integration.py",
+    "packages/lakana-server/tests/test_python_assets_models_integration.py",
+)
+"""The Python-asset exit tests: the only files of `integration (python assets, N/2)`."""
 
-    The Python-asset tests and the Docker tests use it (the Docker module runs one ingestion
-    asset end to end with the real lakana), each job with the same cache and build steps.
+
+def test_the_services_and_python_asset_tests_run_in_shards_and_only_assets_build_the_index() -> (
+    None
+):
+    """The longest integration steps are split; the wheel index is built only where it is used.
+
+    The services tests run in three shards and the Python-asset tests in two, one file each
+    (#1005), with their junit reports for ``scripts/test-durations.json``; the services shards
+    leave both Python-asset files out. The Python-asset tests and the Docker tests use the
+    index (the Docker module runs one ingestion asset end to end with the real lakana), each
+    job with the same cache and build steps.
     """
     jobs = _jobs("ci.yml")
     services = jobs["integration-services"]
-    assert services["strategy"]["matrix"]["shard"] == [1, 2]
-    assert services["name"] == "integration (services, ${{ matrix.shard }}/2)"
+    assert services["strategy"]["matrix"]["shard"] == [1, 2, 3]
+    assert services["name"] == "integration (services, ${{ matrix.shard }}/3)"
     step = next(s for s in services["steps"] if s.get("name") == "Integration tests")
-    assert step["env"] == {"LAKANA_TEST_SHARD": "${{ matrix.shard }}/2"}
-    assert "--ignore=packages/lakana-server/tests/test_python_assets_integration.py" in step["run"]
+    assert step["env"] == {"LAKANA_TEST_SHARD": "${{ matrix.shard }}/3"}
+    for path in PYTHON_ASSET_FILES:
+        assert f"--ignore={path}" in step["run"], path
     assets = jobs["integration-assets"]
-    assert assets["name"] == "integration (python assets)"
+    assert assets["strategy"]["matrix"]["shard"] == [1, 2]
+    assert assets["name"] == "integration (python assets, ${{ matrix.shard }}/2)"
+    run = next(s for s in assets["steps"] if s.get("name") == "Python-asset integration tests")
+    assert run["env"]["LAKANA_TEST_SHARD"] == "${{ matrix.shard }}/2"
+    assert [w for w in run["run"].split() if w.startswith("packages/")] == list(PYTHON_ASSET_FILES)
+    assert "--junitxml=junit-integration-assets-${{ matrix.shard }}.xml" in run["run"]
+    # A third file of these tests must be added to both jobs, not left to the services shards.
+    found = (ROOT / "packages").glob("*/tests/test_python_assets*_integration.py")
+    assert {path.relative_to(ROOT).as_posix() for path in found} == set(PYTHON_ASSET_FILES)
     names = [s.get("name") for s in assets["steps"]]
     assert names.index("Build the wheel index for the Python-asset tests") < names.index(
         "Python-asset integration tests"
@@ -3052,7 +3078,8 @@ def test_every_ci_job_has_a_time_budget() -> None:
     assert "unit (3.14, 5/5)" in names
     assert "unit (macos, 5/5)" in names
     assert "test (3.11)" in names
-    assert "integration (services, 2/2)" in names
+    assert "integration (services, 3/3)" in names
+    assert "integration (python assets, 2/2)" in names
     assert "docs-examples (4/4)" in names
     assert "docs-examples" in names
     assert {

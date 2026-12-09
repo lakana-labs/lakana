@@ -52,3 +52,14 @@ files declares `main_language:` in `lakana.yaml`. The format and every rule are 
 links to the tables and columns they are about. Every YAML file directly under `glossary/` is read,
 at most 50; other files, such as a `README.md`, are ignored. The format, the deploy checks and
 every rule are in [Glossary](glossary.md).
+
+## Other folders
+
+A deploy reads `lakana.yaml`, the four folders above and, for a project with a Python asset, its
+`pyproject.toml` and `uv.lock` ([Python assets](python-assets.md)). It ignores every other
+top-level folder: a `docs/` or `notebooks/` folder of your own never changes what a deploy does.
+A later release that reads a new kind of project file (such as data contracts, an ontology or
+decision guardrails) reads it only when `lakana.yaml` asks for it, so a folder that happens to
+have its name, say `contracts/`, stays ignored until you opt in ([Reserved for
+Lakana](stability.md#reserved-for-lakana)). A repository with a Python asset is still refused for
+a symlink in any folder (see [Assets](#assets)).
