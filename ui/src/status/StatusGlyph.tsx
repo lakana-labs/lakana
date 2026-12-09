@@ -21,7 +21,8 @@ export interface StatusGlyphProps {
 
 /**
  * Draws the shape of a state: a circle for succeeded, a diamond for failed, a triangle for
- * warning, and rings for the three states that have not produced a result.
+ * warning, rings for the three states that have not produced a result, and a ring with a dot for
+ * a state the interface does not know.
  *
  * @param props - The state, the size and an optional label.
  * @param props.kind - The state to draw.
@@ -102,6 +103,12 @@ const SHAPES: Record<StatusKind, JSX.Element> = {
         strokeWidth="1.5"
         strokeLinecap="round"
       />
+    </>
+  ),
+  other: (
+    <>
+      <circle cx="8" cy="8" r="6.25" {...ring} />
+      <circle cx="8" cy="8" r="2" fill="currentColor" />
     </>
   ),
 };

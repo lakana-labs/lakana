@@ -4699,7 +4699,8 @@ class JoinStepOut(BaseModel):
         The columns of `to_table` they equal, in the same order.
     direction
         `many_to_one` along the reference (from the table that declares it), `one_to_many`
-        against it.
+        against it. A closed set: a finer cardinality, such as one to one, goes into `fans_out`
+        or a new field, never into `direction`.
     fans_out
         `true` for a `one_to_many` step: each row of `from_table` may meet many rows.
     from_model_kind

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import sys
 from datetime import UTC, datetime
-from enum import StrEnum
 from typing import Annotated, Any
 
 import typer
@@ -30,12 +29,6 @@ _EVENT_DROPPABLE = [
     "principal_id",
 ]
 """What the audit listing leaves out first: the time and the kind of event always stay."""
-
-
-class EventKind(StrEnum):
-    """The values `--kind` accepts: a group of event types."""
-
-    connection = "connection"
 
 
 def _event_type_cell(event: AuditEvent) -> str:
@@ -95,8 +88,12 @@ def list_events(
         str | None, typer.Option("--event-type", help="e.g. GRANT_CREATED")
     ] = None,
     kind: Annotated[
-        EventKind | None,
-        typer.Option("--kind", help="Only events of this kind: connection is every CONNECTION_*."),
+        str | None,
+        typer.Option(
+            "--kind",
+            help="Only events of this kind: connection is every CONNECTION_*; a newer server may "
+            "add kinds.",
+        ),
     ] = None,
     env: Annotated[str | None, typer.Option("--env", help="Only this environment.")] = None,
     principal_id: Annotated[
@@ -162,7 +159,7 @@ def list_events(
         raise CliError("--cursor and --all can't be combined")
     filters: dict[str, Any] = {
         "event_type": event_type,
-        "kind": None if kind is None else kind.value,
+        "kind": kind,
         "environment": env,
         "principal_id": principal_id,
         "since": parse_timestamp(since, "--since"),

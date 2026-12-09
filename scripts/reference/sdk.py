@@ -977,6 +977,7 @@ def render_sdk_pages(
         f"Every name the `{pkg}` package exports and every resource of its client, with the"
         " methods a program calls, written from the docstrings of the code.",
         "",
+        *_doc_text(NumpyDoc("", parse_numpydoc(package.__doc__).body, {})),
         "## Exported names",
         "",
         "| Name | Kind | Page |",

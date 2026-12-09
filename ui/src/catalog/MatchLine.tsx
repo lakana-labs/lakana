@@ -7,7 +7,8 @@ import { Fragment, type JSX } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { TableMatchOut } from "../api";
-import { markedText, VisibleText } from "../shell/VisibleText";
+import { VisibleText } from "../shell/VisibleText";
+import { wordFor } from "../i18n/serverWord";
 
 /** Properties of {@link MatchLine}. */
 export interface MatchLineProps {
@@ -71,8 +72,7 @@ export function showsMatch(match: TableMatchOut): boolean {
  */
 export function MatchLine({ match, q }: MatchLineProps): JSX.Element {
   const { t } = useTranslation();
-  // i18next does not escape a default value, so an unknown field is marked here.
-  const field = t(`catalog.match.${match.matched}`, { defaultValue: markedText(match.matched) });
+  const field = wordFor(t, `catalog.match.${match.matched}`, match.matched);
   const parts: JSX.Element[] = [];
   if (match.kind === "column") {
     parts.push(

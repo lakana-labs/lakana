@@ -7,6 +7,7 @@
 import type { TFunction } from "i18next";
 
 import type { AccessOut, PermissionOut, ScopeOut, TableOut, ViaOut } from "../../api";
+import { wordFor } from "../../i18n/serverWord";
 import { shellQuote } from "../../shell/shellQuote";
 import "./tableStrings";
 
@@ -18,10 +19,11 @@ import "./tableStrings";
  * @returns The words, such as "namespace gold in prod".
  */
 function scopeWords(scope: ScopeOut, t: TFunction): string {
-  return t(`table.access.scope.${scope.kind}`, {
-    environment: scope.environment,
-    namespace: scope.namespace,
-    table: scope.table,
+  const names = [scope.environment, scope.namespace, scope.table].filter((name) => name !== null);
+  return wordFor(t, `table.access.scope.${scope.kind}`, [scope.kind, ...names].join(" "), {
+    environment: scope.environment ?? "",
+    namespace: scope.namespace ?? "",
+    table: scope.table ?? "",
   });
 }
 
@@ -38,7 +40,7 @@ function viaSentence(via: ViaOut, action: string, t: TFunction): string {
     scope: scopeWords(via.scope, t),
     action,
     group: via.group,
-    role: via.role === null ? null : t(`table.access.roles.${via.role}`),
+    role: via.role === null ? null : wordFor(t, `table.access.roles.${via.role}`, via.role),
   };
   const what = via.role === null ? "Grant" : "Role";
   return via.kind === "group"

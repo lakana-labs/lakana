@@ -92,7 +92,7 @@ function TaskFacts({ environment, run, task }: TaskFactsProps): JSX.Element {
     <>
       <dl className="jobs-facts-list">
         <Fact term={t("jobs.run.state")}>
-          <StatusLabel kind={taskStatusKind(task.status)} />
+          <StatusLabel kind={taskStatusKind(task.status)} value={task.status} />
         </Fact>
         {task.attempt > 0 && (
           <Fact term={t("jobs.taskPage.attempt")}>

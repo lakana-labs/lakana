@@ -14,7 +14,9 @@ import type { DeployOut } from "../api/jobs";
 import { useWhen } from "../shell/useWhen";
 import { VisibleText } from "../shell/VisibleText";
 import { StatusLabel } from "../status/StatusLabel";
+import { wordFor } from "../i18n/serverWord";
 import "./deployStrings";
+import { deployStatusKind } from "./status";
 import { projectVersionPath } from "./paths";
 
 /**
@@ -152,14 +154,14 @@ export function DeployRow({
   return (
     <tr>
       <td>
-        <StatusLabel kind={deploy.status} />
+        <StatusLabel kind={deployStatusKind(deploy.status)} value={deploy.status} />
         {deploy.status === "failed" && (
           <p className="jobs-deploy-why">
             {firstLine === "" ? t("jobs.deploys.failedWithout") : <VisibleText text={firstLine} />}
           </p>
         )}
       </td>
-      <td>{t(`jobs.deploys.kinds.${deploy.kind}`)}</td>
+      <td>{wordFor(t, `jobs.deploys.kinds.${deploy.kind}`, deploy.kind)}</td>
       <td className="jobs-commit-cell">
         {deploy.project_version_id === null ? (
           <CommitWords deploy={deploy} commit={commit} />

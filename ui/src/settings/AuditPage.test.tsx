@@ -157,6 +157,14 @@ describe("AuditPage", () => {
     expect(type.querySelectorAll(".char-mark")).toHaveLength(1);
   });
 
+  it("shows an unknown audit event type by its code", async () => {
+    const newer = anEvent("n1", { event_type: "MODEL_PROMOTED", detail: {} });
+    renderShell(PATH, { routes: answering([newer]) });
+    const region = await events();
+
+    expect(within(region).getByText("MODEL_PROMOTED")).toBeVisible();
+  });
+
   it("sorts by When on the server, the oldest first, and keeps it in the address", async () => {
     const { server, user, router } = renderShell(PATH, { routes: answering() });
     const region = await events();

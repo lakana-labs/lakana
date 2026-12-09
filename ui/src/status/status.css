@@ -21,7 +21,8 @@
 
 .status-glyph-queued,
 .status-glyph-upstream-failed,
-.status-glyph-cancelled {
+.status-glyph-cancelled,
+.status-glyph-other {
   color: var(--color-text-muted);
 }
 

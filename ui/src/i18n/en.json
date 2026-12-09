@@ -6,7 +6,8 @@
     "running": "Running",
     "queued": "Queued",
     "upstream-failed": "Upstream failed",
-    "cancelled": "Cancelled"
+    "cancelled": "Cancelled",
+    "other": "Other"
   },
   "areas": {
     "home": {

@@ -49,12 +49,15 @@ def _trigger(trigger: Trigger) -> str:
     -------
     str
         ``schedule 0 6 * * * Europe/Berlin`` with `` (paused)`` when paused, ``after each
-        deploy`` or ``on demand``.
+        deploy``, ``on demand``, or the kind as the server sent it for one this release does not
+        know.
     """
     if trigger.kind == "on_demand":
         return "on demand"
     if trigger.kind == "deploy":
         return "after each deploy"
+    if trigger.kind != "schedule":
+        return _output.inline(trigger.kind)
     paused = " (paused)" if trigger.paused else ""
     return f"schedule {trigger.cron} {trigger.timezone}{paused}"
 
@@ -95,6 +98,8 @@ def _triggers_detail(job: Job) -> str:
             lines.append(f"on demand: lakana job run {_output.inline(job.name)}")
         elif trigger.kind == "deploy":
             lines.append("after each deploy: starts as the deployer")
+        elif trigger.kind != "schedule":
+            lines.append(_trigger(trigger))
         elif trigger.paused:
             resume = f"lakana job resume {_output.inline(job.name)}"
             lines.append(f"{_trigger(trigger)}; resume it with '{resume}'")

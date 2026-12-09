@@ -12,12 +12,14 @@ import type { JobOut, NotifyOut } from "../api/jobs";
 import { HostLink } from "../catalog/table/SourceButton";
 import { useWhen } from "../shell/useWhen";
 import { VisibleText } from "../shell/VisibleText";
+import { wordFor } from "../i18n/serverWord";
 import { Fact } from "./Fact";
 import "./jobStrings";
 import { isWaiting, WaitingLabel } from "./JobWaiting";
 import { deploysPath, jobRunPath } from "./paths";
 import { describeSchedule } from "./schedule";
 import { SendTest } from "./SendTest";
+import { triggerWord } from "./trigger";
 
 /** The events a job's `notify:` can name, which have words of their own. */
 const EVENTS = ["failed", "recovered", "columns_changed", "health"];
@@ -42,7 +44,7 @@ function Notifies({ notify }: { readonly notify: NotifyOut }): JSX.Element {
       : last;
   const sentence = t("jobs.facts.notifiesOn", {
     events,
-    format: t(`jobs.facts.formats.${notify.format}`),
+    format: wordFor(t, `jobs.facts.formats.${notify.format}`, notify.format),
   });
   return (
     <>
@@ -170,7 +172,7 @@ export function JobFacts({ environment, job }: JobFactsProps): JSX.Element {
                 ? t("jobs.waiting.sinceAt", { when: when(job.waiting_since) })
                 : t("jobs.waiting.since", {
                     when: when(job.waiting_since),
-                    trigger: t(`jobs.trigger.${job.waiting_trigger}`),
+                    trigger: triggerWord(t, job.waiting_trigger),
                   })}
             </>
           )}

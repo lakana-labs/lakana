@@ -532,6 +532,19 @@ describe("HealthTab", () => {
     ).toBeVisible();
   });
 
+  it("shows a maintenance status it does not know as sent", async () => {
+    renderShell(TAB, {
+      routes: {
+        [HEALTH_ROUTE]: {
+          status: 200,
+          body: health({ last_maintenance: { ...MAINTENANCE, status: "paused" as never } }),
+        },
+      },
+    });
+
+    expect(within(await section("Last maintenance")).getByText("paused")).toBeVisible();
+  });
+
   it("says when no maintenance changed the table", async () => {
     renderShell(TAB);
 

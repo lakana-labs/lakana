@@ -145,6 +145,13 @@ describe("RepositoryPage", () => {
     expect(screen.getByText("none")).toBeInTheDocument();
   });
 
+  it("names a kind it does not know as sent", async () => {
+    renderPage({ ...ANALYTICS, kind: "svn" as never });
+
+    const kind = (await screen.findByText("Kind")).nextElementSibling;
+    expect(kind).toHaveTextContent("svn");
+  });
+
   it("says a local folder needs no credential", async () => {
     renderPage({ ...ANALYTICS, kind: "local", url: "/srv/repos/analytics", deploy_keys: [] });
 

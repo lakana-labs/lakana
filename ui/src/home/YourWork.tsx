@@ -12,21 +12,11 @@ import { Loaded } from "../shell/Loaded";
 import { useResource } from "../shell/useResource";
 import { useWhen } from "../shell/useWhen";
 import { StatusLabel } from "../status/StatusLabel";
-import { STATUS_KINDS, type StatusKind } from "../status/status";
+import { deployStatusKind, runStatusKind } from "../jobs/status";
 import { EnvironmentLabel } from "../shell/EnvironmentLabel";
 import { objectPath } from "./links";
 import { ObjectRow, ObjectTable } from "./ObjectRows";
 import { VisibleText } from "../shell/VisibleText";
-
-/**
- * Whether a run's or a deploy's state has a glyph.
- *
- * @param state - The state the server named, or null.
- * @returns True for one of the seven states.
- */
-function isKind(state: string | null): state is StatusKind {
-  return STATUS_KINDS.some((kind) => kind === state);
-}
 
 /** Properties of {@link Repository}. */
 interface RepositoryProps {
@@ -55,10 +45,13 @@ function Repository({ repository }: RepositoryProps): JSX.Element {
         {repository.environments.map((deploy) => (
           <li key={deploy.environment}>
             <EnvironmentLabel environment={deploy.environment} />
-            {isKind(deploy.last_deploy_status) ? (
-              <StatusLabel kind={deploy.last_deploy_status} />
-            ) : (
+            {deploy.last_deploy_status === null ? (
               <span>{t("home.work.neverDeployed")}</span>
+            ) : (
+              <StatusLabel
+                kind={deployStatusKind(deploy.last_deploy_status)}
+                value={deploy.last_deploy_status}
+              />
             )}
             {deploy.last_deploy_at !== null && (
               <span className="home-when">{when(deploy.last_deploy_at)}</span>
@@ -99,10 +92,13 @@ export function YourWork(): JSX.Element {
                       environment={job.environment}
                       second={job.repository}
                       aside={
-                        isKind(job.last_run_status) ? (
-                          <StatusLabel kind={job.last_run_status} />
-                        ) : (
+                        job.last_run_status === null ? (
                           t("home.work.neverRun")
+                        ) : (
+                          <StatusLabel
+                            kind={runStatusKind(job.last_run_status)}
+                            value={job.last_run_status}
+                          />
                         )
                       }
                     />

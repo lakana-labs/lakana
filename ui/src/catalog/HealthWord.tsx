@@ -9,9 +9,9 @@ import { useTranslation } from "react-i18next";
 
 import type { HealthSummaryOut } from "../api";
 import { StatusGlyph } from "../status/StatusGlyph";
-import type { StatusKind } from "../status/status";
+import { statusOf, type StatusKind } from "../status/status";
 
-const GLYPHS: Record<"failing" | "warning" | "healthy", StatusKind> = {
+const GLYPHS: Readonly<Record<string, StatusKind>> = {
   failing: "failed",
   warning: "warning",
   healthy: "succeeded",
@@ -26,7 +26,8 @@ export interface HealthWordProps {
 /**
  * Renders the glyph and the word. A table not judged has a muted dash and no glyph. The others
  * are counted visibly (`+2`) and in words for a screen reader, who also hears that they are
- * listed on the table page; a word the interface does not know is the server's own.
+ * listed on the table page; a word the interface does not know is the server's own, beside the
+ * neutral glyph of a state it does not know.
  *
  * @param props - The verdict.
  * @param props.summary - The verdict from the list.
@@ -46,7 +47,7 @@ export function HealthWord({ summary }: HealthWordProps): JSX.Element {
           –
         </span>
       ) : (
-        <StatusGlyph kind={GLYPHS[summary.state]} />
+        <StatusGlyph kind={statusOf(GLYPHS, summary.state)} />
       )}
       {described === null ? (
         <span>{word}</span>

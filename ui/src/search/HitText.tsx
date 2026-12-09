@@ -13,7 +13,7 @@ import type { SearchHitOut } from "../api/search";
 import { relativeTime } from "../catalog/format";
 import { languageName } from "../i18n/languageName";
 import { markedText, VisibleText } from "../shell/VisibleText";
-import { STATUS_KINDS } from "../status/status";
+import { runStatusKind } from "../jobs/status";
 import { StatusLabel } from "../status/StatusLabel";
 import "./hit.css";
 import "./searchStrings";
@@ -105,15 +105,16 @@ function contextOf(
         <VisibleText text={`${hit.namespace}.${hit.table}`} name />
       );
     case "run": {
-      const state = STATUS_KINDS.find((kind) => kind === hit.status);
       const age =
         hit.started_at === null
           ? null
           : (relativeTime(hit.started_at, now, language) ?? t("catalog.justNow"));
-      return state === undefined && age === null ? null : (
+      return hit.status === null && age === null ? null : (
         <>
-          {state !== undefined && <StatusLabel kind={state} />}
-          {state !== undefined && age !== null && " "}
+          {hit.status !== null && (
+            <StatusLabel kind={runStatusKind(hit.status)} value={hit.status} />
+          )}
+          {hit.status !== null && age !== null && " "}
           {age}
         </>
       );

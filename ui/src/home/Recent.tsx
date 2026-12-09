@@ -14,7 +14,8 @@ import { Loaded } from "../shell/Loaded";
 import { useMe } from "../shell/me";
 import { useResource } from "../shell/useResource";
 import { useWhen } from "../shell/useWhen";
-import { objectPath } from "./links";
+import { wordFor } from "../i18n/serverWord";
+import { recentPath } from "./links";
 import { ObjectRow, ObjectTable } from "./ObjectRows";
 
 /** How many characters of an id name a query or a run, as the command line shows them. */
@@ -60,10 +61,10 @@ export function Recent(): JSX.Element {
               {found.map((item) => (
                 <ObjectRow
                   key={`${item.kind} ${item.environment} ${item.ref}`}
-                  to={objectPath(item.kind, item.environment, item.ref)}
+                  to={recentPath(item)}
                   name={nameOf(t, item)}
                   environment={item.environment}
-                  second={t(`home.recent.kinds.${item.kind}`)}
+                  second={wordFor(t, `home.recent.kinds.${item.kind}`, item.kind)}
                   aside={when(item.opened_at)}
                 />
               ))}

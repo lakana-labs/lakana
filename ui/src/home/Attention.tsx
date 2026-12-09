@@ -21,7 +21,7 @@ import { useWhen } from "../shell/useWhen";
 import { problemText } from "../sign-in/messages";
 import { VisibleText } from "../shell/VisibleText";
 import { StatusLabel } from "../status/StatusLabel";
-import type { StatusKind } from "../status/status";
+import { statusOf, type StatusKind } from "../status/status";
 import { attentionPath } from "./links";
 import { ObjectRow, ObjectTable } from "./ObjectRows";
 import { usePolled } from "./usePolled";
@@ -33,7 +33,7 @@ const EVERY_MS = 60_000;
 const SHOWN = 5;
 
 /** The glyph of each kind: failed for what broke, warning for what waits or is late. */
-const GLYPHS: Record<AttentionKind, StatusKind> = {
+const GLYPHS: Readonly<Record<AttentionKind, StatusKind>> = {
   run_failed: "failed",
   deploy_failed: "failed",
   table_late: "warning",
@@ -44,6 +44,24 @@ const GLYPHS: Record<AttentionKind, StatusKind> = {
   credential_stored: "warning",
   legacy_name: "warning",
 };
+
+/**
+ * The pill of a row's kind: its glyph and word, or for a kind a newer server sends, the neutral
+ * glyph and the kind as sent.
+ *
+ * @param props - The kind.
+ * @param props.kind - The row's kind.
+ * @returns The pill.
+ */
+function AttentionLabel({ kind }: { readonly kind: AttentionKind }): JSX.Element {
+  const { t } = useTranslation();
+  const state = statusOf(GLYPHS, kind);
+  return state === "other" ? (
+    <StatusLabel kind={state} value={kind} />
+  ) : (
+    <StatusLabel kind={state} label={t(`home.attention.kinds.${kind}`)} />
+  );
+}
 
 /** How many characters of a commit a stored credential's row shows. */
 const SHORT_COMMIT = 7;
@@ -233,10 +251,7 @@ function Rows({ items, truncated, expanded, setExpanded, reload }: RowsProps): J
                 second={secondLine(item)}
                 aside={
                   <>
-                    <StatusLabel
-                      kind={GLYPHS[item.kind]}
-                      label={t(`home.attention.kinds.${item.kind}`)}
-                    />
+                    <AttentionLabel kind={item.kind} />
                     <RotatedButton
                       item={item}
                       onMarked={() => {

@@ -161,7 +161,7 @@ def test_list_shows_the_triggers_and_marks_a_paused_schedule(tmp_path: Path) -> 
     assert "triggers" in out
     assert "schedule 0 3 * * * Europe/Berlin" in out and "on demand" in out
     assert "schedule 0 6 * * * Europe/Berlin (paused)" in out
-    assert "after_deploy" not in out
+    assert "after_deploy" in out
 
 
 def test_show_lists_each_trigger_with_its_next_run(tmp_path: Path) -> None:

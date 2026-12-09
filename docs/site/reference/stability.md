@@ -210,11 +210,62 @@ Additive changes arrive in minor releases, so code that keeps working across rel
 
 - ignores fields and JSON keys it does not know, and table properties and columns it does not know;
 - accepts a value it does not know in a list of values that grows (statuses, kinds, event types,
-  reasons and codes), for example by treating it as "other";
+  reasons and codes), for example by treating it as "other" ([Open lists](#open-lists));
 - treats an error status it does not know by its class (`4xx`: the request, `5xx`: the server), and
   an exit code it does not know as a failure;
 - passes optional SDK arguments by keyword, and builds data classes by keyword;
 - relies on the documented defaults for what it does not set.
+
+## Open lists
+
+**Every set of values in an answer is open, unless this page names it closed.** A minor release
+may add a value to an open set, and that is additive: code that reads one keeps a value it does
+not know instead of failing on it, for example by treating it as "other". This holds for every
+status, outcome, state, kind, reason, code and event type, also for a field that is not listed
+below and for one added later.
+
+These are the open lists most likely to grow, as examples:
+
+| List | Where you meet it |
+|---|---|
+| Run and task statuses | `status` of a run and of its tasks; a query's `status` |
+| Why a run, task or job waits | `waiting_for.code` |
+| Why a task failed | `failure.code` |
+| Kinds of run and of task | `kind` of a run and of its tasks |
+| Job states and trigger kinds | `state` of a job; `kind` of each of its `triggers` |
+| What started a run | `trigger` of a run and of a waiting start; `last_run_trigger` and `waiting_trigger` of a job (`schedule`, `api`, `manual`, `deploy` today) |
+| Table kinds and states | `kind` and `state` of a table (`state` is `published`, `not_published` or `kept` today) |
+| Declared model kinds | `model_kind` of a table in a list, a search hit and a graph node; `kind` of a table's `model` (`fact`, `dimension`, `wide`, `staging`, `feature` today) |
+| Search result kinds | `kind` of a search hit and of a kind's group in the counts |
+| Graph node and edge kinds | `kind` of a node and of an edge of the catalog graph (`client.graph`) |
+| Audit event types | `event_type` of an audit event |
+| Notification event types and states | `event` and `state` of a job's notification |
+| Connection kinds | `kind` of a connection |
+| Model formats and input kinds | `format` of a model version; `kind` of each of its `inputs` |
+| Health signals and their words | `signal` and `state` of a health signal; `state` of a health summary |
+| Needs your attention | `kind` of an item of the home page's attention list |
+| Device sign-in | `state` of a poll of `lakana login --device`'s sign-in |
+| Error codes | `code` of an error answer ([REST API](rest-api.md)) |
+
+**Closed sets.** These never gain a value within a major version:
+
+- the principal type: `USER` and `SERVICE_ACCOUNT` wherever a value is sent (`type` of a
+  principal, a session and `whoami`, `kind` of an owner), and `user` and `service` as a subject's
+  `principal_type`;
+- a join step's `direction`: `many_to_one` and `one_to_many` (a finer cardinality goes into
+  `fans_out` or a new field);
+- an entry of a raw folder: `kind` `folder` or `file`.
+
+The other values written in upper case keep that casing but are open: roles, privileges
+(`Action`), audit event types, securable kinds and table kinds may each gain a value.
+
+Lakana's own clients keep to it: the [Python SDK](sdk/index.md) keeps such a value as the server
+sent it, a plain string; the command line prints it as sent, in table and JSON output, and passes
+a value of an open list it does not know on to the server (`lakana search --kind` and
+`--model-kind`, `lakana audit list --kind`, `lakana connection create --kind`); the web interface shows it by its code, beside a
+neutral glyph, or as the fallback a list documents (a failure code it does not know reads as
+`internal`, [Why did it fail](why-did-it-fail.md)). A value a client sends (a new kind of connection, say) is still checked by the
+server, which refuses one it does not know in words.
 
 ## How Lakana keeps the promise
 

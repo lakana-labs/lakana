@@ -12,7 +12,6 @@ import inspect
 import sys
 from collections.abc import Callable, Mapping
 from datetime import datetime
-from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -102,20 +101,6 @@ _HTTP_SINGLE_KEY = {
     "oauth2": "client_secret",
 }
 """The key of an `http` connection's secret, per `auth`; `none` takes no secret."""
-
-
-class Kind(StrEnum):
-    """The kinds of connection, as `--kind` takes them."""
-
-    postgresql = "postgresql"
-    mariadb = "mariadb"
-    sqlite_file = "sqlite-file"
-    http = "http"
-    s3 = "s3"
-    gcs = "gcs"
-    azure = "azure"
-    directory = "directory"
-    tcp = "tcp"
 
 
 def single_key(kind: str, auth: str) -> str | None:
@@ -221,8 +206,11 @@ _VALUES_STDIN = Annotated[
 ]
 
 
-def _refuse_foreign(kind: str, given: Mapping[str, object], name: str) -> None:
+def _refuse_foreign(kind: str, given: Mapping[str, object]) -> None:
     """Refuse an option the kind does not take, naming the kind's options.
+
+    A kind this release does not know (a newer server's) takes its options as given: the server
+    checks them, since only it knows the kind.
 
     Parameters
     ----------
@@ -230,21 +218,15 @@ def _refuse_foreign(kind: str, given: Mapping[str, object], name: str) -> None:
         The connection's kind.
     given
         The options given, by name, in the order they are declared.
-    name
-        The connection's name, for the message about a kind this release does not know.
 
     Raises
     ------
     CliError
-        For a kind a newer server has and this command line does not know, or for the first
-        option the kind does not take (exit 2).
+        For the first option a known kind does not take (exit 2).
     """
     allowed = KIND_OPTIONS.get(kind)
     if allowed is None:
-        raise CliError(
-            f"connection {_output.inline(name)} is of kind {_output.inline(kind)}, which this "
-            "lakana command line does not know; upgrade lakana to change it (the server is newer)"
-        )
+        return
     for option in given:
         if option not in allowed:
             raise CliError(
@@ -324,13 +306,20 @@ def _secret_values(
     Raises
     ------
     CliError
-        If the kind or auth takes no secret, or the JSON is not an object of text (exit 2).
+        If the kind or auth takes no secret, `--password-stdin` names a kind this release does
+        not know, or the JSON is not an object of text (exit 2).
     """
     if values_stdin:
         return read_values(None, True)
     if not password_stdin:
         return None
     key = single_key(kind, auth)
+    if key is None and kind not in KIND_OPTIONS:
+        raise CliError(
+            f"--password-stdin: kind {_output.inline(kind)} is not one this lakana knows "
+            f"({', '.join(KIND_OPTIONS)}); check its spelling, or for a kind a newer server "
+            "added, pass the secret as a JSON object with --values-stdin"
+        )
     if key is None:
         raise CliError(
             f"--password-stdin: kind {kind} with auth {auth} takes no secret; give --auth, or "
@@ -429,7 +418,7 @@ def _given(options: Mapping[str, object]) -> dict[str, object]:
 
 
 def _request_parts(
-    kind: str, given: Mapping[str, object], name: str, auth: str
+    kind: str, given: Mapping[str, object], auth: str
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, str] | None]:
     """Check the options against the kind and build what the request sends.
 
@@ -439,8 +428,6 @@ def _request_parts(
         The connection's kind.
     given
         The options given, by option name.
-    name
-        The connection's name, for a message.
     auth
         The connection's `auth` after the change (only `http` reads it).
 
@@ -455,7 +442,7 @@ def _request_parts(
         For an option the kind does not take, or a CA file or stdin that cannot be read
         (exit 2).
     """
-    _refuse_foreign(kind, given, name)
+    _refuse_foreign(kind, given)
     address, settings = _parts(given)
     values = _secret_values(kind, auth, "--password-stdin" in given, "--values-stdin" in given)
     return address, settings, values
@@ -659,7 +646,16 @@ def _last_run_lines(connection: Connection) -> list[str]:
 def create(
     ctx: typer.Context,
     name: str,
-    kind: Annotated[Kind, typer.Option("--kind", help="The kind of source.")],
+    kind: Annotated[
+        str,
+        typer.Option(
+            "--kind",
+            help=(
+                "The kind of source: postgresql, mariadb, sqlite-file, http, s3, gcs, azure, "
+                "directory or tcp, or a kind a newer server adds."
+            ),
+        ),
+    ],
     env: _ENV = None,
     **options: Any,  # ruff: ignore[any-type]
 ) -> None:
@@ -689,13 +685,11 @@ def create(
     _one_secret_way(given)
     state = state_of(ctx)
     environment = resolve_environment(state, env)
-    address, settings, values = _request_parts(
-        kind.value, given, name, str(given.get("--auth", "none"))
-    )
+    address, settings, values = _request_parts(kind, given, str(given.get("--auth", "none")))
     connection = state.client().connections.create(
         environment,
         name,
-        kind=kind.value,
+        kind=kind,
         address=address,
         settings=settings,
         secret=options.get("secret"),
@@ -865,7 +859,7 @@ def update(
     client = state.client()
     current = client.connections.get(environment, name)
     auth = given.get("--auth", current.settings.get("auth", "none"))
-    address, settings, values = _request_parts(current.kind, given, name, str(auth))
+    address, settings, values = _request_parts(current.kind, given, str(auth))
     connection = client.connections.update(
         environment,
         name,

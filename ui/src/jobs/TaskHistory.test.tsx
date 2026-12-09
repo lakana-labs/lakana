@@ -232,7 +232,7 @@ describe("TaskHistory", () => {
     expect(cells(all[6] as HTMLElement)[3]).toBe("–Not finished yet");
     expect(cells(all[3] as HTMLElement)[3]).toBe("–Not measured");
     const last = all.at(-1) as HTMLElement;
-    expect(last.querySelector(".status-label")).toBeNull();
+    expect(last.querySelector(".status-label")).toHaveClass("pill-neutral");
     expect(cells(last).slice(3)).toEqual([
       "–Not measured",
       "–Not measured",
@@ -240,9 +240,12 @@ describe("TaskHistory", () => {
       "–Not measured",
       "›",
     ]);
-    // A status this interface has no word for shows as the server sent it, its hidden
-    // character marked.
+    // A status this interface has no word for is the other state, named as the server sent it,
+    // its hidden character marked.
     expect(cells(last)[2]).toMatch(/^skipped.+/u);
+    expect(
+      within(last).getAllByRole("cell")[2]?.querySelector(".status-glyph-other"),
+    ).not.toBeNull();
     for (const cell of within(last).getAllByRole("cell").slice(3, 7)) {
       expect(cell).toHaveClass("number");
     }

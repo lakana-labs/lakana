@@ -15,6 +15,7 @@ import { RunCells } from "./RunCells";
 import { RunDuration } from "./RunDuration";
 import "./runStrings";
 import { isActive } from "./status";
+import { triggerWord } from "./trigger";
 
 /**
  * The patterns a run was started with, from its `selection`; none when the server sent none.
@@ -76,7 +77,7 @@ function StartedBy({ run }: RunRowProps): JSX.Element {
       </>
     );
   }
-  return <>{t(`jobs.trigger.${run.trigger ?? "manual"}`)}</>;
+  return <>{triggerWord(t, run.trigger ?? "manual")}</>;
 }
 
 /**

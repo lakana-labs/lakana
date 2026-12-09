@@ -12,10 +12,12 @@ import { Avatar } from "../profile/Avatar";
 import { useWhen } from "../shell/useWhen";
 import { formatRows, relativeTime } from "./format";
 import { VisibleText } from "../shell/VisibleText";
+import { wordFor } from "../i18n/serverWord";
 
 /**
  * The word for what a table is: its modelling kind (`Fact`) when it has one, else its entry kind
- * (`Table`, `View`).
+ * (`Table`, `View`); a kind a newer server sends, of either, is its code, hidden characters
+ * marked.
  *
  * @param t - The translation function.
  * @param kind - The entry kind, such as `TABLE`.
@@ -23,9 +25,8 @@ import { VisibleText } from "../shell/VisibleText";
  * @returns The word.
  */
 export function kindWord(t: TFunction, kind: string, modelKind: string | null): string {
-  return modelKind === null
-    ? t(`catalog.kind.${kind}`)
-    : t(`catalog.modelKind.${modelKind}`, { defaultValue: t(`catalog.kind.${kind}`) });
+  const entry = wordFor(t, `catalog.kind.${kind}`, kind);
+  return modelKind === null ? entry : wordFor(t, `catalog.modelKind.${modelKind}`, modelKind);
 }
 
 /**
