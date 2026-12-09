@@ -327,7 +327,7 @@ lakana search orders --kind column --limit 10 [--offset N]  # tables, columns, d
 | 9 | Query failed or was cancelled by someone else, or a query's or maintenance run's `--timeout` elapsed |
 | 130 | Ctrl-C in `lakana sql` or `lakana query wait`; the query was cancelled if the server could be reached |
 | 10 | Payload too large (413) |
-| 11 | Server error (5xx), connection failure, or a server too old for the command |
+| 11 | Server error (5xx), connection failure, or a server too old for the command: one that does not have the command's route, so the CLI could only tell from its 404 (a development build, or a server that differs only in the patch version). A server whose minor version is older than the CLI's refuses it in words first, with 16 |
 | 12 | `lakana status`: the instance is Down (the command itself worked; Healthy and Degraded exit 0) |
 | 16 | The server is older than this CLI and refused it: upgrade the server, or install the `lakana` of the server's minor version |
 
