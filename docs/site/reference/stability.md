@@ -177,12 +177,9 @@ count, so a patch release of either side passes both ways:
 - **An older SDK or command line works against a newer server.** Upgrade the server first.
 - **A newer SDK or command line against an older server is refused in words**, before the request
   does anything: a 400 with the code `client_newer_than_server`, whose message names both versions
-  and both ways out. The SDK raises `lakana.errors.ServerTooOld`; the command line exits 16.
-
-<!-- output -->
-```text
-This lakana 1.5.0 needs a server running 1.5 or later, and this server runs 1.4.2. Upgrade the server, or install lakana 1.4 (`uv tool install 'lakana==1.4.*'`).
-```
+  and both ways out ("This lakana 1.5.0 needs a server running 1.5 or later, and this server
+  runs 1.4.2. Upgrade the server, or install lakana 1.4 …"). The SDK raises
+  `lakana.errors.ServerTooOld`; the command line exits 16.
 
 A request without the header (the web interface, `curl`, another engine) is never refused, nor is
 a development version on either side (`1.5.0.dev3+g1a2b3c4`), `GET /api/v1/info` (which tells a
