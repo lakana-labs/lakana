@@ -15,7 +15,7 @@ from pathlib import Path
 import pyarrow as pa
 import pytest
 from core_test_helpers import ARTIFACT_REF, artifact_document, artifact_service
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from test_table_location_sweep import _schema
 from test_table_writes import _catalog, _ref, _write
@@ -23,6 +23,7 @@ from test_table_writes import _catalog, _ref, _write
 from lakana_core.auth import PrincipalRef
 from lakana_core.catalog.reserved_names import find_reserved_names, reserved_names_warning
 from lakana_core.catalog.service import CatalogService
+from lakana_core.catalog.tombstones import dropped_row
 from lakana_core.errors import NameReservedError, ValidationError
 from lakana_core.identifiers import (
     RESERVED_SUFFIX,
@@ -31,7 +32,7 @@ from lakana_core.identifiers import (
     refuse_reserved_suffix,
     unreserved_name,
 )
-from lakana_core.models import Table, WriteMode
+from lakana_core.models import Environment, Table, WriteMode
 
 
 @pytest.fixture
@@ -291,3 +292,16 @@ def test_the_warning_tells_an_artifact_to_be_stored_anew_and_dropped(
         "as churn_v2 (rename its asset in git and run it, or `lakana artifact upload`), then "
         "drop it: lakana artifact drop models.churn__v2 --env dev"
     )
+
+
+def test_a_name_no_tombstone_holds_was_no_tracking_table(
+    session: Session, catalog: CatalogService, principal: PrincipalRef
+) -> None:
+    """Only the newest tombstone of the exact name is read; another name's is passed over."""
+    catalog.create_table(principal, _ref("gold.other"), schema=_schema())
+    catalog.drop_table(principal, _ref("gold.other"))
+    env = session.scalars(select(Environment).where(Environment.name == "dev")).one()
+    gold = NamespacePath.from_parts(["gold"])
+
+    assert dropped_row(session, env.id, gold, "orders__old") is None
+    assert catalog._dropped_tracking_table(env, _ref("gold.orders__old")) is False
