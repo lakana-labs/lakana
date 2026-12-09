@@ -543,3 +543,55 @@ def key_line(text: str, path: Sequence[object]) -> int | None:
         key_node, node = found
         line = key_node.start_mark.line + 1
     return line
+
+
+def matching_key_lines(text: str, path: Sequence[str]) -> list[tuple[tuple[str, ...], int]]:
+    """Find every key a path names inside a document, with its line.
+
+    Parameters
+    ----------
+    text
+        The document.
+    path
+        The keys from the top, each a whole key (a key may hold dots, as a table name does):
+        ``("defaults", "layer")``. A part ``*`` matches any one key at its level.
+
+    Returns
+    -------
+    list of tuple
+        Each match's keys from the top, the ``*`` parts replaced by the keys they matched, and
+        the 1-based line of its last key, in the order of the document; empty when nothing
+        matches or the document cannot be read.
+    """
+    try:
+        root = yaml.compose(text, Loader=_NoAliasLoader)
+    except yaml.YAMLError:
+        return []
+    found: list[tuple[tuple[str, ...], int]] = []
+
+    def walk(node: Node | None, rest: Sequence[str], keys: tuple[str, ...]) -> None:
+        """Follow the rest of the path from a node.
+
+        Parameters
+        ----------
+        node
+            The node reached so far.
+        rest
+            The parts of the path still to follow.
+        keys
+            The keys followed so far.
+        """
+        if not isinstance(node, MappingNode):
+            return
+        for key_node, value_node in node.value:
+            key = getattr(key_node, "value", None)
+            if not isinstance(key, str) or rest[0] not in ("*", key):
+                continue
+            if len(rest) == 1:
+                found.append(((*keys, key), key_node.start_mark.line + 1))
+            else:
+                walk(value_node, rest[1:], (*keys, key))
+
+    if path:
+        walk(root, path, ())
+    return found

@@ -110,6 +110,7 @@ def real_pages(root: Path = ROOT) -> dict[str, str]:
     from lakana.cli.app import build_app
     from lakana.client import Client
     from lakana_core.config import Settings as CoreSettings
+    from lakana_core.deprecation import RENAMED_SETTINGS
     from lakana_server.api.iceberg.router import router as iceberg_router
     from lakana_server.app import ROUTERS
     from lakana_server.settings import Settings as ServerSettings
@@ -134,7 +135,7 @@ def real_pages(root: Path = ROOT) -> dict[str, str]:
     return {
         **{SITE_PREFIX + path: text for path, text in cli.items()},
         SITE_PREFIX + SETTINGS_PAGE: render_settings(
-            [("server", ServerSettings), ("worker", CoreSettings)]
+            [("server", ServerSettings), ("worker", CoreSettings)], RENAMED_SETTINGS
         ),
         SITE_PREFIX + OPENAPI_PAGE: openapi,
         rest_index_page: splice_region(

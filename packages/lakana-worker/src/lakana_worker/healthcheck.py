@@ -11,6 +11,7 @@ reaches the database. It writes nothing, starts no worker thread and takes at mo
 
 from __future__ import annotations
 
+import os
 import socket
 import sys
 import threading
@@ -21,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from lakana_core.config import Settings
 from lakana_core.db import create_engine, db_now
+from lakana_core.deprecation import SettingConflictError, read_renamed_settings
 from lakana_core.identifiers import shown
 from lakana_core.runs.workers import alive_on_host
 
@@ -118,6 +120,11 @@ def healthcheck() -> int:
     int
         The exit code: 0 healthy, 1 not (also when the settings cannot be read).
     """
+    try:
+        read_renamed_settings(os.environ)
+    except SettingConflictError as exc:
+        print(f"The worker's settings could not be read: {exc}", file=sys.stderr)
+        return 1
     try:
         settings = Settings()
     except ValidationError as exc:

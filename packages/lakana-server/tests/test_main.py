@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+from datetime import date
 from importlib.metadata import entry_points
 from pathlib import Path
 
@@ -9,6 +11,8 @@ import pytest
 import sqlalchemy
 
 import lakana_server.ui
+from lakana_core import deprecation
+from lakana_core.deprecation import RenamedSetting
 from lakana_server import __main__ as server_main
 from lakana_server.log_config import uvicorn_log_config
 
@@ -166,3 +170,63 @@ def test_trusted_proxies_turn_forwarded_headers_on(
 
     assert calls[0]["proxy_headers"] is True
     assert calls[0]["forwarded_allow_ips"] == "10.0.0.2"
+
+
+def _rename_port(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Deprecate `LAKANA_OLD_PORT` in favour of `LAKANA_PORT`, with neither set.
+
+    Parameters
+    ----------
+    monkeypatch
+        The fixture; it also takes back the new name the start-up writes.
+    tmp_path
+        Pytest's per-test directory (the database).
+    """
+    monkeypatch.setenv("LAKANA_DATABASE__URL", f"sqlite:///{tmp_path}/lakana.db")
+    monkeypatch.setattr(
+        deprecation,
+        "RENAMED_SETTINGS",
+        (RenamedSetting("LAKANA_OLD_PORT", "LAKANA_PORT", date(2026, 12, 7)),),
+    )
+    monkeypatch.setenv("LAKANA_PORT", "1")  # recorded, so the fixture removes it afterwards
+    monkeypatch.delenv("LAKANA_PORT")
+
+
+def test_the_server_logs_setting_deprecated_at_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A setting under its old name is read under the new one, and the log says so."""
+    _rename_port(monkeypatch, tmp_path)
+    monkeypatch.setenv("LAKANA_OLD_PORT", "8766")
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(server_main.uvicorn, "run", lambda app, **kw: calls.append(kw))
+
+    with caplog.at_level(logging.WARNING, logger=server_main.logger.name):
+        server_main.main([])
+
+    assert calls[0]["port"] == 8766
+    [record] = [r for r in caplog.records if getattr(r, "event", None) == "setting_deprecated"]
+    assert record.getMessage() == (
+        'The setting "LAKANA_OLD_PORT" is deprecated since 2026-12-07 and is removed in 1.0.0; '
+        'use "LAKANA_PORT". Its value is read as LAKANA_PORT until then.'
+    )
+
+
+def test_old_and_new_setting_both_set_stop_the_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Two values for one setting: nothing is served, and the message names both names."""
+    _rename_port(monkeypatch, tmp_path)
+    monkeypatch.setenv("LAKANA_OLD_PORT", "8766")
+    monkeypatch.setenv("LAKANA_PORT", "8767")
+    monkeypatch.setattr(server_main.uvicorn, "run", lambda app, **kw: pytest.fail("served"))
+
+    with pytest.raises(SystemExit) as caught:
+        server_main.main([])
+
+    assert caught.value.code == 1
+    assert capsys.readouterr().err == (
+        "lakana-server: LAKANA_OLD_PORT and LAKANA_PORT are both set, to different values. "
+        "LAKANA_OLD_PORT is the old name of LAKANA_PORT: remove LAKANA_OLD_PORT and keep the "
+        "value you want in LAKANA_PORT.\n"
+    )
