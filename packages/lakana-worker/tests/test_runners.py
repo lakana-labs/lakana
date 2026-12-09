@@ -25,10 +25,15 @@ from typing import Any, cast
 import pytest
 
 import lakana_worker.runners as runners_module
+from lakana import runner
 from lakana.runner import TaskDescription, parse_description
+from lakana_core.projects.discovery import DiscoveredAsset
 from lakana_core.projects.history_columns import HistorySpec
+from lakana_core.projects.parse import ParsedAsset, parse_python_asset
+from lakana_core.projects.project_config import AssetDefaults
 from lakana_core.runs.failures import FailureCode
 from lakana_core.secrets.forms import secret_forms
+from lakana_worker.deploy import asset_description_version
 from lakana_worker.processes import remove_private_tree
 from lakana_worker.runners import (
     MAX_ERROR_MESSAGE_CHARS,
@@ -2777,6 +2782,72 @@ def test_the_sdk_parses_a_scoring_description(harness: Harness) -> None:
         "model",
         ("tenure", "plan"),
     )
+
+
+def test_every_description_version_the_harness_reads_has_its_first_release() -> None:
+    assert sorted(runners_module.DESCRIPTION_SINCE) == list(runner.DESCRIPTION_VERSIONS)
+    assert set(runners_module.DESCRIPTION_SINCE.values()) == {"1.0.0"}
+
+
+_SHAPES: list[tuple[str, dict[str, object], int]] = [
+    ('@lakana.asset(inputs={"rows": "gold.c"})', {}, 2),
+    (
+        '@lakana.asset(inputs={"rows": "gold.c"}, write="append", watermark="ts")',
+        {"write": "append", "watermark_column": "ts"},
+        3,
+    ),
+    (
+        '@lakana.asset(inputs={"rows": "gold.c"}, write="merge", key=["id"])',
+        {"write": "merge", "key": ("id",)},
+        3,
+    ),
+    (
+        '@lakana.asset(inputs={"rows": "gold.c"}, connections=["crm-db"])',
+        {"connections": {"crm-db": {}}},
+        3,
+    ),
+    (
+        '@lakana.asset(inputs={"rows": "gold.c"}, write="history", kind="dimension", '
+        'grain="One row per id and version.", key=["id"])',
+        {"write": "history", "key": ("id",), "history": HistorySpec(("id",), None, False)},
+        4,
+    ),
+    (
+        '@lakana.asset(inputs={"train": lakana.training_set(spine="gold.s", features=["gold.f"])})',
+        {"training_sets": _TRAIN},
+        5,
+    ),
+    (
+        '@lakana.asset(inputs={"rows": lakana.batched("gold.c", rows=5000)})',
+        {"batched": {"rows": 5000}},
+        6,
+    ),
+    (
+        '@lakana.asset(inputs={"model": "models.churn", "rows": "gold.c"})',
+        {"input_kinds": {"model": "model", "rows": "table"}},
+        7,
+    ),
+]
+"""Asset shapes, as a deploy parses them and as the task carries them, with their version."""
+
+
+@pytest.mark.parametrize(("decorator", "fields", "version"), _SHAPES)
+def test_the_deploy_and_the_task_pick_the_same_description_version(
+    harness: Harness, decorator: str, fields: dict[str, object], version: int
+) -> None:
+    parameters = "train" if "training_set" in decorator else "rows"
+    if '"model"' in decorator:
+        parameters = "model, rows"
+    first = parameters.split(",")[0]
+    text = f"import lakana\n\n\n{decorator}\ndef score({parameters}):\n    return {first}\n"
+    parsed = parse_python_asset(
+        DiscoveredAsset("assets/gold/score.py", "gold.score", text, "python"), AssetDefaults()
+    )
+    assert isinstance(parsed, ParsedAsset), parsed
+    inputs = dict(parsed.inputs)
+    task = {"inputs": inputs, **fields}
+    assert asset_description_version(parsed, {"models.churn"}) == version
+    assert _description(harness, **task)["version"] == version
 
 
 _CHALLENGER_READ = ScoringSetRead("SELECT 2", ("gold.c", "gold.f", "gold.g"), "model", ("tenure",))

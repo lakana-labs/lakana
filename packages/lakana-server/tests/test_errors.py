@@ -455,6 +455,7 @@ _CODES: dict[str, str] = {
     "lakana_core.secrets.keys.UnwrapError": "internal_error",
     "lakana_core.secrets.uses.SecretBindingRefused": "secret_binding_refused",
     "lakana_core.secrets.uses.SecretUseRefused": "secret_use_refused",
+    "lakana_server.client_version.ClientNewerThanServer": "client_newer_than_server",
     "lakana_server.errors.AppendConcurrencyLimitError": "append_concurrency_limit",
     "lakana_server.errors.AppendReadTimeoutError": "append_read_timeout",
     "lakana_server.errors.ClientDisconnectedError": "client_disconnected",

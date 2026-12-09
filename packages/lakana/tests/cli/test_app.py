@@ -33,6 +33,7 @@ from lakana.errors import (
     InvalidResponse,
     LakanaError,
     NotFound,
+    ServerTooOld,
 )
 
 
@@ -121,6 +122,21 @@ def test_the_json_error_carries_the_code() -> None:
     assert result.exit_code == 6
     assert json.loads(result.stderr) == {
         "error": {"type": "NotFound", "message": "no model yet", "code": "no_model_version_yet"}
+    }
+
+
+def test_server_too_old_exits_16() -> None:
+    """A server older than the CLI exits 16 with its own words, which name the next step."""
+    words = (
+        "This lakana 1.5.0 needs a server running 1.5 or later, and this server runs 1.4.2. "
+        "Upgrade the server, or install lakana 1.4 (`uv tool install 'lakana==1.4.*'`)."
+    )
+    refused = ServerTooOld(words, status=400, code="client_newer_than_server")
+    result = _run(_app_raising(refused), "--output", "json", "boom")
+
+    assert result.exit_code == 16
+    assert json.loads(result.stderr) == {
+        "error": {"type": "ServerTooOld", "message": words, "code": "client_newer_than_server"}
     }
 
 

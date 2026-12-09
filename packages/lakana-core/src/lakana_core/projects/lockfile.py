@@ -85,9 +85,11 @@ def versions_compatible(lock_version: str, platform_version: str) -> bool:
     Returns
     -------
     bool
-        `True` for equal versions, for the same minor version before 1.0,
-        and for the same major version from 1.0. A version that does not
-        start with ``<major>.<minor>`` is compatible only with itself.
+        `True` for equal versions, for the same minor version before 1.0, and from 1.0 for
+        the same major version with a minor no newer than the worker's: a newer worker runs a
+        project locked to an older 1.x, whose harness reads every task description that
+        release's assets need (a deploy checks that, `DESCRIPTION_SINCE` in the worker). A
+        version that does not start with ``<major>.<minor>`` is compatible only with itself.
     """
     if lock_version == platform_version:
         return True
@@ -95,9 +97,79 @@ def versions_compatible(lock_version: str, platform_version: str) -> bool:
     platform = _RELEASE.match(platform_version)
     if locked is None or platform is None:
         return False
-    if int(platform.group(1)) == 0:
-        return (int(locked.group(1)), int(locked.group(2))) == (0, int(platform.group(2)))
-    return int(locked.group(1)) == int(platform.group(1))
+    lock_major, lock_minor = int(locked.group(1)), int(locked.group(2))
+    major, minor = int(platform.group(1)), int(platform.group(2))
+    if major == 0:
+        return (lock_major, lock_minor) == (0, minor)
+    return lock_major == major and lock_minor <= minor
+
+
+def release_minor(version: str) -> tuple[int, int] | None:
+    """Read the ``(major, minor)`` a version starts with.
+
+    Parameters
+    ----------
+    version
+        A version, as a lock or a package's metadata gives it.
+
+    Returns
+    -------
+    tuple of int, or None
+        The two numbers, or `None` when the version does not start with ``<major>.<minor>``.
+    """
+    match = _RELEASE.match(version)
+    return None if match is None else (int(match.group(1)), int(match.group(2)))
+
+
+def _incompatible(locked: str, platform_version: str) -> str:
+    """Say why a locked `lakana` cannot run on this instance, and what to do.
+
+    Parameters
+    ----------
+    locked
+        The version in the lock, already made safe to show.
+    platform_version
+        The worker's version.
+
+    Returns
+    -------
+    str
+        The rule the lock breaks and the next step.
+    """
+    if platform_version.startswith("0."):
+        return "(before 1.0 the minor versions must match); update the dependency and run `uv lock`"
+    lock, platform = release_minor(locked), release_minor(platform_version)
+    if lock is None or platform is None or lock[0] != platform[0]:
+        return "(the major versions must match); update the dependency and run `uv lock`"
+    return (
+        f"(a project may lock an older lakana {platform[0]}.x than the instance, never a newer "
+        f"one); upgrade the instance, or depend on lakana {platform[0]}.{platform[1]} and run "
+        "`uv lock`"
+    )
+
+
+def locked_lakana(lock: bytes | None) -> str | None:
+    """Read the one `lakana` version a lock names.
+
+    Parameters
+    ----------
+    lock
+        `uv.lock`'s bytes, if present.
+
+    Returns
+    -------
+    str or None
+        The version, or `None` when the lock is absent or unreadable, names no `lakana`, names
+        it more than once or without a version: `lockfile_issues` reports each of those.
+    """
+    if lock is None:
+        return None
+    try:
+        parsed = _loads(lock.decode("utf-8"))
+    except UnicodeDecodeError:
+        return None
+    versions = _locked_versions(parsed).get("lakana", []) if parsed is not None else []
+    return versions[0] if len(versions) == 1 else None
 
 
 def _clause_holds(
@@ -1061,17 +1133,12 @@ def lockfile_issues(
             None,
         )
         if refused is not None:
-            rule = (
-                "before 1.0 the minor versions must match"
-                if platform_version.startswith("0.")
-                else "the major versions must match"
-            )
             issues.append(
                 ProjectIssue(
                     LOCK_FILE,
                     None,
                     f"has lakana {_shown(refused)}, but this instance runs {platform_version} "
-                    f"({rule}); update the dependency and run `uv lock`",
+                    + _incompatible(_shown(refused), platform_version),
                 )
             )
     installed = _installed_names(locked)
