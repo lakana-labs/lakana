@@ -35765,6 +35765,81 @@
   },
   "components": {
     "schemas": {
+      "AbTestChangeKind": {
+        "type": "string",
+        "enum": [
+          "started",
+          "share_changed",
+          "ended",
+          "resumed"
+        ],
+        "title": "AbTestChangeKind",
+        "description": "What a deploy did to one model's A/B test.\n\nAn open list (#964): a reader keeps a value it does not know."
+      },
+      "AbTestChangeOut": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model",
+            "description": "The model's dotted name."
+          },
+          "test": {
+            "type": "string",
+            "title": "Test",
+            "description": "The test's name."
+          },
+          "change": {
+            "$ref": "#/components/schemas/AbTestChangeKind",
+            "description": "`started` (no test of this name stood on the model before), `share_changed` (its share changed under the same name), `ended` (it left `lakana.yaml`, was renamed, or its repository was undeployed) or `resumed` (a test of this name stood before and ended: the same groups again); an open list: keep a value you do not know."
+          },
+          "before": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before",
+            "description": "Its arms before, pointer → share in basis points (`1000` is 10 %); null when no test of this name stood."
+          },
+          "after": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After",
+            "description": "Its arms after; null when it ends."
+          },
+          "moved_share": {
+            "type": "integer",
+            "title": "Moved Share",
+            "description": "The share of entities, in basis points, whose arm the change moves, in either direction."
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "test",
+          "change",
+          "before",
+          "after",
+          "moved_share"
+        ],
+        "title": "AbTestChangeOut",
+        "description": "An A/B test of a model that a deploy started, changed, ended or resumed, or a dry run would."
+      },
       "AccessApplyIn": {
         "properties": {
           "file_name": {
@@ -37181,6 +37256,7 @@
           "ARTIFACT_UPLOAD_ABORTED",
           "MODEL_VERSION_ADDED",
           "MODEL_POINTER_MOVED",
+          "MODEL_AB_TEST_CHANGED",
           "CHECK_FAILED",
           "TABLE_ROLLED_BACK",
           "TABLE_KEPT",
@@ -37468,6 +37544,7 @@
           "ARTIFACT_UPLOAD_ABORTED",
           "MODEL_VERSION_ADDED",
           "MODEL_POINTER_MOVED",
+          "MODEL_AB_TEST_CHANGED",
           "CHECK_FAILED",
           "TABLE_ROLLED_BACK",
           "TABLE_KEPT",
@@ -40395,6 +40472,14 @@
             "type": "array",
             "title": "Pointer Moves",
             "description": "The model pointers (`environments.<env>.models.pointers` in `lakana.yaml`) that the deploy or rollback moved, or the dry run would move, in model and pointer order; empty for a run that moved none and a failed run. A move of a model the caller may not read is left out."
+          },
+          "ab_test_changes": {
+            "items": {
+              "$ref": "#/components/schemas/AbTestChangeOut"
+            },
+            "type": "array",
+            "title": "Ab Test Changes",
+            "description": "The A/B tests (`environments.<env>.models.ab_tests` in `lakana.yaml`) that the deploy or rollback started, changed, ended or resumed, or the dry run would, in model order; empty for a run that changed none and a failed run. A change of a model the caller may not read is left out."
           }
         },
         "type": "object",

@@ -15,6 +15,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    PlainSerializer,
     StrictBool,
     field_validator,
 )
@@ -665,6 +666,185 @@ PointerVersion = Annotated[int, Field(strict=True), AfterValidator(_pointer_vers
 ModelPointers = Annotated[dict[PointerName, PointerVersion], AfterValidator(_at_most_16)]
 """One model's pointers: name → version."""
 
+TEST_NAME_PATTERN = re.compile(r"\A[a-z][a-z0-9_]{0,62}\Z")
+"""An A/B test's name: a lowercase letter, then up to 62 lowercase letters, digits and
+underscores."""
+TEST_NAME_RULE = (
+    "is not a test name: use 1 to 63 lowercase letters, digits and underscores, starting with a "
+    "letter, such as `retention_jan`"
+)
+"""What is wrong with a test's name; the issue's location ends with `name`."""
+MAX_SHARE = 5000
+"""The largest share of an arm, in basis points: 50 %."""
+SHARE_PATTERN = re.compile(r"\A(\d{1,3})(?:\.(\d{1,2}))? ?%\Z")
+"""A share as `lakana.yaml` writes it: a percentage with up to two decimals, such as ``10%``."""
+SHARE_FORMAT_RULE = (
+    "is not a share: write a percentage with up to two decimals, such as `10%` or `0.5%`"
+)
+"""What is wrong with a share that is not a percentage."""
+MAX_ARMS = 1
+"""How many arms a test has besides the pointer that scoring assets act on."""
+MAX_TEST_MODELS = 200
+"""The most models ``models.ab_tests`` names in one environment."""
+TOP_LEVEL_AB_TESTS = (
+    "`models.ab_tests` starts an A/B test in one environment, beside the pointers it splits "
+    "between; move it under `environments.<env>.models.ab_tests`."
+)
+"""Why `models.ab_tests` is refused at the top level of `lakana.yaml`."""
+
+
+def _test_name(value: str) -> str:
+    """Refuse a test name outside `TEST_NAME_PATTERN`.
+
+    Parameters
+    ----------
+    value
+        The test's name.
+
+    Returns
+    -------
+    str
+        `value`, unchanged.
+
+    Raises
+    ------
+    ValueError
+        With `TEST_NAME_RULE`.
+    """
+    if TEST_NAME_PATTERN.match(value) is None:
+        raise ValueError(TEST_NAME_RULE)
+    return value
+
+
+def _share(value: object) -> int:
+    """Read an arm's share, such as ``10%``, as basis points.
+
+    Parameters
+    ----------
+    value
+        The share as YAML gave it: a string, since YAML reads ``10%`` as one.
+
+    Returns
+    -------
+    int
+        Basis points, from 1 (0.01 %) to `MAX_SHARE` (50 %).
+
+    Raises
+    ------
+    ValueError
+        With `SHARE_FORMAT_RULE` for a value that is not a percentage (a bare number is refused,
+        so ``10`` is read neither as 10 % nor as 0.1 %); for 0 %, with how a test ends; above
+        50 %, with the hint to promote instead.
+    """
+    found = SHARE_PATTERN.match(value) if isinstance(value, str) else None
+    if found is None:
+        raise ValueError(SHARE_FORMAT_RULE)
+    whole, decimals = found.groups()
+    basis_points = int(whole) * 100 + int((decimals or "0").ljust(2, "0"))
+    if basis_points == 0:
+        raise ValueError(
+            "is 0%; the smallest share is 0.01%, and a test ends when it leaves lakana.yaml"
+        )
+    if basis_points > MAX_SHARE:
+        raise ValueError(
+            "is above 50%; a challenger above 50% is a promotion: move the pointer instead"
+        )
+    return basis_points
+
+
+def share_text(basis_points: int) -> str:
+    """Write a share as `lakana.yaml` does.
+
+    Parameters
+    ----------
+    basis_points
+        The share; 1000 is 10 %.
+
+    Returns
+    -------
+    str
+        ``10%``, ``0.5%``, ``0.01%``: no trailing zeros.
+    """
+    whole, rest = divmod(basis_points, 100)
+    return f"{whole}%" if not rest else f"{whole}.{rest:02d}".rstrip("0") + "%"
+
+
+def _one_arm(value: dict[str, int]) -> dict[str, int]:
+    """Refuse a split without exactly `MAX_ARMS` arms.
+
+    Parameters
+    ----------
+    value
+        Pointer → share.
+
+    Returns
+    -------
+    dict
+        `value`, unchanged.
+
+    Raises
+    ------
+    ValueError
+        Naming the count and the shape of a split.
+    """
+    if len(value) != MAX_ARMS:
+        raise ValueError(
+            f"names {len(value)} arms; an A/B test has one arm besides the pointer that scoring "
+            "assets act on, such as `{challenger: 10%}`"
+        )
+    return value
+
+
+def _at_most_200_tests(value: dict[str, object]) -> dict[str, object]:
+    """Refuse tests of more than `MAX_TEST_MODELS` models.
+
+    Parameters
+    ----------
+    value
+        Model → test.
+
+    Returns
+    -------
+    dict
+        `value`, unchanged.
+
+    Raises
+    ------
+    ValueError
+        Naming the count and the limit.
+    """
+    if len(value) > MAX_TEST_MODELS:
+        raise ValueError(
+            f"names {len(value)} models; A/B tests run on at most {MAX_TEST_MODELS} models in "
+            "one environment"
+        )
+    return value
+
+
+TestName = Annotated[str, AfterValidator(_test_name)]
+"""An A/B test's name, such as ``retention_jan``."""
+Share = Annotated[int, BeforeValidator(_share), PlainSerializer(share_text, return_type=str)]
+"""An arm's share: read from ``10%`` as basis points (1000), written back as ``10%``."""
+
+
+class AbTestConfig(StrictModel):
+    """One A/B test of a model, under ``environments.<env>.models.ab_tests.<model>``.
+
+    Parameters
+    ----------
+    name
+        The test's name. With the model's name it salts the assignment
+        (`lakana_core.ab.assign`): the same name puts each entity in the same arm again, and a
+        new name reshuffles.
+    split
+        The arm: the pointer whose version scores the arm, and the share of entities it takes,
+        from ``0.01%`` to ``50%``, in basis points. Exactly one arm; every other entity is in
+        the arm of the pointer that each scoring asset acts on.
+    """
+
+    name: TestName
+    split: Annotated[dict[PointerName, Share], AfterValidator(_one_arm)]
+
 
 class ModelsConfig(StrictModel):
     """`lakana.yaml`'s `models:` section: what the project trusts when it stores or loads a model.
@@ -683,11 +863,17 @@ class ModelsConfig(StrictModel):
         {"champion": 3, "challenger": 5}}``. Version numbers belong to one environment, so
         only an environment's override sets them (`ProjectConfig` refuses them at the top
         level); a deploy checks them and records every move (`lakana_core.ml.pointers`).
+    ab_tests
+        The A/B test of each model this project trains, per model: ``{"gold.churn_model":
+        AbTestConfig(name="retention_jan", split={"challenger": 1000})}``. Like the pointers, only
+        an environment's override sets them; a deploy checks them and records every change
+        (`lakana_core.ab.tests`).
     """
 
     skops_trusted: Annotated[tuple[TypeName, ...], Field(max_length=MAX_SKOPS_TRUSTED)] = ()
     load_pickle: Annotated[tuple[ModelName, ...], Field(max_length=MAX_LOAD_PICKLE)] = ()
     pointers: Annotated[dict[PointerModel, ModelPointers], AfterValidator(_at_most_200)] = {}
+    ab_tests: Annotated[dict[PointerModel, AbTestConfig], AfterValidator(_at_most_200_tests)] = {}
 
     def is_default(self) -> bool:
         """Say whether the section says nothing.
@@ -695,9 +881,14 @@ class ModelsConfig(StrictModel):
         Returns
         -------
         bool
-            `True` when both lists and the pointers are empty.
+            `True` when both lists, the pointers and the A/B tests are empty.
         """
-        return not self.skops_trusted and not self.load_pickle and not self.pointers
+        return (
+            not self.skops_trusted
+            and not self.load_pickle
+            and not self.pointers
+            and not self.ab_tests
+        )
 
 
 def _cron_syntax(value: str) -> str:
@@ -1198,7 +1389,7 @@ class ProjectConfig(ResolvedProjectConfig):
     @field_validator("models")
     @classmethod
     def _no_top_level_pointers(cls, value: ModelsConfig) -> ModelsConfig:
-        """Refuse `models.pointers` outside an environment.
+        """Refuse `models.pointers` and `models.ab_tests` outside an environment.
 
         Parameters
         ----------
@@ -1213,10 +1404,13 @@ class ProjectConfig(ResolvedProjectConfig):
         Raises
         ------
         ValueError
-            With `TOP_LEVEL_POINTERS`, when it names a pointer.
+            With `TOP_LEVEL_POINTERS`, when it names a pointer; with `TOP_LEVEL_AB_TESTS`, when
+            it names a test.
         """
         if value.pointers:
             raise ValueError(TOP_LEVEL_POINTERS)
+        if value.ab_tests:
+            raise ValueError(TOP_LEVEL_AB_TESTS)
         return value
 
     @field_validator("repo")

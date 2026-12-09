@@ -15,6 +15,7 @@ from lakana_core.ab.assign import (
     SEPARATOR,
     arm_of,
     bucket,
+    duckdb_bucket_sql,
     key_text,
     moved_share,
 )
@@ -155,3 +156,10 @@ def test_moved_share_counts_both_directions() -> None:
     assert moved_share({"challenger": 1000}, {}) == 1000
     assert moved_share({"challenger": 1000}, {"challenger": 1000}) == 0
     assert moved_share({"challenger": 1000}, {"other": 1000}) == 1000
+
+
+def test_the_reference_shows_the_duckdb_expression_as_it_is() -> None:
+    """The models reference prints the expression `duckdb_bucket_sql` writes, word for word."""
+    page = Path(__file__).parents[3] / "docs" / "site" / "reference" / "models.md"
+    expression = duckdb_bucket_sql("gold.churn_model", "retention_jan", ["customer_id"])
+    assert f"`{expression}`" in page.read_text(encoding="utf-8")

@@ -3123,6 +3123,39 @@ artifact lock held inside the first one's commit, in both orders),
 `test_a_rollback_whose_pointers_cannot_be_restored_is_refused_whole`,
 `test_keep_versions_keeps_pointed_versions`, `test_a_pointed_version_cannot_be_deleted_by_hand`.
 
+#### A/B tests
+
+**Declaring and recording them (`lakana_core.ab.tests`, #859).** A test changes which version
+production acts on for a share of entities, so who may start one is the control, as for pointers,
+and it follows the pointers' rules. The worker passes `config.models.ab_tests` of the parsed
+`lakana.yaml` to `record_deploy` and `record_dry_run`, never a manifest a client sends; a rollback
+(`_rollback_tests`) restores the `models.ab_tests` its target's own deploy recorded, through the
+same `_record_tests`, or refuses the whole rollback (`ROLLBACK_AB_TESTS`). `ProjectConfig` refuses
+them at the top level (`TOP_LEVEL_AB_TESTS`), a share above 50 % and more than one arm.
+`DeployService.ab_test_issues` (before the record) and `_record_tests` (in the record's
+transaction, after `_record_pointers`, against the manifest it records) both require the model to
+be trained by a Python asset of the deployed repository and the arm to be a pointer of the same
+`lakana.yaml`; a model the deployer may not read already fails `pointer_issues`, since the arm's
+pointer needs a live version it may read. `_record_pointers` locks the tests' models with the
+pointers' (`also_lock`, one name order). While a test stands under its name, a deploy or rollback
+that moves or removes any pointer of its model is refused (`AB_TEST_POINTER_MOVED`,
+`AB_TEST_OTHER_POINTER_MOVED`): every pointer, not only the arm, since the deploy cannot know which
+one a scoring asset acts on, and that pointer is the test's control. A deploy ends only the tests
+its own repository started (`StandingTest.repository_id`); an undeploy ends them. Every change is
+a row of `ml_ab_tests` (one open row per model, a partial unique index) and a
+`MODEL_AB_TEST_CHANGED` event with the commit, the project version and the principal. A reader of
+a deploy run is shown only the changes of models it may read (`DeployService._view`); the arm
+warning is stored as `{"warning", "tables": [model]}`; `DeployService.job_version` leaves out the
+tests of unreadable models (`hidden_ab_test_models`). The assignment (`lakana_core.ab.assign`) is
+public and needs no secret: anyone who knows an entity's key, the model and the test's name can
+compute its group, as the reference documents; a test is not a way to hide which entities are
+treated differently. Pins: `test_a_test_of_a_model_trained_elsewhere_is_refused`,
+`test_ab_tests_only_under_an_environment`, `test_moving_an_arm_pointer_under_the_same_name_is_refused`,
+`test_moving_the_pointer_scoring_assets_act_on_is_refused`,
+`test_a_rollback_whose_tests_cannot_be_restored_is_refused_whole`,
+`test_another_repositorys_test_is_not_ended`,
+`test_a_reader_who_may_not_read_the_model_is_shown_none_of_its_tests`.
+
 **Reading pointers (`MlModelService.list_pointers`, `get_pointer`, `pointer_history`).** Every read
 of a pointer is per model and goes through `_model_row` first (`READ_TABLE` on the name, 403 with
 one text whether or not the model exists), so a pointer, a move or a missing pointer's 404

@@ -225,6 +225,12 @@ SHOWN_FIELDS: frozenset[str] = frozenset(
         "table_id",
         "target",
         "task_run_id",
+        # an A/B test's name, its arms (pointer -> share in basis points) before and after a
+        # deploy changed it, and the share of entities that changed arm (`MODEL_AB_TEST_CHANGED`)
+        "test",
+        "arms_before",
+        "arms_after",
+        "moved_share",
         "test_id",
         "to",
         "type",

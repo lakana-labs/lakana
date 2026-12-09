@@ -5,6 +5,19 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 What the methods of the client return, and take besides plain values: each class with its fields, by name. Part of the [Python SDK reference](index.md). A class with an import line can be imported by that name, for an annotation or a comparison; one without is read from what a method returns, and its module is not public.
 
+## `AbTestChange`
+
+An A/B test of a model that a deploy started, changed, ended or resumed, or a dry run would.
+
+| Field | Type | Description |
+|---|---|---|
+| `model` | `str` | The model's dotted name. |
+| `test` | `str` | The test's name. |
+| `change` | `str` | ``started``, ``share_changed``, ``ended`` or ``resumed``; an open list, so a value this release does not know is kept as it came. |
+| `before` | `dict[str, int] | None` | Its arms before: pointer → share in basis points (``1000`` is 10 %); `None` when no test of this name stood. |
+| `after` | `dict[str, int] | None` | Its arms after; `None` when the test ends. |
+| `moved_share` | `int` | The share of entities, in basis points, that the change moves to another arm. |
+
 ## `AccessApplyResult`
 
 What an apply of an access file did.
@@ -621,6 +634,7 @@ A deploy, dry run or rollback and its outcome.
 | `commit_subject` | `str | None` | The first line of that commit's message, cut to 200 characters; for a rollback, the one its target was deployed with. `None` before the fetch, for a blank first line, for a deploy from before the server stored it and from a server that predates the field. |
 | `credentials` | `tuple[DeployCredential, ...]` | Each line of the deploy's project files that looked like a credential, excused ones included; empty for a rollback and from a server that predates the check. |
 | `pointer_moves` | `tuple[PointerMove, ...]` | The model pointers the deploy moved, or the dry run would move; empty for a run that moved none and from a server that predates pointers. |
+| `ab_test_changes` | `tuple[AbTestChange, ...]` | The A/B tests the deploy started, changed, ended or resumed, or the dry run would; empty for a run that changed none and from a server that predates A/B tests. |
 
 ## `DeployAccepted`
 

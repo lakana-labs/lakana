@@ -176,7 +176,7 @@ def duckdb_bucket_sql(model: str, test: str, key_columns: Sequence[str]) -> str:
     if not key_columns:
         raise ValueError("A key has at least one column.")
     fields = [
-        _literal(SEPARATOR.join((ASSIGNMENT_PREFIX, model.lower(), test))),
+        *(_literal(text) for text in (ASSIGNMENT_PREFIX, model.lower(), test)),
         *(f"CAST({quote_identifier(column)} AS VARCHAR)" for column in key_columns),
     ]
     text = " || chr(31) || ".join(fields)
@@ -189,7 +189,7 @@ def _literal(text: str) -> str:
     Parameters
     ----------
     text
-        The text; it holds the separator, which DuckDB keeps as it is inside quotes.
+        The text.
 
     Returns
     -------

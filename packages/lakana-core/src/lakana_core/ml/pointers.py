@@ -138,8 +138,8 @@ def moves_from_json(stored: object) -> tuple[PointerMove, ...]:
         try:
             moves.append(
                 PointerMove(
-                    model=_text(entry["model"]),
-                    pointer=_text(entry["pointer"]),
+                    model=stored_name(entry["model"]),
+                    pointer=stored_name(entry["pointer"]),
                     before=_version(entry["from"]),
                     after=_version(entry["to"]),
                     change=PointerChange(entry["change"]),
@@ -150,8 +150,8 @@ def moves_from_json(stored: object) -> tuple[PointerMove, ...]:
     return tuple(moves)
 
 
-def _text(value: object) -> str:
-    """Check a stored name.
+def stored_name(value: object) -> str:
+    """Check a name read back from a stored JSON column.
 
     Parameters
     ----------

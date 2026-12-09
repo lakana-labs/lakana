@@ -1130,6 +1130,86 @@ def test_the_cli_prints_pointer_moves(tmp_path: Path) -> None:
     assert "Model pointers" not in quiet.stdout
 
 
+def _change(change: str, before: int | None, after: int | None, moved: int) -> dict:
+    """Build one A/B test change of `gold.churn` as a deploy answers it.
+
+    Parameters
+    ----------
+    change
+        The change.
+    before
+        The challenger's share before, in basis points; `None` when no test stood.
+    after
+        Its share after; `None` when the test ends.
+    moved
+        The share of entities that change arm.
+
+    Returns
+    -------
+    dict
+        The change.
+    """
+    return {
+        "model": "gold.churn",
+        "test": "retention_jan",
+        "change": change,
+        "before": None if before is None else {"challenger": before},
+        "after": None if after is None else {"challenger": after},
+        "moved_share": moved,
+    }
+
+
+def test_cli_deploy_prints_the_moved_share(tmp_path: Path) -> None:
+    """Each change on stdout with the share of entities it moves; `--output json` keeps the body."""
+    changes = [
+        _change("started", None, 1000, 1000),
+        _change("share_changed", 1000, 2000, 1000),
+        _change("share_changed", 2000, 50, 1950),
+        _change("ended", 50, None, 50),
+        _change("resumed", None, 1250, 1250),
+        _change("paused", 1000, 1000, 0),
+        _change("started", 1000, 2000, 1000),
+    ]
+    result = invoke(
+        make_state(tmp_path, _api(ab_test_changes=changes)),
+        "deploy",
+        "analytics",
+        "--env",
+        "dev",
+        env=_CI,
+    )
+    assert result.exit_code == 0, result.output
+    assert (
+        "A/B tests: "
+        "A/B test `retention_jan` of `gold.churn` starts: challenger 10%; about 10% of entities "
+        "move from the act pointer to challenger. "
+        "A/B test `retention_jan` of `gold.churn`: challenger 10% → 20%; about 10% of entities "
+        "move from the act pointer to challenger. "
+        "A/B test `retention_jan` of `gold.churn`: challenger 20% → 0.5%; about 19.5% of "
+        "entities move from challenger to the act pointer. "
+        "A/B test `retention_jan` of `gold.churn` ends: challenger 0.5%; about 0.5% of entities "
+        "move from challenger back to the act pointer. "
+        "A/B test `retention_jan` of `gold.churn` resumes: challenger 12.5%; about 12.5% of "
+        "entities move from the act pointer to challenger, the same ones as before. "
+        "A/B test `retention_jan` of `gold.churn`: paused; about 0% of entities change arm. "
+        "A/B test `retention_jan` of `gold.churn`: started; about 10% of entities change arm."
+    ) in _plain(result.stdout)
+    shown = invoke(
+        make_state(tmp_path, _api(ab_test_changes=changes)),
+        "--output",
+        "json",
+        "deploy",
+        "analytics",
+        "--env",
+        "dev",
+        env=_CI,
+    )
+    assert shown.exit_code == 0, shown.output
+    assert json.loads(shown.stdout)["ab_test_changes"][1] == changes[1]
+    quiet = invoke(make_state(tmp_path, _api()), "deploy", "analytics", "--env", "dev", env=_CI)
+    assert "A/B tests" not in quiet.stdout
+
+
 def test_a_deploy_whose_jobs_were_all_refused_keeps_the_run_hint(tmp_path: Path) -> None:
     """Nothing started, so the usual hint to run what was deployed stays."""
     refused = [_STARTS[2]]

@@ -272,6 +272,7 @@ These are the open lists most likely to grow, as examples:
 | Notification event types and states | `event` and `state` of a job's notification |
 | Connection kinds | `kind` of a connection |
 | Model formats and input kinds | `format` of a model version; `kind` of each of its `inputs` |
+| A/B test changes | `change` of each of a deploy's `ab_test_changes` (`started`, `share_changed`, `ended`, `resumed` today) |
 | Health signals and their words | `signal` and `state` of a health signal; `state` of a health summary |
 | Needs your attention | `kind` of an item of the home page's attention list |
 | Device sign-in | `state` of a poll of `lakana login --device`'s sign-in |

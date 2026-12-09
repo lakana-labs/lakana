@@ -26,6 +26,7 @@ from lakana_server.api.platform.listing import (
     set_next_cursor,
 )
 from lakana_server.api.platform.schemas import (
+    AbTestChangeOut,
     DeployAccepted,
     DeployCreate,
     DeployCredentialOut,
@@ -140,6 +141,17 @@ def _to_out(view: DeployRunView, actions: Sequence[str] = ()) -> DeployOut:
                 change=move.change,
             )
             for move in view.pointer_moves
+        ],
+        ab_test_changes=[
+            AbTestChangeOut(
+                model=change.model,
+                test=change.test,
+                change=change.change,
+                before=None if change.before is None else dict(change.before),
+                after=None if change.after is None else dict(change.after),
+                moved_share=change.moved_share,
+            )
+            for change in view.ab_test_changes
         ],
     )
 

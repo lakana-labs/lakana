@@ -15,6 +15,7 @@ from lakana._http import (
     route_of_a_newer_server,
 )
 from lakana._models import (
+    AbTestChange,
     Deploy,
     DeployAccepted,
     DeployCredential,
@@ -128,6 +129,17 @@ def deploy_from_json(data: dict[str, Any]) -> Deploy:
                 change=item["change"],
             )
             for item in data.get("pointer_moves", ())
+        ),
+        ab_test_changes=tuple(
+            AbTestChange(
+                model=item["model"],
+                test=item["test"],
+                change=item["change"],
+                before=item.get("before"),
+                after=item.get("after"),
+                moved_share=item["moved_share"],
+            )
+            for item in data.get("ab_test_changes", ())
         ),
     )
 

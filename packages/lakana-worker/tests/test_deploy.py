@@ -57,6 +57,7 @@ from lakana_core.models import (
     EnvironmentDeployment,
     GlossaryTerm,
     JobVersion,
+    MlAbTest,
     MlModelPointer,
     MlModelVersion,
     PackageIndex,
@@ -1898,6 +1899,58 @@ def test_a_deploy_checks_and_records_the_pointers_of_its_lakana_yaml(
     assert version is not None
     assert version.manifest_json["version"] == 17
     assert version.manifest_json["models"]["pointers"] == {"gold.churn": {"champion": 1}}
+
+
+def test_a_deploy_checks_and_records_the_ab_tests_of_its_lakana_yaml(
+    session: Session, principal: PrincipalRef, world: World
+) -> None:
+    """An arm on an unset pointer fails in words; a dry run lists the start, the deploy records."""
+    config = (
+        "repo: analytics\nenvironments:\n  dev:\n    models:\n"
+        "      pointers:\n        gold.churn: {champion: 1, challenger: 2}\n"
+        "      ab_tests:\n        gold.churn: {name: retention_jan, split: {%s: 10%%}}\n"
+    )
+    files = {
+        "assets/gold/churn.py": _TRAINS_PY,
+        "pyproject.toml": _PYPROJECT,
+        "uv.lock": _lock_text(),
+    }
+    commit(world.repo_path, {**files, "lakana.yaml": config % "other"})
+    settings = _python_settings(world)
+    _model_version(session, principal, 1)
+    _model_version(session, principal, 2)
+    run = _submit_and_run(session, principal, world, settings=settings)
+    assert run.status is DeployStatus.FAILED
+    assert run.error_message == (
+        "lakana.yaml: A/B test `retention_jan` of `gold.churn` has the arm `other`, which is not "
+        "a pointer of `gold.churn` in dev; set it under `environments.dev.models.pointers` in the "
+        "same lakana.yaml."
+    )
+    commit(world.repo_path, {"lakana.yaml": config % "challenger"})
+    dry = _submit_and_run(session, principal, world, DeployKind.DRY_RUN, settings=settings)
+    assert (dry.status, dry.error_message) == (DeployStatus.SUCCEEDED, None)
+    started = [
+        {
+            "model": "gold.churn",
+            "test": "retention_jan",
+            "change": "started",
+            "before": None,
+            "after": {"challenger": 1000},
+            "moved_share": 1000,
+        }
+    ]
+    assert dry.ab_test_changes_json == started
+    assert session.scalars(select(MlAbTest)).all() == []
+    run = _submit_and_run(session, principal, world, settings=settings)
+    assert (run.status, run.error_message) == (DeployStatus.SUCCEEDED, None)
+    assert run.ab_test_changes_json == started
+    (row,) = session.scalars(select(MlAbTest)).all()
+    assert (row.name, row.arms, row.commit_sha, row.ended_at) == (
+        "retention_jan",
+        {"challenger": 1000},
+        run.resolved_sha,
+        None,
+    )
 
 
 def test_a_deploy_marks_an_input_that_is_a_catalog_artifact(
