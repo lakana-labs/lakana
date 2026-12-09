@@ -100,26 +100,24 @@ class DriftSubject:
         return f"snapshot {self.snapshot_id}{against}, {self.at}"
 
 
-def _segment(segment: Mapping[str, object] | None) -> str:
+def _segment(segment: Mapping[str, object]) -> str:
     """Write a segment for an alert.
 
     Parameters
     ----------
     segment
-        The segment's columns and values, or `None`.
+        The segment's columns and values.
 
     Returns
     -------
     str
-        `` [horizon 3]``, or nothing without a segment.
+        `` [horizon 3]``.
     """
-    if not segment:
-        return ""
     parts = ", ".join(f"{shown(key)} {shown(str(value))}" for key, value in segment.items())
     return f" [{parts}]"
 
 
-def _head(subject: DriftSubject, column: str) -> str:
+def _head(subject: DriftSubject, column: str, *, segment: bool = True) -> str:
     """Write what drifted, before the values.
 
     Parameters
@@ -128,6 +126,9 @@ def _head(subject: DriftSubject, column: str) -> str:
         What was judged.
     column
         The column.
+    segment
+        Whether to name the segment's values; a value-free alert leaves them out, since they
+        are data.
 
     Returns
     -------
@@ -141,7 +142,8 @@ def _head(subject: DriftSubject, column: str) -> str:
     who = f"{shown(subject.model)} version {subject.version}{pointer}"
     if subject.kind == "prediction":
         earlier = "previous run" if subject.reference == "previous" else "first run"
-        return f"{who}: predictions in {col}{_segment(subject.segment)} drifted from its {earlier}"
+        part = _segment(subject.segment) if segment and subject.segment else ""
+        return f"{who}: predictions in {col}{part} drifted from its {earlier}"
     return f"{who}: feature {col} drifted from its training data"
 
 
@@ -216,11 +218,32 @@ def _values(judgement: Judgement, new: ColumnProfile, reference: ColumnProfile, 
     str
         The values.
     """
+    nulls = (
+        f"null rate {_percent(judgement.null_rate)} %, {usual} "
+        f"{_percent(judgement.usual_null_rate)} %"
+    )
     if judgement.measure != "psi":
-        return (
-            f"null rate {_percent(judgement.null_rate)} %, {usual} "
-            f"{_percent(judgement.usual_null_rate)} %"
-        )
+        return nulls
+    return _value_shift(new, reference, usual) + (f"; {nulls}" if judgement.nulls_fired else "")
+
+
+def _value_shift(new: ColumnProfile, reference: ColumnProfile, usual: str) -> str:
+    """Write the new and the usual values of a column judged by its PSI.
+
+    Parameters
+    ----------
+    new
+        The new column.
+    reference
+        The reference column.
+    usual
+        The word for the reference's values.
+
+    Returns
+    -------
+    str
+        The median and middle 80 % of a ranged column, or the most common value of a category.
+    """
     spread, usual_spread = middle(new), middle(reference)
     if spread is not None and usual_spread is not None:
         low, median, high = (_bound_text(new.kind, v) for v in spread)
@@ -252,10 +275,12 @@ def _measure(judgement: Judgement, threshold: float) -> str:
     str
         ``PSI 0.31, alerts from 0.20`` or the null rate's change.
     """
-    if judgement.measure == "psi" and judgement.psi is not None:
-        return f"PSI {judgement.psi:.2f}, alerts from {threshold:.2f}"
     points = abs(judgement.null_rate - judgement.usual_null_rate) * 100
-    return f"a change of {points:.1f} points, alerts from {NULL_RATE_SHIFT * 100:.1f}"
+    nulls = f"a change of {points:.1f} points, alerts from {NULL_RATE_SHIFT * 100:.1f} points"
+    if judgement.measure == "psi" and judgement.psi is not None:
+        psi = f"PSI {judgement.psi:.2f}, alerts from {threshold:.2f}"
+        return f"{psi}; {nulls}" if judgement.nulls_fired else psi
+    return nulls
 
 
 def drift_alert(
@@ -329,7 +354,8 @@ def value_free_drift_alert(subject: DriftSubject, column: str) -> str:
         )
     kind = "prediction" if subject.kind == "prediction" else "feature"
     return (
-        f"{_head(subject, column)} at run {shown(subject.run_id)} ({subject.at}); "
+        f"{_head(subject, column, segment=False)}; seen in run {shown(subject.run_id)} "
+        f"({subject.at}); "
         f"{_model_command(subject, kind)} shows the usual and new values to readers who may see "
         f"them; {_next_step(subject, column)}"
     )

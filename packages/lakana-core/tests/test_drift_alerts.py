@@ -177,9 +177,9 @@ def test_a_null_rate_alert_reads_new_usual_and_next_step() -> None:
     new = ColumnProfile(name="email", kind="category", rows=1_000, nulls=340, counts_only=True)
     assert _alert(_table(), reference, new) == (
         "gold.orders: drift of email: null rate 34.0 %, usually 2.0 % (a change of 32.0 points, "
-        "alerts from 10.0; snapshot 4711 against snapshot 4690, 03 Nov 06:00 UTC); check the "
-        "source for changed units, meaning or mix of email; if the change is expected, the next "
-        "load is compared with this one"
+        "alerts from 10.0 points; snapshot 4711 against snapshot 4690, 03 Nov 06:00 UTC); "
+        "check the source for changed units, meaning or mix of email; if the change is "
+        "expected, the next load is compared with this one"
     )
 
 
@@ -228,14 +228,14 @@ def test_the_value_free_alert_names_no_value() -> None:
     )
     assert value_free_drift_alert(_model("feature"), "tenure_days") == (
         "gold.churn_model version 3 (champion): feature tenure_days drifted from its training "
-        f"data at run {_RUN} (03 Nov 06:00 UTC); `lakana model drift list gold.churn_model --env "
-        f"prod --run {_RUN} --kind feature` shows the usual and new values to readers who may "
-        "see them; check what fills tenure_days upstream, or train a new version on recent data "
-        "and move the pointer to it"
+        f"data; seen in run {_RUN} (03 Nov 06:00 UTC); `lakana model drift list "
+        f"gold.churn_model --env prod --run {_RUN} --kind feature` shows the usual and new "
+        "values to readers who may see them; check what fills tenure_days upstream, or train a "
+        "new version on recent data and move the pointer to it"
     )
     assert value_free_drift_alert(_model("prediction", {"horizon": 3}), "q50") == (
-        "gold.churn_model version 3 (champion): predictions in q50 [horizon 3] drifted from its "
-        f"first run at run {_RUN} (03 Nov 06:00 UTC); `lakana model drift list gold.churn_model "
+        "gold.churn_model version 3 (champion): predictions in q50 drifted from its first run; "
+        f"seen in run {_RUN} (03 Nov 06:00 UTC); `lakana model drift list gold.churn_model "
         f"--env prod --run {_RUN} --kind prediction` shows the usual and new values to readers "
         f"who may see them; `lakana model drift list gold.churn_model --env prod --run {_RUN} "
         "--kind feature` shows which features moved; train a new version if they did"
@@ -275,5 +275,18 @@ def test_a_prediction_against_the_previous_run_says_so() -> None:
         reference="previous", environment="prod",
     )  # fmt: skip
     assert value_free_drift_alert(subject, "score").startswith(
-        "gold.churn_model version 4: predictions in score drifted from its previous run at run "
+        f"gold.churn_model version 4: predictions in score drifted from its previous run; seen in "
+        f"run {_RUN} ("
+    )
+
+
+def test_when_both_measures_fire_the_alert_gives_both() -> None:
+    reference = _number("amount", 12.0, 18.5, 40.0, nulls=20)
+    new = _number("amount", 30.0, 42.1, 80.0, nulls=400)
+    assert _alert(_table(), reference, new) == (
+        "gold.orders: drift of amount: median 42.1, usually 18.5; middle 80 % 30\N{EN DASH}80, "
+        "usually 12\N{EN DASH}40; null rate 40.0 %, usually 2.0 % (PSI 4.02, alerts from 0.20; "
+        "a change of 38.0 points, alerts from 10.0 points; snapshot 4711 against snapshot 4690, "
+        "03 Nov 06:00 UTC); check the source for changed units, meaning or mix of amount; if the "
+        "change is expected, the next load is compared with this one"
     )
