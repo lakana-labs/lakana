@@ -35,6 +35,7 @@ BASELINE = "scripts/house-rules-baseline.json"
 OPENAPI = "docs/site/reference/openapi.json"
 SDK_SNAPSHOT = "docs/contract/sdk.json"
 CLI_SNAPSHOT = "docs/contract/cli.json"
+REGENERATE = "uv run python scripts/generate_reference.py"
 UPDATE_COMMAND = "uv run python scripts/house_rules.py --update"
 CONVENTIONS = 'docs/agent/conventions.md, "Public surfaces: house rules"'
 
@@ -111,6 +112,8 @@ OTHER_SPELLINGS = {
 """A second spelling of a concept, and the spelling the rule keeps."""
 
 _SNAKE = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$")
+_PATH_PARAMETER = re.compile(r"\{[^}]*\}")
+"""A path parameter; written ``{}`` in every key, as ``openapi_diff.py`` compares paths."""
 _SHORT_FLAG = re.compile(r"^-[^-]")
 _METHODS = ("get", "put", "post", "delete", "patch", "head", "options")
 _POSITIONAL = {"positional or keyword", "positional only"}
@@ -239,6 +242,72 @@ def _answer(document: Json, operation: Json) -> Json | None:
     return None
 
 
+def _array_properties(document: Json, answer: Json) -> list[str]:
+    """Name the properties of an object answer that hold an array.
+
+    Parameters
+    ----------
+    document
+        The OpenAPI document.
+    answer
+        The answer's schema.
+
+    Returns
+    -------
+    list[str]
+        The names, in order.
+    """
+    return [
+        name
+        for name, prop in answer.get("properties", {}).items()
+        if any(branch.get("type") == "array" for branch in _branches(document, prop))
+    ]
+
+
+def _list_shape(
+    document: Json, operation: Json, route: str, query: Mapping[str, Json]
+) -> tuple[bool, bool]:
+    """Tell whether an operation answers a list, and whether in the list shape.
+
+    A list is a bare array, an object with an ``items`` array, or, on a GET, an object that
+    holds an array under the collection's own name (``{"orphans": [...]}`` on ``/orphans``) or
+    holds exactly one array beside a sign of paging (a ``limit`` or ``cursor`` parameter, a
+    ``next_cursor`` or ``has_more`` field). One object with arrays among its fields (a table
+    with its columns, a status with its causes) is not a list.
+
+    Parameters
+    ----------
+    document
+        The OpenAPI document.
+    operation
+        The operation.
+    route
+        ``METHOD /path``, its parameters written ``{}``.
+    query
+        Its query parameters by name.
+
+    Returns
+    -------
+    tuple[bool, bool]
+        Whether it is a list, and whether it answers ``{items, next_cursor}``.
+    """
+    answer = _answer(document, operation)
+    if answer is None:
+        return False, False
+    if answer.get("type") == "array":
+        return True, False
+    properties = answer.get("properties", {})
+    items = properties.get("items")
+    if items is not None and _resolve(document, items).get("type") == "array":
+        return True, "next_cursor" in properties
+    if not route.startswith("GET "):
+        return False, False
+    arrays = _array_properties(document, answer)
+    collection = route.rstrip("/").rsplit("/", 1)[-1].replace("-", "_")
+    paged = bool({"limit", "cursor"} & set(query) or {"next_cursor", "has_more"} & set(properties))
+    return (collection in arrays or (len(arrays) == 1 and paged)), False
+
+
 def _list_violations(document: Json, operation: Json, route: str) -> Iterator[Violation]:
     """Check the list rules of one operation.
 
@@ -249,7 +318,7 @@ def _list_violations(document: Json, operation: Json, route: str) -> Iterator[Vi
     operation
         The operation.
     route
-        ``METHOD /path``.
+        ``METHOD /path``, its parameters written ``{}``.
 
     Yields
     ------
@@ -257,17 +326,9 @@ def _list_violations(document: Json, operation: Json, route: str) -> Iterator[Vi
         Each list rule it breaks.
     """
     query = {p["name"]: p for p in operation.get("parameters", []) if p.get("in") == "query"}
-    answer = _answer(document, operation)
-    is_list = False
-    if answer is not None:
-        items = answer.get("properties", {}).get("items")
-        if answer.get("type") == "array":
-            is_list = True
-            yield Violation("rest-list-shape", route)
-        elif items is not None and _resolve(document, items).get("type") == "array":
-            is_list = True
-            if "next_cursor" not in answer.get("properties", {}):
-                yield Violation("rest-list-shape", route)
+    is_list, shaped = _list_shape(document, operation, route, query)
+    if is_list and not shaped:
+        yield Violation("rest-list-shape", route)
     limit = query.get("limit")
     if is_list:
         if "cursor" not in query:
@@ -311,13 +372,13 @@ def _error_violations(document: Json, operation: Json, route: str) -> Iterator[V
     operation
         The operation.
     route
-        ``METHOD /path``.
+        ``METHOD /path``, its parameters written ``{}``.
 
     Yields
     ------
     Violation
-        One per error schema without a required ``code``, named by the schema (or by the
-        route and status for an inline one).
+        One per error answer without a required ``code``, named by route and status (never by
+        the schema's name, which may change without breaking anything).
     """
     for status, response in operation.get("responses", {}).items():
         if not status.startswith(("4", "5")):
@@ -328,10 +389,7 @@ def _error_violations(document: Json, operation: Json, route: str) -> Iterator[V
         resolved = _resolve(document, schema)
         if "code" in resolved.get("properties", {}) and "code" in resolved.get("required", []):
             continue
-        if "$ref" in schema:
-            yield Violation("rest-error-code", f"schema {str(schema['$ref']).rsplit('/', 1)[-1]}")
-        else:
-            yield Violation("rest-error-code", f"{route} {status}")
+        yield Violation("rest-error-code", f"{route} {status}")
 
 
 def _closed_query_violations(document: Json, operation: Json, route: str) -> Iterator[Violation]:
@@ -358,56 +416,114 @@ def _closed_query_violations(document: Json, operation: Json, route: str) -> Ite
             yield Violation("rest-closed-query-enum", f"{route} ?{parameter['name']}")
 
 
-def _enum_allowed(values: Sequence[Any], schema_name: str | None) -> bool:
+def _enum_allowed(values: Sequence[object]) -> bool:
     """Tell whether an enum's values follow the casing rule.
 
     Parameters
     ----------
     values
         The enum's values.
-    schema_name
-        The component schema the enum is, when it is a whole one.
 
     Returns
     -------
     bool
-        Whether every value is lower snake_case or covered by the upper-case exception.
+        Whether every value is lower snake_case or one of the upper-case families. The named
+        UPPER enums are never reached: `_enums` does not follow a reference to them.
     """
     strings = {v for v in values if isinstance(v, str)}
-    if schema_name in UPPER_ENUMS:
-        return True
     if strings and any(strings <= family for family in UPPER_FAMILIES):
         return True
     return all(_SNAKE.match(v) or v in KEPT_VALUES for v in strings)
 
 
-def _enums(node: object, place: str) -> Iterator[tuple[str, Sequence[object]]]:
-    """Walk a schema for every enum, with the place it is at.
+_NOT_SCHEMAS = {"enum", "const", "default", "example", "examples", "description", "title"}
+
+
+def _enums(
+    document: Json, node: object, place: str, seen: frozenset[str] = frozenset()
+) -> Iterator[tuple[str, Sequence[object]]]:
+    """Walk a schema, references followed, for every enum, with the place it is at.
 
     Parameters
     ----------
+    document
+        The OpenAPI document.
     node
         The schema.
     place
-        Its place so far, such as ``schema Thing``.
+        Its place so far, such as ``GET /api/v1/things/{} 200``.
+    seen
+        The component schemas already on the way here, so a recursive one ends.
 
     Yields
     ------
     tuple[str, Sequence]
-        The place (properties joined with dots) and the enum's values.
+        The place (properties joined with dots, ``[]`` for an array's items) and the values.
+        The place names no component schema, so renaming one moves nothing.
     """
-    if isinstance(node, Mapping):
-        if isinstance(node.get("enum"), list):
-            yield place, node["enum"]
-        for key, child in node.items():
-            if key == "properties" and isinstance(child, Mapping):
-                for name, prop in child.items():
-                    yield from _enums(prop, f"{place}.{name}")
-            elif key != "enum":
-                yield from _enums(child, place)
-    elif isinstance(node, list):
+    if isinstance(node, list):
         for child in node:
-            yield from _enums(child, place)
+            yield from _enums(document, child, place, seen)
+        return
+    if not isinstance(node, Mapping):
+        return
+    if isinstance(node.get("$ref"), str):
+        name = node["$ref"].rsplit("/", 1)[-1]
+        if name not in UPPER_ENUMS and name not in seen:
+            target = document.get("components", {}).get("schemas", {}).get(name, {})
+            yield from _enums(document, target, place, seen | {name})
+        return
+    if isinstance(node.get("enum"), list):
+        yield place, node["enum"]
+    for key, child in node.items():
+        if key == "properties" and isinstance(child, Mapping):
+            for name, prop in child.items():
+                yield from _enums(document, prop, f"{place}.{name}", seen)
+        elif key == "items":
+            yield from _enums(document, child, f"{place}[]", seen)
+        elif key not in _NOT_SCHEMAS:
+            yield from _enums(document, child, place, seen)
+
+
+def _enum_violations(document: Json, operation: Json, route: str) -> Iterator[Violation]:
+    """Check the casing of every value an operation accepts or sends.
+
+    Parameters
+    ----------
+    document
+        The OpenAPI document.
+    operation
+        The operation.
+    route
+        ``METHOD /path``, its parameters written ``{}``.
+
+    Yields
+    ------
+    Violation
+        One per place: ``?name`` for a query parameter, ``body`` for the request, the status
+        for an answer, each followed by the properties that lead to the enum.
+    """
+    places: list[tuple[str, object]] = []
+    path_index = 0
+    for parameter in operation.get("parameters", []):
+        where = parameter.get("in")
+        if where == "query":
+            label = f"?{parameter.get('name')}"
+        elif where == "path":
+            path_index += 1
+            label = f"path parameter {path_index}"
+        else:
+            label = f"{where} {parameter.get('name')}"
+        places.append((f"{route} {label}", parameter.get("schema", {})))
+    for media in operation.get("requestBody", {}).get("content", {}).values():
+        places.append((f"{route} body", media.get("schema", {})))
+    for status, response in operation.get("responses", {}).items():
+        for media in response.get("content", {}).values():
+            places.append((f"{route} {status}", media.get("schema", {})))
+    for start, schema in places:
+        for place, values in _enums(document, schema, start):
+            if not _enum_allowed(values):
+                yield Violation("rest-enum-case", place)
 
 
 def _operations(document: Json) -> Iterator[tuple[str, Json]]:
@@ -421,8 +537,8 @@ def _operations(document: Json) -> Iterator[tuple[str, Json]]:
     Yields
     ------
     tuple[str, Mapping]
-        ``METHOD /path`` and the operation; the Iceberg REST routes (outside ``/api/``) and
-        deprecated operations are left out.
+        ``METHOD /path``, its parameters written ``{}``, and the operation; the Iceberg REST
+        routes (outside ``/api/``) and deprecated operations are left out.
     """
     for path, operations in document.get("paths", {}).items():
         if not path.startswith("/api/"):
@@ -430,11 +546,15 @@ def _operations(document: Json) -> Iterator[tuple[str, Json]]:
         for method in _METHODS:
             operation = operations.get(method)
             if operation is not None and not operation.get("deprecated"):
-                yield f"{method.upper()} {path}", operation
+                yield f"{method.upper()} {_PATH_PARAMETER.sub('{}', path)}", operation
 
 
 def rest_violations(document: Json) -> Iterator[Violation]:
     """Find the places the REST API breaks a house rule.
+
+    Every place is named by route (``METHOD /path``, its parameters written ``{}`` as
+    ``openapi_diff.py`` compares them), so renaming a path parameter or a component schema,
+    neither of them breaking, never moves an entry of the baseline.
 
     Parameters
     ----------
@@ -446,27 +566,18 @@ def rest_violations(document: Json) -> Iterator[Violation]:
     Violation
         Each one, maybe more than once.
     """
-    for name, schema in document.get("components", {}).get("schemas", {}).items():
-        for place, values in _enums(schema, f"schema {name}"):
-            if not _enum_allowed(values, name if place == f"schema {name}" else None):
-                yield Violation("rest-enum-case", place)
     for route, operation in _operations(document):
         yield from _list_violations(document, operation, route)
         if _mentions_next_cursor_header(operation):
             yield Violation("rest-next-cursor-header", route)
         yield from _closed_query_violations(document, operation, route)
         yield from _error_violations(document, operation, route)
+        yield from _enum_violations(document, operation, route)
         if route.startswith("DELETE "):
-            statuses = sorted(s for s in operation.get("responses", {}) if s.startswith("2"))
-            if statuses != ["204"]:
+            responses = operation.get("responses", {})
+            statuses = sorted(s for s in responses if s.startswith("2"))
+            if statuses != ["204"] or responses["204"].get("content"):
                 yield Violation("rest-delete-204", route)
-        for parameter in operation.get("parameters", []):
-            for _place, values in _enums(parameter.get("schema", {}), ""):
-                if not _enum_allowed(values, None):
-                    yield Violation("rest-enum-case", f"{route} ?{parameter.get('name')}")
-        for _place, values in _enums(operation.get("requestBody", {}), ""):
-            if not _enum_allowed(values, None):
-                yield Violation("rest-enum-case", f"{route} body")
 
 
 def sdk_violations(snapshot: Json) -> Iterator[Violation]:
@@ -594,22 +705,34 @@ def render_baseline(found: set[Violation]) -> str:
     return json.dumps(grouped, indent=2, ensure_ascii=False) + "\n"
 
 
-def read_baseline(path: Path) -> set[Violation]:
+def read_baseline(path: Path, name: str | None = None) -> set[Violation]:
     """Read a baseline.
 
     Parameters
     ----------
     path
         Its file.
+    name
+        How a message names the file; defaults to `path`.
 
     Returns
     -------
     set[Violation]
-        Its violations; none when the file does not exist.
+        Its violations.
+
+    Raises
+    ------
+    ValueError
+        When the file is missing or is not a map from known rules to lists of places, with a
+        message that names the file.
     """
-    if not path.exists():
-        return set()
-    grouped = json.loads(path.read_text(encoding="utf-8"))
+    label = name or str(path)
+    grouped = _load(path, label)
+    for rule, places in grouped.items():
+        if rule not in RULES:
+            raise ValueError(f"{label}: {rule!r} is not a rule of scripts/house_rules.py.")
+        if not isinstance(places, list) or not all(isinstance(p, str) for p in places):
+            raise ValueError(f"{label}: the places of {rule!r} are not a list of strings.")
     return {Violation(rule, where) for rule, places in grouped.items() for where in places}
 
 
@@ -669,20 +792,61 @@ def check(
     return problems
 
 
-def _load(path: Path) -> Json:
-    """Read a JSON file.
+def _load(path: Path, name: str) -> Json:
+    """Read a JSON object from a file.
 
     Parameters
     ----------
     path
         The file.
+    name
+        How a message names it.
 
     Returns
     -------
     Mapping
         Its document.
+
+    Raises
+    ------
+    ValueError
+        When the file is missing, is not JSON or holds no JSON object; the message names it.
     """
-    return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ValueError(f"{name}: no such file.") from None
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        raise ValueError(f"{name}: cannot be read as JSON ({error}).") from None
+    if not isinstance(document, dict):
+        raise ValueError(f"{name}: holds no JSON object.")
+    return document
+
+
+def _snapshot(root: Path, name: str) -> Json:
+    """Read a contract snapshot.
+
+    Parameters
+    ----------
+    root
+        The repository's root.
+    name
+        Its path below `root`.
+
+    Returns
+    -------
+    Mapping
+        The snapshot.
+
+    Raises
+    ------
+    ValueError
+        When it has no ``items`` object; the message names it.
+    """
+    document = _load(root / name, name)
+    if not isinstance(document.get("items"), dict):
+        raise ValueError(f'{name}: has no "items" object. Generate it with `{REGENERATE}`.')
+    return document
 
 
 def main(argv: Sequence[str] | None = None, root: Path = ROOT) -> int:
@@ -706,17 +870,23 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT) -> int:
         "--update", action="store_true", help="remove the fixed entries from the baseline"
     )
     args = parser.parse_args(argv)
-    found = violations_in(
-        _load(root / OPENAPI), _load(root / SDK_SNAPSHOT), _load(root / CLI_SNAPSHOT)
-    )
     baseline_path = root / BASELINE
-    baseline = read_baseline(baseline_path)
+    try:
+        found = violations_in(
+            _load(root / OPENAPI, OPENAPI),
+            _snapshot(root, SDK_SNAPSHOT),
+            _snapshot(root, CLI_SNAPSHOT),
+        )
+        baseline = read_baseline(baseline_path, BASELINE)
+        base = None
+        if args.base is not None and Path(args.base).exists():
+            base = read_baseline(Path(args.base), f"{args.base} (the base branch's baseline)")
+    except ValueError as error:
+        print(f"::error::{error}", file=sys.stderr)
+        return 1
     if args.update:
         baseline = shrink(found, baseline)
         baseline_path.write_text(render_baseline(baseline), encoding="utf-8")
-    base = None
-    if args.base is not None and Path(args.base).exists():
-        base = read_baseline(Path(args.base))
     problems = check(found, baseline, base)
     for problem in problems:
         print(f"::error::{problem}", file=sys.stderr)

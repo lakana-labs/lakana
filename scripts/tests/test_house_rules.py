@@ -132,6 +132,43 @@ def test_a_list_limit_with_another_default_or_cap_fails() -> None:
     }
 
 
+def test_a_new_list_under_its_own_name_fails() -> None:
+    """`{"things": [...]}` on `/things` is a list, whatever its key."""
+    answer = {"type": "object", "properties": {"things": {"type": "array"}}}
+    found = _rest({"/api/v1/things": {"get": _get(answer)}})
+    assert found == {
+        Violation("rest-list-shape", "GET /api/v1/things"),
+        Violation("rest-list-cursor", "GET /api/v1/things"),
+        Violation("rest-list-limit", "GET /api/v1/things"),
+    }
+
+
+def test_a_paged_answer_with_one_array_is_a_list() -> None:
+    """One array and a sign of paging (`limit`, `cursor`, `next_cursor`, `has_more`) is a list."""
+    answer = {
+        "type": "object",
+        "properties": {"results": {"type": "array"}, "has_more": {"type": "boolean"}},
+    }
+    found = _rest({"/api/v1/search": {"get": _get(answer)}})
+    assert Violation("rest-list-shape", "GET /api/v1/search") in found
+
+
+def test_an_object_with_an_array_property_is_not_a_list() -> None:
+    """A table with its columns, or a status with its causes, is one object."""
+    table = {
+        "type": "object",
+        "properties": {"name": {"type": "string"}, "columns": {"type": "array"}},
+    }
+    status = {"type": "object", "properties": {"causes": {"type": "array"}}}
+    found = _rest(
+        {
+            "/api/v1/tables/{name}": {"get": _get(table)},
+            "/api/v1/status": {"get": _get(status)},
+        }
+    )
+    assert found == set()
+
+
 def test_a_page_reached_through_a_reference_is_a_list() -> None:
     """The answer's schema is followed through ``$ref``."""
     found = _rest(
@@ -190,11 +227,44 @@ def test_a_new_upper_case_enum_fails() -> None:
             },
         },
     }
-    found = _rest({}, schemas)
-    assert found == {
-        Violation("rest-enum-case", "schema Colour"),
-        Violation("rest-enum-case", "schema Thing.style"),
+    thing = {
+        "type": "object",
+        "properties": {
+            "role": {"$ref": "#/components/schemas/Role"},
+            "colour": {"$ref": "#/components/schemas/Colour"},
+            "thing": {"$ref": "#/components/schemas/Thing"},
+        },
     }
+    found = _rest({"/api/v1/things/{name}": {"get": _get(thing)}}, schemas)
+    assert found == {
+        Violation("rest-enum-case", "GET /api/v1/things/{} 200.colour"),
+        Violation("rest-enum-case", "GET /api/v1/things/{} 200.thing.style"),
+    }
+
+
+def test_an_enum_no_route_uses_is_not_checked() -> None:
+    """Only what a route sends or accepts is a value of the API."""
+    assert _rest({}, {"Colour": {"type": "string", "enum": ["DARK_BLUE"]}}) == set()
+
+
+def test_an_enum_in_a_request_body_is_named_by_its_route() -> None:
+    """A body's enum is placed by route and property, never by the schema's name."""
+    body = {
+        "requestBody": {
+            "content": {
+                "application/json": {"schema": {"$ref": "#/components/schemas/ThingCreate"}}
+            }
+        },
+        "responses": {"201": {"description": "Created"}},
+    }
+    schemas = {
+        "ThingCreate": {
+            "type": "object",
+            "properties": {"kinds": {"type": "array", "items": {"enum": ["sqlite-file"]}}},
+        }
+    }
+    found = _rest({"/api/v1/things": {"post": body}}, schemas)
+    assert found == {Violation("rest-enum-case", "POST /api/v1/things body.kinds[]")}
 
 
 def test_an_enum_of_a_query_parameter_is_named_by_its_route() -> None:
@@ -213,6 +283,20 @@ def test_a_sort_or_order_without_an_enum_fails() -> None:
         {"Order": {"type": "string", "enum": ["asc", "desc"]}},
     )
     assert found == {Violation("rest-closed-query-enum", "GET /api/v1/x ?sort")}
+
+
+def test_a_route_is_keyed_without_the_names_of_its_parameters() -> None:
+    """Renaming a path parameter is not breaking, so it does not move an entry."""
+    deleting = {"responses": {"200": {"description": "OK"}}}
+    found = _rest({"/api/v1/environments/{name}/x/{id}": {"delete": deleting}})
+    assert found == {Violation("rest-delete-204", "DELETE /api/v1/environments/{}/x/{}")}
+
+
+def test_a_delete_whose_204_declares_a_body_fails() -> None:
+    """204 means no body."""
+    deleting = {"responses": {"204": {"content": {"application/json": {"schema": {}}}}}}
+    found = _rest({"/api/v1/a": {"delete": deleting}})
+    assert found == {Violation("rest-delete-204", "DELETE /api/v1/a")}
 
 
 def test_a_delete_that_answers_200_fails() -> None:
@@ -237,7 +321,7 @@ def test_an_error_body_without_a_code_fails() -> None:
         "Invalid": {"properties": {"detail": {}}},
     }
     found = _rest({"/api/v1/x": {"get": operation}}, schemas)
-    assert found == {Violation("rest-error-code", "schema Invalid")}
+    assert found == {Violation("rest-error-code", "GET /api/v1/x 422")}
 
 
 def test_routes_outside_the_platform_api_and_deprecated_ones_are_not_checked() -> None:
@@ -529,6 +613,62 @@ def test_a_baseline_that_grew_past_the_base_branch_s_fails() -> None:
     assert "lakana c get" in problems[0]
     assert "only shrink" in problems[0]
     assert check({old}, {old}, base={old, added}) == []
+
+
+def _write_inputs(root: Path, paths: dict | None = None) -> None:
+    """Write an API and two empty snapshots under `root`.
+
+    Parameters
+    ----------
+    root
+        The scratch repository.
+    paths
+        The API's paths.
+    """
+    (root / "docs/site/reference").mkdir(parents=True, exist_ok=True)
+    (root / "docs/contract").mkdir(parents=True, exist_ok=True)
+    (root / "scripts").mkdir(exist_ok=True)
+    (root / "docs/site/reference/openapi.json").write_text(json.dumps(_api(paths or {})))
+    (root / "docs/contract/sdk.json").write_text(json.dumps({"surface": "sdk", "items": {}}))
+    (root / "docs/contract/cli.json").write_text(json.dumps({"surface": "cli", "items": {}}))
+
+
+def test_renaming_a_path_parameter_passes_against_the_base(tmp_path: Path) -> None:
+    """`/environments/{name}` becoming `/environments/{env}` keeps its baseline entry."""
+    deleting = {"responses": {"200": {"description": "OK"}}}
+    _write_inputs(tmp_path, {"/api/v1/environments/{env}": {"delete": deleting}})
+    known = render_baseline({Violation("rest-delete-204", "DELETE /api/v1/environments/{}")})
+    (tmp_path / BASELINE).write_text(known)
+    base = tmp_path / "base.json"
+    base.write_text(known)
+    assert main(["--update", "--base", str(base)], root=tmp_path) == 0
+    assert (tmp_path / BASELINE).read_text() == known
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("docs/site/reference/openapi.json", None),
+        ("docs/contract/cli.json", "{not json"),
+        (BASELINE, '["a list"]'),
+        (BASELINE, '{"no-such-rule": ["x"]}'),
+    ],
+)
+def test_a_missing_or_malformed_input_is_one_line_naming_the_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str, text: str | None
+) -> None:
+    """No traceback: one `::error::` line that names the file."""
+    _write_inputs(tmp_path)
+    (tmp_path / BASELINE).write_text(render_baseline(set()))
+    if text is None:
+        (tmp_path / name).unlink()
+    else:
+        (tmp_path / name).write_text(text)
+    assert main([], root=tmp_path) == 1
+    lines = capsys.readouterr().err.strip().splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith("::error::")
+    assert name in lines[0]
 
 
 def test_the_command_line_checks_the_committed_files(tmp_path: Path) -> None:

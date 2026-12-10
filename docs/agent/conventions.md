@@ -669,7 +669,22 @@ finds every place that breaks a rule marked *(ratchet)* above, and compares them
 `scripts/house-rules-baseline.json`. It runs in the `conventional` check on every pull request
 and in `scripts/tests/test_house_rules.py`. Only the platform API (`/api/`) is checked, not the
 Iceberg REST routes; a deprecated route, SDK method, command or option is not checked, since it
-is the old form kept working until v1.0.0.
+is the old form kept working until v1.0.0. The SDK rules cover the methods reached through
+`lakana.Client`; the functions of `lakana.ml` and `lakana.ingest` (#1046) and the methods of the
+objects the client returns (`QueryRun.result`, `TableUpload.add`, …) are not checked yet.
+
+Every REST entry is named by route, with path parameters written `{}` as `scripts/openapi_diff.py`
+compares paths (`DELETE /api/v1/environments/{}`), and a value by the route and the properties
+that lead to it (`POST /api/v1/environments/{}/connections body.kind`), never by a component
+schema's name: renaming a path parameter or a schema breaks nothing and moves no entry. The
+named UPPER enums are matched by schema name (`UPPER_ENUMS` in the script), so renaming one of
+those changes that list in the same pull request.
+
+A list is an answer that is a bare array, an object with an `items` array, or, on a GET, an
+object that holds an array under the collection's own name (`{"orphans": [...]}` on `/orphans`)
+or exactly one array beside a sign of paging (a `limit` or `cursor` parameter, a `next_cursor`
+or `has_more` field). One object with arrays among its fields (a table with its columns, the
+status with its causes) is not a list.
 
 A failure names the place, the rule and what the rule asks:
 
