@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from drift_test_helpers import (
+    TRAINING_SQL,
     _clean_snapshot,
     _load,
     _older,
@@ -29,10 +30,19 @@ import lakana_worker.model_drift_phase as model_drift_phase
 import lakana_worker.tasks as tasks_module
 from lakana_core.catalog.metadata import read_metadata
 from lakana_core.drift.profile import Profile, parse_profile
-from lakana_core.drift.queue import CLAIM_SECONDS, MAX_ATTEMPTS, TRAINING, claim_due, model_version
+from lakana_core.drift.queue import (
+    CLAIM_SECONDS,
+    MAX_ATTEMPTS,
+    SCORING,
+    TRAINING,
+    ScoringRead,
+    claim_due,
+    model_version,
+)
 from lakana_core.errors import ValidationError
 from lakana_core.models import (
     DriftProfile,
+    MlDriftResult,
     MlModelVersion,
     Table,
     TableHealthSignal,
@@ -671,3 +681,135 @@ def test_a_pinned_read_reads_only_a_recorded_snapshot_still_in_the_history(world
     assert str(caught.value) == (
         "snapshot 404 of silver.clean is no longer in the table's history; it cannot be read again"
     )
+
+
+def _scoring(
+    world: World, task_run_id: uuid.UUID, pins: dict[str, int] | None
+) -> list[MlDriftResult]:
+    """Queue and profile a scoring run of `silver.m` version 1, with the pins its read recorded.
+
+    Parameters
+    ----------
+    world
+        The world.
+    task_run_id
+        The scoring task run.
+    pins
+        The snapshots the task's read recorded; `None` for a read the task never made.
+
+    Returns
+    -------
+    list of MlDriftResult
+        The results of the run.
+    """
+    read = ScoringRead(
+        parameter="scores", model="silver.m", version=1, pointer="champion", sql=TRAINING_SQL
+    )
+    marks = model_drift_phase.ModelMarks(
+        task_run_id=task_run_id, principal_id=world.admin.id, environment="dev", scoring=(read,)
+    )
+    with world.session() as session:
+        marks(session)
+        if pins is not None:
+            marker = session.scalars(
+                select(DriftProfile).where(
+                    DriftProfile.subject == SCORING, DriftProfile.state == "due"
+                )
+            ).one()
+            marker.read = {**(marker.read or {}), "pins": pins}
+            session.commit()
+        profile_own_markers(session, _engine(world), task_run_id)
+        return list(
+            session.scalars(select(MlDriftResult).where(MlDriftResult.task_run_id == task_run_id))
+        )
+
+
+def test_a_shifted_scoring_set_fires_against_the_training_data(world: World) -> None:
+    """The worker reads the scoring set again at the read's snapshots and judges each feature."""
+    task = _load(world)
+    _queue_and_profile(world, _trained(world, task))
+    with world.session() as session:
+        trained_at = _clean_snapshot(session)
+    (same,) = _scoring(world, task, {"silver.clean": trained_at})
+    assert (same.kind, same.column_name, same.state, same.pointer) == (
+        "feature",
+        "amount",
+        "ok",
+        "champion",
+    )
+    shifted = _load(world, scale=10.0)
+    with world.session() as session:
+        now = _clean_snapshot(session)
+    (moved,) = _scoring(world, shifted, {"silver.clean": now})
+    assert (moved.state, moved.snapshots, moved.run_id != same.run_id) == (
+        "fired",
+        {"silver.clean": now},
+        True,
+    )
+
+
+def test_a_read_the_harness_did_not_make_says_not_read(world: World) -> None:
+    """A scoring set the task never read has nothing to read again: no_metrics, not_read."""
+    task = _load(world)
+    _queue_and_profile(world, _trained(world, task))
+    (result,) = _scoring(world, task, None)
+    assert (result.column_name, result.state, result.observed) == (
+        "amount",
+        "no_metrics",
+        {"reason": "not_read"},
+    )
+    with world.session() as session:
+        marker = session.scalars(select(DriftProfile).where(DriftProfile.subject == SCORING)).one()
+        assert (marker.state, marker.read) == ("failed", None)
+
+
+def test_a_failed_scoring_profile_says_so_per_feature(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A scoring profile that fails for good says no_metrics with the reason for each feature."""
+    task = _load(world)
+    _queue_and_profile(world, _trained(world, task))
+    monkeypatch.setattr(model_drift_phase, "execute_query", _raise)
+    with world.session() as session:
+        pins = {"silver.clean": _clean_snapshot(session)}
+        session.execute(update(DriftProfile).values(attempts=MAX_ATTEMPTS - 1))
+        session.commit()
+    assert _scoring(world, task, pins) == []
+    with world.session() as session:
+        session.execute(
+            update(DriftProfile)
+            .where(DriftProfile.subject == SCORING)
+            .values(
+                attempts=MAX_ATTEMPTS,
+                claimed_at=datetime.now(UTC) - timedelta(seconds=CLAIM_SECONDS + 5),
+            )
+        )
+        session.commit()
+        sweep_drift(session, _engine(world), should_stop=lambda: False)
+        (result,) = session.scalars(select(MlDriftResult))
+    assert (result.state, result.observed) == ("no_metrics", {"reason": "error"})
+
+
+def test_a_successful_attempt_queues_its_model_profiles_after_its_outcome(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The marks run once the success is recorded, and its worker profiles what they queued."""
+    task = _load(world)
+    marks = _trained(world, task)
+    seen: list[TaskStatus] = []
+    dispatch = tasks_module._dispatch
+
+    def with_marks(*args: object, **kwargs: object) -> object:
+        outcome = dispatch(*args, **kwargs)  # ty: ignore[invalid-argument-type]
+
+        def queue(session: Session) -> None:
+            current = _task(world, "silver.clean")
+            seen.append(current.status)
+            dataclasses.replace(marks, task_run_id=current.id)(session)
+
+        return None if outcome is None else dataclasses.replace(outcome, drift_marks=queue)
+
+    monkeypatch.setattr(tasks_module, "_dispatch", with_marks)
+    _load(world)
+    assert seen == [TaskStatus.SUCCEEDED]
+    assert _training(world).state == "done"

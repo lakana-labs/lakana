@@ -31,8 +31,11 @@ from sqlalchemy.orm import Session
 from lakana_core.auth import PrincipalRef
 from lakana_core.config import QueryLimitsConfig
 from lakana_core.db import db_now
+from lakana_core.drift.model_drift import FEATURE, NOT_READ, judge_features, unjudged
+from lakana_core.drift.notify import queue_drift_notifications
 from lakana_core.drift.profile import MAX_PROFILE_COLUMNS, Profile, kind_of
 from lakana_core.drift.queue import (
+    TRAINING,
     ScoringRead,
     features_of,
     finish_profile,
@@ -40,7 +43,7 @@ from lakana_core.drift.queue import (
     mark_training_due,
     model_version,
 )
-from lakana_core.models import Environment, MlModelVersion, Principal, TaskRun
+from lakana_core.models import Environment, MlDriftResult, MlModelVersion, Principal, TaskRun
 from lakana_worker.executor import describe_query, execute_query
 from lakana_worker.pipeline import prepare_pinned_read
 from lakana_worker.profiles import ProfileRead, profile_sql, profiles_from_rows
@@ -263,6 +266,76 @@ def handle_training(session: Session, engine: RunEngine, row: DriftProfile, atte
     finish_profile(session, row, profiles[()], failed=False, now=db_now(session), attempt=attempt)
 
 
+def _record(
+    session: Session, results: Sequence[MlDriftResult], *, environment_id: uuid.UUID
+) -> None:
+    """Add a profile's results and the messages of those that fired; the caller commits.
+
+    Parameters
+    ----------
+    session
+        Database session; the marker is finished.
+    results
+        The results.
+    environment_id
+        The environment.
+    """
+    session.add_all(results)
+    session.flush()
+    session.add_all(
+        queue_drift_notifications(
+            session, environment_id=environment_id, results=results, now=db_now(session)
+        )
+    )
+
+
+def _columns(row: DriftProfile) -> list[str]:
+    """Name the columns a model marker profiles.
+
+    Parameters
+    ----------
+    row
+        The marker, with its read.
+
+    Returns
+    -------
+    list of str
+        The read's columns.
+    """
+    return [str(name) for name in (row.read or {}).get("columns") or ()]
+
+
+def handle_scoring(session: Session, engine: RunEngine, row: DriftProfile, attempt: int) -> None:
+    """Profile a scoring set for one version and judge its features against the training data.
+
+    Parameters
+    ----------
+    session
+        Database session; the caller commits.
+    engine
+        The run engine.
+    row
+        The claimed scoring marker.
+    attempt
+        The marker's attempts when it was claimed.
+    """
+    version = session.get(MlModelVersion, row.model_version_id)
+    assert version is not None  # nosec B101 -- the marker goes with its version
+    read = row.read or {}
+    if read.get("pins") is None:
+        # The task never ran this scoring set's read: there is nothing to read again.
+        now = db_now(session)
+        results = unjudged(row, version, _columns(row), kind=FEATURE, reason=NOT_READ, now=now)
+        if finish_profile(session, row, None, failed=True, now=now, attempt=attempt):
+            _record(session, results, environment_id=row.environment_id)
+        return
+    _, profiles = read_profiles(session, engine, row, _features_read(version, read))
+    now = db_now(session)
+    results = judge_features(session, row, profiles[()], now=now)
+    if finish_profile(session, row, profiles[()], failed=False, now=now, attempt=attempt):
+        _record(session, results, environment_id=row.environment_id)
+
+
 def handle_model_marker(
     session: Session, engine: RunEngine, row: DriftProfile, attempt: int
 ) -> None:
@@ -284,7 +357,10 @@ def handle_model_marker(
     Exception
         Whatever the read raised; the caller tries again or fails the marker.
     """
-    handle_training(session, engine, row, attempt)
+    if row.subject == TRAINING:
+        handle_training(session, engine, row, attempt)
+    else:
+        handle_scoring(session, engine, row, attempt)
 
 
 def fail_model_marker(
@@ -293,7 +369,8 @@ def fail_model_marker(
     """Fail a model marker for good, if the claim is still held; the caller commits.
 
     A failed training profile leaves the version usable: its scoring runs say
-    ``no_training_profile``.
+    ``no_training_profile``. A failed scoring profile says ``no_metrics`` with the reason for
+    each feature.
 
     Parameters
     ----------
@@ -306,10 +383,16 @@ def fail_model_marker(
     attempt
         The marker's attempts when it was claimed.
     reason
-        Why it failed.
+        Why it failed: ``error``, or ``unreadable`` when the last attempt ran out of time.
     """
-    del reason
-    finish_profile(session, row, None, failed=True, now=now, attempt=attempt)
+    version = session.get(MlModelVersion, row.model_version_id)
+    results = (
+        []
+        if row.subject == TRAINING or version is None
+        else unjudged(row, version, _columns(row), kind=FEATURE, reason=reason, now=now)
+    )
+    if finish_profile(session, row, None, failed=True, now=now, attempt=attempt):
+        _record(session, results, environment_id=row.environment_id)
 
 
 @dataclass(frozen=True, kw_only=True)

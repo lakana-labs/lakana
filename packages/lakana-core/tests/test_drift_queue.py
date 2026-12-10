@@ -18,6 +18,7 @@ from health_test_helpers import (
     _table_id,
     health_catalog,
 )
+from model_drift_test_helpers import attempt_read
 from pyiceberg.table.snapshots import Operation, Snapshot, Summary
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -27,11 +28,14 @@ from lakana_core.catalog.service import CatalogService
 from lakana_core.drift.profile import ColumnProfile, Profile
 from lakana_core.drift.queue import (
     CLAIM_SECONDS,
+    SCORING,
     TRAINING,
+    ScoringRead,
     claim_due,
     features_of,
     finish_profile,
     forget_references,
+    mark_scoring_due,
     mark_table_due,
     mark_training_due,
 )
@@ -374,3 +378,52 @@ def test_features_of_a_restricted_table_are_counts_only(
     assert features_of(version, []) == []
     version.training_json = [{"spine": "gold.s"}]
     assert features_of(version, ["gold.x"]) == ["revenue", "tenure_days"]
+
+
+def test_a_scoring_read_is_pinned_at_the_attempts_own_read(
+    catalog: CatalogService, session: Session, principal: PrincipalRef
+) -> None:
+    """The pins come from the attempt's read of exactly that SQL; a policy on it counts."""
+    version = _version(session)
+    task = python_task_run(session, principal.id, asset="gold.scores")
+    sql = "SELECT * FROM gold.s"
+    attempt_read(session, principal.id, task, sql, {"gold.s": 21, "gold.f": 22}, ["gold.f"])
+    attempt_read(session, principal.id, task, "SELECT 2", {"gold.s": 9})
+    read = ScoringRead(parameter="scores", model="gold.m", version=1, pointer="champion", sql=sql)
+    (row,) = mark_scoring_due(
+        session, task_run=task, reads=[read], principal_id=principal.id, now=_NOW
+    )
+    assert (row.subject, row.parameter, row.model_version_id) == (SCORING, "scores", version.id)
+    assert row.read == {
+        "sql": sql,
+        "pins": {"gold.s": 21, "gold.f": 22},
+        "principal_id": str(principal.id),
+        "columns": ["revenue", "tenure_days"],
+        "counts_only": ["revenue"],
+        "model": "gold.m",
+        "pointer": "champion",
+    }
+    unread = dataclasses.replace(read, sql="SELECT 3")
+    (row,) = mark_scoring_due(
+        session, task_run=task, reads=[unread], principal_id=principal.id, now=_NOW
+    )
+    assert row.read is not None and row.read["pins"] is None
+
+
+def test_drift_false_profiles_nothing(
+    catalog: CatalogService, session: Session, principal: PrincipalRef
+) -> None:
+    """`scoring_set(drift=False)` queues nothing; nor does a version without a record."""
+    _version(session)
+    task = python_task_run(session, principal.id, asset="gold.scores")
+    off = ScoringRead(
+        parameter="scores", model="gold.m", version=1, pointer=None, sql="S", drift=False
+    )
+    gone = dataclasses.replace(off, version=7, drift=True)
+    unknown = dataclasses.replace(off, model="gold.nothing", drift=True)
+    assert (
+        mark_scoring_due(
+            session, task_run=task, reads=[off, gone, unknown], principal_id=principal.id, now=_NOW
+        )
+        == []
+    )
