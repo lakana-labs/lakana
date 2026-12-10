@@ -454,7 +454,8 @@ def training_reads(version: MlModelVersion) -> dict[str, str]:
 
     The record's training sets are those of the deployed project version, their feature
     tables' columns those the training reads took (`MlModelService.commit_model` checks both),
-    so this is the read the training task was given.
+    so this reads what the training task was given: the same rows and columns, and so the same
+    profile, though its joins may come in another order than the task's own SQL.
 
     Parameters
     ----------

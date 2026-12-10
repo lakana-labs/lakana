@@ -57,10 +57,12 @@ from lakana_core.policy.column_masks import ColumnMaskService
 from lakana_core.policy.row_filters import RowFilterService
 from lakana_core.projects.drift import DriftConfig, entry_drift
 from lakana_core.runs.selection import Selection
+from lakana_core.runs.store import scheduler_tick
 from lakana_core.storage.resolver import StorageResolver
-from lakana_worker.activity import ACTIVITY
+from lakana_worker.activity import ACTIVITY, Activity, TaskClaim
 from lakana_worker.drift_phase import profile_own_markers
 from lakana_worker.drift_sweep import sweep_drift
+from lakana_worker.memory import Limit, record_memory_failure
 from lakana_worker.pipeline import _pinned_snapshot
 from lakana_worker.tasks import run_claimed
 
@@ -928,10 +930,15 @@ def test_a_worker_that_dies_after_the_outcome_leaves_the_marks_to_the_sweep(
         assert marker.state == "due"
 
 
-def test_a_stopping_worker_queues_no_marks_and_records_nothing(
+def test_a_stopping_worker_queues_no_marks_and_its_retry_does(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The watchdog records a stopping worker's attempt as failed; its retry queues the marks."""
+    """The watchdog records a stopping worker's attempt as failed; its retry queues the marks.
+
+    Only Python tasks carry marks, and a Python task has no write run (`TaskRun.query_run_id`):
+    the stop never records its attempt a success (`record_attempt`'s `on_committed` needs the
+    write run's evidence), so it queues nothing and the retry, which succeeds, queues them.
+    """
     _queue_and_profile(world, _trained(world, _load(world)))
     seen: list[TaskStatus] = []
     dispatch = _scoring_marks(world, seen)
@@ -944,8 +951,9 @@ def test_a_stopping_worker_queues_no_marks_and_records_nothing(
     monkeypatch.setattr(tasks_module, "_dispatch", stopping)
     world.set_manifest(_entry("silver.clean", "SELECT 1 AS id, 1.0::DOUBLE AS amount"))
     _start(world, Selection(patterns=("silver.clean",)))
+    claimed = _claim(world)
     try:
-        run_claimed(_engine(world), _claim(world))
+        run_claimed(_engine(world), claimed)
     finally:
         ACTIVITY.stopping = False
     assert seen == []
@@ -954,6 +962,37 @@ def test_a_stopping_worker_queues_no_marks_and_records_nothing(
         assert (
             session.scalars(select(DriftProfile).where(DriftProfile.subject == SCORING)).all() == []
         )
+        # As a Python task: no write run.
+        session.execute(
+            update(TaskRun).where(TaskRun.id == claimed.task_run_id).values(query_run_id=None)
+        )
+        session.commit()
+    record_memory_failure(
+        world.session,
+        Limit(4 * 1024**3, "4GB", "x"),
+        lambda: 0.5,
+        "w1",
+        Activity(),
+        earlier_tasks=(TaskClaim(claimed.task_run_id, "w1", claimed.claim),),
+    )
+    assert _task(world, "silver.clean").status is TaskStatus.PENDING
+    with world.session() as session:
+        assert (
+            session.scalars(select(DriftProfile).where(DriftProfile.subject == SCORING)).all() == []
+        )
+        session.execute(
+            update(TaskRun)
+            .where(TaskRun.id == claimed.task_run_id)
+            .values(next_attempt_at=datetime.now(UTC) - timedelta(seconds=1))
+        )
+        session.commit()
+        scheduler_tick(session, datetime.now(UTC), lambda: 0.5)
+    monkeypatch.setattr(tasks_module, "_dispatch", dispatch)
+    run_claimed(_engine(world), _claim(world))
+    assert seen == [TaskStatus.RUNNING]
+    with world.session() as session:
+        marker = session.scalars(select(DriftProfile).where(DriftProfile.subject == SCORING)).one()
+        assert marker.task_run_id == claimed.task_run_id
 
 
 _SCORED_AT = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)

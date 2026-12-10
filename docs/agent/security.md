@@ -1387,7 +1387,10 @@ asset, like `health`. `ml_drift_results` have no read route in this PR; PR E add
 rolls back and logs any error (`test_queueing_a_models_profiles_never_raises`): the scoring and
 prediction markers commit with the success or not at all
 (`test_a_worker_that_dies_after_the_outcome_leaves_the_marks_to_the_sweep`); an attempt whose
-outcome is dropped is retried and queues them then. The profiles follow the table markers'
+outcome is dropped is retried and queues them then. The memory stop records attempts itself and
+queues no marks, and needs none: marks come only from Python tasks, which have no write run, so
+`record_attempt`'s `on_committed` never turns their stopped attempt into a success; it is a
+failure and the retry queues them (`test_a_stopping_worker_queues_no_marks_and_its_retry_does`). The profiles follow the table markers'
 attempts, claims and sweep. Results are filed per scoring asset (`table_id`) and scoring set, and
 a prediction column is compared only with the same asset's runs. Retention:
 `health_sweep._delete_old_model_drift` deletes results and scoring and prediction profiles past
