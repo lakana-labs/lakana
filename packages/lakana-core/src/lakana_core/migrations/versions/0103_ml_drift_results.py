@@ -1,8 +1,8 @@
 """ml_drift_results and notification_deliveries.ml_drift_result_id: model drift (#341).
 
-- `ml_drift_results`: one row per model version, scoring run, kind (``feature`` or
-  ``prediction``), column and segment: how the run's data compares with the version's training
-  data or its earlier predictions, and the snapshots it read.
+- `ml_drift_results`: one row per model version, scoring run, scoring asset, scoring set, kind
+  (``feature`` or ``prediction``), column and segment: how the run's data compares with the
+  version's training data or its earlier predictions, and the snapshots it read.
 - `notification_deliveries.ml_drift_result_id`: the fired result a ``drift`` message tells of,
   unique per job.
 
@@ -39,6 +39,8 @@ def upgrade() -> None:
         sa.Column("pointer", sa.String(length=32), nullable=True),
         sa.Column("run_id", sa.Uuid(), nullable=False),
         sa.Column("task_run_id", sa.Uuid(), nullable=False),
+        sa.Column("table_id", sa.Uuid(), nullable=True),
+        sa.Column("scoring_set", sa.String(length=1024), nullable=True),
         sa.Column("kind", sa.String(length=16), nullable=False),
         sa.Column("column_name", sa.String(length=1024), nullable=False),
         sa.Column("segment", sa.JSON(), nullable=True),
@@ -59,6 +61,12 @@ def upgrade() -> None:
             ["artifact_id"],
             ["tables.id"],
             name=op.f("fk_ml_drift_results_artifact_id_tables"),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["table_id"],
+            ["tables.id"],
+            name=op.f("fk_ml_drift_results_table_id_tables"),
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(

@@ -37,6 +37,7 @@ from lakana_core.auth import (
 )
 from lakana_core.catalog.json_schema import ColumnSpec
 from lakana_core.catalog.service import CatalogService
+from lakana_core.drift.queue import TRAINING
 from lakana_core.errors import (
     ConflictError,
     NotFoundError,
@@ -68,6 +69,7 @@ from lakana_core.models import (
     ArtifactVersion,
     AuditEvent,
     AuditEventType,
+    DriftProfile,
     Environment,
     LineageEdge,
     MlModelPointer,
@@ -78,6 +80,7 @@ from lakana_core.models import (
 )
 from lakana_core.models.query_run import QueryOrigin, QueryRunStatus, WriteMode
 from lakana_core.pagination import PAGE_LIMIT_MAX
+from lakana_core.projects.point_in_time import FeatureJoin, point_in_time_sql
 from lakana_core.storage.resolver import StorageResolver
 
 _FILES = {"model.pkl": b"\x80\x04K\x01."}
@@ -527,6 +530,45 @@ def test_a_model_task_stores_a_version_with_its_record(
         "principal": principal.name,
     }
     assert added.occurred_at <= model_added.occurred_at
+
+
+def test_a_stored_version_queues_its_training_profile_with_it(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """The version's commit queues one due training profile per training set, from its record."""
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    upload_id = _upload(artifacts, trainer.actor)
+    result = models.commit_model(trainer.actor, ARTIFACT_REF, upload_id, _record(trainer))
+    (row,) = session.scalars(select(DriftProfile)).all()
+    assert (row.subject, row.state, row.parameter) == (TRAINING, "due", "train")
+    assert (row.model_version_id, row.task_run_id) == (result.model.id, trainer.task.id)
+    assert row.read == {
+        "sql": point_in_time_sql(
+            "silver.customers",
+            "as_of",
+            [
+                FeatureJoin("gold.usage", ("customer_id",), "day", ("minutes",)),
+                FeatureJoin("gold.base", ("customer_id",), None, ("plan",)),
+            ],
+        ),
+        "pins": {"silver.customers": 11, "gold.usage": 22, "gold.base": 33},
+        "principal_id": str(trainer.actor.id),
+        "columns": ["minutes"],
+        "restricted": ["gold.base"],
+    }
+
+
+def test_a_refused_commit_queues_no_training_profile(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """The profile is queued in the version's transaction: no version, no profile."""
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    upload_id = _upload(artifacts, trainer.actor)
+    with pytest.raises(PermissionDenied):
+        models.commit_model(principal, ARTIFACT_REF, upload_id, _record(trainer))
+    assert session.scalars(select(DriftProfile)).all() == []
 
 
 def test_runs_code_is_the_servers_word(

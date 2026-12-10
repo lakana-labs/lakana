@@ -73,10 +73,32 @@ def _key(result: MlDriftResult) -> tuple[object, ...]:
     Returns
     -------
     tuple
-        Version, kind, column and segment (as sorted pairs).
+        Version, scoring asset's table, scoring set, kind, column and segment (as sorted pairs).
     """
     segment = tuple(sorted((result.segment or {}).items(), key=repr))
-    return (result.model_version_id, result.kind, result.column_name, repr(segment))
+    return (*_column(result), repr(segment))
+
+
+def _column(result: MlDriftResult) -> tuple[object, ...]:
+    """Name the column a result judges, in its version, scoring asset and scoring set.
+
+    Parameters
+    ----------
+    result
+        The result.
+
+    Returns
+    -------
+    tuple
+        Version, scoring asset's table, scoring set, kind and column.
+    """
+    return (
+        result.model_version_id,
+        result.table_id,
+        result.scoring_set,
+        result.kind,
+        result.column_name,
+    )
 
 
 def _still_fired(session: Session, fired: Sequence[MlDriftResult]) -> set[tuple[object, ...]]:
@@ -96,8 +118,8 @@ def _still_fired(session: Session, fired: Sequence[MlDriftResult]) -> set[tuple[
     """
     own = [result.id for result in fired]
     still = set()
-    for version_id, kind, column in sorted(
-        {(r.model_version_id, r.kind, r.column_name) for r in fired}, key=repr
+    for version_id, table_id, scoring_set, kind, column in sorted(
+        {_column(r) for r in fired}, key=repr
     ):
         earlier = session.scalars(
             select(MlDriftResult)
@@ -105,6 +127,12 @@ def _still_fired(session: Session, fired: Sequence[MlDriftResult]) -> set[tuple[
                 MlDriftResult.model_version_id == version_id,
                 MlDriftResult.kind == kind,
                 MlDriftResult.column_name == column,
+                MlDriftResult.table_id.is_(None)
+                if table_id is None
+                else MlDriftResult.table_id == table_id,
+                MlDriftResult.scoring_set.is_(None)
+                if scoring_set is None
+                else MlDriftResult.scoring_set == scoring_set,
                 MlDriftResult.id.not_in(own),
             )
             .order_by(MlDriftResult.observed_at.desc(), MlDriftResult.id.desc())
@@ -180,7 +208,7 @@ def queue_drift_notifications(
                 continue
             if values_withheld(session, result):
                 # Without values the segments of a column read the same: tell the column once.
-                column = (result.model_version_id, result.kind, result.column_name)
+                column = _column(result)
                 if column in told:
                     continue
                 told.add(column)

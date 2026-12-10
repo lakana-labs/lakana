@@ -1482,16 +1482,14 @@ def _prediction_marks(prepared: _Prepared, snapshot_id: int | None) -> Predictio
 
 
 def _model_marks(
-    claimed: ClaimedTask,
-    prepared: _Prepared,
-    version: int | None = None,
-    snapshot_id: int | None = None,
+    claimed: ClaimedTask, prepared: _Prepared, snapshot_id: int | None = None
 ) -> ModelMarks | None:
     """Build what queues a successful attempt's model drift profiles (#341), if it has any.
 
-    A model asset profiles each training set of the version it stored; an asset with scoring
-    sets profiles each scoring set for each version it scored. Only the worker's own SQL is
-    named, never anything the task sent.
+    An asset with scoring sets profiles each scoring set for each version it scored, and one
+    whose `drift:` watches its predictions profiles them. Only the worker's own SQL is named,
+    never anything the task sent. A model version's training profiles are queued with the
+    version (`lakana_core.ml.service.MlModelService.commit_model`).
 
     Parameters
     ----------
@@ -1499,21 +1497,14 @@ def _model_marks(
         The claim.
     prepared
         The prepared attempt.
-    version
-        The version a model asset stored.
     snapshot_id
         The snapshot a table asset's write made.
 
     Returns
     -------
     ModelMarks or None
-        `None` when the attempt neither trained nor scored a model.
+        `None` when the attempt scored no model.
     """
-    training = (
-        {parameter: read.sql for parameter, read in prepared.training_sets.items()}
-        if prepared.output == "model" and version is not None
-        else {}
-    )
     scoring: list[ScoringRead] = []
     for parameter, read in prepared.scoring_sets.items():
         model = prepared.inputs.get(read.model)
@@ -1528,21 +1519,20 @@ def _model_marks(
                 pointer=pointed.get(number),
                 sql=each.sql,
                 drift=read.drift,
+                tables=each.tables,
             )
             for number, each in sorted(by_version.items())
             if model is not None
         ]
     predictions = _prediction_marks(prepared, snapshot_id)
-    if not training and not scoring and predictions is None:
+    if not scoring and predictions is None:
         return None
     return ModelMarks(
         task_run_id=claimed.task_run_id,
         principal_id=prepared.principal.id,
         environment=prepared.environment,
-        model=prepared.ref.dotted() if training else None,
-        training=training,
+        asset=prepared.ref.dotted(),
         scoring=tuple(scoring),
-        artifact_version=version if training else None,
         predictions=predictions,
     )
 
@@ -2295,7 +2285,7 @@ class PythonRuntime:
                     None,
                     None,
                     artifact_version=version,
-                    drift_marks=_model_marks(claimed, prepared, version),
+                    drift_marks=_model_marks(claimed, prepared),
                 )
         elif outcome.succeeded:
             try:

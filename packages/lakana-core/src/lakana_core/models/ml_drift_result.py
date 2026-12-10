@@ -1,4 +1,4 @@
-"""The drift of a model version in one scoring run: one row per kind, column and segment (#341)."""
+"""How a model version drifted in one scoring run: a row per asset and column (#341)."""
 
 import uuid
 from datetime import datetime
@@ -38,6 +38,13 @@ class MlDriftResult(Base):
         The scoring run.
     task_run_id : uuid.UUID
         The scoring asset's task run.
+    table_id : uuid.UUID or None
+        The table the scoring asset writes: each scoring asset's results are its own, and a
+        prediction column is compared with the same asset's earlier runs. `None` for an asset
+        that writes no table.
+    scoring_set : str or None
+        The scoring set's parameter, for a ``feature`` result: an asset may read several.
+        `None` for a ``prediction`` result.
     kind : str
         ``feature`` or ``prediction``.
     column_name : str
@@ -87,6 +94,10 @@ class MlDriftResult(Base):
     pointer: Mapped[str | None] = mapped_column(String(32), nullable=True)
     run_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     task_run_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    table_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("tables.id", ondelete="CASCADE"), nullable=True
+    )
+    scoring_set: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     kind: Mapped[str] = mapped_column(String(16))
     column_name: Mapped[str] = mapped_column(String(1024))
     segment: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)

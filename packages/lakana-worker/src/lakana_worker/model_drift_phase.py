@@ -1,8 +1,9 @@
 """Profile a model's training sets, scoring sets and predictions for drift (#341).
 
-A Python task that trained or scored a model queues its profiles after its success is recorded
-(`ModelMarks`): one per training set of the version it stored, one per scoring set and version it
-scored, and one per run of a scoring asset whose `drift:` watches its predictions. The worker
+A model version's training profiles, one per training set, are queued with the version
+(`lakana_core.ml.service.MlModelService.commit_model`). A Python task that scored a model queues
+its profiles with its recorded success (`ModelMarks`): one per scoring set and version it scored,
+and one per run of a scoring asset whose `drift:` watches its predictions. The worker
 that ran the task profiles them right after (`lakana_worker.drift_phase.profile_own_markers`),
 and the housekeeping sweep takes what is left, as for a table's markers.
 
@@ -11,7 +12,8 @@ point-in-time read, or the prediction table, read again as the run's principal w
 row filters and column masks, at the snapshots the task's own reads recorded or its write made
 (`lakana_worker.pipeline.prepare_pinned_read`). Task code cannot supply a profile, so it can
 neither hide nor forge drift. A feature of a table a policy restricted, for the training reads or
-for this read, is profiled as counts and nulls only, so no value of it is stored. Nothing here
+for this read, or of a view over such a table, is profiled as counts and nulls only, so no value
+of it is stored. Nothing here
 fails a task.
 """
 
@@ -48,12 +50,13 @@ from lakana_core.drift.queue import (
     SCORING,
     TRAINING,
     ScoringRead,
+    feature_sources,
     features_of,
     finish_profile,
     mark_predictions_due,
     mark_scoring_due,
-    mark_training_due,
     model_version,
+    tables_behind_each,
 )
 from lakana_core.identifiers import TableRef
 from lakana_core.models import (
@@ -121,11 +124,12 @@ class ModelRead:
     columns
         The columns to profile, in order; `None` for every column the read gives but
         `excluded`.
-    counts_only
-        Columns that get counts only whatever the read's policies.
+    restricted
+        Tables a policy restricted for an earlier read of the same data (the training reads,
+        the task's own scoring read): they count as restricted for this read too.
     restricted_columns
-        Given the tables a policy restricted for this read and the columns profiled, the
-        columns to count only.
+        Given the session, the environment, the tables a policy restricted for this read or in
+        `restricted`, and the columns profiled, the columns to count only.
     excluded
         Columns never profiled (a prediction table's own and segment columns).
     segment_by
@@ -140,9 +144,9 @@ class ModelRead:
     pins: Mapping[str, int | None]
     principal_id: object
     columns: Sequence[str] | None
-    counts_only: Collection[str] = ()
-    restricted_columns: Callable[[frozenset[str], Sequence[str]], Collection[str]] = (
-        lambda _tables, _columns: ()
+    restricted: Collection[str] = ()
+    restricted_columns: Callable[[Session, str, frozenset[str], Sequence[str]], Collection[str]] = (
+        lambda _session, _environment, _tables, _columns: ()
     )
     excluded: Collection[str] = ()
     segment_by: Sequence[str] = ()
@@ -225,7 +229,9 @@ def read_profiles(
         for name in wanted
     ][:MAX_PROFILE_COLUMNS]
     names = [name for name, _ in columns]
-    hidden = {*read.counts_only, *read.restricted_columns(pinned.restricted, names)}
+    hidden = read.restricted_columns(
+        session, environment, pinned.restricted | frozenset(read.restricted), names
+    )
     profiled = ProfileRead(
         sql=pinned.sql,
         columns=columns,
@@ -269,6 +275,10 @@ def _whole(read: tuple[ProfileRead, dict[tuple[Any, ...], Profile] | None]) -> P
 def _features_read(version: MlModelVersion, read: Mapping[str, Any]) -> ModelRead:
     """Build the read of a training or scoring profile from its marker.
 
+    A feature counts only when a table behind its source, a view resolved to every table it
+    reads (`tables_behind_each`), was restricted by a policy for the training reads, the task's
+    scoring read or this read; or when its source cannot be resolved (D11, failing closed).
+
     Parameters
     ----------
     version
@@ -279,16 +289,45 @@ def _features_read(version: MlModelVersion, read: Mapping[str, Any]) -> ModelRea
     Returns
     -------
     ModelRead
-        The version's features, with those of a restricted table counted only.
+        The version's features.
     """
     pins = read.get("pins")
+    scored = [str(name) for name in read.get("tables") or ()]
+
+    def restricted_columns(
+        session: Session, environment: str, tables: frozenset[str], _columns: Sequence[str]
+    ) -> list[str]:
+        """Name the features that come from a restricted table, or from one not resolved.
+
+        Parameters
+        ----------
+        session
+            Database session.
+        environment
+            The environment's name.
+        tables
+            The restricted tables.
+        _columns
+            The columns profiled: the version's features.
+
+        Returns
+        -------
+        list of str
+            The features to count only.
+        """
+        if not tables:
+            return []
+        sources = {*feature_sources(version), *scored}
+        behind = tables_behind_each(session, environment, sorted(sources))
+        return features_of(version, tables, behind, spines=scored or None)
+
     return ModelRead(
         sql=str(read["sql"]),
         pins=dict(pins) if isinstance(pins, Mapping) else {},
         principal_id=read["principal_id"],
         columns=[str(name) for name in read.get("columns") or ()],
-        counts_only=[str(name) for name in read.get("counts_only") or ()],
-        restricted_columns=lambda tables, _columns: features_of(version, tables),
+        restricted=[str(name) for name in read.get("restricted") or ()],
+        restricted_columns=restricted_columns,
     )
 
 
@@ -411,7 +450,7 @@ def _predictions_read(read: Mapping[str, Any]) -> ModelRead:
         pins=dict(read["pins"]),
         principal_id=read["principal_id"],
         columns=None if columns is None else [str(name) for name in columns],
-        restricted_columns=lambda tables, names: names if tables else (),
+        restricted_columns=lambda _session, _environment, tables, names: names if tables else (),
         excluded=[str(name) for name in read.get("lakanas") or ()],
         segment_by=[version, *(str(name) for name in read.get("by") or ())],
         where=f"{quote_identifier(str(read['scored_at_column']))} = "
@@ -595,7 +634,10 @@ class PredictionMarks:
 
 @dataclass(frozen=True, kw_only=True)
 class ModelMarks:
-    """The drift profiles a successful Python attempt queues, once its success is recorded.
+    """The drift profiles a successful scoring attempt queues, with its recorded success.
+
+    A model version's training profiles are queued with the version itself
+    (`lakana_core.ml.service.MlModelService.commit_model`).
 
     Parameters
     ----------
@@ -605,14 +647,10 @@ class ModelMarks:
         The run's principal.
     environment
         The environment's name.
-    model
-        The model the asset trains, for a model asset.
-    training
-        Each training set's parameter to the worker's own SQL, for a model asset.
+    asset
+        The scoring asset's dotted name: the table its results are filed under.
     scoring
         The reads of the scoring sets, one per scoring set and version scored.
-    artifact_version
-        The version the attempt stored, for a model asset.
     predictions
         The run's prediction profile, for a scoring asset whose `drift:` watches it.
     """
@@ -620,10 +658,8 @@ class ModelMarks:
     task_run_id: uuid.UUID
     principal_id: uuid.UUID
     environment: str
-    model: str | None = None
-    training: Mapping[str, str] = field(default_factory=dict)
+    asset: str
     scoring: Sequence[ScoringRead] = ()
-    artifact_version: int | None = None
     predictions: PredictionMarks | None = None
 
     def _predictions(
@@ -671,46 +707,40 @@ class ModelMarks:
         return [] if row is None else [row]
 
     def __call__(self, session: Session) -> None:
-        """Queue the profiles in their own transaction; never raises.
+        """Queue the profiles in the transaction that records the success; never raises.
+
+        Called by `lakana_worker.tasks._finish` inside `record_attempt`'s transaction, once the
+        claim is known to be held: the profiles are queued exactly when the success is, so no
+        stop, lost lease or crash between two commits loses them. Their own savepoint rolls back
+        a failure, which is logged and leaves the success recorded.
 
         Parameters
         ----------
         session
-            Database session; committed, or rolled back on a failure, which is logged.
+            The recording's session; not committed here.
         """
         try:
-            session.rollback()
-            task_run = session.get(TaskRun, self.task_run_id)
-            assert task_run is not None  # nosec B101 -- the task run is being recorded
-            now = db_now(session)
-            rows: list[DriftProfile] = []
-            version = (
-                None
-                if self.model is None or self.artifact_version is None
-                else model_version(session, self.environment, self.model, self.artifact_version)
-            )
-            if version is not None and self.training:
-                rows += mark_training_due(
-                    session,
-                    version,
-                    task_run=task_run,
-                    principal_id=self.principal_id,
-                    reads=self.training,
-                    now=now,
+            with session.begin_nested():
+                task_run = session.get(TaskRun, self.task_run_id)
+                assert task_run is not None  # nosec B101 -- the task run is being recorded
+                now = db_now(session)
+                ref = TableRef.from_dotted(self.environment, self.asset)
+                asset = resolve_table_id(
+                    session, self.environment, ref.namespace.joined(), ref.name
                 )
-            rows += mark_scoring_due(
-                session,
-                task_run=task_run,
-                reads=self.scoring,
-                principal_id=self.principal_id,
-                now=now,
-            )
-            if self.predictions is not None:
-                rows += self._predictions(session, task_run, self.predictions, now)
-            session.add_all(rows)
-            session.commit()
+                rows = mark_scoring_due(
+                    session,
+                    task_run=task_run,
+                    reads=self.scoring,
+                    principal_id=self.principal_id,
+                    now=now,
+                    asset=asset,
+                )
+                if self.predictions is not None:
+                    rows += self._predictions(session, task_run, self.predictions, now)
+                session.add_all(rows)
+                session.flush()
         except Exception as exc:  # drift never fails a task
-            session.rollback()
             logger.warning(
                 "The drift profiles of task run %s could not be queued (%s).",
                 self.task_run_id,

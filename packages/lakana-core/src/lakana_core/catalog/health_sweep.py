@@ -446,8 +446,9 @@ def _delete_old_model_drift(
 
     A scoring profile goes when it is older than `cutoff`; so does a prediction marker and a
     prediction profile that is neither its version's first nor its newest done one of its
-    segment (`DriftProfile.parameter`), which later runs are compared with (``first_run`` and
-    ``previous``). Training profiles go with their version. Results go when they are older.
+    prediction table and segment (`DriftProfile.parameter`), which later runs of that table are
+    compared with (``first_run`` and ``previous``). Training profiles go with their version.
+    Results go when they are older.
 
     Parameters
     ----------
@@ -465,6 +466,7 @@ def _delete_old_model_drift(
     """
     old, other = aliased(DriftProfile), aliased(DriftProfile)
     same = (
+        other.table_id == old.table_id,
         other.model_version_id == old.model_version_id,
         other.subject == old.subject,
         other.parameter == old.parameter,

@@ -152,7 +152,8 @@ def scoring_marker(
     *,
     pins: dict[str, int] | None = None,
     pointer: str | None = "champion",
-    counts_only: Sequence[str] = (),
+    asset: uuid.UUID | None = None,
+    parameter: str = "scores",
 ) -> DriftProfile:
     """Store a claimed scoring marker of a version, as `mark_scoring_due` leaves it.
 
@@ -168,15 +169,17 @@ def scoring_marker(
         The snapshots the task's read recorded; ``{"gold.s": 21}`` when `None`.
     pointer
         The pointer the run scored through.
-    counts_only
-        The features profiled as counts only.
+    asset
+        The scoring asset's table.
+    parameter
+        The scoring set.
 
     Returns
     -------
     DriftProfile
         The row.
     """
-    return profile_row(
+    row = profile_row(
         session,
         version,
         None,
@@ -188,11 +191,16 @@ def scoring_marker(
             "pins": {"gold.s": 21} if pins is None else pins,
             "principal_id": str(uuid.uuid4()),
             "columns": ["amount"],
-            "counts_only": list(counts_only),
+            "restricted": [],
+            "tables": ["gold.s", "gold.f"],
+            "asset": None if asset is None else str(asset),
             "model": "gold.m",
             "pointer": pointer,
         },
     )
+    row.parameter = parameter
+    session.commit()
+    return row
 
 
 def attempt_read(

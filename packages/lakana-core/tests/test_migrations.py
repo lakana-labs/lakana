@@ -7741,6 +7741,7 @@ def test_the_migration_creates_and_drops_the_results(migrated_db: MigratedDb) ->
         assert not columns["kind"]["nullable"]
         assert columns["segment"]["nullable"]
         assert columns["pointer"]["nullable"]
+        assert columns["table_id"]["nullable"] and columns["scoring_set"]["nullable"]
         indexes = {
             i["name"]: i["column_names"] for i in inspect(engine).get_indexes("ml_drift_results")
         }
@@ -7754,13 +7755,14 @@ def test_the_migration_creates_and_drops_the_results(migrated_db: MigratedDb) ->
             ],
         }
         foreign = {
-            fk["referred_table"]: fk["options"].get("ondelete")
+            (tuple(fk["constrained_columns"]), fk["referred_table"], fk["options"].get("ondelete"))
             for fk in inspect(engine).get_foreign_keys("ml_drift_results")
         }
         assert foreign == {
-            "environments": "CASCADE",
-            "tables": "CASCADE",
-            "ml_model_versions": "CASCADE",
+            (("environment_id",), "environments", "CASCADE"),
+            (("artifact_id",), "tables", "CASCADE"),
+            (("table_id",), "tables", "CASCADE"),
+            (("model_version_id",), "ml_model_versions", "CASCADE"),
         }
         unique = {
             tuple(u["column_names"])

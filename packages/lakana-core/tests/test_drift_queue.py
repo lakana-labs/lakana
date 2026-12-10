@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from lakana_core.auth import PrincipalRef, RunContext
 from lakana_core.catalog.service import CatalogService
+from lakana_core.drift import queue as queue_module
 from lakana_core.drift.profile import ColumnProfile, Profile
 from lakana_core.drift.queue import (
     CLAIM_SECONDS,
@@ -33,6 +34,7 @@ from lakana_core.drift.queue import (
     TRAINING,
     ScoringRead,
     claim_due,
+    feature_sources,
     features_of,
     finish_profile,
     forget_references,
@@ -40,10 +42,13 @@ from lakana_core.drift.queue import (
     mark_scoring_due,
     mark_table_due,
     mark_training_due,
+    tables_behind_each,
+    training_reads,
 )
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.models import DriftProfile, MlModelVersion, Table, WriteMode
 from lakana_core.projects.drift import DriftConfig, entry_drift
+from lakana_core.projects.point_in_time import FeatureJoin, point_in_time_sql
 
 _NOW = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
 _HOURLY = DriftConfig(columns=("id",))
@@ -357,7 +362,7 @@ def test_a_trained_version_gets_its_training_profile(
         "pins": {"gold.s": 11, "gold.f": 12},
         "principal_id": str(principal.id),
         "columns": ["revenue", "tenure_days"],
-        "counts_only": [],
+        "restricted": [],
     }
     unread = mark_training_due(
         session, version, task_run=task, principal_id=principal.id, reads={"other": sql}, now=_NOW
@@ -365,21 +370,65 @@ def test_a_trained_version_gets_its_training_profile(
     assert unread[0].read is not None and unread[0].read["pins"] == {}
 
 
-def test_features_of_a_restricted_table_are_counts_only(
+def test_the_training_marker_names_the_restricted_tables(
     catalog: CatalogService, session: Session, principal: PrincipalRef
 ) -> None:
-    """A policy on a feature table hides its features; one on the spine hides the spine's."""
+    """The marker keeps the tables a policy restricted; the profile resolves views (D11)."""
     task = python_task_run(session, principal.id, asset="gold.m")
     version = _version(session, restricted=["gold.f"])
     (row,) = mark_training_due(
         session, version, task_run=task, principal_id=principal.id, reads={"train": "S"}, now=_NOW
     )
-    assert row.read is not None and row.read["counts_only"] == ["revenue"]
-    assert features_of(version, ["gold.s"]) == ["tenure_days"]
-    assert features_of(version, ["gold.s", "gold.f"]) == ["revenue", "tenure_days"]
-    assert features_of(version, []) == []
+    assert row.read is not None and row.read["restricted"] == ["gold.f"]
+
+
+def test_features_of_a_restricted_table_or_a_view_over_it_are_counts_only(
+    catalog: CatalogService, session: Session, principal: PrincipalRef
+) -> None:
+    """A feature counts only when a table behind its source is restricted, or is not known."""
+    version = _version(session)
+    tables = {"gold.s": frozenset({"gold.s"}), "gold.f": frozenset({"gold.f"})}
+    assert features_of(version, ["gold.s"], tables) == ["tenure_days"]
+    assert features_of(version, ["GOLD.F"], tables) == ["revenue"]
+    assert features_of(version, ["gold.s", "gold.f"], tables) == ["revenue", "tenure_days"]
+    assert features_of(version, [], tables) == []
+    over = {**tables, "gold.f": frozenset({"gold.f", "silver.base"})}
+    assert features_of(version, ["silver.base"], over) == ["revenue"]
+    assert features_of(version, ["silver.other"], over) == []
+    unresolved = {"gold.s": frozenset({"gold.s"}), "gold.f": None}
+    assert features_of(version, ["silver.other"], unresolved) == ["revenue"]
+    assert features_of(version, ["silver.other"], {"gold.s": frozenset({"gold.s"})}) == ["revenue"]
+    scored = {**tables, "gold.t": frozenset({"gold.t"})}
+    assert features_of(version, ["gold.t"], scored, spines=["gold.t"]) == ["tenure_days"]
     version.training_json = [{"spine": "gold.s"}]
-    assert features_of(version, ["gold.x"]) == ["revenue", "tenure_days"]
+    assert features_of(version, ["gold.x"], tables) == ["revenue", "tenure_days"]
+
+
+def test_each_table_or_view_resolves_to_the_tables_behind_it(
+    catalog: CatalogService, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A table is its own reach; a reach cut at the cap is not known."""
+    assert tables_behind_each(session, "dev", ["gold.s"]) == {"gold.s": frozenset({"gold.s"})}
+    monkeypatch.setattr(queue_module, "MAX_TABLES_BEHIND", 1)
+    assert tables_behind_each(session, "dev", ["gold.s"]) == {"gold.s": None}
+
+
+def test_a_versions_training_reads_are_built_from_its_record(
+    catalog: CatalogService, session: Session
+) -> None:
+    """Each training set's point-in-time read; one the builder refuses, or a broken record, none."""
+    version = _version(session)
+    joins = [FeatureJoin("gold.f", ("customer_id",), "day", ("revenue",))]
+    assert training_reads(version) == {"train": point_in_time_sql("gold.s", "as_of", joins)}
+    assert feature_sources(version) == ["gold.f", "gold.s"]
+    version.training_json = [
+        *version.training_json,
+        {"parameter": "empty", "spine": "gold.s", "time": "as_of", "tables": []},
+    ]
+    assert list(training_reads(version)) == ["train"]
+    version.training_json = [{"spine": "gold.s"}]
+    assert training_reads(version) == {}
+    assert feature_sources(version) == []
 
 
 def test_a_scoring_read_is_pinned_at_the_attempts_own_read(
@@ -391,9 +440,17 @@ def test_a_scoring_read_is_pinned_at_the_attempts_own_read(
     sql = "SELECT * FROM gold.s"
     attempt_read(session, principal.id, task, sql, {"gold.s": 21, "gold.f": 22}, ["gold.f"])
     attempt_read(session, principal.id, task, "SELECT 2", {"gold.s": 9})
-    read = ScoringRead(parameter="scores", model="gold.m", version=1, pointer="champion", sql=sql)
+    read = ScoringRead(
+        parameter="scores",
+        model="gold.m",
+        version=1,
+        pointer="champion",
+        sql=sql,
+        tables=("gold.s", "gold.f"),
+    )
+    asset = uuid.uuid4()
     (row,) = mark_scoring_due(
-        session, task_run=task, reads=[read], principal_id=principal.id, now=_NOW
+        session, task_run=task, reads=[read], principal_id=principal.id, now=_NOW, asset=asset
     )
     assert (row.subject, row.parameter, row.model_version_id) == (SCORING, "scores", version.id)
     assert row.read == {
@@ -401,7 +458,9 @@ def test_a_scoring_read_is_pinned_at_the_attempts_own_read(
         "pins": {"gold.s": 21, "gold.f": 22},
         "principal_id": str(principal.id),
         "columns": ["revenue", "tenure_days"],
-        "counts_only": ["revenue"],
+        "restricted": ["gold.f"],
+        "tables": ["gold.s", "gold.f"],
+        "asset": str(asset),
         "model": "gold.m",
         "pointer": "champion",
     }
@@ -409,7 +468,7 @@ def test_a_scoring_read_is_pinned_at_the_attempts_own_read(
     (row,) = mark_scoring_due(
         session, task_run=task, reads=[unread], principal_id=principal.id, now=_NOW
     )
-    assert row.read is not None and row.read["pins"] is None
+    assert row.read is not None and (row.read["pins"], row.read["asset"]) == (None, None)
 
 
 def test_drift_false_profiles_nothing(

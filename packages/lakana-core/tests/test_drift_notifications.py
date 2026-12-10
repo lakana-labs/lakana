@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from core_test_helpers import python_task_run
-from health_test_helpers import _deployed, health_catalog
+from health_test_helpers import _deployed, _table_id, health_catalog
 from model_drift_test_helpers import NOW, amounts, profile_row, scoring_marker, versions
 from sqlalchemy.orm import Session
 
@@ -73,6 +73,8 @@ def _scored(
     scale: float,
     *,
     minutes: int = 0,
+    asset: uuid.UUID | None = None,
+    parameter: str = "scores",
 ) -> list[MlDriftResult]:
     """Judge one scoring run of a version and store its profile and results.
 
@@ -88,13 +90,17 @@ def _scored(
         The scale of the scored ``amount``.
     minutes
         How long after `NOW` the run was judged.
+    asset
+        The scoring asset's table.
+    parameter
+        The scoring set.
 
     Returns
     -------
     list of MlDriftResult
         The results, stored.
     """
-    marker = scoring_marker(session, version, task)
+    marker = scoring_marker(session, version, task, asset=asset, parameter=parameter)
     profile = amounts(scale)
     results = judge_features(session, marker, profile, now=NOW + timedelta(minutes=minutes))
     marker.state, marker.profile = "done", profile.to_json()
@@ -226,6 +232,31 @@ def test_value_free_segments_of_a_column_are_told_once(
         ("q50", "scoring"),
     ]
     assert results[0].snapshots == {"gold.scores": 5}
+
+
+def test_each_scoring_asset_and_scoring_set_fires_on_its_own(
+    catalog: CatalogService, session: Session, principal: PrincipalRef
+) -> None:
+    """A firing of one asset's scoring set says nothing of another's: each is told once."""
+    (version,) = versions(session, 1)
+    profile_row(session, version, amounts())
+    task = python_task_run(session, principal.id, asset="gold.scores")
+    table = _table_id(session)
+
+    def told(minutes: int, asset: uuid.UUID | None, parameter: str) -> int:
+        results = _scored(
+            session, version, task, 10.0, minutes=minutes, asset=asset, parameter=parameter
+        )
+        queued = queue_drift_notifications(
+            session, environment_id=results[0].environment_id, results=results, now=NOW
+        )
+        return len(queued)
+
+    assert told(0, table, "rows") == 1
+    assert told(1, table, "rows") == 0
+    assert told(2, table, "other") == 1
+    assert told(3, None, "rows") == 1
+    assert told(4, table, "other") == 0
 
 
 def test_a_drift_message_names_the_model_version_and_run(

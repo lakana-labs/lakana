@@ -874,6 +874,7 @@ def test_old_results_go_and_each_versions_first_profile_stays(
         segment: str | None = "a",
         state: str = "done",
         of_version: bool = True,
+        table: uuid.UUID | None = None,
     ) -> uuid.UUID:
         """Store a model profile queued on a day of October 2026 (or later).
 
@@ -889,6 +890,8 @@ def test_old_results_go_and_each_versions_first_profile_stays(
             Its state.
         of_version
             Whether it is a version's profile (a prediction marker is the run's).
+        table
+            Its prediction table; the model's own row when `None`.
 
         Returns
         -------
@@ -905,6 +908,7 @@ def test_old_results_go_and_each_versions_first_profile_stays(
         )
         row.parameter = segment
         row.model_version_id = version.id if of_version else None
+        row.table_id = version.artifact_id if table is None else table
         session.commit()
         return row.id
 
@@ -943,6 +947,7 @@ def test_old_results_go_and_each_versions_first_profile_stays(
         profile(1),  # the version's first run of segment a
         profile(3),  # its newest run of segment a
         profile(2, segment="b"),  # first and newest of segment b
+        profile(2, table=_table_id(session)),  # first and newest of another scoring asset
         profile(1, "training"),  # lives as long as the version
         profile(150, segment="c"),  # within the kept period
         result(150),

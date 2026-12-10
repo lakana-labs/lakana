@@ -314,10 +314,9 @@ class TaskOutcome:
         commits may have queued drift profiles, which its worker computes after the outcome. A
         task of any other asset looks for none.
     drift_marks
-        For a successful Python attempt that trained or scored a model: queues the drift
-        profiles of its training sets, scoring sets and predictions in its own transaction
-        after the outcome is recorded (`lakana_worker.model_drift_phase.ModelMarks`); `None`
-        otherwise.
+        For a successful Python attempt that scored a model: queues the drift profiles of its
+        scoring sets and predictions in the transaction that records the success
+        (`lakana_worker.model_drift_phase.ModelMarks`); `None` otherwise.
     """
 
     kind: FailureKind | None

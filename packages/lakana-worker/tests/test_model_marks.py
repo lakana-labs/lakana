@@ -56,22 +56,10 @@ def _prepared(output: str, **fields: object) -> _Prepared:
     return dataclasses.replace(prepared, **fields)
 
 
-def test_a_model_asset_queues_its_training_sets_with_the_version_it_stored() -> None:
+def test_a_model_asset_leaves_its_training_sets_to_the_versions_commit() -> None:
+    """The commit of the version queues its training profiles: the attempt queues none."""
     training = {"train": TrainingSetRead("SELECT 1", ("gold.s",), "gold.s", "t")}
-    marks = _model_marks(_CLAIMED, _prepared("model", training_sets=training), 7)
-    assert marks is not None
-    assert (marks.model, dict(marks.training), marks.artifact_version, marks.scoring) == (
-        "gold.m",
-        {"train": "SELECT 1"},
-        7,
-        (),
-    )
-    assert (marks.task_run_id, marks.principal_id, marks.environment) == (
-        _CLAIMED.task_run_id,
-        _PRINCIPAL.id,
-        "dev",
-    )
-    # A table asset with training sets (a feature table) trains nothing.
+    assert _model_marks(_CLAIMED, _prepared("model", training_sets=training)) is None
     assert _model_marks(_CLAIMED, _prepared("table", training_sets=training)) is None
 
 
@@ -98,7 +86,13 @@ def test_a_scoring_asset_queues_each_scoring_set_per_version_it_scored() -> None
             models=models,
         ),
     )
-    assert marks is not None and marks.model is None and marks.training == {}
+    assert marks is not None
+    assert (marks.task_run_id, marks.principal_id, marks.environment, marks.asset) == (
+        _CLAIMED.task_run_id,
+        _PRINCIPAL.id,
+        "dev",
+        "gold.scores",
+    )
     assert marks.scoring == (
         ScoringRead(
             parameter="rows",
@@ -107,6 +101,7 @@ def test_a_scoring_asset_queues_each_scoring_set_per_version_it_scored() -> None
             pointer="champion",
             sql="SELECT 4",
             drift=False,
+            tables=("gold.s",),
         ),
         ScoringRead(
             parameter="rows",
@@ -115,9 +110,15 @@ def test_a_scoring_asset_queues_each_scoring_set_per_version_it_scored() -> None
             pointer="challenger",
             sql="SELECT 5",
             drift=False,
+            tables=("gold.s",),
         ),
         ScoringRead(
-            parameter="plain", model="gold.m", version=4, pointer="champion", sql="SELECT 4"
+            parameter="plain",
+            model="gold.m",
+            version=4,
+            pointer="champion",
+            sql="SELECT 4",
+            tables=("gold.s",),
         ),
     )
     assert _model_marks(_CLAIMED, _prepared("table")) is None
@@ -134,7 +135,7 @@ def test_a_scoring_asset_with_drift_queues_its_predictions() -> None:
         models={"model": (PointedModel("champion", 4, True), PointedModel("challenger", 5, False))},
     )
     marks = _model_marks(_CLAIMED, pointed, snapshot_id=31)
-    assert marks is not None and marks.scoring == () and marks.training == {}
+    assert marks is not None and marks.scoring == ()
     assert marks.predictions == PredictionMarks(
         table="gold.scores",
         snapshot_id=31,

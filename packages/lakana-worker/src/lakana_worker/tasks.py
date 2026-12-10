@@ -698,7 +698,11 @@ def _prepare(session: Session, engine: RunEngine, claimed: ClaimedTask) -> _Prep
 
 
 def _finish(
-    session: Session, engine: RunEngine, claimed: ClaimedTask, outcome: TaskOutcome
+    session: Session,
+    engine: RunEngine,
+    claimed: ClaimedTask,
+    outcome: TaskOutcome,
+    marks: Callable[[Session], None] | None = None,
 ) -> None:
     """Append the attempt's log block and record the attempt, in that order.
 
@@ -715,12 +719,17 @@ def _finish(
         The claim.
     outcome
         How the attempt ended.
+    marks
+        Queues a successful attempt's model drift profiles (`TaskOutcome.drift_marks`), in the
+        recording's transaction: with the success, or not at all (#341).
     """
     session.rollback()
     in_transaction = outcome.in_transaction
+    if outcome.kind is not None:
+        marks = None
 
     def store_log_then(recording: Session) -> None:
-        """Append the attempt's log block, then do the outcome's own work.
+        """Append the attempt's log block, then do the outcome's own work and queue its marks.
 
         Called by `record_attempt` once the claim is known to be held and before it commits,
         so a reader that sees the task finished finds the block in its log. Writing the log
@@ -742,6 +751,8 @@ def _finish(
             )
         if in_transaction is not None:
             in_transaction(recording)
+        if marks is not None:
+            marks(recording)
 
     record_attempt(
         session,
@@ -1315,7 +1326,11 @@ def _run_claimed(
                         session, engine, claimed, keeper, environment, serve_queries
                     )
                     # Read now: the check phase builds an outcome of its own.
-                    drift = outcome is not None and outcome.drift
+                    # A stored model version's commit queued its training profiles (#341).
+                    drift = outcome is not None and (
+                        outcome.drift
+                        or (outcome.version_of == "model" and outcome.artifact_version is not None)
+                    )
                     marks = None if outcome is None else outcome.drift_marks
             finally:
                 keeper.stop()
@@ -1358,11 +1373,7 @@ def _run_claimed(
                     if outcome.built_snapshot_id is not None
                     else outcome.snapshot_id,
                 )
-            _finish(session, engine, claimed, outcome)
-            if outcome.kind is None and marks is not None:
-                # A model's profiles are queued once the success is recorded (#341): never with
-                # a failure, and never failing the recorded task.
-                marks(session)
+            _finish(session, engine, claimed, outcome, marks)
             if outcome.kind is None and (drift or marks is not None):
                 # Outside the lease, which `_finish` ended; never fails the recorded task. A task
                 # of an asset without `drift:` and without a model queued nothing and pays

@@ -107,6 +107,26 @@ def _counts(column: ColumnProfile) -> dict[str, object]:
     } | summary(column)
 
 
+def filed_under(row: DriftProfile) -> tuple[uuid.UUID | None, str | None]:
+    """Name the scoring asset's table and the scoring set a marker's results are filed under.
+
+    Parameters
+    ----------
+    row
+        The marker: a prediction table's (subject `PREDICTIONS`), or a scoring set's.
+
+    Returns
+    -------
+    tuple
+        The table (a prediction marker's own; the scoring marker's ``asset``, `None` when it
+        names none) and the scoring set (`None` for predictions).
+    """
+    if row.subject == PREDICTIONS:
+        return row.table_id, None
+    asset = (row.read or {}).get("asset")
+    return (uuid.UUID(asset) if isinstance(asset, str) else None), row.parameter
+
+
 def new_result(
     row: DriftProfile,
     version: MlModelVersion,
@@ -157,6 +177,7 @@ def new_result(
     read = row.read or {}
     pins = read.get("pins")
     pointers = read.get("pointers")
+    table_id, scoring_set = filed_under(row)
     pointer = (
         pointers.get(str(version.version)) if isinstance(pointers, Mapping) else read.get("pointer")
     )
@@ -169,6 +190,8 @@ def new_result(
         pointer=pointer if isinstance(pointer, str) else None,
         run_id=row.run_id,
         task_run_id=row.task_run_id,
+        table_id=table_id,
+        scoring_set=scoring_set,
         kind=kind,
         column_name=column,
         segment=None if segment is None else dict(segment),
@@ -370,18 +393,21 @@ def segment_key(segment: Mapping[str, object] | None) -> str:
 
 def prediction_reference(
     session: Session,
+    table_id: uuid.UUID,
     version_id: uuid.UUID,
     key: str,
     *,
     reference: str,
     run_id: uuid.UUID | None,
 ) -> DriftProfile | None:
-    """Find what a version's predictions in one segment are compared with.
+    """Find what a version's predictions in one segment of one table are compared with.
 
     Parameters
     ----------
     session
         Database session.
+    table_id
+        The prediction table: each scoring asset is compared with its own earlier runs.
     version_id
         The version.
     key
@@ -404,6 +430,7 @@ def prediction_reference(
     return session.scalars(
         select(DriftProfile)
         .where(
+            DriftProfile.table_id == table_id,
             DriftProfile.model_version_id == version_id,
             DriftProfile.subject == PREDICTIONS,
             DriftProfile.parameter == key,
@@ -491,7 +518,7 @@ def judge_predictions(
         segment = dict(zip(by, values[1:], strict=True)) or None
         key = segment_key(segment)
         usual = prediction_reference(
-            session, version.id, key, reference=reference, run_id=row.run_id
+            session, row.table_id, version.id, key, reference=reference, run_id=row.run_id
         )
         own = DriftProfile(
             id=uuid.uuid4(),

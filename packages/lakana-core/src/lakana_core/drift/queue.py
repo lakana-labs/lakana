@@ -2,12 +2,13 @@
 
 A commit of a table that opts into drift adds a due row in its own transaction
 (`mark_table_due`, called by `CatalogService.commit_table` and `_publish_table`), so the
-profile cannot be lost between the write and the worker. A model's task adds its rows in the
-transaction that records its success (`lakana_worker.drift_phase.model_markers`): one per
-training set of a trained version (`mark_training_due`), one per scored version and scoring set
-(`mark_scoring_due`), and one per run of a scoring asset whose `drift:` watches its predictions
-(`mark_predictions_due`). Each model row carries the read it needs: the worker's own SQL, the
-snapshots to read it at and the principal to read it as, never anything the task said.
+profile cannot be lost between the write and the worker. A model version's commit adds one row
+per training set (`mark_training_due`, with `training_reads`). A scoring task adds its rows in
+the transaction that records its success (`lakana_worker.model_drift_phase.ModelMarks`): one per
+scored version and scoring set (`mark_scoring_due`), and one per run of a scoring asset whose
+`drift:` watches its predictions (`mark_predictions_due`). Each model row carries the read it
+needs: Lakana's own SQL, the snapshots to read it at, the principal to read it as and the tables
+a policy restricted, never anything the task said.
 
 A worker claims due rows (`claim_due`): the worker that ran the writing task claims its own right
 after the task, and the housekeeping sweep claims whatever is left. A claim stamps the row
@@ -21,7 +22,7 @@ fails keeps its claim, so the next one comes `CLAIM_SECONDS` later. After `MAX_A
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -33,6 +34,7 @@ from lakana_core.db import rowcount
 from lakana_core.drift.profile import Profile
 from lakana_core.errors import ValidationError
 from lakana_core.identifiers import TableRef
+from lakana_core.identity.task_tokens import MAX_TABLES_BEHIND, tables_behind
 from lakana_core.models import (
     DriftProfile,
     Environment,
@@ -46,6 +48,7 @@ from lakana_core.models import (
     TaskToken,
 )
 from lakana_core.projects.drift import DriftConfig, stored_drift
+from lakana_core.projects.point_in_time import FeatureJoin, point_in_time_sql
 from lakana_core.projects.sql_names import quote_identifier
 
 MAX_ATTEMPTS = 3
@@ -320,40 +323,170 @@ def model_features(version: MlModelVersion) -> list[str]:
     ]
 
 
-def features_of(version: MlModelVersion, tables: Collection[str]) -> list[str]:
-    """Name the features of a version that come from some tables.
+def features_of(
+    version: MlModelVersion,
+    tables: Collection[str],
+    behind: Mapping[str, frozenset[str] | None],
+    *,
+    spines: Collection[str] | None = None,
+) -> list[str]:
+    """Name the features of a version that come from some tables, views resolved.
 
     A feature comes from the feature table whose columns, in the version's training record,
-    hold it; a feature no feature table holds comes from its training set's spine.
+    hold it; a feature no feature table holds comes from its training set's spine. A feature
+    table or spine may be a view: the feature then comes from every table behind it.
 
     Parameters
     ----------
     version
         The version's record.
     tables
-        Dotted table names, such as those a policy restricted for a read.
+        Dotted base table names, such as those a policy restricted for a read.
+    behind
+        Each table or view a feature may come from to itself and every table behind it
+        (`tables_behind_each`); `None`, or a name it does not hold, when that is not known.
+    spines
+        Where a feature no feature table holds comes from; the training sets' spines when
+        `None` (a scoring read gives the tables it reads).
 
     Returns
     -------
     list of str
-        The features, in the version's order: every one when its source is unknown (a record
-        whose training sets cannot be read) and `tables` is not empty, failing closed.
+        The features, in the version's order, failing closed: every feature whose source is
+        not known (a record whose training sets cannot be read, a view that could not be
+        resolved), when `tables` is not empty.
     """
     features = model_features(version)
     if not tables:
         return []
     named: dict[str, set[str]] = {}
-    spines: set[str] = set()
+    trained: set[str] = set()
     try:
         for training in version.training_json:
-            spines.add(str(training["spine"]))
+            trained.add(str(training["spine"]))
             for table in training["tables"]:
                 for column in table["columns"]:
                     named.setdefault(str(column).casefold(), set()).add(str(table["table"]))
     except (KeyError, TypeError):
         return features
-    wanted = set(tables)
-    return [feature for feature in features if (named.get(feature.casefold()) or spines) & wanted]
+    wanted = {name.casefold() for name in tables}
+    fallback = trained if spines is None else set(spines)
+
+    def restricted(sources: set[str]) -> bool:
+        """Say whether a feature's sources reach a restricted table, or are not known.
+
+        Parameters
+        ----------
+        sources
+            The tables and views the feature comes from.
+
+        Returns
+        -------
+        bool
+            True when one of them, or a table behind one, is in `tables`, or is not resolved.
+        """
+        for source in sources:
+            reach = behind.get(source)
+            if reach is None or any(name.casefold() in wanted for name in reach):
+                return True
+        return False
+
+    return [
+        feature for feature in features if restricted(named.get(feature.casefold()) or fallback)
+    ]
+
+
+def feature_sources(version: MlModelVersion) -> list[str]:
+    """Name the tables and views a version's features are trained from.
+
+    Parameters
+    ----------
+    version
+        The version's record.
+
+    Returns
+    -------
+    list of str
+        Each training set's spine and feature tables, sorted; none for a record whose
+        training sets cannot be read.
+    """
+    sources: set[str] = set()
+    try:
+        for training in version.training_json:
+            sources.add(str(training["spine"]))
+            sources.update(str(table["table"]) for table in training["tables"])
+    except (KeyError, TypeError):
+        return []
+    return sorted(sources)
+
+
+def tables_behind_each(
+    session: Session, environment: str, names: Iterable[str]
+) -> dict[str, frozenset[str] | None]:
+    """Resolve each table or view to itself and every table behind it.
+
+    The reach a task token's reads are bound by (`tables_behind`), for one name at a time.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    environment
+        The environment's name.
+    names
+        Dotted table or view names.
+
+    Returns
+    -------
+    dict
+        Each name to its tables; `None` for one whose reach was cut at `MAX_TABLES_BEHIND`
+        names, which may have left a table out.
+    """
+    resolved: dict[str, frozenset[str] | None] = {}
+    for name in names:
+        reach = tables_behind(session, environment, (name,))
+        resolved[name] = None if len(reach) >= MAX_TABLES_BEHIND else reach
+    return resolved
+
+
+def training_reads(version: MlModelVersion) -> dict[str, str]:
+    """Build the worker's point-in-time read of each training set a version's record names.
+
+    The record's training sets are those of the deployed project version, their feature
+    tables' columns those the training reads took (`MlModelService.commit_model` checks both),
+    so this is the read the training task was given.
+
+    Parameters
+    ----------
+    version
+        The version's record.
+
+    Returns
+    -------
+    dict of str to str
+        Each training set's parameter to its SQL; none for a record whose training sets cannot
+        be read, and a training set `point_in_time_sql` refuses is left out.
+    """
+    reads: dict[str, str] = {}
+    try:
+        for training in version.training_json:
+            joins = [
+                FeatureJoin(
+                    str(table["table"]),
+                    tuple(str(key) for key in table["key"]),
+                    None if table["time"] is None else str(table["time"]),
+                    tuple(str(column) for column in table["columns"]),
+                )
+                for table in training["tables"]
+            ]
+            try:
+                sql = point_in_time_sql(str(training["spine"]), str(training["time"]), joins)
+            except ValidationError:
+                continue
+            reads[str(training["parameter"])] = sql
+    except (KeyError, TypeError):
+        return {}
+    return reads
 
 
 def _environment_of(session: Session, task_run: TaskRun) -> uuid.UUID:
@@ -454,8 +587,8 @@ def mark_training_due(
     principal_id
         The run's principal: the profile reads as it, with its policies.
     reads
-        Each training set's parameter to the worker's own SQL for it (from the task's prepared
-        inputs, never from the task).
+        Each training set's parameter to its SQL (`training_reads`, built from the checked
+        record, never from the task's own text).
     now
         The time, by the database's clock.
 
@@ -463,12 +596,12 @@ def mark_training_due(
     -------
     list of DriftProfile
         One due row per training set, in parameter order, pinned at the snapshots the version's
-        record says its reads saw (`MlModelVersion.inputs_json`). Its ``counts_only`` names the
-        features of a table a policy restricted for the training reads
-        (`MlModelVersion.restricted_json`); the profile adds those its own read restricts.
+        record says its reads saw (`MlModelVersion.inputs_json`). Its ``restricted`` names the
+        tables a policy restricted for the training reads (`MlModelVersion.restricted_json`);
+        the profile counts only the features that come from them, or from a view over them,
+        and those its own read restricts.
     """
     environment_id = _environment_of(session, task_run)
-    counts_only = features_of(version, version.restricted_json)
     rows = []
     for parameter, sql in sorted(reads.items()):
         recorded = version.inputs_json.get(parameter)
@@ -487,7 +620,7 @@ def mark_training_due(
                     "pins": dict(snapshots) if isinstance(snapshots, Mapping) else {},
                     "principal_id": str(principal_id),
                     "columns": model_features(version),
-                    "counts_only": counts_only,
+                    "restricted": sorted(version.restricted_json),
                 },
             )
         )
@@ -512,6 +645,8 @@ class ScoringRead:
         The worker's own SQL of the scoring set for that version.
     drift
         Whether the scoring set's feature drift is on (`lakana.scoring_set(drift=...)`).
+    tables
+        The tables and views the read reads: the scoring spine and the feature tables.
     """
 
     parameter: str
@@ -520,6 +655,7 @@ class ScoringRead:
     pointer: str | None
     sql: str
     drift: bool = True
+    tables: tuple[str, ...] = ()
 
 
 def model_version(
@@ -601,6 +737,7 @@ def mark_scoring_due(
     reads: Sequence[ScoringRead],
     principal_id: uuid.UUID,
     now: datetime,
+    asset: uuid.UUID | None = None,
 ) -> list[DriftProfile]:
     """Queue the scoring profile of each version and scoring set a scoring task read.
 
@@ -616,14 +753,18 @@ def mark_scoring_due(
         The run's principal.
     now
         The time, by the database's clock.
+    asset
+        The table the scoring asset writes; `None` for an asset that writes none.
 
     Returns
     -------
     list of DriftProfile
         One due row per read whose scoring set's drift is on and whose version has a record.
         Its pins are the snapshots of the attempt's read of exactly that SQL; `None` when the
-        task never ran it (judged ``no_metrics``, `NOT_READ`). Its ``counts_only`` names the
-        features of a table a policy restricted for the training reads or for that read.
+        task never ran it (judged ``no_metrics``, `NOT_READ`). Its ``restricted`` names the
+        tables a policy restricted for the training reads or for that read, ``tables`` the
+        tables and views the read reads, and ``asset`` the scoring asset's table, whose results
+        are its own.
     """
     environment_id = _environment_of(session, task_run)
     environment = session.execute(
@@ -652,7 +793,9 @@ def mark_scoring_due(
                     "pins": None if ran is None else dict(ran.read_snapshots or {}),
                     "principal_id": str(principal_id),
                     "columns": model_features(version),
-                    "counts_only": features_of(version, sorted(restricted)),
+                    "restricted": sorted(restricted),
+                    "tables": list(read.tables),
+                    "asset": None if asset is None else str(asset),
                     "model": read.model,
                     "pointer": read.pointer,
                 },

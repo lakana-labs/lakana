@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select, update
@@ -10,6 +11,7 @@ from sqlalchemy.orm import Session
 from task_run_helpers import World, _claim, _engine, _entry, _start, _task
 
 from lakana_core.catalog.metadata import read_metadata
+from lakana_core.drift.queue import mark_training_due, model_version
 from lakana_core.models import (
     ArtifactVersion,
     DriftProfile,
@@ -17,13 +19,13 @@ from lakana_core.models import (
     Table,
     TableHealthSignal,
     TableType,
+    TaskRun,
     TaskStatus,
 )
 from lakana_core.projects.drift import DriftConfig, entry_drift
 from lakana_core.runs.selection import Selection
 from lakana_core.runs.store import scheduler_tick
 from lakana_core.storage.resolver import StorageResolver
-from lakana_worker.model_drift_phase import ModelMarks
 from lakana_worker.tasks import run_claimed
 
 _ROWS = "SELECT range AS id, ((range % 97) * {scale})::DOUBLE AS amount FROM range(1000)"
@@ -155,6 +157,48 @@ def _clean_snapshot(session: Session) -> int:
     return snapshot.snapshot_id
 
 
+@dataclass(frozen=True)
+class TrainingMarks:
+    """Queue version 1's training profile, as the version's commit does.
+
+    Parameters
+    ----------
+    task_run_id
+        The training attempt's task run.
+    principal_id
+        The run's principal.
+    sql
+        The training set's read.
+    """
+
+    task_run_id: uuid.UUID
+    principal_id: uuid.UUID
+    sql: str
+
+    def __call__(self, session: Session) -> None:
+        """Queue the profile and commit.
+
+        Parameters
+        ----------
+        session
+            Database session.
+        """
+        version = model_version(session, "dev", "silver.m", 1)
+        task_run = session.get(TaskRun, self.task_run_id)
+        assert version is not None and task_run is not None
+        session.add_all(
+            mark_training_due(
+                session,
+                version,
+                task_run=task_run,
+                principal_id=self.principal_id,
+                reads={"train": self.sql},
+                now=datetime.now(UTC),
+            )
+        )
+        session.commit()
+
+
 def _trained(
     world: World,
     task_run_id: uuid.UUID,
@@ -162,7 +206,8 @@ def _trained(
     restricted: tuple[str, ...] = (),
     features: tuple[str, ...] = ("amount",),
     numbers: tuple[int, ...] = (1,),
-) -> ModelMarks:
+    spine: str = "silver.clean",
+) -> TrainingMarks:
     """Store version 1 of `silver.m`, trained on `silver.clean` as it is now.
 
     Parameters
@@ -177,11 +222,14 @@ def _trained(
         The record's features.
     numbers
         The versions to store, each with the same record; the marks are version 1's.
+    spine
+        The training set's spine, which the features come from: `silver.clean`, or a view
+        over it.
 
     Returns
     -------
-    ModelMarks
-        What the attempt's success queues: the training set's profile.
+    TrainingMarks
+        What the version's commit queues: the training set's profile.
     """
     with world.session() as session:
         clean = session.scalars(select(Table).where(Table.name == "clean")).one()
@@ -222,7 +270,7 @@ def _trained(
                     model_class=None,
                     features_json=[{"name": name, "type": None} for name in features],
                     training_json=[
-                        {"parameter": "train", "spine": "silver.clean", "time": "t", "tables": []}
+                        {"parameter": "train", "spine": spine, "time": "t", "tables": []}
                     ],
                     inputs_json={
                         "train": {
@@ -239,11 +287,4 @@ def _trained(
                 )
             )
         session.commit()
-    return ModelMarks(
-        task_run_id=task_run_id,
-        principal_id=world.admin.id,
-        environment="dev",
-        model="silver.m",
-        training={"train": TRAINING_SQL},
-        artifact_version=1,
-    )
+    return TrainingMarks(task_run_id, world.admin.id, f"SELECT id, amount FROM {spine}")

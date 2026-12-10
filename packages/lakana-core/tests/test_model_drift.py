@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import timedelta
 from pathlib import Path
 
@@ -31,7 +32,7 @@ from lakana_core.drift.model_drift import (
     training_profile,
 )
 from lakana_core.drift.profile import Profile
-from lakana_core.models import DriftProfile, MlDriftResult
+from lakana_core.models import DriftProfile, MlDriftResult, Table
 
 
 @pytest.fixture
@@ -130,8 +131,12 @@ def test_the_result_links_version_run_and_snapshots(
     profile_row(session, version, amounts(), created_at=NOW)
     larger = profile_row(session, version, amounts(rows=5_000))
     task = python_task_run(session, principal.id)
-    marker = scoring_marker(session, version, task, pins={"gold.s": 21, "gold.f": 22})
+    asset = _table_id(session)
+    marker = scoring_marker(
+        session, version, task, pins={"gold.s": 21, "gold.f": 22}, asset=asset, parameter="rows"
+    )
     (result,) = judge_features(session, marker, amounts(), now=NOW)
+    assert (result.table_id, result.scoring_set) == (asset, "rows")
     assert (result.model_version_id, result.artifact_id, result.version, result.pointer) == (
         version.id,
         version.artifact_id,
@@ -162,6 +167,7 @@ def _predicted(
     reference: str = "first_run",
     by: tuple[str, ...] = (),
     pointers: dict[str, str | None] | None = None,
+    table_id: uuid.UUID | None = None,
 ) -> list[MlDriftResult]:
     """Judge one scoring run's predictions and store its profiles and results.
 
@@ -181,6 +187,8 @@ def _predicted(
         The segment columns.
     pointers
         Each version scored to its pointer.
+    table_id
+        The prediction table; `silver.orders` when `None`.
 
     Returns
     -------
@@ -188,9 +196,8 @@ def _predicted(
         The results.
     """
     task = python_task_run(session, principal.id, asset="gold.scores")
-    marker = predictions_marker(
-        session, _table_id(session), task, reference=reference, by=by, pointers=pointers
-    )
+    table = _table_id(session) if table_id is None else table_id
+    marker = predictions_marker(session, table, task, reference=reference, by=by, pointers=pointers)
     stored, results = judge_predictions(
         session, marker, profiles, environment="dev", now=NOW + timedelta(minutes=minutes)
     )
@@ -244,6 +251,48 @@ def test_a_versions_first_run_is_its_reference(
     assert moved.reference_profile_id == back.reference_profile_id == reference.id
     assert moved.band is not None and moved.band["reference"] == "first_run"
     assert (moved.snapshots, moved.pointer) == ({"gold.scores": 31}, "champion")
+    assert (moved.table_id, moved.scoring_set) == (_table_id(session), None)
+
+
+def _another_table(session: Session) -> uuid.UUID:
+    """Add a second prediction table, `silver.forecasts`, beside `silver.orders`.
+
+    Parameters
+    ----------
+    session
+        Database session; committed.
+
+    Returns
+    -------
+    uuid.UUID
+        Its id.
+    """
+    orders = session.get(Table, _table_id(session))
+    assert orders is not None
+    table = Table(
+        id=uuid.uuid4(),
+        namespace_id=orders.namespace_id,
+        name="forecasts",
+        table_type=orders.table_type,
+    )
+    session.add(table)
+    session.commit()
+    return table.id
+
+
+def test_each_scoring_asset_is_compared_with_its_own_first_run(
+    catalog: CatalogService, session: Session, principal: PrincipalRef
+) -> None:
+    """Two assets scoring one version: neither is judged against the other's predictions."""
+    versions(session, 1)
+    other = _another_table(session)
+    (first,) = _predicted(session, principal, {(1,): forecast()}, minutes=0)
+    (own,) = _predicted(session, principal, {(1,): forecast(10.0)}, minutes=1, table_id=other)
+    (same,) = _predicted(session, principal, {(1,): forecast(10.0)}, minutes=2, table_id=other)
+    (back,) = _predicted(session, principal, {(1,): forecast()}, minutes=3)
+    assert [r.state for r in (first, own, same, back)] == ["no_history", "no_history", "ok", "ok"]
+    assert same.reference_profile_id == own.profile_id
+    assert back.reference_profile_id == first.profile_id
 
 
 def test_reference_previous_compares_with_the_last_run(
