@@ -2,6 +2,7 @@
 
 import enum
 import uuid
+from typing import Any
 from datetime import date, datetime
 
 from sqlalchemy import (
@@ -351,6 +352,16 @@ class Table(Base, TimestampMixin):
     asset that builds it (`lakana_core.catalog.descriptions`), for a managed table only; `NULL`
     for the defaults and for a table no asset builds. Read at each commit; an entry the code
     does not understand reads as `warn`.
+    """
+
+    drift_config: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True, default=None
+    )
+    """What the `drift:` of the asset that builds the table says (`projects.drift.entry_drift`).
+
+    Written with `health_effects`, from the manifest entry, for a managed table only; `NULL` for
+    no drift and for a table no asset builds. Read at each commit to queue the table's profile
+    (`lakana_core.drift.queue.mark_table_due`); a value the code cannot read is no drift.
     """
 
     @property

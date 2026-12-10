@@ -7662,3 +7662,52 @@ def test_0101_orders_a_pointers_periods_and_names_who_ended_them(
         assert "replaced_by_principal" not in columns()
     finally:
         engine.dispose()
+
+
+_REVISION_0102 = "f7a7ba727ea7"
+
+
+def test_the_migration_creates_and_drops_the_table(migrated_db: MigratedDb) -> None:
+    """Revision `0102`: `drift_profiles` and `tables.drift_config`; the downgrade drops both.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0101)
+    config = Config(str(ALEMBIC_INI))
+    engine = create_engine(f"sqlite:///{db_path}")
+
+    def table_columns() -> set[str]:
+        return {c["name"] for c in inspect(engine).get_columns("tables")}
+
+    try:
+        assert "drift_profiles" not in inspect(engine).get_table_names()
+        assert "drift_config" not in table_columns()
+        command.upgrade(config, _REVISION_0102)
+        assert "drift_config" in table_columns()
+        columns = {c["name"]: c for c in inspect(engine).get_columns("drift_profiles")}
+        assert not columns["state"]["nullable"]
+        assert columns["profile"]["nullable"]
+        assert columns["model_version_id"]["nullable"]
+        indexes = {i["name"]: i["column_names"] for i in inspect(engine).get_indexes("drift_profiles")}
+        assert indexes == {
+            "ix_drift_profiles_state_created_at": ["state", "created_at"],
+            "ix_drift_profiles_table_id_subject_created_at": ["table_id", "subject", "created_at"],
+            "ix_drift_profiles_model_version_id_subject": ["model_version_id", "subject"],
+        }
+        foreign = {
+            fk["referred_table"]: fk["options"].get("ondelete")
+            for fk in inspect(engine).get_foreign_keys("drift_profiles")
+        }
+        assert foreign == {
+            "environments": "CASCADE",
+            "tables": "CASCADE",
+            "ml_model_versions": "CASCADE",
+        }
+        command.downgrade(config, _REVISION_0101)
+        assert "drift_profiles" not in inspect(engine).get_table_names()
+        assert "drift_config" not in table_columns()
+    finally:
+        engine.dispose()
