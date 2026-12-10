@@ -32,6 +32,7 @@ from lakana_core.jobs.service import JobService
 from lakana_core.models import (
     AuditEvent,
     AuditEventType,
+    DriftProfile,
     Environment,
     EnvironmentDeployment,
     NotificationDelivery,
@@ -483,35 +484,36 @@ def _admin(stack: QueryStack) -> PrincipalRef:
     return PrincipalRef(id=stack.principal_id("admin"), name="admin", type=PrincipalType.USER)
 
 
-def test_a_failed_job_run_delivers_a_slack_message_and_stays_failed(
-    stack: QueryStack, hook: Hook
-) -> None:
-    environment = stack.environment()
-    _secret(stack, hook, environment)
-    repository = unique_name()
-    path = stack.services.roots / repository
-    commit_files(
-        path,
-        {
-            "lakana.yaml": _YAML,
-            "assets/silver/x.sql": (
-                "SELECT CAST('not a number' AS INTEGER) AS id FROM bronze.nums\n"
-            ),
-        },
-    )
-    stack.admin.repositories.create(repository, "local", str(path))
-    deploy_settings = DeploySettings(
-        repo_roots=(str(stack.services.roots),),
-        python=PythonSupport(server_url=stack.url, uv=shutil.which("uv") or "/usr/bin/uv"),
-    )
-    engine = RunEngine(
-        session_factory=lambda: Session(stack.db),
-        authz_factory=GrantAuthorization,
-        settings=TaskSettings(worker_id="run-worker", renew_seconds=1, lease_seconds=30),
-    )
+@dataclass
+class _Job:
+    """A deployed project whose job ``daily`` notifies the webhook.
 
-    def work() -> None:
+    Parameters
+    ----------
+    stack
+        The stack.
+    environment
+        Its environment.
+    repository
+        Its repository.
+    """
+
+    stack: QueryStack
+    environment: str
+    repository: str
+
+    def work(self) -> None:
         """Run what is queued, as a worker would."""
+        stack = self.stack
+        deploy_settings = DeploySettings(
+            repo_roots=(str(stack.services.roots),),
+            python=PythonSupport(server_url=stack.url, uv=shutil.which("uv") or "/usr/bin/uv"),
+        )
+        engine = RunEngine(
+            session_factory=lambda: Session(stack.db),
+            authz_factory=GrantAuthorization,
+            settings=TaskSettings(worker_id="run-worker", renew_seconds=1, lease_seconds=30),
+        )
         while True:
             with Session(stack.db) as session:
                 if not poll_once(
@@ -519,14 +521,97 @@ def test_a_failed_job_run_delivers_a_slack_message_and_stays_failed(
                 ):
                     return
 
-    deploy = stack.admin.deploys.create(environment, repository)
-    work()
-    stack.admin.deploys.wait(environment, deploy.id, timeout=30)
+    def deploy(self, files: dict[str, str]) -> None:
+        """Commit files to the project and deploy it.
+
+        Parameters
+        ----------
+        files
+            The files besides `lakana.yaml`.
+        """
+        commit_files(self.stack.services.roots / self.repository, {"lakana.yaml": _YAML, **files})
+        deploy = self.stack.admin.deploys.create(self.environment, self.repository)
+        self.work()
+        self.stack.admin.deploys.wait(self.environment, deploy.id, timeout=30)
+
+    def run(self) -> tuple[uuid.UUID, RunStatus]:
+        """Start ``daily`` and work until its run finishes.
+
+        Returns
+        -------
+        tuple
+            The run's id and status.
+        """
+        with Session(self.stack.db) as session:
+            started = JobService(session, GrantAuthorization(session)).start(
+                _admin(self.stack), self.environment, self.repository, "daily"
+            )
+        assert started.run is not None
+        run_id = uuid.UUID(str(started.run.id))
+        for _ in range(50):
+            with Session(self.stack.db) as session:
+                scheduler_tick(session, db_now(session), lambda: 0.5)
+            self.work()
+            with Session(self.stack.db) as session:
+                run = session.get(Run, run_id)
+                assert run is not None
+                status = run.status
+            if status in {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}:
+                break
+        return run_id, status
+
+    def errors(self, run_id: uuid.UUID) -> list[str | None]:
+        """Read the error messages of a run's tasks.
+
+        Parameters
+        ----------
+        run_id
+            The run.
+
+        Returns
+        -------
+        list
+            One message per task.
+        """
+        with Session(self.stack.db) as session:
+            return list(
+                session.scalars(select(TaskRun.error_message).where(TaskRun.run_id == run_id))
+            )
+
+
+def _job(stack: QueryStack, hook: Hook, files: dict[str, str], *, account: bool = True) -> _Job:
+    """Deploy a project with the notifying job ``daily``.
+
+    Parameters
+    ----------
+    stack
+        The stack.
+    hook
+        The webhook, stored as the secret ``alerts``.
+    files
+        The files besides `lakana.yaml`.
+    account
+        Whether a service account without grants runs it; else the administrator who starts it.
+
+    Returns
+    -------
+    _Job
+        The project.
+    """
+    environment = stack.environment()
+    _secret(stack, hook, environment)
+    repository = unique_name()
+    commit_files(stack.services.roots / repository, {"lakana.yaml": _YAML, **files})
+    stack.admin.repositories.create(repository, "local", str(stack.services.roots / repository))
+    job = _Job(stack, environment, repository)
+    job.deploy(files)
+    if not account:
+        return job
     with Session(stack.db) as session:
-        account = Principal(
+        runner = Principal(
             id=uuid.uuid4(), type=PrincipalType.SERVICE_ACCOUNT, name=unique_name(), is_active=True
         )
-        session.add(account)
+        session.add(runner)
         session.flush()
         session.execute(
             update(EnvironmentDeployment)
@@ -534,25 +619,22 @@ def test_a_failed_job_run_delivers_a_slack_message_and_stays_failed(
                 EnvironmentDeployment.repository_id
                 == select(Repository.id).where(Repository.name == repository).scalar_subquery()
             )
-            .values(run_as_principal_id=account.id)
+            .values(run_as_principal_id=runner.id)
         )
         session.commit()
-        started = JobService(session, GrantAuthorization(session)).start(
-            _admin(stack), environment, repository, "daily"
-        )
-    assert started.run is not None
-    run_id = uuid.UUID(str(started.run.id))
+    return job
 
-    for _ in range(50):
-        with Session(stack.db) as session:
-            scheduler_tick(session, db_now(session), lambda: 0.5)
-        work()
-        with Session(stack.db) as session:
-            run = session.get(Run, run_id)
-            assert run is not None
-            status = run.status
-        if status in {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}:
-            break
+
+def test_a_failed_job_run_delivers_a_slack_message_and_stays_failed(
+    stack: QueryStack, hook: Hook
+) -> None:
+    job = _job(
+        stack,
+        hook,
+        {"assets/silver/x.sql": "SELECT CAST('not a number' AS INTEGER) AS id FROM bronze.nums\n"},
+    )
+    environment = job.environment
+    run_id, status = job.run()
     assert status is RunStatus.FAILED
 
     with Session(stack.db) as session:
@@ -580,3 +662,59 @@ def test_a_failed_job_run_delivers_a_slack_message_and_stays_failed(
             select(AuditEvent).where(AuditEvent.event_type == AuditEventType.NOTIFICATION_FAILED)
         ).all()
         assert not [e for e in failures if e.securable_environment == environment]
+
+
+_AMOUNTS = (
+    "/* lakana\ndrift: {{columns: [amount]}}\n*/\n"
+    "SELECT range AS id, CAST((range % 97) * {scale} AS DOUBLE) AS amount FROM range(1000)\n"
+)
+
+
+def _an_hour_later(stack: QueryStack) -> None:
+    """Move every drift profile two hours back: `every` keeps one profile an hour.
+
+    Parameters
+    ----------
+    stack
+        The stack.
+    """
+    with Session(stack.db) as session:
+        for row in session.scalars(select(DriftProfile)):
+            row.created_at -= timedelta(hours=2)
+        session.commit()
+
+
+def _succeeds(job: _Job) -> None:
+    """Run ``daily`` and require that it succeeded.
+
+    Parameters
+    ----------
+    job
+        The project.
+    """
+    run_id, status = job.run()
+    assert status is RunStatus.SUCCEEDED, job.errors(run_id)
+
+
+def test_an_injected_shift_raises_a_drift_alert(stack: QueryStack, hook: Hook) -> None:
+    job = _job(stack, hook, {"assets/silver/amounts.sql": _AMOUNTS.format(scale=1)}, account=False)
+    _succeeds(job)
+    _an_hour_later(stack)
+    _succeeds(job)
+    _an_hour_later(stack)
+    job.deploy({"assets/silver/amounts.sql": _AMOUNTS.format(scale=100)})
+    _succeeds(job)
+    page = stack.admin.tables.health_signals(job.environment, "silver.amounts", signal="drift")
+    assert [(s.column, s.state) for s in page.items] == [
+        ("amount", "fired"),
+        ("amount", "ok"),
+        ("amount", "no_history"),
+    ]
+    fired = page.items[0]
+    assert fired.alert is not None
+    assert fired.alert.startswith("silver.amounts: drift of amount: median ")
+    with Session(stack.db) as session:
+        told = session.scalars(
+            select(NotificationDelivery).where(NotificationDelivery.event == "health")
+        ).all()
+        assert [d.health_signal_id for d in told] == [uuid.UUID(fired.id)]

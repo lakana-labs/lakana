@@ -1460,7 +1460,8 @@ class Tables:
             How far back, from 1 to the server's health signal window
             (``LAKANA_HEALTH__RETENTION_DAYS``, 90 by default); 30 when `None`.
         signal
-            Only this signal: ``freshness``, ``volume``, ``null_rate``, ``range`` or ``schema``.
+            Only this signal: ``freshness``, ``volume``, ``null_rate``, ``range``, ``schema`` or
+            ``drift``.
         column
             Only this column.
         limit

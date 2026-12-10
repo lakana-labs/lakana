@@ -6,14 +6,16 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from drift_test_helpers import _load, _older, _opt_in, _profiles, _signals
-from sqlalchemy import update
+from sqlalchemy import select, update
 from task_run_helpers import World, _engine
 
+import lakana_worker.drift_phase as drift_phase
 import lakana_worker.drift_sweep as drift_sweep
 import lakana_worker.tasks as tasks_module
 from lakana_core.drift.queue import CLAIM_SECONDS, MAX_ATTEMPTS
-from lakana_core.models import DriftProfile
+from lakana_core.models import DriftProfile, TableHealthSignal
 from lakana_core.projects.drift import DriftConfig
+from lakana_worker.executor import QueryTimeout
 
 
 def _left(world: World, monkeypatch: pytest.MonkeyPatch, loads: int = 1) -> None:
@@ -97,3 +99,37 @@ def test_the_sweep_stops_at_its_budget(world: World, monkeypatch: pytest.MonkeyP
     with world.session() as session:
         assert drift_sweep.sweep_drift(session, engine, should_stop=lambda: False) == 1
         assert drift_sweep.sweep_drift(session, engine, should_stop=lambda: False) == 0
+
+
+def test_a_profile_out_of_time_fails_as_unreadable(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def slow(*_args: object, **_kwargs: object) -> None:
+        """Fail as a profile query that ran out of time.
+
+        Parameters
+        ----------
+        *_args
+            Ignored.
+        **_kwargs
+            Ignored.
+
+        Raises
+        ------
+        QueryTimeout
+            Always.
+        """
+        raise QueryTimeout("too slow")
+
+    _left(world, monkeypatch)
+    monkeypatch.setattr(drift_phase, "_profile_snapshot", slow)
+    with world.session() as session:
+        session.execute(update(DriftProfile).values(attempts=MAX_ATTEMPTS - 1))
+        session.commit()
+        assert drift_sweep.sweep_drift(session, _engine(world), should_stop=lambda: False) == 1
+        (marker,) = _profiles(session)
+        assert marker.state == "failed"
+        (row,) = session.scalars(
+            select(TableHealthSignal).where(TableHealthSignal.signal == "drift")
+        ).all()
+        assert row.observed is not None and row.observed["reason"] == "unreadable"

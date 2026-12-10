@@ -174,3 +174,44 @@ def _raise(*_args: object, **_kwargs: object) -> None:
         Always.
     """
     raise OSError("query failed")
+
+
+def test_a_snapshot_no_longer_in_the_history_is_not_profiled(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("amount",)))
+    monkeypatch.setattr(tasks_module, "profile_own_markers", lambda *_a, **_k: None)
+    task_run = _load(world)
+    with world.session() as session:
+        session.execute(update(DriftProfile).values(snapshot_id=404))
+        session.commit()
+        drift_phase.profile_own_markers(session, _engine(world), task_run)
+        (marker,) = _profiles(session)
+        assert marker.state == "failed"
+    assert _signals(world) == []
+
+
+def test_columns_the_table_does_not_have_profile_nothing(world: World) -> None:
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("gone",)))
+    _load(world)
+    with world.session() as session:
+        (marker,) = _profiles(session)
+        assert marker.state == "done"
+        assert marker.profile is not None and marker.profile["columns"] == []
+    assert _signals(world) == []
+
+
+def test_a_table_outside_its_location_is_not_read(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("amount",)))
+    monkeypatch.setattr(drift_phase, "is_owned_by_location_given_nested", lambda *_a: False)
+    _load(world)
+    monkeypatch.setattr(drift_phase, "is_id_suffixed_location", lambda *_a: False)
+    _older(world)
+    _load(world)
+    with world.session() as session:
+        assert [(m.state, m.attempts) for m in _profiles(session)] == [("due", 1), ("due", 1)]

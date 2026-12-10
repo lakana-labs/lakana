@@ -2071,7 +2071,7 @@ class HealthSignalOut(BaseModel):
     id
         The observation's id.
     signal
-        ``freshness``, ``volume``, ``null_rate``, ``range`` or ``schema``.
+        ``freshness``, ``volume``, ``null_rate``, ``range``, ``schema`` or ``drift``.
     column
         The column, for a column signal.
     state

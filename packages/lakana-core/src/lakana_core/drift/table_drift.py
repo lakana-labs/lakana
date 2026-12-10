@@ -34,6 +34,8 @@ REFERENCE_GONE = "reference_gone"
 """The reason of a ``no_metrics`` row whose reference time names no snapshot the table has."""
 ERROR = "error"
 """The reason of the table-level ``no_metrics`` row of a profile that failed for good."""
+UNREADABLE = "unreadable"
+"""The reason of that row when the profile's last attempt ran out of time."""
 
 
 def dotted_name(session: Session, table: Table) -> str:
@@ -270,7 +272,9 @@ def judge_table_profile(
     return rows
 
 
-def failure_rows(table: Table, row: DriftProfile, *, now: datetime) -> list[TableHealthSignal]:
+def failure_rows(
+    table: Table, row: DriftProfile, *, now: datetime, reason: str = ERROR
+) -> list[TableHealthSignal]:
     """Give the row that says a profile failed for good.
 
     Parameters
@@ -281,11 +285,13 @@ def failure_rows(table: Table, row: DriftProfile, *, now: datetime) -> list[Tabl
         The failed profile's row.
     now
         The time, by the database's clock.
+    reason
+        `ERROR`, or `UNREADABLE` for a profile that ran out of time.
 
     Returns
     -------
     list of TableHealthSignal
-        One table-level ``no_metrics`` row, reason `ERROR`, not added.
+        One table-level ``no_metrics`` row with the reason, not added.
     """
     return [
         _signal_row(
@@ -293,7 +299,7 @@ def failure_rows(table: Table, row: DriftProfile, *, now: datetime) -> list[Tabl
             row,
             column=None,
             state="no_metrics",
-            observed={"reason": ERROR, "profile_id": str(row.id)},
+            observed={"reason": reason, "profile_id": str(row.id)},
             band=None,
             now=now,
         )

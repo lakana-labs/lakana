@@ -40,6 +40,8 @@ from lakana_core.drift.queue import (
     finish_profile,
 )
 from lakana_core.drift.table_drift import (
+    ERROR,
+    UNREADABLE,
     dotted_name,
     failure_rows,
     judge_table_profile,
@@ -60,7 +62,7 @@ from lakana_core.storage.resolver import (
     nested_locations_within,
     table_root_from_metadata_location,
 )
-from lakana_worker.executor import execute_query
+from lakana_worker.executor import QueryTimeout, execute_query
 from lakana_worker.profiles import ProfileRead, profile_sql, profiles_from_rows
 
 if TYPE_CHECKING:
@@ -389,7 +391,7 @@ def _keep_reference_time(
     session.flush()
 
 
-def _fail(session: Session, row: DriftProfile, now: datetime) -> None:
+def _fail(session: Session, row: DriftProfile, now: datetime, reason: str = ERROR) -> None:
     """Fail a marker for good, with its table-level ``no_metrics`` row.
 
     Parameters
@@ -400,11 +402,14 @@ def _fail(session: Session, row: DriftProfile, now: datetime) -> None:
         The marker.
     now
         The database's time.
+    reason
+        Why: `UNREADABLE` when the last attempt ran out of time, else `ERROR`.
     """
     finish_profile(session, row, None, failed=True, now=now)
     table = session.get(Table, row.table_id)
-    if table is not None:
-        record_drift(session, table, failure_rows(table, row, now=now), now=now)
+    if table is not None and stored_drift(table.drift_config) is not None:
+        rows = failure_rows(table, row, now=now, reason=reason)
+        record_drift(session, table, rows, now=now)
 
 
 def handle_marker(session: Session, engine: RunEngine, row: DriftProfile) -> bool:
@@ -446,6 +451,7 @@ def handle_marker(session: Session, engine: RunEngine, row: DriftProfile) -> boo
         return True
     except Exception as exc:  # a profile never fails a task or the sweep
         session.rollback()
+        reason = UNREADABLE if isinstance(exc, QueryTimeout) else ERROR
         logger.warning(
             "The drift profile %s could not be computed (%s).",
             marker,
@@ -456,7 +462,7 @@ def handle_marker(session: Session, engine: RunEngine, row: DriftProfile) -> boo
     if again is None:
         return True
     if again.attempts >= MAX_ATTEMPTS:
-        _fail(session, again, db_now(session))
+        _fail(session, again, db_now(session), reason)
         session.commit()
         return True
     # The claim stays: the sweep tries again once it is old.

@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import PrincipalRef
-from lakana_core.catalog.health_signals import alert_text
+from lakana_core.catalog.health_signals import alert_text, value_free_alert
 from lakana_core.catalog.service import CatalogService
 from lakana_core.drift.profile import QUANTILES, ColumnProfile, Profile
 from lakana_core.drift.table_drift import (
@@ -312,3 +312,43 @@ def test_a_reference_time_names_the_snapshot_current_then() -> None:
     assert reference_snapshot(metadata, at) is None
     gone = _metadata([(1, day, None, "append"), (2, 2 * day, 7, "replace")])
     assert reference_snapshot(gone, at + timedelta(days=2)) is None
+
+
+_DOCS = Path(__file__).resolve().parents[3] / "docs" / "site"
+
+
+def test_the_docs_quote_the_alerts_as_they_are_written() -> None:
+    observed = {
+        "measure": "psi",
+        "psi": 4.02,
+        "null_rate": 0.0,
+        "rows": 1_000,
+        "nulls": 0,
+        "kind": "number",
+        "low": 30.0,
+        "median": 42.1,
+        "high": 80.0,
+    }
+    band = {
+        "threshold": 0.2,
+        "null_rate": 0.0,
+        "null_rate_shift": 0.1,
+        "kind": "number",
+        "low": 12.0,
+        "median": 18.5,
+        "high": 40.0,
+        "reference": "previous",
+        "reference_snapshot_id": 4690,
+    }
+    at = datetime(2026, 11, 3, 6, 0, tzinfo=UTC)
+    alert = alert_text(
+        "gold.orders", "drift", "amount", "fired", observed, band, snapshot_id=4711, observed_at=at
+    )
+    quiet = value_free_alert(
+        "gold.orders", "drift", "amount", snapshot_id=4711, observed_at=at, environment="prod"
+    )
+    reference = (_DOCS / "reference" / "table-health.md").read_text(encoding="utf-8")
+    how_to = (_DOCS / "how-to" / "notice-a-broken-pipeline.md").read_text(encoding="utf-8")
+    assert alert is not None
+    assert f"> {alert}\n" in reference and f"> {alert}\n" in how_to
+    assert f"> {quiet}\n" in reference

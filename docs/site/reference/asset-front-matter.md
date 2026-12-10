@@ -527,7 +527,7 @@ A project version in which an asset declares a model field (`key:` alone counts,
 with a `write: merge` asset) has manifest version 9, one in which an asset declares `measures:`
 version 10, and one that declares `main_language`, a label or a
 [translation](translations.md) version 11, one that uses `write: history` or a reference with `at:` version 12, one with a
-[`glossary/`](glossary.md) folder version 13, one in which a table declares [`health:`](table-health.md#effects-warn-block-off) version 14, one in which an asset declares `kind: feature` or `time:` version 15, and one in which a Python asset reads an input in batches or yields its result ([Batches](python-assets.md#batches)) version 16. Each needs workers of the release that introduced it or later: a worker of an earlier
+[`glossary/`](glossary.md) folder version 13, one in which a table declares [`health:`](table-health.md#effects-warn-block-off) version 14, one in which an asset declares `kind: feature` or `time:` version 15, one in which a Python asset reads an input in batches or yields its result ([Batches](python-assets.md#batches)) version 16, and one in which an asset declares [`drift:`](#drift-what-a-tables-columns-hold) version 17. Each needs workers of the release that introduced it or later: a worker of an earlier
 one refuses its manifest. A deploy's changes list a table whose `kind`, `grain`, `time`,
 `references`, `checks`, or the `key` of an asset that does not merge, changed as `model_changed`;
 the key of a merge stays a change of how the table is written.
@@ -549,3 +549,28 @@ SELECT id, region FROM bronze.orders
 `health: off` turns every signal off, and `health: {volume: block, range: off}` mixes effects.
 `null_rate` and `range` may name single columns, which must be columns the `SELECT` returns. A view takes no `health:`. The texts of a refusal are in
 [Table health](table-health.md#effects-warn-block-off); [Notice a broken pipeline](../how-to/notice-a-broken-pipeline.md) walks through the header above, the failed run and the way out.
+
+## Drift: what a table's columns hold
+
+`drift:` asks Lakana to profile the columns a table's writes add and to tell when what they hold
+moves away from before: a signal `drift` per column, next to the
+[health signals](table-health.md#drift). It is off until an asset names its columns:
+
+<!-- source: docs/examples/notice-a-broken-pipeline/project/assets/silver/payments.sql -->
+```sql
+/* lakana
+drift: {columns: [amount]}
+*/
+SELECT id, amount FROM bronze.payments
+```
+
+`columns:` is a list of the columns the `SELECT` returns, or `all` for the first 200. The other
+keys are optional: `reference: previous` (the default) or a UTC time such as
+`2026-11-01T00:00:00Z`, `threshold: 0.2` (the PSI from which a column fires, 0.05 to 2.0) and
+`every: 1h` (the least time between two profiles, `1h` to `30d`). `drift: off` means none. A view,
+an artifact and a model take no `drift:`, and `drift` is not a key of `health:`. The decorator
+takes the same as `drift=`. What a profile holds, the measure, the states and the texts of a
+refusal are in [Table health](table-health.md#drift);
+[Notice a broken pipeline](../how-to/notice-a-broken-pipeline.md#notice-a-change-in-what-a-column-holds)
+walks through an alert.
+
