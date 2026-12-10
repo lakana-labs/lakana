@@ -355,6 +355,12 @@ from lakana_core.config import (
 )
 from lakana_core.db import db_now, rowcount
 from lakana_core.drift.queue import mark_table_due
+from lakana_core.drift.read import (
+    TableProfileView,
+    drift_settings,
+    get_table_profile,
+    list_table_profiles,
+)
 from lakana_core.errors import (
     AlreadyExistsError,
     CheckedSnapshotGoneError,
@@ -999,6 +1005,9 @@ class TableDescription:
         The ``block`` column entries of `health` that no commit can judge, with the reason
         (`health_signals.never_judged`): ``range`` on a type without one, a column past the
         200th. A run warns on them instead of blocking.
+    drift
+        The table's `drift:` as deployed (`lakana_core.drift.read.drift_settings`): ``columns``,
+        ``reference``, ``threshold`` and ``every``; `None` when it does not opt in.
     owner
         Who owns the table, with the principal's kind; `None` when the owner was deleted.
     created_at
@@ -1059,6 +1068,7 @@ class TableDescription:
     health: dict[str, str] = dataclass_field(default_factory=dict)
     health_missing: tuple[str, ...] = ()
     health_never_judged: Mapping[str, str] = dataclass_field(default_factory=dict)
+    drift: Mapping[str, object] | None = None
     owner: TableOwner | None = None
     created_at: datetime | None = None
     last_read_at: datetime | None = None
@@ -5644,6 +5654,79 @@ class CatalogService:
             cursor=cursor,
         )
 
+    def table_profiles(
+        self, p: PrincipalRef, ref: TableRef, *, limit: int, cursor: str | None
+    ) -> Page[TableProfileView]:
+        """List a table's drift profiles, newest snapshot first, without their columns.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        ref
+            The table reference.
+        limit
+            The most profiles of the page.
+        cursor
+            Where the previous page ended.
+
+        Returns
+        -------
+        Page of TableProfileView
+            One page.
+
+        Raises
+        ------
+        PermissionDenied
+            If `p` may not read the table; checked before anything is read.
+        NotFoundError
+            If the table does not exist.
+        ValidationError
+            If the cursor is not one of this list.
+        """
+        scope = Securable.table_scope(ref.environment, ref.namespace, ref.name)
+        self._authz.authorize(p, Action.READ_TABLE, scope)
+        _, row = self._find_table(ref)
+        return list_table_profiles(self._session, row.id, limit=limit, cursor=cursor)
+
+    def table_profile(self, p: PrincipalRef, ref: TableRef, snapshot_id: int) -> TableProfileView:
+        """Show a table's drift profile of one snapshot, the values `p` may not see left out.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        ref
+            The table reference.
+        snapshot_id
+            The snapshot.
+
+        Returns
+        -------
+        TableProfileView
+            The profile with its columns; hidden as `health_read` hides a ``drift`` signal.
+
+        Raises
+        ------
+        PermissionDenied
+            If `p` may not read the table; checked before anything is read, so a missing and
+            an existing profile are refused alike.
+        NotFoundError
+            If the table does not exist, or has no profile of the snapshot
+            (``table_profile_not_found``).
+        """
+        scope = Securable.table_scope(ref.environment, ref.namespace, ref.name)
+        self._authz.authorize(p, Action.READ_TABLE, scope)
+        _, row = self._find_table(ref)
+        return get_table_profile(
+            self._session,
+            row.id,
+            snapshot_id,
+            self._health_visibility(p, ref, row),
+            table=shown(ref.dotted()),
+            environment=shown(ref.environment),
+        )
+
     def _health_visibility(self, p: PrincipalRef, ref: TableRef, row: Table) -> Visibility:
         """Find which health signal values `p` may not see on a table.
 
@@ -5934,6 +6017,7 @@ class CatalogService:
                 key for key in health if "." in key and key.partition(".")[2] not in names
             ),
             health_never_judged=never_judged(health, loaded.metadata.schema()),
+            drift=drift_settings(row.drift_config),
             snapshot_id=loaded.metadata.current_snapshot_id,
             state=state,
             state_message=message,

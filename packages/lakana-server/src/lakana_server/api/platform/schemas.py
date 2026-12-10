@@ -1662,6 +1662,28 @@ class CatalogLanguagesOut(BaseModel):
     languages: list[str]
 
 
+class TableDriftOut(BaseModel):
+    """A table's `drift:` as deployed: what is profiled after each write, and compared how.
+
+    Parameters
+    ----------
+    columns
+        The profiled columns, or ``all`` (the first 200 in schema order).
+    reference
+        ``previous`` (each profile against the one before), or a UTC time whose snapshot every
+        profile is compared with.
+    threshold
+        The population stability index from which a column fires.
+    every
+        The fewest seconds between two profiles.
+    """
+
+    columns: list[str] | Literal["all"]
+    reference: str
+    threshold: float
+    every: int
+
+
 class TableOut(BaseModel):
     """Response body for a table, external table or view, read-only.
 
@@ -1761,6 +1783,10 @@ class TableOut(BaseModel):
         The ``block`` column entries of `health` that no commit can judge, by key, with the
         reason (``a string column has no range``, ``only the first 200 columns are judged``): a
         run warns on such an entry instead of blocking.
+    drift
+        The table's `drift:` as deployed: which columns are profiled after each write, what
+        each profile is compared with, from which PSI a column fires, and how often at most.
+        `None` when the table does not opt in.
     owner
         Who owns the table; `None` when the owner was deleted, and for an answer that does not
         look it up (a create or a commit).
@@ -1819,6 +1845,7 @@ class TableOut(BaseModel):
     health: dict[str, str] = {}
     health_missing: list[str] = []
     health_never_judged: dict[str, str] = {}
+    drift: TableDriftOut | None = None
     owner: OwnerOut | None = None
     created_at: datetime | None = None
     last_read_at: datetime | None = None
@@ -2063,6 +2090,39 @@ class ReaderOut(BaseModel):
     last_read_at: datetime
 
 
+SIGNAL_REASONS = (
+    "error",
+    "no_rows",
+    "not_finite",
+    "not_recorded",
+    "paused",
+    "reference_gone",
+    "retyped",
+    "too_few_rows",
+    "unreadable",
+)
+"""Why a health signal holds no values (`observed.reason`); an open list."""
+
+_Observed = Annotated[
+    dict[str, Any],
+    Field(
+        json_schema_extra={
+            "properties": {
+                "reason": {
+                    "type": "string",
+                    "enum": list(SIGNAL_REASONS),
+                    "description": (
+                        "Why the signal holds no values, with state no_metrics or off; an open "
+                        "list: keep a value you do not know."
+                    ),
+                }
+            }
+        }
+    ),
+]
+"""What a signal observed: keys per signal; `reason` declares its open list of values."""
+
+
 class HealthSignalOut(BaseModel):
     """One health signal of a table, as the caller may see it.
 
@@ -2084,6 +2144,7 @@ class HealthSignalOut(BaseModel):
         When it was recorded.
     observed
         What was observed, keys per signal in the table health reference; `null` when hidden.
+        With state ``no_metrics`` (and ``off``), `reason` says why: an open list.
     band
         The usual band the observation was judged against; `null` when hidden or none.
     alert
@@ -2109,13 +2170,121 @@ class HealthSignalOut(BaseModel):
     effect: str
     snapshot_id: int | None
     observed_at: datetime
-    observed: dict[str, Any] | None
+    observed: _Observed | None
     band: dict[str, Any] | None
     alert: str | None
     values_hidden: bool
     last_fired_at: datetime | None = None
     set_back: bool = False
     # jscpd:ignore-end
+
+
+PROFILE_KINDS = ("number", "date", "timestamp", "category", "other")
+"""The kinds of a profile column (`lakana_core.drift.profile.KINDS`); an open list."""
+
+
+class TopValueOut(BaseModel):
+    """One of the most common values of a profiled column.
+
+    Parameters
+    ----------
+    value
+        The value as text, cut to 200 characters.
+    count
+        Its rows in the sample.
+    """
+
+    value: str
+    count: int
+
+
+class ColumnProfileOut(BaseModel):
+    """One column of a table's profile, as the caller may see it.
+
+    Parameters
+    ----------
+    name
+        The column's name.
+    kind
+        ``number``, ``date``, ``timestamp``, ``category`` or ``other``; an open list: keep a
+        value you do not know. Dates are days since 1970-01-01 and timestamps microseconds UTC.
+    rows
+        Every row the profile read.
+    nulls
+        The null rows; `null` when hidden.
+    counts_only
+        Whether a policy restricted the column when it was profiled, so no values were kept.
+    quantiles
+        The 101 percentiles (0 to 100) of a number, date or timestamp column; `null` when hidden
+        or none.
+    mean
+        Their mean; `null` when hidden or none.
+    top
+        The 20 most common values of a text or boolean column with their counts in the sample;
+        `null` when hidden or none.
+    other
+        The sampled non-null rows outside `top`; `null` when hidden or none.
+    distinct
+        The approximate number of distinct values; `null` when hidden or none.
+    values_hidden
+        Whether a column mask on the column, or a row filter, that applies to the caller left
+        out `nulls` and the values (as for the `drift` health signal).
+    """
+
+    name: str
+    kind: str = Field(json_schema_extra={"enum": list(PROFILE_KINDS)})
+    rows: int
+    nulls: int | None
+    counts_only: bool
+    quantiles: list[float] | None
+    mean: float | None
+    top: list[TopValueOut] | None
+    other: int | None
+    distinct: int | None
+    values_hidden: bool
+
+
+class TableProfileOut(BaseModel):
+    """One profile of a table: the rows one snapshot added, as drift compares them.
+
+    Parameters
+    ----------
+    snapshot_id
+        The snapshot profiled.
+    profiled_at
+        When the profile was done.
+    rows
+        The rows profiled; `null` when the stored profile cannot be read.
+    sampled
+        The rows the values come from (at most 1,000,000); `null` when every row was read.
+    reference
+        Whether the table's `drift: reference:` time names this profile, so it is kept past
+        the retention.
+    columns
+        The profiled columns; `null` in a list.
+    """
+
+    snapshot_id: int | None
+    profiled_at: datetime
+    rows: int | None
+    sampled: int | None
+    reference: bool
+    columns: list[ColumnProfileOut] | None
+
+
+class TableProfilePageOut(BaseModel):
+    """One page of a table's profiles, newest snapshot first.
+
+    Parameters
+    ----------
+    items
+        The profiles, without their columns.
+    next_cursor
+        Pass it as `cursor` for the next page; `null` on the last.
+    """
+
+    items: list[TableProfileOut]
+    next_cursor: str | None
 
 
 class HealthSignalPageOut(BaseModel):
