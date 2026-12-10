@@ -342,7 +342,9 @@ def _write_entry(
     # Only a managed table has snapshots to watch; a damaged entry on any other kind is ignored.
     managed = row.table_type is TableType.ICEBERG
     row.health_effects = (entry_effects(entry).flat() or None) if managed else None
-    drift = entry_drift_config(entry) if managed else None
+    # The `drift:` of a scoring asset watches its predictions per model version, after each run
+    # (`lakana_core.drift.queue.mark_predictions_due`), never the table's commits.
+    drift = entry_drift_config(entry) if managed and "predictions" not in entry else None
     before = stored_drift(row.drift_config)
     row.drift_config = None if drift is None else entry_drift(drift)
     if stored and (before is None or drift is None or before.reference != drift.reference):

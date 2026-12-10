@@ -384,6 +384,11 @@ _SCORING_TIME_EMPTY = (
     "time= must not be empty; name the spine's column that holds each row's time, or leave time= "
     "out to score every row as of the run's time"
 )
+_SCORING_DRIFT = (
+    "drift= must be True or False: False stops comparing the scoring set with the model's "
+    "training data"
+)
+"""Why a scoring set's ``drift=`` is refused; deploy says the same (a parity test pins both)."""
 POINTER_PATTERN = re.compile(r"\A[a-z][a-z0-9_]{0,31}\Z")
 """A pointer's name: a lowercase letter, then up to 31 lowercase letters, digits and underscores;
 `lakana.yaml` accepts the same (a parity test pins both)."""
@@ -465,14 +470,20 @@ class ScoringSet:
     time
         The spine's column that holds each row's time; `None` scores every row as of the run's
         time.
+    drift
+        Whether each run compares the scoring set's features with the model version's training
+        data (feature drift).
     """
 
     spine: str
     model: str
     time: str | None = None
+    drift: bool = True
 
 
-def scoring_set(*, spine: str, model: str, time: str | None = None) -> ScoringSet:
+def scoring_set(
+    *, spine: str, model: str, time: str | None = None, drift: bool = True
+) -> ScoringSet:
     """Declare a scoring set: the rows a model input scores, joined with exactly its features.
 
     The function's parameter receives the spine's rows joined point in time to the feature
@@ -494,6 +505,10 @@ def scoring_set(*, spine: str, model: str, time: str | None = None) -> ScoringSe
     time
         The spine's column that holds each row's time; leave it out to score every row as of the
         run's time (when it was scheduled, else when it started).
+    drift
+        Whether each run compares the scoring set's features with the training data of the
+        model version that scores them, and alerts when a feature drifted (feature drift).
+        `False` switches it off for this scoring set.
 
     Returns
     -------
@@ -504,8 +519,8 @@ def scoring_set(*, spine: str, model: str, time: str | None = None) -> ScoringSe
     ------
     ValueError
         For a `spine` that is not a dotted name of two or more parts, a `model` that is not a
-        parameter name, and a `time` that is not a string, is empty or holds a character deploy
-        refuses.
+        parameter name, a `time` that is not a string, is empty or holds a character deploy
+        refuses, and a `drift` that is not `True` or `False`.
     """
     if not _dotted(spine):
         raise ValueError(_SPINE_TEXT)
@@ -519,7 +534,9 @@ def scoring_set(*, spine: str, model: str, time: str | None = None) -> ScoringSe
         raise ValueError(_SCORING_TIME_EMPTY)
     if time is not None and _unsafe(time):
         raise ValueError(f"time= {_IDENTIFIER_MESSAGE}")
-    return ScoringSet(spine=spine, model=model, time=time)
+    if not isinstance(drift, bool):
+        raise ValueError(_SCORING_DRIFT)
+    return ScoringSet(spine=spine, model=model, time=time, drift=drift)
 
 
 def _pointer_problem(argument: str, value: object) -> str | None:

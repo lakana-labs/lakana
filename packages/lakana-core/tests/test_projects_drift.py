@@ -8,15 +8,18 @@ from datetime import UTC, date, datetime
 import pytest
 from test_projects_dag import make_asset
 
-from lakana_core.projects.asset_model import PredictionsDecl
+from lakana_core.projects.asset_model import ParsedAsset, PredictionsDecl
 from lakana_core.projects.dag import build_graph
 from lakana_core.projects.drift import (
+    DRIFT_BY_NEEDS_PREDICTIONS,
     DRIFT_COLUMN_UNKNOWN,
     DRIFT_CONFIG_INVALID,
     DRIFT_IN_HEALTH,
     DRIFT_NOT_A_TABLE,
+    DRIFT_PREDICTIONS_NEED_COLUMNS,
     DRIFT_REFERENCE_INVALID,
     DRIFT_TOO_MANY_COLUMNS,
+    FIRST_RUN,
     DriftConfig,
     DriftRefusal,
     drift_issues,
@@ -335,3 +338,122 @@ def test_the_manifest_carries_drift_and_its_version() -> None:
 def test_a_project_without_drift_keeps_its_manifest_version() -> None:
     manifest = _manifest(make_asset("gold.orders"))
     assert manifest["version"] == 3
+
+
+def _scores(
+    predictions: PredictionsDecl | None = None, columns: tuple[str, ...] | None = None
+) -> ParsedAsset:
+    """Build a scoring asset that adds prediction columns.
+
+    Parameters
+    ----------
+    predictions
+        Its `prediction_columns`; the defaults with ``model="model"`` when `None`.
+    columns
+        Its result's columns, when known.
+
+    Returns
+    -------
+    ParsedAsset
+        The asset.
+    """
+    asset = make_asset("gold.scores", columns=columns)
+    return dataclasses.replace(
+        asset, kind="python", predictions=predictions or PredictionsDecl(model="model")
+    )
+
+
+@pytest.mark.parametrize(
+    ("predictions", "missing"),
+    [
+        (PredictionsDecl(model="model", version=None), "version"),
+        (PredictionsDecl(model="model", scored_at=None), "scored_at"),
+        (PredictionsDecl(model="model", version=None, scored_at=None), "version and scored_at"),
+    ],
+)
+def test_prediction_drift_needs_version_and_scored_at(
+    predictions: PredictionsDecl, missing: str
+) -> None:
+    config = DriftConfig(columns=("p",))
+    assert [(i.message, i.code) for i in drift_issues(_scores(predictions), config, now=_NOW)] == [
+        (
+            f"drift: compares each run's predictions per model version, so it needs the {missing} "
+            "column of lakana.prediction_columns(...); keep it there (do not set it to None), or "
+            "remove drift:",
+            DRIFT_PREDICTIONS_NEED_COLUMNS,
+        )
+    ]
+    assert drift_issues(_scores(), config, now=_NOW) == []
+
+
+def test_prediction_drift_columns_cannot_be_lakanas() -> None:
+    renamed = PredictionsDecl(model="model", version="v", scored_at="at")
+    config = DriftConfig(columns=("p", "v", "act"), by=("at",))
+    assert [(i.message, i.code) for i in drift_issues(_scores(renamed), config, now=_NOW)] == [
+        (
+            "drift: columns: names v, a column Lakana adds to the predictions; name the "
+            "predictions the asset returns",
+            DRIFT_CONFIG_INVALID,
+        ),
+        (
+            "drift: columns: names act, a column Lakana adds to the predictions; name the "
+            "predictions the asset returns",
+            DRIFT_CONFIG_INVALID,
+        ),
+        (
+            "drift: by: names at, a column Lakana adds to the predictions; name the "
+            "predictions the asset returns",
+            DRIFT_CONFIG_INVALID,
+        ),
+    ]
+    known = _scores(columns=("p", "horizon"))
+    unknown = DriftConfig(columns=("p", "q"))
+    assert [(i.message, i.code) for i in drift_issues(known, unknown, now=_NOW)] == [
+        (
+            "drift: names column q, which gold.scores does not have; columns: lists columns of "
+            "the table, or all",
+            DRIFT_COLUMN_UNKNOWN,
+        )
+    ]
+
+
+def test_prediction_drift_takes_previous_or_its_first_run_as_reference() -> None:
+    timed = DriftConfig(columns=("p",), reference="2026-11-01T00:00:00Z")
+    assert [(i.message, i.code) for i in drift_issues(_scores(), timed, now=_NOW)] == [
+        (
+            "drift: reference: on predictions takes previous, or leave it out to compare each "
+            "model version with its first run; not 2026-11-01T00:00:00Z",
+            DRIFT_REFERENCE_INVALID,
+        )
+    ]
+    with pytest.raises(DriftRefusal):
+        normalize_drift({"columns": ["p"], "reference": FIRST_RUN}, where="")
+    assert stored_drift({"columns": ["p"], "reference": FIRST_RUN}) == DriftConfig(
+        columns=("p",), reference=FIRST_RUN
+    )
+
+
+def test_the_manifest_stores_a_prediction_drift_reference() -> None:
+    """Left out, a prediction asset's reference is its first run; written, it stays."""
+    implicit = normalize_drift({"columns": ["p"], "by": ["horizon"]}, where="")
+    explicit = normalize_drift({"columns": ["p"], "reference": "previous"}, where="")
+    assert implicit is not None
+    assert explicit is not None
+    plain = make_asset("gold.t", metadata=AssetMetadata(drift=implicit))
+    scores = dataclasses.replace(_scores(), metadata=AssetMetadata(drift=implicit))
+    kept = dataclasses.replace(_scores(), metadata=AssetMetadata(drift=explicit))
+    assert entry_drift(implicit) == entry_drift(implicit, predictions=False)
+    assert entry_drift(implicit)["reference"] == "previous"
+    assert entry_drift(implicit, predictions=True)["reference"] == FIRST_RUN
+    assert entry_drift(explicit, predictions=True)["reference"] == "previous"
+    assert drift_issues(plain, implicit, now=_NOW)[0].code == DRIFT_BY_NEEDS_PREDICTIONS
+    assert drift_issues(scores, implicit, now=_NOW) == []
+    assert drift_issues(kept, explicit, now=_NOW) == []
+
+
+@pytest.mark.parametrize("by", ["[a, b, c]", "[a, b, c, d]"])
+def test_by_takes_at_most_two_columns(by: str) -> None:
+    message, code = _refused(f"{{columns: [p], by: {by}}}")
+    assert message.startswith(f"{_PATH}:1: drift: by: takes a list of at most 2 column names")
+    assert code == DRIFT_CONFIG_INVALID
+    assert _header("{columns: [p], by: [a, b]}").drift == DriftConfig(columns=("p",), by=("a", "b"))

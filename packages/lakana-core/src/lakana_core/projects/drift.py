@@ -18,8 +18,8 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 from typing import TYPE_CHECKING, Literal
 
@@ -29,7 +29,7 @@ from lakana_core.projects.issues import ProjectIssue
 from lakana_core.projects.yaml_loader import shown_key
 
 if TYPE_CHECKING:
-    from lakana_core.projects.asset_model import ParsedAsset
+    from lakana_core.projects.asset_model import ParsedAsset, PredictionsDecl
 
 DRIFT_CONFIG_INVALID = "drift_config_invalid"
 DRIFT_COLUMN_UNKNOWN = "drift_column_unknown"
@@ -37,12 +37,16 @@ DRIFT_TOO_MANY_COLUMNS = "drift_too_many_columns"
 DRIFT_NOT_A_TABLE = "drift_not_a_table"
 DRIFT_IN_HEALTH = "drift_in_health"
 DRIFT_BY_NEEDS_PREDICTIONS = "drift_by_needs_predictions"
+DRIFT_PREDICTIONS_NEED_COLUMNS = "drift_predictions_need_columns"
 DRIFT_REFERENCE_INVALID = "drift_reference_invalid"
 
 KEYS = ("columns", "reference", "threshold", "every", "by")
 """The keys `drift:` takes."""
 PREVIOUS = "previous"
 """The default reference: the table's previous profile."""
+FIRST_RUN = "first_run"
+"""The stored reference of prediction drift that ``reference:`` leaves out: each model version's
+first run (`entry_drift`). Never written by a person, so `normalize_drift` refuses it."""
 EVERY_DEFAULT = 3_600
 """The least time between two profiles of a table, in seconds, unless ``every:`` says otherwise."""
 EVERY_RANGE = (3_600, 2_592_000)
@@ -86,6 +90,18 @@ UNKNOWN_COLUMN = (
     "drift: names column {column}, which {table} does not have; {key}: lists columns of the "
     "table{all}"
 )
+PREDICTIONS_NEED_COLUMNS = (
+    "drift: compares each run's predictions per model version, so it needs the {missing} column "
+    "of lakana.prediction_columns(...); keep it there (do not set it to None), or remove drift:"
+)
+LAKANAS_COLUMN = (
+    "drift: {key}: names {column}, a column Lakana adds to the predictions; name the predictions "
+    "the asset returns"
+)
+PREDICTIONS_REFERENCE = (
+    "drift: reference: on predictions takes previous, or leave it out to compare each model "
+    "version with its first run; not {value}"
+)
 BY_NEEDS_PREDICTIONS = (
     "drift: by: splits a model's predictions into segments and needs "
     "predictions=lakana.prediction_columns(...) on the asset; remove by:"
@@ -123,7 +139,10 @@ class DriftConfig:
     every
         The least time between two profiles of the table, in seconds.
     by
-        The columns a model's predictions are split by (PR D); empty for a table.
+        The columns a model's predictions are split by; empty for a table.
+    reference_given
+        Whether ``reference:`` was written. Left out, prediction drift compares each model
+        version with its first run (`FIRST_RUN`, stored by `entry_drift`); not compared.
     """
 
     columns: tuple[str, ...] | Literal["all"]
@@ -131,6 +150,7 @@ class DriftConfig:
     threshold: float = PSI_THRESHOLD
     every: int = EVERY_DEFAULT
     by: tuple[str, ...] = ()
+    reference_given: bool = field(default=False, compare=False)
 
 
 def _names(value: object, key: str, *, most: int | None) -> tuple[str, ...]:
@@ -181,7 +201,7 @@ def _names(value: object, key: str, *, most: int | None) -> tuple[str, ...]:
     return names
 
 
-def normalize_reference(value: object) -> str:
+def normalize_reference(value: object, *, stored: bool = False) -> str:
     """Read ``reference:`` into ``previous`` or a UTC time.
 
     YAML reads an unquoted ``2026-11-01`` as a date and ``2026-11-01T00:00:00Z`` as a time;
@@ -191,19 +211,21 @@ def normalize_reference(value: object) -> str:
     ----------
     value
         The value.
+    stored
+        Whether the value comes from a stored config, which may also say `FIRST_RUN`.
 
     Returns
     -------
     str
-        ``previous`` or ``YYYY-MM-DDTHH:MM:SSZ``.
+        ``previous``, ``YYYY-MM-DDTHH:MM:SSZ``, or `FIRST_RUN` from a stored config.
 
     Raises
     ------
     DriftRefusal
         With `DRIFT_REFERENCE_INVALID` for anything else.
     """
-    if value == PREVIOUS:
-        return PREVIOUS
+    if value == PREVIOUS or (stored and value == FIRST_RUN):
+        return str(value)
     moment: datetime | None = None
     if isinstance(value, datetime):
         moment = value
@@ -303,20 +325,22 @@ def normalize_drift(value: object, *, where: str) -> DriftConfig | None:
         With the cause, the next step and the code.
     """
     try:
-        return _normalize(value)
+        return _normalize(value, stored=False)
     except DriftRefusal as refused:
         if not where:
             raise
         raise DriftRefusal(f"{where}: {refused}", refused.code) from None
 
 
-def _normalize(value: object) -> DriftConfig | None:
+def _normalize(value: object, *, stored: bool) -> DriftConfig | None:
     """Read a `drift:` value, refusing it without saying where it came from.
 
     Parameters
     ----------
     value
         The value.
+    stored
+        Whether it is a stored config, whose reference may be `FIRST_RUN`.
 
     Returns
     -------
@@ -347,29 +371,34 @@ def _normalize(value: object) -> DriftConfig | None:
     )
     return DriftConfig(
         columns=columns,
-        reference=normalize_reference(value.get("reference", PREVIOUS)),
+        reference=normalize_reference(value.get("reference", PREVIOUS), stored=stored),
         threshold=_threshold(value.get("threshold", PSI_THRESHOLD)),
         every=_every(value.get("every", EVERY_DEFAULT)),
         by=_names(value["by"], "by", most=MAX_BY_COLUMNS) if "by" in value else (),
+        reference_given="reference" in value,
     )
 
 
-def entry_drift(config: DriftConfig) -> dict[str, object]:
+def entry_drift(config: DriftConfig, *, predictions: bool = False) -> dict[str, object]:
     """Write a config as the manifest entry and the table row store it.
 
     Parameters
     ----------
     config
         The config.
+    predictions
+        Whether the asset adds prediction columns: its reference, when ``reference:`` was left
+        out, is each model version's first run (`FIRST_RUN`).
 
     Returns
     -------
     dict
         ``columns`` (a list or ``all``), ``reference``, ``threshold``, ``every`` and ``by``.
     """
+    reference = FIRST_RUN if predictions and not config.reference_given else config.reference
     return {
         "columns": "all" if config.columns == "all" else list(config.columns),
-        "reference": config.reference,
+        "reference": reference,
         "threshold": config.threshold,
         "every": config.every,
         "by": list(config.by),
@@ -390,7 +419,7 @@ def stored_drift(value: object) -> DriftConfig | None:
         The config; `None` for none, and for one this code cannot read.
     """
     try:
-        return normalize_drift(value, where="")
+        return _normalize(value, stored=True)
     except DriftRefusal:
         return None
 
@@ -430,8 +459,10 @@ def drift_issues(
     -------
     list of ProjectIssue
         One for a view, an artifact or a model; one for a reference time still to come; one for
-        ``by:`` without predictions; one per named column the asset's result does not have
-        (exact names; not checked for a star).
+        ``by:`` without predictions; for prediction drift (an asset with
+        `ParsedAsset.predictions`), one when the version or scored_at column is left out, one for
+        a reference time, and one per named column that Lakana adds; one per named column the
+        asset's result does not have (exact names; not checked for a star).
     """
     if config is None:
         return []
@@ -460,11 +491,12 @@ def drift_issues(
     if asset.output != "table":
         what = f"an {asset.output} asset" if asset.output == "artifact" else "a model asset"
         return [issue(NOT_A_TABLE.format(what=what, fix=""), DRIFT_NOT_A_TABLE)]
-    issues: list[ProjectIssue] = []
-    if config.reference != PREVIOUS and datetime.fromisoformat(config.reference) > now:
-        issues.append(
-            issue(FUTURE_REFERENCE.format(value=config.reference), DRIFT_REFERENCE_INVALID)
-        )
+    if asset.predictions is not None:
+        issues = _prediction_issues(asset.predictions, config, issue)
+    elif config.reference != PREVIOUS and datetime.fromisoformat(config.reference) > now:
+        issues = [issue(FUTURE_REFERENCE.format(value=config.reference), DRIFT_REFERENCE_INVALID)]
+    else:
+        issues = []
     if config.by and asset.predictions is None:
         issues.append(issue(BY_NEEDS_PREDICTIONS, DRIFT_BY_NEEDS_PREDICTIONS))
     if asset.columns is None:
@@ -485,5 +517,49 @@ def drift_issues(
         )
         for key, column in named
         if column not in asset.columns
+    )
+    return issues
+
+
+def _prediction_issues(
+    predictions: PredictionsDecl,
+    config: DriftConfig,
+    issue: Callable[[str, str], ProjectIssue],
+) -> list[ProjectIssue]:
+    """Check the `drift:` of an asset that adds prediction columns.
+
+    Parameters
+    ----------
+    predictions
+        The asset's `prediction_columns`.
+    config
+        Its `drift:`.
+    issue
+        Builds one issue of the asset from a text and a code.
+
+    Returns
+    -------
+    list of ProjectIssue
+        One when the version or the scored_at column is left out; one for a reference time; one
+        per column of ``columns:`` or ``by:`` that Lakana adds.
+    """
+    issues: list[ProjectIssue] = []
+    missing = [role for role in ("version", "scored_at") if getattr(predictions, role) is None]
+    if missing:
+        text = PREDICTIONS_NEED_COLUMNS.format(missing=" and ".join(missing))
+        issues.append(issue(text, DRIFT_PREDICTIONS_NEED_COLUMNS))
+    if config.reference not in (PREVIOUS, FIRST_RUN):
+        issues.append(
+            issue(PREDICTIONS_REFERENCE.format(value=config.reference), DRIFT_REFERENCE_INVALID)
+        )
+    lakanas = {column.casefold() for column in predictions.names().values()}
+    named = [
+        *(("columns", c) for c in (() if config.columns == "all" else config.columns)),
+        *(("by", c) for c in config.by),
+    ]
+    issues.extend(
+        issue(LAKANAS_COLUMN.format(key=key, column=shown_key(column)), DRIFT_CONFIG_INVALID)
+        for key, column in named
+        if column.casefold() in lakanas
     )
     return issues

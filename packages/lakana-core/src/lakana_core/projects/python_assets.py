@@ -214,7 +214,11 @@ _SCORING_TIME_EMPTY = (
     "time= must not be empty; name the spine's column that holds each row's time, or leave time= "
     "out to score every row as of the run's time"
 )
-_SCORING_SET_KEYWORDS = frozenset({"spine", "model", "time"})
+_SCORING_DRIFT = (
+    "drift= must be True or False: False stops comparing the scoring set with the model's "
+    "training data"
+)
+_SCORING_SET_KEYWORDS = frozenset({"spine", "model", "time", "drift"})
 _MODEL_INPUT_FORM = (
     'input {p!r}: write a model input as `lakana.model_input("<model>", act=..., shadow=[...])` '
     "with `import lakana`, or as `model_input(...)` with `from lakana import model_input`; "
@@ -372,11 +376,14 @@ class _RawScoringSet(NamedTuple):
         The value of ``model=``.
     time
         The value of ``time=``; `None` when not given.
+    drift
+        The value of ``drift=``; `True` when not given.
     """
 
     spine: object
     model: object
     time: object = None
+    drift: object = True
 
 
 class _RawBatched(NamedTuple):
@@ -893,7 +900,9 @@ def _scoring_set_call(call: ast.Call, bound: _Bound) -> object:
             return _UNREADABLE_SCORING_SET
     if "spine" not in given or "model" not in given:
         return _UNREADABLE_SCORING_SET
-    return _RawScoringSet(given["spine"], given["model"], given.get("time"))
+    return _RawScoringSet(
+        given["spine"], given["model"], given.get("time"), given.get("drift", True)
+    )
 
 
 def _is_lakana_call(call: ast.Call, name: str, bound_name: bool, bound: _Bound) -> bool:
@@ -1781,7 +1790,7 @@ def _checked_scoring_set(raw: _RawScoringSet) -> ScoringSetDecl | str:
     ScoringSetDecl or str
         The declaration, or the first text `lakana.scoring_set` would raise for these values.
     """
-    spine, model, time = raw
+    spine, model, time, drift = raw
     if not isinstance(spine, str) or not _dotted(spine):
         return _SPINE_TEXT
     if not isinstance(model, str) or not model.isidentifier():
@@ -1792,7 +1801,9 @@ def _checked_scoring_set(raw: _RawScoringSet) -> ScoringSetDecl | str:
         return _SCORING_TIME_EMPTY
     if time is not None and unsafe_identifier(time):
         return f"time= {IDENTIFIER_MESSAGE}"
-    return ScoringSetDecl(spine=spine, model=model, time=time)
+    if not isinstance(drift, bool):
+        return _SCORING_DRIFT
+    return ScoringSetDecl(spine=spine, model=model, time=time, drift=drift)
 
 
 def _said(value: object) -> str:

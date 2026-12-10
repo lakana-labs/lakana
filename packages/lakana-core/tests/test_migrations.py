@@ -7713,3 +7713,62 @@ def test_the_migration_creates_and_drops_the_table(migrated_db: MigratedDb) -> N
         assert "drift_config" not in table_columns()
     finally:
         engine.dispose()
+
+
+_REVISION_0103 = "3c5e8d1f0b6a"
+
+
+def test_the_migration_creates_and_drops_the_results(migrated_db: MigratedDb) -> None:
+    """Revision `0103`: `ml_drift_results` and the delivery's link to one; the downgrade drops both.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0102)
+    config = Config(str(ALEMBIC_INI))
+    engine = create_engine(f"sqlite:///{db_path}")
+
+    def delivery_columns() -> set[str]:
+        return {c["name"] for c in inspect(engine).get_columns("notification_deliveries")}
+
+    try:
+        assert "ml_drift_results" not in inspect(engine).get_table_names()
+        command.upgrade(config, _REVISION_0103)
+        assert "ml_drift_result_id" in delivery_columns()
+        columns = {c["name"]: c for c in inspect(engine).get_columns("ml_drift_results")}
+        assert not columns["kind"]["nullable"]
+        assert columns["segment"]["nullable"]
+        assert columns["pointer"]["nullable"]
+        indexes = {
+            i["name"]: i["column_names"] for i in inspect(engine).get_indexes("ml_drift_results")
+        }
+        assert indexes == {
+            "ix_ml_drift_results_artifact_id_observed_at_id": ["artifact_id", "observed_at", "id"],
+            "ix_ml_drift_results_model_version_id_kind_column_name_observed_at": [
+                "model_version_id",
+                "kind",
+                "column_name",
+                "observed_at",
+            ],
+        }
+        foreign = {
+            fk["referred_table"]: fk["options"].get("ondelete")
+            for fk in inspect(engine).get_foreign_keys("ml_drift_results")
+        }
+        assert foreign == {
+            "environments": "CASCADE",
+            "tables": "CASCADE",
+            "ml_model_versions": "CASCADE",
+        }
+        unique = {
+            tuple(u["column_names"])
+            for u in inspect(engine).get_unique_constraints("notification_deliveries")
+        }
+        assert ("ml_drift_result_id", "job") in unique
+        command.downgrade(config, _REVISION_0102)
+        assert "ml_drift_results" not in inspect(engine).get_table_names()
+        assert "ml_drift_result_id" not in delivery_columns()
+    finally:
+        engine.dispose()
