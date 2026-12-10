@@ -564,7 +564,7 @@
     "lakana.assets.ModelSelection": {"fields": [{"default": "None", "name": "act", "required": false}, {"name": "name", "required": true}, {"default": "()", "name": "shadow", "required": false}, {"default": "None", "name": "version", "required": false}], "kind": "data class"},
     "lakana.assets.PredictionColumns": {"fields": [{"default": "'act'", "name": "act", "required": false}, {"default": "None", "name": "model", "required": false}, {"default": "'model_pointer'", "name": "pointer", "required": false}, {"default": "'scored_at'", "name": "scored_at", "required": false}, {"default": "'model_version'", "name": "version", "required": false}], "kind": "data class"},
     "lakana.assets.PredictionColumns.names": {"kind": "method", "parameters": []},
-    "lakana.assets.ScoringSet": {"fields": [{"name": "model", "required": true}, {"name": "spine", "required": true}, {"default": "None", "name": "time", "required": false}], "kind": "data class"},
+    "lakana.assets.ScoringSet": {"fields": [{"default": "True", "name": "drift", "required": false}, {"name": "model", "required": true}, {"name": "spine", "required": true}, {"default": "None", "name": "time", "required": false}], "kind": "data class"},
     "lakana.assets.TrainingSet": {"fields": [{"name": "features", "required": true}, {"name": "spine", "required": true}, {"default": "None", "name": "time", "required": false}], "kind": "data class"},
     "lakana.batched": {"kind": "function", "parameters": [{"kind": "positional or keyword", "name": "source", "required": true}, {"default": "100000", "kind": "keyword only", "name": "rows", "required": false}]},
     "lakana.compare": {"kind": "function", "parameters": [{"kind": "positional or keyword", "name": "frame", "required": true}, {"kind": "keyword only", "name": "label", "required": true}, {"kind": "keyword only", "name": "prediction", "required": true}, {"kind": "keyword only", "name": "task", "required": true}, {"default": "'model_version'", "kind": "keyword only", "name": "by", "required": false}, {"default": "0.5", "kind": "keyword only", "name": "threshold", "required": false}]},
@@ -596,7 +596,7 @@
     "lakana.resources.tables.TableUpload.expires_at": {"kind": "attribute"},
     "lakana.resources.tables.TableUpload.id": {"kind": "attribute"},
     "lakana.resources.tables.TableUpload.part_max_bytes": {"kind": "attribute"},
-    "lakana.scoring_set": {"kind": "function", "parameters": [{"kind": "keyword only", "name": "spine", "required": true}, {"kind": "keyword only", "name": "model", "required": true}, {"default": "None", "kind": "keyword only", "name": "time", "required": false}]},
+    "lakana.scoring_set": {"kind": "function", "parameters": [{"kind": "keyword only", "name": "spine", "required": true}, {"kind": "keyword only", "name": "model", "required": true}, {"default": "None", "kind": "keyword only", "name": "time", "required": false}, {"default": "True", "kind": "keyword only", "name": "drift", "required": false}]},
     "lakana.training_set": {"kind": "function", "parameters": [{"kind": "keyword only", "name": "spine", "required": true}, {"kind": "keyword only", "name": "features", "required": true}, {"default": "None", "kind": "keyword only", "name": "time", "required": false}]}
   }
 }

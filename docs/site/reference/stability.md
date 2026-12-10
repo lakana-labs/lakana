@@ -273,6 +273,7 @@ These are the open lists most likely to grow, as examples:
 | Connection kinds | `kind` of a connection |
 | Model formats and input kinds | `format` of a model version; `kind` of each of its `inputs` |
 | Health signals and their words | `signal` and `state` of a health signal; `state` of a health summary |
+| Model drift | `kind` (`feature`, `prediction`), `state` and `observed.reason` of a model's drift result; the notification event `drift` |
 | Needs your attention | `kind` of an item of the home page's attention list |
 | Device sign-in | `state` of a poll of `lakana login --device`'s sign-in |
 | Error codes | `code` of an error answer ([REST API](rest-api.md)) |

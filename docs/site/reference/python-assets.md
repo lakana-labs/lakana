@@ -156,7 +156,12 @@ shadow-score other pointers beside it ([Scoring by pointer](models.md#scoring-by
   signal [`drift`](table-health.md#drift) when it moves; `drift="off"` (or `None`, the default)
   means none. The rules and texts are those of [SQL front matter](asset-front-matter.md#drift-what-a-tables-columns-hold),
   each prefixed `drift:`. It is refused with `output="artifact"` and `output="model"`, and
-  `drift` is not a key of `health=`.
+  `drift` is not a key of `health=`. On an asset with `predictions=`, `drift=` watches the
+  model's predictions instead: each version's are compared with its first run, and `"by"` splits
+  them into segments ([Drift](models.md#drift)); the table gets no table drift.
+- **Feature drift.** Every `lakana.scoring_set(...)` is compared with the training data of each
+  version it scores ([Drift](models.md#drift)); `lakana.scoring_set(..., drift=False)` switches
+  that off for one scoring set.
 - **Write modes.** `write`, `key` and `watermark` say what a run does to the table, with the
   rules of SQL front-matter (see [Write modes](asset-front-matter.md#write-modes)):
   `write="replace"` (the default) replaces every row with what the function returns;

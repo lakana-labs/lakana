@@ -2413,6 +2413,7 @@ A scoring set, as `scoring_set` returns it: the rows a model scores, with its fe
 | `spine` | `str` | The dotted name of the table or view with one row to score per row. |
 | `model` | `str` | The parameter of the asset's model input, whose features the rows are joined with. |
 | `time` | `str | None` | The spine's column that holds each row's time; `None` scores every row as of the run's time. |
+| `drift` | `bool` | Whether each run compares the scoring set's features with the model version's training data (feature drift). |
 
 ## `SearchHit`
 

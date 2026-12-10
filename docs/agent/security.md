@@ -1345,6 +1345,40 @@ claim, so the sweep (`drift_sweep.sweep_drift`, 50 markers and 300 s per sweep) 
 deploy that changes or drops `reference:` clears the flags (`forget_references`), and so does
 removing the asset or undeploying its repository (`model_metadata.clear_health_effects`).
 
+**Model drift (PR D).** A model's profiles are read as the run's principal, never as the
+platform: `lakana_worker/model_drift_phase.py` rewrites the worker's own SQL (the training set's
+or scoring set's `point_in_time_sql`, or a quoted ``SELECT *`` of the prediction table) through
+`pipeline.prepare_pinned_read`, which expands views and authorizes, resolves and applies the row
+filters and column masks of every base table as for any query of that principal, at the snapshots
+the attempt's own reads recorded (`QueryRun.read_snapshots` of the task token's claim whose
+`sql_text` equals that SQL) or the prediction write made; a table the pins do not name, or a
+snapshot no longer the current one or its ancestor, is refused (`_pinned_snapshot`;
+`test_a_pinned_read_reads_only_a_recorded_snapshot_still_in_the_history`). A principal that is
+gone or deactivated reads nothing. The read is not a query run and is not audited as one. Task
+code supplies no profile and no SQL: the markers are built by the worker from its prepared
+attempt (`python_tasks._model_marks`) after the success is recorded, and a model record with a
+`profile` key is refused as an unknown field (`test_task_code_cannot_supply_a_profile`). The
+scoring time of a prediction read is a bound variable (`getvariable`), and every name is quoted.
+
+**Values a policy restricts (D11).** Per table, failing closed: every feature whose table is in
+the version's `restricted_json`, or that the profile read itself restricts, is profiled counts and
+nulls only (`queue.features_of`; a restricted spine counts its features, an unreadable
+`training_json` counts all), so no value of it is stored
+(`test_features_of_a_restricted_table_are_counts_only`); a prediction table restricted for the
+principal is counted only, whole. A `drift` message (`payload.facts_for_drift`) names no value and
+no segment when the version's `restricted_json` is not empty, when the column was profiled counts
+only, and when the profile is gone or unreadable (`drift.notify.values_withheld`;
+`test_a_restricted_versions_message_is_value_free`); the value-free messages of one column's
+segments collapse into one. It goes only to the `notify:` of the jobs that build the scoring
+asset, like `health`. `ml_drift_results` have no read route in this PR; PR E adds them under
+`READ_TABLE` on the model.
+
+**Never fails a run.** `ModelMarks` runs in its own transaction after `_finish` and catches every
+error (`test_queueing_a_models_profiles_never_raises`); the profiles follow the table markers'
+attempts, claims and sweep. Retention: `health_sweep._delete_old_model_drift` deletes results and
+scoring and prediction profiles past `LAKANA_HEALTH__RETENTION_DAYS`, keeping each version's first
+and newest prediction profile per segment; training profiles go with their version (FK cascade).
+
 ## Search: what a result may reveal
 
 `GET .../environments/{env}/search` (`catalog/search.py`, `CatalogSearch`) ranks candidates in one SQL
