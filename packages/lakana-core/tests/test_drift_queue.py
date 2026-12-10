@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pyarrow as pa
 import pytest
-from health_test_helpers import _ORDERS, _environment_id, _rows, _table_id, health_catalog
+from core_test_helpers import python_task_run
+from health_test_helpers import (
+    _ORDERS,
+    _deployed,
+    _environment_id,
+    _rows,
+    _table_id,
+    health_catalog,
+)
 from pyiceberg.table.snapshots import Operation, Snapshot, Summary
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -22,8 +32,9 @@ from lakana_core.drift.queue import (
     forget_references,
     mark_table_due,
 )
-from lakana_core.models import DriftProfile, Table
-from lakana_core.projects.drift import DriftConfig
+from lakana_core.identifiers import NamespacePath, TableRef
+from lakana_core.models import DriftProfile, Table, WriteMode
+from lakana_core.projects.drift import DriftConfig, entry_drift
 
 _NOW = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
 _HOURLY = DriftConfig(columns=("id",))
@@ -242,3 +253,24 @@ def test_a_marker_records_the_writing_task_run(
     )
     assert marker is not None
     assert marker.task_run_id == task_run_id
+
+
+def test_a_table_created_with_rows_by_its_run_queues_its_first_profile(
+    catalog: CatalogService, session: Session, principal: PrincipalRef
+) -> None:
+    """A create-mode write takes the deployment's `drift:` and queues the snapshot it made."""
+    payments = TableRef("dev", NamespacePath.from_parts(["silver"]), "payments")
+    _deployed(
+        session,
+        {"version": 17, "assets": [{"table": "silver.payments", "drift": entry_drift(_HOURLY)}]},
+    )
+    task = python_task_run(session, principal.id, asset="silver.payments", kind="sql")
+    run = dataclasses.replace(principal, run_context=RunContext(task_run_id=task.id, claim=1))
+    batch = pa.record_batch({"id": pa.array([1, 2, 3], pa.int64())})
+    catalog.write_batches(
+        run, payments, mode=WriteMode.CREATE, schema=batch.schema, batches=iter([batch])
+    )
+    (marker,) = session.scalars(select(DriftProfile)).all()
+    table = session.get(Table, marker.table_id)
+    assert table is not None and table.name == "payments"
+    assert (marker.state, marker.task_run_id) == ("due", task.id)

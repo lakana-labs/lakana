@@ -10,16 +10,18 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from drift_test_helpers import _load, _older, _opt_in, _profiles, _signals
 from sqlalchemy import delete, select, update
-from task_run_helpers import World, _engine
+from task_run_helpers import World, _claim, _engine, _entry, _start, _task
 
 import lakana_worker.drift_phase as drift_phase
 import lakana_worker.tasks as tasks_module
 from lakana_core.catalog.metadata import read_metadata
 from lakana_core.drift.queue import CLAIM_SECONDS, MAX_ATTEMPTS, claim_due
-from lakana_core.models import DriftProfile, Table, TableHealthSignal
-from lakana_core.projects.drift import DriftConfig
+from lakana_core.models import DriftProfile, Table, TableHealthSignal, TaskStatus
+from lakana_core.projects.drift import DriftConfig, entry_drift
+from lakana_core.runs.selection import Selection
 from lakana_core.storage.resolver import StorageResolver
 from lakana_worker.drift_sweep import sweep_drift
+from lakana_worker.tasks import run_claimed
 
 
 def test_a_shifted_load_fires_drift_after_the_task(world: World) -> None:
@@ -317,3 +319,17 @@ def test_a_last_attempt_of_a_table_without_drift_records_nothing(
         (marker,) = _profiles(session)
         assert marker.state == "failed"
     assert _signals(world) == []
+
+
+def test_the_first_build_of_a_drift_table_profiles_its_first_snapshot(world: World) -> None:
+    drift = entry_drift(DriftConfig(columns=("amount",)))
+    world.set_manifest(
+        _entry("silver.clean", "SELECT range AS amount FROM range(1000)", drift=drift)
+    )
+    _start(world, Selection(patterns=("silver.clean",)))
+    run_claimed(_engine(world), _claim(world))
+    assert _task(world, "silver.clean").status is TaskStatus.SUCCEEDED
+    with world.session() as session:
+        (marker,) = _profiles(session)
+        assert marker.state == "done"
+    assert _signals(world) == [("amount", "no_history")]
