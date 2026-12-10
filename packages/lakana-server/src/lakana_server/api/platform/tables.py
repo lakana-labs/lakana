@@ -53,6 +53,7 @@ from lakana_core.catalog.writes import (
     parse_expected_snapshot,
     parse_source_versions,
 )
+from lakana_core.drift.read import TableProfileView
 from lakana_core.errors import LakanaError, ValidationError
 from lakana_core.heap import trim_heap
 from lakana_core.identifiers import NamespacePath, TableRef
@@ -75,6 +76,7 @@ from lakana_server.api.platform.listing import (
 from lakana_server.api.platform.schemas import (
     AppendOut,
     ColumnOut,
+    ColumnProfileOut,
     DefinedByOut,
     DescriptionIn,
     DroppedTableOut,
@@ -97,9 +99,12 @@ from lakana_server.api.platform.schemas import (
     TableCreate,
     TableDefinitionFileOut,
     TableDefinitionOut,
+    TableDriftOut,
     TableHealthOut,
     TableModelOut,
     TableOut,
+    TableProfileOut,
+    TableProfilePageOut,
     TableRebuildIn,
     TableRebuildOut,
     TableReferenceOut,
@@ -110,6 +115,7 @@ from lakana_server.api.platform.schemas import (
     TableUploadOut,
     TableUploadPartOut,
     TermRefOut,
+    TopValueOut,
     TranslationCoverageOut,
     UndropIn,
 )
@@ -757,6 +763,9 @@ def _describe_out(namespace: str, description: TableDescription) -> TableOut:
         health=description.health,
         health_missing=list(description.health_missing),
         health_never_judged=dict(description.health_never_judged),
+        drift=None
+        if description.drift is None
+        else TableDriftOut.model_validate(description.drift),
         defined_by=_defined_by_out(description.defined_by),
         actions=list(description.actions),
     )
@@ -1520,6 +1529,154 @@ def list_table_health_signals(
     return HealthSignalPageOut(
         items=[HealthSignalOut.model_validate(v, from_attributes=True) for v in page.items],
         next_cursor=page.next_cursor,
+    )
+
+
+@router.get("/{name}/profiles", response_model=TableProfilePageOut, responses=errors(403, 404))
+def list_table_profiles(
+    env: str,
+    path: str,
+    name: str,
+    limit: int = Query(default=100, ge=1, le=1000),
+    cursor: str | None = Query(default=None),
+    principal: PrincipalRef = Depends(get_principal),
+    catalog: CatalogService = Depends(get_catalog),
+) -> TableProfilePageOut:
+    """List a table's drift profiles, newest snapshot first, without their columns.
+
+    The order is the snapshots' sequence: a reference profile of an old snapshot, done after
+    newer loads, is listed under its snapshot.
+
+    A table that opts into drift (`drift:` in its header) is profiled after each write: the
+    rows the write added. Needs `READ_TABLE`. Answers 404 when the table does not exist and 422
+    for a `limit` outside 1 to 1,000 or a foreign `cursor`.
+
+    Parameters
+    ----------
+    env
+        Environment name.
+    path
+        Dot-joined namespace path.
+    name
+        Table name.
+    limit
+        The most profiles of the page (1 to 1,000, default 100).
+    cursor
+        The `next_cursor` of the previous page.
+    principal
+        The authenticated caller.
+    catalog
+        The catalog service for this request.
+
+    Returns
+    -------
+    TableProfilePageOut
+        One page.
+
+    Raises
+    ------
+    lakana_core.errors.ValidationError
+        Mapped to 422 for a foreign cursor.
+    lakana_core.errors.NotFoundError
+        Mapped to 404.
+    lakana_core.errors.PermissionDenied
+        Mapped to 403 without READ_TABLE.
+    """
+    ref = TableRef(environment=env, namespace=NamespacePath.from_parts(path.split(".")), name=name)
+    page = catalog.table_profiles(principal, ref, limit=limit, cursor=cursor)
+    return TableProfilePageOut(
+        items=[_profile_out(view) for view in page.items], next_cursor=page.next_cursor
+    )
+
+
+@router.get(
+    "/{name}/profiles/{snapshot_id}", response_model=TableProfileOut, responses=errors(403, 404)
+)
+def get_table_profile(
+    env: str,
+    path: str,
+    name: str,
+    snapshot_id: int,
+    principal: PrincipalRef = Depends(get_principal),
+    catalog: CatalogService = Depends(get_catalog),
+) -> TableProfileOut:
+    """Show a table's drift profile of one snapshot, with its columns.
+
+    Needs `READ_TABLE`. The null count and the values of a column are left out (`values_hidden`)
+    under a column mask on it or any row filter that applies to the caller, as for the `drift`
+    health signal. Answers 404 (`table_profile_not_found`) when the table has no profile of the
+    snapshot.
+
+    Parameters
+    ----------
+    env
+        Environment name.
+    path
+        Dot-joined namespace path.
+    name
+        Table name.
+    snapshot_id
+        The snapshot profiled.
+    principal
+        The authenticated caller.
+    catalog
+        The catalog service for this request.
+
+    Returns
+    -------
+    TableProfileOut
+        The profile.
+
+    Raises
+    ------
+    lakana_core.errors.NotFoundError
+        Mapped to 404 for no such table or profile.
+    lakana_core.errors.PermissionDenied
+        Mapped to 403 without READ_TABLE, whether the profile exists or not.
+    """
+    ref = TableRef(environment=env, namespace=NamespacePath.from_parts(path.split(".")), name=name)
+    return _profile_out(catalog.table_profile(principal, ref, snapshot_id))
+
+
+def _profile_out(view: TableProfileView) -> TableProfileOut:
+    """Build the answer of one profile.
+
+    Parameters
+    ----------
+    view
+        The profile as the caller may see it.
+
+    Returns
+    -------
+    TableProfileOut
+        The answer; `columns` is `None` for a profile of a list.
+    """
+    return TableProfileOut(
+        snapshot_id=view.snapshot_id,
+        profiled_at=view.profiled_at,
+        rows=view.rows,
+        sampled=view.sampled,
+        reference=view.reference,
+        columns=None
+        if view.columns is None
+        else [
+            ColumnProfileOut(
+                name=column.name,
+                kind=column.kind,
+                rows=column.rows,
+                nulls=column.nulls,
+                counts_only=column.counts_only,
+                quantiles=None if column.quantiles is None else list(column.quantiles),
+                mean=column.mean,
+                top=None
+                if column.top is None
+                else [TopValueOut(value=value, count=count) for value, count in column.top],
+                other=column.other,
+                distinct=column.distinct,
+                values_hidden=column.values_hidden,
+            )
+            for column in view.columns
+        ],
     )
 
 

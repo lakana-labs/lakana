@@ -268,7 +268,7 @@ describe("HealthTab", () => {
               // A newer server's signal, state and effect sort by the words it sent.
               signalResult({
                 id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b1003",
-                signal: "drift",
+                signal: "skew",
                 state: "settling",
                 effect: "page",
               }),
@@ -467,6 +467,77 @@ describe("HealthTab", () => {
         "Warns",
       ],
       ["Range", "amount", "Off", "None", "No usual band yet", "Warns"],
+    ]);
+  });
+
+  it("words a drift signal and its observed values", async () => {
+    const shifted = signalResult({
+      id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b1021",
+      signal: "drift",
+      column: "amount",
+      state: "fired",
+      observed: { measure: "psi", psi: 0.3127, null_rate: 0, kind: "number", median: 42.1 },
+      band: { threshold: 0.2, null_rate: 0, kind: "number", median: 18.5 },
+      alert: "gold.orders: drift of amount: median 42.10, usually 18.50",
+    });
+    const mix = signalResult({
+      id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b1022",
+      signal: "drift",
+      column: "country",
+      state: "ok",
+      observed: {
+        measure: "psi",
+        psi: 0.01,
+        null_rate: 0,
+        kind: "category",
+        top: "SE",
+        share: 0.61,
+      },
+      band: { threshold: 0.2, null_rate: 0, kind: "category", top: "SE", share: 0.6 },
+    });
+    const nulls = signalResult({
+      id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b1023",
+      signal: "drift",
+      column: "email",
+      state: "ok",
+      observed: { measure: "null_rate", psi: null, null_rate: 0.34, kind: "other" },
+      band: { threshold: 0.2, null_rate: 0.02, null_rate_shift: 0.1, kind: "other" },
+    });
+    const retyped = signalResult({
+      id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b1024",
+      signal: "drift",
+      column: "zip",
+      state: "no_metrics",
+      observed: { reason: "retyped", null_rate: 0, kind: "category" },
+      band: null,
+    });
+    renderShell(TAB, {
+      routes: {
+        [HEALTH_ROUTE]: {
+          status: 200,
+          body: health({ signals: [shifted, mix, nulls, retyped] }),
+        },
+      },
+    });
+
+    const cells = rows(await section("Signals")).map((row) => row.slice(0, 5));
+    expect(cells).toEqual([
+      ["Drift", "amount", "Fired", "PSI 0.31, median 42.1", "alerts from PSI 0.20, median 18.5"],
+      [
+        "Drift",
+        "country",
+        "Within its band",
+        "PSI 0.01, most common SE (61.0 %)",
+        "alerts from PSI 0.20, most common SE (60.0 %)",
+      ],
+      ["Drift", "email", "Within its band", "34.0 % empty", "alerts from 10.0 points, 2.0 % empty"],
+      [
+        "Drift",
+        "zip",
+        "Not judged: no figures recorded",
+        "The column changed type",
+        "No usual band yet",
+      ],
     ]);
   });
 
