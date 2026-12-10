@@ -8,7 +8,8 @@ the housekeeping sweep claims whatever is left. A claim stamps the row (``claime
 counts an attempt; another worker takes a claimed row only once the claim is
 `CLAIM_SECONDS` old, which is how the marker of a worker that died is taken over. An attempt
 that fails keeps its claim, so the next one comes `CLAIM_SECONDS` later. After `MAX_ATTEMPTS`
-the row is ``failed`` (`finish_profile`).
+the row is ``failed`` (`finish_profile`). A worker writes a row only while it still holds the
+claim: `finish_profile` checks the attempts the claim counted.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from pyiceberg.table.snapshots import Operation, Snapshot
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
+from lakana_core.db import rowcount
 from lakana_core.drift.profile import Profile
 from lakana_core.models import DriftProfile, Table
 from lakana_core.projects.drift import DriftConfig
@@ -188,14 +190,24 @@ def claim_due(
 
 
 def finish_profile(
-    session: Session, row: DriftProfile, profile: Profile | None, *, failed: bool, now: datetime
-) -> None:
-    """Store a profile, or mark the row failed.
+    session: Session,
+    row: DriftProfile,
+    profile: Profile | None,
+    *,
+    failed: bool,
+    now: datetime,
+    attempt: int,
+) -> bool:
+    """Store a profile, or mark the row failed, if the row is still this claim's.
+
+    A claim older than `CLAIM_SECONDS` may have been taken over by another worker, which counted
+    an attempt: a row no longer due, or with other attempts than the claim's, is left to its
+    holder, and nothing is written.
 
     Parameters
     ----------
     session
-        Database session; the caller commits.
+        Database session; the caller commits. ``row`` is expired, to be read again.
     row
         The claimed row.
     profile
@@ -204,13 +216,34 @@ def finish_profile(
         Whether the row failed for good.
     now
         The database's time.
+    attempt
+        The row's attempts when it was claimed (`claim_due`): the claim's mark.
+
+    Returns
+    -------
+    bool
+        Whether the row was written; `False` when the claim was taken over or the row is gone.
     """
-    row.state = FAILED if failed else DONE
-    row.profile = None if profile is None else profile.to_json()
-    row.read = None
-    row.claimed_at = None
-    row.done_at = now
-    session.flush()
+    written = rowcount(
+        session.execute(
+            update(DriftProfile)
+            .where(
+                DriftProfile.id == row.id,
+                DriftProfile.state == DUE,
+                DriftProfile.attempts == attempt,
+            )
+            .values(
+                state=FAILED if failed else DONE,
+                profile=None if profile is None else profile.to_json(),
+                read=None,
+                claimed_at=None,
+                done_at=now,
+            )
+            .execution_options(synchronize_session=False)
+        )
+    )
+    session.expire(row)
+    return written == 1
 
 
 def forget_references(session: Session, table_id: uuid.UUID) -> None:

@@ -10,12 +10,14 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from drift_test_helpers import _load, _older, _opt_in, _profiles, _signals
 from sqlalchemy import delete, select, update
+from sqlalchemy.orm import Session
 from task_run_helpers import World, _claim, _engine, _entry, _start, _task
 
 import lakana_core.catalog.field_ids as field_ids
 import lakana_worker.drift_phase as drift_phase
 import lakana_worker.tasks as tasks_module
 from lakana_core.catalog.metadata import read_metadata
+from lakana_core.drift.profile import Profile
 from lakana_core.drift.queue import CLAIM_SECONDS, MAX_ATTEMPTS, claim_due
 from lakana_core.models import DriftProfile, Table, TableHealthSignal, TaskStatus
 from lakana_core.projects.drift import DriftConfig, entry_drift
@@ -270,8 +272,105 @@ def test_a_draining_worker_leaves_its_markers_to_the_sweep(
     with world.session() as session:
         drift_phase.profile_own_markers(session, engine, task_run)
         (marker,) = _profiles(session)
-        assert (marker.state, marker.attempts) == ("due", 1)
-        assert marker.claimed_at is not None
+        # Unclaimed: the next sweep takes it at once.
+        assert (marker.state, marker.attempts, marker.claimed_at) == ("due", 0, None)
+
+
+def test_own_markers_are_claimed_one_at_a_time(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A marker is claimed only when its profile starts, so no claim ages while another runs."""
+    task_run = _held(world, monkeypatch)
+    with world.session() as session:
+        (first,) = _profiles(session)
+        session.add(
+            DriftProfile(
+                id=uuid.uuid4(),
+                environment_id=first.environment_id,
+                subject="table",
+                table_id=first.table_id,
+                snapshot_id=first.snapshot_id,
+                sequence_number=first.sequence_number,
+                task_run_id=task_run,
+                state="due",
+                attempts=0,
+                reference=False,
+                created_at=first.created_at + timedelta(seconds=1),
+            )
+        )
+        session.commit()
+    claimed_while: list[int] = []
+    real = drift_phase.handle_marker
+
+    def counting(session: Session, engine: object, row: DriftProfile) -> bool:
+        """Count the claimed markers, then handle the row.
+
+        Parameters
+        ----------
+        session
+            Database session.
+        engine
+            The run engine.
+        row
+            The claimed marker.
+
+        Returns
+        -------
+        bool
+            What `handle_marker` returns.
+        """
+        with world.session() as other:
+            claimed_while.append(
+                len(
+                    other.scalars(
+                        select(DriftProfile).where(DriftProfile.claimed_at.is_not(None))
+                    ).all()
+                )
+            )
+        return real(session, engine, row)  # ty: ignore[invalid-argument-type]
+
+    monkeypatch.setattr(drift_phase, "handle_marker", counting)
+    with world.session() as session:
+        drift_phase.profile_own_markers(session, _engine(world), task_run)
+        assert [m.state for m in _profiles(session)] == ["done", "done"]
+    assert claimed_while == [1, 1]
+
+
+def test_a_claim_the_sweep_took_over_records_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A profile that outlived its claim leaves the marker to the sweep that took it."""
+    task_run = _held(world, monkeypatch)
+
+    def outlived(*_args: object, **_kwargs: object) -> Profile:
+        """Let the claim age and a sweep take the marker, then return a profile.
+
+        Parameters
+        ----------
+        *_args
+            Ignored.
+        **_kwargs
+            Ignored.
+
+        Returns
+        -------
+        Profile
+            An empty profile.
+        """
+        with world.session() as other:
+            old = datetime.now(UTC) - timedelta(seconds=CLAIM_SECONDS + 5)
+            other.execute(update(DriftProfile).values(claimed_at=old))
+            (taken,) = claim_due(other, limit=1, now=datetime.now(UTC))
+            assert taken.attempts == 2
+            other.commit()
+        return Profile(rows=0, sampled=None, columns=())
+
+    monkeypatch.setattr(drift_phase, "_profile_snapshot", outlived)
+    with world.session() as session:
+        drift_phase.profile_own_markers(session, _engine(world), task_run)
+        (marker,) = _profiles(session)
+        assert (marker.state, marker.attempts, marker.profile) == ("due", 2, None)
+    assert _signals(world) == []
 
 
 def test_a_marker_gone_during_its_profile_is_finished(

@@ -210,7 +210,7 @@ def test_finish_stores_the_profile_and_forget_drops_the_flags(
     row.reference = True
     column = ColumnProfile(name="id", kind="number", rows=1, nulls=0, counts_only=False)
     profile = Profile(rows=1, sampled=None, columns=(column,))
-    finish_profile(session, row, profile, failed=False, now=_NOW)
+    assert finish_profile(session, row, profile, failed=False, now=_NOW, attempt=1) is True
     session.commit()
     assert (row.state, row.claimed_at, row.done_at, row.profile) == (
         "done",
@@ -222,6 +222,26 @@ def test_finish_stores_the_profile_and_forget_drops_the_flags(
     session.commit()
     session.refresh(row)
     assert row.reference is False
+
+
+def test_a_claim_taken_over_writes_nothing(catalog: CatalogService, session: Session) -> None:
+    """A worker whose claim grew old and was taken over leaves the row to the new holder."""
+    _due(session)
+    (first,) = claim_due(session, limit=1, now=_NOW)
+    held = first.attempts
+    session.commit()
+    later = _NOW + timedelta(seconds=CLAIM_SECONDS + 1)
+    (taken,) = claim_due(session, limit=1, now=later)
+    session.commit()
+    profile = Profile(rows=0, sampled=None, columns=())
+    assert finish_profile(session, first, profile, failed=False, now=later, attempt=held) is False
+    session.commit()
+    session.refresh(taken)
+    assert (taken.state, taken.attempts, taken.claimed_at) == ("due", 2, later)
+    assert finish_profile(session, taken, None, failed=True, now=later, attempt=2) is True
+    session.commit()
+    session.refresh(taken)
+    assert taken.state == "failed"
 
 
 def test_a_marker_records_the_writing_task_run(

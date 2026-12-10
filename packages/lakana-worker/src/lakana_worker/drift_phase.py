@@ -391,8 +391,10 @@ def _keep_reference_time(
     session.flush()
 
 
-def _fail(session: Session, row: DriftProfile, now: datetime, reason: str = ERROR) -> None:
-    """Fail a marker for good, with its table-level ``no_metrics`` row.
+def _fail(
+    session: Session, row: DriftProfile, now: datetime, attempt: int, reason: str = ERROR
+) -> None:
+    """Fail a marker for good, with its table-level ``no_metrics`` row, if the claim is still held.
 
     Parameters
     ----------
@@ -402,11 +404,14 @@ def _fail(session: Session, row: DriftProfile, now: datetime, reason: str = ERRO
         The marker.
     now
         The database's time.
+    attempt
+        The marker's attempts when it was claimed (`lakana_core.drift.queue.finish_profile`).
     reason
         Why: `UNREADABLE` when the last attempt ran out of time, else `ERROR`.
     """
-    finish_profile(session, row, None, failed=True, now=now)
     table = session.get(Table, row.table_id)
+    if not finish_profile(session, row, None, failed=True, now=now, attempt=attempt):
+        return
     if table is not None and stored_drift(table.drift_config) is not None:
         rows = failure_rows(table, row, now=now, reason=reason)
         record_drift(session, table, rows, now=now)
@@ -414,6 +419,9 @@ def _fail(session: Session, row: DriftProfile, now: datetime, reason: str = ERRO
 
 def handle_marker(session: Session, engine: RunEngine, row: DriftProfile) -> bool:
     """Profile one claimed marker and record what it says, committing the outcome.
+
+    Nothing is written once another worker has taken the claim over (it was older than
+    `lakana_core.drift.queue.CLAIM_SECONDS`): that worker records the marker.
 
     Parameters
     ----------
@@ -427,13 +435,14 @@ def handle_marker(session: Session, engine: RunEngine, row: DriftProfile) -> boo
     Returns
     -------
     bool
-        Whether the marker is finished (done or failed); `False` when the attempt failed and
-        the marker waits for the next, `lakana_core.drift.queue.CLAIM_SECONDS` after its claim.
+        Whether this worker is done with the marker (done, failed, taken over or gone); `False`
+        when the attempt failed and the marker waits for the next,
+        `lakana_core.drift.queue.CLAIM_SECONDS` after its claim.
     """
-    marker = row.id
-    if row.attempts > MAX_ATTEMPTS:
+    marker, attempt = row.id, row.attempts
+    if attempt > MAX_ATTEMPTS:
         # The worker of the last attempt died during it.
-        _fail(session, row, db_now(session))
+        _fail(session, row, db_now(session), attempt)
         session.commit()
         return True
     try:
@@ -442,9 +451,8 @@ def handle_marker(session: Session, engine: RunEngine, row: DriftProfile) -> boo
         table = session.get(Table, row.table_id)
         config = None if table is None else stored_drift(table.drift_config)
         if profile is None or table is None or config is None:
-            finish_profile(session, row, None, failed=True, now=now)
-        else:
-            finish_profile(session, row, profile, failed=False, now=now)
+            finish_profile(session, row, None, failed=True, now=now, attempt=attempt)
+        elif finish_profile(session, row, profile, failed=False, now=now, attempt=attempt):
             rows = judge_table_profile(session, table, row, profile, config, now=now)
             record_drift(session, table, rows, now=now)
         session.commit()
@@ -461,8 +469,8 @@ def handle_marker(session: Session, engine: RunEngine, row: DriftProfile) -> boo
     again = session.get(DriftProfile, marker)
     if again is None:
         return True
-    if again.attempts >= MAX_ATTEMPTS:
-        _fail(session, again, db_now(session), reason)
+    if attempt >= MAX_ATTEMPTS:
+        _fail(session, again, db_now(session), attempt, reason)
         session.commit()
         return True
     # The claim stays: the sweep tries again once it is old.
@@ -471,6 +479,10 @@ def handle_marker(session: Session, engine: RunEngine, row: DriftProfile) -> boo
 
 def profile_own_markers(session: Session, engine: RunEngine, task_run_id: uuid.UUID) -> None:
     """Profile the markers a task run's commits queued, right after its outcome; never raises.
+
+    Each marker is claimed when its profile starts, one at a time as the sweep does, so no claim
+    ages while another marker is profiled. At most `MAX_OWN_MARKERS`; a drain stops before the
+    next claim, and the sweep takes what is left.
 
     Parameters
     ----------
@@ -482,16 +494,15 @@ def profile_own_markers(session: Session, engine: RunEngine, task_run_id: uuid.U
         The task run that wrote.
     """
     try:
-        session.rollback()
-        rows = claim_due(
-            session, limit=MAX_OWN_MARKERS, now=db_now(session), task_run_id=task_run_id
-        )
-        session.commit()
-        for row in rows:
+        for _ in range(MAX_OWN_MARKERS):
             if engine.drain.is_set():
-                # The sweep takes the rest once the claims are old.
-                break
-            handle_marker(session, engine, row)
+                return
+            session.rollback()
+            rows = claim_due(session, limit=1, now=db_now(session), task_run_id=task_run_id)
+            session.commit()
+            if not rows:
+                return
+            handle_marker(session, engine, rows[0])
     except Exception as exc:  # never fails the task, whose outcome is recorded
         session.rollback()
         logger.warning(
