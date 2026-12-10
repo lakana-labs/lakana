@@ -134,6 +134,12 @@ ROUTES: dict[str, Route] = {
     "tables.health_signals": Route(
         "GET", "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/health/signals"
     ),
+    "tables.profiles.list": Route(
+        "GET", "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/profiles"
+    ),
+    "tables.profiles.get": Route(
+        "GET", "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/profiles/{snapshot_id}"
+    ),
     "tables.describe": Route("PATCH", "/api/v1/environments/{env}/namespaces/{path}/tables/{name}"),
     "tables.describe_column": Route(
         "PUT",

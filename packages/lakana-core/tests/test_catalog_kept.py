@@ -921,6 +921,16 @@ _NOTHING_OF_A_KEPT_TABLE = {
         "masked or filtered reader; no rows, snapshot ids, no snapshot metadata, no file "
         "location"
     ),
+    "table_profiles": (
+        "the drift profiles of a table: counts, null shares, numeric summaries and the most "
+        "frequent values of each column, all hidden for a masked or filtered reader; no rows, "
+        "no snapshot metadata, no file location"
+    ),
+    "table_profile": (
+        "one drift profile: counts, null shares, numeric summaries and the most frequent "
+        "values of each column, all hidden for a masked or filtered reader; no rows, no "
+        "snapshot metadata, no file location"
+    ),
     "set_table_description": "a write of text; it returns nothing of the table",
     "set_column_description": "a write of text; it returns nothing of the table",
     "commit_answer": (

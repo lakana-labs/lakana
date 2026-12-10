@@ -108,6 +108,15 @@ def test_describe_shows_an_artifact_without_columns(session: Session, tmp_path: 
     assert catalog.load_table_row(p, _REF).table_type is TableType.ARTIFACT
 
 
+def test_an_artifact_has_no_drift_profiles(session: Session, tmp_path: Path) -> None:
+    """An artifact is never profiled: its list is empty and a snapshot has no profile."""
+    catalog, p = _catalog(session, tmp_path)
+    assert catalog.table_profiles(p, _REF, limit=10, cursor=None).items == []
+    with pytest.raises(NotFoundError) as caught:
+        catalog.table_profile(p, _REF, 1)
+    assert caught.value.code == "table_profile_not_found"
+
+
 def test_a_list_describes_an_artifact_as_describe_does_and_leaves_it_out_unreadable(
     session: Session, tmp_path: Path
 ) -> None:
@@ -562,6 +571,10 @@ def _denied_calls() -> dict[str, Callable[[_Context], object]]:
             cursor=None,
             now=datetime.now(UTC),
         ),
+        "table_profiles": lambda x: x.catalog.table_profiles(
+            x.principal, x.ref, limit=10, cursor=None
+        ),
+        "table_profile": lambda x: x.catalog.table_profile(x.principal, x.ref, 1),
         "table_exists": lambda x: x.catalog.table_exists(x.principal, x.ref),
         "check_can_append": lambda x: x.catalog.check_can_append(x.principal, x.ref),
         "append": lambda x: x.catalog.append(x.principal, x.ref, _ROWS),
@@ -812,6 +825,8 @@ _ARTIFACT_HANDLING = {
         "policy_fields": "describes",
         "table_health": "describes",
         "table_health_signals": "describes",
+        "table_profiles": "describes",
+        "table_profile": "describes",
         "table_references": "describes",
         "set_table_description": "refuses",
         "set_column_description": "refuses",

@@ -140,6 +140,7 @@
       "null_rate": "The share of empty values in {{column}} is outside its usual band.",
       "range": "Values in {{column}} are outside their usual band.",
       "schema": "The table's columns changed.",
+      "drift": "Values in {{column}} moved away from their usual spread.",
       "unknown": "The {{signal}} signal fired."
     },
     "details": "Health details ›"
@@ -315,7 +316,8 @@
         "volume": "Volume",
         "null_rate": "Empty values",
         "range": "Range",
-        "schema": "Columns"
+        "schema": "Columns",
+        "drift": "Drift"
       },
       "states": {
         "ok": "Within its band",
@@ -335,7 +337,18 @@
         "not_finite": "Values too large to judge",
         "not_recorded": "No figures recorded for this snapshot",
         "paused": "Paused",
+        "reference_gone": "The reference snapshot is gone",
+        "retyped": "The column changed type",
+        "too_few_rows": "Too few rows to judge",
         "unreadable": "The snapshot could not be read"
+      },
+      "driftWords": {
+        "psi": "PSI {{psi}}",
+        "threshold": "alerts from PSI {{threshold}}",
+        "points": "alerts from {{points}} points",
+        "median": "median {{median}}",
+        "top": "most common {{value}} ({{share}} %)",
+        "empty": "{{share}} % empty"
       }
     },
     "signalHistory": {

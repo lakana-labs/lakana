@@ -18,7 +18,7 @@ export const OUTCOME_GLYPHS: Readonly<Record<string, StatusKind>> = {
 };
 
 /** The kinds of signal the interface has a word for. */
-export const SIGNAL_NAMES = ["freshness", "volume", "null_rate", "range", "schema"];
+export const SIGNAL_NAMES = ["freshness", "volume", "null_rate", "range", "schema", "drift"];
 
 /** The states of a signal the interface has a word for. */
 export const SIGNAL_STATES = ["ok", "fired", "no_history", "no_metrics", "off"];

@@ -53,6 +53,7 @@ Every set of values in an answer is open, unless the stability promise names it 
 | `client.environments` | [Environments](environments.md) | The `environments` resource of the platform API. |
 | `client.namespaces` | [Namespaces](namespaces.md) | The `namespaces` resource of the platform API. |
 | `client.tables` | [Tables](tables.md) | The `tables` resource of the platform API. |
+| `client.tables.profiles` | [Tables](tables.md) | A table's drift profiles: what each profiled write added, newest snapshot first. |
 | `client.catalog` | [Catalog](catalog.md) | Every table you may read, across environments and namespaces. |
 | `client.artifacts` | [Artifacts](artifacts.md) | Versioned files and directories, stored in the catalog next to tables. |
 | `client.models` | [Models](models.md) | Trained models and their versions, stored in the artifact store. |
@@ -98,4 +99,4 @@ Every set of values in an answer is open, unless the stability promise names it 
 
 ## Data classes
 
-[Data classes](data-classes.md): the 226 classes the methods return or take besides plain values, with their fields.
+[Data classes](data-classes.md): the 231 classes the methods return or take besides plain values, with their fields.
