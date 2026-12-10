@@ -3140,7 +3140,9 @@ pointer needs a live version it may read. `_record_pointers` locks the tests' mo
 pointers' (`also_lock`, one name order). While a test stands under its name, a deploy or rollback
 that moves or removes any pointer of its model is refused (`AB_TEST_POINTER_MOVED`,
 `AB_TEST_OTHER_POINTER_MOVED`): every pointer, not only the arm, since the deploy cannot know which
-one a scoring asset acts on, and that pointer is the test's control. A deploy ends only the tests
+one a scoring asset acts on, and that pointer is the test's control (so a stale pointer cannot
+be removed mid-test either; accepted by the maintainer). Changing the arms' pointers under the
+same name is refused too (`AB_TEST_ARMS_CHANGED`): a new arm is another version. A deploy ends only the tests
 its own repository started (`StandingTest.repository_id`); an undeploy ends them. Every change is
 a row of `ml_ab_tests` (one open row per model, a partial unique index) and a
 `MODEL_AB_TEST_CHANGED` event with the commit, the project version and the principal. A reader of

@@ -599,8 +599,10 @@ row of a table keyed by `customer_id` is:
 
 `('0x' || substr(sha256('lakana-ab-1' || chr(31) || 'gold.churn_model' || chr(31) || 'retention_jan' || chr(31) || CAST("customer_id" AS VARCHAR)), 1, 16))::UBIGINT % 10000`
 
-and the row is in `challenger`'s group when that is below 1000. These bytes do not change
-without a major release.
+and the row is in `challenger`'s group when that is below 1000. The expression matches the
+assignment only for integer, string, date and UUID key columns: DuckDB would also give a bucket
+to a float, boolean or timestamp column, which Lakana refuses as a key. These bytes do not
+change without a major release.
 
 **Widening or narrowing** a test keeps its name and changes its share. The buckets below the
 old share stay where they are, so widening from 10 % to 20 % keeps everyone already in the
@@ -637,9 +639,16 @@ removes one is refused:
 the test or give it a new name in the same commit, so its results compare one version.``
 
 (for another pointer: ``Pointer `champion` of `gold.churn_model` moves while A/B test
-`retention_jan` runs in prod, and scoring assets may act on it; …``). Ending the test and moving
-the pointer in one commit is allowed, and that is how a promotion after a test looks. Setting a
-new pointer is not a move. An arm on the version another pointer names (as just after a
+`retention_jan` runs in prod, and scoring assets may act on it; …``). This holds for every pointer
+of the model, so not even a pointer nothing uses any more can be removed while the test runs:
+remove it in the commit that ends or renames the test. Ending the test and moving the pointer in
+one commit is allowed, and that is how a promotion after a test looks. Setting a new pointer is
+not a move. For the same reason a test keeps its arm: another pointer as the arm under the same
+name is refused:
+
+``A/B test `retention_jan` of `gold.churn_model` keeps its name in prod but changes its arms
+from `challenger` to `challenger2`; end the test or give it a new name in the same commit, so
+its results compare one version per arm.`` An arm on the version another pointer names (as just after a
 promotion) is recorded, and the deploy warns that the test compares that version with itself. The
 deploy checks again while it records, under the model's lock, and records nothing of a deploy
 that fails.
