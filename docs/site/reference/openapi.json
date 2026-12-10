@@ -42403,7 +42403,8 @@
                       "retyped",
                       "too_few_rows",
                       "unreadable"
-                    ]
+                    ],
+                    "description": "Why the signal holds no values, with state no_metrics or off; an open list: keep a value you do not know."
                   }
                 },
                 "additionalProperties": true,

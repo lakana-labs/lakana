@@ -2107,7 +2107,16 @@ _Observed = Annotated[
     dict[str, Any],
     Field(
         json_schema_extra={
-            "properties": {"reason": {"type": "string", "enum": list(SIGNAL_REASONS)}}
+            "properties": {
+                "reason": {
+                    "type": "string",
+                    "enum": list(SIGNAL_REASONS),
+                    "description": (
+                        "Why the signal holds no values, with state no_metrics or off; an open "
+                        "list: keep a value you do not know."
+                    ),
+                }
+            }
         }
     ),
 ]

@@ -15,17 +15,21 @@ import logging
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
-from lakana_core.catalog.health_read import Visibility
 from lakana_core.drift.profile import ColumnProfile, Profile, parse_profile
 from lakana_core.drift.queue import DONE, TABLE
 from lakana_core.errors import NotFoundError
 from lakana_core.models import DriftProfile
 from lakana_core.pagination import Page, newest_first
 from lakana_core.projects.drift import entry_drift, stored_drift
+
+if TYPE_CHECKING:
+    # At run time `catalog` imports this module (through `catalog.service`).
+    from lakana_core.catalog.health_read import Visibility
 
 logger = logging.getLogger(__name__)
 
