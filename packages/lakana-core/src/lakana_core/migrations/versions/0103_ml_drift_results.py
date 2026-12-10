@@ -75,7 +75,7 @@ def upgrade() -> None:
         ["artifact_id", "observed_at", "id"],
     )
     op.create_index(
-        "ix_ml_drift_results_model_version_id_kind_column_name_observed_at",
+        "ix_ml_drift_results_version_kind_column_observed_at",
         "ml_drift_results",
         ["model_version_id", "kind", "column_name", "observed_at"],
     )
@@ -107,7 +107,7 @@ def downgrade() -> None:
         )
         batch_op.drop_column("ml_drift_result_id")
     op.drop_index(
-        "ix_ml_drift_results_model_version_id_kind_column_name_observed_at",
+        "ix_ml_drift_results_version_kind_column_observed_at",
         table_name="ml_drift_results",
     )
     op.drop_index("ix_ml_drift_results_artifact_id_observed_at_id", table_name="ml_drift_results")

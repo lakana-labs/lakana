@@ -67,7 +67,7 @@ class MlDriftResult(Base):
         Index("ix_ml_drift_results_artifact_id_observed_at_id", "artifact_id", "observed_at", "id"),
         # A version's results of one column: the previous one, for the once-per-firing rule.
         Index(
-            "ix_ml_drift_results_model_version_id_kind_column_name_observed_at",
+            "ix_ml_drift_results_version_kind_column_observed_at",
             "model_version_id",
             "kind",
             "column_name",

@@ -7746,7 +7746,7 @@ def test_the_migration_creates_and_drops_the_results(migrated_db: MigratedDb) ->
         }
         assert indexes == {
             "ix_ml_drift_results_artifact_id_observed_at_id": ["artifact_id", "observed_at", "id"],
-            "ix_ml_drift_results_model_version_id_kind_column_name_observed_at": [
+            "ix_ml_drift_results_version_kind_column_observed_at": [
                 "model_version_id",
                 "kind",
                 "column_name",
