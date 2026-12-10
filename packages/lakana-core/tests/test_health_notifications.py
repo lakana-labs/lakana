@@ -33,6 +33,7 @@ from lakana_core.catalog.health_jobs import (
     rows_to_tell,
 )
 from lakana_core.catalog.service import CatalogService
+from lakana_core.drift.table_drift import record_drift
 from lakana_core.models import (
     ColumnMask,
     EnvironmentDeployment,
@@ -965,3 +966,91 @@ def test_one_message_names_up_to_ten_columns_of_a_check(
         "or bounds for it (snapshot 7)"
     )
     assert "set health: {null_rate: warn}" not in alert  # the step names the history
+
+
+_DRIFT = (
+    {
+        "measure": "psi",
+        "psi": 4.02,
+        "null_rate": 0.0,
+        "rows": 1_000,
+        "nulls": 0,
+        "not_finite": 0,
+        "kind": "number",
+        "low": 30.0,
+        "median": 42.1,
+        "high": 80.0,
+    },
+    {
+        "threshold": 0.2,
+        "null_rate": 0.0,
+        "null_rate_shift": 0.1,
+        "kind": "number",
+        "low": 12.0,
+        "median": 18.5,
+        "high": 40.0,
+        "reference": "previous",
+        "reference_snapshot_id": 6,
+    },
+)
+
+
+def _drift_row(session: Session, state: str, sequence: int) -> TableHealthSignal:
+    """Build a ``drift`` row of ``amount`` of `silver.orders`, not added.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    state
+        Its state.
+    sequence
+        Its snapshot and sequence number.
+
+    Returns
+    -------
+    TableHealthSignal
+        The row.
+    """
+    observed, band = _DRIFT
+    return TableHealthSignal(
+        id=uuid.uuid4(),
+        environment_id=_environment_id(session),
+        table_id=_table_id(session),
+        signal="drift",
+        column_name="amount",
+        snapshot_id=sequence,
+        sequence_number=sequence,
+        observed=observed,
+        band=band,
+        state=state,
+        effect="warn",
+        observed_at=_FIRED_AT + timedelta(minutes=sequence),
+    )
+
+
+def test_a_fired_drift_is_sent_once_to_the_building_jobs(
+    catalog: CatalogService, session: Session
+) -> None:
+    _deployed(session, _MANIFEST)
+    table = session.get(Table, _table_id(session))
+    assert table is not None
+    for sequence, state in enumerate(("fired", "fired", "ok", "fired"), start=1):
+        record_drift(session, table, [_drift_row(session, state, sequence)], now=_FIRED_AT)
+        session.commit()
+    told = [session.get(TableHealthSignal, d.health_signal_id) for d in _deliveries(session)]
+    assert [(row.sequence_number if row else None) for row in told] == [1, 4]
+    assert {d.job for d in _deliveries(session)} == {"nightly"}
+    facts = facts_for_health(session, _deliveries(session)[0], "dev", _deliveries(session)[0].id)
+    assert facts.alert.startswith("silver.orders: drift of amount: median 42.1, usually 18.5")
+    assert table.health_rank is not None
+
+
+def test_a_drift_message_of_a_masked_table_is_value_free(
+    catalog: CatalogService, session: Session
+) -> None:
+    _policy(session, ColumnMask, column="email", expression="'***'")
+    delivery = _fired(session, "drift", "amount", *_DRIFT)
+    alert = facts_for_health(session, delivery, "dev", delivery.id).alert
+    assert "drift" in alert and "amount" in alert
+    assert "42.1" not in alert and "18.5" not in alert and "4.02" not in alert

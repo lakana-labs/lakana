@@ -454,6 +454,14 @@ def _footer(file_io: FileIO, path: str, table: str) -> str:
         return "unavailable" if _is_unavailable(exc) else "unreadable"
 
 
+class ListingTimedOut(ValidationError):
+    """The deadline passed while a commit's manifests were read; a `ValidationError` like the rest.
+
+    A caller that times its own work, such as a drift profile, tells it from a manifest that
+    cannot be read.
+    """
+
+
 def _timed_out(table: str) -> str:
     """Word the refusal for a check that outlasted its deadline.
 
@@ -578,10 +586,12 @@ def _open_avro(
     ValidationError
         If the file is larger than `MAX_MANIFEST_BYTES`, or the deadline passes before it was
         read.
+    ListingTimedOut
+        If the deadline passes (a `ValidationError`).
     """
     remaining = deadline - _clock()
     if remaining <= 0:
-        raise ValidationError(_timed_out(table))
+        raise ListingTimedOut(_timed_out(table))
 
     def read() -> AvroFile[_Record]:
         data = _read_bounded(file_io.new_input(path))
@@ -595,7 +605,7 @@ def _open_avro(
     try:
         return pool.submit(read).result(timeout=remaining)
     except FutureTimeout:
-        raise ValidationError(_timed_out(table)) from None
+        raise ListingTimedOut(_timed_out(table)) from None
     finally:
         # A read that is stuck is not waited for: the commit is refused now.
         pool.shutdown(wait=False, cancel_futures=True)
@@ -628,6 +638,8 @@ def _listed_manifests(
     ValidationError
         If the list is too large, or the deadline has passed before it was read or before a
         manifest is yielded.
+    ListingTimedOut
+        If the deadline passes (a `ValidationError`).
     """
     reader = _open_avro(
         file_io,
@@ -644,7 +656,7 @@ def _listed_manifests(
     try:
         for manifest in reader:
             if _clock() >= deadline:
-                raise ValidationError(_timed_out(table))
+                raise ListingTimedOut(_timed_out(table))
             yield manifest
     finally:
         reader.__exit__(None, None, None)
@@ -677,6 +689,8 @@ def _live_entries(
     ValidationError
         If the manifest is too large, or the deadline has passed before it was read or before
         an entry is yielded.
+    ListingTimedOut
+        If the deadline passes (a `ValidationError`).
     """
     reader = _open_avro(
         file_io,
@@ -693,7 +707,7 @@ def _live_entries(
     try:
         for entry in reader:
             if _clock() >= deadline:
-                raise ValidationError(_timed_out(table))
+                raise ListingTimedOut(_timed_out(table))
             if entry.status != ManifestEntryStatus.DELETED:
                 yield entry
     finally:
@@ -743,7 +757,8 @@ def added_data_files(
     ------
     ValidationError
         If the manifest list or a manifest cannot be read, there are more than
-        `MAX_CHECKED_FILES` files (the rest are not read), or the deadline passes.
+        `MAX_CHECKED_FILES` files (the rest are not read), or the deadline passes (then a
+        `ListingTimedOut`).
     StorageUnavailableError
         If storage failed while reading them.
     """
@@ -839,6 +854,8 @@ def check_added_files_have_field_ids(
         if a manifest cannot be read, there are more than `MAX_CHECKED_FILES` files, or the
         reads outlast `CHECK_DEADLINE_SECONDS`. The message names that file and the table,
         nothing else.
+    ListingTimedOut
+        If the deadline passes (a `ValidationError`).
     StorageUnavailableError
         If storage failed while reading a footer or a manifest.
     """
@@ -864,7 +881,7 @@ def check_added_files_have_field_ids(
             except FutureTimeout:
                 outcome = None
             if outcome is None:
-                raise ValidationError(_timed_out(table))
+                raise ListingTimedOut(_timed_out(table))
             if outcome == "unavailable":
                 raise StorageUnavailableError(_STORAGE_UNAVAILABLE.format(table=shown(table)))
             if outcome == "unreadable":

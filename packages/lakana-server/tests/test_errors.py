@@ -398,6 +398,7 @@ def test_an_unexpected_error_answers_json_without_its_text() -> None:
 _CODES: dict[str, str] = {
     "lakana_core.access.file.AccessFileError": "invalid",
     "lakana_core.access.managed.ManagedScopeError": "conflict",
+    "lakana_core.catalog.field_ids.ListingTimedOut": "invalid",
     "lakana_core.catalog.maintenance.MaintenanceStopped": "internal_error",
     "lakana_core.catalog.schema_compat.SchemaMismatchError": "schema_mismatch",
     "lakana_core.catalog.service._RollbackReason": "internal_error",

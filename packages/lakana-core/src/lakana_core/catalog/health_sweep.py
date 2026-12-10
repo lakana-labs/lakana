@@ -21,6 +21,9 @@ Then, with the time left, it deletes the slice's rows observed before the kept p
 each signal and column that no set-back marked is kept however old, so a table's current state
 never goes, and so are the ``volume`` rows of the newest `HISTORY` + 1 commits that added data,
 which freshness is judged from; a marked row goes once it is older than the kept period.
+The slice's drift profiles past the kept period go too (`_delete_old_profiles`), but each
+table's newest done profile and every reference profile, which later profiles are compared
+with; a reference no setting names any more loses its flag at the next deploy.
 """
 
 from __future__ import annotations
@@ -55,7 +58,7 @@ from lakana_core.catalog.health_signals import (
 from lakana_core.catalog.health_summary import refresh_health_key
 from lakana_core.db import rowcount
 from lakana_core.identifiers import NamespacePath, shown
-from lakana_core.models import JobSchedule, Namespace, Table, TableHealthSignal
+from lakana_core.models import DriftProfile, JobSchedule, Namespace, Table, TableHealthSignal
 from lakana_core.runs.pools import on_postgres
 
 logger = logging.getLogger(__name__)
@@ -89,11 +92,14 @@ class HealthSweep:
         Freshness rows recorded.
     deleted
         Rows deleted past the kept period.
+    profiles
+        Drift profiles deleted past the kept period.
     """
 
     evaluated: int
     recorded: int
     deleted: int
+    profiles: int = 0
 
 
 @dataclass(frozen=True)
@@ -331,6 +337,68 @@ def _thresholds(
     return found, bool(scheduled) and len(scheduled) == len(building) and not running
 
 
+def _delete_old_profiles(
+    session: Session, table_id: uuid.UUID, cutoff: datetime, stopped: Callable[[], bool]
+) -> int:
+    """Delete a table's drift profiles from before the kept period, but the ones still compared.
+
+    A table or scoring profile goes when it is older than `cutoff`, is no reference
+    (`DriftProfile.reference`), and is not done or a newer done profile of the same table and
+    subject exists: the newest done one is what the next profile is compared with. Training and
+    prediction profiles go with their model version. Commits after each batch.
+
+    Parameters
+    ----------
+    session
+        Database session; committed here.
+    table_id
+        The table.
+    cutoff
+        Profiles queued before this go.
+    stopped
+        Asked after each full batch.
+
+    Returns
+    -------
+    int
+        How many profiles were deleted.
+    """
+    old, newer = aliased(DriftProfile), aliased(DriftProfile)
+    superseded = exists().where(
+        newer.table_id == old.table_id,
+        newer.subject == old.subject,
+        newer.state == "done",
+        or_(
+            newer.created_at > old.created_at,
+            and_(newer.created_at == old.created_at, newer.id > old.id),
+        ),
+    )
+    batch = (
+        select(old.id)
+        .where(
+            old.table_id == table_id,
+            old.subject.in_(("table", "scoring")),
+            old.created_at < cutoff,
+            old.reference.is_(False),
+            or_(old.state != "done", superseded),
+        )
+        .limit(RETENTION_BATCH)
+    )
+    deleted = 0
+    while True:
+        gone = rowcount(
+            session.execute(
+                delete(DriftProfile)
+                .where(DriftProfile.id.in_(batch))
+                .execution_options(synchronize_session=False)
+            )
+        )
+        session.commit()
+        deleted += gone
+        if gone < RETENTION_BATCH or stopped():
+            return deleted
+
+
 def _check_freshness(
     session: Session,
     *,
@@ -509,9 +577,11 @@ def sweep_health(
         evaluated += outcome is not None
         recorded += bool(outcome)
     cutoff = now - timedelta(days=retention_days)
-    deleted = 0
+    deleted = profiles = 0
     for table_id in candidates:
         if stopped():
             break
         deleted += _delete_old(session, table_id, cutoff, stopped)
-    return HealthSweep(evaluated=evaluated, recorded=recorded, deleted=deleted)
+        if not stopped():
+            profiles += _delete_old_profiles(session, table_id, cutoff, stopped)
+    return HealthSweep(evaluated=evaluated, recorded=recorded, deleted=deleted, profiles=profiles)

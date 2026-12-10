@@ -26,10 +26,10 @@ class TableHealthSignal(Base):
     table_id : uuid.UUID
         The table; the rows go with it.
     signal : str
-        ``freshness``, ``volume``, ``null_rate``, ``range`` or ``schema``.
+        ``freshness``, ``volume``, ``null_rate``, ``range``, ``schema`` or ``drift``.
     column_name : str or None
-        The column of a ``null_rate`` or ``range`` observation; `None` for the others and for a
-        signal that is off for the whole table.
+        The column of a ``null_rate``, ``range`` or ``drift`` observation; `None` for the others,
+        for a signal that is off for the whole table, and for a drift profile that failed.
     snapshot_id : int or None
         The snapshot observed; for ``freshness``, the table's last snapshot.
     sequence_number : int or None

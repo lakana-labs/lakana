@@ -994,6 +994,11 @@ _CALLS_OF_THE_REFUSED_READ = {
 source resolution, and that resolution's read of a table at the snapshot of a check."""
 
 _READS_METADATA_DIRECTLY = {
+    "lakana-worker/src/lakana_worker/drift_phase.py": (
+        "the files a drift table's own snapshot added, from the metadata the platform loaded "
+        "for its profile, each confined to the table's own location; only aggregate measures "
+        "are kept, no rows are shown to a reader"
+    ),
     "lakana-worker/src/lakana_worker/pipeline.py": (
         "`list_data_files` over the metadata that `load_table` returned, and so refused first; "
         "and `LoadedAt.data_files` over what `load_table_at_check` returned, with the path "

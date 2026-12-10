@@ -451,6 +451,22 @@ _ARGUMENT_CASES: dict[str, str] = {
     "health-freshness-block": 'health={"freshness": "block"}',
     "health-columns-on-volume": 'health={"volume": {"x": "off"}}',
     "health-on-artifact": 'output="artifact", health="off"',
+    "health-drift": 'health={"drift": "warn"}',
+    "drift-off": 'drift="off"',
+    "drift-false": "drift=False",
+    "drift-true": "drift=True",
+    "drift-columns": 'drift={"columns": ["amount"], "every": "6h", "threshold": 0.3, '
+    '"reference": "2026-11-01"}',
+    "drift-all": 'drift={"columns": "all", "every": 86400}',
+    "drift-unknown-key": 'drift={"columns": ["a"], "sample": 10}',
+    "drift-no-columns": 'drift={"every": "1h"}',
+    "drift-columns-text": 'drift={"columns": "amount"}',
+    "drift-columns-twice": 'drift={"columns": ["a", "a"]}',
+    "drift-bad-every": 'drift={"columns": ["a"], "every": "5m"}',
+    "drift-bad-threshold": 'drift={"columns": ["a"], "threshold": 3}',
+    "drift-bad-reference": 'drift={"columns": ["a"], "reference": "last week"}',
+    "drift-by-three": 'drift={"columns": ["a"], "by": ["a", "b", "c"]}',
+    "drift-on-artifact": 'output="artifact", drift="off"',
     "feature-with-time": 'kind="feature", grain="g", key="id", time="day"',
     "feature-with-history": 'kind="feature", grain="g", key="id", write="history"',
     "feature-with-time-and-append": 'kind="feature", grain="g", key="id", time="day", '
@@ -720,11 +736,64 @@ def test_the_sdk_routes_the_kinds_the_worker_routes() -> None:
 
 
 def test_the_health_signals_and_effects_are_the_same_in_core_and_the_sdk() -> None:
-    from lakana_core.catalog.health_signals import COLUMN_SIGNALS, EFFECTS, SIGNALS
+    from lakana_core.catalog.health_signals import COLUMN_SIGNALS, EFFECT_SIGNALS, EFFECTS
 
-    assert sdk_assets._HEALTH_SIGNALS == SIGNALS
+    assert sdk_assets._HEALTH_SIGNALS == EFFECT_SIGNALS
     assert sdk_assets._HEALTH_EFFECTS == EFFECTS
     assert frozenset(sdk_assets._COLUMN_SIGNALS) == COLUMN_SIGNALS
+
+
+_DRIFT_CASES = (
+    "health-drift",
+    "drift-true",
+    "drift-columns",
+    "drift-all",
+    "drift-unknown-key",
+    "drift-no-columns",
+    "drift-columns-text",
+    "drift-columns-twice",
+    "drift-bad-every",
+    "drift-bad-threshold",
+    "drift-bad-reference",
+    "drift-by-three",
+)
+
+
+@pytest.mark.parametrize("name", _DRIFT_CASES)
+def test_the_decorator_and_the_header_agree(name: str) -> None:
+    """`drift=` gives the manifest's entry, or deploy's refusal, word for word."""
+    from lakana_core.projects.drift import entry_drift
+
+    source = _PLAIN.replace("@asset()", f"@asset({_ARGUMENT_CASES[name]})")
+    refusal = _call(source)
+    text = normalize_source(source)
+    parsed = parse_python_asset(
+        DiscoveredAsset(path=_PATH, table="gold.scores", text=text, kind="python"),
+        AssetDefaults(),
+    )
+    if isinstance(parsed, ParsedAsset):
+        assert refusal is None
+        namespace: dict[str, object] = {"__name__": "parity"}
+        exec(compile(source, _PATH, "exec"), namespace)  # nosec B102 -- the test's own literal
+        spec = getattr(namespace["scores"], ASSET_ATTRIBUTE)
+        assert parsed.metadata.drift is not None
+        assert spec.drift == entry_drift(parsed.metadata.drift)
+        return
+    assert [issue.message for issue in parsed] == [refusal]
+
+
+def test_the_drift_bounds_are_the_same_in_core_and_the_sdk() -> None:
+    from lakana_core.drift.measures import THRESHOLD_RANGE
+    from lakana_core.drift.profile import MAX_PROFILE_COLUMNS
+    from lakana_core.projects import drift as core
+
+    assert sdk_assets._DRIFT_KEYS == core.KEYS
+    assert sdk_assets._DRIFT_MAX_COLUMNS == MAX_PROFILE_COLUMNS
+    assert sdk_assets._DRIFT_MAX_BY == core.MAX_BY_COLUMNS
+    assert sdk_assets._DRIFT_THRESHOLDS == THRESHOLD_RANGE
+    assert sdk_assets._DRIFT_EVERY == core.EVERY_RANGE
+    assert sdk_assets._DRIFT_UNITS == core._UNITS
+    assert sdk_assets._DRIFT_DURATION.pattern == core._DURATION.pattern
 
 
 def test_the_model_kinds_are_the_same_in_core_and_the_sdk() -> None:

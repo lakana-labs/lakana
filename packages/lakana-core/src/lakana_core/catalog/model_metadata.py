@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from lakana_core.catalog.health import CheckHealth, latest_checks
 from lakana_core.catalog.identity import resolve_table_id
+from lakana_core.drift.queue import forget_references
 from lakana_core.errors import ValidationError
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.models import DeclaredMeasure, DeclaredReference, Namespace, Table
@@ -315,6 +316,8 @@ def clear_removed_models(
         had_measures = row.model_kind in MEASURED_KINDS
         row.model_kind = row.model_grain = row.model_key = None
         row.health_effects = None
+        row.drift_config = None
+        forget_references(session, row.id)
         for found in session.scalars(
             select(DeclaredReference).where(DeclaredReference.source_table_id == row.id)
         ):
@@ -327,10 +330,10 @@ def clear_removed_models(
 
 
 def clear_health_effects(session: Session, environment_id: uuid.UUID, manifest: object) -> None:
-    """Reset the health effects of every table a manifest produces in an environment.
+    """Reset the health effects and the drift of every table a manifest produces in an environment.
 
     Called by an undeploy, in its transaction: no asset builds those tables any more, so every
-    signal warns again. Nothing is committed.
+    signal warns again and no table is profiled. Nothing is committed.
 
     Parameters
     ----------
@@ -345,6 +348,8 @@ def clear_health_effects(session: Session, environment_id: uuid.UUID, manifest: 
         row = find_project_table(session, environment_id, dotted)
         if row is not None:
             row.health_effects = None
+            row.drift_config = None
+            forget_references(session, row.id)
 
 
 def read_table_model(session: Session, row: Table) -> TableModel | None:
