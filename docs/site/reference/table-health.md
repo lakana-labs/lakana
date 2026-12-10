@@ -523,7 +523,8 @@ drift: {columns: [amount, country], reference: previous, threshold: 0.2, every: 
 needs its columns. Drift never blocks: the profile comes after the write. It is not a signal of
 `health:`, and `health: off` does not switch it off. Once a deploy removes `drift:`, the table's
 current signals leave its earlier `drift` rows out, and so does its word from the table's next
-write; its history keeps them.
+write; its history keeps them. When a deploy adds `drift:` back, the table's last drift result
+counts again until its first new profile.
 
 **What a profile holds.** After a write that added data, the worker profiles the rows that the
 write added: the files of the new snapshot, not the whole table (a replace adds the whole table).
@@ -553,9 +554,9 @@ few values, only the null rate is judged.
 snapshot before it. A reference time compares every profile with the snapshot that was current at
 that time (the last one before it that added data); a deploy refuses a time that has not
 happened yet. That snapshot is profiled once, the first time it is needed, and its profile is
-kept as long as `reference:` names that time. If the table no longer has that snapshot (maintenance expired it), the state is `no_metrics` with reason
-`reference_gone`. Moving the reference is how you accept a change: the next load is then compared
-with the new one.
+kept as long as `reference:` names that time. If the table no longer has that snapshot
+(maintenance expired it), the state is `no_metrics` with reason `reference_gone`. Moving the
+reference is how you accept a change: the next load is then compared with the new one.
 
 **States.** One `drift` row per watched column and profile, with the profiled snapshot:
 
