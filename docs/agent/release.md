@@ -92,7 +92,7 @@ The deprecated form keeps working, unchanged, until it is removed.
 | Surface | Where the user meets the deprecation | How to deprecate |
 |---|---|---|
 | REST API | `deprecated: true` in `openapi.json`, `Deprecation` and `Sunset` headers on the answers | `lakana_server.deprecation.deprecated` (above) |
-| SDK | a `DeprecationWarning` that names the method by its full path, the caller's line (`stacklevel`), the day, the release and the replacement; the SDK reference prints "**Deprecated** since …" | `lakana._deprecation`: `@deprecated(name="client.grants.list_page", since=date(...), instead="client.grants.list")` on a function or method; `list_page = deprecated_alias("client.grants.list_page", list, since=date(...))` in the class body for a rename (its own name is the last part, and the warning names `client.grants.list`); `warn_deprecated_argument("kind", since=..., instead="kinds")` inside the function, only when the argument was given. Each sets `DEPRECATED_ATTR`, which the reference (and PR C's snapshot) reads |
+| SDK | a `DeprecationWarning` that names the method by its full path, the caller's line (`stacklevel`), the day, the release and the replacement; the SDK reference prints "**Deprecated** since …" | `lakana._deprecation`: `@deprecated(name="client.grants.list_page", since=date(...), instead="client.grants.list")` on a function or method; `list_page = deprecated_alias("client.grants.list_page", list, since=date(...))` in the class body for a rename (its own name is the last part, and the warning names `client.grants.list`); `warn_deprecated_argument("kind", since=..., instead="kinds")` inside the function, only when the argument was given. Each sets `DEPRECATED_ATTR`, which the reference and the contract snapshot read |
 | CLI | one line on stderr per deprecated use, once per invocation, in table and JSON mode, never on stdout: `lakana: "repo add" is deprecated since 2026-12-07 and is removed in 1.0.0; use "repo create".`; the old spelling is hidden from `--help`, and the CLI reference lists it in a "Deprecated spellings" table | `lakana.cli._deprecation`: `deprecated_command(group_app, "add", create, since=date(...), instead="repo create")` in the module's `register` for a renamed command; `old: Annotated[str \| None, deprecated_option("--old", since=..., instead="--new")] = None` beside the new option for a renamed option (the command uses it when the new one is not given); `notice(state, what, since=..., instead=...)` for anything else |
 | Project files | a deploy and dry-run warning that names the file, line, key and replacement; the deploy succeeds. Covered: `lakana.yaml`, the `/* lakana */` header of an SQL asset or a check, the files under `translations/` and `glossary/` | a `DeprecatedKey(kind, ("defaults", "layer"), since, instead)` (a tuple of whole keys, so a dotted table name is one part; `*` matches any one key, as in `("*", "synonyms")` for every glossary term or `("columns", "*", "label")` for every column of a header; a `lakana.yaml` key is also found under every `environments.<name>` override) in `lakana_core.deprecation.DEPRECATED_KEYS`, `kind` one of `lakana.yaml`, `front matter`, `check header`, `translation`, `glossary`; the model keeps accepting the key. Not covered yet: a Python asset's decorator arguments (read by AST, `projects/python_assets.py`), the access file (applied by `lakana access apply`, not by a deploy) and the templates of `lakana init`. How those announce a deprecation is a maintainer's decision, taken before the first one is deprecated |
 | Settings and env vars | a start-up warning with the log event code `setting_deprecated` from the server, the worker (which holds the scheduler) and its health check; the old name is read as an alias in any letter case, as the settings models read every name, and old and new set to different values refuse to start, naming both; the settings reference gives the old name under the new | a `RenamedSetting(old, new, since)` in `lakana_core.deprecation.RENAMED_SETTINGS`; the settings model has only the new field; a new name no model reads fails `generate_reference.py` by name. The launcher (`LAKANA_LAUNCHER_*`, standard library only) reads its own variables and has no alias yet |
@@ -111,11 +111,63 @@ every surface.
 
 ### A check per surface
 
-The REST API is the only surface with a CI check today (`openapi_diff.py`, above). M12 phase 1,
-PR C adds a generated snapshot per surface (`docs/contract/{sdk,cli,settings,project-files}.json`)
-diffed in the `conventional` check the same way, and pinned lists in tests for the stored formats
-and the exit codes; PR D adds the house-rules ratchet. Until then a reviewer judges whether a
-change to another surface is breaking, by the lists on `docs/site/reference/stability.md`.
+Each surface but the stored formats has a generated snapshot that the `conventional` check
+compares with the base branch's, as it does `openapi.json`; the stored formats and the exit codes
+also have a pinned list in a test.
+
+- **The snapshots are generated, never edited.** `uv run python scripts/generate_reference.py`
+  writes `docs/contract/{sdk,cli,settings,project-files}.json` beside the reference pages
+  (`scripts/reference/contract.py`), and CI's `docs` job runs `--check`. Each is
+  `{"surface", "items"}`, one item per line, so the pull request's diff of the file is the list of
+  what changed:
+  - `sdk.json`: exactly what the SDK reference documents (D1): the exports, the client's
+    attributes, methods and resources (`lakana.Client.tables.get`), and the data classes (by
+    their import path, or `data class X` for one without), each with its parameters (name, kind,
+    whether required, default) or fields, and the deprecation marker. A documented class that is
+    no data class and has its own constructor (`lakana.Model`) has the constructor's parameters
+    and an item per attribute the constructor sets (`lakana.Model.pointer`).
+  - `cli.json`: every command, hidden aliases included (`lakana runs list`), with its arguments
+    (required, default, `repeatable`, allowed values) and its options (every spelling, required,
+    default, allowed values, `flag`, `repeatable`, hidden, deprecated), and each exit code of
+    `EXIT_CODES` with the errors it means (`exit code 6`). An option read with a `parser=` keeps
+    its allowed values when its annotation is an enum (`lakana init --template`).
+  - `settings.json`: every `LAKANA_*` variable with its type, default, bounds, allowed values,
+    readers and old names (`RENAMED_SETTINGS`).
+  - `project-files.json`: every key of `lakana.yaml`, an asset's header, a check's header, a
+    translation and a glossary file, from the JSON schema of the model that reads it
+    (`lakana.yaml:jobs.*.schedule`: types, required, default, values, bounds, pattern), and the
+    keys and fixed values of the access file, read from `lakana_core.access.file`'s own lists. A
+    key in `DEPRECATED_KEYS` carries a `deprecated` marker; a path no model reads fails the
+    generator by name.
+
+  Text (help, docstrings, descriptions) is in none of them, so rewording changes no snapshot.
+  Not in them either, so the reviewer judges these: the types of SDK parameters and return values
+  (a changed return type is breaking by the stability page), the type of a CLI option's value,
+  and the shape of `--output json`; a setting's type is compared only as its text.
+- **A breaking difference needs `!`.** One step per snapshot runs
+  `python3 scripts/contract_diff.py BASE HEAD --require-breaking-title`; its docstring lists what
+  is breaking (a removed name, parameter, option or spelling; a parameter made required, moved or
+  no longer passable by keyword or position; a changed default; a narrower value; a setting no
+  longer read by a component or under an old name; a flag turned into a value option or back; an
+  option or argument that can no longer be repeated; an exit code that no longer means an error it
+  meant) and what is additive, and its tests have a case for each. Run it against `main` before
+  opening the PR:
+
+  ```bash
+  git show main:docs/contract/sdk.json > ~/.cache/contract-sdk-main.json
+  python3 scripts/contract_diff.py ~/.cache/contract-sdk-main.json docs/contract/sdk.json
+  ```
+- **Pinned lists.** `packages/lakana-core/tests/test_stored_formats_pinned.py` pins the `lakana.*`
+  table properties, the snapshot summary keys, the history columns and the history key's hash, the
+  layout of the artifact store and the version of a notification's payload;
+  `packages/lakana/tests/cli/test_exit_codes_pinned.py` pins `EXIT_CODES` and the README's table.
+  A pull request that changes one edits the list and says in its description whether it is
+  breaking.
+
+Not covered yet, each with an M12 issue: the MCP tools (a snapshot when M8b builds them, #1009),
+the deep links of the web interface the documentation names (#1010), and, after v1.0.0, a check
+that a removal only takes an item deprecated long enough (#1011). PR D of M12 phase 1 adds the house-rules ratchet over
+these snapshots.
 
 ## Changelog sections
 
