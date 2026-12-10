@@ -179,6 +179,36 @@ def test_a_changed_default_is_breaking() -> None:
     ]
 
 
+def test_an_object_default_that_only_gains_keys_is_additive() -> None:
+    """Every key that was there keeps its value, so nothing that read it changes."""
+    before = {"type": ["object"], "required": False, "default": {"a": 1, "n": {"x": 1}}}
+    after = {**before, "default": {"a": 1, "n": {"x": 1, "y": 2}, "b": []}}
+    items = ({"k": before}, {"k": after}, "project-files")
+    assert _breaking(*items) == []
+    assert _additive(*items) == ["k: default gains `n.y`, `b`"]
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ({"a": 1}, {"b": 1}),
+        ({"a": 1}, {"a": 2, "b": 1}),
+        ({"a": {"x": 1}}, {"a": {"y": 1}, "b": 1}),
+        ({"a": {"x": 1}}, {"a": 1, "b": 1}),
+        ({"a": 1}, [1]),
+        ({"a": 1}, None),
+    ],
+)
+def test_an_object_default_that_loses_or_changes_a_key_is_breaking(
+    old: object, new: object
+) -> None:
+    """A key removed or with another value changes what reading the default gives."""
+    before = {"type": ["object"], "required": False, "default": old}
+    breaking = _breaking({"k": before}, {"k": {**before, "default": new}}, "project-files")
+    assert len(breaking) == 1
+    assert "is now" in breaking[0]
+
+
 def test_a_field_of_a_data_class_is_compared_by_name_not_position() -> None:
     """D2: build a data class by keyword; a new field may come in any position."""
     before = {"kind": "data class", "fields": [_p("a", "keyword only"), _p("b", "keyword only")]}
