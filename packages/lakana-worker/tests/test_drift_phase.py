@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import time
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -336,14 +337,52 @@ def test_own_markers_are_claimed_one_at_a_time(
     assert claimed_while == [1, 1]
 
 
-def test_a_claim_the_sweep_took_over_records_nothing(
+def test_at_most_its_cap_of_own_markers_is_profiled(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A profile that outlived its claim leaves the marker to the sweep that took it."""
     task_run = _held(world, monkeypatch)
+    with world.session() as session:
+        (first,) = _profiles(session)
+        session.add(
+            DriftProfile(
+                id=uuid.uuid4(),
+                environment_id=first.environment_id,
+                subject="table",
+                table_id=first.table_id,
+                snapshot_id=first.snapshot_id,
+                sequence_number=first.sequence_number,
+                task_run_id=task_run,
+                state="due",
+                attempts=0,
+                reference=False,
+                created_at=first.created_at + timedelta(seconds=1),
+            )
+        )
+        session.commit()
+    monkeypatch.setattr(drift_phase, "MAX_OWN_MARKERS", 1)
+    with world.session() as session:
+        drift_phase.profile_own_markers(session, _engine(world), task_run)
+        assert [(m.state, m.attempts) for m in _profiles(session)] == [("done", 1), ("due", 0)]
+
+
+def _taken_over(world: World, *, fail: bool) -> Callable[..., Profile]:
+    """Build a profile that outlives its claim: a sweep takes the marker meanwhile.
+
+    Parameters
+    ----------
+    world
+        The world.
+    fail
+        Whether the profile then fails instead of returning.
+
+    Returns
+    -------
+    Callable
+        A stand-in for `drift_phase._profile_snapshot`.
+    """
 
     def outlived(*_args: object, **_kwargs: object) -> Profile:
-        """Let the claim age and a sweep take the marker, then return a profile.
+        """Let the claim age and a sweep take the marker, then end.
 
         Parameters
         ----------
@@ -356,16 +395,44 @@ def test_a_claim_the_sweep_took_over_records_nothing(
         -------
         Profile
             An empty profile.
+
+        Raises
+        ------
+        OSError
+            When the profile fails.
         """
         with world.session() as other:
             old = datetime.now(UTC) - timedelta(seconds=CLAIM_SECONDS + 5)
             other.execute(update(DriftProfile).values(claimed_at=old))
-            (taken,) = claim_due(other, limit=1, now=datetime.now(UTC))
-            assert taken.attempts == 2
+            claim_due(other, limit=1, now=datetime.now(UTC))
             other.commit()
+        if fail:
+            raise OSError("query failed")
         return Profile(rows=0, sampled=None, columns=())
 
-    monkeypatch.setattr(drift_phase, "_profile_snapshot", outlived)
+    return outlived
+
+
+def test_a_last_attempt_whose_claim_was_taken_over_fails_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_run = _held(world, monkeypatch)
+    monkeypatch.setattr(drift_phase, "_profile_snapshot", _taken_over(world, fail=True))
+    with world.session() as session:
+        session.execute(update(DriftProfile).values(attempts=MAX_ATTEMPTS - 1))
+        session.commit()
+        drift_phase.profile_own_markers(session, _engine(world), task_run)
+        (marker,) = _profiles(session)
+        assert (marker.state, marker.attempts) == ("due", MAX_ATTEMPTS + 1)
+    assert _signals(world) == []
+
+
+def test_a_claim_the_sweep_took_over_records_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A profile that outlived its claim leaves the marker to the sweep that took it."""
+    task_run = _held(world, monkeypatch)
+    monkeypatch.setattr(drift_phase, "_profile_snapshot", _taken_over(world, fail=False))
     with world.session() as session:
         drift_phase.profile_own_markers(session, _engine(world), task_run)
         (marker,) = _profiles(session)
