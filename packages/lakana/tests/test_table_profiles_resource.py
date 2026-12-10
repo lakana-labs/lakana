@@ -164,6 +164,18 @@ def test_an_answer_that_is_not_a_page_is_refused() -> None:
         tables.profiles.list("dev", "gold.orders")
 
 
+def test_a_body_that_is_not_json_is_refused() -> None:
+    tables = Tables(_transport(lambda request: httpx.Response(200, content=b"<html>")))
+    with pytest.raises(InvalidResponse, match="table profile"):
+        tables.profiles.get("dev", "gold.orders", 1)
+
+
+@pytest.mark.parametrize("broken", [{}, {"profiled_at": "yesterday"}, {**LISTED, "columns": [1]}])
+def test_a_malformed_profile_is_an_invalid_response(broken: dict[str, Any]) -> None:
+    with pytest.raises(InvalidResponse, match="table profile"):
+        table_profile_from_json(broken)
+
+
 def test_table_carries_its_drift_config() -> None:
     base = {"name": "orders", "namespace": "gold", "uuid": "u1", "metadata_location": None}
     assert _table_from_json(base).drift is None

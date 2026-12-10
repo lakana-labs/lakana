@@ -22,7 +22,7 @@ from lakana_core.drift.read import (
 )
 from lakana_core.errors import NotFoundError, ValidationError
 from lakana_core.models import DriftProfile
-from lakana_core.pagination import encode_cursor
+from lakana_core.pagination import encode_cursor, encode_tuple_cursor
 from lakana_core.projects.drift import DriftConfig, entry_drift
 
 _NOW = datetime(2026, 11, 3, 6, 0, tzinfo=UTC)
@@ -196,6 +196,20 @@ def test_a_cursor_of_another_list_is_refused(session: Session) -> None:
     with pytest.raises(ValidationError, match="cursor is not valid"):
         list_table_profiles(session, _table_id(session), limit=10, cursor=foreign)
     assert PROFILES_KIND == "table_profiles"
+
+
+@pytest.mark.parametrize(
+    "key", [("x", _NOW.isoformat(), str(uuid.uuid4())), ("1", "not a time", "x"), ("1", "2")]
+)
+def test_a_damaged_cursor_of_this_list_is_refused(session: Session, key: tuple[str, ...]) -> None:
+    cursor = encode_tuple_cursor(PROFILES_KIND, key)
+    with pytest.raises(ValidationError, match="cursor is not valid"):
+        list_table_profiles(session, _table_id(session), limit=10, cursor=cursor)
+
+
+def test_a_limit_below_one_is_refused(session: Session) -> None:
+    with pytest.raises(ValidationError, match="limit must be at least 1"):
+        list_table_profiles(session, _table_id(session), limit=0, cursor=None)
 
 
 def test_a_profile_shows_its_columns(session: Session) -> None:

@@ -285,3 +285,42 @@ def test_table_show_prints_a_partial_drift(tmp_path: Path) -> None:
         "Drift: its columns against the previous profile, alerts from PSI ?, at most every ?."
         in shown.stdout
     )
+
+
+def test_an_unread_reference_profile_and_odd_values_are_shown_plainly(tmp_path: Path) -> None:
+    api = FakeApi()
+    far = {**_AMOUNT, "name": "far", "kind": "date", "quantiles": [1e15] * 101}
+    empty = {**_COUNTRY, "name": "empty", "top": [], "other": None, "distinct": 0}
+    unread = {**_SHOWN, "rows": None, "reference": True, "columns": [far, empty]}
+    api.on("GET", f"{_PROFILES}/4711", json=unread)
+
+    result = invoke(
+        make_state(tmp_path, api),
+        "table",
+        "profile",
+        "show",
+        "bronze.sales",
+        "4711",
+        "--env",
+        "dev",
+        env=_WIDE,
+    )
+
+    assert result.exit_code == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert lines[0] == (
+        "Snapshot 4711, profiled 2026-11-03 06:00 UTC: the stored profile cannot be read. "
+        "It is the drift: reference."
+    )
+    assert "median 1e+15" in result.stdout
+    assert any(" empty " in f"{line} " for line in lines)
+
+
+def test_a_drift_interval_of_odd_seconds_is_shown_in_seconds(tmp_path: Path) -> None:
+    api = FakeApi()
+    api.on("GET", f"{_BASE}/sales", json={**_TABLE, "drift": {"every": 90}})
+
+    shown = invoke(make_state(tmp_path, api), "table", "get", "bronze.sales", "--env", "dev")
+
+    assert shown.exit_code == 0, shown.stderr
+    assert "at most every 90s." in shown.stdout
