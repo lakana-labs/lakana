@@ -28,7 +28,7 @@ from pyiceberg.table.snapshots import Snapshot
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from lakana_core.catalog.field_ids import added_data_files, read_fields
+from lakana_core.catalog.field_ids import ListingTimedOut, added_data_files, read_fields
 from lakana_core.catalog.metadata import read_metadata
 from lakana_core.db import db_now
 from lakana_core.drift.profile import MAX_PROFILE_COLUMNS, Profile, kind_of
@@ -451,7 +451,7 @@ def handle_marker(session: Session, engine: RunEngine, row: DriftProfile) -> boo
         return True
     except Exception as exc:  # a profile never fails a task or the sweep
         session.rollback()
-        reason = UNREADABLE if isinstance(exc, QueryTimeout) else ERROR
+        reason = UNREADABLE if isinstance(exc, (QueryTimeout, ListingTimedOut)) else ERROR
         logger.warning(
             "The drift profile %s could not be computed (%s).",
             marker,

@@ -12,6 +12,7 @@ from drift_test_helpers import _load, _older, _opt_in, _profiles, _signals
 from sqlalchemy import delete, select, update
 from task_run_helpers import World, _claim, _engine, _entry, _start, _task
 
+import lakana_core.catalog.field_ids as field_ids
 import lakana_worker.drift_phase as drift_phase
 import lakana_worker.tasks as tasks_module
 from lakana_core.catalog.metadata import read_metadata
@@ -333,3 +334,19 @@ def test_the_first_build_of_a_drift_table_profiles_its_first_snapshot(world: Wor
         (marker,) = _profiles(session)
         assert marker.state == "done"
     assert _signals(world) == [("amount", "no_history")]
+
+
+def test_a_listing_out_of_time_is_unreadable(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The deadline covers the listing of the snapshot's files as well as the query."""
+    task_run = _held(world, monkeypatch)
+    monkeypatch.setattr(field_ids, "_clock", lambda: math.inf)
+    with world.session() as session:
+        session.execute(update(DriftProfile).values(attempts=MAX_ATTEMPTS - 1))
+        session.commit()
+        drift_phase.profile_own_markers(session, _engine(world), task_run)
+        (marker,) = _profiles(session)
+        assert marker.state == "failed"
+        (row,) = session.scalars(
+            select(TableHealthSignal).where(TableHealthSignal.signal == "drift")
+        ).all()
+        assert row.observed is not None and row.observed["reason"] == "unreadable"
