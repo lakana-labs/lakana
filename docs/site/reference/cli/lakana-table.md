@@ -358,7 +358,7 @@ List a table's drift profiles, or show one column by column. A table whose heade
 
 Usage: `lakana table profile list [OPTIONS] {name}`
 
-List the drift profiles of table NAME (namespace.name), newest first.
+List table NAME's drift profiles (namespace.name), newest snapshot first.
 
 Each line shows the snapshot whose added rows were profiled, when, how many rows, how many the values were sampled from (empty when every row was read), and whether drift: reference: names the profile. `lakana table profile show NAME SNAPSHOT` shows its columns. The last line names the command for the next page when there is one. `--output json` prints the page: `{"items": [...], "next_cursor": ...}`.
 
@@ -380,5 +380,5 @@ Each line gives the column's kind, rows and share of nulls, and its values: the 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `NAME` | text | required | The table, as namespace.name: gold.orders. |
-| `SNAPSHOT` | whole number | none | The snapshot profiled; the newest profile when left out. |
+| `SNAPSHOT` | whole number | none | The snapshot profiled; the newest snapshot's profile when left out. |
 | `--env` | text | none | Environment (default: the profile's). |

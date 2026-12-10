@@ -17,14 +17,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Select, select
+from sqlalchemy import ColumnElement, Select, and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from lakana_core.drift.profile import ColumnProfile, Profile, parse_profile
 from lakana_core.drift.queue import DONE, TABLE
-from lakana_core.errors import NotFoundError
+from lakana_core.errors import NotFoundError, ValidationError
 from lakana_core.models import DriftProfile
-from lakana_core.pagination import Page, newest_first
+from lakana_core.pagination import BAD_CURSOR, Page, decode_tuple_cursor, encode_tuple_cursor
 from lakana_core.projects.drift import entry_drift, stored_drift
 
 if TYPE_CHECKING:
@@ -259,10 +259,24 @@ def _done(table_id: uuid.UUID) -> Select[DriftProfile]:
     )
 
 
+def _sequence() -> ColumnElement[int]:
+    """Give a profile's snapshot sequence, with -1 for a row that has none.
+
+    Returns
+    -------
+    ColumnElement
+        The ordering value.
+    """
+    return func.coalesce(DriftProfile.sequence_number, -1)
+
+
 def list_table_profiles(
     session: Session, table_id: uuid.UUID, *, limit: int, cursor: str | None
 ) -> Page[TableProfileView]:
-    """List a table's profiles, newest first, without their columns.
+    """List a table's profiles, newest snapshot first, without their columns.
+
+    The order is the profiled snapshots' sequence, then when each profile was queued, so a
+    reference profile of an old snapshot, done after newer loads, is listed under its snapshot.
 
     Parameters
     ----------
@@ -285,18 +299,42 @@ def list_table_profiles(
     ValidationError
         If `limit` is below 1 or the cursor is not one of this list.
     """
-    page = newest_first(
-        session,
-        _done(table_id),
-        kind=PROFILES_KIND,
-        # Nullable in the model, but every done row has it (`_done` selects only those).
-        at=DriftProfile.done_at,  # ty: ignore[invalid-argument-type]
-        row_id=DriftProfile.id,
-        at_of=lambda row: row.done_at,
-        limit=limit,
-        cursor=cursor,
+    if limit < 1:
+        raise ValidationError(f"limit must be at least 1, got {limit}.")
+    query = _done(table_id)
+    sequence = _sequence()
+    if cursor is not None:
+        try:
+            raw_sequence, raw_created, raw_id = decode_tuple_cursor(PROFILES_KIND, cursor)
+            after = (int(raw_sequence), datetime.fromisoformat(raw_created), uuid.UUID(raw_id))
+        except ValueError as exc:
+            raise ValidationError(BAD_CURSOR) from exc
+        query = query.where(
+            or_(
+                sequence < after[0],
+                and_(sequence == after[0], DriftProfile.created_at < after[1]),
+                and_(
+                    sequence == after[0],
+                    DriftProfile.created_at == after[1],
+                    DriftProfile.id < after[2],
+                ),
+            )
+        )
+    rows = list(
+        session.scalars(
+            query.order_by(
+                sequence.desc(), DriftProfile.created_at.desc(), DriftProfile.id.desc()
+            ).limit(limit + 1)
+        )
     )
-    return Page([_view(row, None) for row in page.items], page.next_cursor)
+    page = rows[:limit]
+    next_cursor = None
+    if len(rows) > limit:
+        last = page[-1]
+        sequence_of = -1 if last.sequence_number is None else last.sequence_number
+        key = (str(sequence_of), last.created_at.isoformat(), str(last.id))
+        next_cursor = encode_tuple_cursor(PROFILES_KIND, key)
+    return Page([_view(row, None) for row in page], next_cursor)
 
 
 def get_table_profile(

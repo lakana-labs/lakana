@@ -739,7 +739,7 @@ Returns: `TableDefinitionFile`. The location with the text, or with the `reason`
 
 Each method takes the environment, then the table's name.
 
-A table's drift profiles: what each profiled write added, newest first.
+A table's drift profiles: what each profiled write added, newest snapshot first.
 
 A table that opts in with `drift:` in its header is profiled after each write. The null count and the values of a column are left out (`values_hidden`) when a column mask on it, or a row filter, applies to you.
 
@@ -747,7 +747,7 @@ A table that opts in with `drift:` in its header is profiled after each write. T
 
 Signature: `client.tables.profiles.list(environment: str, qualified_name: str, *, limit: int | None = None, cursor: str | None = None) -> TableProfilePage`
 
-List one page of a table's profiles, newest first, without their columns.
+List one page of a table's profiles, newest snapshot first, without their columns.
 
 `iter` walks every page.
 
@@ -771,7 +771,7 @@ Returns: `TableProfilePage`. The profiles and the cursor of the next page (`None
 
 Signature: `client.tables.profiles.iter(environment: str, qualified_name: str, *, page_size: int = 100) -> Iterator[TableProfile]`
 
-Yield every profile of a table, newest first, fetching pages as needed.
+Yield every profile of a table, newest snapshot first, fetching pages as needed.
 
 | Name | Type | Default | Description |
 |---|---|---|---|

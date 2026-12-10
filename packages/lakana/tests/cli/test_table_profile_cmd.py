@@ -272,3 +272,16 @@ def test_table_show_prints_drift(tmp_path: Path) -> None:
         "Drift: all columns against the profile at 2026-11-01T00:00:00Z, alerts from PSI 0.2, "
         "at most every 1d." in every.stdout
     )
+
+
+def test_table_show_prints_a_partial_drift(tmp_path: Path) -> None:
+    api = FakeApi()
+    api.on("GET", f"{_BASE}/sales", json={**_TABLE, "drift": {}})
+
+    shown = invoke(make_state(tmp_path, api), "table", "get", "bronze.sales", "--env", "dev")
+
+    assert shown.exit_code == 0, shown.stderr
+    assert (
+        "Drift: its columns against the previous profile, alerts from PSI ?, at most every ?."
+        in shown.stdout
+    )

@@ -2273,7 +2273,7 @@ class TableProfileOut(BaseModel):
 
 
 class TableProfilePageOut(BaseModel):
-    """One page of a table's profiles, newest first.
+    """One page of a table's profiles, newest snapshot first.
 
     Parameters
     ----------

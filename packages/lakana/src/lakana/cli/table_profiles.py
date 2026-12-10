@@ -56,7 +56,7 @@ def list_profiles(
     limit: PAGE_LIMIT = None,
     cursor: CURSOR = None,
 ) -> None:
-    """List the drift profiles of table NAME (namespace.name), newest first.
+    """List table NAME's drift profiles (namespace.name), newest snapshot first.
 
     Each line shows the snapshot whose added rows were profiled, when, how many rows, how many
     the values were sampled from (empty when every row was read), and whether drift:
@@ -228,7 +228,7 @@ def show_profile(
     name: _NAME,
     snapshot: Annotated[
         int | None,
-        typer.Argument(help="The snapshot profiled; the newest profile when left out."),
+        typer.Argument(help="The snapshot profiled; the newest snapshot's profile when left out."),
     ] = None,
     env: _ENV = None,
 ) -> None:
@@ -247,7 +247,7 @@ def show_profile(
     name
         The table, as `namespace.name`.
     snapshot
-        The snapshot; the newest profile when `None`.
+        The snapshot; the newest snapshot's profile when `None`.
     env
         The environment.
 
@@ -308,18 +308,21 @@ def drift_line(drift: TableDrift) -> str:
     str
         The line, one line whatever the names hold.
     """
-    columns = (
-        "all columns"
-        if isinstance(drift.columns, str)
-        else ", ".join(drift.columns) or "no columns"
-    )
+    if drift.columns is None:
+        columns = "its columns"
+    elif isinstance(drift.columns, str):
+        columns = "all columns"
+    else:
+        columns = ", ".join(drift.columns) or "no columns"
     reference = (
         "the previous profile"
-        if drift.reference == "previous"
+        if drift.reference in {"previous", None}
         else f"the profile at {drift.reference}"
     )
+    threshold = "?" if drift.threshold is None else f"{drift.threshold:g}"
+    every = "?" if drift.every is None else _every(drift.every)
     return _output.inline(
-        f"Drift: {columns} against {reference}, alerts from PSI {drift.threshold:g}, at most "
-        f"every {_every(drift.every)}.",
+        f"Drift: {columns} against {reference}, alerts from PSI {threshold}, at most "
+        f"every {every}.",
         1000,
     )

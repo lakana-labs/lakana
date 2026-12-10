@@ -153,9 +153,47 @@ def test_profiles_are_listed_newest_first_and_paged(session: Session) -> None:
     assert rest.next_cursor is None
 
 
+def test_a_late_reference_profile_of_an_old_snapshot_is_listed_by_its_snapshot(
+    session: Session,
+) -> None:
+    """The list is ordered by the snapshots' sequence, not by when each profile was done.
+
+    A `reference:` time profiles its old snapshot on first need, after newer loads were profiled.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    """
+    _stored(session, snapshot_id=20, minutes=0)
+    _stored(session, snapshot_id=21, minutes=1)
+    _stored(session, snapshot_id=5, minutes=9, reference=True)
+    first = list_table_profiles(session, _table_id(session), limit=1, cursor=None)
+    assert [view.snapshot_id for view in first.items] == [21]
+    rest = list_table_profiles(session, _table_id(session), limit=5, cursor=first.next_cursor)
+    assert [view.snapshot_id for view in rest.items] == [20, 5]
+
+
+def test_profiles_of_a_format_1_table_page_by_when_they_were_queued(session: Session) -> None:
+    """A format 1 table's snapshots all have sequence 0: the queue time orders them."""
+    for minutes, snapshot in enumerate((31, 32, 33)):
+        row = _stored(session, snapshot_id=snapshot, minutes=minutes)
+        row.sequence_number = 0
+    session.commit()
+    seen = []
+    cursor = None
+    while True:
+        page = list_table_profiles(session, _table_id(session), limit=1, cursor=cursor)
+        seen += [view.snapshot_id for view in page.items]
+        cursor = page.next_cursor
+        if cursor is None:
+            break
+    assert seen == [33, 32, 31]
+
+
 def test_a_cursor_of_another_list_is_refused(session: Session) -> None:
     foreign = encode_cursor("health_signals", _NOW, uuid.uuid4())
-    with pytest.raises(ValidationError, match="came from the `health_signals` list"):
+    with pytest.raises(ValidationError, match="cursor is not valid"):
         list_table_profiles(session, _table_id(session), limit=10, cursor=foreign)
     assert PROFILES_KIND == "table_profiles"
 

@@ -1542,7 +1542,10 @@ def list_table_profiles(
     principal: PrincipalRef = Depends(get_principal),
     catalog: CatalogService = Depends(get_catalog),
 ) -> TableProfilePageOut:
-    """List a table's drift profiles, newest first, without their columns.
+    """List a table's drift profiles, newest snapshot first, without their columns.
+
+    The order is the snapshots' sequence: a reference profile of an old snapshot, done after
+    newer loads, is listed under its snapshot.
 
     A table that opts into drift (`drift:` in its header) is profiled after each write: the
     rows the write added. Needs `READ_TABLE`. Answers 404 when the table does not exist and 422

@@ -11,7 +11,7 @@ from test_resources_data import _transport
 
 from lakana._models import ColumnProfile, TableDrift, TableProfile, TableProfilePage, TopValue
 from lakana.errors import InvalidResponse, NotFound
-from lakana.resources.table_profiles import table_profile_from_json
+from lakana.resources.table_profiles import table_drift_from_json, table_profile_from_json
 from lakana.resources.tables import Tables, _table_from_json
 
 _PROFILES = "/api/v1/environments/dev/namespaces/gold/tables/orders/profiles"
@@ -186,3 +186,17 @@ def test_table_carries_its_drift_config() -> None:
         }
     )
     assert listed.drift is not None and listed.drift.columns == ("amount",)
+
+
+def test_a_partial_drift_keeps_what_is_missing_as_none() -> None:
+    drift = table_drift_from_json({"threshold": 0.2, "every": 3600})
+    assert drift == TableDrift(columns=None, reference=None, threshold=0.2, every=3600)
+
+
+@pytest.mark.parametrize("field", ["threshold", "every"])
+def test_a_malformed_drift_is_an_invalid_response(field: str) -> None:
+    good = {"columns": "all", "reference": "previous", "threshold": 0.2, "every": 3600}
+    with pytest.raises(InvalidResponse):
+        table_drift_from_json({**good, field: "high"})
+    with pytest.raises(InvalidResponse):
+        table_drift_from_json({**good, "columns": [1, {"x": 2}]})

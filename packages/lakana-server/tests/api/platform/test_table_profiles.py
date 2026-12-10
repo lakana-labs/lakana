@@ -327,3 +327,22 @@ def test_the_open_lists_are_declared_in_openapi(client: TestClient) -> None:
         "error",
     } <= set(reasons)
     assert observed["additionalProperties"] is True
+
+
+def test_a_table_never_shows_another_tables_profile(client: TestClient) -> None:
+    """`gold.u`'s routes do not answer with `gold.t`'s profile of the same snapshot id.
+
+    Parameters
+    ----------
+    client
+        The test client.
+    """
+    _table(client)
+    _table(client, name="u")
+    _stored(client, 11, 0)
+    other = f"{_TABLES}/u/profiles"
+    assert client.get(other, headers=AUTH_HEADER).json() == {"items": [], "next_cursor": None}
+    missing = client.get(f"{other}/11", headers=AUTH_HEADER)
+    assert missing.status_code == 404
+    assert missing.json()["code"] == "table_profile_not_found"
+    assert _get(client, "/profiles/11").status_code == 200

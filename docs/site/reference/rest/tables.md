@@ -384,7 +384,9 @@ Answer fields: `HealthSignalPageOut`
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/profiles`
 
-List a table's drift profiles, newest first, without their columns
+List a table's drift profiles, newest snapshot first, without their columns
+
+The order is the snapshots' sequence: a reference profile of an old snapshot, done after newer loads, is listed under its snapshot.
 
 A table that opts into drift (`drift:` in its header) is profiled after each write: the rows the write added. Needs `READ_TABLE`. Answers 404 when the table does not exist and 422 for a `limit` outside 1 to 1,000 or a foreign `cursor`.
 

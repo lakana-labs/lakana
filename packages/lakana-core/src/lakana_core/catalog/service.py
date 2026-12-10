@@ -5657,7 +5657,7 @@ class CatalogService:
     def table_profiles(
         self, p: PrincipalRef, ref: TableRef, *, limit: int, cursor: str | None
     ) -> Page[TableProfileView]:
-        """List a table's drift profiles, newest first, without their columns.
+        """List a table's drift profiles, newest snapshot first, without their columns.
 
         Parameters
         ----------

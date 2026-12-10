@@ -345,6 +345,7 @@
       "driftWords": {
         "psi": "PSI {{psi}}",
         "threshold": "alerts from PSI {{threshold}}",
+        "points": "alerts from {{points}} points",
         "median": "median {{median}}",
         "top": "most common {{value}} ({{share}} %)",
         "empty": "{{share}} % empty"

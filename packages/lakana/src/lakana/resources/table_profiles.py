@@ -119,21 +119,54 @@ def table_drift_from_json(data: object) -> TableDrift | None:
     Returns
     -------
     TableDrift or None
-        The config; `None` when absent or not an object.
+        The config, a field the answer leaves out as `None`; `None` when absent or not an
+        object.
+
+    Raises
+    ------
+    InvalidResponse
+        If a field it has is of the wrong type.
     """
     if not isinstance(data, dict):
         return None
     columns = data.get("columns")
+    reference = data.get("reference")
+    threshold = data.get("threshold")
+    every = data.get("every")
+    listed = isinstance(columns, list) and all(isinstance(c, str) for c in columns)
+    if (
+        not (columns is None or isinstance(columns, str) or listed)
+        or not (reference is None or isinstance(reference, str))
+        or not (threshold is None or _is_number(threshold))
+        or not (every is None or (_is_number(every) and float(every).is_integer()))
+    ):
+        raise InvalidResponse(_ODD.format(what="a table's drift"))
     return TableDrift(
-        columns=tuple(str(c) for c in columns) if isinstance(columns, list) else str(columns),
-        reference=str(data.get("reference")),
-        threshold=float(data.get("threshold", 0.0)),
-        every=int(data.get("every", 0)),
+        columns=tuple(columns) if isinstance(columns, list) else columns,
+        reference=reference,
+        threshold=None if threshold is None else float(threshold),
+        every=None if every is None else int(every),
     )
 
 
+def _is_number(value: object) -> bool:
+    """Say whether a decoded value is a number (a boolean is none).
+
+    Parameters
+    ----------
+    value
+        The value.
+
+    Returns
+    -------
+    bool
+        Whether it is an int or a float.
+    """
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
 class TableProfiles:
-    """A table's drift profiles: what each profiled write added, newest first.
+    """A table's drift profiles: what each profiled write added, newest snapshot first.
 
     A table that opts in with `drift:` in its header is profiled after each write. The null
     count and the values of a column are left out (`values_hidden`) when a column mask on it,
@@ -156,7 +189,7 @@ class TableProfiles:
         limit: int | None = None,
         cursor: str | None = None,
     ) -> TableProfilePage:
-        """List one page of a table's profiles, newest first, without their columns.
+        """List one page of a table's profiles, newest snapshot first, without their columns.
 
         `iter` walks every page.
 
@@ -207,7 +240,7 @@ class TableProfiles:
     def iter(
         self, environment: str, qualified_name: str, *, page_size: int = 100
     ) -> Iterator[TableProfile]:
-        """Yield every profile of a table, newest first, fetching pages as needed.
+        """Yield every profile of a table, newest snapshot first, fetching pages as needed.
 
         Parameters
         ----------

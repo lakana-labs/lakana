@@ -501,7 +501,7 @@ describe("HealthTab", () => {
       column: "email",
       state: "ok",
       observed: { measure: "null_rate", psi: null, null_rate: 0.34, kind: "other" },
-      band: { threshold: 0.2, null_rate: 0.02, kind: "other" },
+      band: { threshold: 0.2, null_rate: 0.02, null_rate_shift: 0.1, kind: "other" },
     });
     const retyped = signalResult({
       id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b1024",
@@ -530,7 +530,7 @@ describe("HealthTab", () => {
         "PSI 0.01, most common SE (61.0 %)",
         "alerts from PSI 0.20, most common SE (60.0 %)",
       ],
-      ["Drift", "email", "Within its band", "34.0 % empty", "alerts from PSI 0.20, 2.0 % empty"],
+      ["Drift", "email", "Within its band", "34.0 % empty", "alerts from 10.0 points, 2.0 % empty"],
       [
         "Drift",
         "zip",

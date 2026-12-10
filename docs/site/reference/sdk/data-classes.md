@@ -2685,10 +2685,10 @@ A table's `drift:` as deployed: what is profiled after each write, and compared 
 
 | Field | Type | Description |
 |---|---|---|
-| `columns` | `tuple[str, ...] | str` | The profiled columns, or ``"all"`` (the first 200 in schema order). |
-| `reference` | `str` | ``"previous"`` (each profile against the one before), or a UTC time whose snapshot every profile is compared with. |
-| `threshold` | `float` | The population stability index from which a column fires. |
-| `every` | `int` | The fewest seconds between two profiles. |
+| `columns` | `tuple[str, ...] | str | None` | The profiled columns, or ``"all"`` (the first 200 in schema order). |
+| `reference` | `str | None` | ``"previous"`` (each profile against the one before), or a UTC time whose snapshot every profile is compared with. |
+| `threshold` | `float | None` | The population stability index from which a column fires. |
+| `every` | `int | None` | The fewest seconds between two profiles. |
 
 ## `TableHealth`
 
@@ -2792,7 +2792,7 @@ One profile of a table: the rows one snapshot added, as drift compares them.
 
 ## `TableProfilePage`
 
-One page of a table's profiles, newest first.
+One page of a table's profiles, newest snapshot first.
 
 The page is iterable and sized over its items; `client.tables.profiles.iter` walks every page.
 

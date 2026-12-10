@@ -973,12 +973,14 @@ class TableDrift:
         The population stability index from which a column fires.
     every
         The fewest seconds between two profiles.
+
+    Each is `None` when the server's answer leaves it out.
     """
 
-    columns: tuple[str, ...] | str
-    reference: str
-    threshold: float
-    every: int
+    columns: tuple[str, ...] | str | None
+    reference: str | None
+    threshold: float | None
+    every: int | None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1074,7 +1076,7 @@ class TableProfile:
 
 @dataclass(frozen=True, kw_only=True)
 class TableProfilePage:
-    """One page of a table's profiles, newest first.
+    """One page of a table's profiles, newest snapshot first.
 
     The page is iterable and sized over its items; `client.tables.profiles.iter` walks every
     page.
@@ -1096,7 +1098,7 @@ class TableProfilePage:
         Returns
         -------
         Iterator of TableProfile
-            Each profile of the page, newest first.
+            Each profile of the page, newest snapshot first.
         """
         return iter(self.items)
 

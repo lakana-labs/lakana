@@ -306,15 +306,20 @@ export function reasonWord(reason: string, t: TFunction): string | null {
   return REASONS.has(reason) ? t(`${SIGNAL_WORDS}.reasons.${reason}`) : null;
 }
 
+/** The shift of the null share from which drift fires when the band gives none (`NULL_RATE_SHIFT`). */
+const NULL_RATE_SHIFT = 0.1;
+
 /**
  * The values of a drift signal's column in words, like the server's alert: the PSI when it was
  * judged on the values, the median of a number, date or time, or the most common value of a text
- * with its share, else the share of empty values.
+ * with its share, else the share of empty values. A band says the rule that fires: the PSI, or
+ * for a column judged on its empty values alone the shift in points.
  *
  * @param values - The signal's `observed` or `band`.
  * @param threshold - The band's PSI from which it fires; null for `observed`.
  * @param t - The translation function.
  * @param language - The person's language.
+ * @param nullsOnly - Whether the column was judged on its share of empty values alone.
  * @returns The words, or the server's pairs when none of them is there.
  */
 function driftText(
@@ -322,6 +327,7 @@ function driftText(
   threshold: number | null,
   t: TFunction,
   language: string,
+  nullsOnly = false,
 ): string {
   const twoPlaces = new Intl.NumberFormat(language, {
     minimumFractionDigits: 2,
@@ -333,7 +339,12 @@ function driftText(
   const top = values["top"];
   const nullRate = finite(values["null_rate"]);
   const parts: string[] = [];
-  if (threshold !== null) {
+  if (threshold !== null && nullsOnly) {
+    const shift = finite(values["null_rate_shift"]) ?? NULL_RATE_SHIFT;
+    parts.push(
+      t("table.healthTab.signals.driftWords.points", { points: percent(shift, language) }),
+    );
+  } else if (threshold !== null) {
     parts.push(
       t("table.healthTab.signals.driftWords.threshold", { threshold: twoPlaces.format(threshold) }),
     );
@@ -515,7 +526,8 @@ function bandText(
   if (signal === "drift") {
     const threshold = finite(band["threshold"]);
     if (threshold !== null) {
-      return driftText(band, threshold, t, language);
+      const nullsOnly = observed !== null && finite(observed["psi"]) === null;
+      return driftText(band, threshold, t, language, nullsOnly);
     }
   }
   if (signal === "range") {

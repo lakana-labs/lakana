@@ -601,7 +601,8 @@ before you deploy it: a worker of an earlier release refuses that manifest.
 ### Read a table's profiles
 
 Each profile is kept as data, and the reader of the table can see it:
-`GET …/tables/{name}/profiles` lists them newest first (`{items, next_cursor}`, `limit` 1 to
+`GET …/tables/{name}/profiles` lists them newest snapshot first, by the snapshots' sequence (a
+reference profile of an old snapshot is listed under that snapshot, not first) (`{items, next_cursor}`, `limit` 1 to
 1,000, 100 by default), and `GET …/tables/{name}/profiles/{snapshot_id}` shows one with its
 columns. Both need `READ_TABLE`. A profile holds `snapshot_id`, `profiled_at`, `rows`, `sampled`
 (the rows the values come from, `null` when every row was read), `reference` (whether
@@ -646,8 +647,8 @@ compared with, and the profile a `reference:` time names for as long as it names
 | `lakana table health NAME --signals` | Lists the history of the health signals, newest first; a signal whose snapshot a failed check set back has `(set back)` after its state. Narrow it with `--signal S`, `--column C` and `--days N`; page with `--limit N` and `--cursor X`. |
 | `lakana table health NAME --output json` | Every field of the answer as JSON. |
 | `lakana table get NAME` | Lists the effects of `health:` that are not the default `warn`, and marks one that names a column the table does not have. A table that opts into drift gets a `Drift:` line: its columns, its reference, its threshold and `every`. |
-| `lakana table profile list NAME` | Lists the table's [drift profiles](#read-a-tables-profiles), newest first: the snapshot, when, the rows and the sampled rows, and whether `reference:` names it. Page with `--limit N` (1 to 1,000) and `--cursor X`; `--output json` prints the page. |
-| `lakana table profile show NAME [SNAPSHOT]` | Shows one profile, the newest without `SNAPSHOT`: per column its kind, rows, share of nulls, and the median with the 10th to 90th percentile or the three most common values; `values hidden` where a policy hides them. `--output json` prints the whole profile. |
+| `lakana table profile list NAME` | Lists the table's [drift profiles](#read-a-tables-profiles), newest snapshot first: the snapshot, when, the rows and the sampled rows, and whether `reference:` names it. Page with `--limit N` (1 to 1,000) and `--cursor X`; `--output json` prints the page. |
+| `lakana table profile show NAME [SNAPSHOT]` | Shows one profile, the newest snapshot's without `SNAPSHOT`: per column its kind, rows, share of nulls, and the median with the 10th to 90th percentile or the three most common values; `values hidden` where a policy hides them. `--output json` prints the whole profile. |
 | `lakana table get NAME --output json` | Includes `last_write_at`, `row_count`, `size_bytes`, `file_count`, `health` (the effects that are not `warn`, by `signal` or `signal.column`), `health_missing` (the keys of `health` that name a column the table does not have) and `health_never_judged` (the `block` column entries no commit can judge, with the reason), `owner` (`name` and `kind`, or `null`), `created_at`, `last_read_at`, `readers_7d` and `health_summary` (the [one word](#the-health-in-one-word)). |
 
 Without a right to see the grants the command says that the readers are not shown, and why.

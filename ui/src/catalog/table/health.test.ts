@@ -206,9 +206,7 @@ describe("observedWords", () => {
     expect(words("drift", { psi: 0.42, kind: "date", median: 20_000 })).toBe(
       "PSI 0.42, median Oct 4, 2024",
     );
-    expect(words("drift", { measure: null, rows: 12 })).toBe(
-      "measure null, rows 12".replace("measure null, ", ""),
-    );
+    expect(words("drift", { measure: null, rows: 12 })).toBe("rows 12");
   });
 
   it("says how long ago the last write was, in the plainest unit", () => {
@@ -288,6 +286,13 @@ describe("bandWords", () => {
       "alerts from PSI 0.20, 50.0 % empty",
     );
     expect(words("drift", { threshold: 0.2 })).toBe("threshold 0.2");
+    const nullsOnly = { measure: "null_rate", psi: null, null_rate: 0.5 };
+    expect(words("drift", { threshold: 0.2, null_rate: 0, null_rate_shift: 0.1 }, nullsOnly)).toBe(
+      "alerts from 10.0 points, 0.0 % empty",
+    );
+    expect(words("drift", { threshold: 0.2, null_rate: 0 }, nullsOnly)).toBe(
+      "alerts from 10.0 points, 0.0 % empty",
+    );
     expect(words("drift", { reference: "previous" })).toBe("reference previous");
   });
 
