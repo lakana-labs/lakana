@@ -157,6 +157,17 @@ def test_on_is_refused_with_the_keys() -> None:
             DRIFT_CONFIG_INVALID,
         ),
         (
+            "{columns: [amount], every: soon}",
+            "drift: every: must be from 1h to 30d, such as 1h, 6h or 1d, not soon",
+            DRIFT_CONFIG_INVALID,
+        ),
+        (
+            "{columns: [amount], reference: 7}",
+            "drift: reference: takes previous or a UTC date or time such as "
+            "2026-11-01T00:00:00Z, not 7",
+            DRIFT_REFERENCE_INVALID,
+        ),
+        (
             "{columns: [amount], by: [a, b, c]}",
             "drift: by: takes a list of at most 2 column names, such as [horizon], "
             "not ['a', 'b', 'c']",

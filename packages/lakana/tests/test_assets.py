@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -913,6 +914,17 @@ def test_drift_reaches_the_spec_as_the_manifest_entry() -> None:
 
 
 @pytest.mark.parametrize(
+    "reference", [datetime.datetime(2026, 11, 1), datetime.date(2026, 11, 1), "2026-11-01"]
+)
+def test_a_drift_reference_is_stored_in_utc(reference: object) -> None:
+    spec = getattr(
+        lakana.asset(drift={"columns": ["a"], "reference": reference})(lambda: None),
+        ASSET_ATTRIBUTE,
+    )
+    assert spec.drift["reference"] == "2026-11-01T00:00:00Z"
+
+
+@pytest.mark.parametrize(
     ("value", "message"),
     [
         (True, "drift: on, yes and true are not settings"),
@@ -921,6 +933,7 @@ def test_drift_reaches_the_spec_as_the_manifest_entry() -> None:
         ({"columns": ["a"], "sample": 1}, "drift: sample is not a key of drift:"),
         ({"columns": [f"c{i}" for i in range(201)]}, "drift: columns: names 201 columns"),
         ({"columns": ["a"], "every": 60}, "drift: every: must be from 1h to 30d"),
+        ({"columns": ["a"], "every": "soon"}, "drift: every: must be from 1h to 30d"),
         ({"columns": ["a"], "threshold": 0.01}, "drift: threshold: must be a number from 0.05"),
         ({"columns": ["a"], "reference": 7}, "drift: reference: takes previous or a UTC date"),
         ({"columns": ["a"], "by": "h"}, "drift: by: takes a list of at most 2 column names"),

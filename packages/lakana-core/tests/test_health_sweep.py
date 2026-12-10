@@ -381,7 +381,12 @@ def test_retention_deletes_old_rows_but_keeps_the_newest_of_each(
     assert swept.deleted == 3
 
 
-def test_old_profiles_go_and_the_reference_stays(catalog: CatalogService, session: Session) -> None:
+@pytest.mark.parametrize("batch", [None, 2])
+def test_old_profiles_go_and_the_reference_stays(
+    catalog: CatalogService, session: Session, monkeypatch: pytest.MonkeyPatch, batch: int | None
+) -> None:
+    if batch is not None:
+        monkeypatch.setattr(health_sweep, "RETENTION_BATCH", batch)
     _seed(session, "schema", _COLUMNS, count=1)
 
     def profile(day: int, state: str = "done", *, reference: bool = False) -> uuid.UUID:

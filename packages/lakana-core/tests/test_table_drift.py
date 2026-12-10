@@ -196,6 +196,17 @@ def test_a_shifted_load_fires_drift_with_the_alert(
     assert session.scalars(select(NotificationDelivery)).all() == []
 
 
+def test_without_a_sequence_number_the_previous_is_the_one_queued_before(
+    catalog: CatalogService, session: Session
+) -> None:
+    before = _profiled(session, _amounts(), snapshot_id=11, sequence=1)
+    _profiled(session, _amounts(), snapshot_id=13, sequence=3)
+    row = _profiled(session, None, snapshot_id=12, sequence=2, state="due")
+    row.sequence_number = None
+    session.commit()
+    assert reference_for(session, _table(session), _AMOUNT, row) is before
+
+
 def test_a_gone_reference_snapshot_says_so(catalog: CatalogService, session: Session) -> None:
     _profiled(session, _amounts(), snapshot_id=11, sequence=1)
     row = _profiled(session, None, snapshot_id=12, sequence=2, state="due")

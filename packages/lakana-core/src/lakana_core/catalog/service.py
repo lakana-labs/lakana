@@ -3775,12 +3775,9 @@ class CatalogService:
             else []
         )
         messages = self._queue_health(ref, prepared.environment_id, health, run)
-        marker = (
-            self._drift_marker(
-                row, stored_drift(row.drift_config), prepared.environment_id, metadata, run
-            )
-            if health
-            else None
+        # None without a snapshot, as `health` is empty then.
+        marker = self._drift_marker(
+            row, stored_drift(row.drift_config), prepared.environment_id, metadata, run
         )
         sync_table_columns(self._session, row.id, from_iceberg_schema(metadata.schema()))
         try:

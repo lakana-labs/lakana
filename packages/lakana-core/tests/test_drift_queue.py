@@ -132,6 +132,14 @@ def test_a_compaction_adds_none(catalog: CatalogService, session: Session) -> No
     assert session.scalars(select(DriftProfile)).all() == []
 
 
+def test_a_snapshot_without_a_summary_is_profiled(
+    catalog: CatalogService, session: Session
+) -> None:
+    bare = Snapshot(snapshot_id=7, sequence_number=3, timestamp_ms=0, manifest_list="s3://b/m.avro")
+    assert bare.summary is None
+    assert _mark(session, bare, _NOW) is not None
+
+
 def _due(session: Session, *, task_run_id: uuid.UUID | None = None, at: datetime = _NOW) -> None:
     """Add one due marker of `silver.orders`.
 

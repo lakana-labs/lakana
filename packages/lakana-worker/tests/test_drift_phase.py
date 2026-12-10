@@ -9,13 +9,13 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from drift_test_helpers import _load, _older, _opt_in, _profiles, _signals
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from task_run_helpers import World, _engine
 
 import lakana_worker.drift_phase as drift_phase
 import lakana_worker.tasks as tasks_module
 from lakana_core.catalog.metadata import read_metadata
-from lakana_core.drift.queue import CLAIM_SECONDS, MAX_ATTEMPTS
+from lakana_core.drift.queue import CLAIM_SECONDS, MAX_ATTEMPTS, claim_due
 from lakana_core.models import DriftProfile, Table, TableHealthSignal
 from lakana_core.projects.drift import DriftConfig
 from lakana_core.storage.resolver import StorageResolver
@@ -215,3 +215,105 @@ def test_a_table_outside_its_location_is_not_read(
     _load(world)
     with world.session() as session:
         assert [(m.state, m.attempts) for m in _profiles(session)] == [("due", 1), ("due", 1)]
+
+
+def test_all_columns_profiles_each_column_in_schema_order(world: World) -> None:
+    _load(world)
+    _opt_in(world, DriftConfig(columns="all"))
+    _load(world)
+    with world.session() as session:
+        (marker,) = _profiles(session)
+        assert marker.profile is not None
+        assert [column["name"] for column in marker.profile["columns"]] == ["id", "amount"]
+
+
+def test_a_reference_time_before_the_table_keeps_nothing(world: World) -> None:
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("amount",), reference="2000-01-01T00:00:00Z"))
+    _load(world)
+    with world.session() as session:
+        (marker,) = _profiles(session)
+        assert marker.state == "done"
+        assert session.scalars(select(DriftProfile).where(DriftProfile.reference)).all() == []
+
+
+def _held(world: World, monkeypatch: pytest.MonkeyPatch) -> uuid.UUID:
+    """Build `silver.clean` with drift, its marker left for a later call.
+
+    Parameters
+    ----------
+    world
+        The world.
+    monkeypatch
+        Pytest's monkeypatch.
+
+    Returns
+    -------
+    uuid.UUID
+        The task run that queued the marker.
+    """
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("amount",)))
+    monkeypatch.setattr(tasks_module, "profile_own_markers", lambda *_a, **_k: None)
+    return _load(world)
+
+
+def test_a_draining_worker_leaves_its_markers_to_the_sweep(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_run = _held(world, monkeypatch)
+    engine = _engine(world)
+    engine.drain.set()
+    with world.session() as session:
+        drift_phase.profile_own_markers(session, engine, task_run)
+        (marker,) = _profiles(session)
+        assert (marker.state, marker.attempts) == ("due", 1)
+        assert marker.claimed_at is not None
+
+
+def test_a_marker_gone_during_its_profile_is_finished(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_run = _held(world, monkeypatch)
+
+    def dropped(*_args: object, **_kwargs: object) -> None:
+        """Delete the marker, as a retention sweep would, then fail.
+
+        Parameters
+        ----------
+        *_args
+            Ignored.
+        **_kwargs
+            Ignored.
+
+        Raises
+        ------
+        OSError
+            Always.
+        """
+        with world.session() as other:
+            other.execute(delete(DriftProfile))
+            other.commit()
+        raise OSError("query failed")
+
+    monkeypatch.setattr(drift_phase, "_profile_snapshot", dropped)
+    with world.session() as session:
+        (row,) = claim_due(session, limit=1, now=datetime.now(UTC), task_run_id=task_run)
+        session.commit()
+        assert drift_phase.handle_marker(session, _engine(world), row) is True
+        assert _profiles(session) == []
+
+
+def test_a_last_attempt_of_a_table_without_drift_records_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _held(world, monkeypatch)
+    with world.session() as session:
+        session.execute(update(Table).values(drift_config=None))
+        session.execute(update(DriftProfile).values(attempts=MAX_ATTEMPTS + 1))
+        session.commit()
+        (row,) = _profiles(session)
+        assert drift_phase.handle_marker(session, _engine(world), row) is True
+        (marker,) = _profiles(session)
+        assert marker.state == "failed"
+    assert _signals(world) == []
