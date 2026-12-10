@@ -80,6 +80,7 @@ from lakana_core.projects.model_checks import generated_checks
 from lakana_core.projects.parse import ParsedAsset
 from lakana_core.projects.point_in_time import FeatureJoin
 from lakana_core.projects.project_config import (
+    AbTestConfig,
     ModelsConfig,
     ResolvedProjectConfig,
     parse_project_config,
@@ -2065,6 +2066,27 @@ def test_models_config_is_recorded_only_when_declared() -> None:
     assert manifest["version"] == ML_MODELS_VERSION
     assert manifest["models"] == {"skops_trusted": ["mypackage.Clip"], "load_pickle": ["gold.m"]}
     assert "models" not in manifest["config"]
+    assert manifest_models_config(manifest) == config.models
+
+
+def test_ab_tests_are_recorded_with_their_shares_as_written() -> None:
+    """A project with A/B tests deploys manifest 17, its shares written back as in lakana.yaml."""
+    config = ResolvedProjectConfig(
+        models=ModelsConfig(
+            pointers={"gold.m": {"challenger": 2}},
+            ab_tests={
+                "gold.m": AbTestConfig.model_validate(
+                    {"name": "t", "split": {"challenger": "0.5%"}}
+                )
+            },
+        )
+    )
+    assets = [make_asset("silver.a", ("bronze.events",))]
+    manifest = build_manifest(assets, build_graph(assets), config)
+    assert manifest["version"] == ML_MODELS_VERSION
+    assert manifest["models"]["ab_tests"] == {
+        "gold.m": {"name": "t", "split": {"challenger": "0.5%"}}
+    }
     assert manifest_models_config(manifest) == config.models
 
 

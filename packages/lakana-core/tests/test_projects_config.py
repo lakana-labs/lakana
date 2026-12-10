@@ -1199,3 +1199,148 @@ def test_at_most_16_pointers() -> None:
     assert issue.message == (
         "environments.prod.models.pointers.gold.m: has 17 pointers; a model has at most 16"
     )
+
+
+_AB = "environments:\n  prod:\n    models:\n      ab_tests:\n        gold.m: %s\n"
+"""`lakana.yaml` with one A/B test of `gold.m` in prod; `%s` is the test."""
+
+
+def test_ab_tests_are_read_per_environment() -> None:
+    """A share is read as basis points, and written back as the percentage it was."""
+    config = _config(
+        "environments:\n  prod:\n    models:\n"
+        "      pointers:\n        gold.m: {champion: 3, challenger: 5}\n"
+        "      ab_tests:\n        gold.m: {name: retention_jan, split: {challenger: 10%}}\n"
+        "  dev:\n    models:\n      ab_tests:\n"
+        "        gold.m: {name: retention_jan, split: {challenger: 0.05%}}\n"
+    )
+    prod = config.resolved_for("prod").models
+    (test,) = prod.ab_tests.values()
+    assert (test.name, test.split) == ("retention_jan", {"challenger": 1000})
+    assert config.resolved_for("dev").models.ab_tests["gold.m"].split == {"challenger": 5}
+    assert config.resolved_for("test").models.ab_tests == {}
+    assert prod.model_dump(mode="json")["ab_tests"] == {
+        "gold.m": {"name": "retention_jan", "split": {"challenger": "10%"}}
+    }
+    assert ModelsConfig.model_validate(prod.model_dump(mode="json")) == prod
+    assert not ModelsConfig(ab_tests=prod.ab_tests).is_default()
+
+
+def test_ab_tests_only_under_an_environment() -> None:
+    """A test starts in one environment, beside the pointers it splits between."""
+    (issue,) = _issues("models:\n  ab_tests:\n    gold.m: {name: t, split: {challenger: 10%}}\n")
+    assert issue.message == (
+        "models: `models.ab_tests` starts an A/B test in one environment, beside the pointers it "
+        "splits between; move it under `environments.<env>.models.ab_tests`."
+    )
+
+
+@pytest.mark.parametrize(
+    ("share", "basis_points"),
+    [("'50%'", 5000), ("0.01%", 1), ("12.5%", 1250), ("'7 %'", 700), ("10.00%", 1000)],
+)
+def test_a_share_is_a_percentage_with_two_decimals(share: str, basis_points: int) -> None:
+    """Up to two decimals, from 0.01 % to 50 %.
+
+    Parameters
+    ----------
+    share
+        The share as written in YAML.
+    basis_points
+        What it is read as.
+    """
+    config = _config(_AB % f"{{name: t, split: {{challenger: {share}}}}}")
+    assert config.resolved_for("prod").models.ab_tests["gold.m"].split == {
+        "challenger": basis_points
+    }
+
+
+_SHARE_FORMAT = (
+    "environments.prod.models.ab_tests.gold.m.split.challenger: is not a share: write a "
+    "percentage with up to two decimals, such as `10%` or `0.5%`"
+)
+
+
+@pytest.mark.parametrize(
+    "share",
+    ["10", "0.1", "'10'", "0.001%", "abc%", "true", "'-1%'", "'\u0661\u0660%'", "'\uff11\uff10%'"],
+)
+def test_a_share_that_is_not_a_percentage_is_refused(share: str) -> None:
+    """A bare number is refused, so `10` cannot be read as 10 % or as 0.1 %.
+
+    Parameters
+    ----------
+    share
+        The share as written in YAML.
+    """
+    (issue,) = _issues(_AB % f"{{name: t, split: {{challenger: {share}}}}}")
+    assert issue.message == _SHARE_FORMAT
+
+
+def test_a_share_above_half_is_refused_with_the_promotion_hint() -> None:
+    """Above 50 % the challenger acts for most entities: that is a promotion, not a test."""
+    (issue,) = _issues(_AB % "{name: t, split: {challenger: 50.01%}}")
+    assert issue.message == (
+        "environments.prod.models.ab_tests.gold.m.split.challenger: is above 50%; a challenger "
+        "above 50% is a promotion: move the pointer instead"
+    )
+    (issue,) = _issues(_AB % "{name: t, split: {challenger: 0%}}")
+    assert issue.message == (
+        "environments.prod.models.ab_tests.gold.m.split.challenger: is 0%; the smallest share "
+        "is 0.01%, and a test ends when it leaves lakana.yaml"
+    )
+
+
+def test_two_arms_are_refused_in_m8() -> None:
+    """One arm besides the pointer the scoring asset acts on; none is refused too."""
+    (issue,) = _issues(_AB % "{name: t, split: {challenger: 10%, other: 10%}}")
+    assert issue.message == (
+        "environments.prod.models.ab_tests.gold.m.split: names 2 arms; an A/B test has one arm "
+        "besides the pointer that scoring assets act on, such as `{challenger: 10%}`"
+    )
+    (issue,) = _issues(_AB % "{name: t, split: {}}")
+    assert issue.message == (
+        "environments.prod.models.ab_tests.gold.m.split: names 0 arms; an A/B test has one arm "
+        "besides the pointer that scoring assets act on, such as `{challenger: 10%}`"
+    )
+
+
+@pytest.mark.parametrize("name", ["Retention", "'1st'", "a-b", "a" * 64, "''"])
+def test_a_test_name_is_checked(name: str) -> None:
+    """`[a-z][a-z0-9_]{0,62}`: the name salts the assignment and appears in every row.
+
+    Parameters
+    ----------
+    name
+        The name as written in YAML.
+    """
+    (issue,) = _issues(_AB % f"{{name: {name}, split: {{challenger: 10%}}}}")
+    assert issue.message == (
+        "environments.prod.models.ab_tests.gold.m.name: is not a test name: use 1 to 63 "
+        "lowercase letters, digits and underscores, starting with a letter, such as "
+        "`retention_jan`"
+    )
+
+
+def test_at_most_200_models_have_ab_tests() -> None:
+    """Two hundred models pass; one more is refused."""
+    text = "environments:\n  prod:\n    models:\n      ab_tests:\n%s"
+    line = "        gold.m%d: {name: t, split: {challenger: 1%%}}\n"
+    models = "".join(line % n for n in range(200))
+    assert len(_config(text % models).resolved_for("prod").models.ab_tests) == 200
+    (issue,) = _issues(text % (models + line % 200))
+    assert issue.message == (
+        "environments.prod.models.ab_tests: names 201 models; A/B tests run on at most 200 "
+        "models in one environment"
+    )
+
+
+def test_an_unknown_ab_test_key_is_named() -> None:
+    """A misspelt key is refused with its place, the arm's pointer name is checked as a pointer."""
+    issues = _issues(_AB % "{name: t, shares: {challenger: 10%}, split: {Champion: 10%}}")
+    assert [i.message for i in issues] == [
+        "environments.prod.models.ab_tests.gold.m.split.Champion: is not a pointer name: use 1 "
+        "to 32 lowercase letters, digits and underscores, starting with a letter, such as "
+        "`champion`; `current` and `latest` are not allowed",
+        "environments.prod.models.ab_tests.gold.m.shares: Extra inputs are not permitted",
+    ]

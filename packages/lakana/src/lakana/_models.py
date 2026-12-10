@@ -3784,6 +3784,36 @@ class PointerMove:
     change: str
 
 
+@dataclass(frozen=True, kw_only=True)
+class AbTestChange:
+    """An A/B test of a model that a deploy started, changed, ended or resumed, or a dry run would.
+
+    Parameters
+    ----------
+    model
+        The model's dotted name.
+    test
+        The test's name.
+    change
+        ``started``, ``share_changed``, ``ended`` or ``resumed``; an open list, so a value this
+        release does not know is kept as it came.
+    before
+        Its arms before: pointer → share in basis points (``1000`` is 10 %); `None` when no
+        test of this name stood.
+    after
+        Its arms after; `None` when the test ends.
+    moved_share
+        The share of entities, in basis points, that the change moves to another arm.
+    """
+
+    model: str
+    test: str
+    change: str
+    before: dict[str, int] | None
+    after: dict[str, int] | None
+    moved_share: int
+
+
 @dataclass(frozen=True)
 class DeployJobStart:
     """What a deploy did with one job that starts after each deploy (`on_deploy: true`).
@@ -3888,6 +3918,9 @@ class Deploy:
     pointer_moves
         The model pointers the deploy moved, or the dry run would move; empty for a run that
         moved none and from a server that predates pointers.
+    ab_test_changes
+        The A/B tests the deploy started, changed, ended or resumed, or the dry run would; empty
+        for a run that changed none and from a server that predates A/B tests.
     """
 
     id: str
@@ -3916,6 +3949,7 @@ class Deploy:
     commit_subject: str | None = None
     credentials: tuple[DeployCredential, ...] = ()
     pointer_moves: tuple[PointerMove, ...] = ()
+    ab_test_changes: tuple[AbTestChange, ...] = ()
 
 
 @dataclass(frozen=True)

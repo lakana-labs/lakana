@@ -23,6 +23,7 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
+from lakana_core.ab.tests import AbTestChangeKind
 from lakana_core.auth import Action, SecurableKind
 from lakana_core.catalog.graph_model import ImpactReasonCode
 from lakana_core.catalog.maintenance import (
@@ -5250,6 +5251,37 @@ class PointerMoveOut(BaseModel):
     change: PointerChange
 
 
+class AbTestChangeOut(BaseModel):
+    """An A/B test of a model that a deploy started, changed, ended or resumed, or a dry run would.
+
+    Parameters
+    ----------
+    model
+        The model's dotted name.
+    test
+        The test's name.
+    change
+        `started` (no test of this name stood on the model before), `share_changed` (its share
+        changed under the same name), `ended` (it left `lakana.yaml`, was renamed, or its
+        repository was undeployed) or `resumed` (a test of this name stood before and ended: the
+        same groups again); an open list: keep a value you do not know.
+    before
+        Its arms before, pointer → share in basis points (`1000` is 10 %); null when no test of
+        this name stood.
+    after
+        Its arms after; null when it ends.
+    moved_share
+        The share of entities, in basis points, whose arm the change moves, in either direction.
+    """
+
+    model: str
+    test: str
+    change: AbTestChangeKind
+    before: dict[str, int] | None
+    after: dict[str, int] | None
+    moved_share: int
+
+
 class DeployJobStartOut(BaseModel):
     """What a deploy did with one job that starts after each deploy (`on_deploy: true`).
 
@@ -5348,6 +5380,11 @@ class DeployOut(BaseModel):
         deploy or rollback moved, or the dry run would move, in model and pointer order; empty
         for a run that moved none and a failed run. A move of a model the caller may not read
         is left out.
+    ab_test_changes
+        The A/B tests (`environments.<env>.models.ab_tests` in `lakana.yaml`) that the deploy or
+        rollback started, changed, ended or resumed, or the dry run would, in model order; empty
+        for a run that changed none and a failed run. A change of a model the caller may not
+        read is left out.
     job_starts
         The jobs with `on_deploy: true` that a successful deploy started, by name, each with
         what came of its start; empty for a run that starts no job (a dry run, a rollback, a
@@ -5392,6 +5429,7 @@ class DeployOut(BaseModel):
     actions: list[str] = Field(default_factory=list)
     credentials: list[DeployCredentialOut] = Field(default_factory=list)
     pointer_moves: list[PointerMoveOut] = Field(default_factory=list)
+    ab_test_changes: list[AbTestChangeOut] = Field(default_factory=list)
 
 
 class DeployPageOut(BaseModel):

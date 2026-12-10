@@ -238,6 +238,20 @@ done. Add the pointers to that commit, or deploy one that has them, instead. Dro
 removes its pointers and their history (the audit events stay). Going back drops the table and the
 column, with every pointer and its history; the model versions stay.
 
+### A/B tests of a model, started by a deploy
+
+A project that trains a model can start an A/B test of it per environment in `lakana.yaml`, beside
+its pointers: `environments.<env>.models.ab_tests` (`gold.churn_model: {name: retention_jan,
+split: {challenger: 10%}}`). The deploy checks the test and records every start, change of share,
+end and resumption, with its commit, and audits each one as `MODEL_AB_TEST_CHANGED`
+([A/B tests](../reference/models.md#ab-tests)). While a test stands under its name, a deploy that
+moves or removes a pointer of its model is refused: end or rename the test in the same commit.
+Migration `0103` adds the empty table `ml_ab_tests` and the column
+`deploy_runs.ab_test_changes_json`; nothing has to be filled. A deploy's answer gains
+`ab_test_changes`, and a project version's manifest hides the test of a model you may not read
+(`hidden_ab_test_models`). A project with A/B tests deploys manifest version 17, as one with any
+`models:` does. Going back drops the table and the column, with every test and its history.
+
 ### Score with a pointer, and shadow-score a challenger
 
 A scoring asset can read the version a pointer names, `"gold.churn_model@champion"`, and score

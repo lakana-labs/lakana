@@ -853,6 +853,38 @@ def test_a_deploy_body_lists_its_pointer_moves(client: TestClient) -> None:
     assert bare.json()["pointer_moves"] == []
 
 
+def test_a_deploy_body_lists_its_ab_test_changes(client: TestClient) -> None:
+    """`ab_test_changes` gives the arms in basis points; empty for a deploy that changed none."""
+    _setup(client)
+    plain = client.post(
+        "/api/v1/environments/dev/deploys", headers=AUTH_HEADER, json={"repository": "analytics"}
+    ).json()
+    changed = client.post(
+        "/api/v1/environments/dev/deploys", headers=AUTH_HEADER, json={"repository": "analytics"}
+    ).json()
+    stored = [
+        {
+            "model": "gold.churn",
+            "test": "retention_jan",
+            "change": "share_changed",
+            "before": {"challenger": 1000},
+            "after": {"challenger": 2000},
+            "moved_share": 1000,
+        },
+    ]
+    with Session(client.app.state.engine) as session:
+        run = session.get(DeployRun, uuid.UUID(changed["id"]))
+        assert run is not None
+        run.ab_test_changes_json = stored
+        session.commit()
+
+    body = client.get(f"/api/v1/environments/dev/deploys/{changed['id']}", headers=AUTH_HEADER)
+
+    assert body.json()["ab_test_changes"] == stored
+    bare = client.get(f"/api/v1/environments/dev/deploys/{plain['id']}", headers=AUTH_HEADER)
+    assert bare.json()["ab_test_changes"] == []
+
+
 def test_get_deploy_answers_jobs_and_submitted_by(client: TestClient) -> None:
     """The single read lists the project version's jobs, sorted; the history names who, not jobs."""
     _setup(client)

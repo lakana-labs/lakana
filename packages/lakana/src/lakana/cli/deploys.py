@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Annotated, Any
 
 import typer
 
-from lakana._models import Deploy, DeployJobStart, PointerMove, ProjectVersion
+from lakana._models import AbTestChange, Deploy, DeployJobStart, PointerMove, ProjectVersion
 from lakana.cli import _output
 from lakana.cli._paging import CURSOR, LIMIT, ORDER, more_results, sort_option
 from lakana.cli._project import find_project_root, is_dirty, project_repo
@@ -196,6 +197,10 @@ def _report(state: CliState, deploy: Deploy, verb: str) -> None:
             typer.echo(
                 f"  {_output.inline(move.model)} {_output.inline(move.pointer)}: {_moved(move)}"
             )
+    if deploy.ab_test_changes:
+        typer.echo("A/B tests:")
+        for change in deploy.ab_test_changes:
+            typer.echo(f"  {_output.inline(_ab_change(change), 500)}")
     accepted = [start for start in deploy.job_starts if start.outcome in _ACCEPTED]
     if accepted:
         typer.echo("Jobs started after the deploy:")
@@ -245,6 +250,76 @@ def _moved(move: PointerMove) -> str:
     if move.to_version is None:
         return f"removed (was {move.from_version})"
     return f"{move.from_version} → {move.to_version}"
+
+
+def _share(basis_points: int) -> str:
+    """Write a share as `lakana.yaml` does.
+
+    Parameters
+    ----------
+    basis_points
+        The share; 1000 is 10 %.
+
+    Returns
+    -------
+    str
+        ``10%``, ``0.5%``, ``19.5%``: no trailing zeros.
+    """
+    whole, rest = divmod(basis_points, 100)
+    return f"{whole}%" if not rest else f"{whole}.{rest:02d}".rstrip("0") + "%"
+
+
+def _ab_change(change: AbTestChange) -> str:
+    """Say what a deploy did to an A/B test, and how many entities change arm.
+
+    Parameters
+    ----------
+    change
+        The change.
+
+    Returns
+    -------
+    str
+        One sentence, such as ``A/B test `retention_jan` of `gold.churn`: challenger 10% → 20%;
+        about 10% of entities move from the act pointer to challenger.``
+    """
+    named = f"A/B test `{change.test}` of `{change.model}`"
+    moved = f"about {_share(change.moved_share)} of entities"
+    before, after = change.before or {}, change.after or {}
+    arms = sorted({*before, *after})
+    needs = _AB_CHANGES.get(change.change)
+    if len(arms) != 1 or needs is None or not needs(before, after):
+        return f"{named}: {change.change}; {moved} change arm."
+    (arm,) = arms
+    if change.change == "started":
+        return (
+            f"{named} starts: {arm} {_share(after[arm])}; {moved} move from the act pointer "
+            f"to {arm}."
+        )
+    if change.change == "resumed":
+        return (
+            f"{named} resumes: {arm} {_share(after[arm])}; {moved} move from the act pointer "
+            f"to {arm}, the same ones as before."
+        )
+    if change.change == "ended":
+        return (
+            f"{named} ends: {arm} {_share(before[arm])}; {moved} move from {arm} back to the "
+            "act pointer."
+        )
+    shares = f"{arm} {_share(before[arm])} → {_share(after[arm])}"
+    if after[arm] > before[arm]:
+        return f"{named}: {shares}; {moved} move from the act pointer to {arm}."
+    return f"{named}: {shares}; {moved} move from {arm} to the act pointer."
+
+
+_AB_CHANGES: dict[str, Callable[[Mapping[str, int], Mapping[str, int]], bool]] = {
+    "started": lambda before, after: not before and bool(after),
+    "resumed": lambda before, after: not before and bool(after),
+    "ended": lambda before, after: bool(before) and not after,
+    "share_changed": lambda before, after: bool(before) and bool(after),
+}
+"""The A/B test changes this release words, each with the arms it needs before and after; any
+other change, or one whose arms do not fit, is printed as it came."""
 
 
 def _started(start: DeployJobStart) -> str:

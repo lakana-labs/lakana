@@ -7713,3 +7713,62 @@ def test_the_migration_creates_and_drops_the_table(migrated_db: MigratedDb) -> N
         assert "drift_config" not in table_columns()
     finally:
         engine.dispose()
+
+
+_REVISION_0103 = "5b0e3c7a9d12"
+
+
+def test_0103_creates_and_drops_the_ab_tests_table(migrated_db: MigratedDb) -> None:
+    """Revision `0103`: the A/B tests table and the deploy run's changes; the downgrade drops both.
+
+    At most one open row per model: a second open row is refused, a closed one is not. A deploy
+    run stored before keeps null changes.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0102)
+    config = Config(str(ALEMBIC_INI))
+    engine = create_engine(f"sqlite:///{db_path}")
+    insert = sa.text(
+        "INSERT INTO ml_ab_tests (id, environment_id, artifact_id, name, seq, arms,"
+        " job_version_id, commit_sha, started_at, ended_at) VALUES (:id, :e, :a, 't', :seq,"
+        " '{\"challenger\": 1000}', :j, 'abc', '2026-12-10 12:00:00', :ended)"
+    )
+    ids = {"e": uuid.uuid4().hex, "a": uuid.uuid4().hex, "j": uuid.uuid4().hex}
+
+    def deploy_columns() -> set[str]:
+        return {c["name"] for c in inspect(engine).get_columns("deploy_runs")}
+
+    try:
+        assert "ml_ab_tests" not in inspect(engine).get_table_names()
+        assert "ab_test_changes_json" not in deploy_columns()
+        command.upgrade(config, _REVISION_0103)
+        columns = {c["name"]: c for c in inspect(engine).get_columns("ml_ab_tests")}
+        assert not columns["name"]["nullable"]
+        assert not columns["arms"]["nullable"]
+        assert columns["ended_at"]["nullable"]
+        assert columns["ended_by"]["nullable"]
+        indexes = {i["name"]: i for i in inspect(engine).get_indexes("ml_ab_tests")}
+        assert indexes["ix_ml_ab_tests_open"]["column_names"] == ["artifact_id"]
+        assert indexes["ix_ml_ab_tests_open"]["unique"]
+        assert indexes["ix_ml_ab_tests_history"]["column_names"] == [
+            "artifact_id",
+            "name",
+            "started_at",
+        ]
+        assert "ab_test_changes_json" in deploy_columns()
+        with engine.begin() as conn:
+            conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            for seq, ended in ((1, "2026-12-10 13:00:00"), (2, None)):
+                conn.execute(insert, {**ids, "id": uuid.uuid4().hex, "seq": seq, "ended": ended})
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            conn.execute(insert, {**ids, "id": uuid.uuid4().hex, "seq": 3, "ended": None})
+        command.downgrade(config, _REVISION_0102)
+        assert "ml_ab_tests" not in inspect(engine).get_table_names()
+        assert "ab_test_changes_json" not in deploy_columns()
+    finally:
+        engine.dispose()
