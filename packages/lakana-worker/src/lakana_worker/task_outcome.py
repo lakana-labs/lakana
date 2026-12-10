@@ -309,6 +309,10 @@ class TaskOutcome:
         The attempt's peak memory, processor time and bytes read, when the attempt measured them
         itself (a Python task's process). `None` for an attempt that did not: a SQL task's figures
         are those of its write run, which `record_attempt` then reads.
+    drift
+        Whether the attempt built an asset whose project version declares `drift:` (#341): its
+        commits may have queued drift profiles, which its worker computes after the outcome. A
+        task of any other asset looks for none.
     """
 
     kind: FailureKind | None
@@ -332,3 +336,4 @@ class TaskOutcome:
     wrote_nothing: bool = False
     check_state: dict[str, Any] | None = None
     resources: AttemptResources | None = None
+    drift: bool = False

@@ -5572,7 +5572,11 @@ class CatalogService:
             readers=shown,
             hidden_checks=len(every) - len(checks),
             signals=current_signals(
-                self._session, row.id, ref.dotted(), self._health_visibility(p, ref, row)
+                self._session,
+                row.id,
+                ref.dotted(),
+                self._health_visibility(p, ref, row),
+                drift=row.drift_config is not None,
             ),
         )
 

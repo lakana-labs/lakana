@@ -22,7 +22,7 @@ import secrets
 import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Protocol
 
 from sqlalchemy import select, update
@@ -68,6 +68,7 @@ from lakana_core.models import (
 )
 from lakana_core.projects.asset_model import WRITE_CHOICES
 from lakana_core.projects.checks import read_manifest_checks, source_check_tables
+from lakana_core.projects.drift import entry_drift_config
 from lakana_core.projects.manifest import asset_kind, entry_history, entry_write
 from lakana_core.runs.check_message import message_for_log
 from lakana_core.runs.checks import (
@@ -1019,6 +1020,43 @@ def _is_python(manifest: object, claimed: ClaimedTask) -> bool:
     return entry is not None and asset_kind(entry) == "python"
 
 
+def _has_drift(manifest: object, claimed: ClaimedTask) -> bool:
+    """Say whether a claimed task's asset declares `drift:` in the run's project version.
+
+    Parameters
+    ----------
+    manifest
+        The run's manifest, from `_manifest_of`.
+    claimed
+        The claim.
+
+    Returns
+    -------
+    bool
+        Whether its commits may queue drift profiles (`TaskOutcome.drift`).
+    """
+    entry = manifest_entry(manifest, claimed.asset) if isinstance(manifest, dict) else None
+    return entry_drift_config(entry) is not None
+
+
+def _with_drift(outcome: TaskOutcome | None, drift: bool) -> TaskOutcome | None:
+    """Mark an attempt's outcome as one of a drift asset.
+
+    Parameters
+    ----------
+    outcome
+        The outcome, or `None` when the attempt is no longer ours.
+    drift
+        Whether the asset declares `drift:`.
+
+    Returns
+    -------
+    TaskOutcome or None
+        The outcome, with `TaskOutcome.drift` set.
+    """
+    return outcome if outcome is None or not drift else replace(outcome, drift=True)
+
+
 _OLDER_SERVER = (
     "This run was started by a server that does not know checks, but the project has checks "
     "for {tables}. Upgrade the server to the version of the workers, then run again."
@@ -1122,14 +1160,17 @@ def _dispatch(
             refusal = _older_server_refusal(session, claimed, environment, manifest)
             if refusal is not None:
                 return refusal
+        drift = _has_drift(manifest, claimed)
         if not _is_python(manifest, claimed):
-            return _attempt(session, engine, claimed, keeper, environment)
+            return _with_drift(_attempt(session, engine, claimed, keeper, environment), drift)
         session.rollback()
         if engine.python is None:
             return TaskOutcome(
                 FailureKind.PERMANENT, _NO_RUNTIME, environment, failure_code=FailureCode.NO_RUNTIME
             )
-        return engine.python.attempt(engine, claimed, keeper, environment, serve_queries)
+        return _with_drift(
+            engine.python.attempt(engine, claimed, keeper, environment, serve_queries), drift
+        )
     except Exception:
         logger.exception(
             "Running task run %s failed unexpectedly.",
@@ -1255,6 +1296,7 @@ def _run_claimed(
                 .where(Run.id == claimed.run_id)
             ).scalar_one_or_none()
             checked = claimed.has_checks or claimed.kind == SOURCE_CHECK
+            drift = False
             try:
                 if claimed.setting_back:
                     # The task's worker was lost after it may have written its table: nothing
@@ -1271,6 +1313,8 @@ def _run_claimed(
                     outcome = _dispatch(
                         session, engine, claimed, keeper, environment, serve_queries
                     )
+                    # Read now: the check phase builds an outcome of its own.
+                    drift = outcome is not None and outcome.drift
             finally:
                 keeper.stop()
             if outcome is None or keeper.lost:
@@ -1313,8 +1357,9 @@ def _run_claimed(
                     else outcome.snapshot_id,
                 )
             _finish(session, engine, claimed, outcome)
-            if outcome.kind is None:
-                # Outside the lease, which `_finish` ended; never fails the recorded task.
+            if outcome.kind is None and drift:
+                # Outside the lease, which `_finish` ended; never fails the recorded task. A task
+                # of an asset without `drift:` queued nothing and pays nothing here.
                 profile_own_markers(session, engine, claimed.task_run_id)
     finally:
         keeper.stop()

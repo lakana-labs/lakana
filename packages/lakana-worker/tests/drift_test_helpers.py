@@ -21,6 +21,8 @@ _ROWS = "SELECT range AS id, ((range % 97) * {scale})::DOUBLE AS amount FROM ran
 def _load(world: World, scale: float = 1.0) -> uuid.UUID:
     """Build `silver.clean` once, with 1,000 rows of ``amount`` times a scale.
 
+    The project version carries the table's stored `drift:`, as the deploy that stored it did.
+
     Parameters
     ----------
     world
@@ -33,7 +35,10 @@ def _load(world: World, scale: float = 1.0) -> uuid.UUID:
     uuid.UUID
         The task run.
     """
-    world.set_manifest(_entry("silver.clean", _ROWS.format(scale=scale)))
+    with world.session() as session:
+        stored = session.scalar(select(Table.drift_config).where(Table.name == "clean"))
+    extra = {} if stored is None else {"drift": stored}
+    world.set_manifest(_entry("silver.clean", _ROWS.format(scale=scale), **extra))
     _start(world, Selection(patterns=("silver.clean",)))
     run_claimed(_engine(world), _claim(world))
     task = _task(world, "silver.clean")

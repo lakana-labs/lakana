@@ -286,16 +286,20 @@ def _compute(session: Session, table_id: uuid.UUID) -> HealthSummary | None:
     HealthSummary or None
         The word; `None` for a table that is gone. The generated reference checks are left out.
     """
-    table_type = session.scalar(select(Table.table_type).where(Table.id == table_id))
-    if table_type is None:
+    found = session.execute(
+        select(Table.table_type, Table.drift_config).where(Table.id == table_id)
+    ).one_or_none()
+    if found is None:
         return None
+    table_type, drift_config = found
     kind = table_kind(table_type)
     if kind != "TABLE":
         return summarize(kind, [], [])
     checks = [
         c for c in latest_checks(session, table_id) if not is_reference_check(c.name, c.generated)
     ]
-    return summarize(kind, current_rows(session, table_id), checks)
+    drift = drift_config is not None
+    return summarize(kind, current_rows(session, table_id, drift=drift), checks)
 
 
 def refresh_health_key(session: Session, table_id: uuid.UUID) -> None:

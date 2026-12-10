@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.catalog.health_signals import alert_text, value_free_alert
+from lakana_core.catalog.health_summary import refresh_health_key
 from lakana_core.catalog.service import CatalogService
 from lakana_core.drift.profile import QUANTILES, ColumnProfile, Profile
 from lakana_core.drift.table_drift import (
@@ -27,7 +28,7 @@ from lakana_core.drift.table_drift import (
     reference_snapshot,
 )
 from lakana_core.models import DriftProfile, NotificationDelivery, Table, TableHealthSignal
-from lakana_core.projects.drift import DriftConfig
+from lakana_core.projects.drift import DriftConfig, entry_drift
 
 _NOW = datetime(2026, 11, 3, 6, 0, tzinfo=UTC)
 _AMOUNT = DriftConfig(columns=("amount",))
@@ -188,12 +189,19 @@ def test_a_shifted_load_fires_drift_with_the_alert(
         "snapshot 11, 03 Nov 06:00 UTC); check the source for changed units, meaning or mix of "
         "amount; if the change is expected, the next load is compared with this one"
     )
+    table.drift_config = entry_drift(_AMOUNT)
     record_drift(session, table, rows, now=_NOW)
     session.commit()
     assert session.scalars(select(TableHealthSignal.state)).all() == ["fired"]
-    assert table.health_rank is not None
+    assert table.health_item == "needs_a_look"
     # No job builds the table: nobody is told.
     assert session.scalars(select(NotificationDelivery)).all() == []
+    # The word counts drift only while the table has `drift:`.
+    table.drift_config = None
+    refresh_health_key(session, table.id)
+    session.commit()
+    session.refresh(table)
+    assert table.health_item != "needs_a_look"
 
 
 def test_without_a_sequence_number_the_previous_is_the_one_queued_before(

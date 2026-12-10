@@ -479,7 +479,9 @@ def _commit_rows(
     )
 
 
-def current_rows(session: Session, table_id: uuid.UUID) -> list[TableHealthSignal]:
+def current_rows(
+    session: Session, table_id: uuid.UUID, *, drift: bool = True
+) -> list[TableHealthSignal]:
     """Read the rows that show a table's current state of each signal.
 
     Schema and volume are each the row of the newest commit to record them, freshness its newest
@@ -499,6 +501,9 @@ def current_rows(session: Session, table_id: uuid.UUID) -> list[TableHealthSigna
         Database session.
     table_id
         The table.
+    drift
+        Whether the table has `drift:` (`Table.drift_config`). Without it, drift rows a former
+        setting left take no part, and nobody pays for looking them up.
 
     Returns
     -------
@@ -526,13 +531,19 @@ def current_rows(session: Session, table_id: uuid.UUID) -> list[TableHealthSigna
     freshness = newest_freshness(session, table_id)
     rows += [] if freshness is None else [freshness]
     rows += _commit_rows(session, table_id, newest(COLUMN_SIGNALS))
-    rows += _commit_rows(session, table_id, newest(("drift",)), ("drift",))
+    if drift:
+        rows += _commit_rows(session, table_id, newest(("drift",)), ("drift",))
     rows.sort(key=lambda row: (SIGNALS.index(row.signal), row.column_name or ""))
     return rows
 
 
 def current_signals(
-    session: Session, table_id: uuid.UUID, table: str, visibility: Visibility
+    session: Session,
+    table_id: uuid.UUID,
+    table: str,
+    visibility: Visibility,
+    *,
+    drift: bool = True,
 ) -> list[SignalView]:
     """Show the current state of each signal of a table, with the last time each fired.
 
@@ -548,13 +559,15 @@ def current_signals(
         Its dotted name, for the alerts.
     visibility
         What the reader may not see.
+    drift
+        Whether the table has `drift:`; see `current_rows`.
 
     Returns
     -------
     list of SignalView
         In the order of `SIGNALS`, then by column.
     """
-    rows = current_rows(session, table_id)
+    rows = current_rows(session, table_id, drift=drift)
     fired = _last_fired(session, table_id)
     return [
         _view(

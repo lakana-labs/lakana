@@ -521,7 +521,9 @@ drift: {columns: [amount, country], reference: previous, threshold: 0.2, every: 
 
 `drift: off` (or `false`, or no key) means no profiling; `on` and `true` are refused, because drift
 needs its columns. Drift never blocks: the profile comes after the write. It is not a signal of
-`health:`, and `health: off` does not switch it off.
+`health:`, and `health: off` does not switch it off. Once a deploy removes `drift:`, the table's
+current signals leave its earlier `drift` rows out, and so does its word from the table's next
+write; its history keeps them.
 
 **What a profile holds.** After a write that added data, the worker profiles the rows that the
 write added: the files of the new snapshot, not the whole table (a replace adds the whole table).
