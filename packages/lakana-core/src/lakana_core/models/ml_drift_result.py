@@ -80,6 +80,8 @@ class MlDriftResult(Base):
             "column_name",
             "observed_at",
         ),
+        # A table's results, for its cascading delete.
+        Index("ix_ml_drift_results_table_id", "table_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)

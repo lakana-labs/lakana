@@ -87,6 +87,7 @@ def upgrade() -> None:
         "ml_drift_results",
         ["model_version_id", "kind", "column_name", "observed_at"],
     )
+    op.create_index("ix_ml_drift_results_table_id", "ml_drift_results", ["table_id"])
     with op.batch_alter_table("notification_deliveries") as batch_op:
         batch_op.add_column(sa.Column("ml_drift_result_id", sa.Uuid(), nullable=True))
         batch_op.create_foreign_key(
@@ -114,6 +115,7 @@ def downgrade() -> None:
             type_="foreignkey",
         )
         batch_op.drop_column("ml_drift_result_id")
+    op.drop_index("ix_ml_drift_results_table_id", table_name="ml_drift_results")
     op.drop_index(
         "ix_ml_drift_results_version_kind_column_observed_at",
         table_name="ml_drift_results",

@@ -7753,6 +7753,7 @@ def test_the_migration_creates_and_drops_the_results(migrated_db: MigratedDb) ->
                 "column_name",
                 "observed_at",
             ],
+            "ix_ml_drift_results_table_id": ["table_id"],
         }
         foreign = {
             (tuple(fk["constrained_columns"]), fk["referred_table"], fk["options"].get("ondelete"))
