@@ -28,6 +28,7 @@ from lakana_core.catalog.service import CatalogService
 from lakana_core.drift.profile import ColumnProfile, Profile
 from lakana_core.drift.queue import (
     CLAIM_SECONDS,
+    PREDICTIONS,
     SCORING,
     TRAINING,
     ScoringRead,
@@ -35,6 +36,7 @@ from lakana_core.drift.queue import (
     features_of,
     finish_profile,
     forget_references,
+    mark_predictions_due,
     mark_scoring_due,
     mark_table_due,
     mark_training_due,
@@ -427,3 +429,72 @@ def test_drift_false_profiles_nothing(
         )
         == []
     )
+
+
+def test_a_scoring_run_queues_one_prediction_profile(
+    catalog: CatalogService, session: Session, principal: PrincipalRef
+) -> None:
+    """One marker per run: the table at its write, the run's rows, by version and ``by:``."""
+    task = python_task_run(session, principal.id, asset="gold.scores")
+    table = session.get(Table, _table_id(session))
+    assert table is not None
+    config = entry_drift(DriftConfig(columns=("q50",), by=("horizon",)), predictions=True)
+    kept = {"version": "model_version", "scored_at": "scored_at", "pointer": "model_pointer"}
+
+    def marker(entry: object, columns: dict[str, str]) -> DriftProfile | None:
+        """Queue the run's marker.
+
+        Parameters
+        ----------
+        entry
+            The entry's stored `drift:`.
+        columns
+            Lakana's columns of the rows.
+
+        Returns
+        -------
+        DriftProfile or None
+            The marker.
+        """
+        return mark_predictions_due(
+            session,
+            task_run=task,
+            table=table,
+            dotted="silver.orders",
+            snapshot_id=31,
+            entry_drift=entry,
+            predictions=columns,
+            scored_at=_NOW,
+            model="gold.m",
+            pointers={2: "challenger", 1: "champion"},
+            principal_id=principal.id,
+            now=_NOW,
+        )
+
+    row = marker(config, kept)
+    assert row is not None
+    assert (row.subject, row.table_id, row.snapshot_id, row.model_version_id) == (
+        PREDICTIONS,
+        table.id,
+        31,
+        None,
+    )
+    assert row.read == {
+        "sql": 'SELECT * FROM "silver"."orders"',
+        "pins": {"silver.orders": 31},
+        "principal_id": str(principal.id),
+        "columns": ["q50"],
+        "by": ["horizon"],
+        "lakanas": ["model_pointer", "model_version", "scored_at"],
+        "version_column": "model_version",
+        "scored_at_column": "scored_at",
+        "scored_at": _NOW.isoformat(),
+        "reference": "first_run",
+        "threshold": 0.2,
+        "model": "gold.m",
+        "pointers": {"1": "champion", "2": "challenger"},
+    }
+    every = marker(entry_drift(DriftConfig(columns="all"), predictions=True), kept)
+    assert every is not None and every.read is not None and every.read["columns"] is None
+    assert marker({"columns": 5}, kept) is None
+    assert marker(config, {"version": "model_version"}) is None

@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lakana_core.drift.profile import QUANTILES, ColumnProfile, Profile
-from lakana_core.drift.queue import SCORING, TRAINING
+from lakana_core.drift.queue import PREDICTIONS, SCORING, TRAINING
 from lakana_core.models import (
     DriftProfile,
     Environment,
@@ -254,3 +254,88 @@ def attempt_read(
     session.add(run)
     session.commit()
     return run
+
+
+def forecast(scale: float = 1.0, *, columns: Sequence[str] = ("q50",)) -> Profile:
+    """Build a profile of prediction columns with evenly spread values.
+
+    Parameters
+    ----------
+    scale
+        What the values are multiplied by.
+    columns
+        The prediction columns.
+
+    Returns
+    -------
+    Profile
+        The profile.
+    """
+    built = [amounts(scale, name=name).columns[0] for name in columns]
+    return Profile(rows=1_000, sampled=None, columns=tuple(built))
+
+
+def predictions_marker(
+    session: Session,
+    table_id: uuid.UUID,
+    task: TaskRun,
+    *,
+    reference: str = "first_run",
+    by: Sequence[str] = (),
+    pointers: dict[str, str | None] | None = None,
+) -> DriftProfile:
+    """Store a claimed predictions marker of `gold.m`'s scoring run, as `mark_predictions_due` does.
+
+    Parameters
+    ----------
+    session
+        Database session; commits.
+    table_id
+        The prediction table.
+    task
+        The scoring task run.
+    reference
+        ``first_run`` or ``previous``.
+    by
+        The segment columns.
+    pointers
+        Each version scored to its pointer; version 1 as the champion when `None`.
+
+    Returns
+    -------
+    DriftProfile
+        The row.
+    """
+    row = DriftProfile(
+        id=uuid.uuid4(),
+        environment_id=session.scalars(
+            select(Environment.id).where(Environment.name == "dev")
+        ).one(),
+        subject=PREDICTIONS,
+        table_id=table_id,
+        snapshot_id=31,
+        run_id=task.run_id,
+        task_run_id=task.id,
+        read={
+            "sql": "SELECT * FROM gold.scores",
+            "pins": {"gold.scores": 31},
+            "principal_id": str(uuid.uuid4()),
+            "columns": ["q50"],
+            "by": list(by),
+            "lakanas": ["model_version", "scored_at"],
+            "version_column": "model_version",
+            "scored_at_column": "scored_at",
+            "scored_at": NOW.isoformat(),
+            "reference": reference,
+            "threshold": 0.2,
+            "model": "gold.m",
+            "pointers": {"1": "champion"} if pointers is None else pointers,
+        },
+        state="due",
+        attempts=1,
+        reference=False,
+        created_at=NOW,
+    )
+    session.add(row)
+    session.commit()
+    return row

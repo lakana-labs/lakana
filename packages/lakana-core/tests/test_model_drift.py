@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 from core_test_helpers import python_task_run
-from health_test_helpers import health_catalog
-from model_drift_test_helpers import NOW, amounts, profile_row, scoring_marker, versions
+from health_test_helpers import _table_id, health_catalog
+from model_drift_test_helpers import (
+    NOW,
+    amounts,
+    forecast,
+    predictions_marker,
+    profile_row,
+    scoring_marker,
+    versions,
+)
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import PrincipalRef
@@ -16,9 +25,13 @@ from lakana_core.drift.alerts import DriftSubject, stored_drift_alert
 from lakana_core.drift.model_drift import (
     FEATURE,
     NO_TRAINING_PROFILE,
+    PREDICTION,
     judge_features,
+    judge_predictions,
     training_profile,
 )
+from lakana_core.drift.profile import Profile
+from lakana_core.models import DriftProfile, MlDriftResult
 
 
 @pytest.fixture
@@ -138,3 +151,195 @@ def test_the_result_links_version_run_and_snapshots(
     )
     # A version trained from two training sets is judged against the larger.
     assert result.reference_profile_id == larger.id
+
+
+def _predicted(
+    session: Session,
+    principal: PrincipalRef,
+    profiles: dict[tuple[object, ...], Profile],
+    *,
+    minutes: int,
+    reference: str = "first_run",
+    by: tuple[str, ...] = (),
+    pointers: dict[str, str | None] | None = None,
+) -> list[MlDriftResult]:
+    """Judge one scoring run's predictions and store its profiles and results.
+
+    Parameters
+    ----------
+    session
+        Database session; commits.
+    principal
+        The run principal.
+    profiles
+        The profile per (version, *by values).
+    minutes
+        How long after `NOW` the run was judged.
+    reference
+        ``first_run`` or ``previous``.
+    by
+        The segment columns.
+    pointers
+        Each version scored to its pointer.
+
+    Returns
+    -------
+    list of MlDriftResult
+        The results.
+    """
+    task = python_task_run(session, principal.id, asset="gold.scores")
+    marker = predictions_marker(
+        session, _table_id(session), task, reference=reference, by=by, pointers=pointers
+    )
+    stored, results = judge_predictions(
+        session, marker, profiles, environment="dev", now=NOW + timedelta(minutes=minutes)
+    )
+    session.add_all([*stored, *results])
+    session.commit()
+    return results
+
+
+def _states(results: list[MlDriftResult]) -> list[tuple[object, ...]]:
+    """List what each result says, in a stable order.
+
+    Parameters
+    ----------
+    results
+        The results.
+
+    Returns
+    -------
+    list of tuple
+        (version, pointer, column, segment, state), sorted.
+    """
+    return sorted(
+        ((r.version, r.pointer, r.column_name, repr(r.segment), r.state) for r in results),
+        key=repr,
+    )
+
+
+def test_a_versions_first_run_is_its_reference(
+    catalog: CatalogService, session: Session, principal: PrincipalRef
+) -> None:
+    """The first run has no history; every later run is compared with that first one."""
+    versions(session, 1)
+    (first,) = _predicted(session, principal, {(1,): forecast()}, minutes=0)
+    assert (first.kind, first.state, first.band, first.reference_profile_id) == (
+        PREDICTION,
+        "no_history",
+        None,
+        None,
+    )
+    reference = session.get(DriftProfile, first.profile_id)
+    assert reference is not None
+    assert (reference.subject, reference.state, reference.segment, reference.snapshot_id) == (
+        "predictions",
+        "done",
+        None,
+        31,
+    )
+    (moved,) = _predicted(session, principal, {(1,): forecast(10.0)}, minutes=1)
+    (back,) = _predicted(session, principal, {(1,): forecast()}, minutes=2)
+    assert (moved.state, back.state) == ("fired", "ok")
+    assert moved.reference_profile_id == back.reference_profile_id == reference.id
+    assert moved.band is not None and moved.band["reference"] == "first_run"
+    assert (moved.snapshots, moved.pointer) == ({"gold.scores": 31}, "champion")
+
+
+def test_reference_previous_compares_with_the_last_run(
+    catalog: CatalogService, session: Session, principal: PrincipalRef
+) -> None:
+    """With ``reference: previous`` a run is compared with the version's run before it."""
+    versions(session, 1)
+    _predicted(session, principal, {(1,): forecast()}, minutes=0, reference="previous")
+    (moved,) = _predicted(
+        session, principal, {(1,): forecast(10.0)}, minutes=1, reference="previous"
+    )
+    (again,) = _predicted(
+        session, principal, {(1,): forecast(10.0)}, minutes=2, reference="previous"
+    )
+    assert (moved.state, again.state) == ("fired", "ok")
+    assert again.reference_profile_id == moved.profile_id
+
+
+def test_forecast_predictions_are_judged_per_segment_and_column(
+    catalog: CatalogService, session: Session, principal: PrincipalRef
+) -> None:
+    """Each horizon and column of each version is compared with the same horizon's first run."""
+    versions(session, 1, 2)
+    quantiles = ("q10", "q50", "q90")
+    pointers: dict[str, str | None] = {"1": "champion", "2": "challenger"}
+
+    def run(shifted: int, minutes: int) -> list[MlDriftResult]:
+        """Judge a run whose horizon `shifted` moved, for both versions.
+
+        Parameters
+        ----------
+        shifted
+            The horizon that moved; 0 for none.
+        minutes
+            When the run was judged.
+
+        Returns
+        -------
+        list of MlDriftResult
+            The results.
+        """
+        profiles: dict[tuple[object, ...], Profile] = {
+            (version, horizon): forecast(10.0 if horizon == shifted else 1.0, columns=quantiles)
+            for version in (1, 2)
+            for horizon in (1, 2, 3)
+        }
+        return _predicted(
+            session, principal, profiles, minutes=minutes, by=("horizon",), pointers=pointers
+        )
+
+    assert {r.state for r in run(0, 0)} == {"no_history"}
+    results = run(3, 1)
+    assert len(results) == 18
+    fired = [r for r in _states(results) if r[-1] == "fired"]
+    assert fired == sorted(
+        [
+            (version, pointers[str(version)], column, repr({"horizon": 3}), "fired")
+            for version in (1, 2)
+            for column in quantiles
+        ],
+        key=repr,
+    )
+    assert {r.state for r in results if r.segment != {"horizon": 3}} == {"ok"}
+
+
+def test_a_shadow_versions_rows_are_judged_too(
+    catalog: CatalogService,
+    session: Session,
+    principal: PrincipalRef,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The challenger's rows are judged against its own first run; unknown versions are skipped."""
+    versions(session, 1, 2)
+    pointers: dict[str, str | None] = {"1": "champion", "2": "challenger"}
+    _predicted(
+        session, principal, {(1,): forecast(), (2,): forecast()}, minutes=0, pointers=pointers
+    )
+    results = _predicted(
+        session,
+        principal,
+        {
+            (1,): forecast(),
+            (2,): forecast(10.0),
+            (9,): forecast(),
+            ("x",): forecast(),
+            (0,): forecast(),
+            (False, "b"): forecast(),
+        },
+        minutes=1,
+        pointers=pointers,
+    )
+    assert _states(results) == [
+        (1, "champion", "q50", "None", "ok"),
+        (2, "challenger", "q50", "None", "fired"),
+    ]
+    assert sorted(r.getMessage() for r in caplog.records) == [
+        f"Predictions of gold.m name a version {value} without a model record; not judged."
+        for value in ("0", "9", "False", "x")
+    ]

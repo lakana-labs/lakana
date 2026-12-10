@@ -21,6 +21,7 @@ from health_test_helpers import (
     _table_id,
     health_catalog,
 )
+from model_drift_test_helpers import amounts, profile_row, versions
 from sqlalchemy import event, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -33,6 +34,7 @@ from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.models import (
     DriftProfile,
     JobSchedule,
+    MlDriftResult,
     NotificationDelivery,
     Table,
     TableHealthSignal,
@@ -853,3 +855,150 @@ def test_the_freshness_sweep_locks_the_table_row_before_it_adds_signal_rows(
     insert = next(i for i, s in enumerate(statements) if "INSERT INTO table_health_signals" in s)
     assert lock is not None
     assert lock < insert
+
+
+@pytest.mark.parametrize("batch", [None, 2])
+def test_old_results_go_and_each_versions_first_profile_stays(
+    catalog: CatalogService, session: Session, monkeypatch: pytest.MonkeyPatch, batch: int | None
+) -> None:
+    """Old scoring and prediction profiles and results go; what later runs compare with stays."""
+    if batch is not None:
+        monkeypatch.setattr(health_sweep, "RETENTION_BATCH", batch)
+    (version,) = versions(session, 1)
+    swept_at = datetime(2027, 3, 1, tzinfo=UTC)
+
+    def profile(
+        day: int,
+        subject: str = "predictions",
+        *,
+        segment: str | None = "a",
+        state: str = "done",
+        of_version: bool = True,
+    ) -> uuid.UUID:
+        """Store a model profile queued on a day of October 2026 (or later).
+
+        Parameters
+        ----------
+        day
+            Days after 30 September 2026.
+        subject
+            Its subject.
+        segment
+            Its segment key.
+        state
+            Its state.
+        of_version
+            Whether it is a version's profile (a prediction marker is the run's).
+
+        Returns
+        -------
+        uuid.UUID
+            Its id.
+        """
+        row = profile_row(
+            session,
+            version,
+            None if state != "done" or not of_version else amounts(),
+            subject=subject,
+            state=state,
+            created_at=datetime(2026, 9, 30, tzinfo=UTC) + timedelta(days=day),
+        )
+        row.parameter = segment
+        row.model_version_id = version.id if of_version else None
+        session.commit()
+        return row.id
+
+    def result(day: int) -> uuid.UUID:
+        """Store a drift result observed on a day.
+
+        Parameters
+        ----------
+        day
+            Days after 30 September 2026.
+
+        Returns
+        -------
+        uuid.UUID
+            Its id.
+        """
+        row = MlDriftResult(
+            id=uuid.uuid4(),
+            environment_id=_environment_id(session),
+            artifact_id=version.artifact_id,
+            model_version_id=version.id,
+            version=1,
+            run_id=uuid.uuid4(),
+            task_run_id=uuid.uuid4(),
+            kind="prediction",
+            column_name="q50",
+            state="ok",
+            snapshots={},
+            observed_at=datetime(2026, 9, 30, tzinfo=UTC) + timedelta(days=day),
+        )
+        session.add(row)
+        session.commit()
+        return row.id
+
+    kept = {
+        profile(1),  # the version's first run of segment a
+        profile(3),  # its newest run of segment a
+        profile(2, segment="b"),  # first and newest of segment b
+        profile(1, "training"),  # lives as long as the version
+        profile(150, segment="c"),  # within the kept period
+        result(150),
+    }
+    for gone in (
+        profile(2),
+        profile(2, state="failed"),
+        profile(2, state="due", of_version=False),
+        profile(2, "scoring", segment="scores"),
+    ):
+        assert gone not in kept
+    result(1)
+    result(2)
+    swept = _sweep(session, swept_at)
+    assert (swept.profiles, swept.results) == (4, 2)
+    left = {*session.scalars(select(DriftProfile.id)), *session.scalars(select(MlDriftResult.id))}
+    assert left == kept
+    assert _sweep(session, swept_at) == HealthSweep(evaluated=0, recorded=0, deleted=0)
+
+
+@pytest.mark.parametrize(("answers", "expected"), [(0, (0, 0)), (1, (1, 0))])
+def test_a_stopped_sweep_leaves_the_model_drift_for_the_next(
+    catalog: CatalogService, session: Session, answers: int, expected: tuple[int, int]
+) -> None:
+    """Asked to stop, the sweep deletes no more model profiles or results."""
+    (version,) = versions(session, 1)
+    profile_row(session, version, amounts(), subject="scoring", created_at=_NOW)
+    session.add(
+        MlDriftResult(
+            id=uuid.uuid4(),
+            environment_id=_environment_id(session),
+            artifact_id=version.artifact_id,
+            model_version_id=version.id,
+            version=1,
+            run_id=uuid.uuid4(),
+            task_run_id=uuid.uuid4(),
+            kind="feature",
+            column_name="amount",
+            state="ok",
+            snapshots={},
+            observed_at=_NOW,
+        )
+    )
+    session.commit()
+    asked: list[bool] = []
+
+    def should_stop() -> bool:
+        """Say no `answers` times, then yes.
+
+        Returns
+        -------
+        bool
+            Whether to stop.
+        """
+        asked.append(True)
+        return len(asked) > answers
+
+    swept = _sweep(session, _NOW + timedelta(days=100), should_stop=should_stop)
+    assert (swept.profiles, swept.results) == expected

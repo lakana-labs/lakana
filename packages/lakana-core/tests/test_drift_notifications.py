@@ -200,9 +200,7 @@ def test_value_free_segments_of_a_column_are_told_once(
     (version,) = versions(session, 1)
     version.restricted_json = ["gold.f"]
     task = python_task_run(session, principal.id, asset="gold.scores")
-    marker = profile_row(
-        session, version, amounts(), task=task, read={"snapshots": {"gold.scores": 5}}
-    )
+    marker = profile_row(session, version, amounts(), task=task, read={"pins": {"gold.scores": 5}})
     results = [
         new_result(
             marker,

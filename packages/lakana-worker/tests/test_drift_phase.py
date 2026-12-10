@@ -813,3 +813,135 @@ def test_a_successful_attempt_queues_its_model_profiles_after_its_outcome(
     _load(world)
     assert seen == [TaskStatus.SUCCEEDED]
     assert _training(world).state == "done"
+
+
+_SCORED_AT = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+_PREDICTIONS = (
+    "SELECT id, (id % 2) + 1 AS model_version, "
+    "CASE WHEN id < 600 THEN TIMESTAMPTZ '2026-12-10 12:00:00+00' "
+    "ELSE TIMESTAMPTZ '2026-12-09 12:00:00+00' END AS scored_at, "
+    "(id % 3) + 1 AS horizon, (id % 97)::DOUBLE AS q50 FROM (SELECT range AS id FROM range(1000))"
+)
+"""`silver.preds`: this run's 600 rows of two versions and three horizons, and 400 of an earlier
+run, as an append table holds them."""
+
+
+def _predicted(world: World, by: tuple[str, ...]) -> list[MlDriftResult]:
+    """Build `silver.preds` and profile the run's predictions of `silver.m` versions 1 and 2.
+
+    Parameters
+    ----------
+    world
+        The world.
+    by
+        The segment columns of its `drift:`.
+
+    Returns
+    -------
+    list of MlDriftResult
+        The results of the run.
+    """
+    task = _load(world)
+    _trained(world, task, numbers=(1, 2))
+    world.set_manifest(_entry("silver.preds", _PREDICTIONS))
+    _start(world, Selection(patterns=("silver.preds",)))
+    run_claimed(_engine(world), _claim(world))
+    scoring = _task(world, "silver.preds")
+    assert scoring.status is TaskStatus.SUCCEEDED, scoring.error_message
+    with world.session() as session:
+        table = session.scalars(select(Table).where(Table.name == "preds")).one()
+        storage = StorageResolver(session).for_environment("dev")
+        assert table.metadata_location is not None
+        snapshot = read_metadata(storage.file_io, table.metadata_location).current_snapshot_id
+        assert snapshot is not None
+    marks = model_drift_phase.ModelMarks(
+        task_run_id=scoring.id,
+        principal_id=world.admin.id,
+        environment="dev",
+        predictions=model_drift_phase.PredictionMarks(
+            table="silver.preds",
+            snapshot_id=snapshot,
+            entry_drift=entry_drift(DriftConfig(columns=("q50",), by=by), predictions=True),
+            columns={"version": "model_version", "scored_at": "scored_at"},
+            scored_at=_SCORED_AT,
+            model="silver.m",
+            pointers={1: "champion", 2: "challenger"},
+        ),
+    )
+    with world.session() as session:
+        marks(session)
+        profile_own_markers(session, _engine(world), scoring.id)
+        return list(
+            session.scalars(select(MlDriftResult).where(MlDriftResult.task_run_id == scoring.id))
+        )
+
+
+def test_only_this_runs_rows_are_profiled(world: World) -> None:
+    """Rows of an earlier run in the table are left out; each version and horizon is its own."""
+    results = _predicted(world, ("horizon",))
+    assert sorted(
+        (r.version, r.pointer, (r.segment or {})["horizon"], r.state) for r in results
+    ) == [
+        (version, pointer, horizon, "no_history")
+        for version, pointer in ((1, "champion"), (2, "challenger"))
+        for horizon in (1, 2, 3)
+    ]
+    with world.session() as session:
+        stored = session.scalars(
+            select(DriftProfile).where(DriftProfile.model_version_id.is_not(None))
+        ).all()
+        marker = session.scalars(
+            select(DriftProfile).where(
+                DriftProfile.subject == "predictions", DriftProfile.model_version_id.is_(None)
+            )
+        ).one()
+    rows = sorted(
+        (row.segment["horizon"], parse_profile(row.profile).rows)
+        for row in stored
+        if row.subject == "predictions" and row.segment is not None
+    )
+    assert rows == [(1, 100), (1, 100), (2, 100), (2, 100), (3, 100), (3, 100)]
+    assert (marker.state, marker.read, marker.profile) == ("done", None, None)
+
+
+def test_too_many_segments_says_so(world: World) -> None:
+    """More segments than a profile holds: each scored version says so for each column."""
+    results = _predicted(world, ("id",))
+    assert sorted((r.version, r.column_name, r.state, r.observed) for r in results) == [
+        (version, "q50", "no_metrics", {"reason": "too_many_segments"}) for version in (1, 2)
+    ]
+
+
+def test_a_failed_prediction_profile_says_so_per_version_and_column(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A prediction profile that fails for good says no_metrics for each version scored."""
+    monkeypatch.setattr(model_drift_phase, "execute_query", _raise)
+    monkeypatch.setattr(drift_phase, "MAX_ATTEMPTS", 1)
+    results = _predicted(world, ("horizon",))
+    assert sorted((r.version, r.column_name, r.state, r.observed) for r in results) == [
+        (version, "q50", "no_metrics", {"reason": "error"}) for version in (1, 2)
+    ]
+
+
+def test_a_prediction_profile_of_a_table_gone_queues_nothing(world: World) -> None:
+    """Without the prediction table, or with a damaged `drift:`, no marker is queued."""
+    task = _load(world)
+    for table, drift in (("silver.gone", {"columns": ["q50"]}), ("silver.clean", {"columns": 5})):
+        marks = model_drift_phase.ModelMarks(
+            task_run_id=task,
+            principal_id=world.admin.id,
+            environment="dev",
+            predictions=model_drift_phase.PredictionMarks(
+                table=table,
+                snapshot_id=1,
+                entry_drift=drift,
+                columns={"version": "model_version", "scored_at": "scored_at"},
+                scored_at=_SCORED_AT,
+                model="silver.m",
+                pointers={1: None},
+            ),
+        )
+        with world.session() as session:
+            marks(session)
+            assert _profiles(session) == []

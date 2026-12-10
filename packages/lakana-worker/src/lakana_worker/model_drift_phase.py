@@ -29,24 +29,45 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import PrincipalRef
+from lakana_core.catalog.identity import resolve_table_id
 from lakana_core.config import QueryLimitsConfig
 from lakana_core.db import db_now
-from lakana_core.drift.model_drift import FEATURE, NOT_READ, judge_features, unjudged
+from lakana_core.drift.model_drift import (
+    FEATURE,
+    NOT_READ,
+    PREDICTION,
+    TOO_MANY_SEGMENTS,
+    judge_features,
+    judge_predictions,
+    unjudged,
+)
 from lakana_core.drift.notify import queue_drift_notifications
 from lakana_core.drift.profile import MAX_PROFILE_COLUMNS, Profile, kind_of
 from lakana_core.drift.queue import (
+    PREDICTIONS,
+    SCORING,
     TRAINING,
     ScoringRead,
     features_of,
     finish_profile,
+    mark_predictions_due,
     mark_scoring_due,
     mark_training_due,
     model_version,
 )
-from lakana_core.models import Environment, MlDriftResult, MlModelVersion, Principal, TaskRun
+from lakana_core.identifiers import TableRef
+from lakana_core.models import (
+    Environment,
+    MlDriftResult,
+    MlModelVersion,
+    Principal,
+    Table,
+    TaskRun,
+)
+from lakana_core.projects.sql_names import quote_identifier
 from lakana_worker.executor import describe_query, execute_query
 from lakana_worker.pipeline import prepare_pinned_read
-from lakana_worker.profiles import ProfileRead, profile_sql, profiles_from_rows
+from lakana_worker.profiles import ProfileRead, TooManySegments, profile_sql, profiles_from_rows
 
 if TYPE_CHECKING:
     from lakana_core.models import DriftProfile
@@ -103,7 +124,8 @@ class ModelRead:
     counts_only
         Columns that get counts only whatever the read's policies.
     restricted_columns
-        The columns to count only when a policy restricts some tables for this read.
+        Given the tables a policy restricted for this read and the columns profiled, the
+        columns to count only.
     excluded
         Columns never profiled (a prediction table's own and segment columns).
     segment_by
@@ -119,7 +141,9 @@ class ModelRead:
     principal_id: object
     columns: Sequence[str] | None
     counts_only: Collection[str] = ()
-    restricted_columns: Callable[[frozenset[str]], Collection[str]] = lambda _tables: ()
+    restricted_columns: Callable[[frozenset[str], Sequence[str]], Collection[str]] = (
+        lambda _tables, _columns: ()
+    )
     excluded: Collection[str] = ()
     segment_by: Sequence[str] = ()
     where: str | None = None
@@ -128,7 +152,7 @@ class ModelRead:
 
 def read_profiles(
     session: Session, engine: RunEngine, row: DriftProfile, read: ModelRead
-) -> tuple[ProfileRead, dict[tuple[Any, ...], Profile]]:
+) -> tuple[ProfileRead, dict[tuple[Any, ...], Profile] | None]:
     """Profile a model read, as its principal, at its pinned snapshots.
 
     Parameters
@@ -146,13 +170,13 @@ def read_profiles(
     -------
     tuple
         The profile's read (its columns as profiled) and the profile per segment (``()``
-        without segments).
+        without segments); `None` for a read with more than
+        `lakana_worker.profiles.MAX_SEGMENTS` segments.
 
     Raises
     ------
     Exception
-        Whatever the principal, the read's resolution or its query raised;
-        `lakana_worker.profiles.TooManySegments` for too many segments.
+        Whatever the principal, the read's resolution or its query raised.
     """
     until = time.monotonic() + PROFILE_DEADLINE_SECONDS
     environment = session.execute(
@@ -200,7 +224,8 @@ def read_profiles(
         (fields[name.casefold()].name, kind_of(str(fields[name.casefold()].type)))
         for name in wanted
     ][:MAX_PROFILE_COLUMNS]
-    hidden = {*read.counts_only, *read.restricted_columns(pinned.restricted)}
+    names = [name for name, _ in columns]
+    hidden = {*read.counts_only, *read.restricted_columns(pinned.restricted, names)}
     profiled = ProfileRead(
         sql=pinned.sql,
         columns=columns,
@@ -217,7 +242,28 @@ def read_profiles(
         limits=limits(),
     )
     rows = [tuple(item.values()) for item in result.to_pylist()]
-    return profiled, profiles_from_rows(profiled, rows)
+    try:
+        return profiled, profiles_from_rows(profiled, rows)
+    except TooManySegments:
+        return profiled, None
+
+
+def _whole(read: tuple[ProfileRead, dict[tuple[Any, ...], Profile] | None]) -> Profile:
+    """Take the one profile of a read without segments.
+
+    Parameters
+    ----------
+    read
+        What `read_profiles` returned.
+
+    Returns
+    -------
+    Profile
+        The profile.
+    """
+    _, profiles = read
+    assert profiles is not None  # nosec B101 -- a read without segments has one
+    return profiles[()]
 
 
 def _features_read(version: MlModelVersion, read: Mapping[str, Any]) -> ModelRead:
@@ -242,7 +288,7 @@ def _features_read(version: MlModelVersion, read: Mapping[str, Any]) -> ModelRea
         principal_id=read["principal_id"],
         columns=[str(name) for name in read.get("columns") or ()],
         counts_only=[str(name) for name in read.get("counts_only") or ()],
-        restricted_columns=lambda tables: features_of(version, tables),
+        restricted_columns=lambda tables, _columns: features_of(version, tables),
     )
 
 
@@ -262,8 +308,8 @@ def handle_training(session: Session, engine: RunEngine, row: DriftProfile, atte
     """
     version = session.get(MlModelVersion, row.model_version_id)
     assert version is not None  # nosec B101 -- the marker goes with its version
-    _, profiles = read_profiles(session, engine, row, _features_read(version, row.read or {}))
-    finish_profile(session, row, profiles[()], failed=False, now=db_now(session), attempt=attempt)
+    profile = _whole(read_profiles(session, engine, row, _features_read(version, row.read or {})))
+    finish_profile(session, row, profile, failed=False, now=db_now(session), attempt=attempt)
 
 
 def _record(
@@ -329,10 +375,117 @@ def handle_scoring(session: Session, engine: RunEngine, row: DriftProfile, attem
         if finish_profile(session, row, None, failed=True, now=now, attempt=attempt):
             _record(session, results, environment_id=row.environment_id)
         return
-    _, profiles = read_profiles(session, engine, row, _features_read(version, read))
+    profile = _whole(read_profiles(session, engine, row, _features_read(version, read)))
     now = db_now(session)
-    results = judge_features(session, row, profiles[()], now=now)
-    if finish_profile(session, row, profiles[()], failed=False, now=now, attempt=attempt):
+    results = judge_features(session, row, profile, now=now)
+    if finish_profile(session, row, profile, failed=False, now=now, attempt=attempt):
+        _record(session, results, environment_id=row.environment_id)
+
+
+SCORED_AT_VARIABLE = "lakana_drift_scored_at"
+"""The variable a prediction profile's read compares the scoring time column with."""
+
+
+def _predictions_read(read: Mapping[str, Any]) -> ModelRead:
+    """Build the read of a run's predictions from its marker.
+
+    The prediction table at the run's own snapshot, its rows of the run's scoring time only
+    (an append table holds earlier runs too), split by version and the ``by:`` columns. Lakana's
+    columns and the segment columns are never profiled; every column counts only when a policy
+    restricts the table for the run's principal.
+
+    Parameters
+    ----------
+    read
+        The marker's read.
+
+    Returns
+    -------
+    ModelRead
+        The read.
+    """
+    columns = read.get("columns")
+    version = str(read["version_column"])
+    return ModelRead(
+        sql=str(read["sql"]),
+        pins=dict(read["pins"]),
+        principal_id=read["principal_id"],
+        columns=None if columns is None else [str(name) for name in columns],
+        restricted_columns=lambda tables, names: names if tables else (),
+        excluded=[str(name) for name in read.get("lakanas") or ()],
+        segment_by=[version, *(str(name) for name in read.get("by") or ())],
+        where=f"{quote_identifier(str(read['scored_at_column']))} = "
+        f"getvariable('{SCORED_AT_VARIABLE}')",
+        variables={SCORED_AT_VARIABLE: datetime.fromisoformat(str(read["scored_at"]))},
+    )
+
+
+def _scored_versions(
+    session: Session, environment: str, read: Mapping[str, Any]
+) -> list[MlModelVersion]:
+    """Find the records of the versions a run scored.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    environment
+        The environment's name.
+    read
+        The predictions marker's read.
+
+    Returns
+    -------
+    list of MlModelVersion
+        The versions with a record, by number.
+    """
+    found = []
+    for number in sorted(int(key) for key in read.get("pointers") or {}):
+        version = model_version(session, environment, str(read["model"]), number)
+        if version is not None:
+            found.append(version)
+    return found
+
+
+def handle_predictions(
+    session: Session, engine: RunEngine, row: DriftProfile, attempt: int
+) -> None:
+    """Profile a run's predictions per version and segment and judge each against its reference.
+
+    Parameters
+    ----------
+    session
+        Database session; the caller commits.
+    engine
+        The run engine.
+    row
+        The claimed predictions marker.
+    attempt
+        The marker's attempts when it was claimed.
+    """
+    read = row.read or {}
+    environment = session.execute(
+        select(Environment.name).where(Environment.id == row.environment_id)
+    ).scalar_one()
+    profiled, profiles = read_profiles(session, engine, row, _predictions_read(read))
+    now = db_now(session)
+    stored: list[DriftProfile] = []
+    if profiles is None:
+        names = [name for name, _ in profiled.columns]
+        results = [
+            result
+            for version in _scored_versions(session, environment, read)
+            for result in unjudged(
+                row, version, names, kind=PREDICTION, reason=TOO_MANY_SEGMENTS, now=now
+            )
+        ]
+    else:
+        stored, results = judge_predictions(
+            session, row, profiles, environment=environment, now=now
+        )
+    if finish_profile(session, row, None, failed=False, now=now, attempt=attempt):
+        session.add_all(stored)
+        session.flush()
         _record(session, results, environment_id=row.environment_id)
 
 
@@ -359,6 +512,8 @@ def handle_model_marker(
     """
     if row.subject == TRAINING:
         handle_training(session, engine, row, attempt)
+    elif row.subject == PREDICTIONS:
+        handle_predictions(session, engine, row, attempt)
     else:
         handle_scoring(session, engine, row, attempt)
 
@@ -370,7 +525,8 @@ def fail_model_marker(
 
     A failed training profile leaves the version usable: its scoring runs say
     ``no_training_profile``. A failed scoring profile says ``no_metrics`` with the reason for
-    each feature.
+    each feature; a failed prediction profile for each named column of each version the run
+    scored (with ``columns: all`` the columns are not known, and only the marker says it).
 
     Parameters
     ----------
@@ -385,14 +541,56 @@ def fail_model_marker(
     reason
         Why it failed: ``error``, or ``unreadable`` when the last attempt ran out of time.
     """
-    version = session.get(MlModelVersion, row.model_version_id)
-    results = (
-        []
-        if row.subject == TRAINING or version is None
-        else unjudged(row, version, _columns(row), kind=FEATURE, reason=reason, now=now)
-    )
+    results = []
+    if row.subject == PREDICTIONS:
+        environment = session.execute(
+            select(Environment.name).where(Environment.id == row.environment_id)
+        ).scalar_one()
+        read = row.read or {}
+        results = [
+            result
+            for version in _scored_versions(session, environment, read)
+            for result in unjudged(
+                row, version, _columns(row), kind=PREDICTION, reason=reason, now=now
+            )
+        ]
+    elif row.subject == SCORING:
+        version = session.get(MlModelVersion, row.model_version_id)
+        if version is not None:
+            results = unjudged(row, version, _columns(row), kind=FEATURE, reason=reason, now=now)
     if finish_profile(session, row, None, failed=True, now=now, attempt=attempt):
         _record(session, results, environment_id=row.environment_id)
+
+
+@dataclass(frozen=True, kw_only=True)
+class PredictionMarks:
+    """What a scoring run's prediction profile reads.
+
+    Parameters
+    ----------
+    table
+        The prediction table's dotted name.
+    snapshot_id
+        The snapshot the run's write made.
+    entry_drift
+        The asset's stored `drift:`.
+    columns
+        Lakana's columns of the rows, by role (`lakana_worker.runners.Predictions.columns`).
+    scored_at
+        The run's scoring time.
+    model
+        The model's dotted name.
+    pointers
+        Each version the run scored to the pointer that named it, or `None`.
+    """
+
+    table: str
+    snapshot_id: int
+    entry_drift: object
+    columns: Mapping[str, str]
+    scored_at: datetime
+    model: str
+    pointers: Mapping[int, str | None]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -415,6 +613,8 @@ class ModelMarks:
         The reads of the scoring sets, one per scoring set and version scored.
     artifact_version
         The version the attempt stored, for a model asset.
+    predictions
+        The run's prediction profile, for a scoring asset whose `drift:` watches it.
     """
 
     task_run_id: uuid.UUID
@@ -424,6 +624,51 @@ class ModelMarks:
     training: Mapping[str, str] = field(default_factory=dict)
     scoring: Sequence[ScoringRead] = ()
     artifact_version: int | None = None
+    predictions: PredictionMarks | None = None
+
+    def _predictions(
+        self, session: Session, task_run: TaskRun, marks: PredictionMarks, now: datetime
+    ) -> list[DriftProfile]:
+        """Queue the run's prediction profile.
+
+        Parameters
+        ----------
+        session
+            Database session.
+        task_run
+            The task run.
+        marks
+            What it reads.
+        now
+            The database's time.
+
+        Returns
+        -------
+        list of DriftProfile
+            The due row; none when the table is gone or the entry's `drift:` does not read.
+        """
+        ref = TableRef.from_dotted(self.environment, marks.table)
+        table_id = resolve_table_id(session, self.environment, ref.namespace.joined(), ref.name)
+        table = None if table_id is None else session.get(Table, table_id)
+        row = (
+            None
+            if table is None
+            else mark_predictions_due(
+                session,
+                task_run=task_run,
+                table=table,
+                dotted=marks.table,
+                snapshot_id=marks.snapshot_id,
+                entry_drift=marks.entry_drift,
+                predictions=marks.columns,
+                scored_at=marks.scored_at,
+                model=marks.model,
+                pointers=marks.pointers,
+                principal_id=self.principal_id,
+                now=now,
+            )
+        )
+        return [] if row is None else [row]
 
     def __call__(self, session: Session) -> None:
         """Queue the profiles in their own transaction; never raises.
@@ -460,6 +705,8 @@ class ModelMarks:
                 principal_id=self.principal_id,
                 now=now,
             )
+            if self.predictions is not None:
+                rows += self._predictions(session, task_run, self.predictions, now)
             session.add_all(rows)
             session.commit()
         except Exception as exc:  # drift never fails a task

@@ -164,7 +164,7 @@ from lakana_worker.launcher.requests import (
     RELAY_PORTS,
 )
 from lakana_worker.launcher_client import LogSinkFailed
-from lakana_worker.model_drift_phase import ModelMarks
+from lakana_worker.model_drift_phase import ModelMarks, PredictionMarks
 from lakana_worker.processes import (
     CappedSink,
     UnsafeDirectory,
@@ -1174,6 +1174,9 @@ class _Prepared:
         Model input's parameter → the versions its pointers name, the acted-on one first.
     predictions
         The columns Lakana adds to the rows (`entry_predictions`); `None` for none.
+    prediction_drift
+        The stored `drift:` of an asset with `predictions`, which watches its predictions
+        (#341); `None` otherwise.
     """
 
     environment: str
@@ -1206,6 +1209,7 @@ class _Prepared:
     scoring_sets: dict[str, ScoringSetRead] = field(default_factory=dict)
     models: dict[str, tuple[PointedModel, ...]] = field(default_factory=dict)
     predictions: Predictions | None = None
+    prediction_drift: object = None
 
     @property
     def connections(self) -> dict[str, dict[str, object]]:
@@ -1438,8 +1442,50 @@ def _refuse_if_stopped(session: Session, keeper: LeaseKeeper, run_id: uuid.UUID)
         raise TaskFailure(stop[0], _stop_text(stop), stop_code(stop[0]))
 
 
+def _prediction_marks(prepared: _Prepared, snapshot_id: int | None) -> PredictionMarks | None:
+    """Build what a scoring run's prediction profile reads, when its `drift:` watches it.
+
+    Parameters
+    ----------
+    prepared
+        The prepared attempt.
+    snapshot_id
+        The snapshot its write made.
+
+    Returns
+    -------
+    PredictionMarks or None
+        `None` without `predictions`, `drift:`, a snapshot or a model input.
+    """
+    declared = prepared.predictions
+    if declared is None or prepared.prediction_drift is None or snapshot_id is None:
+        return None
+    model = prepared.inputs.get(declared.model)
+    pointed = prepared.models.get(declared.model, ())
+    loaded = prepared.input_versions.get(declared.model)
+    pointers: dict[int, str | None] = (
+        {item.version: item.pointer for item in pointed}
+        if pointed
+        else ({} if loaded is None else {loaded: None})
+    )
+    if model is None:
+        return None
+    return PredictionMarks(
+        table=prepared.ref.dotted(),
+        snapshot_id=snapshot_id,
+        entry_drift=prepared.prediction_drift,
+        columns=dict(declared.columns),
+        scored_at=declared.scored_at,
+        model=model,
+        pointers=pointers,
+    )
+
+
 def _model_marks(
-    claimed: ClaimedTask, prepared: _Prepared, version: int | None = None
+    claimed: ClaimedTask,
+    prepared: _Prepared,
+    version: int | None = None,
+    snapshot_id: int | None = None,
 ) -> ModelMarks | None:
     """Build what queues a successful attempt's model drift profiles (#341), if it has any.
 
@@ -1455,6 +1501,8 @@ def _model_marks(
         The prepared attempt.
     version
         The version a model asset stored.
+    snapshot_id
+        The snapshot a table asset's write made.
 
     Returns
     -------
@@ -1484,7 +1532,8 @@ def _model_marks(
             for number, each in sorted(by_version.items())
             if model is not None
         ]
-    if not training and not scoring:
+    predictions = _prediction_marks(prepared, snapshot_id)
+    if not training and not scoring and predictions is None:
         return None
     return ModelMarks(
         task_run_id=claimed.task_run_id,
@@ -1494,6 +1543,7 @@ def _model_marks(
         training=training,
         scoring=tuple(scoring),
         artifact_version=version if training else None,
+        predictions=predictions,
     )
 
 
@@ -2290,7 +2340,7 @@ class PythonRuntime:
                         if before.kept and not claimed.has_checks
                         else None
                     ),
-                    drift_marks=_model_marks(claimed, prepared),
+                    drift_marks=_model_marks(claimed, prepared, snapshot_id=after.snapshot_id),
                 )
             if after == before and nothing_new:
                 # Nothing new since the last run: an append, merge or history write that writes
@@ -2705,6 +2755,9 @@ class PythonRuntime:
             predictions=None
             if declared is None or declared.model is None
             else Predictions(declared.model, declared.names(), at),
+            prediction_drift=None
+            if declared is None or declared.model is None
+            else entry.get("drift"),
         )
         return prepared, tarball
 

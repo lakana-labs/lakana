@@ -161,6 +161,7 @@ def _trained(
     *,
     restricted: tuple[str, ...] = (),
     features: tuple[str, ...] = ("amount",),
+    numbers: tuple[int, ...] = (1,),
 ) -> ModelMarks:
     """Store version 1 of `silver.m`, trained on `silver.clean` as it is now.
 
@@ -174,6 +175,8 @@ def _trained(
         The tables a policy restricted for its training reads.
     features
         The record's features.
+    numbers
+        The versions to store, each with the same record; the marks are version 1's.
 
     Returns
     -------
@@ -192,48 +195,49 @@ def _trained(
         session.add(model)
         session.flush()
         now = datetime.now(UTC)
-        version = ArtifactVersion(
-            id=uuid.uuid4(),
-            artifact_id=model.id,
-            version=1,
-            manifest_sha256="0" * 64,
-            manifest_json={},
-            size_bytes=1,
-            file_count=1,
-            is_directory=False,
-            created_at=now,
-        )
-        session.add(version)
-        session.flush()
-        session.add(
-            MlModelVersion(
+        for number in numbers:
+            version = ArtifactVersion(
                 id=uuid.uuid4(),
-                artifact_version_id=version.id,
                 artifact_id=model.id,
-                version=1,
-                format="skops",
-                runs_code=False,
-                library=None,
-                library_version=None,
-                model_class=None,
-                features_json=[{"name": name, "type": None} for name in features],
-                training_json=[
-                    {"parameter": "train", "spine": "silver.clean", "time": "t", "tables": []}
-                ],
-                inputs_json={
-                    "train": {
-                        "name": "silver.clean",
-                        "kind": "training_set",
-                        "snapshots": {"silver.clean": snapshot},
-                        "version": None,
-                    }
-                },
-                restricted_json=list(restricted),
-                params_json={},
-                metrics_json={},
+                version=number,
+                manifest_sha256="0" * 64,
+                manifest_json={},
+                size_bytes=1,
+                file_count=1,
+                is_directory=False,
                 created_at=now,
             )
-        )
+            session.add(version)
+            session.flush()
+            session.add(
+                MlModelVersion(
+                    id=uuid.uuid4(),
+                    artifact_version_id=version.id,
+                    artifact_id=model.id,
+                    version=number,
+                    format="skops",
+                    runs_code=False,
+                    library=None,
+                    library_version=None,
+                    model_class=None,
+                    features_json=[{"name": name, "type": None} for name in features],
+                    training_json=[
+                        {"parameter": "train", "spine": "silver.clean", "time": "t", "tables": []}
+                    ],
+                    inputs_json={
+                        "train": {
+                            "name": "silver.clean",
+                            "kind": "training_set",
+                            "snapshots": {"silver.clean": snapshot},
+                            "version": None,
+                        }
+                    },
+                    restricted_json=list(restricted),
+                    params_json={},
+                    metrics_json={},
+                    created_at=now,
+                )
+            )
         session.commit()
     return ModelMarks(
         task_run_id=task_run_id,

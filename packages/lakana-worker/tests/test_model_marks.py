@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import dataclasses
 import uuid
+from datetime import UTC, datetime
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.drift.queue import ScoringRead
 from lakana_core.identifiers import TableRef
 from lakana_core.models import PrincipalType
 from lakana_core.projects.package_sources import KnownSources
+from lakana_worker.model_drift_phase import PredictionMarks
 from lakana_worker.python_tasks import _model_marks, _Prepared
-from lakana_worker.runners import PointedModel, ScoringSetRead, TrainingSetRead
+from lakana_worker.runners import PointedModel, Predictions, ScoringSetRead, TrainingSetRead
 from lakana_worker.tasks import ClaimedTask
 
 _PRINCIPAL = PrincipalRef(id=uuid.uuid4(), name="runner", type=PrincipalType.SERVICE_ACCOUNT)
@@ -119,3 +121,44 @@ def test_a_scoring_asset_queues_each_scoring_set_per_version_it_scored() -> None
         ),
     )
     assert _model_marks(_CLAIMED, _prepared("table")) is None
+
+
+def test_a_scoring_asset_with_drift_queues_its_predictions() -> None:
+    scored_at = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+    columns = {"version": "model_version", "scored_at": "scored_at"}
+    drift = {"columns": ["q50"]}
+    pointed = _prepared(
+        "table",
+        predictions=Predictions("model", columns, scored_at),
+        prediction_drift=drift,
+        models={"model": (PointedModel("champion", 4, True), PointedModel("challenger", 5, False))},
+    )
+    marks = _model_marks(_CLAIMED, pointed, snapshot_id=31)
+    assert marks is not None and marks.scoring == () and marks.training == {}
+    assert marks.predictions == PredictionMarks(
+        table="gold.scores",
+        snapshot_id=31,
+        entry_drift=drift,
+        columns=columns,
+        scored_at=scored_at,
+        model="gold.m",
+        pointers={4: "champion", 5: "challenger"},
+    )
+    loaded = dataclasses.replace(pointed, models={})
+    plain = _model_marks(_CLAIMED, loaded, snapshot_id=31)
+    assert plain is not None and plain.predictions is not None
+    assert plain.predictions.pointers == {4: None}
+    unloaded = dataclasses.replace(loaded, input_versions={})
+    gone = _model_marks(_CLAIMED, unloaded, snapshot_id=31)
+    assert gone is not None and gone.predictions is not None and gone.predictions.pointers == {}
+    # No drift, no snapshot, or a model input it does not have: nothing.
+    assert (
+        _model_marks(_CLAIMED, dataclasses.replace(pointed, prediction_drift=None), snapshot_id=31)
+        is None
+    )
+    assert _model_marks(_CLAIMED, pointed) is None
+    lost = Predictions("lost-input", columns, scored_at)
+    assert (
+        _model_marks(_CLAIMED, dataclasses.replace(pointed, predictions=lost), snapshot_id=31)
+        is None
+    )

@@ -45,7 +45,8 @@ from lakana_core.models import (
     TaskRun,
     TaskToken,
 )
-from lakana_core.projects.drift import DriftConfig
+from lakana_core.projects.drift import DriftConfig, stored_drift
+from lakana_core.projects.sql_names import quote_identifier
 
 MAX_ATTEMPTS = 3
 """The claims a due row gets before it is ``failed``."""
@@ -658,3 +659,97 @@ def mark_scoring_due(
             )
         )
     return rows
+
+
+def _quoted_table(dotted: str) -> str:
+    """Quote a table's dotted name for the worker's own ``SELECT``.
+
+    Parameters
+    ----------
+    dotted
+        The ``namespace.name``.
+
+    Returns
+    -------
+    str
+        Each part quoted.
+    """
+    return ".".join(quote_identifier(part) for part in dotted.split("."))
+
+
+def mark_predictions_due(
+    session: Session,
+    *,
+    task_run: TaskRun,
+    table: Table,
+    dotted: str,
+    snapshot_id: int,
+    entry_drift: object,
+    predictions: Mapping[str, str],
+    scored_at: datetime,
+    model: str,
+    pointers: Mapping[int, str | None],
+    principal_id: uuid.UUID,
+    now: datetime,
+) -> DriftProfile | None:
+    """Queue the prediction profile of a scoring run: its own rows, per version and segment.
+
+    Parameters
+    ----------
+    session
+        Database session; the row is returned, not added.
+    task_run
+        The scoring task's task run, at the claim of its successful attempt.
+    table
+        The prediction table.
+    dotted
+        Its dotted name.
+    snapshot_id
+        The snapshot the run's write made: the profile reads the table at it.
+    entry_drift
+        The asset's stored `drift:` (the manifest entry's ``drift``).
+    predictions
+        Lakana's columns of the rows, ``version`` and ``scored_at`` among them, to their names.
+    scored_at
+        The run's scoring time, which every row of the run holds.
+    model
+        The model's dotted name.
+    pointers
+        Each version the run scored to the pointer that named it, or `None`.
+    principal_id
+        The run's principal.
+    now
+        The time, by the database's clock.
+
+    Returns
+    -------
+    DriftProfile or None
+        One due row for the run; `None` when the entry's `drift:` does not read, or the rows keep
+        no ``version`` or ``scored_at`` (deploy refuses both, so only a damaged entry has them).
+    """
+    config = stored_drift(entry_drift)
+    if config is None or "version" not in predictions or "scored_at" not in predictions:
+        return None
+    return _model_row(
+        environment_id=_environment_of(session, task_run),
+        subject=PREDICTIONS,
+        table_id=table.id,
+        task_run=task_run,
+        now=now,
+        snapshot_id=snapshot_id,
+        read={
+            "sql": f"SELECT * FROM {_quoted_table(dotted)}",  # nosec B608 -- quoted names
+            "pins": {dotted: snapshot_id},
+            "principal_id": str(principal_id),
+            "columns": None if config.columns == "all" else list(config.columns),
+            "by": list(config.by),
+            "lakanas": sorted(predictions.values()),
+            "version_column": predictions["version"],
+            "scored_at_column": predictions["scored_at"],
+            "scored_at": scored_at.isoformat(),
+            "reference": config.reference,
+            "threshold": config.threshold,
+            "model": model,
+            "pointers": {str(version): pointer for version, pointer in sorted(pointers.items())},
+        },
+    )
