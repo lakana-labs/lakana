@@ -199,7 +199,12 @@ def test_a_cursor_of_another_list_is_refused(session: Session) -> None:
 
 
 @pytest.mark.parametrize(
-    "key", [("x", _NOW.isoformat(), str(uuid.uuid4())), ("1", "not a time", "x"), ("1", "2")]
+    "key",
+    [
+        ("x", _NOW.isoformat(), "00000000-0000-4000-8000-000000000001"),
+        ("1", "not a time", "x"),
+        ("1", "2"),
+    ],
 )
 def test_a_damaged_cursor_of_this_list_is_refused(session: Session, key: tuple[str, ...]) -> None:
     cursor = encode_tuple_cursor(PROFILES_KIND, key)
