@@ -80,6 +80,7 @@ Answer fields: `TableOut`
 | `health` | mapping of text to text | no | The effects of the asset's `health:` that differ from `warn`, by ``signal`` or ``signal.column`` (``range.price``), sorted by key; empty when every signal warns, and for every kind but a managed table. |
 | `health_missing` | list of text | no | The keys of `health` whose column the table does not have: the deploy cannot check the columns of a ``SELECT *`` or Python asset. Such an entry has no effect. |
 | `health_never_judged` | mapping of text to text | no | The ``block`` column entries of `health` that no commit can judge, by key, with the reason (``a string column has no range``, ``only the first 200 columns are judged``): a run warns on such an entry instead of blocking. |
+| `drift` | `TableDriftOut` or null | no | The table's `drift:` as deployed: which columns are profiled after each write, what each profile is compared with, from which PSI a column fires, and how often at most. `None` when the table does not opt in. |
 | `owner` | `OwnerOut` or null | no | Who owns the table; `None` when the owner was deleted, and for an answer that does not look it up (a create or a commit). |
 | `created_at` | text (date-time) or null | no | When the table was created. |
 | `last_read_at` | text (date-time) or null | no | When a succeeded query last read it; `None` when none did. |
@@ -182,6 +183,7 @@ Answer fields: `TableOut`
 | `health` | mapping of text to text | no | The effects of the asset's `health:` that differ from `warn`, by ``signal`` or ``signal.column`` (``range.price``), sorted by key; empty when every signal warns, and for every kind but a managed table. |
 | `health_missing` | list of text | no | The keys of `health` whose column the table does not have: the deploy cannot check the columns of a ``SELECT *`` or Python asset. Such an entry has no effect. |
 | `health_never_judged` | mapping of text to text | no | The ``block`` column entries of `health` that no commit can judge, by key, with the reason (``a string column has no range``, ``only the first 200 columns are judged``): a run warns on such an entry instead of blocking. |
+| `drift` | `TableDriftOut` or null | no | The table's `drift:` as deployed: which columns are profiled after each write, what each profile is compared with, from which PSI a column fires, and how often at most. `None` when the table does not opt in. |
 | `owner` | `OwnerOut` or null | no | Who owns the table; `None` when the owner was deleted, and for an answer that does not look it up (a create or a commit). |
 | `created_at` | text (date-time) or null | no | When the table was created. |
 | `last_read_at` | text (date-time) or null | no | When a succeeded query last read it; `None` when none did. |
@@ -265,6 +267,7 @@ Answer fields: `TableOut`
 | `health` | mapping of text to text | no | The effects of the asset's `health:` that differ from `warn`, by ``signal`` or ``signal.column`` (``range.price``), sorted by key; empty when every signal warns, and for every kind but a managed table. |
 | `health_missing` | list of text | no | The keys of `health` whose column the table does not have: the deploy cannot check the columns of a ``SELECT *`` or Python asset. Such an entry has no effect. |
 | `health_never_judged` | mapping of text to text | no | The ``block`` column entries of `health` that no commit can judge, by key, with the reason (``a string column has no range``, ``only the first 200 columns are judged``): a run warns on such an entry instead of blocking. |
+| `drift` | `TableDriftOut` or null | no | The table's `drift:` as deployed: which columns are profiled after each write, what each profile is compared with, from which PSI a column fires, and how often at most. `None` when the table does not opt in. |
 | `owner` | `OwnerOut` or null | no | Who owns the table; `None` when the owner was deleted, and for an answer that does not look it up (a create or a commit). |
 | `created_at` | text (date-time) or null | no | When the table was created. |
 | `last_read_at` | text (date-time) or null | no | When a succeeded query last read it; `None` when none did. |
@@ -379,6 +382,79 @@ Answer fields: `HealthSignalPageOut`
 | `items` | list of `HealthSignalOut` | yes | The observations. |
 | `next_cursor` | text or null | yes | Pass it as `cursor` for the next page; `null` on the last. |
 
+## `GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/profiles`
+
+List a table's drift profiles, newest snapshot first, without their columns
+
+The order is the snapshots' sequence: a reference profile of an old snapshot, done after newer loads, is listed under its snapshot.
+
+A table that opts into drift (`drift:` in its header) is profiled after each write: the rows the write added. Needs `READ_TABLE`. Answers 404 when the table does not exist and 422 for a `limit` outside 1 to 1,000 or a foreign `cursor`.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | Environment name. |
+| `path` | path | yes | text | Dot-joined namespace path. |
+| `name` | path | yes | text | Table name. |
+| `limit` | query | no | whole number | The most profiles of the page (1 to 1,000, default 100). |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `200` | One page. | `TableProfilePageOut` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+
+Answer fields: `TableProfilePageOut`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `TableProfileOut` | yes | The profiles, without their columns. |
+| `next_cursor` | text or null | yes | Pass it as `cursor` for the next page; `null` on the last. |
+
+## `GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/profiles/{snapshot_id}`
+
+Show a table's drift profile of one snapshot, with its columns
+
+Needs `READ_TABLE`. The null count and the values of a column are left out (`values_hidden`) under a column mask on it or any row filter that applies to the caller, as for the `drift` health signal. Answers 404 (`table_profile_not_found`) when the table has no profile of the snapshot.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | Environment name. |
+| `path` | path | yes | text | Dot-joined namespace path. |
+| `name` | path | yes | text | Table name. |
+| `snapshot_id` | path | yes | whole number | The snapshot profiled. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `200` | The profile. | `TableProfileOut` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+
+Answer fields: `TableProfileOut`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `snapshot_id` | whole number or null | yes | The snapshot profiled. |
+| `profiled_at` | text (date-time) | yes | When the profile was done. |
+| `rows` | whole number or null | yes | The rows profiled; `null` when the stored profile cannot be read. |
+| `sampled` | whole number or null | yes | The rows the values come from (at most 1,000,000); `null` when every row was read. |
+| `reference` | true or false | yes | Whether the table's `drift: reference:` time names this profile, so it is kept past the retention. |
+| `columns` | list of `ColumnProfileOut` or null | yes | The profiled columns; `null` in a list. |
+
 ## `PUT /api/v1/environments/{env}/namespaces/{path}/tables/{name}/columns/{column}/description`
 
 Set a column's description and label
@@ -455,6 +531,7 @@ Answer fields: `TableOut`
 | `health` | mapping of text to text | no | The effects of the asset's `health:` that differ from `warn`, by ``signal`` or ``signal.column`` (``range.price``), sorted by key; empty when every signal warns, and for every kind but a managed table. |
 | `health_missing` | list of text | no | The keys of `health` whose column the table does not have: the deploy cannot check the columns of a ``SELECT *`` or Python asset. Such an entry has no effect. |
 | `health_never_judged` | mapping of text to text | no | The ``block`` column entries of `health` that no commit can judge, by key, with the reason (``a string column has no range``, ``only the first 200 columns are judged``): a run warns on such an entry instead of blocking. |
+| `drift` | `TableDriftOut` or null | no | The table's `drift:` as deployed: which columns are profiled after each write, what each profile is compared with, from which PSI a column fires, and how often at most. `None` when the table does not opt in. |
 | `owner` | `OwnerOut` or null | no | Who owns the table; `None` when the owner was deleted, and for an answer that does not look it up (a create or a commit). |
 | `created_at` | text (date-time) or null | no | When the table was created. |
 | `last_read_at` | text (date-time) or null | no | When a succeeded query last read it; `None` when none did. |
@@ -765,6 +842,7 @@ Answer fields: `TableOut`
 | `health` | mapping of text to text | no | The effects of the asset's `health:` that differ from `warn`, by ``signal`` or ``signal.column`` (``range.price``), sorted by key; empty when every signal warns, and for every kind but a managed table. |
 | `health_missing` | list of text | no | The keys of `health` whose column the table does not have: the deploy cannot check the columns of a ``SELECT *`` or Python asset. Such an entry has no effect. |
 | `health_never_judged` | mapping of text to text | no | The ``block`` column entries of `health` that no commit can judge, by key, with the reason (``a string column has no range``, ``only the first 200 columns are judged``): a run warns on such an entry instead of blocking. |
+| `drift` | `TableDriftOut` or null | no | The table's `drift:` as deployed: which columns are profiled after each write, what each profile is compared with, from which PSI a column fires, and how often at most. `None` when the table does not opt in. |
 | `owner` | `OwnerOut` or null | no | Who owns the table; `None` when the owner was deleted, and for an answer that does not look it up (a create or a commit). |
 | `created_at` | text (date-time) or null | no | When the table was created. |
 | `last_read_at` | text (date-time) or null | no | When a succeeded query last read it; `None` when none did. |

@@ -274,6 +274,8 @@ These are the open lists most likely to grow, as examples:
 | Connection kinds | `kind` of a connection |
 | Model formats and input kinds | `format` of a model version; `kind` of each of its `inputs` |
 | Health signals and their words | `signal` and `state` of a health signal; `state` of a health summary |
+| Why a signal has no values | `observed.reason` of a health signal (`error`, `no_rows`, `not_finite`, `not_recorded`, `paused`, `reference_gone`, `retyped`, `too_few_rows` and `unreadable` today) |
+| Profile column kinds | `kind` of a column of a table's drift profile (`number`, `date`, `timestamp`, `category`, `other` today) |
 | Needs your attention | `kind` of an item of the home page's attention list |
 | Device sign-in | `state` of a poll of `lakana login --device`'s sign-in |
 | Error codes | `code` of an error answer ([REST API](rest-api.md)) |

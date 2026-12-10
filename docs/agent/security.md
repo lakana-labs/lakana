@@ -1331,7 +1331,15 @@ its values under a mask on its column and under any row filter, exactly as for `
 `range`, and the alert is left out with them (`test_drift_rows_are_hidden_under_a_mask_and_a_row_filter`).
 A message about it (`payload._values_withheld`) names no value for a table with any column mask or
 row filter (`drift.alerts.value_free_drift_alert`; `test_a_drift_message_of_a_masked_table_is_value_free`).
-The stored profiles have no read route in this PR; PR C adds them under the same `Visibility`.
+The stored profiles are read through `GET …/tables/{name}/profiles[/{snapshot_id}]`
+(`drift/read.py`), under `READ_TABLE` checked before the table or the profile is looked up, so a
+missing and an existing profile get the same 403 (`test_a_reader_without_read_table_is_refused_alike`).
+Each column goes through the same `Visibility.hides("drift", column)`: a hidden column keeps its
+name, kind and row count, and `nulls` and every value field are `None` (`values_hidden`). A row
+filter, and a policy that cannot be read, hide every column
+(`test_a_row_filter_hides_every_value_of_the_profile`, `test_an_unreadable_policy_hides_every_profile_value`,
+`test_a_masked_column_profile_shows_counts_only`). A stored profile that does not parse shows no
+rows and no columns, never a partial read.
 
 **Never fails a write.** The marker is added in the commit, the profile after the task's outcome is
 recorded and outside its lease (`tasks._run_claimed` → `profile_own_markers`), and every error is

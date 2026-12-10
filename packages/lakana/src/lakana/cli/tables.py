@@ -37,12 +37,14 @@ from lakana.cli._state import CliError, CliState, confirm, resolve_environment, 
 from lakana.cli.artifacts import human_size
 from lakana.cli.checks import check_shown, withheld_line
 from lakana.cli.queries import show_page
+from lakana.cli.table_profiles import drift_line, profile_app
 from lakana.errors import LakanaError, ValidationError
 
 if TYPE_CHECKING:
     import pyarrow as pa
 
 table_app = typer.Typer(help="Manage tables and load data.", no_args_is_help=True)
+table_app.add_typer(profile_app, name="profile")
 
 _ENV = Annotated[str | None, typer.Option("--env", help="Environment (default: the profile's).")]
 _LANG = Annotated[
@@ -979,6 +981,8 @@ def get(ctx: typer.Context, name: str, lang: _LANG = None, env: _ENV = None) -> 
             for key, effect in table.health.items()
         )
         _output.emit(state, _output.inline(f"Health (not the default warn): {listed}"))
+    if table.drift is not None:
+        _output.emit(state, drift_line(table.drift))
 
 
 def _hidden_outgoing(count: int) -> str:

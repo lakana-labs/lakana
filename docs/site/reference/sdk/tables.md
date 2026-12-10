@@ -734,3 +734,69 @@ Returns: `TableDefinitionFile`. The location with the text, or with the `reason`
 | `lakana.NotFound` | If the environment does not exist, or a table you may read is gone (dropped). |
 | `lakana.PermissionDenied` | If the table does not exist or you may not read it: the two answers are the same. |
 | `lakana.ServerError` | With status 503 when the read could not be recorded in the audit log; try again. |
+
+## `client.tables.profiles`
+
+Each method takes the environment, then the table's name.
+
+A table's drift profiles: what each profiled write added, newest snapshot first.
+
+A table that opts in with `drift:` in its header is profiled after each write. The null count and the values of a column are left out (`values_hidden`) when a column mask on it, or a row filter, applies to you.
+
+### `client.tables.profiles.list`
+
+Signature: `client.tables.profiles.list(environment: str, qualified_name: str, *, limit: int | None = None, cursor: str | None = None) -> TableProfilePage`
+
+List one page of a table's profiles, newest snapshot first, without their columns.
+
+`iter` walks every page.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | Dot-joined ``"namespace.table"``. |
+| `limit` | `int | None` | `None` | Most profiles returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
+
+Returns: `TableProfilePage`. The profiles and the cursor of the next page (`None` on the last).
+
+| Error | When |
+|---|---|
+| `lakana.NotFound` | If no such table exists. |
+| `lakana.PermissionDenied` | Without `READ_TABLE` on the table. |
+| `lakana.ValidationError` | If `cursor` is not one the server issued for this list. |
+| `lakana.InvalidResponse` | If the server's answer is not what a Lakana server sends. |
+
+### `client.tables.profiles.iter`
+
+Signature: `client.tables.profiles.iter(environment: str, qualified_name: str, *, page_size: int = 100) -> Iterator[TableProfile]`
+
+Yield every profile of a table, newest snapshot first, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | Dot-joined ``"namespace.table"``. |
+| `page_size` | `int` | `100` | Profiles per request (1 to 1,000). |
+
+Returns: `Iterator of TableProfile`. Each profile, once, without its columns.
+
+### `client.tables.profiles.get`
+
+Signature: `client.tables.profiles.get(environment: str, qualified_name: str, snapshot_id: int) -> TableProfile`
+
+Show a table's profile of one snapshot, with its columns.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | Dot-joined ``"namespace.table"``. |
+| `snapshot_id` | `int` | required | The snapshot profiled, as `list` gives it. |
+
+Returns: `TableProfile`. The profile, with `columns`.
+
+| Error | When |
+|---|---|
+| `lakana.NotFound` | If no such table exists, or it has no profile of the snapshot (``table_profile_not_found``). |
+| `lakana.PermissionDenied` | Without `READ_TABLE` on the table. |
+| `lakana.InvalidResponse` | If the server's answer is not what a Lakana server sends. |

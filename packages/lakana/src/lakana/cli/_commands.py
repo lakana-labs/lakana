@@ -60,6 +60,8 @@ COMMANDS: dict[str, tuple[str, ...]] = {
     "table expiring": ("tables.expiring", "tables.expiring_page", "tables.iter_expiring"),
     "table describe": ("tables.describe",),
     "table health": ("tables.health", "tables.health_signals", "tables.iter_health_signals"),
+    "table profile list": ("tables.profiles.list", "tables.profiles.iter"),
+    "table profile show": ("tables.profiles.get", "tables.profiles.list"),
     "table append": ("tables.get", "tables.append"),
     "table replace": ("tables.get", "tables.replace"),
     "table merge": ("tables.get", "tables.merge"),
