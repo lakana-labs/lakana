@@ -37,12 +37,18 @@ from pyiceberg.types import (
 from lakana_core.identifiers import shown
 from lakana_core.jobs.cron import next_fire_after
 
-SIGNALS = ("freshness", "volume", "null_rate", "range", "schema")
-"""Every signal, in the order they are shown."""
+SIGNALS = ("freshness", "volume", "null_rate", "range", "schema", "drift")
+"""Every signal, in the order they are shown. ``drift`` is recorded after a write, by the worker's
+profile of the table (`lakana_core.drift.table_drift`), and set with its own `drift:` key."""
+EFFECT_SIGNALS = ("freshness", "volume", "null_rate", "range", "schema")
+"""The signals `health:` sets an effect for; ``drift`` only warns, and has its own key."""
 COMMIT_SIGNALS = ("volume", "null_rate", "range", "schema")
 """The signals a commit records; `freshness` is the sweep's."""
 COLUMN_SIGNALS = frozenset({"null_rate", "range"})
-"""The signals recorded per column."""
+"""The signals recorded per column whose effect `health:` may set per column."""
+VALUE_SIGNALS = frozenset({*COLUMN_SIGNALS, "drift"})
+"""The signals whose rows hold a column's values: hidden under a mask or a row filter, and never
+put in a message nobody can ask (`lakana_core.catalog.health_read.Visibility`)."""
 STATES = ("ok", "fired", "no_history", "no_metrics", "off")
 EFFECTS = ("warn", "block", "off")
 DEFAULT_EFFECT = "warn"
@@ -1034,7 +1040,7 @@ def _valid_entry(key: object, value: object) -> bool:
     """
     if not isinstance(key, str) or value not in EFFECTS:
         return False
-    if key in SIGNALS:
+    if key in EFFECT_SIGNALS:
         return True
     signal, dot, column = key.partition(".")
     return bool(dot) and signal in COLUMN_SIGNALS and bool(column) and "." not in column
@@ -1266,6 +1272,8 @@ def alert_text(
     if state != "fired" or observed is None or (band is None and signal != "schema"):
         return None
     usual: Mapping[str, Any] = band or {}
+    if signal == "drift":
+        return _drift_text(table, column, observed, usual, snapshot_id, observed_at)
     name, col = shown(table), shown(column)
     if signal == "freshness":
         return _freshness_text(name, observed, usual, f"snapshot {snapshot_id}")
@@ -1302,6 +1310,51 @@ def alert_text(
             f"{name} still works, or set health: {{schema: off}} if such changes are expected"
         )
     return None
+
+
+def _drift_text(
+    table: str,
+    column: str | None,
+    observed: Mapping[str, Any],
+    band: Mapping[str, Any],
+    snapshot_id: int | None,
+    observed_at: datetime,
+) -> str:
+    """Write the alert of a fired ``drift`` row, as the drift alerts word it.
+
+    Parameters
+    ----------
+    table
+        The table's name.
+    column
+        The column.
+    observed
+        The stored new values.
+    band
+        The stored usual values, with ``reference`` and ``reference_snapshot_id``.
+    snapshot_id
+        The snapshot profiled.
+    observed_at
+        When it was judged.
+
+    Returns
+    -------
+    str
+        `lakana_core.drift.alerts.stored_drift_alert`'s text.
+    """
+    # Imported here: the drift alerts use this module's number texts.
+    from lakana_core.drift.alerts import DriftSubject, stored_drift_alert
+
+    reference_snapshot = band.get("reference_snapshot_id")
+    subject = DriftSubject(
+        environment="",
+        observed_at=observed_at,
+        reference=str(band.get("reference", "previous")),
+        table=table,
+        snapshot_id=snapshot_id,
+        reference_snapshot_id=reference_snapshot if isinstance(reference_snapshot, int) else None,
+    )
+    return stored_drift_alert(subject, column or "", observed, band)
 
 
 _NEXT_STEP = {
@@ -1349,6 +1402,17 @@ def value_free_alert(
     str
         The text.
     """
+    if signal == "drift":
+        # Imported here: the drift alerts use this module's number texts.
+        from lakana_core.drift.alerts import DriftSubject, value_free_drift_alert
+
+        subject = DriftSubject(
+            environment=environment,
+            observed_at=observed_at,
+            table=table,
+            snapshot_id=snapshot_id,
+        )
+        return value_free_drift_alert(subject, column or "")
     name, col = shown(table), shown(column)
     what = signal if column is None else f"{signal} of {col}"
     setting = f"{{{signal}: off}}" if column is None else f"{{{signal}: {{{col}: off}}}}"

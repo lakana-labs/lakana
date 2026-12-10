@@ -893,6 +893,52 @@ def test_health_does_not_apply_to_an_artifact_asset() -> None:
         lakana.asset(output="artifact", health="off")
 
 
+def test_drift_reaches_the_spec_as_the_manifest_entry() -> None:
+    """`drift=` is read like the header's `drift:`, with the defaults filled in."""
+    spec = getattr(
+        lakana.asset(
+            drift={"columns": ["amount"], "reference": "2026-11-01T02:00:00+02:00", "every": "1d"}
+        )(lambda: None),
+        ASSET_ATTRIBUTE,
+    )
+    assert spec.drift == {
+        "columns": ["amount"],
+        "reference": "2026-11-01T00:00:00Z",
+        "threshold": 0.2,
+        "every": 86_400,
+        "by": [],
+    }
+    for off in ("off", False, None):
+        assert getattr(lakana.asset(drift=off)(lambda: None), ASSET_ATTRIBUTE).drift is None
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        (True, "drift: on, yes and true are not settings"),
+        ("loud", "drift: takes off, or a mapping such as {columns: [amount]"),
+        ({"every": "1h"}, "drift: needs columns:, the table's columns to watch or all"),
+        ({"columns": ["a"], "sample": 1}, "drift: sample is not a key of drift:"),
+        ({"columns": [f"c{i}" for i in range(201)]}, "drift: columns: names 201 columns"),
+        ({"columns": ["a"], "every": 60}, "drift: every: must be from 1h to 30d"),
+        ({"columns": ["a"], "threshold": 0.01}, "drift: threshold: must be a number from 0.05"),
+        ({"columns": ["a"], "reference": 7}, "drift: reference: takes previous or a UTC date"),
+        ({"columns": ["a"], "by": "h"}, "drift: by: takes a list of at most 2 column names"),
+    ],
+)
+def test_a_bad_drift_is_refused_with_the_next_step(value: object, message: str) -> None:
+    with pytest.raises(ValueError) as caught:
+        lakana.asset(drift=value)  # ty: ignore[invalid-argument-type]
+    assert str(caught.value).startswith(message)
+
+
+def test_drift_in_health_or_on_an_artifact_is_refused() -> None:
+    with pytest.raises(ValueError, match="drift is set with its own drift: key, not health:"):
+        lakana.asset(health={"drift": "warn"})
+    with pytest.raises(ValueError, match="drift does not apply to an artifact asset; remove it"):
+        lakana.asset(output="artifact", drift={"columns": ["a"]})
+
+
 def test_a_feature_asset_keeps_its_time() -> None:
     @asset(
         inputs={},

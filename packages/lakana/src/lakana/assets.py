@@ -13,7 +13,9 @@ DataFrames writes its table in batches, committed once.
 
 from __future__ import annotations
 
+import datetime
 import inspect
+import math
 import re
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -141,6 +143,13 @@ _CHECK_MODES = ("block", "keep", "warn")
 _HEALTH_SIGNALS = ("freshness", "volume", "null_rate", "range", "schema")
 _HEALTH_EFFECTS = ("warn", "block", "off")
 _COLUMN_SIGNALS = ("null_rate", "range")
+_DRIFT_KEYS = ("columns", "reference", "threshold", "every", "by")
+_DRIFT_MAX_COLUMNS = 200
+_DRIFT_MAX_BY = 2
+_DRIFT_THRESHOLDS = (0.05, 2.0)
+_DRIFT_EVERY = (3_600, 2_592_000)
+_DRIFT_UNITS = {"s": 1, "m": 60, "h": 3_600, "d": 86_400}
+_DRIFT_DURATION = re.compile(r"([1-9][0-9]{0,6})([smhd])")
 _MAX_GRAIN_CHARS = 300
 _KEY_NONE = "none"
 
@@ -1182,6 +1191,9 @@ class AssetSpec:
     health
         Table health signal → ``warn``, ``block`` or ``off``, or ``signal.column`` → effect for
         one column, as the manifest stores it.
+    drift
+        The columns whose distribution is profiled after each write, as the manifest stores
+        them (``columns``, ``reference``, ``threshold``, ``every``, ``by``); `None` for none.
     predictions
         The columns Lakana adds to a scoring asset's rows (`prediction_columns`); `None` adds
         none.
@@ -1214,6 +1226,7 @@ class AssetSpec:
     measures: dict[str, dict[str, object]] = field(default_factory=dict)
     label: str | None = None
     health: dict[str, str] = field(default_factory=dict)
+    drift: dict[str, object] | None = None
     predictions: PredictionColumns | None = None
 
 
@@ -1407,6 +1420,8 @@ def _check_health(health: object) -> dict[str, str]:
         )
     flat: dict[str, str] = {}
     for signal, given in health.items():
+        if signal == "drift":
+            raise ValueError("health: drift is set with its own drift: key, not health:")
         if signal not in _HEALTH_SIGNALS:
             raise ValueError(
                 f"health: {_loc(signal)} is not a health signal; "
@@ -1434,6 +1449,188 @@ def _check_health(health: object) -> dict[str, str]:
             "stop; use warn or off"
         )
     return dict(sorted(flat.items()))
+
+
+def _drift_names(value: object, key: str) -> list[str]:
+    """Read a list of column names of `drift=`.
+
+    Parameters
+    ----------
+    value
+        The value.
+    key
+        ``columns`` or ``by``.
+
+    Returns
+    -------
+    list of str
+        The names, in order.
+
+    Raises
+    ------
+    ValueError
+        With deploy's text for the same value.
+    """
+    shaped = isinstance(value, (list, tuple)) and all(
+        isinstance(name, str) and name.strip() for name in value
+    )
+    if key == "columns" and (not shaped or not value):
+        raise ValueError(f"drift: columns: takes a list of column names or all, not {_loc(value)}")
+    if key == "by" and (not shaped or len(value) > _DRIFT_MAX_BY):  # ty: ignore[invalid-argument-type]
+        raise ValueError(
+            f"drift: by: takes a list of at most {_DRIFT_MAX_BY} column names, such as "
+            f"[horizon], not {_loc(value)}"
+        )
+    names = list(value)  # ty: ignore[invalid-argument-type]
+    if key == "columns" and len(names) > _DRIFT_MAX_COLUMNS:
+        raise ValueError(
+            f"drift: columns: names {len(names)} columns, and drift watches at most "
+            f"{_DRIFT_MAX_COLUMNS} per table; name the ones that matter most, or write all for "
+            f"the first {_DRIFT_MAX_COLUMNS}"
+        )
+    for index, name in enumerate(names):
+        if name in names[:index]:
+            raise ValueError(f"drift: {key}: names {_loc(name)} twice; name each column once")
+    return names
+
+
+def _drift_reference(value: object) -> str:
+    """Read ``reference`` of `drift=` into ``previous`` or a UTC time.
+
+    Parameters
+    ----------
+    value
+        ``previous``, a date, a time, or the ISO text of one.
+
+    Returns
+    -------
+    str
+        ``previous`` or ``YYYY-MM-DDTHH:MM:SSZ``.
+
+    Raises
+    ------
+    ValueError
+        With deploy's text for anything else.
+    """
+    if value == "previous":
+        return "previous"
+    moment: datetime.datetime | None = None
+    if isinstance(value, datetime.datetime):
+        moment = value
+    elif isinstance(value, datetime.date):
+        moment = datetime.datetime.combine(value, datetime.time())
+    elif isinstance(value, str) and value.strip():
+        try:
+            moment = datetime.datetime.fromisoformat(value.strip())
+        except ValueError:
+            moment = None
+    if moment is None:
+        raise ValueError(
+            "drift: reference: takes previous or a UTC date or time such as "
+            f"2026-11-01T00:00:00Z, not {_loc(value)}"
+        )
+    moment = (
+        moment.replace(tzinfo=datetime.UTC)
+        if moment.tzinfo is None
+        else moment.astimezone(datetime.UTC)
+    )
+    return f"{moment:%Y-%m-%dT%H:%M:%S}Z"
+
+
+def _drift_every(value: object) -> int:
+    """Read ``every`` of `drift=` into seconds.
+
+    Parameters
+    ----------
+    value
+        Whole seconds, or a number and a unit (``s``, ``m``, ``h``, ``d``).
+
+    Returns
+    -------
+    int
+        Seconds, from one hour to 30 days.
+
+    Raises
+    ------
+    ValueError
+        With deploy's text for anything else.
+    """
+    seconds: int | None = None
+    if isinstance(value, int) and not isinstance(value, bool):
+        seconds = value
+    elif isinstance(value, str) and (found := _DRIFT_DURATION.fullmatch(value.strip())):
+        seconds = int(found.group(1)) * _DRIFT_UNITS[found.group(2)]
+    low, high = _DRIFT_EVERY
+    if seconds is None or not low <= seconds <= high:
+        raise ValueError(
+            f"drift: every: must be from 1h to 30d, such as 1h, 6h or 1d, not {_loc(value)}"
+        )
+    return seconds
+
+
+def _check_drift(drift: object) -> dict[str, object] | None:
+    """Read `drift=` into what the manifest stores, refusing what deploy would.
+
+    Parameters
+    ----------
+    drift
+        ``"off"``, ``False``, `None`, or a dict with ``columns`` (a list or ``"all"``) and
+        optionally ``reference``, ``threshold``, ``every`` and ``by``.
+
+    Returns
+    -------
+    dict or None
+        ``columns``, ``reference``, ``threshold``, ``every`` and ``by``; `None` for no drift.
+
+    Raises
+    ------
+    ValueError
+        With deploy's text for the same value.
+    """
+    if drift is None or drift is False or drift == "off":
+        return None
+    if drift is True or drift == "on":
+        raise ValueError(
+            "drift: on, yes and true are not settings; name the columns to watch, such as "
+            "{columns: [amount]}, or write off"
+        )
+    if not isinstance(drift, Mapping):
+        raise ValueError(
+            "drift: takes off, or a mapping such as {columns: [amount], reference: previous, "
+            "threshold: 0.2, every: 1h}"
+        )
+    for key in drift:
+        if key not in _DRIFT_KEYS:
+            raise ValueError(
+                f"drift: {_loc(key)} is not a key of drift:; use columns, reference, threshold, "
+                "every or by"
+            )
+    if "columns" not in drift:
+        raise ValueError(
+            "drift: needs columns:, the table's columns to watch or all, such as "
+            "{columns: [amount]}"
+        )
+    columns = drift["columns"]
+    reference = _drift_reference(drift.get("reference", "previous"))
+    threshold = drift.get("threshold", 0.2)
+    low, high = _DRIFT_THRESHOLDS
+    if (
+        isinstance(threshold, bool)
+        or not isinstance(threshold, (int, float))
+        or not math.isfinite(threshold)
+        or not low <= threshold <= high
+    ):
+        raise ValueError(
+            f"drift: threshold: must be a number from {low} to {high} (the PSI from which a "
+            f"column alerts), not {_loc(threshold)}"
+        )
+    return {
+        "columns": "all" if columns == "all" else _drift_names(columns, "columns"),
+        "reference": reference,
+        "threshold": float(threshold),
+        "every": _drift_every(drift.get("every", 3_600)),
+        "by": _drift_names(drift["by"], "by") if "by" in drift else [],
+    }
 
 
 def _component_ok(part: str) -> bool:
@@ -2178,6 +2375,7 @@ def asset(
     checks: Mapping[str, str] | None = None,
     measures: Mapping[str, Mapping[str, object]] | None = None,
     health: str | bool | Mapping[str, object] | None = None,
+    drift: str | bool | Mapping[str, object] | None = None,
     predictions: PredictionColumns | None = None,
 ) -> Callable[[F], F]:
     """Declare a Python asset; returns the function unchanged with its metadata attached.
@@ -2299,6 +2497,12 @@ def asset(
         Health signals to warn on, block on or switch off: ``"off"``, or a dict such as
         ``{"volume": "block", "range": {"price": "off"}}``; see the table health reference. Not
         allowed with ``output="artifact"``.
+    drift
+        Profile columns after each write and alert when their distribution shifts: a dict with
+        ``columns`` (a list, or ``"all"``) and optionally ``reference`` (``"previous"`` or a UTC
+        time), ``threshold`` (0.05 to 2.0), ``every`` (``"1h"`` to ``"30d"``); ``"off"`` for
+        none. See "Drift" in the table health reference. Not allowed with ``output="artifact"``
+        or ``output="model"``.
     predictions
         For a scoring asset: `prediction_columns`, the columns Lakana adds to every row the
         function returns (the model version, the pointer, whether to act on the row, and the
@@ -2325,8 +2529,8 @@ def asset(
         not a boolean, or is ``True`` on an artifact asset or with an append, a merge or a history
         write, ``write="history"`` without ``kind="dimension"`` or ``kind="feature"``, a
         `valid_from` or `close_missing` that deploy would refuse, and a
-        `kind`, `grain`, `time`, `references`, `checks`, `measures` or `health` deploy would
-        refuse (also any of them on an artifact asset), two `batched` inputs, an input name
+        `kind`, `grain`, `time`, `references`, `checks`, `measures`, `health` or `drift` deploy
+        would refuse (also any of them on an artifact asset), two `batched` inputs, an input name
         with ``@`` not followed by a version number or a pointer name, a `scoring_set` whose
         ``model=`` is not another input of the asset, a `predictions` that is not
         `prediction_columns`, names no input or does not say which of two models it means, and a
@@ -2376,6 +2580,7 @@ def asset(
             ("checks", checks),
             ("measures", measures),
             ("health", health),
+            ("drift", drift),
             ("predictions", predictions),
         ):
             if given is not None:
@@ -2410,6 +2615,7 @@ def asset(
     checked_label = None if label is None else _check_label("label", label)
     checked_columns = _check_columns(columns)
     flat_health = _check_health(health)
+    checked_drift = _check_drift(drift)
     if evolves and mode != "replace":
         raise ValueError(EVOLVE_NEEDS_REPLACE)
     spec = AssetSpec(
@@ -2440,6 +2646,7 @@ def asset(
         measures=measured,
         label=checked_label,
         health=flat_health,
+        drift=checked_drift,
         predictions=predictions,
     )
 

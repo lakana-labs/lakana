@@ -9,9 +9,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
 from lakana_core.catalog.health_signals import _bound_text, _percent
-from lakana_core.drift.measures import NULL_RATE_SHIFT, Judgement, middle, most_common
+from lakana_core.drift.measures import NULL_RATE_SHIFT, Judgement, _shifted
 from lakana_core.drift.profile import ColumnProfile
 from lakana_core.identifiers import shown
 
@@ -199,17 +200,15 @@ def _next_step(subject: DriftSubject, column: str) -> str:
     return _FEATURE_STEP.format(column=col)
 
 
-def _values(judgement: Judgement, new: ColumnProfile, reference: ColumnProfile, usual: str) -> str:
+def _values(observed: Mapping[str, Any], band: Mapping[str, Any], usual: str) -> str:
     """Write the new and the usual values of the measure that fired.
 
     Parameters
     ----------
-    judgement
-        The judgement.
-    new
-        The new column.
-    reference
-        The reference column.
+    observed
+        The new values (`Judgement.observed`).
+    band
+        The usual values (`Judgement.band`).
     usual
         The word for the reference's values (``usually``, ``at training``).
 
@@ -218,24 +217,23 @@ def _values(judgement: Judgement, new: ColumnProfile, reference: ColumnProfile, 
     str
         The values.
     """
-    nulls = (
-        f"null rate {_percent(judgement.null_rate)} %, {usual} "
-        f"{_percent(judgement.usual_null_rate)} %"
-    )
-    if judgement.measure != "psi":
+    rate, usual_rate = float(observed["null_rate"]), float(band["null_rate"])
+    nulls = f"null rate {_percent(rate)} %, {usual} {_percent(usual_rate)} %"
+    if observed.get("measure") != "psi":
         return nulls
-    return _value_shift(new, reference, usual) + (f"; {nulls}" if judgement.nulls_fired else "")
+    shifted = _value_shift(observed, band, usual)
+    return shifted + (f"; {nulls}" if _shifted(rate, usual_rate) else "")
 
 
-def _value_shift(new: ColumnProfile, reference: ColumnProfile, usual: str) -> str:
+def _value_shift(observed: Mapping[str, Any], band: Mapping[str, Any], usual: str) -> str:
     """Write the new and the usual values of a column judged by its PSI.
 
     Parameters
     ----------
-    new
-        The new column.
-    reference
-        The reference column.
+    observed
+        The new values, with `summary`'s keys.
+    band
+        The usual values, with `summary`'s keys.
     usual
         The word for the reference's values.
 
@@ -244,42 +242,48 @@ def _value_shift(new: ColumnProfile, reference: ColumnProfile, usual: str) -> st
     str
         The median and middle 80 % of a ranged column, or the most common value of a category.
     """
-    spread, usual_spread = middle(new), middle(reference)
-    if spread is not None and usual_spread is not None:
-        low, median, high = (_bound_text(new.kind, v) for v in spread)
-        was_low, was_median, was_high = (_bound_text(new.kind, v) for v in usual_spread)
+    kind = str(observed.get("kind"))
+    if "median" in observed and "median" in band:
+        low, median, high = (
+            _bound_text(kind, float(observed[k])) for k in ("low", "median", "high")
+        )
+        was_low, was_median, was_high = (
+            _bound_text(kind, float(band[k])) for k in ("low", "median", "high")
+        )
         return (
             f"median {median}, {usual} {was_median}; middle 80 % {low}{_DASH}{high}, {usual} "
             f"{was_low}{_DASH}{was_high}"
         )
-    value, share = most_common(new) or ("", 0.0)
-    was_value, was_share = most_common(reference) or ("", 0.0)
+    value, share = str(observed.get("top", "")), float(observed.get("share", 0.0))
+    was_value, was_share = str(band.get("top", "")), float(band.get("share", 0.0))
     return (
         f"most common {shown(value)} {_percent(share)} %, {usual} {shown(was_value)} "
         f"{_percent(was_share)} %"
     )
 
 
-def _measure(judgement: Judgement, threshold: float) -> str:
+def _measure(observed: Mapping[str, Any], band: Mapping[str, Any]) -> str:
     """Write the measure that fired and where it fires.
 
     Parameters
     ----------
-    judgement
-        The judgement.
-    threshold
-        The PSI from which the column fires.
+    observed
+        The new values.
+    band
+        The usual values, with the ``threshold``.
 
     Returns
     -------
     str
         ``PSI 0.31, alerts from 0.20`` or the null rate's change.
     """
-    points = abs(judgement.null_rate - judgement.usual_null_rate) * 100
+    rate, usual_rate = float(observed["null_rate"]), float(band["null_rate"])
+    points = abs(rate - usual_rate) * 100
     nulls = f"a change of {points:.1f} points, alerts from {NULL_RATE_SHIFT * 100:.1f} points"
-    if judgement.measure == "psi" and judgement.psi is not None:
-        psi = f"PSI {judgement.psi:.2f}, alerts from {threshold:.2f}"
-        return f"{psi}; {nulls}" if judgement.nulls_fired else psi
+    psi = observed.get("psi")
+    if observed.get("measure") == "psi" and psi is not None:
+        text = f"PSI {float(psi):.2f}, alerts from {float(band['threshold']):.2f}"
+        return f"{text}; {nulls}" if _shifted(rate, usual_rate) else text
     return nulls
 
 
@@ -317,12 +321,41 @@ def drift_alert(
     """
     if judgement.state != "fired":
         return None
+    return stored_drift_alert(
+        subject, column, judgement.observed(new), judgement.band(reference, threshold)
+    )
+
+
+def stored_drift_alert(
+    subject: DriftSubject, column: str, observed: Mapping[str, Any], band: Mapping[str, Any]
+) -> str:
+    """Write the alert of a fired column from the values a signal stores.
+
+    `drift_alert` and a stored ``drift`` health signal (`Judgement.observed` and
+    `Judgement.band`) give the same text.
+
+    Parameters
+    ----------
+    subject
+        What was judged.
+    column
+        The column.
+    observed
+        The new values.
+    band
+        The usual values.
+
+    Returns
+    -------
+    str
+        The new value, the usual value, the measure, where and the next step.
+    """
     usual = (
         "at training" if subject.model is not None and subject.kind != "prediction" else "usually"
     )
     return (
-        f"{_head(subject, column)}: {_values(judgement, new, reference, usual)} "
-        f"({_measure(judgement, threshold)}; {subject.where}); {_next_step(subject, column)}"
+        f"{_head(subject, column)}: {_values(observed, band, usual)} "
+        f"({_measure(observed, band)}; {subject.where}); {_next_step(subject, column)}"
     )
 
 

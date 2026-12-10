@@ -60,6 +60,7 @@ from lakana_core.projects.dag import build_graph, validate_project
 from lakana_core.projects.deploys import DeclaredConnections, DeployService, connection_issues
 from lakana_core.projects.diff import diff_manifests
 from lakana_core.projects.discovery import discover
+from lakana_core.projects.drift import drift_issues
 from lakana_core.projects.glossary import glossary_entries, parse_glossary
 from lakana_core.projects.health import health_issues
 from lakana_core.projects.health_checks import project_health_specs
@@ -1078,6 +1079,11 @@ def _deploy(
             + health_issues(
                 assets, _health_column_orders(session, key_provider, environment_name, assets)
             )
+            + [
+                i
+                for a in sorted(assets, key=lambda a: a.path)
+                for i in drift_issues(a, a.metadata.drift)
+            ]
             + translation_problems
             + glossary_problems
             + translation_issues(project, assets, translations, translatable)
