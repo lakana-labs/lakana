@@ -110,19 +110,21 @@ silver.orders  pending
 bronze.orders  succeeded  attempt 1/3  0.0s
 silver.orders  failed  attempt 1/3  1.0s  failed: check_blocked. Next: Read the failed checks with 'lakana runs show RUN_ID', fix the data or the check, then run again.
 Run 012bda68-6af7-4dc7-a3a8-17d6a1b7db40 failed
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ asset         ┃ status    ┃ attempt ┃ error                                                                          ┃
-┡━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ bronze.orders │ succeeded │ 1/3     │                                                                                │
-│ silver.orders │ failed    │ 1/3     │ Check `silver.orders/health_schema` failed: health signal schema fired at      │
-│               │           │         │ snapshot 5033228317085625887; `lakana table health silver.orders --env dev     │
-│               │           │         │ --signals` shows its usual band and new value to readers who may see them; fix │
-│               │           │         │ the data the asset reads, or let such data through with health: {schema: warn} │
-│               │           │         │ in the asset header (assets/silver/orders.sql). The table was set back to what │
-│               │           │         │ it was before this run, and nothing downstream was built. After a fix, deploy  │
-│               │           │         │ and run again; if the project did not change: `lakana runs resume              │
-│               │           │         │ 012bda68-6af7-4dc7-a3a8-17d6a1b7db40 --env dev`.                               │
-└───────────────┴───────────┴─────────┴────────────────────────────────────────────────────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ asset           ┃ status    ┃ attempt ┃ error                                                                        ┃
+┡━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ bronze.orders   │ succeeded │ 1/3     │                                                                              │
+│ bronze.payments │ succeeded │ 1/3     │                                                                              │
+│ silver.orders   │ failed    │ 1/3     │ Check `silver.orders/health_schema` failed: health signal schema fired at    │
+│                 │           │         │ snapshot 1025827076188612312; `lakana table health silver.orders --env dev   │
+│                 │           │         │ --signals` shows its usual band and new value to readers who may see them;   │
+│                 │           │         │ fix the data the asset reads, or let such data through with health: {schema: │
+│                 │           │         │ warn} in the asset header (assets/silver/orders.sql). The table was set back │
+│                 │           │         │ to what it was before this run, and nothing downstream was built. After a    │
+│                 │           │         │ fix, deploy and run again; if the project did not change: `lakana runs       │
+│                 │           │         │ resume c0b1a592-5b48-4fef-809e-515c5d36b0d1 --env dev`.                      │
+│ silver.payments │ succeeded │ 1/3     │                                                                              │
+└─────────────────┴───────────┴─────────┴──────────────────────────────────────────────────────────────────────────────┘
 Not shown: duration, rows. Use --output json to see them.
 
 silver.orders failed: check_blocked

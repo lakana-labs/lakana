@@ -255,7 +255,7 @@ def _note_of(world: World, dotted: str) -> tuple[uuid.UUID | None, uuid.UUID | N
 
 # One more than before #282: recording an attempt reads its write run's figures
 # (`_write_run_figures`) until the worker passes the figures it measured itself.
-_STATEMENTS = {False: 74, True: 153}
+_STATEMENTS = {False: 77, True: 157}
 """Statements of a task's own thread, by whether it has checks (measured before the note).
 
 Two of them look for the project's descriptions of the table the task creates. With checks, each
@@ -269,11 +269,14 @@ come with the table's health signals at its first snapshot (#340): the database'
 insert of the signal rows.
 
 The stored keys of the table list (#551) add 9, and with checks 21. Each refresh of the stored
-health word is 9: the table's type, its latest checks, the six reads of its current signals and
-the update of the word. The commit that gives the table data refreshes it once; with checks the
-recording of the check result does again, after locking the table row (one more). And each of the
-two check queries that read the table moves its `last_read_at` (one update each), after
-locking the table row on its own (one more each, whatever the update skips; #558)."""
+health word is 10: the table's type, its latest checks, the seven reads of its current signals
+(the seventh is `drift`, #341) and the update of the word. The commit that gives the table data
+refreshes it once; with checks the recording of the check result does again, after locking the
+table row (one more). And each of the two check queries that read the table moves its
+`last_read_at` (one update each), after locking the table row on its own (one more each, whatever
+the update skips; #558). After the outcome, two look for the drift profiles the task's commits
+queued (#341): the database's time and the select of the task run's own due markers, which finds
+none for a table without `drift:`."""
 
 
 def _statements_of(world: World, claimed: ClaimedTask) -> int:
