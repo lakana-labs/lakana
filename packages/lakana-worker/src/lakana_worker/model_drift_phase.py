@@ -1,0 +1,389 @@
+"""Profile a model's training sets, scoring sets and predictions for drift (#341).
+
+A Python task that trained or scored a model queues its profiles after its success is recorded
+(`ModelMarks`): one per training set of the version it stored, one per scoring set and version it
+scored, and one per run of a scoring asset whose `drift:` watches its predictions. The worker
+that ran the task profiles them right after (`lakana_worker.drift_phase.profile_own_markers`),
+and the housekeeping sweep takes what is left, as for a table's markers.
+
+Each read is the worker's own SQL, never the task's: the training or scoring set's
+point-in-time read, or the prediction table, read again as the run's principal with its grants,
+row filters and column masks, at the snapshots the task's own reads recorded or its write made
+(`lakana_worker.pipeline.prepare_pinned_read`). Task code cannot supply a profile, so it can
+neither hide nor forge drift. A feature of a table a policy restricted, for the training reads or
+for this read, is profiled as counts and nulls only, so no value of it is stored. Nothing here
+fails a task.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+import uuid
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from lakana_core.auth import PrincipalRef
+from lakana_core.config import QueryLimitsConfig
+from lakana_core.db import db_now
+from lakana_core.drift.profile import MAX_PROFILE_COLUMNS, Profile, kind_of
+from lakana_core.drift.queue import (
+    ScoringRead,
+    features_of,
+    finish_profile,
+    mark_scoring_due,
+    mark_training_due,
+    model_version,
+)
+from lakana_core.models import Environment, MlModelVersion, Principal, TaskRun
+from lakana_worker.executor import describe_query, execute_query
+from lakana_worker.pipeline import prepare_pinned_read
+from lakana_worker.profiles import ProfileRead, profile_sql, profiles_from_rows
+
+if TYPE_CHECKING:
+    from lakana_core.models import DriftProfile
+    from lakana_worker.tasks import RunEngine
+
+logger = logging.getLogger(__name__)
+
+PROFILE_DEADLINE_SECONDS = 120
+"""How long one model profile may take: describing the read and the query together."""
+NO_PRINCIPAL = "the run's principal is gone or deactivated; its reads cannot be repeated"
+
+
+def _principal(session: Session, principal_id: object) -> PrincipalRef:
+    """Read the principal a model's profile reads as.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal_id
+        The id the marker stores.
+
+    Returns
+    -------
+    PrincipalRef
+        The principal, with no run context: its own grants and policies apply.
+
+    Raises
+    ------
+    ValueError
+        When the principal is gone or deactivated (`NO_PRINCIPAL`).
+    """
+    row = session.get(Principal, uuid.UUID(str(principal_id)))
+    if row is None or not row.is_active:
+        raise ValueError(NO_PRINCIPAL)
+    return PrincipalRef(id=row.id, name=row.name, type=row.type)
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModelRead:
+    """What one model profile reads, from its marker.
+
+    Parameters
+    ----------
+    sql
+        The worker's own SQL.
+    pins
+        Each base table to the snapshot to read it at.
+    principal_id
+        The run's principal.
+    columns
+        The columns to profile, in order; `None` for every column the read gives but
+        `excluded`.
+    counts_only
+        Columns that get counts only whatever the read's policies.
+    restricted_columns
+        The columns to count only when a policy restricts some tables for this read.
+    excluded
+        Columns never profiled (a prediction table's own and segment columns).
+    segment_by
+        Columns whose values split the read into segments.
+    where
+        A condition on the read's rows, reading the variables in `variables`.
+    variables
+        Values the condition reads as DuckDB variables.
+    """
+
+    sql: str
+    pins: Mapping[str, int | None]
+    principal_id: object
+    columns: Sequence[str] | None
+    counts_only: Collection[str] = ()
+    restricted_columns: Callable[[frozenset[str]], Collection[str]] = lambda _tables: ()
+    excluded: Collection[str] = ()
+    segment_by: Sequence[str] = ()
+    where: str | None = None
+    variables: Mapping[str, object] = field(default_factory=dict)
+
+
+def read_profiles(
+    session: Session, engine: RunEngine, row: DriftProfile, read: ModelRead
+) -> tuple[ProfileRead, dict[tuple[Any, ...], Profile]]:
+    """Profile a model read, as its principal, at its pinned snapshots.
+
+    Parameters
+    ----------
+    session
+        Database session; read only.
+    engine
+        The run engine, for authorization, keys and the query limits.
+    row
+        The marker.
+    read
+        What to read.
+
+    Returns
+    -------
+    tuple
+        The profile's read (its columns as profiled) and the profile per segment (``()``
+        without segments).
+
+    Raises
+    ------
+    Exception
+        Whatever the principal, the read's resolution or its query raised;
+        `lakana_worker.profiles.TooManySegments` for too many segments.
+    """
+    until = time.monotonic() + PROFILE_DEADLINE_SECONDS
+    environment = session.execute(
+        select(Environment.name).where(Environment.id == row.environment_id)
+    ).scalar_one()
+    principal = _principal(session, read.principal_id)
+    pinned = prepare_pinned_read(
+        session,
+        environment,
+        principal,
+        read.sql,
+        engine.authz_factory(session),
+        engine.key_provider,
+        snapshots=read.pins,
+    )
+
+    def limits() -> QueryLimitsConfig:
+        """Give the query limits, with the time left of the profile.
+
+        Returns
+        -------
+        QueryLimitsConfig
+            The worker's limits, with a timeout of at most what is left.
+        """
+        left = max(1, int(until - time.monotonic()))
+        return engine.settings.limits.model_copy(
+            update={"timeout_seconds": min(engine.settings.limits.timeout_seconds, left)}
+        )
+
+    schema = describe_query(
+        pinned.sql,
+        pinned.parameters,
+        read_prefixes=pinned.read_prefixes,
+        spill=pinned.spill,
+        limits=limits(),
+    )
+    fields = {f.name.casefold(): f for f in schema}
+    skipped = {name.casefold() for name in (*read.excluded, *read.segment_by)}
+    wanted = (
+        [f.name for f in schema if f.name.casefold() not in skipped]
+        if read.columns is None
+        else [name for name in read.columns if name.casefold() in fields]
+    )
+    columns = [
+        (fields[name.casefold()].name, kind_of(str(fields[name.casefold()].type)))
+        for name in wanted
+    ][:MAX_PROFILE_COLUMNS]
+    hidden = {*read.counts_only, *read.restricted_columns(pinned.restricted)}
+    profiled = ProfileRead(
+        sql=pinned.sql,
+        columns=columns,
+        counts_only=frozenset(hidden),
+        segment_by=tuple(read.segment_by),
+        where=read.where,
+    )
+    sql, _ = profile_sql(profiled)
+    result = execute_query(
+        sql,
+        {**pinned.parameters, **read.variables},
+        read_prefixes=pinned.read_prefixes,
+        spill=pinned.spill,
+        limits=limits(),
+    )
+    rows = [tuple(item.values()) for item in result.to_pylist()]
+    return profiled, profiles_from_rows(profiled, rows)
+
+
+def _features_read(version: MlModelVersion, read: Mapping[str, Any]) -> ModelRead:
+    """Build the read of a training or scoring profile from its marker.
+
+    Parameters
+    ----------
+    version
+        The version.
+    read
+        The marker's read.
+
+    Returns
+    -------
+    ModelRead
+        The version's features, with those of a restricted table counted only.
+    """
+    pins = read.get("pins")
+    return ModelRead(
+        sql=str(read["sql"]),
+        pins=dict(pins) if isinstance(pins, Mapping) else {},
+        principal_id=read["principal_id"],
+        columns=[str(name) for name in read.get("columns") or ()],
+        counts_only=[str(name) for name in read.get("counts_only") or ()],
+        restricted_columns=lambda tables: features_of(version, tables),
+    )
+
+
+def handle_training(session: Session, engine: RunEngine, row: DriftProfile, attempt: int) -> None:
+    """Profile a version's training set and store it, frozen with the version.
+
+    Parameters
+    ----------
+    session
+        Database session; the caller commits.
+    engine
+        The run engine.
+    row
+        The claimed training marker.
+    attempt
+        The marker's attempts when it was claimed.
+    """
+    version = session.get(MlModelVersion, row.model_version_id)
+    assert version is not None  # nosec B101 -- the marker goes with its version
+    _, profiles = read_profiles(session, engine, row, _features_read(version, row.read or {}))
+    finish_profile(session, row, profiles[()], failed=False, now=db_now(session), attempt=attempt)
+
+
+def handle_model_marker(
+    session: Session, engine: RunEngine, row: DriftProfile, attempt: int
+) -> None:
+    """Profile one claimed model marker and record what it says; the caller commits.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    engine
+        The run engine.
+    row
+        The claimed marker: a training, scoring or predictions one.
+    attempt
+        The marker's attempts when it was claimed.
+
+    Raises
+    ------
+    Exception
+        Whatever the read raised; the caller tries again or fails the marker.
+    """
+    handle_training(session, engine, row, attempt)
+
+
+def fail_model_marker(
+    session: Session, row: DriftProfile, *, now: datetime, attempt: int, reason: str
+) -> None:
+    """Fail a model marker for good, if the claim is still held; the caller commits.
+
+    A failed training profile leaves the version usable: its scoring runs say
+    ``no_training_profile``.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    row
+        The marker.
+    now
+        The database's time.
+    attempt
+        The marker's attempts when it was claimed.
+    reason
+        Why it failed.
+    """
+    del reason
+    finish_profile(session, row, None, failed=True, now=now, attempt=attempt)
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModelMarks:
+    """The drift profiles a successful Python attempt queues, once its success is recorded.
+
+    Parameters
+    ----------
+    task_run_id
+        The attempt's task run.
+    principal_id
+        The run's principal.
+    environment
+        The environment's name.
+    model
+        The model the asset trains, for a model asset.
+    training
+        Each training set's parameter to the worker's own SQL, for a model asset.
+    scoring
+        The reads of the scoring sets, one per scoring set and version scored.
+    artifact_version
+        The version the attempt stored, for a model asset.
+    """
+
+    task_run_id: uuid.UUID
+    principal_id: uuid.UUID
+    environment: str
+    model: str | None = None
+    training: Mapping[str, str] = field(default_factory=dict)
+    scoring: Sequence[ScoringRead] = ()
+    artifact_version: int | None = None
+
+    def __call__(self, session: Session) -> None:
+        """Queue the profiles in their own transaction; never raises.
+
+        Parameters
+        ----------
+        session
+            Database session; committed, or rolled back on a failure, which is logged.
+        """
+        try:
+            session.rollback()
+            task_run = session.get(TaskRun, self.task_run_id)
+            assert task_run is not None  # nosec B101 -- the task run is being recorded
+            now = db_now(session)
+            rows: list[DriftProfile] = []
+            version = (
+                None
+                if self.model is None or self.artifact_version is None
+                else model_version(session, self.environment, self.model, self.artifact_version)
+            )
+            if version is not None and self.training:
+                rows += mark_training_due(
+                    session,
+                    version,
+                    task_run=task_run,
+                    principal_id=self.principal_id,
+                    reads=self.training,
+                    now=now,
+                )
+            rows += mark_scoring_due(
+                session,
+                task_run=task_run,
+                reads=self.scoring,
+                principal_id=self.principal_id,
+                now=now,
+            )
+            session.add_all(rows)
+            session.commit()
+        except Exception as exc:  # drift never fails a task
+            session.rollback()
+            logger.warning(
+                "The drift profiles of task run %s could not be queued (%s).",
+                self.task_run_id,
+                type(exc).__name__,
+                exc_info=True,
+            )

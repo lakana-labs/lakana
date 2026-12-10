@@ -2,20 +2,27 @@
 
 A commit of a table that opts into drift adds a due row in its own transaction
 (`mark_table_due`, called by `CatalogService.commit_table` and `_publish_table`), so the
-profile cannot be lost between the write and the worker. A worker claims due rows
-(`claim_due`): the worker that ran the writing task claims its own right after the task, and
-the housekeeping sweep claims whatever is left. A claim stamps the row (``claimed_at``) and
-counts an attempt; another worker takes a claimed row only once the claim is
-`CLAIM_SECONDS` old, which is how the marker of a worker that died is taken over. An attempt
-that fails keeps its claim, so the next one comes `CLAIM_SECONDS` later. After `MAX_ATTEMPTS`
-the row is ``failed`` (`finish_profile`). A worker writes a row only while it still holds the
-claim: `finish_profile` checks the attempts the claim counted.
+profile cannot be lost between the write and the worker. A model's task adds its rows in the
+transaction that records its success (`lakana_worker.drift_phase.model_markers`): one per
+training set of a trained version (`mark_training_due`), one per scored version and scoring set
+(`mark_scoring_due`), and one per run of a scoring asset whose `drift:` watches its predictions
+(`mark_predictions_due`). Each model row carries the read it needs: the worker's own SQL, the
+snapshots to read it at and the principal to read it as, never anything the task said.
+
+A worker claims due rows (`claim_due`): the worker that ran the writing task claims its own right
+after the task, and the housekeeping sweep claims whatever is left. A claim stamps the row
+(``claimed_at``) and counts an attempt; another worker takes a claimed row only once the claim is
+`CLAIM_SECONDS` old, which is how the marker of a worker that died is taken over. An attempt that
+fails keeps its claim, so the next one comes `CLAIM_SECONDS` later. After `MAX_ATTEMPTS` the row is
+``failed`` (`finish_profile`). A worker writes a row only while it still holds the claim:
+`finish_profile` checks the attempts the claim counted.
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from pyiceberg.table.snapshots import Operation, Snapshot
@@ -24,7 +31,20 @@ from sqlalchemy.orm import Session
 
 from lakana_core.db import rowcount
 from lakana_core.drift.profile import Profile
-from lakana_core.models import DriftProfile, Table
+from lakana_core.errors import ValidationError
+from lakana_core.identifiers import TableRef
+from lakana_core.models import (
+    DriftProfile,
+    Environment,
+    MlModelVersion,
+    QueryOrigin,
+    QueryRun,
+    QueryRunStatus,
+    Run,
+    Table,
+    TaskRun,
+    TaskToken,
+)
 from lakana_core.projects.drift import DriftConfig
 
 MAX_ATTEMPTS = 3
@@ -34,6 +54,15 @@ CLAIM_SECONDS = 600
 may take (`lakana_worker.drift_phase.PROFILE_DEADLINE_SECONDS`) and its write."""
 TABLE = "table"
 """The subject of a table's profile."""
+TRAINING = "training"
+"""The subject of a model version's training profile: one per training set, kept with it."""
+SCORING = "scoring"
+"""The subject of a scoring set's profile for one model version in one run."""
+PREDICTIONS = "predictions"
+"""The subject of a scoring asset's predictions: a run's marker, and one done row per model
+version and segment."""
+SUBJECTS = (TABLE, TRAINING, SCORING, PREDICTIONS)
+"""Every subject a worker claims."""
 DUE, DONE, FAILED = "due", "done", "failed"
 
 
@@ -136,7 +165,7 @@ def claim_due(
     limit: int,
     now: datetime,
     task_run_id: uuid.UUID | None = None,
-    subjects: Sequence[str] = (TABLE,),
+    subjects: Sequence[str] = SUBJECTS,
 ) -> list[DriftProfile]:
     """Claim due rows, oldest first, skipping those another worker holds.
 
@@ -268,3 +297,364 @@ def forget_references(session: Session, table_id: uuid.UUID) -> None:
         .values(reference=False)
         .execution_options(synchronize_session=False)
     )
+
+
+def model_features(version: MlModelVersion) -> list[str]:
+    """Name a model version's features, in its order.
+
+    Parameters
+    ----------
+    version
+        The version's record.
+
+    Returns
+    -------
+    list of str
+        The names its `features_json` gives.
+    """
+    return [
+        str(feature["name"])
+        for feature in version.features_json
+        if isinstance(feature, Mapping) and isinstance(feature.get("name"), str)
+    ]
+
+
+def features_of(version: MlModelVersion, tables: Collection[str]) -> list[str]:
+    """Name the features of a version that come from some tables.
+
+    A feature comes from the feature table whose columns, in the version's training record,
+    hold it; a feature no feature table holds comes from its training set's spine.
+
+    Parameters
+    ----------
+    version
+        The version's record.
+    tables
+        Dotted table names, such as those a policy restricted for a read.
+
+    Returns
+    -------
+    list of str
+        The features, in the version's order: every one when its source is unknown (a record
+        whose training sets cannot be read) and `tables` is not empty, failing closed.
+    """
+    features = model_features(version)
+    if not tables:
+        return []
+    named: dict[str, set[str]] = {}
+    spines: set[str] = set()
+    try:
+        for training in version.training_json:
+            spines.add(str(training["spine"]))
+            for table in training["tables"]:
+                for column in table["columns"]:
+                    named.setdefault(str(column).casefold(), set()).add(str(table["table"]))
+    except (KeyError, TypeError):
+        return features
+    wanted = set(tables)
+    return [feature for feature in features if (named.get(feature.casefold()) or spines) & wanted]
+
+
+def _environment_of(session: Session, task_run: TaskRun) -> uuid.UUID:
+    """Find the environment a task run's run ran in.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    task_run
+        The task run.
+
+    Returns
+    -------
+    uuid.UUID
+        The environment's id.
+    """
+    return session.execute(select(Run.environment_id).where(Run.id == task_run.run_id)).scalar_one()
+
+
+def _model_row(
+    *,
+    environment_id: uuid.UUID,
+    subject: str,
+    table_id: uuid.UUID,
+    task_run: TaskRun,
+    now: datetime,
+    read: dict[str, object],
+    model_version_id: uuid.UUID | None = None,
+    parameter: str | None = None,
+    snapshot_id: int | None = None,
+) -> DriftProfile:
+    """Build one due row of a model subject.
+
+    Parameters
+    ----------
+    environment_id
+        The environment.
+    subject
+        `TRAINING`, `SCORING` or `PREDICTIONS`.
+    table_id
+        The model's catalog row, or the prediction table's.
+    task_run
+        The task run that trained or scored; its worker profiles the row right after it.
+    now
+        The time, by the database's clock.
+    read
+        What the read needs.
+    model_version_id
+        The version, for a training or scoring profile.
+    parameter
+        The training or scoring set.
+    snapshot_id
+        The prediction table's snapshot the run wrote.
+
+    Returns
+    -------
+    DriftProfile
+        The row, not added.
+    """
+    return DriftProfile(
+        id=uuid.uuid4(),
+        environment_id=environment_id,
+        subject=subject,
+        table_id=table_id,
+        snapshot_id=snapshot_id,
+        model_version_id=model_version_id,
+        run_id=task_run.run_id,
+        task_run_id=task_run.id,
+        parameter=parameter,
+        read=read,
+        state=DUE,
+        attempts=0,
+        reference=False,
+        created_at=now,
+    )
+
+
+def mark_training_due(
+    session: Session,
+    version: MlModelVersion,
+    *,
+    task_run: TaskRun,
+    principal_id: uuid.UUID,
+    reads: Mapping[str, str],
+    now: datetime,
+) -> list[DriftProfile]:
+    """Queue the training profile of a version a model task has just stored.
+
+    Parameters
+    ----------
+    session
+        Database session; the rows are returned, not added.
+    version
+        The version's record.
+    task_run
+        The model task's task run.
+    principal_id
+        The run's principal: the profile reads as it, with its policies.
+    reads
+        Each training set's parameter to the worker's own SQL for it (from the task's prepared
+        inputs, never from the task).
+    now
+        The time, by the database's clock.
+
+    Returns
+    -------
+    list of DriftProfile
+        One due row per training set, in parameter order, pinned at the snapshots the version's
+        record says its reads saw (`MlModelVersion.inputs_json`). Its ``counts_only`` names the
+        features of a table a policy restricted for the training reads
+        (`MlModelVersion.restricted_json`); the profile adds those its own read restricts.
+    """
+    environment_id = _environment_of(session, task_run)
+    counts_only = features_of(version, version.restricted_json)
+    rows = []
+    for parameter, sql in sorted(reads.items()):
+        recorded = version.inputs_json.get(parameter)
+        snapshots = recorded.get("snapshots") if isinstance(recorded, Mapping) else None
+        rows.append(
+            _model_row(
+                environment_id=environment_id,
+                subject=TRAINING,
+                table_id=version.artifact_id,
+                task_run=task_run,
+                now=now,
+                model_version_id=version.id,
+                parameter=parameter,
+                read={
+                    "sql": sql,
+                    "pins": dict(snapshots) if isinstance(snapshots, Mapping) else {},
+                    "principal_id": str(principal_id),
+                    "columns": model_features(version),
+                    "counts_only": counts_only,
+                },
+            )
+        )
+    return rows
+
+
+@dataclass(frozen=True, kw_only=True)
+class ScoringRead:
+    """The read of one scoring set for one model version, as the worker built it.
+
+    Parameters
+    ----------
+    parameter
+        The scoring set's parameter.
+    model
+        The model's dotted name.
+    version
+        The version scored.
+    pointer
+        The pointer the run read the version by, when it named one.
+    sql
+        The worker's own SQL of the scoring set for that version.
+    drift
+        Whether the scoring set's feature drift is on (`lakana.scoring_set(drift=...)`).
+    """
+
+    parameter: str
+    model: str
+    version: int
+    pointer: str | None
+    sql: str
+    drift: bool = True
+
+
+def model_version(
+    session: Session, environment: str, model: str, version: int
+) -> MlModelVersion | None:
+    """Find the record of a model's version.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    environment
+        The environment's name.
+    model
+        The model's dotted name.
+    version
+        The version.
+
+    Returns
+    -------
+    MlModelVersion or None
+        The record; `None` for a model or version that has none.
+    """
+    # Imported here: the catalog imports this module.
+    from lakana_core.catalog.identity import resolve_table_id
+
+    try:
+        ref = TableRef.from_dotted(environment, model)
+    except ValidationError:
+        return None
+    artifact_id = resolve_table_id(session, environment, ref.namespace.joined(), ref.name)
+    if artifact_id is None:
+        return None
+    return session.scalar(
+        select(MlModelVersion).where(
+            MlModelVersion.artifact_id == artifact_id, MlModelVersion.version == version
+        )
+    )
+
+
+def _attempt_read(session: Session, task_run: TaskRun, sql: str) -> QueryRun | None:
+    """Find the read of a task's attempt that ran some SQL.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    task_run
+        The task run, at the attempt's claim.
+    sql
+        The SQL.
+
+    Returns
+    -------
+    QueryRun or None
+        The oldest succeeded read of the attempt with exactly that SQL; `None` when the task never
+        ran it.
+    """
+    return session.scalar(
+        select(QueryRun)
+        .join(TaskToken, TaskToken.id == QueryRun.task_token_id)
+        .where(
+            TaskToken.task_run_id == task_run.id,
+            TaskToken.claim == task_run.claim_count,
+            QueryRun.origin == QueryOrigin.TASK,
+            QueryRun.status == QueryRunStatus.SUCCEEDED,
+            QueryRun.write_mode.is_(None),
+            QueryRun.sql_text == sql,
+        )
+        .order_by(QueryRun.created_at, QueryRun.id)
+        .limit(1)
+    )
+
+
+def mark_scoring_due(
+    session: Session,
+    *,
+    task_run: TaskRun,
+    reads: Sequence[ScoringRead],
+    principal_id: uuid.UUID,
+    now: datetime,
+) -> list[DriftProfile]:
+    """Queue the scoring profile of each version and scoring set a scoring task read.
+
+    Parameters
+    ----------
+    session
+        Database session; the rows are returned, not added.
+    task_run
+        The scoring task's task run, at the claim of its successful attempt.
+    reads
+        The scoring sets' reads, one per scoring set and version scored.
+    principal_id
+        The run's principal.
+    now
+        The time, by the database's clock.
+
+    Returns
+    -------
+    list of DriftProfile
+        One due row per read whose scoring set's drift is on and whose version has a record.
+        Its pins are the snapshots of the attempt's read of exactly that SQL; `None` when the
+        task never ran it (judged ``no_metrics``, `NOT_READ`). Its ``counts_only`` names the
+        features of a table a policy restricted for the training reads or for that read.
+    """
+    environment_id = _environment_of(session, task_run)
+    environment = session.execute(
+        select(Environment.name).where(Environment.id == environment_id)
+    ).scalar_one()
+    rows = []
+    for read in reads:
+        if not read.drift:
+            continue
+        version = model_version(session, environment, read.model, read.version)
+        if version is None:
+            continue
+        ran = _attempt_read(session, task_run, read.sql)
+        restricted = {*version.restricted_json, *((ran.restricted_tables or []) if ran else [])}
+        rows.append(
+            _model_row(
+                environment_id=environment_id,
+                subject=SCORING,
+                table_id=version.artifact_id,
+                task_run=task_run,
+                now=now,
+                model_version_id=version.id,
+                parameter=read.parameter,
+                read={
+                    "sql": read.sql,
+                    "pins": None if ran is None else dict(ran.read_snapshots or {}),
+                    "principal_id": str(principal_id),
+                    "columns": model_features(version),
+                    "counts_only": features_of(version, sorted(restricted)),
+                    "model": read.model,
+                    "pointer": read.pointer,
+                },
+            )
+        )
+    return rows

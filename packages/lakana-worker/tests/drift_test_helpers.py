@@ -9,10 +9,21 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from task_run_helpers import World, _claim, _engine, _entry, _start, _task
 
-from lakana_core.models import DriftProfile, Table, TableHealthSignal, TaskStatus
+from lakana_core.catalog.metadata import read_metadata
+from lakana_core.models import (
+    ArtifactVersion,
+    DriftProfile,
+    MlModelVersion,
+    Table,
+    TableHealthSignal,
+    TableType,
+    TaskStatus,
+)
 from lakana_core.projects.drift import DriftConfig, entry_drift
 from lakana_core.runs.selection import Selection
 from lakana_core.runs.store import scheduler_tick
+from lakana_core.storage.resolver import StorageResolver
+from lakana_worker.model_drift_phase import ModelMarks
 from lakana_worker.tasks import run_claimed
 
 _ROWS = "SELECT range AS id, ((range % 97) * {scale})::DOUBLE AS amount FROM range(1000)"
@@ -117,3 +128,118 @@ def _profiles(session: Session) -> list[DriftProfile]:
         The rows.
     """
     return list(session.scalars(select(DriftProfile).order_by(DriftProfile.created_at)))
+
+
+TRAINING_SQL = "SELECT id, amount FROM silver.clean"
+"""The worker's own SQL of `silver.m`'s training set in these tests."""
+
+
+def _clean_snapshot(session: Session) -> int:
+    """Read the current snapshot of `silver.clean`.
+
+    Parameters
+    ----------
+    session
+        Database session.
+
+    Returns
+    -------
+    int
+        Its id.
+    """
+    table = session.scalars(select(Table).where(Table.name == "clean")).one()
+    storage = StorageResolver(session).for_environment("dev")
+    assert table.metadata_location is not None
+    snapshot = read_metadata(storage.file_io, table.metadata_location).current_snapshot()
+    assert snapshot is not None
+    return snapshot.snapshot_id
+
+
+def _trained(
+    world: World,
+    task_run_id: uuid.UUID,
+    *,
+    restricted: tuple[str, ...] = (),
+    features: tuple[str, ...] = ("amount",),
+) -> ModelMarks:
+    """Store version 1 of `silver.m`, trained on `silver.clean` as it is now.
+
+    Parameters
+    ----------
+    world
+        The world.
+    task_run_id
+        The task run that stands for the training attempt.
+    restricted
+        The tables a policy restricted for its training reads.
+    features
+        The record's features.
+
+    Returns
+    -------
+    ModelMarks
+        What the attempt's success queues: the training set's profile.
+    """
+    with world.session() as session:
+        clean = session.scalars(select(Table).where(Table.name == "clean")).one()
+        snapshot = _clean_snapshot(session)
+        model = Table(
+            id=uuid.uuid4(),
+            namespace_id=clean.namespace_id,
+            name="m",
+            table_type=TableType.ARTIFACT,
+        )
+        session.add(model)
+        session.flush()
+        now = datetime.now(UTC)
+        version = ArtifactVersion(
+            id=uuid.uuid4(),
+            artifact_id=model.id,
+            version=1,
+            manifest_sha256="0" * 64,
+            manifest_json={},
+            size_bytes=1,
+            file_count=1,
+            is_directory=False,
+            created_at=now,
+        )
+        session.add(version)
+        session.flush()
+        session.add(
+            MlModelVersion(
+                id=uuid.uuid4(),
+                artifact_version_id=version.id,
+                artifact_id=model.id,
+                version=1,
+                format="skops",
+                runs_code=False,
+                library=None,
+                library_version=None,
+                model_class=None,
+                features_json=[{"name": name, "type": None} for name in features],
+                training_json=[
+                    {"parameter": "train", "spine": "silver.clean", "time": "t", "tables": []}
+                ],
+                inputs_json={
+                    "train": {
+                        "name": "silver.clean",
+                        "kind": "training_set",
+                        "snapshots": {"silver.clean": snapshot},
+                        "version": None,
+                    }
+                },
+                restricted_json=list(restricted),
+                params_json={},
+                metrics_json={},
+                created_at=now,
+            )
+        )
+        session.commit()
+    return ModelMarks(
+        task_run_id=task_run_id,
+        principal_id=world.admin.id,
+        environment="dev",
+        model="silver.m",
+        training={"train": TRAINING_SQL},
+        artifact_version=1,
+    )

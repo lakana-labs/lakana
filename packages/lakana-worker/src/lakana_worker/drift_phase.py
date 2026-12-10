@@ -63,6 +63,8 @@ from lakana_core.storage.resolver import (
     table_root_from_metadata_location,
 )
 from lakana_worker.executor import QueryTimeout, execute_query
+from lakana_worker.model_drift_phase import fail_model_marker, handle_model_marker
+from lakana_worker.pipeline import snapshot_ancestors
 from lakana_worker.profiles import ProfileRead, profile_sql, profiles_from_rows
 
 if TYPE_CHECKING:
@@ -132,28 +134,6 @@ def _nested(session: Session, table: Table, environment_id: uuid.UUID, location:
         and (other := table_root_from_metadata_location(metadata_location)) is not None
     ]
     return nested_locations_within(location, others)
-
-
-def _ancestors(metadata: TableMetadata) -> set[int]:
-    """List the snapshots the table's current data descends from.
-
-    Parameters
-    ----------
-    metadata
-        The table's metadata.
-
-    Returns
-    -------
-    set of int
-        The current snapshot and its known parents.
-    """
-    found: set[int] = set()
-    current = metadata.current_snapshot_id
-    while current is not None and current not in found:
-        found.add(current)
-        snapshot = metadata.snapshot_by_id(current)
-        current = None if snapshot is None else snapshot.parent_snapshot_id
-    return found
 
 
 def _profile_snapshot(
@@ -299,7 +279,7 @@ def run_profile(
     storage = _storage(session, engine, row.environment_id)
     metadata = read_metadata(storage.file_io, table.metadata_location)
     snapshot = metadata.snapshot_by_id(row.snapshot_id) if row.snapshot_id is not None else None
-    if snapshot is None or snapshot.snapshot_id not in _ancestors(metadata):
+    if snapshot is None or snapshot.snapshot_id not in snapshot_ancestors(metadata):
         return None
 
     def profile_of(target: Snapshot) -> Profile:
@@ -394,7 +374,7 @@ def _keep_reference_time(
 def _fail(
     session: Session, row: DriftProfile, now: datetime, attempt: int, reason: str = ERROR
 ) -> None:
-    """Fail a marker for good, with its table-level ``no_metrics`` row, if the claim is still held.
+    """Fail a marker for good, with its ``no_metrics`` rows, if the claim is still held.
 
     Parameters
     ----------
@@ -409,6 +389,9 @@ def _fail(
     reason
         Why: `UNREADABLE` when the last attempt ran out of time, else `ERROR`.
     """
+    if row.subject != TABLE:
+        fail_model_marker(session, row, now=now, attempt=attempt, reason=reason)
+        return
     table = session.get(Table, row.table_id)
     if not finish_profile(session, row, None, failed=True, now=now, attempt=attempt):
         return
@@ -446,6 +429,10 @@ def handle_marker(session: Session, engine: RunEngine, row: DriftProfile) -> boo
         session.commit()
         return True
     try:
+        if row.subject != TABLE:
+            handle_model_marker(session, engine, row, attempt)
+            session.commit()
+            return True
         profile = run_profile(session, engine, row)
         now = db_now(session)
         table = session.get(Table, row.table_id)

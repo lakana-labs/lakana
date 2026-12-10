@@ -326,6 +326,9 @@ class ScoringSetRead:
     columns: tuple[str, ...]
     versions: Mapping[int, ScoringSetRead] = field(default_factory=dict)
     """The read of each version the model input's pointers name, when it names pointers."""
+    drift: bool = True
+    """Whether the worker profiles it for feature drift (`lakana.scoring_set(drift=...)`); never
+    sent to the harness."""
 
 
 @dataclass(frozen=True)

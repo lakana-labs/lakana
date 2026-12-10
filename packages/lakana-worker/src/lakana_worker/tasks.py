@@ -1297,6 +1297,7 @@ def _run_claimed(
             ).scalar_one_or_none()
             checked = claimed.has_checks or claimed.kind == SOURCE_CHECK
             drift = False
+            marks = None
             try:
                 if claimed.setting_back:
                     # The task's worker was lost after it may have written its table: nothing
@@ -1315,6 +1316,7 @@ def _run_claimed(
                     )
                     # Read now: the check phase builds an outcome of its own.
                     drift = outcome is not None and outcome.drift
+                    marks = None if outcome is None else outcome.drift_marks
             finally:
                 keeper.stop()
             if outcome is None or keeper.lost:
@@ -1357,9 +1359,14 @@ def _run_claimed(
                     else outcome.snapshot_id,
                 )
             _finish(session, engine, claimed, outcome)
-            if outcome.kind is None and drift:
+            if outcome.kind is None and marks is not None:
+                # A model's profiles are queued once the success is recorded (#341): never with
+                # a failure, and never failing the recorded task.
+                marks(session)
+            if outcome.kind is None and (drift or marks is not None):
                 # Outside the lease, which `_finish` ended; never fails the recorded task. A task
-                # of an asset without `drift:` queued nothing and pays nothing here.
+                # of an asset without `drift:` and without a model queued nothing and pays
+                # nothing here.
                 profile_own_markers(session, engine, claimed.task_run_id)
     finally:
         keeper.stop()

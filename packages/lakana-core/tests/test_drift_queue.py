@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pyarrow as pa
 import pytest
-from core_test_helpers import python_task_run
+from core_test_helpers import python_task_run, stored_model_version
 from health_test_helpers import (
     _ORDERS,
     _deployed,
@@ -27,13 +27,16 @@ from lakana_core.catalog.service import CatalogService
 from lakana_core.drift.profile import ColumnProfile, Profile
 from lakana_core.drift.queue import (
     CLAIM_SECONDS,
+    TRAINING,
     claim_due,
+    features_of,
     finish_profile,
     forget_references,
     mark_table_due,
+    mark_training_due,
 )
 from lakana_core.identifiers import NamespacePath, TableRef
-from lakana_core.models import DriftProfile, Table, WriteMode
+from lakana_core.models import DriftProfile, MlModelVersion, Table, WriteMode
 from lakana_core.projects.drift import DriftConfig, entry_drift
 
 _NOW = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
@@ -294,3 +297,80 @@ def test_a_table_created_with_rows_by_its_run_queues_its_first_profile(
     table = session.get(Table, marker.table_id)
     assert table is not None and table.name == "payments"
     assert (marker.state, marker.task_run_id) == ("due", task.id)
+
+
+def _version(session: Session, *, restricted: list[str] | None = None) -> MlModelVersion:
+    """Store version 1 of `gold.m`, trained from `gold.s` with features of `gold.f`.
+
+    Parameters
+    ----------
+    session
+        Database session; committed.
+    restricted
+        The tables a policy restricted for its training reads.
+
+    Returns
+    -------
+    MlModelVersion
+        The record, with the snapshots its reads saw.
+    """
+    artifact_id = stored_model_version(
+        session, "dev", "gold.m", 1, features=("revenue", "tenure_days")
+    )
+    version = session.scalars(
+        select(MlModelVersion).where(MlModelVersion.artifact_id == artifact_id)
+    ).one()
+    version.inputs_json = {
+        "train": {
+            "name": "gold.s",
+            "kind": "training_set",
+            "snapshots": {"gold.s": 11, "gold.f": 12},
+            "version": None,
+        }
+    }
+    version.restricted_json = restricted or []
+    session.commit()
+    return version
+
+
+def test_a_trained_version_gets_its_training_profile(
+    catalog: CatalogService, session: Session, principal: PrincipalRef
+) -> None:
+    """One due row per training set, pinned at the record's snapshots, as the run's principal."""
+    version = _version(session)
+    task = python_task_run(session, principal.id, asset="gold.m")
+    sql = "SELECT * FROM gold.s"
+    (row,) = mark_training_due(
+        session, version, task_run=task, principal_id=principal.id, reads={"train": sql}, now=_NOW
+    )
+    assert (row.subject, row.state, row.parameter) == (TRAINING, "due", "train")
+    assert (row.table_id, row.model_version_id) == (version.artifact_id, version.id)
+    assert (row.run_id, row.task_run_id) == (task.run_id, task.id)
+    assert row.read == {
+        "sql": sql,
+        "pins": {"gold.s": 11, "gold.f": 12},
+        "principal_id": str(principal.id),
+        "columns": ["revenue", "tenure_days"],
+        "counts_only": [],
+    }
+    unread = mark_training_due(
+        session, version, task_run=task, principal_id=principal.id, reads={"other": sql}, now=_NOW
+    )
+    assert unread[0].read is not None and unread[0].read["pins"] == {}
+
+
+def test_features_of_a_restricted_table_are_counts_only(
+    catalog: CatalogService, session: Session, principal: PrincipalRef
+) -> None:
+    """A policy on a feature table hides its features; one on the spine hides the spine's."""
+    task = python_task_run(session, principal.id, asset="gold.m")
+    version = _version(session, restricted=["gold.f"])
+    (row,) = mark_training_due(
+        session, version, task_run=task, principal_id=principal.id, reads={"train": "S"}, now=_NOW
+    )
+    assert row.read is not None and row.read["counts_only"] == ["revenue"]
+    assert features_of(version, ["gold.s"]) == ["tenure_days"]
+    assert features_of(version, ["gold.s", "gold.f"]) == ["revenue", "tenure_days"]
+    assert features_of(version, []) == []
+    version.training_json = [{"spine": "gold.s"}]
+    assert features_of(version, ["gold.x"]) == ["revenue", "tenure_days"]

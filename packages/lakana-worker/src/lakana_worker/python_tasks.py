@@ -66,6 +66,7 @@ from lakana_core.catalog.writes import SnapshotPin, target_changed_message
 from lakana_core.connections.endpoints import MOUNT_KINDS, PROXY_KINDS, endpoints
 from lakana_core.connections.fetch import connection_secret
 from lakana_core.connections.kinds import ConnectionKind
+from lakana_core.drift.queue import ScoringRead
 from lakana_core.errors import (
     ConflictError,
     LakanaError,
@@ -163,6 +164,7 @@ from lakana_worker.launcher.requests import (
     RELAY_PORTS,
 )
 from lakana_worker.launcher_client import LogSinkFailed
+from lakana_worker.model_drift_phase import ModelMarks
 from lakana_worker.processes import (
     CappedSink,
     UnsafeDirectory,
@@ -1436,6 +1438,65 @@ def _refuse_if_stopped(session: Session, keeper: LeaseKeeper, run_id: uuid.UUID)
         raise TaskFailure(stop[0], _stop_text(stop), stop_code(stop[0]))
 
 
+def _model_marks(
+    claimed: ClaimedTask, prepared: _Prepared, version: int | None = None
+) -> ModelMarks | None:
+    """Build what queues a successful attempt's model drift profiles (#341), if it has any.
+
+    A model asset profiles each training set of the version it stored; an asset with scoring
+    sets profiles each scoring set for each version it scored. Only the worker's own SQL is
+    named, never anything the task sent.
+
+    Parameters
+    ----------
+    claimed
+        The claim.
+    prepared
+        The prepared attempt.
+    version
+        The version a model asset stored.
+
+    Returns
+    -------
+    ModelMarks or None
+        `None` when the attempt neither trained nor scored a model.
+    """
+    training = (
+        {parameter: read.sql for parameter, read in prepared.training_sets.items()}
+        if prepared.output == "model" and version is not None
+        else {}
+    )
+    scoring: list[ScoringRead] = []
+    for parameter, read in prepared.scoring_sets.items():
+        model = prepared.inputs.get(read.model)
+        pointed = {item.version: item.pointer for item in prepared.models.get(read.model, ())}
+        loaded = prepared.input_versions.get(read.model)
+        by_version = dict(read.versions) or ({} if loaded is None else {loaded: read})
+        scoring += [
+            ScoringRead(
+                parameter=parameter,
+                model=model,
+                version=number,
+                pointer=pointed.get(number),
+                sql=each.sql,
+                drift=read.drift,
+            )
+            for number, each in sorted(by_version.items())
+            if model is not None
+        ]
+    if not training and not scoring:
+        return None
+    return ModelMarks(
+        task_run_id=claimed.task_run_id,
+        principal_id=prepared.principal.id,
+        environment=prepared.environment,
+        model=prepared.ref.dotted() if training else None,
+        training=training,
+        scoring=tuple(scoring),
+        artifact_version=version if training else None,
+    )
+
+
 def local_root_dir(ingestion_roots: Mapping[str, str], root: str, connection: str) -> str:
     """Find the directory of an ingestion root under the local runner.
 
@@ -1799,6 +1860,7 @@ class PythonRuntime:
             wrote_nothing: bool = False,
             error_type: str | None = None,
             failure_connection: str | None = None,
+            drift_marks: Callable[[Session], None] | None = None,
         ) -> TaskOutcome:
             """Build the outcome, with the output captured so far.
 
@@ -1830,6 +1892,8 @@ class PythonRuntime:
                 The exception class name the harness recorded for a failure.
             failure_connection
                 The declared connection the failure concerns.
+            drift_marks
+                Queues a successful attempt's model drift profiles (`_model_marks`).
 
             Returns
             -------
@@ -1854,6 +1918,7 @@ class PythonRuntime:
                 error_type=error_type,
                 failure_connection=failure_connection,
                 wrote_nothing=wrote_nothing,
+                drift_marks=drift_marks,
             )
 
         try:
@@ -2176,7 +2241,12 @@ class PythonRuntime:
             )
             session.rollback()
             if version is not None:
-                return ended(None, None, artifact_version=version)
+                return ended(
+                    None,
+                    None,
+                    artifact_version=version,
+                    drift_marks=_model_marks(claimed, prepared, version),
+                )
         elif outcome.succeeded:
             try:
                 after = self._target_state(session, engine, prepared)
@@ -2220,6 +2290,7 @@ class PythonRuntime:
                         if before.kept and not claimed.has_checks
                         else None
                     ),
+                    drift_marks=_model_marks(claimed, prepared),
                 )
             if after == before and nothing_new:
                 # Nothing new since the last run: an append, merge or history write that writes
@@ -3240,7 +3311,9 @@ class PythonRuntime:
             raise TaskFailure(FailureKind.PERMANENT, str(exc), FailureCode.QUERY_INVALID) from exc
         names = [str(feature.get("name")) for feature in record.features_json]
         tables = tuple(sorted({scoring.spine, *placed}))
-        return ScoringSetRead(sql, tables, scoring.model_parameter, tuple(names))
+        return ScoringSetRead(
+            sql, tables, scoring.model_parameter, tuple(names), drift=scoring.drift
+        )
 
     @staticmethod
     def _bad_inputs(asset: str) -> str:

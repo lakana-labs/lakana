@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import time
 import uuid
@@ -9,22 +10,40 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from drift_test_helpers import _load, _older, _opt_in, _profiles, _signals
+from drift_test_helpers import (
+    _clean_snapshot,
+    _load,
+    _older,
+    _opt_in,
+    _profiles,
+    _signals,
+    _trained,
+)
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 from task_run_helpers import World, _claim, _engine, _entry, _start, _task
 
 import lakana_core.catalog.field_ids as field_ids
 import lakana_worker.drift_phase as drift_phase
+import lakana_worker.model_drift_phase as model_drift_phase
 import lakana_worker.tasks as tasks_module
 from lakana_core.catalog.metadata import read_metadata
-from lakana_core.drift.profile import Profile
-from lakana_core.drift.queue import CLAIM_SECONDS, MAX_ATTEMPTS, claim_due
-from lakana_core.models import DriftProfile, Table, TableHealthSignal, TaskStatus
+from lakana_core.drift.profile import Profile, parse_profile
+from lakana_core.drift.queue import CLAIM_SECONDS, MAX_ATTEMPTS, TRAINING, claim_due, model_version
+from lakana_core.errors import ValidationError
+from lakana_core.models import (
+    DriftProfile,
+    MlModelVersion,
+    Table,
+    TableHealthSignal,
+    TaskStatus,
+)
 from lakana_core.projects.drift import DriftConfig, entry_drift
 from lakana_core.runs.selection import Selection
 from lakana_core.storage.resolver import StorageResolver
+from lakana_worker.drift_phase import profile_own_markers
 from lakana_worker.drift_sweep import sweep_drift
+from lakana_worker.pipeline import PinnedRead, _pinned_snapshot, prepare_pinned_read
 from lakana_worker.tasks import run_claimed
 
 
@@ -516,3 +535,139 @@ def test_a_listing_out_of_time_is_unreadable(world: World, monkeypatch: pytest.M
             select(TableHealthSignal).where(TableHealthSignal.signal == "drift")
         ).all()
         assert row.observed is not None and row.observed["reason"] == "unreadable"
+
+
+def _training(world: World) -> DriftProfile:
+    """Read `silver.m`'s one training profile.
+
+    Parameters
+    ----------
+    world
+        The world.
+
+    Returns
+    -------
+    DriftProfile
+        The row.
+    """
+    with world.session() as session:
+        return session.scalars(select(DriftProfile).where(DriftProfile.subject == TRAINING)).one()
+
+
+def _queue_and_profile(world: World, marks: model_drift_phase.ModelMarks) -> None:
+    """Queue a successful training attempt's profiles and profile them, as its worker does.
+
+    Parameters
+    ----------
+    world
+        The world.
+    marks
+        What the attempt queues.
+    """
+    with world.session() as session:
+        marks(session)
+        profile_own_markers(session, _engine(world), marks.task_run_id)
+
+
+def test_a_trained_version_gets_its_training_profile(world: World) -> None:
+    """The worker reads the training set again, as the run's principal, and stores its profile."""
+    _queue_and_profile(world, _trained(world, _load(world)))
+    row = _training(world)
+    assert (row.state, row.parameter, row.attempts, row.read) == ("done", "train", 1, None)
+    profile = parse_profile(row.profile)
+    assert profile.rows == 1000
+    (amount,) = profile.columns
+    assert (amount.name, amount.kind, amount.counts_only) == ("amount", "number", False)
+    assert amount.quantiles is not None and amount.quantiles[-1] == pytest.approx(96.0)
+
+
+def test_the_profile_is_read_at_the_recorded_snapshots(world: World) -> None:
+    """A write after training changes nothing: the read is pinned at the training's snapshots."""
+    marks = _trained(world, _load(world))
+    _load(world, scale=10.0)
+    _queue_and_profile(world, marks)
+    (amount,) = parse_profile(_training(world).profile).columns
+    assert amount.quantiles is not None and amount.quantiles[-1] == pytest.approx(96.0)
+
+
+def test_features_of_a_restricted_table_are_counts_only(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A table restricted for the training reads, or for the profile's read, keeps no values."""
+    marks = _trained(world, _load(world), restricted=("silver.clean",))
+    _queue_and_profile(world, marks)
+    expected = (True, None, 1000, 0)
+    (amount,) = parse_profile(_training(world).profile).columns
+    assert (amount.counts_only, amount.quantiles, amount.rows, amount.nulls) == expected
+    with world.session() as session:
+        session.execute(delete(DriftProfile))
+        session.execute(update(MlModelVersion).values(restricted_json=[]))
+        session.commit()
+
+    def restricted(*args: object, **kwargs: object) -> PinnedRead:
+        read = prepare_pinned_read(*args, **kwargs)  # ty: ignore[invalid-argument-type]
+        return dataclasses.replace(read, restricted=frozenset({"silver.clean"}))
+
+    monkeypatch.setattr(model_drift_phase, "prepare_pinned_read", restricted)
+    _queue_and_profile(world, marks)
+    (amount,) = parse_profile(_training(world).profile).columns
+    assert (amount.counts_only, amount.quantiles, amount.rows, amount.nulls) == expected
+
+
+def test_a_failed_training_profile_leaves_the_version_usable(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A profile that fails three times is failed; the version stays as it was."""
+    monkeypatch.setattr(model_drift_phase, "execute_query", _raise)
+    _queue_and_profile(world, _trained(world, _load(world)))
+    engine = _engine(world)
+    for _ in range(MAX_ATTEMPTS - 1):
+        with world.session() as session:
+            session.execute(
+                update(DriftProfile).values(
+                    claimed_at=datetime.now(UTC) - timedelta(seconds=CLAIM_SECONDS + 5)
+                )
+            )
+            session.commit()
+            assert sweep_drift(session, engine, should_stop=lambda: False) in (0, 1)
+    row = _training(world)
+    assert (row.state, row.attempts, row.profile, row.read) == ("failed", MAX_ATTEMPTS, None, None)
+    with world.session() as session:
+        version = model_version(session, "dev", "silver.m", 1)
+        assert version is not None and version.features_json == [{"name": "amount", "type": None}]
+
+
+def test_queueing_a_models_profiles_never_raises(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure to queue is logged and rolled back; the recorded task stays as it is."""
+    marks = _trained(world, _load(world))
+    monkeypatch.setattr(model_drift_phase, "mark_training_due", _raise)
+    with world.session() as session:
+        marks(session)
+        assert _profiles(session) == []
+
+
+def test_a_pinned_read_reads_only_a_recorded_snapshot_still_in_the_history(world: World) -> None:
+    """An earlier snapshot is read; a table not recorded, or a snapshot gone, is refused."""
+    _load(world)
+    with world.session() as session:
+        first = _clean_snapshot(session)
+    _load(world)
+    with world.session() as session:
+        table = session.scalars(select(Table).where(Table.name == "clean")).one()
+        assert table.metadata_location is not None
+        storage = StorageResolver(session).for_environment("dev")
+        metadata = read_metadata(storage.file_io, table.metadata_location)
+    assert _pinned_snapshot("silver.clean", metadata, {"silver.clean": first}) == first
+    assert _pinned_snapshot("silver.clean", metadata, {"silver.clean": None}) is None
+    with pytest.raises(ValidationError) as caught:
+        _pinned_snapshot("silver.clean", metadata, {})
+    assert str(caught.value) == (
+        "silver.clean was not read at a recorded snapshot; a pinned read cannot read it"
+    )
+    with pytest.raises(ValidationError) as caught:
+        _pinned_snapshot("silver.clean", metadata, {"silver.clean": 404})
+    assert str(caught.value) == (
+        "snapshot 404 of silver.clean is no longer in the table's history; it cannot be read again"
+    )
