@@ -300,7 +300,7 @@ def _union_parts(text: str) -> list[str]:
     return [*parts, text[start:].strip()]
 
 
-def _sdk_default(default: object) -> str:
+def sdk_default(default: object) -> str:
     """Write a parameter's default.
 
     Parameters
@@ -371,7 +371,7 @@ def format_signature(call: str, func: Callable[..., Any], *, bound: bool) -> str
             ),
             default=param.empty
             if param.default is param.empty
-            else _Shown(_sdk_default(param.default)),
+            else _Shown(sdk_default(param.default)),
         )
         for param in _parameters(func, bound=bound)
     ]
@@ -387,7 +387,7 @@ def format_signature(call: str, func: Callable[..., Any], *, bound: bool) -> str
     return call + str(shown)
 
 
-def _members(cls: type) -> list[tuple[str, str, Callable[..., Any]]]:
+def members(cls: type) -> list[tuple[str, str, Callable[..., Any]]]:
     """List the public methods and properties a class defines, in definition order.
 
     Parameters
@@ -467,7 +467,7 @@ def _sdk_param_table(func: Callable[..., Any], doc: NumpyDoc, *, bound: bool) ->
         elif param.default is param.empty:
             default = "required"
         else:
-            default = f"`{_sdk_default(param.default)}`"
+            default = f"`{sdk_default(param.default)}`"
         kind = _annotation_text(
             param.annotation, getattr(func, "__globals__", {}), default=param.default
         )
@@ -741,7 +741,7 @@ def _named_classes(func: Callable[..., Any]) -> list[type]:
     ]
 
 
-def _fields(cls: type) -> list[dataclasses.Field[Any]]:
+def fields_of(cls: type) -> list[dataclasses.Field[Any]]:
     """List the fields of a data class.
 
     Parameters
@@ -811,8 +811,8 @@ def data_classes(start: Sequence[type], *, home: str, documented: Collection[typ
             continue
         found[cls] = None
         namespace = _namespace(cls)
-        queue += [c for f in _fields(cls) for c in _classes_in(f.type, namespace)]
-        queue += [c for _, _, func in _members(cls) for c in _named_classes(func)]
+        queue += [c for f in fields_of(cls) for c in _classes_in(f.type, namespace)]
+        queue += [c for _, _, func in members(cls) for c in _named_classes(func)]
     names: dict[str, type] = {}
     for cls in found:
         other = names.setdefault(cls.__name__, cls)
@@ -878,7 +878,7 @@ def _render_data_class(
     if issubclass(cls, enum.Enum):
         values = ", ".join(f"`{member.value!r}`" for member in cls)
         lines += [f"Values: {values}", ""]
-    fields = _fields(cls)
+    fields = fields_of(cls)
     if fields:
         described = {
             entry.name: entry.text
@@ -895,9 +895,103 @@ def _render_data_class(
             text = described.get(f.name) or NOT_DOCUMENTED
             lines.append(f"| `{f.name}` | {cell(f'`{kind}`')} | {cell(escape_text(text))} |")
         lines.append("")
-    for name, kind, func in _members(cls):
+    for name, kind, func in members(cls):
         lines += _render_member(f"{cls.__name__}.{name}", kind, func, package, 3)
     return lines
+
+
+@dataclass(frozen=True)
+class SdkApi:
+    """What the SDK reference documents: the public API of the SDK.
+
+    Parameters
+    ----------
+    exported
+        Each name the package exports and what it names, in ``__all__``'s order.
+    public
+        The exported classes, by their exported name.
+    errors
+        The exported errors and their names.
+    functions
+        The exported functions and their names, by the page of their module.
+    modules
+        The client's resources, by the page of their module; a resource's own resources
+        (``models.versions``) follow it.
+    attributes
+        The client's annotated attributes that are no resources.
+    classes
+        The data classes: every class the documented signatures and fields name that has no
+        page of its own, sorted by name.
+    """
+
+    exported: list[tuple[str, Any]]
+    public: dict[type, str]
+    errors: list[tuple[str, type]]
+    functions: dict[str, list[tuple[str, Callable[..., Any]]]]
+    modules: dict[str, list[SdkResource]]
+    attributes: list[ClientAttribute]
+    classes: list[type]
+
+
+def sdk_api(package: types.ModuleType, client_cls: type, resources_package: str) -> SdkApi:
+    """Find what the SDK reference documents, which is what the SDK promises (D1).
+
+    Parameters
+    ----------
+    package
+        The SDK package; its ``__all__`` is what it exports.
+    client_cls
+        The client class, one of the exports.
+    resources_package
+        The dotted name of the package of the resource classes.
+
+    Returns
+    -------
+    SdkApi
+        The exports, the client's resources and attributes, and the data classes.
+    """
+    exported = [(name, getattr(package, name)) for name in package.__all__]
+    public = {obj: name for name, obj in exported if isinstance(obj, type)}
+    errors = [(n, o) for n, o in exported if isinstance(o, type) and issubclass(o, BaseException)]
+    functions: dict[str, list[tuple[str, Callable[..., Any]]]] = {}
+    for name, obj in exported:
+        if inspect.isfunction(obj):
+            functions.setdefault(sdk_stem(obj.__module__), []).append((name, obj))
+    modules: dict[str, list[SdkResource]] = {}
+    for resource in client_resources(client_cls, resources_package):
+        page = modules.setdefault(sdk_stem(resource.cls.__module__), [])
+        page.append(resource)
+        # A resource's own resources (`client.models.versions`) follow it on its page.
+        page += [
+            SdkResource(f"{resource.attribute}.{sub.attribute}", sub.cls, sub.note)
+            for sub in client_resources(resource.cls, resources_package)
+        ]
+
+    attributes = client_attributes(client_cls)
+    client_namespace = vars(sys.modules[client_cls.__module__])
+    named = [
+        *(o for _, o in exported if isinstance(o, type) and o is not client_cls),
+        *(c for a in attributes for c in _classes_in(a.annotation, client_namespace)),
+        *(c for _, _, func in members(client_cls) for c in _named_classes(func)),
+        *(c for funcs in functions.values() for _, func in funcs for c in _named_classes(func)),
+        *(
+            c
+            for resources in modules.values()
+            for resource in resources
+            for _, _, func in members(resource.cls)
+            for c in _named_classes(func)
+        ),
+    ]
+    # An exported error has the errors page, the client its own; any other exported class is a
+    # data class like the rest.
+    documented = {
+        *(o for _, o in errors),
+        client_cls,
+        *(r.cls for rs in modules.values() for r in rs),
+    }
+    home = client_cls.__module__.partition(".")[0]
+    classes = data_classes(named, home=home, documented=documented)
+    return SdkApi(exported, public, errors, functions, modules, attributes, classes)
 
 
 def render_sdk_pages(
@@ -928,48 +1022,11 @@ def render_sdk_pages(
     """
     pkg = package.__name__
     source = f"the docstrings of the {pkg} package"
-    exported = [(name, getattr(package, name)) for name in package.__all__]
+    api = sdk_api(package, client_cls, resources_package)
+    exported, functions, modules = api.exported, api.functions, api.modules
+    public, errors, attributes, classes = api.public, api.errors, api.attributes, api.classes
     client_name = next(name for name, obj in exported if obj is client_cls)
-    public = {obj: name for name, obj in exported if isinstance(obj, type)}
-    errors = [(n, o) for n, o in exported if isinstance(o, type) and issubclass(o, BaseException)]
-    functions: dict[str, list[tuple[str, Callable[..., Any]]]] = {}
-    for name, obj in exported:
-        if inspect.isfunction(obj):
-            functions.setdefault(sdk_stem(obj.__module__), []).append((name, obj))
-    modules: dict[str, list[SdkResource]] = {}
-    for resource in client_resources(client_cls, resources_package):
-        page = modules.setdefault(sdk_stem(resource.cls.__module__), [])
-        page.append(resource)
-        # A resource's own resources (`client.models.versions`) follow it on its page.
-        page += [
-            SdkResource(f"{resource.attribute}.{sub.attribute}", sub.cls, sub.note)
-            for sub in client_resources(resource.cls, resources_package)
-        ]
-
-    attributes = client_attributes(client_cls)
     client_namespace = vars(sys.modules[client_cls.__module__])
-    named = [
-        *(o for _, o in exported if isinstance(o, type) and o is not client_cls),
-        *(c for a in attributes for c in _classes_in(a.annotation, client_namespace)),
-        *(c for _, _, func in _members(client_cls) for c in _named_classes(func)),
-        *(c for funcs in functions.values() for _, func in funcs for c in _named_classes(func)),
-        *(
-            c
-            for resources in modules.values()
-            for resource in resources
-            for _, _, func in _members(resource.cls)
-            for c in _named_classes(func)
-        ),
-    ]
-    # An exported error has the errors page, the client its own; any other exported class is a
-    # data class like the rest.
-    documented = {
-        *(o for _, o in errors),
-        client_cls,
-        *(r.cls for rs in modules.values() for r in rs),
-    }
-    home = client_cls.__module__.partition(".")[0]
-    classes = data_classes(named, home=home, documented=documented)
 
     index = [
         "# Python SDK reference",
@@ -1024,7 +1081,7 @@ def render_sdk_pages(
         client += [f"## `client.{attribute.name}`", "", f"Attribute: `{shown}`", ""]
         if attribute.note:
             client += [escape_text(paragraphs(attribute.note)), ""]
-    for name, kind, func in _members(client_cls):
+    for name, kind, func in members(client_cls):
         prefix = call if kind in {_CLASS, _STATIC} else "client"
         client += _render_member(f"{prefix}.{name}", kind, func, package, 2)
 
@@ -1086,7 +1143,7 @@ def render_sdk_pages(
             if resource.note:
                 lines += [escape_text(paragraphs(resource.note)), ""]
             lines += _doc_text(parse_numpydoc(resource.cls.__doc__))
-            for name, kind, func in _members(resource.cls):
+            for name, kind, func in members(resource.cls):
                 lines += _render_member(
                     f"client.{resource.attribute}.{name}", kind, func, package, 3
                 )

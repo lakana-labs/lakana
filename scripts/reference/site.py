@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from scripts.reference.cli import render_cli_pages
+from scripts.reference.contract import real_snapshots
 from scripts.reference.rest import (
     OPENAPI_PAGE,
     REST_INDEX_PAGE,
@@ -104,7 +105,7 @@ def real_pages(root: Path = ROOT) -> dict[str, str]:
     -------
     dict of str to str
         The text of each generated file, by repository path, including ``mkdocs.yml`` with its
-        ``api-nav`` region written.
+        ``api-nav`` region written and the contract snapshots in ``docs/contract/``.
     """
     import lakana
     from lakana.cli.app import build_app
@@ -149,6 +150,7 @@ def real_pages(root: Path = ROOT) -> dict[str, str]:
         "mkdocs.yml": splice_region(
             (root / "mkdocs.yml").read_text(encoding="utf-8"), NAV_REGION, nav, path="mkdocs.yml"
         ),
+        **real_snapshots(),
     }
 
 

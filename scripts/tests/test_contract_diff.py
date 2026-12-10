@@ -1,0 +1,538 @@
+"""Tests for the diff of the contract snapshots: which differences are breaking."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from scripts import contract_diff
+from scripts.contract_diff import Change, compare, main
+
+
+def _doc(items: dict, surface: str = "sdk") -> dict:
+    """Build a snapshot.
+
+    Parameters
+    ----------
+    items
+        Its items.
+    surface
+        Its surface.
+
+    Returns
+    -------
+    dict
+        The snapshot.
+    """
+    return {"surface": surface, "items": items}
+
+
+def _p(
+    name: str, kind: str = "positional or keyword", *, required: bool = True, **more: object
+) -> dict:
+    """Build a parameter.
+
+    Parameters
+    ----------
+    name
+        Its name.
+    kind
+        Its kind.
+    required
+        Whether it is required.
+    **more
+        Further settings, such as ``default``.
+
+    Returns
+    -------
+    dict
+        The parameter.
+    """
+    return {"name": name, "kind": kind, "required": required, **more}
+
+
+def _f(*params: dict) -> dict:
+    """Build a function item.
+
+    Parameters
+    ----------
+    *params
+        Its parameters.
+
+    Returns
+    -------
+    dict
+        The item.
+    """
+    return {"kind": "method", "parameters": list(params)}
+
+
+def _breaking(base: dict, head: dict, surface: str = "sdk") -> list[str]:
+    """Compare two snapshots' items and list the breaking differences.
+
+    Parameters
+    ----------
+    base
+        The base's items.
+    head
+        The head's items.
+    surface
+        The surface.
+
+    Returns
+    -------
+    list of str
+        Each breaking difference, as printed.
+    """
+    return [str(c) for c in compare(_doc(base, surface), _doc(head, surface)) if c.breaking]
+
+
+def _additive(base: dict, head: dict, surface: str = "sdk") -> list[str]:
+    """Compare two snapshots' items and list the additive differences.
+
+    Parameters
+    ----------
+    base
+        The base's items.
+    head
+        The head's items.
+    surface
+        The surface.
+
+    Returns
+    -------
+    list of str
+        Each additive difference, as printed.
+    """
+    return [str(c) for c in compare(_doc(base, surface), _doc(head, surface)) if not c.breaking]
+
+
+def test_a_removed_name_is_breaking() -> None:
+    """A method, command, setting or key that goes away breaks whoever used it."""
+    assert _breaking({"lakana.Client.x": _f()}, {}) == ["lakana.Client.x: removed"]
+    assert _additive({}, {"lakana.Client.x": _f()}) == ["lakana.Client.x: added"]
+
+
+def test_a_parameter_made_required_is_breaking() -> None:
+    """A call that left it out stops working; the opposite is additive."""
+    optional = _f(_p("a"), _p("b", "keyword only", required=False, default="None"))
+    required = _f(_p("a"), _p("b", "keyword only"))
+    assert _breaking({"f": optional}, {"f": required}) == ["f: parameter `b`: now required"]
+    assert _additive({"f": required}, {"f": optional}) == ["f: parameter `b`: now optional"]
+
+
+def test_a_moved_positional_parameter_is_breaking() -> None:
+    """A positional call then passes its values to other parameters."""
+    before = _f(_p("a"), _p("b"))
+    after = _f(_p("b"), _p("a"))
+    assert _breaking({"f": before}, {"f": after}) == [
+        "f: parameter `a`: moved from position 1 to 2",
+        "f: parameter `b`: moved from position 2 to 1",
+    ]
+    inserted = _f(_p("a"), _p("new", required=False, default="1"), _p("b"))
+    assert _breaking({"f": before}, {"f": inserted}) == [
+        "f: parameter `b`: moved from position 2 to 3"
+    ]
+
+
+def test_a_parameter_that_loses_a_way_to_be_passed_is_breaking() -> None:
+    """Positional to keyword-only and the reverse each break one kind of call."""
+    assert _breaking({"f": _f(_p("a"))}, {"f": _f(_p("a", "keyword only"))}) == [
+        "f: parameter `a`: can no longer be passed by position"
+    ]
+    assert _breaking({"f": _f(_p("a"))}, {"f": _f(_p("a", "positional only"))}) == [
+        "f: parameter `a`: can no longer be passed by keyword"
+    ]
+    widened = _additive({"f": _f(_p("a", "keyword only"))}, {"f": _f(_p("a"))})
+    assert widened == []
+
+
+def test_a_new_keyword_only_parameter_is_additive() -> None:
+    """With a default, no call changes."""
+    before = _f(_p("a"))
+    after = _f(_p("a"), _p("b", "keyword only", required=False, default="None"))
+    assert _breaking({"f": before}, {"f": after}) == []
+    assert _additive({"f": before}, {"f": after}) == ["f: parameter `b`: added"]
+
+
+def test_a_new_required_parameter_is_breaking() -> None:
+    """Every call that existed lacks it."""
+    after = _f(_p("a"), _p("b", "keyword only"))
+    assert _breaking({"f": _f(_p("a"))}, {"f": after}) == ["f: parameter `b`: added as required"]
+
+
+def test_a_removed_parameter_is_breaking() -> None:
+    """A call that passed it fails."""
+    assert _breaking({"f": _f(_p("a"), _p("b"))}, {"f": _f(_p("a"))}) == [
+        "f: parameter `b`: removed"
+    ]
+
+
+def test_a_changed_default_is_breaking() -> None:
+    """A call that left it out now does something else."""
+    before = _f(_p("a", required=False, default="1"))
+    after = _f(_p("a", required=False, default="2"))
+    assert _breaking({"f": before}, {"f": after}) == ["f: parameter `a`: default 1 is now 2"]
+    setting = {"type": "whole number", "default": "5", "required": False, "readers": ["server"]}
+    assert _breaking({"S": setting}, {"S": {**setting, "default": "6"}}, "settings") == [
+        "S: default 5 is now 6"
+    ]
+
+
+def test_a_field_of_a_data_class_is_compared_by_name_not_position() -> None:
+    """D2: build a data class by keyword; a new field may come in any position."""
+    before = {"kind": "data class", "fields": [_p("a", "keyword only"), _p("b", "keyword only")]}
+    after = {
+        "kind": "data class",
+        "fields": [
+            _p("c", "keyword only", required=False, default="None"),
+            _p("b", "keyword only"),
+            _p("a", "keyword only"),
+        ],
+    }
+    assert _breaking({"D": before}, {"D": after}) == []
+    assert _additive({"D": before}, {"D": after}) == ["D: field `c`: added"]
+    assert _breaking({"D": before}, {"D": {"kind": "data class", "fields": []}}) == [
+        "D: field `a`: removed",
+        "D: field `b`: removed",
+    ]
+
+
+def _cmd(*options: dict, arguments: list | None = None) -> dict:
+    """Build a command item.
+
+    Parameters
+    ----------
+    *options
+        Its options.
+    arguments
+        Its arguments.
+
+    Returns
+    -------
+    dict
+        The item.
+    """
+    return {"kind": "command", "arguments": arguments or [], "options": list(options)}
+
+
+def _opt(*spellings: str, required: bool = False, default: object = None, **more: object) -> dict:
+    """Build an option.
+
+    Parameters
+    ----------
+    *spellings
+        Its spellings.
+    required
+        Whether it is required.
+    default
+        Its default.
+    **more
+        Further settings.
+
+    Returns
+    -------
+    dict
+        The option.
+    """
+    return {"spellings": list(spellings), "required": required, "default": default, **more}
+
+
+def test_a_removed_option_spelling_is_breaking() -> None:
+    """A script that typed the old spelling fails; a new spelling is additive."""
+    before = {"lakana x": _cmd(_opt("--env", "-e"))}
+    after = {"lakana x": _cmd(_opt("--env", "--environment"))}
+    assert _breaking(before, after, "cli") == ["lakana x: option `--env`: spelling `-e` removed"]
+    assert _additive(before, after, "cli") == [
+        "lakana x: option `--env`: spelling `--environment` added"
+    ]
+
+
+def test_a_removed_option_is_breaking_and_a_new_one_is_additive_unless_required() -> None:
+    """Options are matched by any spelling they share."""
+    before = {"lakana x": _cmd(_opt("--a"))}
+    assert _breaking(before, {"lakana x": _cmd()}, "cli") == ["lakana x: option `--a`: removed"]
+    after = {"lakana x": _cmd(_opt("--a"), _opt("--b"), _opt("--c", required=True))}
+    assert _breaking(before, after, "cli") == ["lakana x: option `--c`: added as required"]
+    assert _additive(before, after, "cli") == ["lakana x: option `--b`: added"]
+
+
+def test_an_option_compares_its_default_values_and_requirement() -> None:
+    """The same rules as a parameter's."""
+    before = {"lakana x": _cmd(_opt("--a", default=1, values=["p", "q"]))}
+    after = {"lakana x": _cmd(_opt("--a", required=True, default=2, values=["p"], hidden=True))}
+    assert _breaking(before, after, "cli") == [
+        "lakana x: option `--a`: now required",
+        "lakana x: option `--a`: value `q` removed",
+    ]
+
+
+def test_a_flag_that_takes_a_value_or_a_value_option_turned_flag_is_breaking() -> None:
+    """`--all --repo x` reads `--repo` as the value of a former flag; the reverse drops a value."""
+    flag = {"lakana x": _cmd(_opt("--all", default=False, flag=True))}
+    valued = {"lakana x": _cmd(_opt("--all", default=False))}
+    assert _breaking(flag, valued, "cli") == ["lakana x: option `--all`: now takes a value"]
+    assert _breaking(valued, flag, "cli") == ["lakana x: option `--all`: now a flag"]
+
+
+def test_an_option_that_can_no_longer_be_repeated_is_breaking() -> None:
+    """`--status a --status b` stops working; gaining `repeatable` is additive."""
+    many = {"lakana x": _cmd(_opt("--status", repeatable=True))}
+    one = {"lakana x": _cmd(_opt("--status"))}
+    assert _breaking(many, one, "cli") == ["lakana x: option `--status`: no longer repeatable"]
+    assert _breaking(one, many, "cli") == []
+    assert _additive(one, many, "cli") == ["lakana x: option `--status`: now repeatable"]
+
+
+def test_an_argument_that_can_no_longer_be_repeated_is_breaking() -> None:
+    """`lakana x a b` stops working when the argument takes one value."""
+    arg = {"name": "names", "kind": "positional", "required": False, "default": None}
+    many = {"lakana x": _cmd(arguments=[{**arg, "repeatable": True}])}
+    one = {"lakana x": _cmd(arguments=[arg])}
+    assert _breaking(many, one, "cli") == ["lakana x: argument `names`: no longer repeatable"]
+
+
+def test_a_moved_or_added_argument_is_compared_by_position() -> None:
+    """An argument is typed by position, like a positional parameter."""
+    arg = {"kind": "positional", "required": True, "default": None}
+    before = {"lakana x": _cmd(arguments=[{"name": "a", **arg}])}
+    after = {
+        "lakana x": _cmd(arguments=[{"name": "b", **arg, "required": False}, {"name": "a", **arg}])
+    }
+    assert _breaking(before, after, "cli") == ["lakana x: argument `a`: moved from position 1 to 2"]
+
+
+def test_a_removed_exit_code_meaning_is_breaking() -> None:
+    """A script that branched on the code for that error no longer sees it."""
+    before = {"exit code 9": {"kind": "exit code", "meaning": ["JobStarts", "QueryFailed"]}}
+    after = {"exit code 9": {"kind": "exit code", "meaning": ["QueryFailed"]}}
+    assert _breaking(before, after, "cli") == ["exit code 9: meaning `JobStarts` removed"]
+    assert _additive(after, before, "cli") == ["exit code 9: meaning `JobStarts` added"]
+
+
+def test_a_removed_setting_is_breaking() -> None:
+    """An instance that sets it is no longer configured the same way."""
+    setting = {"type": "text", "default": "x", "required": False, "readers": ["server", "worker"]}
+    assert _breaking({"LAKANA_X": setting}, {}, "settings") == ["LAKANA_X: removed"]
+    assert _breaking(
+        {"LAKANA_X": {**setting, "old_names": ["LAKANA_Y"]}}, {"LAKANA_X": setting}, "settings"
+    ) == ["LAKANA_X: old name `LAKANA_Y` removed"]
+    assert _breaking(
+        {"LAKANA_X": setting}, {"LAKANA_X": {**setting, "readers": ["server"]}}, "settings"
+    ) == ["LAKANA_X: reader `worker` removed"]
+    assert _breaking(
+        {"LAKANA_X": setting}, {"LAKANA_X": {**setting, "type": "path"}}, "settings"
+    ) == ["LAKANA_X: type text is now path"]
+
+
+def test_a_setting_renamed_the_documented_way_is_additive() -> None:
+    """`RenamedSetting` keeps the old name read: the old item goes, the new one lists it."""
+    setting = {"type": "text", "default": "x", "required": False, "readers": ["server"]}
+    before = {"LAKANA_OLD": setting}
+    after = {"LAKANA_NEW": {**setting, "old_names": ["LAKANA_OLD"]}}
+    assert _breaking(before, after, "settings") == []
+    assert _additive(before, after, "settings") == [
+        "LAKANA_OLD: renamed to `LAKANA_NEW`; the old name is still read",
+        "LAKANA_NEW: added",
+    ]
+    assert _breaking(after, {"LAKANA_NEW": setting}, "settings") == [
+        "LAKANA_NEW: old name `LAKANA_OLD` removed"
+    ]
+
+
+def test_a_new_required_setting_or_key_is_breaking() -> None:
+    """An instance or a project that worked lacks it; a new key under a new section does not."""
+    assert _breaking({}, {"LAKANA_X": {"required": True}}, "settings") == [
+        "LAKANA_X: added as required"
+    ]
+    files = "project-files"
+    assert _breaking({"f:a": {}}, {"f:a": {}, "f:a.b": {"required": True}}, files) == [
+        "f:a.b: added as required"
+    ]
+    assert _breaking({}, {"f:a": {"required": False}, "f:a.b": {"required": True}}, files) == []
+    assert _breaking({}, {"f:top": {"required": True}}, files) == ["f:top: added as required"]
+    assert _breaking({"f:a[]": {}}, {"f:a[]": {}, "f:a[].x": {"required": True}}, files) == [
+        "f:a[].x: added as required"
+    ]
+    assert _breaking({"f:*": {}}, {"f:*": {}, "f:*.x": {"required": True}}, files) == [
+        "f:*.x: added as required"
+    ]
+    assert _breaking({"f:a": {}}, {"f:a": {}, "f:a[]": {"required": True}}, files) == [
+        "f:a[]: added as required"
+    ]
+
+
+def test_a_removed_allowed_value_is_breaking() -> None:
+    """A project that wrote it is refused; a new value is additive (open lists)."""
+    before = {"lakana.yaml:x": {"type": ["string"], "required": False, "values": ["a", "b"]}}
+    after = {"lakana.yaml:x": {"type": ["string"], "required": False, "values": ["a", "c"]}}
+    assert _breaking(before, after, "project-files") == ["lakana.yaml:x: value `b` removed"]
+    assert _additive(before, after, "project-files") == ["lakana.yaml:x: value `c` added"]
+    free = {"lakana.yaml:x": {"type": ["string"], "required": False}}
+    assert _breaking(free, before, "project-files") == ["lakana.yaml:x: now accepts only `a`, `b`"]
+    assert _additive(before, free, "project-files") == ["lakana.yaml:x: accepts any value"]
+
+
+def test_a_narrower_type_or_bound_is_breaking_and_a_wider_one_additive() -> None:
+    """A JSON type removed, a bound tightened or added, a pattern added or changed."""
+    files = "project-files"
+    base = {"k": {"type": ["integer", "null"], "bounds": {"maximum": 10, "minimum": 1}}}
+    narrow = {"k": {"type": ["integer"], "bounds": {"maximum": 5, "minimum": 1, "maxLength": 3}}}
+    assert _breaking(base, narrow, files) == [
+        "k: type `null` removed",
+        "k: bound maximum 10 is now 5",
+        "k: new bound maxLength 3",
+    ]
+    wide = {"k": {"type": ["integer", "null", "string"], "bounds": {"maximum": 20}}}
+    assert _breaking(base, wide, files) == []
+    assert _additive(base, wide, files) == [
+        "k: type `string` added",
+        "k: bound maximum 10 is now 20",
+        "k: bound minimum 1 removed",
+    ]
+    low = {"k": {"type": ["integer", "null"], "bounds": {"maximum": 10, "minimum": 3}}}
+    assert _breaking(base, low, files) == ["k: bound minimum 1 is now 3"]
+    patterned = {"k": {"pattern": "^a$"}}
+    assert _breaking({"k": {}}, patterned, files) == ["k: new pattern ^a$"]
+    assert _breaking(patterned, {"k": {"pattern": "^b$"}}, files) == ["k: pattern ^a$ is now ^b$"]
+    assert _additive(patterned, {"k": {}}, files) == ["k: pattern ^a$ removed"]
+
+
+def test_a_changed_kind_or_base_is_breaking() -> None:
+    """A method turned property, or an error that no longer derives from the class caught."""
+    assert _breaking({"x": {"kind": "method"}}, {"x": {"kind": "property"}}) == [
+        "x: kind method is now property"
+    ]
+    assert _breaking(
+        {"E": {"kind": "error", "base": "lakana.A"}}, {"E": {"kind": "error", "base": "Exception"}}
+    ) == ["E: base lakana.A is now Exception"]
+
+
+def test_a_deprecation_is_additive() -> None:
+    """Marking a name deprecated changes no call."""
+    marker = {"since": "2026-12-07", "removed_in": "1.0.0", "instead": "y"}
+    assert _additive({"x": _f()}, {"x": {**_f(), "deprecated": marker}}) == [
+        "x: deprecated since 2026-12-07, removed in 1.0.0; use y"
+    ]
+    assert _additive({"x": {**_f(), "deprecated": marker}}, {"x": _f()}) == [
+        "x: no longer deprecated"
+    ]
+
+
+def test_text_is_neither() -> None:
+    """Help, descriptions and whether help hides a name are not part of the contract."""
+    before = {"x": {**_f(), "help": "Old words.", "hidden": False}}
+    after = {"x": {**_f(), "help": "New words.", "hidden": True}}
+    assert compare(_doc(before), _doc(after)) == []
+
+
+def test_a_snapshot_of_another_surface_is_refused() -> None:
+    """Comparing the SDK with the CLI is a mistake of the caller."""
+    with pytest.raises(ValueError, match="compares the sdk snapshot with the cli one"):
+        compare(_doc({}, "sdk"), _doc({}, "cli"))
+
+
+def test_a_change_reads_as_where_and_what() -> None:
+    """The line CI prints."""
+    assert str(Change(True, "lakana.Client.x", "removed")) == "lakana.Client.x: removed"
+
+
+def _write(path: Path, items: dict, surface: str = "sdk") -> str:
+    """Write a snapshot.
+
+    Parameters
+    ----------
+    path
+        Where.
+    items
+        Its items.
+    surface
+        Its surface.
+
+    Returns
+    -------
+    str
+        The path as text.
+    """
+    path.write_text(json.dumps(_doc(items, surface)))
+    return str(path)
+
+
+def test_a_breaking_difference_without_bang_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The title must say it, as for the REST API; with ``!`` it passes."""
+    base = _write(tmp_path / "base.json", {"x": _f(), "y": _f()})
+    head = _write(tmp_path / "head.json", {"y": _f(), "z": _f()})
+    args = [base, head, "--require-breaking-title"]
+    assert main(args, environ={"PR_TITLE": "feat(sdk): x"}) == 1
+    out, err = capsys.readouterr()
+    assert "Breaking changes of the Python SDK (1):\n  - x: removed" in out
+    assert "Additive changes of the Python SDK (1):\n  - z: added" in out
+    assert "::error::This pull request makes 1 breaking change(s) to the Python SDK" in err
+    assert "https://lakana-labs.github.io/lakana/reference/stability/" in err
+    assert main(args, environ={"PR_TITLE": "feat(sdk)!: x"}) == 0
+    assert main([base, head], environ={}) == 0
+
+
+def test_an_additive_difference_passes_and_no_difference_says_so(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Only the snapshot changes; the title needs nothing."""
+    base = _write(tmp_path / "base.json", {}, "cli")
+    head = _write(tmp_path / "head.json", {"lakana x": _cmd()}, "cli")
+    assert main([base, head, "--require-breaking-title"], environ={"PR_TITLE": "feat: x"}) == 0
+    assert "No breaking change" in capsys.readouterr().out
+    assert main([head, head]) == 0
+    assert "The command line did not change." in capsys.readouterr().out
+
+
+def test_a_missing_base_is_not_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The pull request that adds a snapshot has nothing to compare it with."""
+    head = _write(tmp_path / "head.json", {})
+    assert main([str(tmp_path / "none.json"), head, "--require-breaking-title"]) == 0
+    assert "nothing to compare it with" in capsys.readouterr().out
+
+
+def test_a_missing_or_broken_head_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Each names the file and the next step."""
+    base = _write(tmp_path / "base.json", {})
+    assert main([base, str(tmp_path / "none.json")]) == 1
+    assert "no such file. Generate it with `uv run python scripts/generate_reference.py`" in (
+        capsys.readouterr().err
+    )
+    broken = tmp_path / "broken.json"
+    broken.write_text("{")
+    assert main([base, str(broken)]) == 1
+    assert f"::error::{broken} is not a contract snapshot" in capsys.readouterr().err
+    other = _write(tmp_path / "other.json", {}, "cli")
+    assert main([base, other]) == 1
+    assert "compares the sdk snapshot with the cli one" in capsys.readouterr().err
+    listed = tmp_path / "list.json"
+    listed.write_text("[]")
+    assert main([base, str(listed)]) == 1
+    assert "is not a contract snapshot" in capsys.readouterr().err
+
+
+def test_every_surface_has_a_name_for_people() -> None:
+    """The messages name the surface as the stability page does."""
+    assert set(contract_diff.SURFACE_NAMES) == {"sdk", "cli", "settings", "project-files"}
+
+
+def test_the_script_uses_only_the_standard_library() -> None:
+    """CI runs it with a bare Python, without the project installed."""
+    import ast
+    import sys
+
+    tree = ast.parse(Path(contract_diff.__file__).read_text())
+    imported = {
+        (node.module or "").partition(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+    } | {
+        alias.name.partition(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    }
+    assert imported <= set(sys.stdlib_module_names) | {"__future__"}

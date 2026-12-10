@@ -2201,19 +2201,28 @@ def test_each_release_carries_the_openapi_document_with_its_version(tmp_path: Pa
     assert released == expected
 
 
-def _run_api_contract_step(tmp_path: Path, *, base: dict | None, head: dict, title: str) -> int:
-    """Run the conventional check's REST API step on a scratch pull request merge commit.
+def _run_api_contract_step(
+    tmp_path: Path,
+    *,
+    base: dict | None,
+    head: dict,
+    title: str,
+    snapshot: str = "docs/site/reference/openapi.json",
+) -> int:
+    """Run one of the conventional check's snapshot steps on a scratch pull request merge commit.
 
     Parameters
     ----------
     tmp_path
         Directory for the scratch repository.
     base
-        The base branch's OpenAPI snapshot; ``None`` for a base branch without one.
+        The base branch's snapshot; ``None`` for a base branch without one.
     head
         The pull request's snapshot.
     title
         The pull request title.
+    snapshot
+        The snapshot the step compares: the REST API's, or one in ``docs/contract/``.
 
     Returns
     -------
@@ -2223,13 +2232,12 @@ def _run_api_contract_step(tmp_path: Path, *, base: dict | None, head: dict, tit
     (step,) = [
         s
         for s in _jobs("conventional.yml")["conventional"]["steps"]
-        if "openapi_diff" in s.get("run", "")
+        if s.get("env", {}).get("SNAPSHOT") == snapshot
     ]
+    script = "openapi_diff.py" if snapshot.endswith("openapi.json") else "contract_diff.py"
     repo = tmp_path / "repo"
     (repo / "scripts").mkdir(parents=True)
-    (repo / "scripts" / "openapi_diff.py").write_text(
-        (ROOT / "scripts" / "openapi_diff.py").read_text()
-    )
+    (repo / "scripts" / script).write_text((ROOT / "scripts" / script).read_text())
     snapshot = repo / step["env"]["SNAPSHOT"]
     snapshot.parent.mkdir(parents=True)
     runner_temp = tmp_path / "runner"
@@ -2293,6 +2301,60 @@ def test_an_additive_api_change_passes_the_check(tmp_path: Path) -> None:
 def test_a_base_branch_without_a_snapshot_passes_the_check(tmp_path: Path) -> None:
     """The pull request that adds the snapshot has nothing to compare with."""
     assert _run_api_contract_step(tmp_path, base=None, head=_AFTER, title="docs: x") == 0
+
+
+_SURFACES = ("sdk", "cli", "settings", "project-files")
+
+
+def test_conventional_diffs_every_snapshot() -> None:
+    """One step per contract snapshot, each comparing it with the base branch's like the API's."""
+    from scripts.reference.contract import SURFACES
+
+    assert SURFACES == _SURFACES
+    steps = _jobs("conventional.yml")["conventional"]["steps"]
+    compared = {s["env"]["SNAPSHOT"]: s for s in steps if "contract_diff" in s.get("run", "")}
+    assert set(compared) == {f"docs/contract/{surface}.json" for surface in _SURFACES}
+    for step in compared.values():
+        assert step["env"]["PR_TITLE"] == "${{ github.event.pull_request.title }}"
+        assert "--require-breaking-title" in " ".join(_commands(step))
+
+
+_METHOD = {"kind": "method", "parameters": []}
+
+
+@pytest.mark.parametrize("surface", _SURFACES)
+def test_a_breaking_contract_change_without_a_breaking_title_fails_the_check(
+    tmp_path: Path, surface: str
+) -> None:
+    """Removing an item needs ``!``, on every surface."""
+    base = {"surface": surface, "items": {"x": _METHOD}}
+    head = {"surface": surface, "items": {}}
+    snapshot = f"docs/contract/{surface}.json"
+    assert (
+        _run_api_contract_step(tmp_path, base=base, head=head, title="feat: x", snapshot=snapshot)
+        == 1
+    )
+
+
+def test_a_breaking_contract_change_with_a_breaking_title_passes_the_check(tmp_path: Path) -> None:
+    """Marked breaking, the change is deliberate."""
+    base = {"surface": "sdk", "items": {"x": _METHOD}}
+    head = {"surface": "sdk", "items": {}}
+    snapshot = "docs/contract/sdk.json"
+    assert (
+        _run_api_contract_step(tmp_path, base=base, head=head, title="feat!: x", snapshot=snapshot)
+        == 0
+    )
+
+
+def test_a_base_branch_without_a_contract_snapshot_passes_the_check(tmp_path: Path) -> None:
+    """The pull request that adds the snapshots has nothing to compare with."""
+    head = {"surface": "cli", "items": {}}
+    snapshot = "docs/contract/cli.json"
+    assert (
+        _run_api_contract_step(tmp_path, base=None, head=head, title="ci: x", snapshot=snapshot)
+        == 0
+    )
 
 
 def test_the_scorecard_workflow_is_read_only_and_publishes_its_results() -> None:
