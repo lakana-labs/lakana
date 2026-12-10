@@ -186,6 +186,10 @@ def test_an_object_default_that_only_gains_keys_is_additive() -> None:
     items = ({"k": before}, {"k": after}, "project-files")
     assert _breaking(*items) == []
     assert _additive(*items) == ["k: default gains `n.y`, `b`"]
+    empty = {**before, "default": {}}
+    assert _additive({"k": empty}, {"k": {**empty, "default": {"a": 1}}}, "project-files") == [
+        "k: default gains `a`"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -197,6 +201,8 @@ def test_an_object_default_that_only_gains_keys_is_additive() -> None:
         ({"a": {"x": 1}}, {"a": 1, "b": 1}),
         ({"a": 1}, [1]),
         ({"a": 1}, None),
+        ({"a": [1]}, {"a": [1, 2], "b": 1}),
+        ({"a": {"x": 1}}, {"a": {"x": [1]}, "b": 1}),
     ],
 )
 def test_an_object_default_that_loses_or_changes_a_key_is_breaking(
