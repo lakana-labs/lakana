@@ -132,6 +132,12 @@ def test_a_list_limit_with_another_default_or_cap_fails() -> None:
     }
 
 
+def test_a_limit_whose_keywords_sit_on_the_parameter_passes() -> None:
+    """`default` and `maximum` may be written on the parameter instead of its schema."""
+    limit = {"name": "limit", "in": "query", "default": 100, "maximum": 1000}
+    assert _rest({"/api/v1/things": {"get": _get(_PAGE, [limit, _CURSOR])}}) == set()
+
+
 def test_a_new_list_under_its_own_name_fails() -> None:
     """`{"things": [...]}` on `/things` is a list, whatever its key."""
     answer = {"type": "object", "properties": {"things": {"type": "array"}}}
@@ -322,6 +328,13 @@ def test_an_error_body_without_a_code_fails() -> None:
     }
     found = _rest({"/api/v1/x": {"get": operation}}, schemas)
     assert found == {Violation("rest-error-code", "GET /api/v1/x 422")}
+
+
+def test_an_error_answer_without_a_json_body_is_not_checked() -> None:
+    """Only a JSON error body can carry `code`."""
+    operation = _get({"type": "object"})
+    operation["responses"]["404"] = {"description": "Not found"}
+    assert _rest({"/api/v1/x": {"get": operation}}) == set()
 
 
 def test_routes_outside_the_platform_api_and_deprecated_ones_are_not_checked() -> None:
@@ -659,7 +672,9 @@ def test_a_rule_the_base_branch_had_and_this_one_removed_passes(tmp_path: Path) 
     [
         ("docs/site/reference/openapi.json", None),
         ("docs/contract/cli.json", "{not json"),
+        ("docs/contract/cli.json", '{"surface": "cli"}'),
         (BASELINE, '["a list"]'),
+        (BASELINE, '{"rest-error-code": "GET /api/v1/x 422"}'),
         (BASELINE, '{"no-such-rule": ["x"]}'),
     ],
 )
