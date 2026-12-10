@@ -72,7 +72,8 @@
       "failed": "failure",
       "recovered": "recovery",
       "columns_changed": "column changes",
-      "health": "health signals"
+      "health": "health signals",
+      "drift": "model drift"
     },
     "formats": {
       "json": "JSON",
