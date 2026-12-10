@@ -1082,7 +1082,7 @@ def _deploy(
             + [
                 i
                 for a in sorted(assets, key=lambda a: a.path)
-                for i in drift_issues(a, a.metadata.drift)
+                for i in drift_issues(a, a.metadata.drift, now=datetime.now(UTC))
             ]
             + translation_problems
             + glossary_problems

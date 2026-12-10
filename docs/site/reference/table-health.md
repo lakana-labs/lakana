@@ -549,9 +549,9 @@ few values, only the null rate is judged.
 
 **The reference.** With `previous`, each profile is compared with the profile of the table's
 snapshot before it. A reference time compares every profile with the snapshot that was current at
-that time (the last one before it that added data). That snapshot is profiled once, the first time
-it is needed, and its profile is kept as long as `reference:` names that time. If the table no
-longer has that snapshot (maintenance expired it), the state is `no_metrics` with reason
+that time (the last one before it that added data); a deploy refuses a time that has not
+happened yet. That snapshot is profiled once, the first time it is needed, and its profile is
+kept as long as `reference:` names that time. If the table no longer has that snapshot (maintenance expired it), the state is `no_metrics` with reason
 `reference_gone`. Moving the reference is how you accept a change: the next load is then compared
 with the new one.
 
@@ -586,6 +586,7 @@ A deploy refuses a bad `drift:` with the file and the next step:
 | ``drift: columns: names 201 columns, and drift watches at most 200 per table; name the ones that matter most, or write all for the first 200`` | More than 200 columns. |
 | ``drift: does not apply to a view, which has no snapshots to profile; remove it, or materialize the asset as a table`` | `drift:` on a view; an artifact and a model get the same text. |
 | ``drift: reference: takes previous or a UTC date or time such as 2026-11-01T00:00:00Z, not yesterday`` | A reference that is not a time. |
+| ``drift: reference: 2027-01-01T00:00:00Z has not happened yet; name a time that has passed, or previous`` | A reference time after the deploy. |
 | ``drift: threshold: must be a number from 0.05 to 2.0 (the PSI from which a column alerts), not 5`` | A threshold outside the range. |
 | ``drift: every: must be from 1h to 30d, such as 1h, 6h or 1d, not 5m`` | `every` outside the range. |
 | ``drift: colums is not a key of drift:; use columns, reference, threshold, every or by`` | A key that does not exist. |

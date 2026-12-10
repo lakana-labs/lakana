@@ -565,7 +565,7 @@ SELECT id, amount FROM bronze.payments
 ```
 
 `columns:` is a list of the columns the `SELECT` returns, or `all` for the first 200. The other
-keys are optional: `reference: previous` (the default) or a UTC time such as
+keys are optional: `reference: previous` (the default) or a UTC time that has passed, such as
 `2026-11-01T00:00:00Z`, `threshold: 0.2` (the PSI from which a column fires, 0.05 to 2.0) and
 `every: 1h` (the least time between two profiles, `1h` to `30d`). `drift: off` means none. A view,
 an artifact and a model take no `drift:`, and `drift` is not a key of `health:`. The decorator

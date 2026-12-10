@@ -71,6 +71,9 @@ TOO_MANY_COLUMNS = (
 BAD_REFERENCE = (
     "reference: takes previous or a UTC date or time such as 2026-11-01T00:00:00Z, not {value}"
 )
+FUTURE_REFERENCE = (
+    "drift: reference: {value} has not happened yet; name a time that has passed, or previous"
+)
 BAD_THRESHOLD = (
     "threshold: must be a number from {low} to {high} (the PSI from which a column "
     "alerts), not {value}"
@@ -408,8 +411,10 @@ def entry_drift_config(entry: object) -> DriftConfig | None:
     return stored_drift(entry.get("drift")) if isinstance(entry, Mapping) else None
 
 
-def drift_issues(asset: ParsedAsset, config: DriftConfig | None) -> list[ProjectIssue]:
-    """Check an asset's `drift:` against what the asset is.
+def drift_issues(
+    asset: ParsedAsset, config: DriftConfig | None, *, now: datetime
+) -> list[ProjectIssue]:
+    """Check an asset's `drift:` against what the asset is, at deploy.
 
     Parameters
     ----------
@@ -417,12 +422,16 @@ def drift_issues(asset: ParsedAsset, config: DriftConfig | None) -> list[Project
         The parsed asset.
     config
         Its `drift:`; `None` checks nothing.
+    now
+        The deploy's time: a ``reference:`` time after it is refused, since the snapshot it
+        names does not exist yet and the one current now would be kept in its place.
 
     Returns
     -------
     list of ProjectIssue
-        One for a view, an artifact or a model; one for ``by:`` without predictions; one per
-        named column the asset's result does not have (exact names; not checked for a star).
+        One for a view, an artifact or a model; one for a reference time still to come; one for
+        ``by:`` without predictions; one per named column the asset's result does not have
+        (exact names; not checked for a star).
     """
     if config is None:
         return []
@@ -452,6 +461,10 @@ def drift_issues(asset: ParsedAsset, config: DriftConfig | None) -> list[Project
         what = f"an {asset.output} asset" if asset.output == "artifact" else "a model asset"
         return [issue(NOT_A_TABLE.format(what=what, fix=""), DRIFT_NOT_A_TABLE)]
     issues: list[ProjectIssue] = []
+    if config.reference != PREVIOUS and datetime.fromisoformat(config.reference) > now:
+        issues.append(
+            issue(FUTURE_REFERENCE.format(value=config.reference), DRIFT_REFERENCE_INVALID)
+        )
     if config.by and asset.predictions is None:
         issues.append(issue(BY_NEEDS_PREDICTIONS, DRIFT_BY_NEEDS_PREDICTIONS))
     if asset.columns is None:

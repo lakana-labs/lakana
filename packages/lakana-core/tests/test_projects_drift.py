@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 from test_projects_dag import make_asset
@@ -31,6 +31,7 @@ from lakana_core.projects.manifest import ML_MODELS_VERSION, build_manifest
 from lakana_core.projects.project_config import ResolvedProjectConfig
 
 _PATH = "assets/gold/orders.sql"
+_NOW = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
 
 
 def _header(drift: str) -> AssetMetadata:
@@ -208,7 +209,7 @@ def test_where_names_the_place_of_a_stored_value() -> None:
 
 def test_an_unknown_column_is_refused_in_words() -> None:
     asset = make_asset("gold.orders", columns=("amount", "country"))
-    issues = drift_issues(asset, DriftConfig(columns=("amout", "country")))
+    issues = drift_issues(asset, DriftConfig(columns=("amout", "country")), now=_NOW)
     assert [(i.render(), i.code) for i in issues] == [
         (
             "assets/gold/orders.sql:1: drift: names column amout, which gold.orders does not "
@@ -216,10 +217,25 @@ def test_an_unknown_column_is_refused_in_words() -> None:
             DRIFT_COLUMN_UNKNOWN,
         )
     ]
-    assert drift_issues(asset, DriftConfig(columns="all")) == []
-    assert drift_issues(asset, None) == []
+    assert drift_issues(asset, DriftConfig(columns="all"), now=_NOW) == []
+    assert drift_issues(asset, None, now=_NOW) == []
     star = make_asset("gold.orders", columns=None)
-    assert drift_issues(star, DriftConfig(columns=("anything",))) == []
+    assert drift_issues(star, DriftConfig(columns=("anything",)), now=_NOW) == []
+
+
+def test_a_reference_time_in_the_future_is_refused() -> None:
+    """A reference not yet passed would pin the snapshot current at deploy, not the one it names."""
+    asset = make_asset("gold.orders", columns=("amount",))
+    later = DriftConfig(columns=("amount",), reference="2026-12-11T00:00:00Z")
+    assert [(i.render(), i.code) for i in drift_issues(asset, later, now=_NOW)] == [
+        (
+            "assets/gold/orders.sql:1: drift: reference: 2026-12-11T00:00:00Z has not happened "
+            "yet; name a time that has passed, or previous",
+            DRIFT_REFERENCE_INVALID,
+        )
+    ]
+    passed = DriftConfig(columns=("amount",), reference="2026-12-10T12:00:00Z")
+    assert drift_issues(asset, passed, now=_NOW) == []
 
 
 def test_drift_on_a_view_artifact_or_model_is_refused() -> None:
@@ -227,7 +243,11 @@ def test_drift_on_a_view_artifact_or_model_is_refused() -> None:
     view = make_asset("gold.v", metadata=AssetMetadata(materialize="view"))
     artifact = dataclasses.replace(make_asset("gold.x"), kind="python", output="artifact")
     model = dataclasses.replace(make_asset("gold.m"), kind="python", output="model")
-    found = [(i.message, i.code) for a in (view, artifact, model) for i in drift_issues(a, config)]
+    found = [
+        (i.message, i.code)
+        for a in (view, artifact, model)
+        for i in drift_issues(a, config, now=_NOW)
+    ]
     assert found == [
         (
             "drift: does not apply to a view, which has no snapshots to profile; remove it, or "
@@ -249,7 +269,7 @@ def test_drift_on_a_view_artifact_or_model_is_refused() -> None:
 def test_by_without_predictions_is_refused() -> None:
     asset = make_asset("gold.scores", columns=("p", "horizon"))
     config = DriftConfig(columns=("p",), by=("horizon",))
-    assert [(i.message, i.code) for i in drift_issues(asset, config)] == [
+    assert [(i.message, i.code) for i in drift_issues(asset, config, now=_NOW)] == [
         (
             "drift: by: splits a model's predictions into segments and needs "
             "predictions=lakana.prediction_columns(...) on the asset; remove by:",
@@ -259,9 +279,9 @@ def test_by_without_predictions_is_refused() -> None:
     scoring = dataclasses.replace(
         asset, kind="python", predictions=PredictionsDecl(model="m", version="version")
     )
-    assert drift_issues(scoring, config) == []
+    assert drift_issues(scoring, config, now=_NOW) == []
     unknown = DriftConfig(columns=("p",), by=("day",))
-    assert [i.message for i in drift_issues(scoring, unknown)] == [
+    assert [i.message for i in drift_issues(scoring, unknown, now=_NOW)] == [
         "drift: names column day, which gold.scores does not have; by: lists columns of the table"
     ]
 
