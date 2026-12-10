@@ -23,7 +23,7 @@ export interface FiredLine {
 type Check = TableHealthOut["checks"][number];
 type Signal = TableHealthOut["signals"][number];
 
-const SIGNALS = ["freshness", "volume", "null_rate", "range", "schema"];
+const SIGNALS = ["freshness", "volume", "null_rate", "range", "schema", "drift"];
 
 /**
  * The neutral sentence for a signal's kind.
@@ -279,13 +279,19 @@ function safely(
   }
 }
 
-/** Every reason the server records instead of values (`{"reason": …}` in lakana-core). */
+/**
+ * Every reason the server records instead of values (`{"reason": …}` in lakana-core's health
+ * signals and drift; `SIGNAL_REASONS` in the server's schemas).
+ */
 const REASONS: ReadonlySet<string> = new Set([
   "error",
   "no_rows",
   "not_finite",
   "not_recorded",
   "paused",
+  "reference_gone",
+  "retyped",
+  "too_few_rows",
   "unreadable",
 ]);
 
@@ -298,6 +304,59 @@ const REASONS: ReadonlySet<string> = new Set([
  */
 export function reasonWord(reason: string, t: TFunction): string | null {
   return REASONS.has(reason) ? t(`${SIGNAL_WORDS}.reasons.${reason}`) : null;
+}
+
+/**
+ * The values of a drift signal's column in words, like the server's alert: the PSI when it was
+ * judged on the values, the median of a number, date or time, or the most common value of a text
+ * with its share, else the share of empty values.
+ *
+ * @param values - The signal's `observed` or `band`.
+ * @param threshold - The band's PSI from which it fires; null for `observed`.
+ * @param t - The translation function.
+ * @param language - The person's language.
+ * @returns The words, or the server's pairs when none of them is there.
+ */
+function driftText(
+  values: Readonly<Record<string, unknown>>,
+  threshold: number | null,
+  t: TFunction,
+  language: string,
+): string {
+  const twoPlaces = new Intl.NumberFormat(language, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  const psi = finite(values["psi"]);
+  const median = finite(values["median"]);
+  const share = finite(values["share"]);
+  const top = values["top"];
+  const nullRate = finite(values["null_rate"]);
+  const parts: string[] = [];
+  if (threshold !== null) {
+    parts.push(
+      t("table.healthTab.signals.driftWords.threshold", { threshold: twoPlaces.format(threshold) }),
+    );
+  } else if (psi !== null) {
+    parts.push(t("table.healthTab.signals.driftWords.psi", { psi: twoPlaces.format(psi) }));
+  }
+  if (median !== null) {
+    parts.push(
+      t("table.healthTab.signals.driftWords.median", {
+        median: bound(values["kind"], median, language),
+      }),
+    );
+  } else if (typeof top === "string" && share !== null) {
+    parts.push(
+      t("table.healthTab.signals.driftWords.top", { value: top, share: percent(share, language) }),
+    );
+  } else if (nullRate !== null) {
+    parts.push(
+      t("table.healthTab.signals.driftWords.empty", { share: percent(nullRate, language) }),
+    );
+  }
+  const judged = threshold === null ? parts.length > 0 : parts.length > 1;
+  return judged ? parts.join(", ") : valuePairs(values, t);
 }
 
 /**
@@ -362,6 +421,9 @@ function observedText(
         upper: bound(kind, upper, language),
       });
     }
+  }
+  if (signal === "drift") {
+    return driftText(observed, null, t, language);
   }
   if (signal === "schema" && Array.isArray(observed["columns"])) {
     const columns = t(`${words}.columns`, {
@@ -449,6 +511,12 @@ function bandText(
   const high = finite(band["high"]);
   if (signal === "freshness" && high !== null) {
     return t(`${words}.freshness`, { duration: duration(high, t, number) });
+  }
+  if (signal === "drift") {
+    const threshold = finite(band["threshold"]);
+    if (threshold !== null) {
+      return driftText(band, threshold, t, language);
+    }
   }
   if (signal === "range") {
     // The server's sentence says the usual values from min to max; the band's low and high add

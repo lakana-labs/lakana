@@ -112,7 +112,8 @@ describe("firedLines", () => {
     ["null_rate", "amount", "The share of empty values in amount is outside its usual band."],
     ["range", "amount", "Values in amount are outside their usual band."],
     ["schema", null, "The table's columns changed."],
-    ["drift", null, "The drift signal fired."],
+    ["drift", "amount", "Values in amount moved away from their usual spread."],
+    ["skew", null, "The skew signal fired."],
   ])(
     "says a fired %s signal without an alert in a neutral sentence",
     (signal, column, sentence) => {
@@ -201,6 +202,15 @@ describe("observedWords", () => {
   const words = (signal: string, observed: Record<string, unknown>): string =>
     observedWords(signal, observed, t, "en");
 
+  it("says a drift's PSI and median, its date, or the server's pairs without either", () => {
+    expect(words("drift", { psi: 0.42, kind: "date", median: 20_000 })).toBe(
+      "PSI 0.42, median Oct 4, 2024",
+    );
+    expect(words("drift", { measure: null, rows: 12 })).toBe(
+      "measure null, rows 12".replace("measure null, ", ""),
+    );
+  });
+
   it("says how long ago the last write was, in the plainest unit", () => {
     const at = "2026-11-14T11:57:50+00:00";
     const fresh = { last_commit_at: at, source: null, job: null };
@@ -272,6 +282,14 @@ describe("bandWords", () => {
     band: Record<string, unknown>,
     observed: Record<string, unknown> | null = null,
   ): string => bandWords(signal, band, observed, t, "en");
+
+  it("says a drift band's threshold with its usual value, or the pairs without one", () => {
+    expect(words("drift", { threshold: 0.2, null_rate: 0.5 })).toBe(
+      "alerts from PSI 0.20, 50.0 % empty",
+    );
+    expect(words("drift", { threshold: 0.2 })).toBe("threshold 0.2");
+    expect(words("drift", { reference: "previous" })).toBe("reference previous");
+  });
 
   it("says how long a write may take, like Observed", () => {
     expect(words("freshness", { high: 86_400 })).toBe("up to 24 hours");

@@ -77,7 +77,9 @@ from lakana.errors import (
     ServerError,
     ValidationError,
 )
+from lakana.resources._table_names import split_table_name as _split_namespace_table
 from lakana.resources.queries import QueryRun
+from lakana.resources.table_profiles import TableProfiles, table_drift_from_json
 
 _APPEND_CONTENT_TYPE = "application/vnd.apache.arrow.stream"
 _APPEND_TIMEOUT_SECONDS = 300.0
@@ -206,32 +208,6 @@ def _label_edited(table: Table, column: str | None, label: str, language: str) -
         and texts.label_source == "edited"
         and texts.label_language == language
     )
-
-
-def _split_namespace_table(qualified_name: str) -> tuple[str, str]:
-    """Split a `"namespace.table"` string into its namespace and table name.
-
-    Parameters
-    ----------
-    qualified_name
-        A dot-joined `"namespace.table"` string. Split on the *last* `.`,
-        so a dotted namespace (`"gold.finance.sales"` -> namespace
-        `"gold.finance"`, table `"sales"`) is handled correctly.
-
-    Returns
-    -------
-    tuple of str
-        `(namespace, name)`.
-
-    Raises
-    ------
-    ValidationError
-        If `qualified_name` has no `.` separator at all.
-    """
-    namespace, separator, name = qualified_name.rpartition(".")
-    if not separator:
-        raise ValidationError(f"Expected a dotted 'namespace.table' name, got {qualified_name!r}.")
-    return namespace, name
 
 
 def _when(value: str | None) -> datetime | None:
@@ -546,6 +522,7 @@ def _table_from_json(data: dict[str, Any]) -> Table:
         health_summary=health_summary_from_json(data.get("health_summary")),
         defined_by=defined_by_from_json(data.get("defined_by")),
         actions=actions_from_json(data.get("actions")),
+        drift=table_drift_from_json(data.get("drift")),
     )
 
 
@@ -1302,6 +1279,8 @@ class Tables:
 
     def __init__(self, transport: HttpTransport) -> None:
         self._transport = transport
+        self.profiles = TableProfiles(transport)
+        """Each method takes the environment, then the table's name."""
 
     def list(
         self,

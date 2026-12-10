@@ -347,3 +347,38 @@ Each row says when, the rule (and whether the table or its environment sets it) 
 | `--limit` | whole number, 1 to 200 | none | Most rows to list (default 100). |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |
 | `--env` | text | none | Environment (default: the profile's). |
+
+## `lakana table profile`
+
+Usage: `lakana table profile [OPTIONS] COMMAND [ARGS]...`
+
+List a table's drift profiles, or show one column by column. A table whose header has drift: is profiled after each write.
+
+### `lakana table profile list`
+
+Usage: `lakana table profile list [OPTIONS] {name}`
+
+List the drift profiles of table NAME (namespace.name), newest first.
+
+Each line shows the snapshot whose added rows were profiled, when, how many rows, how many the values were sampled from (empty when every row was read), and whether drift: reference: names the profile. `lakana table profile show NAME SNAPSHOT` shows its columns. The last line names the command for the next page when there is one. `--output json` prints the page: `{"items": [...], "next_cursor": ...}`.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `NAME` | text | required | The table, as namespace.name: gold.orders. |
+| `--env` | text | none | Environment (default: the profile's). |
+| `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
+| `--cursor` | text | none | Continue after the page that printed this cursor. |
+
+### `lakana table profile show`
+
+Usage: `lakana table profile show [OPTIONS] {name} [snapshot]`
+
+Show a drift profile of table NAME (namespace.name), one line per column.
+
+Each line gives the column's kind, rows and share of nulls, and its values: the median and the 10th to 90th percentile of a number, date or time, or the three most common values of a text. A column under a mask, or every column under a row filter that applies to you, shows `values hidden`. `--output json` prints the whole profile, with all 101 percentiles and the 20 most common values.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `NAME` | text | required | The table, as namespace.name: gold.orders. |
+| `SNAPSHOT` | whole number | none | The snapshot profiled; the newest profile when left out. |
+| `--env` | text | none | Environment (default: the profile's). |

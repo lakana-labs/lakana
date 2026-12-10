@@ -688,6 +688,9 @@ class Table:
     actions
         What your rights allow on it, from ``drop``, ``rebuild``, ``maintain`` and
         ``set_retention``; the server still decides each request. Empty from an older server.
+    drift
+        The table's `drift:` as deployed; `None` when it does not opt in, and from an older
+        server.
     """
 
     name: str
@@ -733,6 +736,7 @@ class Table:
     health_summary: HealthSummary | None = None
     defined_by: DefinedBy | None = None
     actions: tuple[str, ...] = ()
+    drift: TableDrift | None = None
 
 
 @dataclass(frozen=True)
@@ -952,6 +956,159 @@ class HealthSignalPage:
 
 
 # jscpd:ignore-end
+
+
+@dataclass(frozen=True, kw_only=True)
+class TableDrift:
+    """A table's `drift:` as deployed: what is profiled after each write, and compared how.
+
+    Parameters
+    ----------
+    columns
+        The profiled columns, or ``"all"`` (the first 200 in schema order).
+    reference
+        ``"previous"`` (each profile against the one before), or a UTC time whose snapshot
+        every profile is compared with.
+    threshold
+        The population stability index from which a column fires.
+    every
+        The fewest seconds between two profiles.
+    """
+
+    columns: tuple[str, ...] | str
+    reference: str
+    threshold: float
+    every: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class TopValue:
+    """One of the most common values of a profiled column.
+
+    Parameters
+    ----------
+    value
+        The value as text, cut to 200 characters.
+    count
+        Its rows in the sample.
+    """
+
+    value: str
+    count: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class ColumnProfile:
+    """One column of a table's profile, as you may see it.
+
+    Parameters
+    ----------
+    name
+        The column's name.
+    kind
+        ``number``, ``date``, ``timestamp``, ``category`` or ``other``; a value a newer server
+        adds is kept as it is sent. Dates are days since 1970-01-01, timestamps microseconds UTC.
+    rows
+        Every row the profile read.
+    nulls
+        The null rows; `None` when hidden.
+    counts_only
+        Whether a policy restricted the column when it was profiled, so no values were kept.
+    quantiles
+        The 101 percentiles (0 to 100) of a number, date or timestamp column; `None` when
+        hidden or none.
+    mean
+        Their mean; `None` when hidden or none.
+    top
+        The most common values of a text or boolean column, with their counts in the sample;
+        `None` when hidden or none.
+    other
+        The sampled non-null rows outside `top`; `None` when hidden or none.
+    distinct
+        The approximate number of distinct values; `None` when hidden or none.
+    values_hidden
+        Whether a column mask on the column, or a row filter, that applies to you left out
+        `nulls` and the values.
+    """
+
+    name: str
+    kind: str
+    rows: int
+    nulls: int | None
+    counts_only: bool
+    quantiles: tuple[float, ...] | None
+    mean: float | None
+    top: tuple[TopValue, ...] | None
+    other: int | None
+    distinct: int | None
+    values_hidden: bool
+
+
+@dataclass(frozen=True, kw_only=True)
+class TableProfile:
+    """One profile of a table: the rows one snapshot added, as drift compares them.
+
+    Parameters
+    ----------
+    snapshot_id
+        The snapshot profiled.
+    profiled_at
+        When the profile was done.
+    rows
+        The rows profiled; `None` when the server cannot read the stored profile.
+    sampled
+        The rows the values come from (at most 1,000,000); `None` when every row was read.
+    reference
+        Whether the table's `drift: reference:` time names this profile, so it is kept.
+    columns
+        The profiled columns; `None` in a list (`client.tables.profiles.get` gives them).
+    """
+
+    snapshot_id: int | None
+    profiled_at: datetime
+    rows: int | None
+    sampled: int | None
+    reference: bool
+    columns: tuple[ColumnProfile, ...] | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class TableProfilePage:
+    """One page of a table's profiles, newest first.
+
+    The page is iterable and sized over its items; `client.tables.profiles.iter` walks every
+    page.
+
+    Parameters
+    ----------
+    items
+        The profiles on this page, without their columns.
+    next_cursor
+        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
+    """
+
+    items: list[TableProfile]
+    next_cursor: str | None
+
+    def __iter__(self) -> Iterator[TableProfile]:
+        """Walk the profiles of this page.
+
+        Returns
+        -------
+        Iterator of TableProfile
+            Each profile of the page, newest first.
+        """
+        return iter(self.items)
+
+    def __len__(self) -> int:
+        """Count the profiles of this page.
+
+        Returns
+        -------
+        int
+            How many profiles the page holds.
+        """
+        return len(self.items)
 
 
 @dataclass(frozen=True)
