@@ -2906,18 +2906,15 @@ class DeployService:
         del p  # the pointers' check reads the models; a test reveals nothing more
         environment_id = self._environment(environment).id
         moves, _ = self._pointer_plan(environment, environment_id, repository_id, pointers)
+        standing = standing_tests(self._session, environment, environment_id)
         return ab_test_issues(
             environment,
             normalized_tests(environment, ab_tests),
             pointers=normalized_pointers(environment, pointers),
             trained=_trained(environment, assets),
             moves=moves,
-            standing={
-                model: test.row.name
-                for model, test in standing_tests(
-                    self._session, environment, environment_id
-                ).items()
-            },
+            standing={model: test.row.name for model, test in standing.items()},
+            standing_arms={model: tuple(test.row.arms) for model, test in standing.items()},
         )
 
     def _pointer_plan(
@@ -3191,6 +3188,7 @@ class DeployService:
             trained=trained,
             moves=moves,
             standing={model: test.row.name for model, test in standing.items()},
+            standing_arms={model: tuple(test.row.arms) for model, test in standing.items()},
         )
         if issues:
             self._session.rollback()

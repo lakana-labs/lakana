@@ -62,6 +62,13 @@ AB_TEST_OTHER_POINTER_MOVED = (
 )
 """A deploy that moves or removes another pointer of the model while the test stands: the
 pointer a scoring asset acts on scores every entity outside the arm, the test's control."""
+AB_TEST_ARMS_CHANGED = (
+    "A/B test `{test}` of `{model}` keeps its name in {environment} but changes its arms from "
+    "{before} to {after}; end the test or give it a new name in the same commit, so its results "
+    "compare one version per arm."
+)
+"""A deploy that changes which pointers are the arms while the test stands under its name: a
+new arm is another version, so another test."""
 AB_TEST_SAME_VERSION = (
     "A/B test `{test}` of `{model}` gives its arm `{pointer}` version {version}, which {others} "
     "names too in {environment}; the test compares that version with itself until it ends."
@@ -402,8 +409,9 @@ def ab_test_issues(
     trained: Collection[str],
     moves: Sequence[PointerMove],
     standing: Mapping[str, str],
+    standing_arms: Mapping[str, Collection[str]],
 ) -> list[ProjectIssue]:
-    """Refuse a test of a model not trained here, an unset arm, or a move of its pointers.
+    """Refuse a test of a model not trained here, an unset arm, new arms, or a pointer move.
 
     Parameters
     ----------
@@ -419,6 +427,8 @@ def ab_test_issues(
         The pointer moves of the same deploy (`lakana_core.ml.pointers.plan_moves`).
     standing
         Model → the name of the test that stands now.
+    standing_arms
+        Model → the arms' pointers of the test that stands now.
 
     Returns
     -------
@@ -439,8 +449,30 @@ def ab_test_issues(
                         _CONFIG, None, AB_TEST_POINTER_NOT_SET.format(**said, pointer=pointer)
                     )
                 )
+        before = set(standing_arms.get(model, ()))
+        if standing.get(model) == test.name and before != set(test.split):
+            text = AB_TEST_ARMS_CHANGED.format(
+                **said, before=_arm_names(before), after=_arm_names(test.split)
+            )
+            issues.append(ProjectIssue(_CONFIG, None, text))
     issues.extend(pointer_moved_issues(environment, configured, standing, moves))
     return issues
+
+
+def _arm_names(arms: Collection[str]) -> str:
+    """Name a test's arms in a message.
+
+    Parameters
+    ----------
+    arms
+        The arms' pointers.
+
+    Returns
+    -------
+    str
+        Each in backticks, several joined by commas in name order; ``no arm`` for none.
+    """
+    return ", ".join(f"`{arm}`" for arm in sorted(arms)) or "no arm"
 
 
 def pointer_moved_issues(

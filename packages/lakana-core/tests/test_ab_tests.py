@@ -591,6 +591,70 @@ def test_changes_are_planned_without_a_database_for_the_pointer_check() -> None:
     assert ab.pointer_moved_issues("dev", {"gold.m": _test(name="t")}, standing, moves) == []
 
 
+def test_renaming_the_arm_under_the_same_name_is_refused(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """Another pointer as the arm is another version: a new test, so it needs a new name."""
+    _versions(session, 3, 5, 6)
+    repo = _repo(session)
+    _deploy(session, principal, repo, "a" * 40, {_MODEL: _test()})
+    pointers = {_MODEL: {"champion": 3, "challenger": 5, "challenger2": 6}}
+    renamed = {_MODEL: _test(arm="challenger2")}
+    expected = [
+        "A/B test `retention_jan` of `gold.m` keeps its name in dev but changes its arms from "
+        "`challenger` to `challenger2`; end the test or give it a new name in the same commit, "
+        "so its results compare one version per arm."
+    ]
+    assert _issues(session, principal, repo, renamed, pointers) == expected
+    events = len(_changed(session))
+    with pytest.raises(ProjectValidationError) as caught:
+        _deploy(session, principal, repo, "b" * 40, renamed, pointers)
+    assert [i.message for i in caught.value.issues] == expected
+    assert len(_changed(session)) == events
+    assert (
+        _issues(
+            session, principal, repo, {_MODEL: _test("retention_feb", arm="challenger2")}, pointers
+        )
+        == []
+    )
+
+
+@pytest.mark.parametrize(
+    ("arms", "said"),
+    [
+        ({"challenger": 1000, "challenger2": 1000}, "`challenger`, `challenger2`"),
+        ({}, "no arm"),
+    ],
+)
+def test_adding_or_removing_an_arm_under_the_same_name_is_refused(
+    arms: dict[str, int], said: str
+) -> None:
+    """Checked on the arms themselves, though `lakana.yaml` allows one arm in this release.
+
+    Parameters
+    ----------
+    arms
+        The arms the deploy wants.
+    said
+        How the message names them.
+    """
+    wanted = {"gold.m": AbTestConfig.model_construct(name="t", split=arms)}
+    issues = ab.ab_test_issues(
+        "dev",
+        wanted,
+        pointers={"gold.m": {"challenger": 5, "challenger2": 6}},
+        trained={"gold.m"},
+        moves=[],
+        standing={"gold.m": "t"},
+        standing_arms={"gold.m": {"challenger": 1000}},
+    )
+    assert [i.message for i in issues] == [
+        "A/B test `t` of `gold.m` keeps its name in dev but changes its arms from `challenger` "
+        f"to {said}; end the test or give it a new name in the same commit, so its results "
+        "compare one version per arm."
+    ]
+
+
 def test_stored_changes_are_read_defensively() -> None:
     stored = [
         {
