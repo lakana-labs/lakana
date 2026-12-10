@@ -598,6 +598,34 @@ A deploy refuses a bad `drift:` with the file and the next step:
 A project in which an asset declares `drift:` deploys manifest version 17. Upgrade the workers
 before you deploy it: a worker of an earlier release refuses that manifest.
 
+### Read a table's profiles
+
+Each profile is kept as data, and the reader of the table can see it:
+`GET …/tables/{name}/profiles` lists them newest snapshot first, by the snapshots' sequence (a
+reference profile of an old snapshot is listed under that snapshot, not first) (`{items, next_cursor}`, `limit` 1 to
+1,000, 100 by default), and `GET …/tables/{name}/profiles/{snapshot_id}` shows one with its
+columns. Both need `READ_TABLE`. A profile holds `snapshot_id`, `profiled_at`, `rows`, `sampled`
+(the rows the values come from, `null` when every row was read), `reference` (whether
+`reference:` names it) and, when shown alone, `columns`:
+
+| Field of a column | Meaning |
+|---|---|
+| `name`, `kind` | The column, and `number`, `date`, `timestamp`, `category` or `other` (an [open list](stability.md#open-lists)). |
+| `rows`, `nulls` | Every row the profile read, and the null ones. |
+| `quantiles`, `mean` | The 101 percentiles (dates as days since 1970-01-01, timestamps as microseconds UTC) and their mean, of a number, date or timestamp. |
+| `top`, `other`, `distinct` | The 20 most common values (`value`, `count`) of a text or boolean, the sampled rows outside them, and the approximate number of distinct values. |
+| `counts_only` | A policy restricted the column when it was profiled, so no values were kept. |
+| `values_hidden` | A column mask on the column, or any row filter, applies to you: `nulls` and every value are `null`. A policy that cannot be read hides every column's values. |
+
+A snapshot without a profile answers 404 with code `table_profile_not_found`:
+
+> gold.orders has no profile of snapshot 4711 in prod; `lakana table profile list gold.orders --env prod` lists the profiled snapshots.
+
+`TableOut.drift` (`lakana table get`, `Table.drift`) gives the deployed `drift:`: `columns` (a
+list, or `all`), `reference`, `threshold` and `every` in seconds; `null` for a table that does not
+opt in. The Health tab of the web interface shows each `drift` row with its PSI and median (or most
+common value), against the threshold and the usual value.
+
 ## How long signals are kept
 
 | Setting | Default | Meaning |
@@ -618,7 +646,9 @@ compared with, and the profile a `reference:` time names for as long as it names
 | `lakana table health NAME --days N` | The same with the readers of the last N days. |
 | `lakana table health NAME --signals` | Lists the history of the health signals, newest first; a signal whose snapshot a failed check set back has `(set back)` after its state. Narrow it with `--signal S`, `--column C` and `--days N`; page with `--limit N` and `--cursor X`. |
 | `lakana table health NAME --output json` | Every field of the answer as JSON. |
-| `lakana table get NAME` | Lists the effects of `health:` that are not the default `warn`, and marks one that names a column the table does not have. |
+| `lakana table get NAME` | Lists the effects of `health:` that are not the default `warn`, and marks one that names a column the table does not have. A table that opts into drift gets a `Drift:` line: its columns, its reference, its threshold and `every`. |
+| `lakana table profile list NAME` | Lists the table's [drift profiles](#read-a-tables-profiles), newest snapshot first: the snapshot, when, the rows and the sampled rows, and whether `reference:` names it. Page with `--limit N` (1 to 1,000) and `--cursor X`; `--output json` prints the page. |
+| `lakana table profile show NAME [SNAPSHOT]` | Shows one profile, the newest snapshot's without `SNAPSHOT`: per column its kind, rows, share of nulls, and the median with the 10th to 90th percentile or the three most common values; `values hidden` where a policy hides them. `--output json` prints the whole profile. |
 | `lakana table get NAME --output json` | Includes `last_write_at`, `row_count`, `size_bytes`, `file_count`, `health` (the effects that are not `warn`, by `signal` or `signal.column`), `health_missing` (the keys of `health` that name a column the table does not have) and `health_never_judged` (the `block` column entries no commit can judge, with the reason), `owner` (`name` and `kind`, or `null`), `created_at`, `last_read_at`, `readers_7d` and `health_summary` (the [one word](#the-health-in-one-word)). |
 
 Without a right to see the grants the command says that the readers are not shown, and why.
@@ -640,6 +670,12 @@ commit can judge, with the reason (empty from an older server).
 than signals. `client.tables.health_signals(environment, "namespace.table", days=None, signal=None,
 column=None, limit=None, cursor=None)` returns one `HealthSignalPage` (`items`, `next_cursor`), and
 `client.tables.iter_health_signals(...)` yields every observation across the pages.
+
+`client.tables.profiles.list(environment, "namespace.table", limit=None, cursor=None)` returns one
+`TableProfilePage` of `TableProfile` (without `columns`), `client.tables.profiles.iter(...)` yields
+every profile across the pages, and `client.tables.profiles.get(environment, "namespace.table",
+snapshot_id)` returns one `TableProfile` whose `columns` are `ColumnProfile`s, with `top` as
+`TopValue`s. `Table.drift` is a `TableDrift`, or `None`.
 
 ## Audit
 

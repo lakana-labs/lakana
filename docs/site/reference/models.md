@@ -557,6 +557,121 @@ one the asset declares as a measure or a reference, in any case, at the deploy. 
 rows per spine row, such as a forecast, or with several prediction columns, such as quantiles, is
 kept as it is: each row gets the columns.
 
+## A/B tests
+
+An A/B test puts a share of your entities (customers, accounts, stores) in the group of one
+pointer, the challenger, while every other entity stays with the pointer your scoring assets act
+on. Both groups are scored by both versions, as in [shadow scoring](#shadow-scoring); only which
+prediction is acted on follows the group. Comparing the outcomes of the two groups later says
+whether acting on the challenger does better.
+
+A deploy checks and records a test as described here; scoring assets do not take part in one
+yet, and score as they did.
+
+**Starting a test** is a commit and a deploy of the repository that trains the model, beside its
+[pointers](#pointers) and in one environment ([`models.ab_tests`](lakana-yaml.md#models)):
+
+```yaml
+environments:
+  prod:
+    models:
+      pointers:
+        gold.churn_model: {champion: 3, challenger: 5}
+      ab_tests:
+        gold.churn_model: {name: retention_jan, split: {challenger: 10%}}
+```
+
+A model has at most one test per environment, with one arm: the pointer under `split` and its
+share, from `0.01%` to `50%`. Above half the challenger would act for most entities: that is a
+promotion, so move the pointer instead. dev can run a test at 50 % while prod runs it at 10 %.
+
+**Which group an entity is in** comes from its key alone, so an entity stays in its group across
+runs, and the assignment can be repeated anywhere. The key's values are written as text (an
+integer in decimal digits, a string as it is, a date as `YYYY-MM-DD`, a UUID in lower case with
+hyphens) and joined, after `lakana-ab-1`, the model's name in lower case and the test's name, by
+the character U+001F. The entity's bucket is the first 8 bytes of the SHA-256 of that text, read
+as an unsigned big-endian number, modulo 10,000; the entity is in the arm when its bucket is
+below the share in hundredths of a percent (1,000 for 10 %). The integer `42` and the string
+`"42"` give the same text, and so the same group. A key value of another type, such as a float
+or a timestamp, and a null key are refused. The test's name is part of the text but the
+environment is not, so dev and prod put an entity in the same group. In DuckDB, the bucket of a
+row of a table keyed by `customer_id` is:
+
+`('0x' || substr(sha256('lakana-ab-1' || chr(31) || 'gold.churn_model' || chr(31) || 'retention_jan' || chr(31) || CAST("customer_id" AS VARCHAR)), 1, 16))::UBIGINT % 10000`
+
+and the row is in `challenger`'s group when that is below 1000. The expression matches the
+assignment only for integer, string, date and UUID key columns: DuckDB would also give a bucket
+to a float, boolean or timestamp column, which Lakana refuses as a key. These bytes do not
+change without a major release.
+
+**Widening or narrowing** a test keeps its name and changes its share. The buckets below the
+old share stay where they are, so widening from 10 % to 20 % keeps everyone already in the
+challenger's group and adds about 10 % of the entities; narrowing moves only those above the new
+share back. **A new name reshuffles**: it is a new test with new groups. **Ending** a test is
+removing it from `lakana.yaml` and deploying; the prediction rows and the test's history stay.
+Deploying the same name again **resumes** it, with the same groups. `lakana deploy` prints each
+change with the share of entities it moves, for example
+``A/B test `retention_jan` of `gold.churn_model`: challenger 10% → 20%; about 10% of entities
+move from the act pointer to challenger.``, and the deploy's answer has them as
+`ab_test_changes`: `{model, test, change, before, after, moved_share}`, where `change` is
+`started`, `share_changed`, `ended` or `resumed` (an open list), `before` and `after` are the arms
+as pointer → share in hundredths of a percent (`null` when no test stood, or when it ends) and
+`moved_share` is the share of entities that changes group, in the same unit. A dry run lists the
+same changes and records nothing; a deploy that changes nothing records nothing.
+
+**What the deploy checks.** The test must be on a model a Python asset of the deployed
+repository trains:
+
+``A/B test `retention_jan` names `gold.churn_model`, which no asset of this repository trains;
+start A/B tests in the repository that trains it.``
+
+Its arm must be a pointer the same `lakana.yaml` sets in that environment:
+
+``A/B test `retention_jan` of `gold.churn_model` has the arm `challenger`, which is not a
+pointer of `gold.churn_model` in prod; set it under `environments.prod.models.pointers` in the
+same lakana.yaml.``
+
+While the test stands under its name, its arm keeps one version, and so does every other pointer
+of the model, since any of them may be the one a scoring asset acts on. A deploy that moves or
+removes one is refused:
+
+``Pointer `challenger` of `gold.churn_model` is an arm of A/B test `retention_jan` in prod; end
+the test or give it a new name in the same commit, so its results compare one version.``
+
+(for another pointer: ``Pointer `champion` of `gold.churn_model` moves while A/B test
+`retention_jan` runs in prod, and scoring assets may act on it; …``). This holds for every pointer
+of the model, so not even a pointer nothing uses any more can be removed while the test runs:
+remove it in the commit that ends or renames the test. Ending the test and moving the pointer in
+one commit is allowed, and that is how a promotion after a test looks. Setting a new pointer is
+not a move. For the same reason a test keeps its arm: another pointer as the arm under the same
+name is refused:
+
+``A/B test `retention_jan` of `gold.churn_model` keeps its name in prod but changes its arms
+from `challenger` to `challenger2`; end the test or give it a new name in the same commit, so
+its results compare one version per arm.`` An arm on the version another pointer names (as just after a
+promotion) is recorded, and the deploy warns that the test compares that version with itself. The
+deploy checks again while it records, under the model's lock, and records nothing of a deploy
+that fails.
+
+**What the deploy records.** Every start, change of share, end and resumption opens or closes a
+period of the test: its name and share, the commit and the project version of the deploy, who
+ran it, and when and by whom a later deploy, rollback or undeploy closed it. Each change is one
+`MODEL_AB_TEST_CHANGED` audit event ([Audit events](#audit-events)). A test belongs to the
+repository that started it: an undeploy of that repository ends its tests. A change of a model
+you may not read is left out of a deploy's answer, and so is, in a project version, the model's
+test (counted in `hidden_ab_test_models`).
+
+**Rolling back.** `lakana rollback` restores the tests of the commit it rolls back to, as a deploy
+of that commit would, under the same checks. A test that cannot be restored, such as one that
+would stand on under its name while the rollback moves its model's pointers back, refuses the
+whole rollback:
+
+``The rollback to 3f2a9c1e0b7d restores the A/B tests of that commit's lakana.yaml, and one of
+them cannot be restored, so nothing was rolled back. Deploy a commit that ends or renames the
+test, or roll back to another version.``
+
+followed by the test's own message. Tests are never read from a manifest that a client sends.
+
 ## Comparing versions
 
 Lakana gives the comparison; a person decides on a promotion. The comparison is data in your own
@@ -1009,6 +1124,7 @@ Storing a version records two events in one transaction: the artifact's own
 |---|---|---|
 | `MODEL_VERSION_ADDED` | A model version is stored. | `artifact`, `version`, `format`, `runs_code`, `library`, `task_run_id`, `commit_sha`, `principal` |
 | `MODEL_POINTER_MOVED` | A deploy or rollback sets, moves, claims or removes a [pointer](#pointers), or an undeploy removes one. | `model`, `pointer`, `from`, `to`, `change`, `commit_sha`, `project_version_id` (both `null` for an undeploy), `principal` |
+| `MODEL_AB_TEST_CHANGED` | A deploy or rollback starts, changes the share of, ends or resumes an [A/B test](#ab-tests), or an undeploy ends one. | `model`, `test`, `change`, `arms_before`, `arms_after` (pointer → share in basis points, `null` when no test stood or it ends), `moved_share`, `commit_sha`, `project_version_id` (both `null` for an undeploy), `principal` |
 
 `runs_code` and `principal` say who stored a version that runs code when loaded. Deleting a
 version or dropping the model records the artifact's events. Each append of a version's params

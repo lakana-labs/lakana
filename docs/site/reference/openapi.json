@@ -5869,6 +5869,308 @@
         }
       }
     },
+    "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/profiles": {
+      "get": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "List a table's drift profiles, newest snapshot first, without their columns",
+        "description": "The order is the snapshots' sequence: a reference profile of an old snapshot, done after newer loads, is listed under its snapshot.\n\nA table that opts into drift (`drift:` in its header) is profiled after each write: the rows the write added. Needs `READ_TABLE`. Answers 404 when the table does not exist and 422 for a `limit` outside 1 to 1,000 or a foreign `cursor`.",
+        "operationId": "list_table_profiles_api_v1_environments__env__namespaces__path__tables__name__profiles_get",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            },
+            "description": "Dot-joined namespace path."
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            },
+            "description": "Table name."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            },
+            "description": "The most profiles of the page (1 to 1,000, default 100)."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            },
+            "description": "The `next_cursor` of the previous page."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableProfilePageOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before asking again.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/profiles/{snapshot_id}": {
+      "get": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "Show a table's drift profile of one snapshot, with its columns",
+        "description": "Needs `READ_TABLE`. The null count and the values of a column are left out (`values_hidden`) under a column mask on it or any row filter that applies to the caller, as for the `drift` health signal. Answers 404 (`table_profile_not_found`) when the table has no profile of the snapshot.",
+        "operationId": "get_table_profile_api_v1_environments__env__namespaces__path__tables__name__profiles__snapshot_id__get",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            },
+            "description": "Dot-joined namespace path."
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            },
+            "description": "Table name."
+          },
+          {
+            "name": "snapshot_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Snapshot Id"
+            },
+            "description": "The snapshot profiled."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The profile.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableProfileOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before asking again.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/columns/{column}/description": {
       "put": {
         "tags": [
@@ -35765,6 +36067,81 @@
   },
   "components": {
     "schemas": {
+      "AbTestChangeKind": {
+        "type": "string",
+        "enum": [
+          "started",
+          "share_changed",
+          "ended",
+          "resumed"
+        ],
+        "title": "AbTestChangeKind",
+        "description": "What a deploy did to one model's A/B test.\n\nAn open list (#964): a reader keeps a value it does not know."
+      },
+      "AbTestChangeOut": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model",
+            "description": "The model's dotted name."
+          },
+          "test": {
+            "type": "string",
+            "title": "Test",
+            "description": "The test's name."
+          },
+          "change": {
+            "$ref": "#/components/schemas/AbTestChangeKind",
+            "description": "`started` (no test of this name stood on the model before), `share_changed` (its share changed under the same name), `ended` (it left `lakana.yaml`, was renamed, or its repository was undeployed) or `resumed` (a test of this name stood before and ended: the same groups again); an open list: keep a value you do not know."
+          },
+          "before": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before",
+            "description": "Its arms before, pointer → share in basis points (`1000` is 10 %); null when no test of this name stood."
+          },
+          "after": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After",
+            "description": "Its arms after; null when it ends."
+          },
+          "moved_share": {
+            "type": "integer",
+            "title": "Moved Share",
+            "description": "The share of entities, in basis points, whose arm the change moves, in either direction."
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "test",
+          "change",
+          "before",
+          "after",
+          "moved_share"
+        ],
+        "title": "AbTestChangeOut",
+        "description": "An A/B test of a model that a deploy started, changed, ended or resumed, or a dry run would."
+      },
       "AccessApplyIn": {
         "properties": {
           "file_name": {
@@ -37181,6 +37558,7 @@
           "ARTIFACT_UPLOAD_ABORTED",
           "MODEL_VERSION_ADDED",
           "MODEL_POINTER_MOVED",
+          "MODEL_AB_TEST_CHANGED",
           "CHECK_FAILED",
           "TABLE_ROLLED_BACK",
           "TABLE_KEPT",
@@ -37468,6 +37846,7 @@
           "ARTIFACT_UPLOAD_ABORTED",
           "MODEL_VERSION_ADDED",
           "MODEL_POINTER_MOVED",
+          "MODEL_AB_TEST_CHANGED",
           "CHECK_FAILED",
           "TABLE_ROLLED_BACK",
           "TABLE_KEPT",
@@ -39022,6 +39401,136 @@
         "title": "ColumnOut",
         "description": "One column of a table's schema, in the JSON column form."
       },
+      "ColumnProfileOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "The column's name."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "number",
+              "date",
+              "timestamp",
+              "category",
+              "other"
+            ],
+            "title": "Kind",
+            "description": "``number``, ``date``, ``timestamp``, ``category`` or ``other``; an open list: keep a value you do not know. Dates are days since 1970-01-01 and timestamps microseconds UTC."
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows",
+            "description": "Every row the profile read."
+          },
+          "nulls": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nulls",
+            "description": "The null rows; `null` when hidden."
+          },
+          "counts_only": {
+            "type": "boolean",
+            "title": "Counts Only",
+            "description": "Whether a policy restricted the column when it was profiled, so no values were kept."
+          },
+          "quantiles": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantiles",
+            "description": "The 101 percentiles (0 to 100) of a number, date or timestamp column; `null` when hidden or none."
+          },
+          "mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean",
+            "description": "Their mean; `null` when hidden or none."
+          },
+          "top": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TopValueOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top",
+            "description": "The 20 most common values of a text or boolean column with their counts in the sample; `null` when hidden or none."
+          },
+          "other": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Other",
+            "description": "The sampled non-null rows outside `top`; `null` when hidden or none."
+          },
+          "distinct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distinct",
+            "description": "The approximate number of distinct values; `null` when hidden or none."
+          },
+          "values_hidden": {
+            "type": "boolean",
+            "title": "Values Hidden",
+            "description": "Whether a column mask on the column, or a row filter, that applies to the caller left out `nulls` and the values (as for the `drift` health signal)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "rows",
+          "nulls",
+          "counts_only",
+          "quantiles",
+          "mean",
+          "top",
+          "other",
+          "distinct",
+          "values_hidden"
+        ],
+        "title": "ColumnProfileOut",
+        "description": "One column of a table's profile, as the caller may see it."
+      },
       "ConfigurationSettingOut": {
         "properties": {
           "name": {
@@ -40395,6 +40904,14 @@
             "type": "array",
             "title": "Pointer Moves",
             "description": "The model pointers (`environments.<env>.models.pointers` in `lakana.yaml`) that the deploy or rollback moved, or the dry run would move, in model and pointer order; empty for a run that moved none and a failed run. A move of a model the caller may not read is left out."
+          },
+          "ab_test_changes": {
+            "items": {
+              "$ref": "#/components/schemas/AbTestChangeOut"
+            },
+            "type": "array",
+            "title": "Ab Test Changes",
+            "description": "The A/B tests (`environments.<env>.models.ab_tests` in `lakana.yaml`) that the deploy or rollback started, changed, ended or resumed, or the dry run would, in model order; empty for a run that changed none and a failed run. A change of a model the caller may not read is left out."
           }
         },
         "type": "object",
@@ -41958,6 +42475,23 @@
           "observed": {
             "anyOf": [
               {
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "error",
+                      "no_rows",
+                      "not_finite",
+                      "not_recorded",
+                      "paused",
+                      "reference_gone",
+                      "retyped",
+                      "too_few_rows",
+                      "unreadable"
+                    ],
+                    "description": "Why the signal holds no values, with state no_metrics or off; an open list: keep a value you do not know."
+                  }
+                },
                 "additionalProperties": true,
                 "type": "object"
               },
@@ -41966,7 +42500,7 @@
               }
             ],
             "title": "Observed",
-            "description": "What was observed, keys per signal in the table health reference; `null` when hidden."
+            "description": "What was observed, keys per signal in the table health reference; `null` when hidden. With state ``no_metrics`` (and ``off``), `reason` says why: an open list."
           },
           "band": {
             "anyOf": [
@@ -50382,6 +50916,50 @@
         "title": "TableDefinitionOut",
         "description": "Where the environment's current deployment defines a table.\n\nEvery field but `defined` is `null` for a table no current deployment defines."
       },
+      "TableDriftOut": {
+        "properties": {
+          "columns": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "string",
+                "const": "all"
+              }
+            ],
+            "title": "Columns",
+            "description": "The profiled columns, or ``all`` (the first 200 in schema order)."
+          },
+          "reference": {
+            "type": "string",
+            "title": "Reference",
+            "description": "``previous`` (each profile against the one before), or a UTC time whose snapshot every profile is compared with."
+          },
+          "threshold": {
+            "type": "number",
+            "title": "Threshold",
+            "description": "The population stability index from which a column fires."
+          },
+          "every": {
+            "type": "integer",
+            "title": "Every",
+            "description": "The fewest seconds between two profiles."
+          }
+        },
+        "type": "object",
+        "required": [
+          "columns",
+          "reference",
+          "threshold",
+          "every"
+        ],
+        "title": "TableDriftOut",
+        "description": "A table's `drift:` as deployed: what is profiled after each write, and compared how."
+      },
       "TableHealthOut": {
         "properties": {
           "days": {
@@ -51219,6 +51797,17 @@
             "default": {},
             "description": "The ``block`` column entries of `health` that no commit can judge, by key, with the reason (``a string column has no range``, ``only the first 200 columns are judged``): a run warns on such an entry instead of blocking."
           },
+          "drift": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TableDriftOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The table's `drift:` as deployed: which columns are profiled after each write, what each profile is compared with, from which PSI a column fires, and how often at most. `None` when the table does not opt in."
+          },
           "owner": {
             "anyOf": [
               {
@@ -51303,6 +51892,114 @@
         ],
         "title": "TableOut",
         "description": "Response body for a table, external table or view, read-only."
+      },
+      "TableProfileOut": {
+        "properties": {
+          "snapshot_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Id",
+            "description": "The snapshot profiled."
+          },
+          "profiled_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Profiled At",
+            "description": "When the profile was done."
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows",
+            "description": "The rows profiled; `null` when the stored profile cannot be read."
+          },
+          "sampled": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sampled",
+            "description": "The rows the values come from (at most 1,000,000); `null` when every row was read."
+          },
+          "reference": {
+            "type": "boolean",
+            "title": "Reference",
+            "description": "Whether the table's `drift: reference:` time names this profile, so it is kept past the retention."
+          },
+          "columns": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ColumnProfileOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Columns",
+            "description": "The profiled columns; `null` in a list."
+          }
+        },
+        "type": "object",
+        "required": [
+          "snapshot_id",
+          "profiled_at",
+          "rows",
+          "sampled",
+          "reference",
+          "columns"
+        ],
+        "title": "TableProfileOut",
+        "description": "One profile of a table: the rows one snapshot added, as drift compares them."
+      },
+      "TableProfilePageOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TableProfileOut"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "The profiles, without their columns."
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Pass it as `cursor` for the next page; `null` on the last."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "TableProfilePageOut",
+        "description": "One page of a table's profiles, newest snapshot first."
       },
       "TableRebuildIn": {
         "properties": {
@@ -52974,6 +53671,27 @@
         ],
         "title": "TokenOut",
         "description": "Response body for a listed PAT. Never includes a secret."
+      },
+      "TopValueOut": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "title": "Value",
+            "description": "The value as text, cut to 200 characters."
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "Its rows in the sample."
+          }
+        },
+        "type": "object",
+        "required": [
+          "value",
+          "count"
+        ],
+        "title": "TopValueOut",
+        "description": "One of the most common values of a profiled column."
       },
       "TranslationCoverageOut": {
         "properties": {

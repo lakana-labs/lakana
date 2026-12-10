@@ -111,3 +111,16 @@ jobs:
           fi
           python3 scripts/contract_diff.py "$RUNNER_TEMP/contract-base.json" "$SNAPSHOT" \
             --require-breaking-title
+      - name: New public surfaces follow the house rules
+        # scripts/house_rules.py checks openapi.json and docs/contract/{sdk,cli}.json against
+        # scripts/house-rules-baseline.json, which may only shrink: it is compared with the base
+        # branch's (docs/agent/conventions.md, "The house-rules ratchet").
+        env:
+          BASELINE: scripts/house-rules-baseline.json
+        run: |
+          git rev-parse --verify --quiet HEAD^1 > /dev/null
+          rm -f "$RUNNER_TEMP/house-rules-base.json"
+          if git cat-file -e "HEAD^1:$BASELINE" 2> /dev/null; then
+            git show "HEAD^1:$BASELINE" > "$RUNNER_TEMP/house-rules-base.json"
+          fi
+          python3 scripts/house_rules.py --base "$RUNNER_TEMP/house-rules-base.json"

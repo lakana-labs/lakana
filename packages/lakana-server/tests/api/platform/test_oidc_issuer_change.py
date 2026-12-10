@@ -11,6 +11,7 @@ provider.
 from __future__ import annotations
 
 import logging
+import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -19,12 +20,12 @@ from typing import cast
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 import lakana_server.ui
 from lakana_core.identity.provider_issuer import record_oidc_issuer
-from lakana_core.models import AuditEvent, AuditEventType, Principal
+from lakana_core.models import AuditEvent, AuditEventType, Principal, PrincipalType
 from lakana_server.app import create_app
 from lakana_server.settings import Settings, UiConfig
 from tests.api.platform.test_oidc_sign_in import (
@@ -319,41 +320,90 @@ def test_a_provider_step_up_started_before_the_issuer_moved_is_refused(moved: Te
     assert r.json()["step_up_until"] is None
 
 
+def _recorded(settings: Settings, issuer: str) -> None:
+    """Leave a database a server of `issuer` started on, with alice linked to that issuer.
+
+    Seeds the database directly: starting an app only to create a person costs 0.4 s a start.
+
+    Parameters
+    ----------
+    settings
+        Configuration pointed at an isolated database.
+    issuer
+        The issuer recorded and the one alice's link names.
+    """
+    engine = create_engine(settings.database.url)
+    try:
+        with Session(engine) as session:
+            session.add(
+                Principal(
+                    id=uuid.uuid4(),
+                    name="alice",
+                    type=PrincipalType.USER,
+                    oidc_issuer=issuer,
+                    oidc_subject=SUBJECT,
+                    oidc_email="alice@example.com",
+                )
+            )
+            session.commit()
+            record_oidc_issuer(session, issuer)
+    finally:
+        engine.dispose()
+
+
+def _issuer_changes(app: FastAPI) -> list[tuple[object, object, object]]:
+    """Read the issuer-change audit events of a started app, oldest first.
+
+    Parameters
+    ----------
+    app
+        The started app.
+
+    Returns
+    -------
+    list of tuple
+        Each event's ``before``, ``after`` and ``links_not_counted``.
+    """
+    with Session(app.state.engine) as session:
+        details = session.execute(
+            select(AuditEvent.detail)
+            .where(AuditEvent.event_type == AuditEventType.SIGN_IN_SETTINGS_CHANGED)
+            .order_by(AuditEvent.occurred_at)
+        ).scalars()
+        return [(d["before"], d["after"], d["links_not_counted"]) for d in map(dict, details)]
+
+
 def test_starting_with_another_issuer_is_audited_and_logged(
     settings: Settings,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    first = _started(_app(settings, tmp_path / "1", monkeypatch, issuer=OLD_ISSUER), None)
-    try:
-        _stale(first, "alice")
-    finally:
-        first.__exit__(None, None, None)
+    _recorded(settings, OLD_ISSUER)
     with caplog.at_level(logging.WARNING, logger="lakana_server.app"):
-        second = _started(_app(settings, tmp_path / "2", monkeypatch), None)
-        second.__exit__(None, None, None)
+        started = _started(_app(settings, tmp_path, monkeypatch), None)
+    try:
+        changes = _issuer_changes(cast(FastAPI, started.app))
+    finally:
+        started.__exit__(None, None, None)
     assert f"issuer is now {ISSUER}" in caplog.text
     assert "1 people linked to another issuer now count as unlinked (alice)" in caplog.text
     assert "Deactivate in Lakana anyone of them who left at the old provider" in caplog.text
-    caplog.clear()
+    assert changes == [({"oidc_issuer": OLD_ISSUER}, {"oidc_issuer": ISSUER}, 1)]
+
+
+def test_starting_with_oidc_off_is_audited_and_logged(
+    settings: Settings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _recorded(settings, ISSUER)
     with caplog.at_level(logging.WARNING, logger="lakana_server.app"):
-        third = _started(_app(settings, tmp_path / "3", monkeypatch, on=False), None)
+        started = _started(_app(settings, tmp_path, monkeypatch, on=False), None)
     try:
-        app = cast(FastAPI, third.app)
-        with Session(app.state.engine) as session:
-            details = [
-                dict(d)
-                for d in session.execute(
-                    select(AuditEvent.detail)
-                    .where(AuditEvent.event_type == AuditEventType.SIGN_IN_SETTINGS_CHANGED)
-                    .order_by(AuditEvent.occurred_at)
-                ).scalars()
-            ]
+        changes = _issuer_changes(cast(FastAPI, started.app))
     finally:
-        third.__exit__(None, None, None)
+        started.__exit__(None, None, None)
     assert "LAKANA_OIDC__ISSUER" in caplog.text
-    assert [(d["before"], d["after"], d["links_not_counted"]) for d in details] == [
-        ({"oidc_issuer": OLD_ISSUER}, {"oidc_issuer": ISSUER}, 1),
-        ({"oidc_issuer": ISSUER}, {"oidc_issuer": None}, 1),
-    ]
+    assert changes == [({"oidc_issuer": ISSUER}, {"oidc_issuer": None}, 1)]

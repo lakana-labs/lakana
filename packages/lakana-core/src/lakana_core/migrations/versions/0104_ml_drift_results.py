@@ -10,7 +10,7 @@ Both start empty: a version's training profile comes with its next training, and
 with the scoring runs after it.
 
 Revision ID: 3c5e8d1f0b6a
-Revises: f7a7ba727ea7
+Revises: 5b0e3c7a9d12
 Create Date: 2026-12-10 18:00:00.000000
 
 """
@@ -22,7 +22,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "3c5e8d1f0b6a"
-down_revision: str | Sequence[str] | None = "f7a7ba727ea7"
+down_revision: str | Sequence[str] | None = "5b0e3c7a9d12"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

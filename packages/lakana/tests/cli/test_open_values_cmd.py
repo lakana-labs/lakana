@@ -18,8 +18,10 @@ from test_connections_cmd import _BASE as _CONNECTIONS
 from test_connections_cmd import _CONNECTION
 from test_models_cmd import _CHURN, _VERSION
 from test_runs_cmd import _run, _task
+from test_table_profile_cmd import _AMOUNT as _PROFILE_COLUMN
+from test_table_profile_cmd import _SHOWN as _PROFILE
 from test_tables_cmd import _BASE as _TABLES
-from test_tables_cmd import _FACT, _FACT_BASE, _TABLE
+from test_tables_cmd import _FACT, _FACT_BASE, _SIGNAL, _TABLE
 
 _EVENT: dict[str, Any] = {
     "id": "e1",
@@ -61,6 +63,12 @@ _LISTINGS = {
         },
         "kafka",
     ),
+    "table profile show": (
+        ("table", "profile", "show", "bronze.sales", "4711", "--env", "dev"),
+        f"{_TABLES}/sales/profiles/4711",
+        {**_PROFILE, "columns": [{**_PROFILE_COLUMN, "kind": "geometry"}]},
+        "geometry",
+    ),
     "model version list": (
         ("model", "version", "list", "gold.churn_model", "--env", "dev"),
         f"{_CHURN}/versions",
@@ -85,6 +93,35 @@ def test_unknown_values_print_as_sent(tmp_path: Path, name: str) -> None:
     assert value in table.stdout
     assert as_json.exit_code == 0, as_json.stderr
     assert value in json.dumps(json.loads(as_json.stdout))
+
+
+def test_a_drift_reason_this_release_does_not_know_is_kept(tmp_path: Path) -> None:
+    """A reason a newer server records instead of values reaches `--output json` as sent."""
+    api = FakeApi()
+    signal = {
+        **_SIGNAL,
+        "signal": "drift",
+        "column": "amount",
+        "state": "no_metrics",
+        "observed": {"reason": "too_many_segments"},
+        "alert": None,
+    }
+    api.on("GET", f"{_TABLES}/sales/health/signals", json={"items": [signal], "next_cursor": None})
+
+    shown = invoke(
+        make_state(tmp_path, api),
+        "--output",
+        "json",
+        "table",
+        "health",
+        "bronze.sales",
+        "--signals",
+        "--env",
+        "dev",
+    )
+
+    assert shown.exit_code == 0, shown.stderr
+    assert json.loads(shown.stdout)["items"][0]["observed"] == {"reason": "too_many_segments"}
 
 
 def test_a_trigger_of_an_unknown_kind_is_shown_by_its_kind(tmp_path: Path) -> None:

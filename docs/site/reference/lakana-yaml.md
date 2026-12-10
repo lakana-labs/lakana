@@ -355,6 +355,7 @@ What the project trusts when it stores or loads a trained [model](models.md):
 | `skops_trusted` | `[]` | Dotted Python type names, such as `analytics.transformers.Clip`, that skops may load beyond the types it knows. A model asset whose scikit-learn model holds a type outside skops's own and this list fails at phase `validate`, naming the types; a scoring asset that loads such a model checks this project's own list, and fails at phase `inputs`. List a type only when you trust its code: loading the model runs it. At most 200 names of 256 characters. |
 | `load_pickle` | `[]` | Dotted names of models this project's scoring assets may load when a version is stored with `format="pickle"`, such as `gold.churn_model`. Without it such a version is refused before its file is fetched ([Loading a model](models.md#loading-a-model)). List a model only when you trust everyone who can deploy the asset that trains it. At most 200. |
 | `pointers` | `{}` | Named versions of the models this project trains, per environment only: `gold.churn_model: {champion: 3, challenger: 5}`. The deploy checks each one and records every move ([Pointers](models.md#pointers)). A name is 1 to 32 lowercase letters, digits and underscores, starting with a letter, and not `current` or `latest`; at most 16 per model and 200 models. |
+| `ab_tests` | `{}` | One A/B test per model this project trains, per environment only: `gold.churn_model: {name: retention_jan, split: {challenger: 10%}}`. `name` is 1 to 63 lowercase letters, digits and underscores, starting with a letter; `split` names one pointer and the share of entities it scores for, from `0.01%` to `50%` with up to two decimals. The deploy checks it and records every change ([A/B tests](models.md#ab-tests)). At most 200 models. |
 
 A name that is not a dotted type name is refused at deploy:
 ``models.skops_trusted.0: lists 'Clip', which is not a dotted Python type name such as "mypackage.transformers.Clip"``.
@@ -377,6 +378,27 @@ belong to one environment; move it under `environments.<env>.models.pointers`.``
 not fit is refused with ``environments.prod.models.pointers.gold.churn_model.Champion: is not a
 pointer name: use 1 to 32 lowercase letters, digits and underscores, starting with a letter, such
 as `champion`; `current` and `latest` are not allowed``.
+
+`ab_tests` is set only under an environment too, beside the pointers it splits between:
+
+```yaml
+environments:
+  prod:
+    models:
+      pointers:
+        gold.churn_model: {champion: 3, challenger: 5}
+      ab_tests:
+        gold.churn_model: {name: retention_jan, split: {challenger: 10%}}
+```
+
+At the top level it is refused: ``models: `models.ab_tests` starts an A/B test in one
+environment, beside the pointers it splits between; move it under
+`environments.<env>.models.ab_tests`.`` A share is a percentage, and a bare number is refused so
+that `10` is read neither as 10 % nor as 0.1 %: ``environments.prod.models.ab_tests.gold.churn_model.split.challenger:
+is not a share: write a percentage with up to two decimals, such as `10%` or `0.5%` ``. Above
+half it is refused: ``… is above 50%; a challenger above 50% is a promotion: move the pointer
+instead``. A test has one arm: ``… split: names 2 arms; an A/B test has one arm besides the
+pointer that scoring assets act on, such as `{challenger: 10%}` ``.
 
 ## Retries and timeouts
 

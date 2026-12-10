@@ -16,18 +16,22 @@ import pytest
 from test_models_resource import _VERSION
 from test_resources_connections import _ANSWER as _CONNECTION
 from test_resources_data import _HEALTH_BODY, _SIGNAL_BODY
+from test_resources_deploy_wait import _BODY as _DEPLOY
 from test_resources_jobs import _JOB, _RUN
 from test_runs_resource import _TASK
+from test_table_profiles_resource import AMOUNT, SHOWN
 
 from lakana._models import SearchHit, known_fields
 from lakana.errors import LakanaError, raise_for_response
 from lakana.resources.audit_events import _audit_event_from_json
 from lakana.resources.connections import _connection_from_json
+from lakana.resources.deploys import deploy_from_json
 from lakana.resources.graph import _page_from_json as _graph_page_from_json
 from lakana.resources.jobs import job_from_json
 from lakana.resources.models import model_version_from_json, pointer_move_from_json
 from lakana.resources.queries import _status_from_json
 from lakana.resources.runs import run_from_json
+from lakana.resources.table_profiles import table_profile_from_json
 from lakana.resources.tables import _health_from_json, _table_from_json, health_summary_from_json
 
 _UNKNOWN = "from_a_newer_server"
@@ -180,6 +184,24 @@ _CASES: dict[str, tuple[Callable[[], object], Callable[[Any], object]]] = {
         ),
         lambda m: m.change,
     ),
+    "A/B test change": (
+        lambda: deploy_from_json(
+            {
+                **_DEPLOY,
+                "ab_test_changes": [
+                    {
+                        "model": "gold.m",
+                        "test": "t",
+                        "change": _UNKNOWN,
+                        "before": None,
+                        "after": None,
+                        "moved_share": 0,
+                    }
+                ],
+            }
+        ),
+        lambda d: d.ab_test_changes[0].change,
+    ),
     "health signal name": (
         lambda: _health_from_json(
             {**_HEALTH_BODY, "signals": [{**_SIGNAL_BODY, "signal": _UNKNOWN}]}
@@ -191,6 +213,26 @@ _CASES: dict[str, tuple[Callable[[], object], Callable[[Any], object]]] = {
             {**_HEALTH_BODY, "signals": [{**_SIGNAL_BODY, "state": _UNKNOWN}]}
         ),
         lambda h: h.signals[0].state,
+    ),
+    "drift reason": (
+        lambda: _health_from_json(
+            {
+                **_HEALTH_BODY,
+                "signals": [
+                    {
+                        **_SIGNAL_BODY,
+                        "signal": "drift",
+                        "state": "no_metrics",
+                        "observed": {"reason": _UNKNOWN},
+                    }
+                ],
+            }
+        ),
+        lambda h: h.signals[0].observed["reason"],
+    ),
+    "table profile column kind": (
+        lambda: table_profile_from_json({**SHOWN, "columns": [{**AMOUNT, "kind": _UNKNOWN}]}),
+        lambda p: p.columns[0].kind,
     ),
     "health summary word": (
         lambda: health_summary_from_json(

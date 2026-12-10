@@ -84,6 +84,10 @@ SHOWN_FIELDS: frozenset[str] = frozenset(
         "address",
         # the opt-in of a CI trust rule that allowed the start of a CI deploy's `on_deploy` job
         "allowed_by",
+        # an A/B test's arms after and before a deploy changed it: pointer -> share in basis
+        # points (`MODEL_AB_TEST_CHANGED`)
+        "arms_after",
+        "arms_before",
         "artifact",
         "artifact_id",
         # the asset (table) of a task attempt, and the attempt's claim counter
@@ -168,6 +172,8 @@ SHOWN_FIELDS: frozenset[str] = frozenset(
         "mode",
         # the model of a pointer a deploy moved (`MODEL_POINTER_MOVED`)
         "model",
+        # the share of entities, in basis points, an A/B test change moved to another arm
+        "moved_share",
         "name",
         # a namespace's dotted path (`NAMESPACE_CREATED`, `NAMESPACE_DROPPED`, `NAMESPACE_RENAMED`)
         "namespace",
@@ -225,6 +231,8 @@ SHOWN_FIELDS: frozenset[str] = frozenset(
         "table_id",
         "target",
         "task_run_id",
+        # an A/B test's name (`MODEL_AB_TEST_CHANGED`)
+        "test",
         "test_id",
         "to",
         "type",

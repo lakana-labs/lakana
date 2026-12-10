@@ -511,12 +511,21 @@ async function firstGrants(
 
 /**
  * What a health signal observed: the fields of each signal's shape (freshness, volume, empty
- * values, range, schema), or the reason it recorded none. The server may add fields and values:
+ * values, range, schema, drift), or the reason it recorded none. The server may add fields and values:
  * read each with a fallback.
  */
 interface HealthObservedOut extends Readonly<Record<string, unknown>> {
   /** Why it recorded no values. The server may add values: compare, and keep a fallback. */
-  readonly reason?: "not_finite" | "not_recorded" | "no_rows" | "paused";
+  readonly reason?:
+    | "error"
+    | "not_finite"
+    | "not_recorded"
+    | "no_rows"
+    | "paused"
+    | "reference_gone"
+    | "retyped"
+    | "too_few_rows"
+    | "unreadable";
   /** Freshness: seconds since the last commit. */
   readonly seconds?: number;
   /** Freshness: when the last commit was. */
@@ -541,8 +550,20 @@ interface HealthObservedOut extends Readonly<Record<string, unknown>> {
   readonly lower?: number;
   /** Range: the highest value. */
   readonly upper?: number;
-  /** Range: what the bounds count. The server may add values: compare, and keep a fallback. */
-  readonly kind?: "integer" | "number" | "date" | "timestamp";
+  /** Range: what the bounds count; drift: the column's profile kind. The server may add values: compare, and keep a fallback. */
+  readonly kind?: "integer" | "number" | "date" | "timestamp" | "category" | "other";
+  /** Drift: the measure that fired, else the one judged. The server may add values: compare, and keep a fallback. */
+  readonly measure?: "psi" | "null_rate" | null;
+  /** Drift: the population stability index; null when the values were not judged. */
+  readonly psi?: number | null;
+  /** Drift: the share of nulls. */
+  readonly null_rate?: number;
+  /** Drift: the median of a number, date or time. */
+  readonly median?: number;
+  /** Drift: the most common value of a text. */
+  readonly top?: string;
+  /** Drift: that value's share of the sampled non-null rows. */
+  readonly share?: number;
   /** Schema: the columns. */
   readonly columns?: readonly unknown[];
   /** Schema: the columns dropped. */
@@ -571,13 +592,23 @@ interface HealthBandOut extends Readonly<Record<string, unknown>> {
   /** Volume: the weekday it is of. The server may add values: compare, and keep a fallback. */
   readonly weekday?:
     "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
+  /** Drift: the PSI from which the column fires. */
+  readonly threshold?: number;
+  /** Drift: the usual share of nulls. */
+  readonly null_rate?: number;
+  /** Drift: the usual most common value of a text. */
+  readonly top?: string;
+  /** Drift: its usual share. */
+  readonly share?: number;
+  /** Drift: the profile kind of the column. The server may add values: compare, and keep a fallback. */
+  readonly kind?: "number" | "date" | "timestamp" | "category" | "other";
 }
 
 /** One health signal of a table, as the caller may see it. */
 export interface HealthSignalOut {
   /** The observation's id. */
   readonly id: string;
-  /** `freshness`, `volume`, `null_rate`, `range` or `schema`. */
+  /** `freshness`, `volume`, `null_rate`, `range`, `schema` or `drift`. */
   readonly signal: string;
   /** The column, for a column signal. */
   readonly column: string | null;

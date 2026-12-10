@@ -110,20 +110,20 @@ Version 17 is written only when a Python asset declares ``output="model"`` or `l
 `models:` is not empty (`ML_MODELS_VERSION`); such an entry carries ``output: "model"`` (read with
 `entry_output`) and `tracking` (``{"params": "<model>__params", "metrics": "<model>__metrics"}``,
 the two tables Lakana writes the model's params and metrics to, read with `entry_tracking`), the
-manifest has a top-level `models` when `models:` is not empty (read with
-`manifest_models_config`) and a `checks` list. A Python asset that reads a model is version 17
-too: its `input_kinds` say ``model`` for the model input (read with `entry_input_kinds`), one
-written with ``@`` or `lakana.model_input` is in `model_selectors` (``{"<parameter>": {"act",
-"version", "shadow"}}``, read with `entry_model_selectors`, which still reads the `model_pins`
-of a manifest written before them as versions), a scoring set is in `scoring_sets`
-(``{"<parameter>": {"spine", "time", "model", "features"}}``, read with `entry_scoring_sets`;
-its features are the producer's training set's, and an optional `pointed` lists the other
-recorded tables of every version a pointer of the model names), and the columns Lakana adds
-to its rows in `predictions` (``{"model": "<parameter>", "columns": {"version", "pointer",
-"act", "scored_at"}}``, read with `entry_predictions`). An asset that declares `drift:` is
-version 17 as well (`DRIFT_VERSION`): its entry carries `drift` (``{"columns": [...] | "all",
-"reference", "threshold", "every", "by"}``, read with
-`lakana_core.projects.drift.entry_drift_config`).
+manifest has a top-level `models` when `models:` is not empty (read with `manifest_models_config`;
+its `pointers` and `ab_tests` only when set, each A/B share written as in `lakana.yaml`, such as
+``"10%"``) and a `checks` list. A Python asset that reads a model is version 17 too: its
+`input_kinds` say ``model`` for the model input (read with `entry_input_kinds`), one written with
+``@`` or `lakana.model_input` is in `model_selectors` (``{"<parameter>": {"act", "version",
+"shadow"}}``, read with `entry_model_selectors`, which still reads the `model_pins` of a manifest
+written before them as versions), a scoring set is in `scoring_sets` (``{"<parameter>": {"spine",
+"time", "model", "features"}}``, read with `entry_scoring_sets`; its features are the producer's
+training set's, and an optional `pointed` lists the other recorded tables of every version a pointer
+of the model names), and the columns Lakana adds to its rows in `predictions` (``{"model":
+"<parameter>", "columns": {"version", "pointer", "act", "scored_at"}}``, read with
+`entry_predictions`). An asset that declares `drift:` is version 17 as well (`DRIFT_VERSION`): its
+entry carries `drift` (``{"columns": [...] | "all", "reference", "threshold", "every", "by"}``, read
+with `lakana_core.projects.drift.entry_drift_config`).
 """
 
 VERSION_WITHOUT_CHECKS = 3
@@ -907,9 +907,18 @@ def build_manifest(
     if glossary is not None:
         manifest["glossary"] = {k: dict(v) for k, v in sorted(glossary.items())}
     if not config.models.is_default():
-        # `pointers` only when set, so a project without them keeps the shape slice 3 wrote
+        # `pointers` and `ab_tests` only when set, so a project without them keeps the shape
+        # slice 3 wrote
         manifest["models"] = config.models.model_dump(
-            mode="json", exclude=set() if config.models.pointers else {"pointers"}
+            mode="json",
+            exclude={
+                key
+                for key, value in (
+                    ("pointers", config.models.pointers),
+                    ("ab_tests", config.models.ab_tests),
+                )
+                if not value
+            },
         )
     lists_empty = (
         CONNECTIONS_VERSION,

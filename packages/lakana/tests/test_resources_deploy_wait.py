@@ -9,7 +9,7 @@ import pytest
 
 from lakana._config import ResolvedConfig
 from lakana._http import HttpTransport
-from lakana._models import Deploy, PointerMove
+from lakana._models import AbTestChange, Deploy, PointerMove
 from lakana.errors import DeployFailed, JobStartsNotRecorded
 from lakana.resources.deploys import Deploys, deploy_from_json
 
@@ -85,6 +85,31 @@ def test_a_pointer_move_keeps_a_change_this_release_does_not_know() -> None:
         ),
     )
     assert deploy_from_json(_BODY).pointer_moves == ()
+
+
+def test_ab_test_changes_are_read_with_their_arms() -> None:
+    """`ab_test_changes` keeps the arms in basis points; an old server sends none."""
+    changes = [
+        {
+            "model": "gold.m",
+            "test": "t",
+            "change": "share_changed",
+            "before": {"challenger": 1000},
+            "after": {"challenger": 2000},
+            "moved_share": 1000,
+        }
+    ]
+    assert deploy_from_json({**_BODY, "ab_test_changes": changes}).ab_test_changes == (
+        AbTestChange(
+            model="gold.m",
+            test="t",
+            change="share_changed",
+            before={"challenger": 1000},
+            after={"challenger": 2000},
+            moved_share=1000,
+        ),
+    )
+    assert deploy_from_json(_BODY).ab_test_changes == ()
 
 
 def test_wait_calls_on_update_with_every_polled_deploy(monkeypatch: pytest.MonkeyPatch) -> None:

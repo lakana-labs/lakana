@@ -5,6 +5,19 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 What the methods of the client return, and take besides plain values: each class with its fields, by name. Part of the [Python SDK reference](index.md). A class with an import line can be imported by that name, for an annotation or a comparison; one without is read from what a method returns, and its module is not public.
 
+## `AbTestChange`
+
+An A/B test of a model that a deploy started, changed, ended or resumed, or a dry run would.
+
+| Field | Type | Description |
+|---|---|---|
+| `model` | `str` | The model's dotted name. |
+| `test` | `str` | The test's name. |
+| `change` | `str` | ``started``, ``share_changed``, ``ended`` or ``resumed``; an open list, so a value this release does not know is kept as it came. |
+| `before` | `dict[str, int] | None` | Its arms before: pointer → share in basis points (``1000`` is 10 %); `None` when no test of this name stood. |
+| `after` | `dict[str, int] | None` | Its arms after; `None` when the test ends. |
+| `moved_share` | `int` | The share of entities, in basis points, that the change moves to another arm. |
+
 ## `AccessApplyResult`
 
 What an apply of an access file did.
@@ -448,6 +461,24 @@ One page of column masks, newest first.
 | `items` | `list[ColumnMask]` | The column masks on this page. |
 | `next_cursor` | `str | None` | Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page. |
 
+## `ColumnProfile`
+
+One column of a table's profile, as you may see it.
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `str` | The column's name. |
+| `kind` | `str` | ``number``, ``date``, ``timestamp``, ``category`` or ``other``; a value a newer server adds is kept as it is sent. Dates are days since 1970-01-01, timestamps microseconds UTC. |
+| `rows` | `int` | Every row the profile read. |
+| `nulls` | `int | None` | The null rows; `None` when hidden. |
+| `counts_only` | `bool` | Whether a policy restricted the column when it was profiled, so no values were kept. |
+| `quantiles` | `tuple[float, ...] | None` | The 101 percentiles (0 to 100) of a number, date or timestamp column; `None` when hidden or none. |
+| `mean` | `float | None` | Their mean; `None` when hidden or none. |
+| `top` | `tuple[TopValue, ...] | None` | The most common values of a text or boolean column, with their counts in the sample; `None` when hidden or none. |
+| `other` | `int | None` | The sampled non-null rows outside `top`; `None` when hidden or none. |
+| `distinct` | `int | None` | The approximate number of distinct values; `None` when hidden or none. |
+| `values_hidden` | `bool` | Whether a column mask on the column, or a row filter, that applies to you left out `nulls` and the values. |
+
 ## `ConfiguredSetting`
 
 One setting of the running server, never carrying a secret's value.
@@ -621,6 +652,7 @@ A deploy, dry run or rollback and its outcome.
 | `commit_subject` | `str | None` | The first line of that commit's message, cut to 200 characters; for a rollback, the one its target was deployed with. `None` before the fetch, for a blank first line, for a deploy from before the server stored it and from a server that predates the field. |
 | `credentials` | `tuple[DeployCredential, ...]` | Each line of the deploy's project files that looked like a credential, excused ones included; empty for a rollback and from a server that predates the check. |
 | `pointer_moves` | `tuple[PointerMove, ...]` | The model pointers the deploy moved, or the dry run would move; empty for a run that moved none and from a server that predates pointers. |
+| `ab_test_changes` | `tuple[AbTestChange, ...]` | The A/B tests the deploy started, changed, ended or resumed, or the dry run would; empty for a run that changed none and from a server that predates A/B tests. |
 
 ## `DeployAccepted`
 
@@ -2622,6 +2654,7 @@ A managed (Iceberg) table, an external table, or a view.
 | `health_summary` | `HealthSummary | None` | Its health in one word, as you may see it; `None` from an older server. |
 | `defined_by` | `DefinedBy | None` | The deployed project file that owns it, so that only git may remove it (a drop is refused); `None` when none does, and from an older server. |
 | `actions` | `tuple[str, ...]` | What your rights allow on it, from ``drop``, ``rebuild``, ``maintain`` and ``set_retention``; the server still decides each request. Empty from an older server. |
+| `drift` | `TableDrift | None` | The table's `drift:` as deployed; `None` when it does not opt in, and from an older server. |
 
 ## `TableDefinition`
 
@@ -2660,6 +2693,17 @@ A table's definition with the file's text, or why it is not shown.
 | `message` | `str | None` | The sentence for `reason`, with the next step, or `None`. |
 | `hidden_credentials` | `int` | How many values of `content` are shown as ``••••`` because they look like credentials; the rest of each line is shown. ``0`` when nothing is hidden. |
 | `hidden_message` | `str | None` | Why they are hidden and what to do, or `None` when nothing is. |
+
+## `TableDrift`
+
+A table's `drift:` as deployed: what is profiled after each write, and compared how.
+
+| Field | Type | Description |
+|---|---|---|
+| `columns` | `tuple[str, ...] | str | None` | The profiled columns, or ``"all"`` (the first 200 in schema order). |
+| `reference` | `str | None` | ``"previous"`` (each profile against the one before), or a UTC time whose snapshot every profile is compared with. |
+| `threshold` | `float | None` | The population stability index from which a column fires. |
+| `every` | `int | None` | The fewest seconds between two profiles. |
 
 ## `TableHealth`
 
@@ -2747,6 +2791,30 @@ Who owns a table.
 |---|---|---|
 | `name` | `str` | The principal's name. |
 | `kind` | `str` | ``USER`` or ``SERVICE_ACCOUNT``. |
+
+## `TableProfile`
+
+One profile of a table: the rows one snapshot added, as drift compares them.
+
+| Field | Type | Description |
+|---|---|---|
+| `snapshot_id` | `int | None` | The snapshot profiled. |
+| `profiled_at` | `datetime` | When the profile was done. |
+| `rows` | `int | None` | The rows profiled; `None` when the server cannot read the stored profile. |
+| `sampled` | `int | None` | The rows the values come from (at most 1,000,000); `None` when every row was read. |
+| `reference` | `bool` | Whether the table's `drift: reference:` time names this profile, so it is kept. |
+| `columns` | `tuple[ColumnProfile, ...] | None` | The profiled columns; `None` in a list (`client.tables.profiles.get` gives them). |
+
+## `TableProfilePage`
+
+One page of a table's profiles, newest snapshot first.
+
+The page is iterable and sized over its items; `client.tables.profiles.iter` walks every page.
+
+| Field | Type | Description |
+|---|---|---|
+| `items` | `list[TableProfile]` | The profiles on this page, without their columns. |
+| `next_cursor` | `str | None` | Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page. |
 
 ## `TableRebuild`
 
@@ -3044,6 +3112,15 @@ One page of every owner's live tokens, newest first.
 |---|---|---|
 | `items` | `list[Token]` | The tokens on this page. |
 | `next_cursor` | `str | None` | Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page. |
+
+## `TopValue`
+
+One of the most common values of a profiled column.
+
+| Field | Type | Description |
+|---|---|---|
+| `value` | `str` | The value as text, cut to 200 characters. |
+| `count` | `int` | Its rows in the sample. |
 
 ## `TrainingSet`
 

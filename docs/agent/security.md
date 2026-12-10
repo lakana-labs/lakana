@@ -1331,7 +1331,15 @@ its values under a mask on its column and under any row filter, exactly as for `
 `range`, and the alert is left out with them (`test_drift_rows_are_hidden_under_a_mask_and_a_row_filter`).
 A message about it (`payload._values_withheld`) names no value for a table with any column mask or
 row filter (`drift.alerts.value_free_drift_alert`; `test_a_drift_message_of_a_masked_table_is_value_free`).
-The stored profiles have no read route in this PR; PR C adds them under the same `Visibility`.
+The stored profiles are read through `GET …/tables/{name}/profiles[/{snapshot_id}]`
+(`drift/read.py`), under `READ_TABLE` checked before the table or the profile is looked up, so a
+missing and an existing profile get the same 403 (`test_a_reader_without_read_table_is_refused_alike`).
+Each column goes through the same `Visibility.hides("drift", column)`: a hidden column keeps its
+name, kind and row count, and `nulls` and every value field are `None` (`values_hidden`). A row
+filter, and a policy that cannot be read, hide every column
+(`test_a_row_filter_hides_every_value_of_the_profile`, `test_an_unreadable_policy_hides_every_profile_value`,
+`test_a_masked_column_profile_shows_counts_only`). A stored profile that does not parse shows no
+rows and no columns, never a partial read.
 
 **Never fails a write.** The marker is added in the commit, the profile after the task's outcome is
 recorded and outside its lease (`tasks._run_claimed` → `profile_own_markers`), and every error is
@@ -3214,6 +3222,41 @@ Postgres tests of `test_ml_pointers_postgres_integration.py` (the second session
 artifact lock held inside the first one's commit, in both orders),
 `test_a_rollback_whose_pointers_cannot_be_restored_is_refused_whole`,
 `test_keep_versions_keeps_pointed_versions`, `test_a_pointed_version_cannot_be_deleted_by_hand`.
+
+#### A/B tests
+
+**Declaring and recording them (`lakana_core.ab.tests`, #859).** A test changes which version
+production acts on for a share of entities, so who may start one is the control, as for pointers,
+and it follows the pointers' rules. The worker passes `config.models.ab_tests` of the parsed
+`lakana.yaml` to `record_deploy` and `record_dry_run`, never a manifest a client sends; a rollback
+(`_rollback_tests`) restores the `models.ab_tests` its target's own deploy recorded, through the
+same `_record_tests`, or refuses the whole rollback (`ROLLBACK_AB_TESTS`). `ProjectConfig` refuses
+them at the top level (`TOP_LEVEL_AB_TESTS`), a share above 50 % and more than one arm.
+`DeployService.ab_test_issues` (before the record) and `_record_tests` (in the record's
+transaction, after `_record_pointers`, against the manifest it records) both require the model to
+be trained by a Python asset of the deployed repository and the arm to be a pointer of the same
+`lakana.yaml`; a model the deployer may not read already fails `pointer_issues`, since the arm's
+pointer needs a live version it may read. `_record_pointers` locks the tests' models with the
+pointers' (`also_lock`, one name order). While a test stands under its name, a deploy or rollback
+that moves or removes any pointer of its model is refused (`AB_TEST_POINTER_MOVED`,
+`AB_TEST_OTHER_POINTER_MOVED`): every pointer, not only the arm, since the deploy cannot know which
+one a scoring asset acts on, and that pointer is the test's control (so a stale pointer cannot
+be removed mid-test either; accepted by the maintainer). Changing the arms' pointers under the
+same name is refused too (`AB_TEST_ARMS_CHANGED`): a new arm is another version. A deploy ends only the tests
+its own repository started (`StandingTest.repository_id`); an undeploy ends them. Every change is
+a row of `ml_ab_tests` (one open row per model, a partial unique index) and a
+`MODEL_AB_TEST_CHANGED` event with the commit, the project version and the principal. A reader of
+a deploy run is shown only the changes of models it may read (`DeployService._view`); the arm
+warning is stored as `{"warning", "tables": [model]}`; `DeployService.job_version` leaves out the
+tests of unreadable models (`hidden_ab_test_models`). The assignment (`lakana_core.ab.assign`) is
+public and needs no secret: anyone who knows an entity's key, the model and the test's name can
+compute its group, as the reference documents; a test is not a way to hide which entities are
+treated differently. Pins: `test_a_test_of_a_model_trained_elsewhere_is_refused`,
+`test_ab_tests_only_under_an_environment`, `test_moving_an_arm_pointer_under_the_same_name_is_refused`,
+`test_moving_the_pointer_scoring_assets_act_on_is_refused`,
+`test_a_rollback_whose_tests_cannot_be_restored_is_refused_whole`,
+`test_another_repositorys_test_is_not_ended`,
+`test_a_reader_who_may_not_read_the_model_is_shown_none_of_its_tests`.
 
 **Reading pointers (`MlModelService.list_pointers`, `get_pointer`, `pointer_history`).** Every read
 of a pointer is per model and goes through `_model_row` first (`READ_TABLE` on the name, 403 with

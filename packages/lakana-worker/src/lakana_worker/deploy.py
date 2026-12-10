@@ -1092,6 +1092,14 @@ def _deploy(
             + scoring_set_issues
             + selector_problems
             + service.pointer_issues(principal, environment_name, assets, config.models.pointers)
+            + service.ab_test_issues(
+                principal,
+                environment_name,
+                repository_id,
+                assets,
+                config.models.pointers,
+                config.models.ab_tests,
+            )
             + layer_issues(project.layers, assets)
             + service.validate_glossary(
                 principal, environment_name, repository_id, glossary, assets, check_time=check_time
@@ -1147,6 +1155,7 @@ def _deploy(
                 manifest=manifest,
                 credentials=credentials,
                 pointers=config.models.pointers,
+                ab_tests=config.models.ab_tests,
                 warnings=selector_warnings,
                 deprecations=deprecations,
             )
@@ -1216,6 +1225,7 @@ def _deploy(
                 credentials=credentials,
                 credential_texts=shown_spans,
                 pointers=config.models.pointers,
+                ab_tests=config.models.ab_tests,
                 warnings=selector_warnings,
                 deprecations=deprecations,
             )

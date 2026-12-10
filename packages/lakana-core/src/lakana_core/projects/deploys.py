@@ -40,6 +40,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import ObjectDeletedError, StaleDataError
 
+from lakana_core.ab.tests import (
+    AbTestChange,
+    StandingTest,
+    ab_test_issues,
+    apply_tests,
+    changes_from_json,
+    normalized_tests,
+    plan_test_changes,
+    standing_tests,
+)
+from lakana_core.ab.tests import same_version_warnings as same_arm_warnings
 from lakana_core.audit.service import AuditService
 from lakana_core.audit.views import record_source_views, sessions_like
 from lakana_core.auth import (
@@ -103,6 +114,7 @@ from lakana_core.ml.pointers import (
     apply_pointers,
     live_model_version,
     lock_models,
+    model_artifact_id,
     moves_from_json,
     normalized,
     normalized_pointers,
@@ -231,6 +243,7 @@ from lakana_core.projects.manifest import (
 from lakana_core.projects.model import TargetInfo, resolve_references
 from lakana_core.projects.model_selectors import selector_issues
 from lakana_core.projects.parse import ParsedAsset, file_references, sql_file_references
+from lakana_core.projects.project_config import AbTestConfig
 from lakana_core.projects.scoring_sets import (
     ResolvedScoringSet,
     own_prediction_issues,
@@ -1030,6 +1043,12 @@ POINTERS_DAMAGED = (
     "The pointers this project version recorded cannot be read; deploy its commit again instead."
 )
 """Why a rollback whose target's stored `models` does not validate is refused."""
+ROLLBACK_AB_TESTS = (
+    "The rollback to {sha} restores the A/B tests of that commit's lakana.yaml, and one of them "
+    "cannot be restored, so nothing was rolled back. Deploy a commit that ends or renames the "
+    "test, or roll back to another version."
+)
+"""The first line of a rollback refused for its A/B tests; the tests' own issues follow."""
 
 
 def _trained(environment: str, assets: Sequence[ParsedAsset]) -> set[str]:
@@ -1220,6 +1239,10 @@ class DeployRunView:
         The model pointers the deploy or rollback moved, or the dry run would move, in model
         and pointer order; empty for a run that moved none. A move of a model the reader may
         not read is left out, as an adopted table is.
+    ab_test_changes
+        The A/B tests the deploy or rollback started, changed, ended or resumed, or the dry run
+        would, in model order; empty for a run that changed none. A change of a model the reader
+        may not read is left out.
     """
 
     id: uuid.UUID
@@ -1247,6 +1270,7 @@ class DeployRunView:
     commit_subject: str | None = None
     credentials: tuple[StoredFinding, ...] = ()
     pointer_moves: tuple[PointerMove, ...] = ()
+    ab_test_changes: tuple[AbTestChange, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1613,6 +1637,11 @@ class DeployService:
                 move
                 for move in moves_from_json(run.pointer_moves_json)
                 if reader is None or self._may_read(reader, env_name, move.model)
+            ),
+            ab_test_changes=tuple(
+                change
+                for change in changes_from_json(run.ab_test_changes_json)
+                if reader is None or self._may_read(reader, env_name, change.model)
             ),
         )
 
@@ -2836,6 +2865,58 @@ class DeployService:
         readable = {m for m in wanted if m in trained and self._readable_table(p, environment, m)}
         return version_issues(self._session, environment, wanted, trained, readable=readable)
 
+    def ab_test_issues(
+        self,
+        p: PrincipalRef,
+        environment: str,
+        repository_id: uuid.UUID,
+        assets: Sequence[ParsedAsset],
+        pointers: Mapping[str, Mapping[str, int]],
+        ab_tests: Mapping[str, AbTestConfig],
+    ) -> list[ProjectIssue]:
+        """Refuse an A/B test this deploy may not start, change or keep.
+
+        The record checks again under each model's artifact lock (`_record_tests`); this check
+        lets a dry run and a failing deploy say so before. A model the deployer may not read
+        fails `pointer_issues` first, since a test's arm is one of its pointers.
+
+        Parameters
+        ----------
+        p
+            The deploying principal.
+        environment
+            Environment name.
+        repository_id
+            The repository being deployed.
+        assets
+            The parsed assets.
+        pointers
+            `lakana.yaml`'s `models.pointers`, resolved for `environment`.
+        ab_tests
+            `lakana.yaml`'s `models.ab_tests`, resolved for `environment`.
+
+        Returns
+        -------
+        list of ProjectIssue
+            One per test of a model no Python asset of the project trains, per arm whose pointer
+            the same `lakana.yaml` does not set, and per pointer this deploy moves or removes
+            while its model's test stands on under the same name
+            (`lakana_core.ab.tests.ab_test_issues`).
+        """
+        del p  # the pointers' check reads the models; a test reveals nothing more
+        environment_id = self._environment(environment).id
+        moves, _ = self._pointer_plan(environment, environment_id, repository_id, pointers)
+        standing = standing_tests(self._session, environment, environment_id)
+        return ab_test_issues(
+            environment,
+            normalized_tests(environment, ab_tests),
+            pointers=normalized_pointers(environment, pointers),
+            trained=_trained(environment, assets),
+            moves=moves,
+            standing={model: test.row.name for model, test in standing.items()},
+            standing_arms={model: tuple(test.row.arms) for model, test in standing.items()},
+        )
+
     def _pointer_plan(
         self,
         environment: str,
@@ -2879,6 +2960,7 @@ class DeployService:
         manifest: Mapping[str, Any],
         pointers: Mapping[str, Mapping[str, int]],
         readable: Collection[str] | None = None,
+        also_lock: Collection[str] = (),
     ) -> list[PointerMove]:
         """Check the pointers again under their models' locks, and write their moves.
 
@@ -2906,6 +2988,9 @@ class DeployService:
             The pointed models `p` may read, when nothing asked before: a rollback's. A model
             outside it reads as one without the version, as in `pointer_issues`. `None` for a
             deploy, whose `pointer_issues` asked.
+        also_lock
+            More models to lock with them, in the same name order: those whose A/B tests the
+            deploy changes next (`_record_tests`).
 
         Returns
         -------
@@ -2921,7 +3006,7 @@ class DeployService:
         wanted = normalized_pointers(environment, pointers)
         before = standing_pointers(self._session, environment, run.environment_id)
         ours = {m for (m, _), found in before.items() if found.repository_id == run.repository_id}
-        locked = lock_models(self._session, environment, {*wanted, *ours})
+        locked = lock_models(self._session, environment, {*wanted, *ours, *also_lock})
         trained = {
             TableRef.from_dotted(environment, table).dotted()
             for table, entry in manifest_assets(manifest).items()
@@ -2946,6 +3031,186 @@ class DeployService:
             now=db_now(self._session),
         )
         return moves
+
+    @staticmethod
+    def _arm_warnings(
+        environment: str,
+        pointers: Mapping[str, Mapping[str, int]],
+        ab_tests: Mapping[str, AbTestConfig],
+    ) -> list[dict[str, object]]:
+        """Warn of an A/B test arm on the version another pointer of its model names.
+
+        Parameters
+        ----------
+        environment
+            Environment name.
+        pointers
+            `lakana.yaml`'s `models.pointers`, resolved for `environment`.
+        ab_tests
+            `lakana.yaml`'s `models.ab_tests`, resolved for `environment`.
+
+        Returns
+        -------
+        list of dict
+            `lakana_core.ab.tests.same_version_warnings`.
+        """
+        return same_arm_warnings(
+            environment,
+            normalized_tests(environment, ab_tests),
+            normalized_pointers(environment, pointers),
+        )
+
+    def _test_models(
+        self,
+        environment: str,
+        environment_id: uuid.UUID,
+        repository_id: uuid.UUID,
+        ab_tests: Mapping[str, AbTestConfig],
+    ) -> set[str]:
+        """Name the models whose A/B tests a deploy of this repository may change.
+
+        Parameters
+        ----------
+        environment
+            Environment name.
+        environment_id
+            Its id.
+        repository_id
+            The repository deployed.
+        ab_tests
+            `lakana.yaml`'s `models.ab_tests`, resolved for `environment`.
+
+        Returns
+        -------
+        set of str
+            The models it names, and those whose standing test this repository started.
+        """
+        standing = standing_tests(self._session, environment, environment_id)
+        return {
+            *normalized_tests(environment, ab_tests),
+            *(m for m, test in standing.items() if test.repository_id == repository_id),
+        }
+
+    def _test_plan(
+        self,
+        environment: str,
+        environment_id: uuid.UUID,
+        repository_id: uuid.UUID,
+        ab_tests: Mapping[str, AbTestConfig],
+    ) -> tuple[list[AbTestChange], dict[str, StandingTest]]:
+        """Work out the A/B test changes a deploy of this repository makes.
+
+        Parameters
+        ----------
+        environment
+            Environment name.
+        environment_id
+            Its id.
+        repository_id
+            The repository deployed.
+        ab_tests
+            `lakana.yaml`'s `models.ab_tests`, resolved for `environment`.
+
+        Returns
+        -------
+        tuple
+            The changes (`plan_test_changes`), and the tests that stand now.
+        """
+        standing = standing_tests(self._session, environment, environment_id)
+        changes = plan_test_changes(
+            self._session,
+            environment,
+            normalized_tests(environment, ab_tests),
+            standing=standing,
+            ours=[m for m, test in standing.items() if test.repository_id == repository_id],
+        )
+        return changes, standing
+
+    def _record_tests(
+        self,
+        p: PrincipalRef,
+        run: DeployRun,
+        version: JobVersion,
+        environment: str,
+        manifest: Mapping[str, Any],
+        pointers: Mapping[str, Mapping[str, int]],
+        ab_tests: Mapping[str, AbTestConfig],
+        moves: Sequence[PointerMove],
+    ) -> list[AbTestChange]:
+        """Check the A/B tests again under their models' locks, and write their changes.
+
+        Runs in the record's transaction, right after `_record_pointers`, which took the locks
+        of these models too (its `also_lock`).
+
+        Parameters
+        ----------
+        p
+            The deploying principal.
+        run
+            The run.
+        version
+            The project version made current.
+        environment
+            Environment name.
+        manifest
+            The manifest being recorded: it says which models the project trains.
+        pointers
+            `lakana.yaml`'s `models.pointers` of the same deploy, resolved for `environment`.
+        ab_tests
+            `lakana.yaml`'s `models.ab_tests` of the same deploy, resolved for `environment`.
+        moves
+            The pointer moves `_record_pointers` just wrote.
+
+        Returns
+        -------
+        list of AbTestChange
+            The changes written.
+
+        Raises
+        ------
+        ProjectValidationError
+            If a test is on a model the manifest does not train, names an arm the pointers do
+            not set, or stands on while the deploy moved a pointer of its model; the transaction
+            is rolled back first.
+        """
+        changes, standing = self._test_plan(
+            environment, run.environment_id, run.repository_id, ab_tests
+        )
+        trained = {
+            TableRef.from_dotted(environment, table).dotted()
+            for table, entry in manifest_assets(manifest).items()
+            if entry_output(entry) == "model"
+        }
+        issues = ab_test_issues(
+            environment,
+            normalized_tests(environment, ab_tests),
+            pointers=normalized_pointers(environment, pointers),
+            trained=trained,
+            moves=moves,
+            standing={model: test.row.name for model, test in standing.items()},
+            standing_arms={model: tuple(test.row.arms) for model, test in standing.items()},
+        )
+        if issues:
+            self._session.rollback()
+            raise ProjectValidationError(issues)
+        apply_tests(
+            self._session,
+            environment,
+            run.environment_id,
+            changes,
+            standing=standing,
+            artifact_ids={
+                change.model: artifact_id
+                for change in changes
+                if change.after is not None
+                and (artifact_id := model_artifact_id(self._session, environment, change.model))
+                is not None
+            },
+            job_version=version,
+            principal=p,
+            now=db_now(self._session),
+        )
+        return changes
 
     def _may_read(self, p: PrincipalRef, environment: str, dotted: str) -> bool:
         """Report whether `p` would be allowed to read `dotted`, existing or not.
@@ -3895,6 +4160,7 @@ class DeployService:
         manifest = self._session.get_one(JobVersion, version_id).manifest_json
         clear_health_effects(self._session, env.id, manifest)
         self._remove_pointers(p, environment, env.id, repo.id)
+        self._end_tests(p, environment, env.id, repo.id)
         AuditService(self._session).record(
             p.id,
             AuditEventType.UNDEPLOYED,
@@ -3954,11 +4220,129 @@ class DeployService:
         readable = {m for m in wanted if m in trained and self._readable_table(p, environment, m)}
         try:
             moves = self._record_pointers(
-                p, run, target, environment, target.manifest_json, models.pointers, readable
+                p,
+                run,
+                target,
+                environment,
+                target.manifest_json,
+                models.pointers,
+                readable,
+                also_lock=self._test_models(
+                    environment, run.environment_id, run.repository_id, models.ab_tests
+                ),
             )
         except ProjectValidationError as exc:
             raise ProjectValidationError([lead, *exc.issues]) from None
         return moves, {model: dict(named) for model, named in models.pointers.items()}
+
+    def _rollback_tests(
+        self,
+        p: PrincipalRef,
+        run: DeployRun,
+        target: JobVersion,
+        environment: str,
+        moves: Sequence[PointerMove],
+    ) -> list[AbTestChange]:
+        """Restore the A/B tests of a rollback's target, as a deploy of its commit would.
+
+        Runs right after `_rollback_pointers`, which read the target's `models` and took the
+        tests' models' locks. The target's manifest holds the tests its deploy read from that
+        commit's `lakana.yaml` (`models.ab_tests`; none in a manifest without them); they are
+        checked and recorded as a deploy's are (`_record_tests`).
+
+        Parameters
+        ----------
+        p
+            Who rolls back.
+        run
+            The rollback.
+        target
+            The project version made current.
+        environment
+            Environment name.
+        moves
+            The pointer moves the rollback just wrote.
+
+        Returns
+        -------
+        list of AbTestChange
+            The changes written.
+
+        Raises
+        ------
+        ProjectValidationError
+            Led by `ROLLBACK_AB_TESTS`, when a test of the target cannot be restored, such as
+            one that would stand on under its name while the rollback moves its model's
+            pointers back; the transaction is rolled back first.
+        """
+        models = manifest_models_config(target.manifest_json)
+        assert models is not None  # nosec B101 -- `_rollback_pointers` refused a damaged one
+        try:
+            return self._record_tests(
+                p,
+                run,
+                target,
+                environment,
+                target.manifest_json,
+                models.pointers,
+                models.ab_tests,
+                moves,
+            )
+        except ProjectValidationError as exc:
+            lead = ROLLBACK_AB_TESTS.format(sha=target.commit_sha[:12])
+            raise ProjectValidationError(
+                [ProjectIssue("lakana.yaml", None, lead), *exc.issues]
+            ) from None
+
+    @staticmethod
+    def _target_tests(manifest: object) -> dict[str, AbTestConfig]:
+        """Read the A/B tests a project version's deploy recorded.
+
+        Parameters
+        ----------
+        manifest
+            The project version's manifest.
+
+        Returns
+        -------
+        dict
+            Model → test; empty when the manifest records none (or cannot be read).
+        """
+        models = manifest_models_config(manifest)
+        return {} if models is None else dict(models.ab_tests)
+
+    def _end_tests(
+        self,
+        p: PrincipalRef,
+        environment: str,
+        environment_id: uuid.UUID,
+        repository_id: uuid.UUID,
+    ) -> None:
+        """End the A/B tests a repository started, in the caller's transaction.
+
+        Parameters
+        ----------
+        p
+            Who undeploys.
+        environment
+            Environment name.
+        environment_id
+            Its id.
+        repository_id
+            The repository undeployed.
+        """
+        changes, standing = self._test_plan(environment, environment_id, repository_id, {})
+        apply_tests(
+            self._session,
+            environment,
+            environment_id,
+            changes,
+            standing=standing,
+            artifact_ids={},
+            job_version=None,
+            principal=p,
+            now=db_now(self._session),
+        )
 
     def _remove_pointers(
         self,
@@ -4015,7 +4399,8 @@ class DeployService:
         which a `references:` target alone can make. Unreadable
         `external_inputs` are removed and counted in
         `hidden_external_inputs`. The pointers of a model the reader may not read are left out
-        of `models.pointers`, counted in `hidden_pointer_models`. A check's `sql` and
+        of `models.pointers`, counted in `hidden_pointer_models`, and its A/B test is left out
+        of `models.ab_tests`, counted in `hidden_ab_test_models`. A check's `sql` and
         `references` follow the asset rule, judged on the tables its SQL names
         (`_visible_checks`). The reference
         targets of an asset's `model` name tables too: each one `p` may not read is removed and
@@ -4175,6 +4560,12 @@ class DeployService:
             kept = {m: v for m, v in pointers.items() if isinstance(m, str) and may_read(m)}
             manifest["models"] = {**models, "pointers": kept}
             manifest["hidden_pointer_models"] = len(pointers) - len(kept)
+        models = manifest.get("models")
+        if isinstance(models, dict) and isinstance(models.get("ab_tests"), dict):
+            tests = models["ab_tests"]
+            shown = {m: v for m, v in tests.items() if isinstance(m, str) and may_read(m)}
+            manifest["models"] = {**models, "ab_tests": shown}
+            manifest["hidden_ab_test_models"] = len(tests) - len(shown)
         if not sql or entry is not None:
             shown_files = _keep_asked_content(manifest, entry)
         factory = session_factory if session_factory is not None else sessions_like(self._session)
@@ -6148,6 +6539,7 @@ class DeployService:
         pointers: Mapping[str, Mapping[str, int]] | None = None,
         warnings: Sequence[Mapping[str, object]] = (),
         deprecations: Sequence[str] = (),
+        ab_tests: Mapping[str, AbTestConfig] | None = None,
     ) -> JobVersion:
         """Record a successful deploy in one transaction.
 
@@ -6201,6 +6593,11 @@ class DeployService:
             environment (`ModelsConfig.pointers`), never a stored manifest's: checked again under
             each model's lock and recorded with their moves (`_record_pointers`). `None` sets
             none, and removes the pointers this repository set.
+        ab_tests
+            `lakana.yaml`'s `models.ab_tests` of the same checkout, resolved for the environment,
+            never a stored manifest's: checked again under each model's lock and recorded with
+            their changes (`_record_tests`). `None` starts none, and ends the tests this
+            repository started.
         warnings
             The deploy's warnings about model inputs (`selector_issues`), stored before
             the deprecations.
@@ -6227,7 +6624,8 @@ class DeployService:
             ``FOR SHARE``, so a concurrent delete is ordered before or after), or the glossary
             defines a term another repository's current deployment owns (checked under the
             ownership lock), or a pointer names a version that is no longer a live model
-            version (checked under the model's lock); nothing is written.
+            version, or an A/B test cannot be started, changed or kept (both checked under the
+            model's lock); nothing is written.
         NotFoundError
             If the repository or environment was deleted meanwhile.
         """
@@ -6273,7 +6671,18 @@ class DeployService:
                 run.resolved_sha = sha
         previous = self.current_job_version(environment_id, repository_id)
         self._swap_pointer(environment_id, repository_id, expected_job_version_id, version.id)
-        moves = self._record_pointers(p, run, version, names[0], manifest, pointers or {})
+        moves = self._record_pointers(
+            p,
+            run,
+            version,
+            names[0],
+            manifest,
+            pointers or {},
+            also_lock=self._test_models(names[0], environment_id, repository_id, ab_tests or {}),
+        )
+        changes = self._record_tests(
+            p, run, version, names[0], manifest, pointers or {}, ab_tests or {}, moves
+        )
         # The jobs start only when the deploy made another project version current: deploying the
         # commit that is already current changes nothing, so it starts nothing.
         run.job_starts_json = (
@@ -6304,10 +6713,12 @@ class DeployService:
                 p, run, names[0], previous.manifest_json if previous is not None else None, manifest
             ),
             *same_version_warnings(names[0], pointers or {}),
+            *self._arm_warnings(names[0], pointers or {}, ab_tests or {}),
             *(dict(warning) for warning in warnings),
             *deprecations,
         ]
         run.pointer_moves_json = [move.to_json() for move in moves] or None
+        run.ab_test_changes_json = [change.to_json() for change in changes] or None
         if credential_texts:
             store_spans(self._session, credential_texts)
         sync_project_descriptions(
@@ -6348,6 +6759,7 @@ class DeployService:
         pointers: Mapping[str, Mapping[str, int]] | None = None,
         warnings: Sequence[Mapping[str, object]] = (),
         deprecations: Sequence[str] = (),
+        ab_tests: Mapping[str, AbTestConfig] | None = None,
     ) -> None:
         """Record a successful dry run: the diff, warnings and an audit event, nothing else.
 
@@ -6373,6 +6785,10 @@ class DeployService:
             `lakana.yaml`'s `models.pointers` of the checkout, resolved for the environment: the
             moves a deploy would make are stored on the run (`pointer_moves_json`), and nothing
             else. `None` stores the removal of the pointers this repository set.
+        ab_tests
+            `lakana.yaml`'s `models.ab_tests` of the checkout, resolved for the environment: the
+            changes a deploy would make are stored on the run (`ab_test_changes_json`), and
+            nothing else. `None` stores the end of the tests this repository started.
         warnings
             The dry run's warnings about model inputs (`selector_issues`), stored before
             the deprecations.
@@ -6420,8 +6836,13 @@ class DeployService:
             names[0], run.environment_id, run.repository_id, pointers or {}
         )
         run.pointer_moves_json = [move.to_json() for move in moves] or None
+        changes, _ = self._test_plan(
+            names[0], run.environment_id, run.repository_id, ab_tests or {}
+        )
+        run.ab_test_changes_json = [change.to_json() for change in changes] or None
         found = [
             *same_version_warnings(names[0], pointers or {}),
+            *self._arm_warnings(names[0], pointers or {}, ab_tests or {}),
             *(dict(warning) for warning in warnings),
             *deprecations,
         ]
@@ -6513,6 +6934,7 @@ class DeployService:
             environment_id, repository_id, current.id if current is not None else None, target.id
         )
         restored = self._rollback_pointers(p, run, target, names[0])
+        tests = self._rollback_tests(p, run, target, names[0], restored[0])
         finished = datetime.now(UTC)
         schedules = self._sync_job_schedules(
             environment_id,
@@ -6539,8 +6961,10 @@ class DeployService:
                 target.manifest_json,
             ),
             *same_version_warnings(names[0], restored[1]),
+            *self._arm_warnings(names[0], restored[1], self._target_tests(target.manifest_json)),
         ]
         run.pointer_moves_json = [move.to_json() for move in restored[0]] or None
+        run.ab_test_changes_json = [change.to_json() for change in tests] or None
         sync_project_descriptions(
             self._session,
             environment_id,

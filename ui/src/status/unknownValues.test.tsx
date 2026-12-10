@@ -18,6 +18,8 @@ import { actionWords, roleName, roleSummary, whereText } from "../access/words";
 import { secretUseText } from "../access/secretUse";
 import { kindOrder } from "../catalog/table/layout";
 import { allowedBecause } from "../catalog/table/reasons";
+import { observedWords, reasonWord } from "../catalog/table/health";
+import { SIGNAL_NAMES, wordOr, wordText } from "../catalog/table/healthWords";
 import { wordFor } from "../i18n/serverWord";
 import { InstanceState } from "./instanceStatus";
 import { ServerState } from "./ServerState";
@@ -188,5 +190,29 @@ describe("values the interface does not know", () => {
     expect(screen.getByText("Degraded")).toBeInTheDocument();
     expect(container.querySelector(".status-glyph-other")).not.toBeNull();
     expect(container.querySelector(".status-glyph-other circle")).not.toBeNull();
+  });
+
+  it("keeps an unknown signal as the server's value", () => {
+    const t = i18next.t.bind(i18next);
+    const { container } = render(
+      <>{wordOr(SIGNAL_NAMES, "skew", (name) => t(`table.healthTab.signals.names.${name}`))}</>,
+    );
+
+    expect(container).toHaveTextContent("skew");
+    expect(
+      wordText(SIGNAL_NAMES, "drift", (name) => t(`table.healthTab.signals.names.${name}`)),
+    ).toBe("Drift");
+  });
+
+  it("words the drift reasons it knows and shows one it does not as sent", () => {
+    const t = i18next.t.bind(i18next);
+    const said = (reason: string): string => observedWords("drift", { reason }, t, "en");
+
+    expect(said("not_finite")).toBe("Values too large to judge");
+    expect(said("retyped")).toBe("The column changed type");
+    expect(said("too_few_rows")).toBe("Too few rows to judge");
+    expect(said("reference_gone")).toBe("The reference snapshot is gone");
+    expect(said("too_many_segments")).toBe("reason too_many_segments");
+    expect(reasonWord("constructor", t)).toBeNull();
   });
 });

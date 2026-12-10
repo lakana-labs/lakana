@@ -17,7 +17,8 @@ may stop working or do something else:
   that can no longer be repeated;
 - a parameter, option, setting or key that becomes required, or a new one that is required
   (a new key of a project file only when the place above it existed);
-- a changed default;
+- a changed default, except an object default that only gains keys (every earlier key keeps
+  its value), which is additive;
 - a narrower value: an allowed value removed, a list of allowed values where any value was
   allowed, a JSON type removed, a new or tighter bound or pattern, a setting of another type;
 - a setting no longer read by a component, or under an old name it was read by;
@@ -110,6 +111,41 @@ def _shown(value: object) -> str:
     return value if isinstance(value, str) else json.dumps(value)
 
 
+def _gained_keys(base: object, head: object, prefix: str = "") -> list[str] | None:
+    """Name the keys an object default gained, when gaining keys is all that changed.
+
+    Parameters
+    ----------
+    base
+        The earlier default.
+    head
+        The later default.
+    prefix
+        The dotted path of the objects above, for nested keys.
+
+    Returns
+    -------
+    list[str] or None
+        The dotted names of the new keys, when both defaults are objects and every key of the
+        earlier one is still there with the same value (or, for an object, one that only gained
+        keys itself); ``None`` for any other change, which counts as breaking.
+    """
+    if not isinstance(base, dict) or not isinstance(head, dict):
+        return None
+    gained: list[str] = []
+    for key, value in base.items():
+        if key not in head:
+            return None
+        if head[key] == value:
+            continue
+        inner = _gained_keys(value, head[key], f"{prefix}{key}.")
+        if not inner:
+            return None
+        gained.extend(inner)
+    gained.extend(f"{prefix}{key}" for key in head if key not in base)
+    return gained or None
+
+
 class _Diff:
     """Collects the changes of one comparison."""
 
@@ -169,8 +205,12 @@ class _Diff:
         elif was and not now:
             self.add(False, where, "now optional")
         if not now and not was and base.get("default") != head.get("default"):
-            old, new = _shown(base.get("default")), _shown(head.get("default"))
-            self.add(True, where, f"default {old} is now {new}")
+            old, new = base.get("default"), head.get("default")
+            gained = _gained_keys(old, new)
+            if gained:
+                self.add(False, where, f"default gains {', '.join(f'`{k}`' for k in gained)}")
+            else:
+                self.add(True, where, f"default {_shown(old)} is now {_shown(new)}")
         if bool(base.get("flag")) != bool(head.get("flag")):
             self.add(True, where, "now a flag" if head.get("flag") else "now takes a value")
         if base.get("repeatable") and not head.get("repeatable"):
