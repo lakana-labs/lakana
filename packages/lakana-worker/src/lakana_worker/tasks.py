@@ -88,6 +88,7 @@ from lakana_core.runs.tasks import (
 from lakana_core.secrets.keys import KeyProvider
 from lakana_core.storage.resolver import StorageResolver
 from lakana_worker.activity import ACTIVITY, TaskClaim
+from lakana_worker.drift_phase import profile_own_markers
 from lakana_worker.executor import (
     cancellation,
 )
@@ -1312,5 +1313,8 @@ def _run_claimed(
                     else outcome.snapshot_id,
                 )
             _finish(session, engine, claimed, outcome)
+            if outcome.kind is None:
+                # Outside the lease, which `_finish` ended; never fails the recorded task.
+                profile_own_markers(session, engine, claimed.task_run_id)
     finally:
         keeper.stop()

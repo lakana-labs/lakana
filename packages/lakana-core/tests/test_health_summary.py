@@ -14,6 +14,7 @@ from lakana_core.catalog import health_summary
 from lakana_core.catalog.health import CheckHealth
 from lakana_core.catalog.health_summary import (
     HEALTH_ITEMS,
+    HEALTH_RANK,
     HEALTH_TEXT,
     HealthSummary,
     backfill_health_keys,
@@ -192,10 +193,22 @@ def test_other_kinds_are_not_judged(kind: str) -> None:
 
 
 def test_the_items_are_ranked_worst_first_and_every_item_has_its_text() -> None:
-    assert len(HEALTH_ITEMS) == 17
-    assert HEALTH_ITEMS.index("check_failed") == 6
-    assert HEALTH_ITEMS.index("healthy") == 15
-    assert set(HEALTH_TEXT) == set(HEALTH_ITEMS)
+    assert len(HEALTH_ITEMS) == 18
+    assert HEALTH_RANK["check_failed"] == 6
+    # A stored rank keeps its meaning: drift shares the rank of a warned check.
+    assert HEALTH_RANK["needs_a_look"] == HEALTH_RANK["check_warned"] == 14
+    assert HEALTH_RANK["healthy"] == 15
+    assert HEALTH_RANK["not_judged"] == 16
+    assert set(HEALTH_TEXT) == set(HEALTH_ITEMS) == set(HEALTH_RANK)
+
+
+def test_a_fired_drift_makes_the_one_word_needs_a_look() -> None:
+    assert summarize("TABLE", [fired("drift", column="amount")], []) == HealthSummary(
+        "warning", "needs_a_look", "Needs a look", 0
+    )
+    worse = summarize("TABLE", [fired("drift", column="amount"), fired("schema")], [])
+    assert (worse.item, worse.others) == ("schema_changed", 1)
+    assert summarize("TABLE", [row("drift", "ok")], []).item == "healthy"
 
 
 def test_the_colour_follows_the_rank() -> None:

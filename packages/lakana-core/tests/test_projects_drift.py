@@ -70,9 +70,7 @@ def _refused(drift: str) -> tuple[str, str | None]:
 
 
 def test_drift_reads_columns_reference_threshold_every() -> None:
-    meta = _header(
-        "{columns: [amount, country], reference: 2026-11-01, threshold: 0.3, every: 6h}"
-    )
+    meta = _header("{columns: [amount, country], reference: 2026-11-01, threshold: 0.3, every: 6h}")
     assert meta.drift == DriftConfig(
         columns=("amount", "country"),
         reference="2026-11-01T00:00:00Z",
@@ -92,7 +90,7 @@ def test_drift_reads_columns_reference_threshold_every() -> None:
     "value",
     [
         "2026-11-01T02:00:00+02:00",
-        datetime(2026, 11, 1),  # noqa: DTZ001 - a time without a zone is UTC
+        datetime(2026, 11, 1),
         date(2026, 11, 1),
         "2026-11-01",
     ],
@@ -231,8 +229,7 @@ def test_drift_on_a_view_artifact_or_model_is_refused() -> None:
             DRIFT_NOT_A_TABLE,
         ),
         (
-            "drift: does not apply to a model asset, which has no snapshots to profile; "
-            "remove it",
+            "drift: does not apply to a model asset, which has no snapshots to profile; remove it",
             DRIFT_NOT_A_TABLE,
         ),
     ]
@@ -254,16 +251,13 @@ def test_by_without_predictions_is_refused() -> None:
     assert drift_issues(scoring, config) == []
     unknown = DriftConfig(columns=("p",), by=("day",))
     assert [i.message for i in drift_issues(scoring, unknown)] == [
-        "drift: names column day, which gold.scores does not have; by: lists columns of the "
-        "table"
+        "drift: names column day, which gold.scores does not have; by: lists columns of the table"
     ]
 
 
 def test_drift_in_health_is_refused() -> None:
     with pytest.raises(ProjectValidationError) as refused:
-        parse_front_matter(
-            "/* lakana\nhealth: {drift: warn}\n*/\nSELECT 1 AS a\n", path=_PATH
-        )
+        parse_front_matter("/* lakana\nhealth: {drift: warn}\n*/\nSELECT 1 AS a\n", path=_PATH)
     issue = refused.value.issues[0]
     assert (issue.message, issue.code) == (
         "health: drift is set with its own drift: key, not health:",

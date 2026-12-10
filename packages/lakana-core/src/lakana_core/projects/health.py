@@ -103,8 +103,9 @@ def normalize_health(value: object, *, columns: bool = True) -> dict[str, str]:
     Raises
     ------
     ValueError
-        With one of the module's texts; for ``drift``, a `DriftRefusal` with
-        `lakana_core.projects.drift.IN_HEALTH`.
+        With one of the module's texts.
+    DriftRefusal
+        For ``drift``, with `lakana_core.projects.drift.IN_HEALTH`: drift has its own key.
     """
     from lakana_core.catalog.health_signals import COLUMN_SIGNALS, EFFECT_SIGNALS
     from lakana_core.projects.drift import DRIFT_IN_HEALTH, IN_HEALTH, DriftRefusal

@@ -6,8 +6,9 @@ profile cannot be lost between the write and the worker. A worker claims due row
 (`claim_due`): the worker that ran the writing task claims its own right after the task, and
 the housekeeping sweep claims whatever is left. A claim stamps the row (``claimed_at``) and
 counts an attempt; another worker takes a claimed row only once the claim is
-`CLAIM_SECONDS` old, which is how the marker of a worker that died is taken over. After
-`MAX_ATTEMPTS` the row is ``failed`` (`finish_profile`).
+`CLAIM_SECONDS` old, which is how the marker of a worker that died is taken over. An attempt
+that fails keeps its claim, so the next one comes `CLAIM_SECONDS` later. After `MAX_ATTEMPTS`
+the row is ``failed`` (`finish_profile`).
 """
 
 from __future__ import annotations
@@ -184,17 +185,6 @@ def claim_due(
         row.claimed_at = now
     session.flush()
     return rows
-
-
-def release(row: DriftProfile) -> None:
-    """Give a claimed row back for a later attempt, after one that failed.
-
-    Parameters
-    ----------
-    row
-        The row; the caller commits.
-    """
-    row.claimed_at = None
 
 
 def finish_profile(

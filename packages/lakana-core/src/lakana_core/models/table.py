@@ -2,8 +2,8 @@
 
 import enum
 import uuid
-from typing import Any
 from datetime import date, datetime
+from typing import Any
 
 from sqlalchemy import (
     JSON,

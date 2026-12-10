@@ -1476,7 +1476,7 @@ def _drift_names(value: object, key: str) -> list[str]:
     )
     if key == "columns" and (not shaped or not value):
         raise ValueError(f"drift: columns: takes a list of column names or all, not {_loc(value)}")
-    if key == "by" and (not shaped or len(value) > _DRIFT_MAX_BY):  # ty: ignore[invalid-argument-type]
+    if key == "by" and (not shaped or len(value) > _DRIFT_MAX_BY):
         raise ValueError(
             f"drift: by: takes a list of at most {_DRIFT_MAX_BY} column names, such as "
             f"[horizon], not {_loc(value)}"

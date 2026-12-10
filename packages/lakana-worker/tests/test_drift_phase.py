@@ -1,0 +1,176 @@
+"""Drift profiles after a write: the worker profiles its own markers and records drift (#341)."""
+
+from __future__ import annotations
+
+import math
+import time
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from drift_test_helpers import _load, _older, _opt_in, _profiles, _signals
+from sqlalchemy import select, update
+from task_run_helpers import World, _engine
+
+import lakana_worker.drift_phase as drift_phase
+import lakana_worker.tasks as tasks_module
+from lakana_core.catalog.metadata import read_metadata
+from lakana_core.drift.queue import CLAIM_SECONDS, MAX_ATTEMPTS
+from lakana_core.models import DriftProfile, Table, TableHealthSignal
+from lakana_core.projects.drift import DriftConfig
+from lakana_core.storage.resolver import StorageResolver
+from lakana_worker.drift_sweep import sweep_drift
+
+
+def test_a_shifted_load_fires_drift_after_the_task(world: World) -> None:
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("amount",)))
+    _load(world)
+    assert _signals(world) == [("amount", "no_history")]
+    _older(world)
+    _load(world, scale=100.0)
+    assert _signals(world) == [("amount", "no_history"), ("amount", "fired")]
+    with world.session() as session:
+        first, second = _profiles(session)
+        assert (first.state, second.state) == ("done", "done")
+        assert second.profile is not None and second.profile["rows"] == 1_000
+        fired = session.scalars(
+            select(TableHealthSignal).where(TableHealthSignal.state == "fired")
+        ).one()
+        assert fired.band is not None and fired.band["reference_snapshot_id"] == first.snapshot_id
+        assert fired.snapshot_id == second.snapshot_id
+
+
+def test_a_reference_time_profiles_that_snapshot_once_and_keeps_it(world: World) -> None:
+    _load(world)
+    with world.session() as session:
+        table = session.scalars(select(Table).where(Table.name == "clean")).one()
+        storage = StorageResolver(session).for_environment("dev")
+        assert table.metadata_location is not None
+        snapshot = read_metadata(storage.file_io, table.metadata_location).current_snapshot()
+        assert snapshot is not None
+    at = datetime.fromtimestamp(math.ceil(snapshot.timestamp_ms / 1000), UTC)
+    while datetime.now(UTC) <= at:
+        time.sleep(0.05)
+    _opt_in(world, DriftConfig(columns=("amount",), reference=f"{at:%Y-%m-%dT%H:%M:%SZ}"))
+    _load(world)
+    _older(world)
+    _load(world, scale=100.0)
+    assert _signals(world) == [("amount", "ok"), ("amount", "fired")]
+    with world.session() as session:
+        kept = session.scalars(select(DriftProfile).where(DriftProfile.reference)).all()
+        assert [row.snapshot_id for row in kept] == [snapshot.snapshot_id]
+        assert len(_profiles(session)) == 3
+
+
+def test_a_failing_profile_never_fails_the_task(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_args: object, **_kwargs: object) -> None:
+        """Fail as a profile whose storage is down.
+
+        Parameters
+        ----------
+        *_args
+            Ignored.
+        **_kwargs
+            Ignored.
+
+        Raises
+        ------
+        OSError
+            Always.
+        """
+        raise OSError("storage down")
+
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("amount",)))
+    monkeypatch.setattr(drift_phase, "_profile_snapshot", broken)
+    _load(world)
+    assert _signals(world) == []
+    with world.session() as session:
+        (marker,) = _profiles(session)
+        assert (marker.state, marker.attempts) == ("due", 1)
+        assert marker.claimed_at is not None
+
+
+def test_a_marker_fails_after_three_attempts(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("amount",)))
+    monkeypatch.setattr(drift_phase, "_profile_snapshot", _raise)
+    _load(world)
+    engine = _engine(world)
+    for _ in range(MAX_ATTEMPTS - 1):
+        with world.session() as session:
+            session.execute(
+                update(DriftProfile).values(
+                    claimed_at=datetime.now(UTC) - timedelta(seconds=CLAIM_SECONDS + 5)
+                )
+            )
+            session.commit()
+            assert sweep_drift(session, engine, should_stop=lambda: False) in (0, 1)
+    with world.session() as session:
+        (marker,) = _profiles(session)
+        assert (marker.state, marker.attempts) == ("failed", MAX_ATTEMPTS)
+    (row,) = _signals(world)
+    assert row == (None, "no_metrics")
+
+
+def test_a_marker_without_drift_any_more_is_dropped(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("amount",)))
+    monkeypatch.setattr(tasks_module, "profile_own_markers", lambda *_a, **_k: None)
+    task_run = _load(world)
+    with world.session() as session:
+        session.execute(update(Table).values(drift_config=None))
+        session.commit()
+        drift_phase.profile_own_markers(session, _engine(world), task_run)
+        (marker,) = _profiles(session)
+        assert marker.state == "failed"
+    assert _signals(world) == []
+
+
+def test_profiling_own_markers_never_raises(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(*_args: object, **_kwargs: object) -> list[DriftProfile]:
+        """Fail as a database that went away.
+
+        Parameters
+        ----------
+        *_args
+            Ignored.
+        **_kwargs
+            Ignored.
+
+        Raises
+        ------
+        RuntimeError
+            Always.
+        """
+        raise RuntimeError("gone")
+
+    monkeypatch.setattr(drift_phase, "claim_due", broken)
+    with world.session() as session:
+        drift_phase.profile_own_markers(session, _engine(world), uuid.uuid4())
+    assert "could not be computed (RuntimeError)" in caplog.text
+
+
+def _raise(*_args: object, **_kwargs: object) -> None:
+    """Fail as a profile whose query failed.
+
+    Parameters
+    ----------
+    *_args
+        Ignored.
+    **_kwargs
+        Ignored.
+
+    Raises
+    ------
+    OSError
+        Always.
+    """
+    raise OSError("query failed")

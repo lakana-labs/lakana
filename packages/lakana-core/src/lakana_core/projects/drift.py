@@ -61,9 +61,7 @@ ON_IS_NOT_A_SETTING = (
     "{columns: [amount]}, or write off"
 )
 UNKNOWN_KEY = "{key} is not a key of drift:; use columns, reference, threshold, every or by"
-NO_COLUMNS = (
-    "needs columns:, the table's columns to watch or all, such as {columns: [amount]}"
-)
+NO_COLUMNS = "needs columns:, the table's columns to watch or all, such as {columns: [amount]}"
 BAD_COLUMNS = "columns: takes a list of column names or all, not {value}"
 TWICE = "{key}: names {column} twice; name each column once"
 TOO_MANY_COLUMNS = (
@@ -71,8 +69,7 @@ TOO_MANY_COLUMNS = (
     "the ones that matter most, or write all for the first {most}"
 )
 BAD_REFERENCE = (
-    "reference: takes previous or a UTC date or time such as 2026-11-01T00:00:00Z, "
-    "not {value}"
+    "reference: takes previous or a UTC date or time such as 2026-11-01T00:00:00Z, not {value}"
 )
 BAD_THRESHOLD = (
     "threshold: must be a number from {low} to {high} (the PSI from which a column "
@@ -81,9 +78,7 @@ BAD_THRESHOLD = (
 BAD_EVERY = "every: must be from 1h to 30d, such as 1h, 6h or 1d, not {value}"
 BAD_BY = "by: takes a list of at most {most} column names, such as [horizon], not {value}"
 IN_HEALTH = "drift is set with its own drift: key, not health:"
-NOT_A_TABLE = (
-    "drift: does not apply to {what}, which has no snapshots to profile; remove it{fix}"
-)
+NOT_A_TABLE = "drift: does not apply to {what}, which has no snapshots to profile; remove it{fix}"
 UNKNOWN_COLUMN = (
     "drift: names column {column}, which {table} does not have; {key}: lists columns of the "
     "table{all}"
@@ -167,7 +162,7 @@ def _names(value: object, key: str, *, most: int | None) -> tuple[str, ...]:
             else BAD_BY.format(most=MAX_BY_COLUMNS, value=shown_key(value))
         )
         raise DriftRefusal(message, DRIFT_CONFIG_INVALID)
-    names = tuple(value)  # ty: ignore[invalid-argument-type]
+    names = tuple(value)
     if key == "by" and most is not None and len(names) > most:
         raise DriftRefusal(BAD_BY.format(most=most, value=shown_key(value)), DRIFT_CONFIG_INVALID)
     if key == "columns" and len(names) > MAX_PROFILE_COLUMNS:
@@ -178,9 +173,7 @@ def _names(value: object, key: str, *, most: int | None) -> tuple[str, ...]:
     seen: set[str] = set()
     for name in names:
         if name in seen:
-            raise DriftRefusal(
-                TWICE.format(key=key, column=shown_key(name)), DRIFT_CONFIG_INVALID
-            )
+            raise DriftRefusal(TWICE.format(key=key, column=shown_key(name)), DRIFT_CONFIG_INVALID)
         seen.add(name)
     return names
 

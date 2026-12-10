@@ -7691,7 +7691,9 @@ def test_the_migration_creates_and_drops_the_table(migrated_db: MigratedDb) -> N
         assert not columns["state"]["nullable"]
         assert columns["profile"]["nullable"]
         assert columns["model_version_id"]["nullable"]
-        indexes = {i["name"]: i["column_names"] for i in inspect(engine).get_indexes("drift_profiles")}
+        indexes = {
+            i["name"]: i["column_names"] for i in inspect(engine).get_indexes("drift_profiles")
+        }
         assert indexes == {
             "ix_drift_profiles_state_created_at": ["state", "created_at"],
             "ix_drift_profiles_table_id_subject_created_at": ["table_id", "subject", "created_at"],

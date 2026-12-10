@@ -71,9 +71,7 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_drift_profiles")),
     )
-    op.create_index(
-        "ix_drift_profiles_state_created_at", "drift_profiles", ["state", "created_at"]
-    )
+    op.create_index("ix_drift_profiles_state_created_at", "drift_profiles", ["state", "created_at"])
     op.create_index(
         "ix_drift_profiles_table_id_subject_created_at",
         "drift_profiles",

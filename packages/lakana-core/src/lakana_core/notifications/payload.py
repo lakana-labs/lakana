@@ -23,7 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lakana_core.catalog.health_signals import (
-    COLUMN_SIGNALS,
+    VALUE_SIGNALS,
     alert_text,
     unjudged_text,
     value_free_alert,
@@ -253,7 +253,7 @@ def _values_withheld(session: Session, row: TableHealthSignal) -> bool:
     )
     if filtered is not None:
         return True
-    if row.signal not in COLUMN_SIGNALS:
+    if row.signal not in VALUE_SIGNALS:
         return False
     masked = session.scalar(
         select(ColumnMask.id)
