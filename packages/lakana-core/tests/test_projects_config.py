@@ -1261,7 +1261,10 @@ _SHARE_FORMAT = (
 )
 
 
-@pytest.mark.parametrize("share", ["10", "0.1", "'10'", "0.001%", "abc%", "true", "'-1%'"])
+@pytest.mark.parametrize(
+    "share",
+    ["10", "0.1", "'10'", "0.001%", "abc%", "true", "'-1%'", "'\u0661\u0660%'", "'\uff11\uff10%'"],
+)
 def test_a_share_that_is_not_a_percentage_is_refused(share: str) -> None:
     """A bare number is refused, so `10` cannot be read as 10 % or as 0.1 %.
 

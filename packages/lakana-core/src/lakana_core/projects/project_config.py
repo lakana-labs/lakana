@@ -676,7 +676,7 @@ TEST_NAME_RULE = (
 """What is wrong with a test's name; the issue's location ends with `name`."""
 MAX_SHARE = 5000
 """The largest share of an arm, in basis points: 50 %."""
-SHARE_PATTERN = re.compile(r"\A(\d{1,3})(?:\.(\d{1,2}))? ?%\Z")
+SHARE_PATTERN = re.compile(r"\A([0-9]{1,3})(?:\.([0-9]{1,2}))? ?%\Z")
 """A share as `lakana.yaml` writes it: a percentage with up to two decimals, such as ``10%``."""
 SHARE_FORMAT_RULE = (
     "is not a share: write a percentage with up to two decimals, such as `10%` or `0.5%`"
