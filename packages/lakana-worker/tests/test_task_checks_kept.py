@@ -70,6 +70,7 @@ from lakana_core.models import (
     AuditEventType,
     CheckOutcome,
     CheckResult,
+    DriftProfile,
     QueryRun,
     QueryRunStatus,
     RollbackOutcome,
@@ -77,6 +78,7 @@ from lakana_core.models import (
     TaskRun,
     TaskStatus,
 )
+from lakana_core.projects.drift import DriftConfig, entry_drift
 from lakana_core.runs.checks import (
     ERROR_KEPT,
     kept_failure_message,
@@ -816,6 +818,29 @@ def test_a_task_without_a_note_writes_nothing_more(world: World, checked: bool) 
         claimed = _claim(world)
 
     assert _statements_of(world, claimed) == _STATEMENTS[checked]
+
+
+_DRIFT_STATEMENTS = 108
+"""Statements of the same task for a table with `drift:` (#341): 34 more than `_STATEMENTS`, for
+the drift rows each health-word refresh reads, the marker the commit queues and the profile the
+worker computes after the outcome (its claim, its read of the table, and the recording of its
+rows). A table without `drift:` pays none of them."""
+
+
+def test_a_drift_table_pays_for_its_profile_and_no_other_does(world: World) -> None:
+    drift = entry_drift(DriftConfig(columns=("id",)))
+    world.set_manifest(
+        _entry("silver.clean", "SELECT 1::BIGINT AS id", drift=drift),
+        _entry("gold.daily", "SELECT id FROM silver.clean"),
+        edges=[["silver.clean", "gold.daily"]],
+    )
+    _start(world)
+    claimed = _claim(world)
+
+    assert _statements_of(world, claimed) == _DRIFT_STATEMENTS
+    with world.session() as session:
+        (profile,) = session.scalars(select(DriftProfile)).all()
+        assert profile.state == "done"
 
 
 @pytest.mark.slow

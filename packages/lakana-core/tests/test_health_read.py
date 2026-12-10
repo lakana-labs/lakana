@@ -835,6 +835,76 @@ def test_a_row_filter_hides_every_column_value_and_keeps_volume_and_schema() -> 
     assert not Visibility(masked=frozenset({"a"})).hides("null_rate", None)
 
 
+_DRIFT_SEEN = {"measure": "psi", "psi": 4.0, "null_rate": 0.0, "rows": 1000, "nulls": 0}
+_DRIFT_USUAL = {
+    "threshold": 0.2,
+    "null_rate": 0.0,
+    "null_rate_shift": 0.1,
+    "kind": "number",
+    "low": 12.0,
+    "median": 18.5,
+    "high": 40.0,
+    "reference": "previous",
+    "reference_snapshot_id": 4690,
+}
+
+
+def test_drift_rows_are_hidden_under_a_mask_and_a_row_filter(
+    session: Session, tmp_path: Path
+) -> None:
+    """Hide a drift row's values under a mask on its column, and under any row filter.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    tmp_path
+        Storage root.
+    """
+    _catalog(session, tmp_path)
+    observed = _DRIFT_SEEN | {"kind": "number", "low": 30.0, "median": 42.1, "high": 80.0}
+    row = _add(session, "drift", "fired", column="amount", observed=observed, band=_DRIFT_USUAL)
+    (seen,) = current_signals(session, row.table_id, "silver.orders", Visibility())
+    assert seen.alert is not None and seen.alert.startswith("silver.orders: drift of amount: ")
+    for visibility in (Visibility(masked=frozenset({"amount"})), Visibility(filtered=True)):
+        (hidden,) = current_signals(session, row.table_id, "silver.orders", visibility)
+        assert (hidden.observed, hidden.band, hidden.alert, hidden.values_hidden) == (
+            None,
+            None,
+            None,
+            True,
+        )
+    assert not Visibility(masked=frozenset({"amount"})).hides("drift", "tax")
+
+
+def test_history_filters_by_signal_drift(session: Session, tmp_path: Path) -> None:
+    """Page the history of the drift rows only.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    tmp_path
+        Storage root.
+    """
+    _catalog(session, tmp_path)
+    row = _add(session, "drift", "no_history", column="amount", observed=_DRIFT_SEEN)
+    _add(session, "volume", "ok", observed={"added": 1, "total": 1}, minutes=1)
+    _add(session, "drift", "ok", column="amount", observed=_DRIFT_SEEN, minutes=2)
+    page = signal_history(
+        session,
+        row.table_id,
+        "silver.orders",
+        Visibility(),
+        since=_NOW - timedelta(days=1),
+        signal="drift",
+        column=None,
+        limit=10,
+        cursor=None,
+    )
+    assert [(s.signal, s.state) for s in page.items] == [("drift", "ok"), ("drift", "no_history")]
+
+
 def test_visibility_reads_the_readers_policies(
     session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1592,7 +1662,8 @@ def test_an_unknown_signal_is_refused_with_the_signals(
             principal, _ORDERS, days=30, signal="rows", column=None, limit=10, cursor=None, now=_NOW
         )
     assert str(refused.value) == (
-        "There is no health signal `rows`; use freshness, volume, null_rate, range or schema."
+        "There is no health signal `rows`; use freshness, volume, null_rate, range, schema or "
+        "drift."
     )
 
 

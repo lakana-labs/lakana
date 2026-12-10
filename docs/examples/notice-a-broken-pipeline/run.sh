@@ -129,3 +129,14 @@ capture_start
 lakana table get silver.orders --env dev
 capture_end
 ! grep -Fq 'Health (not the default warn)' "$captured"
+
+# Drift: silver.payments opts in with `drift: {columns: [amount]}`. Its first write was profiled
+# after the first run; the runs after it came within the hour that `every` keeps between profiles,
+# so there is one profile, and nothing to compare it with yet.
+capture_start
+# docs:start drift
+lakana table health silver.payments --env dev --signals --signal drift
+# docs:end drift
+capture_end
+out=$(lakana --output json table health silver.payments --env dev --signals --signal drift)
+python3 -c 'import json,sys; i=json.loads(sys.argv[1])["items"]; assert [(x["column"], x["state"]) for x in i] == [("amount", "no_history")], i; assert i[0]["observed"]["rows"] == 1000, i' "$out"

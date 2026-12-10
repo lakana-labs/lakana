@@ -26,6 +26,7 @@ from lakana_core.projects.asset_model import (
     write_choice_message,
     write_rule_issues,
 )
+from lakana_core.projects.drift import DriftConfig, normalize_drift
 from lakana_core.projects.health import normalize_health
 from lakana_core.projects.issues import ProjectIssue, ProjectValidationError
 from lakana_core.projects.limits import DeployLimits
@@ -240,6 +241,9 @@ class AssetMetadata(SafeTextModel):
         ``warn``, ``block`` or ``off``, or a column → effect for ``null_rate`` and ``range``;
         read into the flat map ``signal`` or ``signal.column`` → effect
         (`lakana_core.projects.health`).
+    drift
+        What `drift:` says (`lakana_core.projects.drift`): the columns whose distribution is
+        profiled after each write and compared; `None` for no key, ``off`` or ``false``.
     watermark
         The column whose largest value the next run starts after, for ``write: append`` (and
         optionally ``merge``).
@@ -276,6 +280,7 @@ class AssetMetadata(SafeTextModel):
     measures: dict[str, MeasureSpec] = Field(default_factory=dict)
     checks: dict[str, str] = Field(default_factory=dict)
     health: dict[str, str] = Field(default_factory=dict)
+    drift: DriftConfig | None = None
     watermark: str | None = None
     valid_from: str | None = None
     time: str | None = None
@@ -650,6 +655,23 @@ class AssetMetadata(SafeTextModel):
             The flat map (`projects.health.normalize_health`).
         """
         return normalize_health(value)
+
+    @field_validator("drift", mode="before")
+    @classmethod
+    def _drift_is_known(cls, value: object) -> DriftConfig | None:
+        """Read `drift:`, refusing what deploy cannot use.
+
+        Parameters
+        ----------
+        value
+            The field's value as YAML or the decorator gave it.
+
+        Returns
+        -------
+        DriftConfig or None
+            The config (`projects.drift.normalize_drift`); `None` for ``off``.
+        """
+        return normalize_drift(value, where="")
 
     @field_validator("watermark")
     @classmethod

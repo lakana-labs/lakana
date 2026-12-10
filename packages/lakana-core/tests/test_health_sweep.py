@@ -30,7 +30,13 @@ from lakana_core.catalog import health_signals, health_sweep
 from lakana_core.catalog.health_sweep import HealthSweep, sweep_health
 from lakana_core.catalog.service import CatalogService
 from lakana_core.identifiers import NamespacePath, TableRef
-from lakana_core.models import JobSchedule, NotificationDelivery, Table, TableHealthSignal
+from lakana_core.models import (
+    DriftProfile,
+    JobSchedule,
+    NotificationDelivery,
+    Table,
+    TableHealthSignal,
+)
 
 _NOW = datetime(2026, 10, 20, tzinfo=UTC)
 """Twelve days after the newest of eight daily commits that `_seed` writes (1 to 8 October)."""
@@ -373,6 +379,59 @@ def test_retention_deletes_old_rows_but_keeps_the_newest_of_each(
         key=str,
     )
     assert swept.deleted == 3
+
+
+@pytest.mark.parametrize("batch", [None, 2])
+def test_old_profiles_go_and_the_reference_stays(
+    catalog: CatalogService, session: Session, monkeypatch: pytest.MonkeyPatch, batch: int | None
+) -> None:
+    if batch is not None:
+        monkeypatch.setattr(health_sweep, "RETENTION_BATCH", batch)
+    _seed(session, "schema", _COLUMNS, count=1)
+
+    def profile(day: int, state: str = "done", *, reference: bool = False) -> uuid.UUID:
+        """Store a table profile of `silver.orders` queued on a day of October 2026.
+
+        Parameters
+        ----------
+        day
+            The day.
+        state
+            Its state.
+        reference
+            Its reference flag.
+
+        Returns
+        -------
+        uuid.UUID
+            Its id.
+        """
+        row = DriftProfile(
+            id=uuid.uuid4(),
+            environment_id=_environment_id(session),
+            subject="table",
+            table_id=_table_id(session),
+            snapshot_id=day,
+            sequence_number=day,
+            state=state,
+            attempts=1,
+            reference=reference,
+            profile={},
+            created_at=datetime(2026, 10, day, tzinfo=UTC),
+        )
+        session.add(row)
+        session.commit()
+        return row.id
+
+    kept = profile(1, reference=True)
+    profile(2)
+    profile(3, "failed")
+    newest = profile(4)
+    profile(5, "due")
+    swept = _sweep(session, datetime(2027, 3, 1, tzinfo=UTC))
+    assert swept.profiles == 3
+    assert set(session.scalars(select(DriftProfile.id))) == {kept, newest}
+    assert _sweep(session, datetime(2027, 3, 1, tzinfo=UTC)).profiles == 0
 
 
 def test_retention_deletes_old_set_back_rows_and_keeps_the_newest_unmarked(

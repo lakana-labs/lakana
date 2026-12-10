@@ -35,7 +35,7 @@ def _is_model(annotation: object) -> bool:
     return isinstance(annotation, type) and issubclass(annotation, BaseModel)
 
 
-def _type_text(annotation: object) -> str:
+def type_text(annotation: object) -> str:
     """Name a field's type for a reader.
 
     Parameters
@@ -51,7 +51,7 @@ def _type_text(annotation: object) -> str:
     origin = get_origin(annotation)
     if origin is Union or origin is types.UnionType:
         parts = [a for a in get_args(annotation) if a is not type(None)]
-        return " or ".join(dict.fromkeys(_type_text(p) for p in parts))
+        return " or ".join(dict.fromkeys(type_text(p) for p in parts))
     if origin is Literal:
         return ", ".join(f"`{a}`" for a in get_args(annotation))
     if origin is list:
@@ -69,6 +69,31 @@ def _type_text(annotation: object) -> str:
     return simple.get(annotation, getattr(annotation, "__name__", str(annotation)))
 
 
+_BOUND_WORDS = (("gt", "above {}"), ("ge", "{} or more"), ("lt", "below {}"), ("le", "{} or less"))
+
+
+def bounds_of(field: FieldInfo) -> dict[str, float]:
+    """Read a field's numeric bounds.
+
+    Parameters
+    ----------
+    field
+        A pydantic field.
+
+    Returns
+    -------
+    dict of str to float
+        ``gt``, ``ge``, ``lt`` and ``le``, each the field has, in that order.
+    """
+    found: dict[str, float] = {}
+    for item in field.metadata:
+        for attr, _ in _BOUND_WORDS:
+            value = getattr(item, attr, None)
+            if value is not None:
+                found[attr] = value
+    return found
+
+
 def _bounds(field: FieldInfo) -> str:
     """Describe a field's numeric bounds.
 
@@ -82,18 +107,12 @@ def _bounds(field: FieldInfo) -> str:
     str
         For example ``above 0`` or ``1 or more``; empty when it has none.
     """
-    words = []
-    for item in field.metadata:
-        for attr, template in (
-            ("gt", "above {}"),
-            ("ge", "{} or more"),
-            ("lt", "below {}"),
-            ("le", "{} or less"),
-        ):
-            value = getattr(item, attr, None)
-            if value is not None:
-                words.append(template.format(f"{value:g}" if isinstance(value, float) else value))
-    return ", ".join(words)
+    bounds = bounds_of(field)
+    return ", ".join(
+        template.format(f"{bounds[attr]:g}" if isinstance(bounds[attr], float) else bounds[attr])
+        for attr, template in _BOUND_WORDS
+        if attr in bounds
+    )
 
 
 def _default_text(field: FieldInfo, value: object) -> str:
@@ -128,7 +147,7 @@ def _default_text(field: FieldInfo, value: object) -> str:
 
 def _variables(
     model: type[BaseModel], prefix: str, owner: BaseModel | None, group: str
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     """List the environment variables a model reads.
 
     Parameters
@@ -145,10 +164,11 @@ def _variables(
     Returns
     -------
     list of dict
-        One entry per variable with its name, group, type, default and description.
+        One entry per variable with its name, group, type, default and description, and its
+        pydantic field (``field``).
     """
     docs = docstring_parameters(model)
-    found: list[dict[str, str]] = []
+    found: list[dict[str, Any]] = []
     for name, field in model.model_fields.items():
         annotation = field.annotation
         value = getattr(owner, name, field.default) if owner is not None else field.default
@@ -163,7 +183,7 @@ def _variables(
                 )
             )
             continue
-        kind = _type_text(annotation)
+        kind = type_text(annotation)
         bounds = _bounds(field)
         found.append(
             {
@@ -172,9 +192,38 @@ def _variables(
                 "type": f"{kind}, {bounds}" if bounds else kind,
                 "default": _default_text(field, value),
                 "text": docs.get(name, NOT_DOCUMENTED),
+                "field": field,
             }
         )
     return found
+
+
+def merged_variables(
+    sources: Sequence[tuple[str, type[BaseSettings]]],
+) -> dict[str, dict[str, Any]]:
+    """List every variable of the settings models once, with the components that read it.
+
+    Parameters
+    ----------
+    sources
+        ``(reader, settings class)`` pairs: the component that reads the model, and the model.
+
+    Returns
+    -------
+    dict of str to dict
+        Each variable's entry (as `_variables` gives it, the first source's) by name, with
+        ``readers``, the readers in the order of `sources`. A description missing from the first
+        source is taken from a later one.
+    """
+    merged: dict[str, dict[str, Any]] = {}
+    for reader, settings in sources:
+        prefix = str(settings.model_config.get("env_prefix", ""))
+        for entry in _variables(settings, prefix.upper(), None, ""):
+            known = merged.setdefault(entry["name"], {**entry, "readers": []})
+            if known["text"] == NOT_DOCUMENTED and entry["text"] != NOT_DOCUMENTED:
+                known["text"] = entry["text"]
+            known["readers"].append(reader)
+    return merged
 
 
 def render_settings(
@@ -200,14 +249,7 @@ def render_settings(
     ValueError
         When a renamed setting's new name is not a variable of the models.
     """
-    merged: dict[str, dict[str, Any]] = {}
-    for reader, settings in sources:
-        prefix = str(settings.model_config.get("env_prefix", ""))
-        for entry in _variables(settings, prefix.upper(), None, ""):
-            known = merged.setdefault(entry["name"], {**entry, "readers": []})
-            if known["text"] == NOT_DOCUMENTED and entry["text"] != NOT_DOCUMENTED:
-                known["text"] = entry["text"]
-            known["readers"].append(reader)
+    merged = merged_variables(sources)
     for setting in renamed:
         if setting.new not in merged:
             raise ValueError(

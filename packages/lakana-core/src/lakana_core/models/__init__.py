@@ -5,6 +5,7 @@ from lakana_core.models.access import AccessManagedScope, AccessOverride
 from lakana_core.models.column_description import ColumnDescription
 from lakana_core.models.column_mask import ColumnMask
 from lakana_core.models.credential import PersonalAccessToken, TaskToken
+from lakana_core.models.drift_profile import DriftProfile
 from lakana_core.models.environment import LIVE_ENVIRONMENT, Environment
 from lakana_core.models.principal import Principal, PrincipalType
 
@@ -133,6 +134,7 @@ __all__ = [
     "DeployKind",
     "DeployRun",
     "DeployStatus",
+    "DriftProfile",
     "Environment",
     "EnvironmentDeployment",
     "GlossaryTerm",

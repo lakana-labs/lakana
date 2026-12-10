@@ -7664,11 +7664,62 @@ def test_0101_orders_a_pointers_periods_and_names_who_ended_them(
         engine.dispose()
 
 
-_REVISION_0102 = "5b0e3c7a9d12"
+_REVISION_0102 = "f7a7ba727ea7"
 
 
 def test_the_migration_creates_and_drops_the_table(migrated_db: MigratedDb) -> None:
-    """Revision `0102`: the A/B tests table and the deploy run's changes; the downgrade drops both.
+    """Revision `0102`: `drift_profiles` and `tables.drift_config`; the downgrade drops both.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0101)
+    config = Config(str(ALEMBIC_INI))
+    engine = create_engine(f"sqlite:///{db_path}")
+
+    def table_columns() -> set[str]:
+        return {c["name"] for c in inspect(engine).get_columns("tables")}
+
+    try:
+        assert "drift_profiles" not in inspect(engine).get_table_names()
+        assert "drift_config" not in table_columns()
+        command.upgrade(config, _REVISION_0102)
+        assert "drift_config" in table_columns()
+        columns = {c["name"]: c for c in inspect(engine).get_columns("drift_profiles")}
+        assert not columns["state"]["nullable"]
+        assert columns["profile"]["nullable"]
+        assert columns["model_version_id"]["nullable"]
+        indexes = {
+            i["name"]: i["column_names"] for i in inspect(engine).get_indexes("drift_profiles")
+        }
+        assert indexes == {
+            "ix_drift_profiles_state_created_at": ["state", "created_at"],
+            "ix_drift_profiles_table_id_subject_created_at": ["table_id", "subject", "created_at"],
+            "ix_drift_profiles_model_version_id_subject": ["model_version_id", "subject"],
+        }
+        foreign = {
+            fk["referred_table"]: fk["options"].get("ondelete")
+            for fk in inspect(engine).get_foreign_keys("drift_profiles")
+        }
+        assert foreign == {
+            "environments": "CASCADE",
+            "tables": "CASCADE",
+            "ml_model_versions": "CASCADE",
+        }
+        command.downgrade(config, _REVISION_0101)
+        assert "drift_profiles" not in inspect(engine).get_table_names()
+        assert "drift_config" not in table_columns()
+    finally:
+        engine.dispose()
+
+
+_REVISION_0103 = "5b0e3c7a9d12"
+
+
+def test_0103_creates_and_drops_the_ab_tests_table(migrated_db: MigratedDb) -> None:
+    """Revision `0103`: the A/B tests table and the deploy run's changes; the downgrade drops both.
 
     At most one open row per model: a second open row is refused, a closed one is not. A deploy
     run stored before keeps null changes.
@@ -7678,7 +7729,7 @@ def test_the_migration_creates_and_drops_the_table(migrated_db: MigratedDb) -> N
     migrated_db
         Copies the file migrated to the revision the test starts from.
     """
-    db_path = migrated_db(_REVISION_0101)
+    db_path = migrated_db(_REVISION_0102)
     config = Config(str(ALEMBIC_INI))
     engine = create_engine(f"sqlite:///{db_path}")
     insert = sa.text(
@@ -7694,7 +7745,7 @@ def test_the_migration_creates_and_drops_the_table(migrated_db: MigratedDb) -> N
     try:
         assert "ml_ab_tests" not in inspect(engine).get_table_names()
         assert "ab_test_changes_json" not in deploy_columns()
-        command.upgrade(config, _REVISION_0102)
+        command.upgrade(config, _REVISION_0103)
         columns = {c["name"]: c for c in inspect(engine).get_columns("ml_ab_tests")}
         assert not columns["name"]["nullable"]
         assert not columns["arms"]["nullable"]
@@ -7716,7 +7767,7 @@ def test_the_migration_creates_and_drops_the_table(migrated_db: MigratedDb) -> N
         with pytest.raises(IntegrityError), engine.begin() as conn:
             conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
             conn.execute(insert, {**ids, "id": uuid.uuid4().hex, "seq": 3, "ended": None})
-        command.downgrade(config, _REVISION_0101)
+        command.downgrade(config, _REVISION_0102)
         assert "ml_ab_tests" not in inspect(engine).get_table_names()
         assert "ab_test_changes_json" not in deploy_columns()
     finally:

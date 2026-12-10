@@ -44,7 +44,7 @@ from lakana_core.catalog.health_signals import WEEKDAYS, HealthEffects, Observat
 from lakana_core.catalog.service import CatalogService
 from lakana_core.errors import ValidationError
 from lakana_core.identifiers import TableRef
-from lakana_core.models import Table, TableHealthSignal, WriteMode
+from lakana_core.models import DriftProfile, Table, TableHealthSignal, WriteMode
 
 
 @pytest.fixture
@@ -1310,3 +1310,81 @@ def test_with_column_signals_off_volume_decides_as_before(
         ("range", None, "off"),
     ]
     assert pairs[0][0].observed == volume[1]
+
+
+def _drift_rows(session: Session) -> list[DriftProfile]:
+    """Read the drift profile rows.
+
+    Parameters
+    ----------
+    session
+        Database session.
+
+    Returns
+    -------
+    list of DriftProfile
+        Every row.
+    """
+    return list(session.scalars(select(DriftProfile)))
+
+
+def test_a_commit_of_an_opted_in_table_adds_a_marker(
+    catalog: CatalogService, session: Session, principal: PrincipalRef
+) -> None:
+    """A commit of a table with `drift:` queues one due profile of its snapshot, with the commit.
+
+    Parameters
+    ----------
+    catalog
+        The catalog.
+    session
+        Database session.
+    principal
+        The writer.
+    """
+    table = session.get(Table, _table_id(session))
+    assert table is not None
+    table.drift_config = {"columns": ["id"], "every": 3600}
+    session.commit()
+    catalog.append(principal, _ORDERS, _rows([1, 2]))
+    (marker,) = _drift_rows(session)
+    current = catalog.load_table(principal, _ORDERS).metadata.current_snapshot()
+    assert current is not None
+    assert (marker.state, marker.subject, marker.attempts, marker.reference) == (
+        "due",
+        "table",
+        0,
+        False,
+    )
+    assert (marker.snapshot_id, marker.sequence_number) == (
+        current.snapshot_id,
+        current.sequence_number,
+    )
+    assert (marker.table_id, marker.environment_id) == (
+        _table_id(session),
+        _environment_id(session),
+    )
+    assert marker.task_run_id is None
+
+
+def test_a_table_without_drift_adds_none(
+    catalog: CatalogService, session: Session, principal: PrincipalRef
+) -> None:
+    """No `drift:` (or one the code cannot read) queues nothing.
+
+    Parameters
+    ----------
+    catalog
+        The catalog.
+    session
+        Database session.
+    principal
+        The writer.
+    """
+    catalog.append(principal, _ORDERS, _rows([1]))
+    table = session.get(Table, _table_id(session))
+    assert table is not None
+    table.drift_config = {"columns": "id"}
+    session.commit()
+    catalog.append(principal, _ORDERS, _rows([2]))
+    assert _drift_rows(session) == []

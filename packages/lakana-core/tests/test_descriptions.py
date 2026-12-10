@@ -32,7 +32,7 @@ from lakana_core.catalog.descriptions import (
     MAX_DESCRIPTION_LENGTH,
     sync_project_descriptions,
 )
-from lakana_core.catalog.model_metadata import clear_removed_models
+from lakana_core.catalog.model_metadata import clear_health_effects, clear_removed_models
 from lakana_core.catalog.service import MAX_EDIT_LANGUAGES, CatalogService, TableDescription
 from lakana_core.errors import NotFoundError, PermissionDenied, ValidationError
 from lakana_core.identifiers import NamespacePath, TableRef
@@ -1123,6 +1123,44 @@ def test_a_deploy_that_drops_the_asset_clears_its_effects(
     clear_removed_models(session, _env_id(session), previous, {"assets": []})
     session.commit()
     assert session.scalars(select(Table)).one().health_effects is None
+
+
+def test_the_deploy_stores_drift_config_and_a_redeploy_without_it_clears_it(
+    session: Session, catalog_with_orders: CatalogService
+) -> None:
+    """The entry's `drift` lands on the table; a redeploy, an undeploy or a removal clear it.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    catalog_with_orders
+        The catalog with `silver.orders`.
+    """
+    drift = {"columns": ["amount"], "reference": "previous", "threshold": 0.2, "every": 3600}
+    with_drift = _manifest()
+    with_drift["assets"][0]["drift"] = drift
+    scanned_descriptions(session, _env_id(session), with_drift)
+    session.commit()
+    assert session.scalars(select(Table)).one().drift_config == {**drift, "by": []}
+    scanned_descriptions(session, _env_id(session), _manifest())
+    session.commit()
+    assert session.scalars(select(Table)).one().drift_config is None
+    garbled = _manifest()
+    garbled["assets"][0]["drift"] = {"columns": "amount"}
+    scanned_descriptions(session, _env_id(session), garbled)
+    session.commit()
+    assert session.scalars(select(Table)).one().drift_config is None
+    scanned_descriptions(session, _env_id(session), with_drift)
+    session.commit()
+    clear_removed_models(session, _env_id(session), with_drift, {"assets": []})
+    session.commit()
+    assert session.scalars(select(Table)).one().drift_config is None
+    scanned_descriptions(session, _env_id(session), with_drift)
+    session.commit()
+    clear_health_effects(session, _env_id(session), with_drift)
+    session.commit()
+    assert session.scalars(select(Table)).one().drift_config is None
 
 
 def test_a_table_created_after_the_deploy_gets_its_effects_and_its_first_signals_obey_them(

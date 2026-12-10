@@ -82,7 +82,7 @@ The values of a masked column, and every null rate and range under a row filter 
 | `environment` | `str` | required | The environment name. |
 | `qualified_name` | `str` | required | Dot-joined `"namespace.table"` name. |
 | `days` | `int | None` | `None` | How far back, from 1 to the server's health signal window (``LAKANA_HEALTH__RETENTION_DAYS``, 90 by default); 30 when `None`. |
-| `signal` | `str | None` | `None` | Only this signal: ``freshness``, ``volume``, ``null_rate``, ``range`` or ``schema``. |
+| `signal` | `str | None` | `None` | Only this signal: ``freshness``, ``volume``, ``null_rate``, ``range``, ``schema`` or ``drift``. |
 | `column` | `str | None` | `None` | Only this column. |
 | `limit` | `int | None` | `None` | Most observations returned (1 to 200); the server's default (100) when `None`. |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |

@@ -977,7 +977,7 @@ One health signal of a table.
 | Field | Type | Description |
 |---|---|---|
 | `id` | `str` | The observation's id. |
-| `signal` | `str` | ``freshness``, ``volume``, ``null_rate``, ``range`` or ``schema``. |
+| `signal` | `str` | ``freshness``, ``volume``, ``null_rate``, ``range``, ``schema`` or ``drift``. |
 | `column` | `str | None` | The column, for a column signal. |
 | `state` | `str` | ``ok``, ``fired``, ``no_history``, ``no_metrics`` or ``off``. |
 | `effect` | `str` | The effect that applied to the observation. |

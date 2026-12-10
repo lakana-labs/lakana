@@ -31,6 +31,7 @@ from lakana_core.runs.hidden_checks import is_reference_check
 
 __all__ = [
     "HEALTH_ITEMS",
+    "HEALTH_RANK",
     "HEALTH_TEXT",
     "HealthState",
     "HealthSummary",
@@ -56,11 +57,12 @@ HEALTH_ITEMS: tuple[str, ...] = (
     "nulls_changed",
     "out_of_range",
     "schema_changed",
+    "needs_a_look",
     "check_warned",
     "healthy",
     "not_judged",
 )
-"""Every word a table's health can be, worst first; an item's rank is its index."""
+"""Every word a table's health can be, worst first; `HEALTH_RANK` gives each its rank."""
 
 HEALTH_TEXT: Mapping[str, str] = {
     "blocked_late": "Blocked: late",
@@ -77,6 +79,7 @@ HEALTH_TEXT: Mapping[str, str] = {
     "nulls_changed": "Nulls changed",
     "out_of_range": "Out of range",
     "schema_changed": "Schema changed",
+    "needs_a_look": "Needs a look",
     "check_warned": "Check warned",
     "healthy": "Healthy",
     "not_judged": "Not judged",
@@ -85,7 +88,15 @@ HEALTH_TEXT: Mapping[str, str] = {
 
 HealthState = Literal["failing", "warning", "healthy", "not_judged"]
 
-_RANK: Mapping[str, int] = {item: rank for rank, item in enumerate(HEALTH_ITEMS)}
+_SHARED_RANK = {"needs_a_look": "check_warned"}
+"""Items added after ranks were stored, ranked with an older item so that no stored rank
+(``tables.health_rank``) changes its meaning; a fired ``drift`` warns like a warned check."""
+_ORDERED = tuple(item for item in HEALTH_ITEMS if item not in _SHARED_RANK)
+HEALTH_RANK: Mapping[str, int] = {
+    item: _ORDERED.index(_SHARED_RANK.get(item, item)) for item in HEALTH_ITEMS
+}
+"""The rank of each item, as ``tables.health_rank`` stores it: the worst is 0."""
+_RANK: Mapping[str, int] = HEALTH_RANK
 _FAILING_BELOW = 8
 """Ranks under this are failing; the next seven are warnings."""
 _CHUNK = 50
@@ -97,6 +108,7 @@ _SIGNAL_ITEM = {
     "null_rate": "nulls_changed",
     "range": "out_of_range",
     "schema": "schema_changed",
+    "drift": "needs_a_look",
 }
 _CHECK_ITEM = {
     CheckOutcome.FAILED.value: "check_failed",
@@ -274,16 +286,20 @@ def _compute(session: Session, table_id: uuid.UUID) -> HealthSummary | None:
     HealthSummary or None
         The word; `None` for a table that is gone. The generated reference checks are left out.
     """
-    table_type = session.scalar(select(Table.table_type).where(Table.id == table_id))
-    if table_type is None:
+    found = session.execute(
+        select(Table.table_type, Table.drift_config).where(Table.id == table_id)
+    ).one_or_none()
+    if found is None:
         return None
+    table_type, drift_config = found
     kind = table_kind(table_type)
     if kind != "TABLE":
         return summarize(kind, [], [])
     checks = [
         c for c in latest_checks(session, table_id) if not is_reference_check(c.name, c.generated)
     ]
-    return summarize(kind, current_rows(session, table_id), checks)
+    drift = drift_config is not None
+    return summarize(kind, current_rows(session, table_id, drift=drift), checks)
 
 
 def refresh_health_key(session: Session, table_id: uuid.UUID) -> None:

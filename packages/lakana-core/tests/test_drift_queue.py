@@ -1,0 +1,296 @@
+"""The queue of drift profiles: markers added by commits, claimed by workers (#341)."""
+
+from __future__ import annotations
+
+import dataclasses
+import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pyarrow as pa
+import pytest
+from core_test_helpers import python_task_run
+from health_test_helpers import (
+    _ORDERS,
+    _deployed,
+    _environment_id,
+    _rows,
+    _table_id,
+    health_catalog,
+)
+from pyiceberg.table.snapshots import Operation, Snapshot, Summary
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from lakana_core.auth import PrincipalRef, RunContext
+from lakana_core.catalog.service import CatalogService
+from lakana_core.drift.profile import ColumnProfile, Profile
+from lakana_core.drift.queue import (
+    CLAIM_SECONDS,
+    claim_due,
+    finish_profile,
+    forget_references,
+    mark_table_due,
+)
+from lakana_core.identifiers import NamespacePath, TableRef
+from lakana_core.models import DriftProfile, Table, WriteMode
+from lakana_core.projects.drift import DriftConfig, entry_drift
+
+_NOW = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+_HOURLY = DriftConfig(columns=("id",))
+
+
+@pytest.fixture
+def catalog(session: Session, tmp_path: Path, principal: PrincipalRef) -> CatalogService:
+    """Provide an allow-all catalog with the empty table `silver.orders`.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    tmp_path
+        Storage root.
+    principal
+        The creator.
+
+    Returns
+    -------
+    CatalogService
+        The catalog.
+    """
+    return health_catalog(session, tmp_path, principal)
+
+
+def _snapshot(operation: Operation = Operation.APPEND, added: str | None = "1") -> Snapshot:
+    """Build a snapshot with a summary.
+
+    Parameters
+    ----------
+    operation
+        Its operation.
+    added
+        Its ``added-data-files``, or `None` for none in the summary.
+
+    Returns
+    -------
+    Snapshot
+        The snapshot.
+    """
+    extra = {} if added is None else {"added-data-files": added}
+    return Snapshot(
+        snapshot_id=7,
+        sequence_number=3,
+        timestamp_ms=0,
+        manifest_list="s3://b/m.avro",
+        summary=Summary(operation, **extra),
+    )
+
+
+def _mark(session: Session, snapshot: Snapshot, now: datetime) -> DriftProfile | None:
+    """Mark `silver.orders` due at a time, adding the marker.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    snapshot
+        The snapshot.
+    now
+        The commit's time.
+
+    Returns
+    -------
+    DriftProfile or None
+        The marker.
+    """
+    table = session.get(Table, _table_id(session))
+    assert table is not None
+    marker = mark_table_due(
+        session,
+        table,
+        snapshot,
+        config=_HOURLY,
+        now=now,
+        environment_id=_environment_id(session),
+        sequence_number=3,
+    )
+    if marker is not None:
+        session.add(marker)
+        session.commit()
+    return marker
+
+
+def test_every_thins_the_markers(catalog: CatalogService, session: Session) -> None:
+    first = _mark(session, _snapshot(), _NOW)
+    assert first is not None
+    assert _mark(session, _snapshot(), _NOW + timedelta(minutes=59)) is None
+    first.state = "done"
+    session.commit()
+    assert _mark(session, _snapshot(), _NOW + timedelta(minutes=30)) is None
+    assert _mark(session, _snapshot(), _NOW + timedelta(hours=1, seconds=1)) is not None
+    failed = session.scalars(select(DriftProfile).where(DriftProfile.id != first.id)).one()
+    failed.state = "failed"
+    first.created_at = _NOW - timedelta(days=1)
+    session.commit()
+    # A failed profile does not stand in for one.
+    assert _mark(session, _snapshot(), _NOW + timedelta(hours=1, seconds=2)) is not None
+
+
+def test_a_compaction_adds_none(catalog: CatalogService, session: Session) -> None:
+    assert _mark(session, _snapshot(Operation.REPLACE), _NOW) is None
+    assert _mark(session, _snapshot(Operation.DELETE, added=None), _NOW) is None
+    assert _mark(session, _snapshot(Operation.OVERWRITE, added="0"), _NOW) is None
+    assert session.scalars(select(DriftProfile)).all() == []
+
+
+def test_a_snapshot_without_a_summary_is_profiled(
+    catalog: CatalogService, session: Session
+) -> None:
+    bare = Snapshot(snapshot_id=7, sequence_number=3, timestamp_ms=0, manifest_list="s3://b/m.avro")
+    assert bare.summary is None
+    assert _mark(session, bare, _NOW) is not None
+
+
+def _due(session: Session, *, task_run_id: uuid.UUID | None = None, at: datetime = _NOW) -> None:
+    """Add one due marker of `silver.orders`.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    task_run_id
+        Its task run.
+    at
+        When it was added.
+    """
+    session.add(
+        DriftProfile(
+            id=uuid.uuid4(),
+            environment_id=_environment_id(session),
+            subject="table",
+            table_id=_table_id(session),
+            snapshot_id=1,
+            sequence_number=1,
+            task_run_id=task_run_id,
+            state="due",
+            attempts=0,
+            reference=False,
+            created_at=at,
+        )
+    )
+    session.commit()
+
+
+def test_claim_skips_locked_rows_and_counts_attempts(
+    catalog: CatalogService, session: Session
+) -> None:
+    own = uuid.uuid4()
+    _due(session, task_run_id=own, at=_NOW)
+    _due(session, at=_NOW + timedelta(seconds=1))
+    (mine,) = claim_due(session, limit=10, now=_NOW, task_run_id=own)
+    assert (mine.task_run_id, mine.attempts, mine.claimed_at) == (own, 1, _NOW)
+    session.commit()
+    # The worker's own row is claimed; the sweep takes the other only.
+    (left,) = claim_due(session, limit=10, now=_NOW)
+    assert (left.task_run_id, left.attempts) == (None, 1)
+    session.commit()
+    assert claim_due(session, limit=10, now=_NOW + timedelta(seconds=CLAIM_SECONDS)) == []
+    # A claim older than `CLAIM_SECONDS` is a worker that died: the sweep takes it over.
+    later = _NOW + timedelta(seconds=CLAIM_SECONDS + 1)
+    taken = claim_due(session, limit=1, now=later)
+    assert [(row.id, row.attempts) for row in taken] == [(mine.id, 2)]
+    session.commit()
+
+
+def test_finish_stores_the_profile_and_forget_drops_the_flags(
+    catalog: CatalogService, session: Session
+) -> None:
+    _due(session)
+    (row,) = claim_due(session, limit=1, now=_NOW)
+    row.reference = True
+    column = ColumnProfile(name="id", kind="number", rows=1, nulls=0, counts_only=False)
+    profile = Profile(rows=1, sampled=None, columns=(column,))
+    assert finish_profile(session, row, profile, failed=False, now=_NOW, attempt=1) is True
+    session.commit()
+    assert (row.state, row.claimed_at, row.done_at, row.profile) == (
+        "done",
+        None,
+        _NOW,
+        profile.to_json(),
+    )
+    forget_references(session, _table_id(session))
+    session.commit()
+    session.refresh(row)
+    assert row.reference is False
+
+
+def test_a_claim_taken_over_writes_nothing(catalog: CatalogService, session: Session) -> None:
+    """A worker whose claim grew old and was taken over leaves the row to the new holder."""
+    _due(session)
+    (first,) = claim_due(session, limit=1, now=_NOW)
+    held = first.attempts
+    session.commit()
+    later = _NOW + timedelta(seconds=CLAIM_SECONDS + 1)
+    (taken,) = claim_due(session, limit=1, now=later)
+    session.commit()
+    profile = Profile(rows=0, sampled=None, columns=())
+    assert finish_profile(session, first, profile, failed=False, now=later, attempt=held) is False
+    session.commit()
+    session.refresh(taken)
+    assert (taken.state, taken.attempts, taken.claimed_at) == ("due", 2, later)
+    assert finish_profile(session, taken, None, failed=True, now=later, attempt=2) is True
+    session.commit()
+    session.refresh(taken)
+    assert taken.state == "failed"
+
+
+def test_a_marker_records_the_writing_task_run(
+    catalog: CatalogService, session: Session, principal: PrincipalRef
+) -> None:
+    """The writer's task run is recorded, so its worker finds its own markers."""
+    table = session.get(Table, _table_id(session))
+    assert table is not None
+    table.drift_config = {"columns": ["id"]}
+    session.commit()
+    task_run_id = uuid.uuid4()
+    marker = catalog._drift_marker(
+        table,
+        _HOURLY,
+        _environment_id(session),
+        catalog.load_table(principal, _ORDERS).metadata,
+        None,
+    )
+    assert marker is None  # the table has no snapshot yet
+    catalog.append(principal, _ORDERS, _rows([1]))
+    session.query(DriftProfile).delete()
+    session.commit()
+    marker = catalog._drift_marker(
+        table,
+        _HOURLY,
+        _environment_id(session),
+        catalog.load_table(principal, _ORDERS).metadata,
+        RunContext(task_run_id=task_run_id, claim=1),
+    )
+    assert marker is not None
+    assert marker.task_run_id == task_run_id
+
+
+def test_a_table_created_with_rows_by_its_run_queues_its_first_profile(
+    catalog: CatalogService, session: Session, principal: PrincipalRef
+) -> None:
+    """A create-mode write takes the deployment's `drift:` and queues the snapshot it made."""
+    payments = TableRef("dev", NamespacePath.from_parts(["silver"]), "payments")
+    _deployed(
+        session,
+        {"version": 17, "assets": [{"table": "silver.payments", "drift": entry_drift(_HOURLY)}]},
+    )
+    task = python_task_run(session, principal.id, asset="silver.payments", kind="sql")
+    run = dataclasses.replace(principal, run_context=RunContext(task_run_id=task.id, claim=1))
+    batch = pa.record_batch({"id": pa.array([1, 2, 3], pa.int64())})
+    catalog.write_batches(
+        run, payments, mode=WriteMode.CREATE, schema=batch.schema, batches=iter([batch])
+    )
+    (marker,) = session.scalars(select(DriftProfile)).all()
+    table = session.get(Table, marker.table_id)
+    assert table is not None and table.name == "payments"
+    assert (marker.state, marker.task_run_id) == ("due", task.id)

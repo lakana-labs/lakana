@@ -95,7 +95,7 @@ Readers are counted from the queries that succeeded, per person and day. You see
 | `NAME` | text | required |  |
 | `--days` | whole number, 1 or more | none | Readers over this many days; with --signals, the history (up to the server's health signal window, LAKANA_HEALTH__RETENTION_DAYS, 90 by default). |
 | `--signals` | flag | off | Show the history of the health signals instead. |
-| `--signal` | text | none | Only this signal: freshness, volume, null_rate, range or schema. |
+| `--signal` | text | none | Only this signal: freshness, volume, null_rate, range, schema or drift. |
 | `--column` | text | none | Only this column. |
 | `--limit` | whole number, 1 to 200 | none | Most rows to list (default 100). |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |

@@ -95,6 +95,7 @@ _KNOWN = (
     "measures",
     "checks",
     "health",
+    "drift",
     "predictions",
 )
 _SHAPES: dict[str, tuple[type | tuple[type, ...], str]] = {
@@ -117,14 +118,16 @@ _SHAPES: dict[str, tuple[type | tuple[type, ...], str]] = {
     "measures": (dict, "a dict of dicts"),
     "checks": (dict, "a dict of strings"),
     "health": ((dict, str, bool), 'off, or a dict of effects, such as {"volume": "block"}'),
+    "drift": ((dict, str, bool), 'off, or a dict such as {"columns": ["amount"]}'),
     "watermark": (str, "a string"),
     "evolve_schema": (bool, "True or False"),
     "valid_from": (str, "a string"),
     "close_missing": (bool, "True or False"),
 }
-_TWO_LEVEL = frozenset({"measures", "columns", "references", "health"})
+_TWO_LEVEL = frozenset({"measures", "columns", "references", "health", "drift"})
 """Arguments whose values may be dicts of literal dicts (a measure, a column's texts, a
-reference's `{to, at}`, a `health:` signal's columns), read with `_measures_literal`."""
+reference's `{to, at}`, a `health:` signal's columns) or of lists and numbers (`drift:`), read
+with `_measures_literal`."""
 _DEFAULTS: dict[str, tuple[object, ...]] = {
     "write": ("replace",),
     "key": ([],),
@@ -150,6 +153,7 @@ _NOT_FOR_ARTIFACTS = (
     "measures",
     "checks",
     "health",
+    "drift",
     "predictions",
 )
 """Arguments that describe a table, refused on an artifact asset unless `_DEFAULTS` has them."""

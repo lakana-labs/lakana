@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from lakana_core.catalog.model_metadata import find_project_table, write_model_entry
 from lakana_core.catalog.translations import lock_table, write_translations
+from lakana_core.drift.queue import forget_references
 from lakana_core.errors import ValidationError
 from lakana_core.models import (
     ColumnDescription,
@@ -35,6 +36,7 @@ from lakana_core.models import (
 )
 from lakana_core.projects.credential_scan import ScanRecord, text_key
 from lakana_core.projects.credential_texts import TextHider, manifest_strings, stored_spans
+from lakana_core.projects.drift import entry_drift, entry_drift_config, stored_drift
 from lakana_core.projects.health import entry_effects
 from lakana_core.projects.manifest import entry_translations, manifest_main_language
 from lakana_core.projects.project_config import (
@@ -279,7 +281,7 @@ def _texts(declared: object) -> dict[str, str]:
 def _write_entry(
     session: Session, row: Table, entry: Mapping[str, Any], main_language: str | None
 ) -> None:
-    """Write the project's texts, model and health effects of one manifest entry.
+    """Write the project's texts, model, health effects and drift of one manifest entry.
 
     `_apply_entry` without its guard.
 
@@ -340,6 +342,12 @@ def _write_entry(
     # Only a managed table has snapshots to watch; a damaged entry on any other kind is ignored.
     managed = row.table_type is TableType.ICEBERG
     row.health_effects = (entry_effects(entry).flat() or None) if managed else None
+    drift = entry_drift_config(entry) if managed else None
+    before = stored_drift(row.drift_config)
+    row.drift_config = None if drift is None else entry_drift(drift)
+    if stored and (before is None or drift is None or before.reference != drift.reference):
+        # A reference that no setting names any more is kept no longer than any profile.
+        forget_references(session, row.id)
 
 
 def _entries(manifest: object) -> dict[str, Mapping[str, Any]]:

@@ -354,6 +354,7 @@ from lakana_core.config import (
     ViewAuditConfig,
 )
 from lakana_core.db import db_now, rowcount
+from lakana_core.drift.queue import mark_table_due
 from lakana_core.errors import (
     AlreadyExistsError,
     CheckedSnapshotGoneError,
@@ -397,6 +398,7 @@ from lakana_core.models import (
     CheckResult,
     ColumnDescription,
     ColumnMask,
+    DriftProfile,
     Environment,
     EnvironmentDeployment,
     Grant,
@@ -451,6 +453,7 @@ from lakana_core.projects.definition import (
     owned_by_git,
     passes_content_gate,
 )
+from lakana_core.projects.drift import DriftConfig, stored_drift
 from lakana_core.projects.history_columns import surrogate_column
 from lakana_core.projects.layers import LAYERS
 from lakana_core.projects.parse import sql_file_references
@@ -3772,10 +3775,16 @@ class CatalogService:
             else []
         )
         messages = self._queue_health(ref, prepared.environment_id, health, run)
+        # None without a snapshot, as `health` is empty then.
+        marker = self._drift_marker(
+            row, stored_drift(row.drift_config), prepared.environment_id, metadata, run
+        )
         sync_table_columns(self._session, row.id, from_iceberg_schema(metadata.schema()))
         try:
             self._session.flush()  # a name collision raises here, and SQLite's write lock is held
             self._add_health(health, messages)  # after the table row, for their foreign key
+            if marker is not None:
+                self._session.add(marker)
             refresh_health_key(self._session, prepared.table_id)
             if files_read is not None and metadata.current_snapshot_id is not None:
                 record_files_read(
@@ -5563,7 +5572,11 @@ class CatalogService:
             readers=shown,
             hidden_checks=len(every) - len(checks),
             signals=current_signals(
-                self._session, row.id, ref.dotted(), self._health_visibility(p, ref, row)
+                self._session,
+                row.id,
+                ref.dotted(),
+                self._health_visibility(p, ref, row),
+                drift=row.drift_config is not None,
             ),
         )
 
@@ -6778,6 +6791,7 @@ class CatalogService:
         environment_id = namespace.environment_id
         unpublished = row.unpublished_run_id is not None
         effects = _stored_effects(row, ref.dotted())
+        drift = stored_drift(row.drift_config)
         expected = row.metadata_location
         if expected_metadata_location is not None and expected != expected_metadata_location:
             raise ConflictError(f"{ref.dotted()} changed since the update was prepared.")
@@ -6950,6 +6964,11 @@ class CatalogService:
             else []
         )
         messages = self._queue_health(ref, environment_id, health, p.run_context)
+        marker = (
+            self._drift_marker(row, drift, environment_id, updated, p.run_context)
+            if health
+            else None
+        )
 
         # Noted after every refusal above, so a commit that is refused leaves no note behind on
         # the guard for a later commit of the same target to take as its own.
@@ -6997,6 +7016,8 @@ class CatalogService:
             stats=stored_stats(updated),
         )
         self._add_health(health, messages)
+        if marker is not None:
+            self._session.add(marker)
         sync_table_columns(self._session, table_id, from_iceberg_schema(updated.schema()))
         if after_swap is not None:
             after_swap()
@@ -7009,6 +7030,49 @@ class CatalogService:
         self._commit_sent = True
         self._session.commit()
         return LoadedTable(ref=ref, uuid=table_id, metadata_location=written, metadata=updated)
+
+    def _drift_marker(
+        self,
+        row: Table,
+        drift: DriftConfig | None,
+        environment_id: uuid.UUID,
+        metadata: TableMetadata,
+        run: RunContext | None,
+    ) -> DriftProfile | None:
+        """Queue the drift profile of the snapshot a commit makes current (#341), before the swap.
+
+        Parameters
+        ----------
+        row
+            The table's row.
+        drift
+            Its `drift:`; `None` queues nothing.
+        environment_id
+            Its environment.
+        metadata
+            The metadata the commit makes current.
+        run
+            The writing run's context; its task run profiles the snapshot after the task.
+
+        Returns
+        -------
+        DriftProfile or None
+            The due row to add after the swap (`drift.queue.mark_table_due`).
+        """
+        snapshot = metadata.current_snapshot()
+        if drift is None or snapshot is None:
+            return None
+        return mark_table_due(
+            self._session,
+            row,
+            snapshot,
+            config=drift,
+            now=db_now(self._session),
+            environment_id=environment_id,
+            # A format v1 table has no sequence numbers, as in `_health_rows`.
+            sequence_number=0 if metadata.format_version == 1 else snapshot.sequence_number or 0,
+            task_run_id=None if run is None else run.task_run_id,
+        )
 
     def _add_health(
         self, rows: Sequence[TableHealthSignal], messages: Sequence[NotificationDelivery]

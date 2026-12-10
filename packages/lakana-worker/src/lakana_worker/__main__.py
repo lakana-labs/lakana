@@ -73,6 +73,7 @@ from lakana_worker.connection_tests import ConnectionTestLoop, DockerCheck
 from lakana_worker.deploy import DeploySettings, platform_version
 from lakana_worker.deploy_sweep import DeploySweeper, sweep_deploy_checkouts
 from lakana_worker.docker_environments import DockerEnvironments
+from lakana_worker.drift_sweep import DRIFT_SWEEP_MAX_SECONDS, sweep_drift
 from lakana_worker.executor import (
     check_limits,
     install_drain,
@@ -658,7 +659,8 @@ def main() -> None:
         Also deletes the project file texts that no deployed version references, and scans the
         project versions deployed before credentials were scanned (`sweep_credentials`).
 
-        Also checks the freshness of tables and deletes their health signals past the kept period.
+        Also checks the freshness of tables and deletes their health signals past the kept period,
+        and profiles the drift markers no worker profiled after its task.
 
         Also stores the columns of up to 50 tables that have none stored yet, so search finds them,
         and the sizes of up to 200 managed tables never measured or changed since, for
@@ -840,6 +842,16 @@ def main() -> None:
             )
         try:
             with session_factory() as session:
+                sweep_drift(session, run_engine, should_stop=stop.is_set)
+        except Exception as exc:
+            logger.warning(
+                "The drift profile sweep failed (%s).",
+                type(exc).__name__,
+                exc_info=True,
+                extra=log_event(LogEvent.SWEEP_FAILED),
+            )
+        try:
+            with session_factory() as session:
                 measure_table_sizes(
                     session, StorageResolver(session, key_provider), should_stop=stop.is_set
                 )
@@ -890,7 +902,8 @@ def main() -> None:
             "code archives of failed deploys, table read counts past "
             "their kept period and attempt directories and deploy checkouts of dead workers are "
             "not removed, table health signals are neither checked for freshness nor deleted "
-            "after their kept period, the columns of tables that existed before search are not "
+            "after their kept period, drift markers that a worker left are not profiled, "
+            "the columns of tables that existed before search are not "
             "stored "
             "for it, the row filters and column masks of earlier releases are not bound to "
             "field ids (they keep refusing reads after a rename), the sizes of tables and of the "
@@ -909,7 +922,8 @@ def main() -> None:
         + CODE_SWEEP_MAX_SECONDS
         + TEMP_SWEEP_MAX_SECONDS
         + SIZE_MEASURE_MAX_SECONDS
-        + HEALTH_SWEEP_MAX_SECONDS,
+        + HEALTH_SWEEP_MAX_SECONDS
+        + DRIFT_SWEEP_MAX_SECONDS,
         lease_seconds=settings.run.lease_seconds,
         renew_seconds=settings.run.renew_seconds,
         caps=RunCaps.from_config(settings.query_limits, settings.run),

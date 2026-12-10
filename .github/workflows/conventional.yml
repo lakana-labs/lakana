@@ -5,7 +5,9 @@ name: Conventional
 # footer rules release-please's changelog depends on (PR description). PRs are
 # squash-merged with the title as subject and the description as body. It also
 # requires a breaking title ('!') for a breaking change of the platform REST
-# API, found by comparing the committed OpenAPI snapshot with the base branch's.
+# API, found by comparing the committed OpenAPI snapshot with the base branch's,
+# and of the Python SDK, the command line, the settings and the project files,
+# found the same way from their snapshots in docs/contract/.
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
@@ -52,4 +54,60 @@ jobs:
             git show "HEAD^1:$SNAPSHOT" > "$RUNNER_TEMP/openapi-base.json"
           fi
           python3 scripts/openapi_diff.py "$RUNNER_TEMP/openapi-base.json" "$SNAPSHOT" \
+            --require-breaking-title
+      - name: A breaking change of the Python SDK has a breaking title
+        # docs/contract/sdk.json is generated from the code like openapi.json and checked by
+        # CI's docs job. What counts as breaking: scripts/contract_diff.py.
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          SNAPSHOT: docs/contract/sdk.json
+        run: |
+          git rev-parse --verify --quiet HEAD^1 > /dev/null
+          rm -f "$RUNNER_TEMP/contract-base.json"
+          if git cat-file -e "HEAD^1:$SNAPSHOT" 2> /dev/null; then
+            git show "HEAD^1:$SNAPSHOT" > "$RUNNER_TEMP/contract-base.json"
+          fi
+          python3 scripts/contract_diff.py "$RUNNER_TEMP/contract-base.json" "$SNAPSHOT" \
+            --require-breaking-title
+      - name: A breaking change of the command line has a breaking title
+        # docs/contract/cli.json is generated from the code like openapi.json and checked by
+        # CI's docs job. What counts as breaking: scripts/contract_diff.py.
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          SNAPSHOT: docs/contract/cli.json
+        run: |
+          git rev-parse --verify --quiet HEAD^1 > /dev/null
+          rm -f "$RUNNER_TEMP/contract-base.json"
+          if git cat-file -e "HEAD^1:$SNAPSHOT" 2> /dev/null; then
+            git show "HEAD^1:$SNAPSHOT" > "$RUNNER_TEMP/contract-base.json"
+          fi
+          python3 scripts/contract_diff.py "$RUNNER_TEMP/contract-base.json" "$SNAPSHOT" \
+            --require-breaking-title
+      - name: A breaking change of the settings has a breaking title
+        # docs/contract/settings.json is generated from the code like openapi.json and checked by
+        # CI's docs job. What counts as breaking: scripts/contract_diff.py.
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          SNAPSHOT: docs/contract/settings.json
+        run: |
+          git rev-parse --verify --quiet HEAD^1 > /dev/null
+          rm -f "$RUNNER_TEMP/contract-base.json"
+          if git cat-file -e "HEAD^1:$SNAPSHOT" 2> /dev/null; then
+            git show "HEAD^1:$SNAPSHOT" > "$RUNNER_TEMP/contract-base.json"
+          fi
+          python3 scripts/contract_diff.py "$RUNNER_TEMP/contract-base.json" "$SNAPSHOT" \
+            --require-breaking-title
+      - name: A breaking change of the project files has a breaking title
+        # docs/contract/project-files.json is generated from the code like openapi.json and checked by
+        # CI's docs job. What counts as breaking: scripts/contract_diff.py.
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          SNAPSHOT: docs/contract/project-files.json
+        run: |
+          git rev-parse --verify --quiet HEAD^1 > /dev/null
+          rm -f "$RUNNER_TEMP/contract-base.json"
+          if git cat-file -e "HEAD^1:$SNAPSHOT" 2> /dev/null; then
+            git show "HEAD^1:$SNAPSHOT" > "$RUNNER_TEMP/contract-base.json"
+          fi
+          python3 scripts/contract_diff.py "$RUNNER_TEMP/contract-base.json" "$SNAPSHOT" \
             --require-breaking-title

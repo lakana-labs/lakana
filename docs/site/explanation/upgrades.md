@@ -246,7 +246,7 @@ split: {challenger: 10%}}`). The deploy checks the test and records every start,
 end and resumption, with its commit, and audits each one as `MODEL_AB_TEST_CHANGED`
 ([A/B tests](../reference/models.md#ab-tests)). While a test stands under its name, a deploy that
 moves or removes a pointer of its model is refused: end or rename the test in the same commit.
-Migration `0102` adds the empty table `ml_ab_tests` and the column
+Migration `0103` adds the empty table `ml_ab_tests` and the column
 `deploy_runs.ab_test_changes_json`; nothing has to be filled. A deploy's answer gains
 `ab_test_changes`, and a project version's manifest hides the test of a model you may not read
 (`hidden_ab_test_models`). A project with A/B tests deploys manifest version 17, as one with any

@@ -409,6 +409,28 @@ could reach a model's tables of params and metrics.
   columns) and the read is seconds, and a column added in it refuses the version as a record
   that does not match its read.
 
+## Table drift (M8)
+
+A table that opts in with `drift:` is profiled after each write that adds data: the worker reads
+the rows the snapshot added and stores counts, percentiles and most common values per watched
+column (`drift_profiles`), and records a `drift` health signal per column. Agent-facing detail:
+`docs/agent/security.md`, "Drift (M8)". User-facing statement: `docs/site/reference/table-health.md`, "Drift".
+
+| Threat | Control | Pinned by |
+|---|---|---|
+| A reader under a column mask or row filter learns values from a drift signal | `drift` is a value signal: under a mask on its column, or any row filter, `observed`, `band` and `alert` are left out, as for `null_rate` and `range` | `test_drift_rows_are_hidden_under_a_mask_and_a_row_filter` |
+| A webhook channel learns values of a table with policies | The message of a table with any column mask or row filter names no value | `test_a_drift_message_of_a_masked_table_is_value_free` |
+| The profile read leaves the table: another table's files, a file outside the location | The worker lists the files from the snapshot's manifests and refuses a location that is not the table's id-suffixed one under the environment's root, and any file outside it or inside a nested table's location; the query child may open only the table's location | `test_a_table_outside_its_location_is_not_read` |
+| A profile that fails or hangs breaks a write or a run | Profiling runs after the task's outcome is recorded, outside its lease, catching every error; the query has a 120 s limit; 3 attempts, then `failed` | `test_a_failing_profile_never_fails_the_task`, `test_a_marker_fails_after_three_attempts`, `test_a_profile_out_of_time_fails_as_unreadable` |
+
+### Residuals, stated as such
+
+- **A profile is computed without the reader's policies.** It is stored whole; only its reading
+  hides values. A reader of the database itself sees every profile.
+- **A fast writer costs one scan per `every:`.** A table written every minute with `every: 1h` is
+  scanned hourly, each scan reading the rows of one write; a write that replaces a large table is
+  scanned whole, within the worker's query limits.
+
 ## Table writes sent in parts (#22)
 ## Table writes sent in parts (#22)
 

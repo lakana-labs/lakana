@@ -8,7 +8,7 @@ gains `ab_test_changes_json`, the changes a deploy made or a dry run would make.
 empty and existing runs keep null: no test existed before.
 
 Revision ID: 5b0e3c7a9d12
-Revises: 7e2b9d4c1a35
+Revises: f7a7ba727ea7
 Create Date: 2026-12-10 12:00:00.000000
 
 """
@@ -20,7 +20,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "5b0e3c7a9d12"
-down_revision: str | Sequence[str] | None = "7e2b9d4c1a35"
+down_revision: str | Sequence[str] | None = "f7a7ba727ea7"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

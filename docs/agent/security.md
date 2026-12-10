@@ -1305,6 +1305,46 @@ Seeing `readers` that name anyone other than the caller writes `ACTIVITY_VIEWED`
 
 `table_reads` holds who read what, by day; it is written only by the worker, in the transaction that completes a succeeded query (`catalog/health.py`, `record_table_reads`), and deleted by the housekeeping sweep after `LAKANA_TABLE_READS__KEEP_DAYS`. A Python task reads its inputs through the query API (`lakana.runner._read_input`), so its reads count under the run's principal. Pins: `test_pipeline_table_reads.py`, `test_table_health.py`, `test_tables_health.py`.
 
+## Drift (M8)
+
+Table drift (#341, PR B) reads table data outside any query a person or a task asked for, and
+stores what it read as numbers. Who sees them is decided where they are read.
+
+**A platform read with no principal.** A commit of a table whose deployed asset declares `drift:`
+adds a due `drift_profiles` row in its own transaction (`drift/queue.py`, `mark_table_due`); the
+config comes only from `tables.drift_config`, which a deploy writes from the manifest entry of the
+asset that builds a managed table (`catalog/descriptions.py`), never from a request. The worker
+(`lakana_worker/drift_phase.py`) reads the files the snapshot added, listed from its manifests
+(`field_ids.added_data_files`), in a query child with the worker's query limits and DuckDB in
+allow-list mode for the table's own location (`read_url_prefix`). It refuses a table whose
+location is not id-suffixed under the environment's root and a data file outside the location or
+inside another table's nested location, as the query path does (`test_a_table_outside_its_location_is_not_read`).
+The read is not a query run, is not audited as a read and does not count in `table_reads`, as a
+check's count is not. Every identifier of the profile SQL is quoted (`profiles.profile_sql`) and
+the file list is a bound variable (`rewrite_query`), so no stored name or value reaches the SQL
+text. The read applies no row filter or column mask: the profile is the table's, like the
+commit-time column metrics.
+
+**Values under policies.** A `drift` signal row's `observed` and `band` hold percentiles, a median
+and a most common value, so `drift` is in `health_signals.VALUE_SIGNALS`: `Visibility.hides` hides
+its values under a mask on its column and under any row filter, exactly as for `null_rate` and
+`range`, and the alert is left out with them (`test_drift_rows_are_hidden_under_a_mask_and_a_row_filter`).
+A message about it (`payload._values_withheld`) names no value for a table with any column mask or
+row filter (`drift.alerts.value_free_drift_alert`; `test_a_drift_message_of_a_masked_table_is_value_free`).
+The stored profiles have no read route in this PR; PR C adds them under the same `Visibility`.
+
+**Never fails a write.** The marker is added in the commit, the profile after the task's outcome is
+recorded and outside its lease (`tasks._run_claimed` → `profile_own_markers`), and every error is
+caught and logged (`test_a_failing_profile_never_fails_the_task`). A failed attempt keeps its
+claim, so the sweep (`drift_sweep.sweep_drift`, 50 markers and 300 s per sweep) takes it after
+`CLAIM_SECONDS`; after 3 attempts the marker is `failed` with one table-level `no_metrics` row.
+`every:` (at least 1 h) bounds the scans a fast writer causes to one per hour per table.
+
+**Retention.** `health_sweep._delete_old_profiles` deletes table profiles past
+`LAKANA_HEALTH__RETENTION_DAYS`, but each table's newest done profile and every `reference` row; a
+deploy that changes or drops `reference:` clears the flags (`forget_references`), and so does
+removing the asset or undeploying its repository (`model_metadata.clear_health_effects`).
+
 ## Search: what a result may reveal
 
 `GET .../environments/{env}/search` (`catalog/search.py`, `CatalogSearch`) ranks candidates in one SQL
