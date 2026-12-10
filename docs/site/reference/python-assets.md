@@ -66,7 +66,7 @@ shadow-score other pointers beside it ([Scoring by pointer](models.md#scoring-by
   appends or merges, 9 when an asset declares a model field, 10 when an asset declares
   measures, 12 when an asset keeps history, 14 when an asset declares `health`, 15 when an asset
   declares `kind="feature"` or `time`, 16 when an asset reads or yields batches, 17 when an asset
-  trains a model), so a worker of an earlier release refuses its runs instead
+  trains a model or declares `drift`), so a worker of an earlier release refuses its runs instead
   of running the asset without them: upgrade the workers first. The kinds of connection and the commands that manage them are in
   [Connections](connections.md).
 - **Model fields.** `kind` (`fact`, `dimension`, `wide`, `staging` or `feature`), `grain`, `key`,
@@ -151,6 +151,12 @@ shadow-score other pointers beside it ([Scoring by pointer](models.md#scoring-by
   chooses what each [table health signal](table-health.md#effects-warn-block-off) does:
   `warn`, `block` or `off`, with the rules of SQL front matter. It is refused with
   `output="artifact"`, and like the other arguments it must be written out as a literal.
+- **Drift.** `drift={"columns": ["amount"]}`, with the optional keys `"reference"`,
+  `"threshold"` and `"every"`, profiles what the columns of each write hold and fires the
+  signal [`drift`](table-health.md#drift) when it moves; `drift="off"` (or `None`, the default)
+  means none. The rules and texts are those of [SQL front matter](asset-front-matter.md#drift-what-a-tables-columns-hold),
+  each prefixed `drift:`. It is refused with `output="artifact"` and `output="model"`, and
+  `drift` is not a key of `health=`.
 - **Write modes.** `write`, `key` and `watermark` say what a run does to the table, with the
   rules of SQL front-matter (see [Write modes](asset-front-matter.md#write-modes)):
   `write="replace"` (the default) replaces every row with what the function returns;

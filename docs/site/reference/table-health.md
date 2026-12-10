@@ -153,12 +153,14 @@ shows `Check failed (+2)`). `state` is `failing` (red), `warning` (amber), `heal
 | 12 | `nulls_changed` | Nulls changed | `warning` |
 | 13 | `out_of_range` | Out of range | `warning` |
 | 14 | `schema_changed` | Schema changed | `warning` |
+| 15 | `needs_a_look` | Needs a look | `warning` |
 | 15 | `check_warned` | Check warned | `warning` |
 | 16 | `healthy` | Healthy | `healthy` |
 | 17 | `not_judged` | Not judged | `not_judged` |
 
 A signal that fired with the effect `block` gives its `Blocked:` word, one with `warn` the plain
-word. A table is `Healthy` only with evidence: a check that passed or a signal that is within its
+word. A fired [`drift`](#drift) gives `Needs a look`, which ranks with `Check warned`: of two such
+findings, the one shown is the first that was found. A table is `Healthy` only with evidence: a check that passed or a signal that is within its
 band. A table with neither, and every view, external table and artifact, is `Not judged`. Sorting
 the [table list](table-list.md#the-sorts) by `health` puts the table with the worst stored word
 first. The stored word leaves out the reference checks below, so a table whose word you see is
@@ -193,6 +195,7 @@ keeps no signals: nobody may read its data.
 | `null_rate` (per column) | null count divided by value count | the rate falls outside the usual band |
 | `range` (per column) | lower and upper bound of the column | a bound lies beyond the learned minimum or maximum by more than the band |
 | `schema` | the column list and types | a column is added, dropped or retyped |
+| `drift` (per column) | the profile of the rows the snapshot added, for a table that opts in | the profile moved away from its reference; see [Drift](#drift) |
 
 **The band.** Over the table's last 30 snapshots, the median plus and minus 4 times the median
 absolute deviation, widened by a floor so that small or very steady tables do not alert on noise:
@@ -265,7 +268,7 @@ entry adds no row of its own. `volume` and `schema` are judged as before.
 | Field | Type | Meaning |
 |---|---|---|
 | `id` | UUID | The observation. |
-| `signal`, `column` | text, text or `null` | Which signal, and the column for `null_rate` and `range`. |
+| `signal`, `column` | text, text or `null` | Which signal, and the column for `null_rate`, `range` and `drift`. |
 | `state` | text | One of the states above. |
 | `effect` | text | The effect that applied; `warn` by default. |
 | `snapshot_id` | integer or `null` | The snapshot observed. |
@@ -294,7 +297,7 @@ definition. A policy that does not apply to you changes nothing you see.
   mask applies to you, values under a name the current schema no longer has are left out too,
   and a table whose metadata cannot be read hides all values from you.
 - **Row filter.** If a row filter applies to you, every value-revealing number (bounds, null
-  rates, bands and alert values) is left out for all columns. `volume`, `freshness` and `schema`
+  rates, bands, drift profiles and alert values) is left out for all columns. `volume`, `freshness` and `schema`
   stay: `last_write_at` shows when the table was last written anyway.
 - **A masked column that was dropped, or renamed under a mask that is not bound to it** (`bound`
   is `no` in `lakana column-mask list`). All values are hidden, as the query path refuses such
@@ -497,6 +500,104 @@ The alert of a `null_rate` signal of a table with a column mask reads:
 
 > gold.orders: health signal null_rate of email fired at snapshot 4711 (03 Nov 06:00 UTC); `lakana table health gold.orders --env prod --signals` shows its usual band and new value to readers who may see them; check what fills email upstream, or set health: {null_rate: {email: off}} if this is expected
 
+## Drift
+
+A table can ask Lakana to watch what its columns hold, not only how many nulls and which range:
+whether the amounts are suddenly a hundred times larger, or a country that was rare is now most
+of the load. Drift is off until an asset opts in with a key of its own, `drift:`, in its
+[header](asset-front-matter.md#drift-what-a-tables-columns-hold) or as `drift=` in
+[`@asset(...)`](python-assets.md):
+
+```yaml
+drift: {columns: [amount, country], reference: previous, threshold: 0.2, every: 1h}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `columns` | required | The columns to watch, or `all` for the first 200 columns in the table's order. At most 200, each named once, each a column the `SELECT` returns. |
+| `reference` | `previous` | What a new profile is compared with: `previous`, the table's previous profile, or a UTC date or time such as `2026-11-01T00:00:00Z`, the data the table loaded up to then. |
+| `threshold` | `0.2` | The PSI from which a column fires, from 0.05 to 2.0. |
+| `every` | `1h` | The least time between two profiles of the table, from `1h` to `30d`: `30m` is refused, `6h` and `1d` are fine. |
+
+`drift: off` (or `false`, or no key) means no profiling; `on` and `true` are refused, because drift
+needs its columns. Drift never blocks: the profile comes after the write. It is not a signal of
+`health:`, and `health: off` does not switch it off. Once a deploy removes `drift:`, the table's
+current signals leave its earlier `drift` rows out, and so does its word from the table's next
+write; its history keeps them. When a deploy adds `drift:` back, the table's last drift result
+counts again until its first new profile.
+
+**What a profile holds.** After a write that added data, the worker profiles the rows that the
+write added: the files of the new snapshot, not the whole table (a replace adds the whole table).
+For every watched column it counts the rows and the nulls. A number, date or timestamp column also
+gets its 101 percentiles and its mean; a text or boolean column its 20 most common values with
+their counts and an approximate number of distinct values; any other type only its counts. The
+counts come from every row, the rest from a sample of at most 1,000,000 rows, the same sample for
+the same data. A profile reads the table as Lakana does, with no reader's policies; what you see of
+it depends on yours (see [Who sees what](#who-sees-what)).
+
+**When.** The worker that ran the write profiles it right after the task. A write outside a run,
+and a profile that failed or whose worker stopped, is taken by the workers' sweep
+(`LAKANA_RUN__SWEEP_INTERVAL`), at most 50 profiles and 5 minutes per sweep. A table that already
+has a profile newer than `every` gets none, so a table written every 5 minutes is profiled once an
+hour by default. A compaction and a write that adds no data (a delete) are never profiled. A
+profile never fails the write or the run: it is tried 3 times, and then recorded as `no_metrics`
+for the whole table.
+
+**The measure.** Each watched column is compared with the same column of the reference with the
+population stability index (PSI): over the reference's deciles for a number, date or timestamp,
+and over the reference's 20 most common values and the rest for text. The column fires when the
+PSI is at least `threshold`, or when its share of nulls moved by 10 percentage points or more. The
+PSI needs 100 non-null values on each side and the null rate 100 rows; with enough rows but too
+few values, only the null rate is judged.
+
+**The reference.** With `previous`, each profile is compared with the profile of the table's
+snapshot before it. A reference time compares every profile with the snapshot that was current at
+that time (the last one before it that added data); a deploy refuses a time that has not
+happened yet. That snapshot is profiled once, the first time it is needed, and its profile is
+kept as long as `reference:` names that time. If the table no longer has that snapshot
+(maintenance expired it), the state is `no_metrics` with reason `reference_gone`. Moving the
+reference is how you accept a change: the next load is then compared with the new one.
+
+**States.** One `drift` row per watched column and profile, with the profiled snapshot:
+
+| State | When | `observed.reason` |
+|---|---|---|
+| `ok` | The column is within `threshold`, and its null rate moved less than 10 points. | |
+| `fired` | It is not; `alert` says how. | |
+| `no_history` | There is nothing to compare with yet: the table's first profile, or a column the reference does not have. | |
+| `no_metrics` | Nothing can be said. | `too_few_rows` (fewer than 100 rows on a side), `retyped` (the column's kind changed), `not_finite` (its values are NaN or infinite), `reference_gone`; for the whole table, `error` (the profile failed 3 times) or `unreadable` (it ran out of its 2 minutes) |
+
+A `drift` row's `observed` holds `measure` (`psi` or `null_rate`), `psi`, `null_rate`, `rows`,
+`nulls`, `not_finite`, `kind`, and, where the values were compared, `median`, `low` and `high` (the
+10th and 90th percentile) of a number, or `top` and its `share` for text, plus `profile_id`. Its
+`band` holds the same of the reference, `threshold`, `null_rate_shift` (0.1), `reference` and
+`reference_snapshot_id`. The alert reads:
+
+> gold.orders: drift of amount: median 42.1, usually 18.5; middle 80 % 30–80, usually 12–40 (PSI 4.02, alerts from 0.20; snapshot 4711 against snapshot 4690, 03 Nov 06:00 UTC); check the source for changed units, meaning or mix of amount; if the change is expected, the next load is compared with this one
+
+A fired `drift` is sent once, as any other signal (see [Notifications](#notifications)): a column
+that keeps drifting sends one message until a profile in which it did not. The message of a table
+with any column mask or row filter names no value:
+
+> gold.orders: drift of amount fired at snapshot 4711 (03 Nov 06:00 UTC); `lakana table health gold.orders --env prod --signals --signal drift` shows the usual and new values to readers who may see them; check the source for changed units, meaning or mix of amount
+
+A deploy refuses a bad `drift:` with the file and the next step:
+
+| Text | Cause |
+|---|---|
+| ``drift: names column amout, which gold.orders does not have; columns: lists columns of the table, or all`` | A column the `SELECT` does not return. |
+| ``drift: columns: names 201 columns, and drift watches at most 200 per table; name the ones that matter most, or write all for the first 200`` | More than 200 columns. |
+| ``drift: does not apply to a view, which has no snapshots to profile; remove it, or materialize the asset as a table`` | `drift:` on a view; an artifact and a model get the same text. |
+| ``drift: reference: takes previous or a UTC date or time such as 2026-11-01T00:00:00Z, not yesterday`` | A reference that is not a time. |
+| ``drift: reference: 2027-01-01T00:00:00Z has not happened yet; name a time that has passed, or previous`` | A reference time after the deploy. |
+| ``drift: threshold: must be a number from 0.05 to 2.0 (the PSI from which a column alerts), not 5`` | A threshold outside the range. |
+| ``drift: every: must be from 1h to 30d, such as 1h, 6h or 1d, not 5m`` | `every` outside the range. |
+| ``drift: colums is not a key of drift:; use columns, reference, threshold, every or by`` | A key that does not exist. |
+| ``health: drift is set with its own drift: key, not health:`` | `drift` under `health:`. |
+
+A project in which an asset declares `drift:` deploys manifest version 17. Upgrade the workers
+before you deploy it: a worker of an earlier release refuses that manifest.
+
 ## How long signals are kept
 
 | Setting | Default | Meaning |
@@ -505,7 +606,9 @@ The alert of a `null_rate` signal of a table with a column mask reads:
 
 The workers' hourly sweep (`LAKANA_RUN__SWEEP_INTERVAL`) deletes older observations, but keeps the
 newest of each signal and column, so the current state never goes. How the sweep treats freshness
-history and what happens to a message still waiting is in [The history](#the-history).
+history and what happens to a message still waiting is in [The history](#the-history). It deletes
+older [drift](#drift) profiles too, but keeps each table's newest one, which the next profile is
+compared with, and the profile a `reference:` time names for as long as it names it.
 
 ## Commands
 

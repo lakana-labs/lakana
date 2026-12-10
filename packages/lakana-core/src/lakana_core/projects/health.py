@@ -104,18 +104,23 @@ def normalize_health(value: object, *, columns: bool = True) -> dict[str, str]:
     ------
     ValueError
         With one of the module's texts.
+    DriftRefusal
+        For ``drift``, with `lakana_core.projects.drift.IN_HEALTH`: drift has its own key.
     """
-    from lakana_core.catalog.health_signals import COLUMN_SIGNALS, SIGNALS
+    from lakana_core.catalog.health_signals import COLUMN_SIGNALS, EFFECT_SIGNALS
+    from lakana_core.projects.drift import DRIFT_IN_HEALTH, IN_HEALTH, DriftRefusal
 
     if value is None:
         return {}
     if value is False or value == "off":
-        return dict.fromkeys(SIGNALS, "off")
+        return dict.fromkeys(EFFECT_SIGNALS, "off")
     if not isinstance(value, Mapping):
         raise ValueError(NOT_A_SETTING)
     flat: dict[str, str] = {}
     for signal, given in value.items():
-        if signal not in SIGNALS:
+        if signal == "drift":
+            raise DriftRefusal(IN_HEALTH, DRIFT_IN_HEALTH)
+        if signal not in EFFECT_SIGNALS:
             raise ValueError(UNKNOWN_SIGNAL.format(name=shown_key(signal)))
         if not isinstance(given, Mapping):
             flat[signal] = _effect(signal, given)

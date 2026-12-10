@@ -30,6 +30,9 @@ class ProjectIssue:
         missing table gets, or an empty text to show nothing in its place (a missing table makes
         one line where a found one can make several). Set exactly when `targets` is. Not
         compared.
+    code
+        The refusal's stable code (lowercase snake case), for the issues that have one, such as
+        ``drift_column_unknown``; `None` for the others. Not compared.
     """
 
     path: str
@@ -37,6 +40,7 @@ class ProjectIssue:
     message: str
     targets: tuple[str, ...] = field(default=(), compare=False)
     withheld: str | None = field(default=None, compare=False)
+    code: str | None = field(default=None, compare=False)
 
     def render(self) -> str:
         """Format as ``path:line: message`` (or ``path: message``).

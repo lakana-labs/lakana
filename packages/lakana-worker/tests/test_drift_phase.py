@@ -1,0 +1,518 @@
+"""Drift profiles after a write: the worker profiles its own markers and records drift (#341)."""
+
+from __future__ import annotations
+
+import math
+import time
+import uuid
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from drift_test_helpers import _load, _older, _opt_in, _profiles, _signals
+from sqlalchemy import delete, select, update
+from sqlalchemy.orm import Session
+from task_run_helpers import World, _claim, _engine, _entry, _start, _task
+
+import lakana_core.catalog.field_ids as field_ids
+import lakana_worker.drift_phase as drift_phase
+import lakana_worker.tasks as tasks_module
+from lakana_core.catalog.metadata import read_metadata
+from lakana_core.drift.profile import Profile
+from lakana_core.drift.queue import CLAIM_SECONDS, MAX_ATTEMPTS, claim_due
+from lakana_core.models import DriftProfile, Table, TableHealthSignal, TaskStatus
+from lakana_core.projects.drift import DriftConfig, entry_drift
+from lakana_core.runs.selection import Selection
+from lakana_core.storage.resolver import StorageResolver
+from lakana_worker.drift_sweep import sweep_drift
+from lakana_worker.tasks import run_claimed
+
+
+def test_a_shifted_load_fires_drift_after_the_task(world: World) -> None:
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("amount",)))
+    _load(world)
+    assert _signals(world) == [("amount", "no_history")]
+    _older(world)
+    _load(world, scale=100.0)
+    assert _signals(world) == [("amount", "no_history"), ("amount", "fired")]
+    with world.session() as session:
+        first, second = _profiles(session)
+        assert (first.state, second.state) == ("done", "done")
+        assert second.profile is not None and second.profile["rows"] == 1_000
+        fired = session.scalars(
+            select(TableHealthSignal).where(TableHealthSignal.state == "fired")
+        ).one()
+        assert fired.band is not None and fired.band["reference_snapshot_id"] == first.snapshot_id
+        assert fired.snapshot_id == second.snapshot_id
+
+
+def test_a_reference_time_profiles_that_snapshot_once_and_keeps_it(world: World) -> None:
+    _load(world)
+    with world.session() as session:
+        table = session.scalars(select(Table).where(Table.name == "clean")).one()
+        storage = StorageResolver(session).for_environment("dev")
+        assert table.metadata_location is not None
+        snapshot = read_metadata(storage.file_io, table.metadata_location).current_snapshot()
+        assert snapshot is not None
+    at = datetime.fromtimestamp(math.ceil(snapshot.timestamp_ms / 1000), UTC)
+    while datetime.now(UTC) <= at:
+        time.sleep(0.05)
+    _opt_in(world, DriftConfig(columns=("amount",), reference=f"{at:%Y-%m-%dT%H:%M:%SZ}"))
+    _load(world)
+    _older(world)
+    _load(world, scale=100.0)
+    assert _signals(world) == [("amount", "ok"), ("amount", "fired")]
+    with world.session() as session:
+        kept = session.scalars(select(DriftProfile).where(DriftProfile.reference)).all()
+        assert [row.snapshot_id for row in kept] == [snapshot.snapshot_id]
+        assert len(_profiles(session)) == 3
+
+
+def test_a_failing_profile_never_fails_the_task(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_args: object, **_kwargs: object) -> None:
+        """Fail as a profile whose storage is down.
+
+        Parameters
+        ----------
+        *_args
+            Ignored.
+        **_kwargs
+            Ignored.
+
+        Raises
+        ------
+        OSError
+            Always.
+        """
+        raise OSError("storage down")
+
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("amount",)))
+    monkeypatch.setattr(drift_phase, "_profile_snapshot", broken)
+    _load(world)
+    assert _signals(world) == []
+    with world.session() as session:
+        (marker,) = _profiles(session)
+        assert (marker.state, marker.attempts) == ("due", 1)
+        assert marker.claimed_at is not None
+
+
+def test_a_marker_fails_after_three_attempts(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("amount",)))
+    monkeypatch.setattr(drift_phase, "_profile_snapshot", _raise)
+    _load(world)
+    engine = _engine(world)
+    for _ in range(MAX_ATTEMPTS - 1):
+        with world.session() as session:
+            session.execute(
+                update(DriftProfile).values(
+                    claimed_at=datetime.now(UTC) - timedelta(seconds=CLAIM_SECONDS + 5)
+                )
+            )
+            session.commit()
+            assert sweep_drift(session, engine, should_stop=lambda: False) in (0, 1)
+    with world.session() as session:
+        (marker,) = _profiles(session)
+        assert (marker.state, marker.attempts) == ("failed", MAX_ATTEMPTS)
+    (row,) = _signals(world)
+    assert row == (None, "no_metrics")
+
+
+def test_a_marker_without_drift_any_more_is_dropped(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("amount",)))
+    monkeypatch.setattr(tasks_module, "profile_own_markers", lambda *_a, **_k: None)
+    task_run = _load(world)
+    with world.session() as session:
+        session.execute(update(Table).values(drift_config=None))
+        session.commit()
+        drift_phase.profile_own_markers(session, _engine(world), task_run)
+        (marker,) = _profiles(session)
+        assert marker.state == "failed"
+    assert _signals(world) == []
+
+
+def test_profiling_own_markers_never_raises(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(*_args: object, **_kwargs: object) -> list[DriftProfile]:
+        """Fail as a database that went away.
+
+        Parameters
+        ----------
+        *_args
+            Ignored.
+        **_kwargs
+            Ignored.
+
+        Raises
+        ------
+        RuntimeError
+            Always.
+        """
+        raise RuntimeError("gone")
+
+    monkeypatch.setattr(drift_phase, "claim_due", broken)
+    with world.session() as session:
+        drift_phase.profile_own_markers(session, _engine(world), uuid.uuid4())
+    assert "could not be computed (RuntimeError)" in caplog.text
+
+
+def _raise(*_args: object, **_kwargs: object) -> None:
+    """Fail as a profile whose query failed.
+
+    Parameters
+    ----------
+    *_args
+        Ignored.
+    **_kwargs
+        Ignored.
+
+    Raises
+    ------
+    OSError
+        Always.
+    """
+    raise OSError("query failed")
+
+
+def test_a_snapshot_no_longer_in_the_history_is_not_profiled(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("amount",)))
+    monkeypatch.setattr(tasks_module, "profile_own_markers", lambda *_a, **_k: None)
+    task_run = _load(world)
+    with world.session() as session:
+        session.execute(update(DriftProfile).values(snapshot_id=404))
+        session.commit()
+        drift_phase.profile_own_markers(session, _engine(world), task_run)
+        (marker,) = _profiles(session)
+        assert marker.state == "failed"
+    assert _signals(world) == []
+
+
+def test_columns_the_table_does_not_have_profile_nothing(world: World) -> None:
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("gone",)))
+    _load(world)
+    with world.session() as session:
+        (marker,) = _profiles(session)
+        assert marker.state == "done"
+        assert marker.profile is not None and marker.profile["columns"] == []
+    assert _signals(world) == []
+
+
+def test_a_table_outside_its_location_is_not_read(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("amount",)))
+    monkeypatch.setattr(drift_phase, "is_owned_by_location_given_nested", lambda *_a: False)
+    _load(world)
+    monkeypatch.setattr(drift_phase, "is_id_suffixed_location", lambda *_a: False)
+    _older(world)
+    _load(world)
+    with world.session() as session:
+        assert [(m.state, m.attempts) for m in _profiles(session)] == [("due", 1), ("due", 1)]
+
+
+def test_all_columns_profiles_each_column_in_schema_order(world: World) -> None:
+    _load(world)
+    _opt_in(world, DriftConfig(columns="all"))
+    _load(world)
+    with world.session() as session:
+        (marker,) = _profiles(session)
+        assert marker.profile is not None
+        assert [column["name"] for column in marker.profile["columns"]] == ["id", "amount"]
+
+
+def test_a_reference_time_before_the_table_keeps_nothing(world: World) -> None:
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("amount",), reference="2000-01-01T00:00:00Z"))
+    _load(world)
+    with world.session() as session:
+        (marker,) = _profiles(session)
+        assert marker.state == "done"
+        assert session.scalars(select(DriftProfile).where(DriftProfile.reference)).all() == []
+
+
+def _held(world: World, monkeypatch: pytest.MonkeyPatch) -> uuid.UUID:
+    """Build `silver.clean` with drift, its marker left for a later call.
+
+    Parameters
+    ----------
+    world
+        The world.
+    monkeypatch
+        Pytest's monkeypatch.
+
+    Returns
+    -------
+    uuid.UUID
+        The task run that queued the marker.
+    """
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("amount",)))
+    monkeypatch.setattr(tasks_module, "profile_own_markers", lambda *_a, **_k: None)
+    return _load(world)
+
+
+def test_a_draining_worker_leaves_its_markers_to_the_sweep(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_run = _held(world, monkeypatch)
+    engine = _engine(world)
+    engine.drain.set()
+    with world.session() as session:
+        drift_phase.profile_own_markers(session, engine, task_run)
+        (marker,) = _profiles(session)
+        # Unclaimed: the next sweep takes it at once.
+        assert (marker.state, marker.attempts, marker.claimed_at) == ("due", 0, None)
+
+
+def test_own_markers_are_claimed_one_at_a_time(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A marker is claimed only when its profile starts, so no claim ages while another runs."""
+    task_run = _held(world, monkeypatch)
+    with world.session() as session:
+        (first,) = _profiles(session)
+        session.add(
+            DriftProfile(
+                id=uuid.uuid4(),
+                environment_id=first.environment_id,
+                subject="table",
+                table_id=first.table_id,
+                snapshot_id=first.snapshot_id,
+                sequence_number=first.sequence_number,
+                task_run_id=task_run,
+                state="due",
+                attempts=0,
+                reference=False,
+                created_at=first.created_at + timedelta(seconds=1),
+            )
+        )
+        session.commit()
+    claimed_while: list[int] = []
+    real = drift_phase.handle_marker
+
+    def counting(session: Session, engine: object, row: DriftProfile) -> bool:
+        """Count the claimed markers, then handle the row.
+
+        Parameters
+        ----------
+        session
+            Database session.
+        engine
+            The run engine.
+        row
+            The claimed marker.
+
+        Returns
+        -------
+        bool
+            What `handle_marker` returns.
+        """
+        with world.session() as other:
+            claimed_while.append(
+                len(
+                    other.scalars(
+                        select(DriftProfile).where(DriftProfile.claimed_at.is_not(None))
+                    ).all()
+                )
+            )
+        return real(session, engine, row)  # ty: ignore[invalid-argument-type]
+
+    monkeypatch.setattr(drift_phase, "handle_marker", counting)
+    with world.session() as session:
+        drift_phase.profile_own_markers(session, _engine(world), task_run)
+        assert [m.state for m in _profiles(session)] == ["done", "done"]
+    assert claimed_while == [1, 1]
+
+
+def test_at_most_its_cap_of_own_markers_is_profiled(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_run = _held(world, monkeypatch)
+    with world.session() as session:
+        (first,) = _profiles(session)
+        session.add(
+            DriftProfile(
+                id=uuid.uuid4(),
+                environment_id=first.environment_id,
+                subject="table",
+                table_id=first.table_id,
+                snapshot_id=first.snapshot_id,
+                sequence_number=first.sequence_number,
+                task_run_id=task_run,
+                state="due",
+                attempts=0,
+                reference=False,
+                created_at=first.created_at + timedelta(seconds=1),
+            )
+        )
+        session.commit()
+    monkeypatch.setattr(drift_phase, "MAX_OWN_MARKERS", 1)
+    with world.session() as session:
+        drift_phase.profile_own_markers(session, _engine(world), task_run)
+        assert [(m.state, m.attempts) for m in _profiles(session)] == [("done", 1), ("due", 0)]
+
+
+def _taken_over(world: World, *, fail: bool) -> Callable[..., Profile]:
+    """Build a profile that outlives its claim: a sweep takes the marker meanwhile.
+
+    Parameters
+    ----------
+    world
+        The world.
+    fail
+        Whether the profile then fails instead of returning.
+
+    Returns
+    -------
+    Callable
+        A stand-in for `drift_phase._profile_snapshot`.
+    """
+
+    def outlived(*_args: object, **_kwargs: object) -> Profile:
+        """Let the claim age and a sweep take the marker, then end.
+
+        Parameters
+        ----------
+        *_args
+            Ignored.
+        **_kwargs
+            Ignored.
+
+        Returns
+        -------
+        Profile
+            An empty profile.
+
+        Raises
+        ------
+        OSError
+            When the profile fails.
+        """
+        with world.session() as other:
+            old = datetime.now(UTC) - timedelta(seconds=CLAIM_SECONDS + 5)
+            other.execute(update(DriftProfile).values(claimed_at=old))
+            claim_due(other, limit=1, now=datetime.now(UTC))
+            other.commit()
+        if fail:
+            raise OSError("query failed")
+        return Profile(rows=0, sampled=None, columns=())
+
+    return outlived
+
+
+def test_a_last_attempt_whose_claim_was_taken_over_fails_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_run = _held(world, monkeypatch)
+    monkeypatch.setattr(drift_phase, "_profile_snapshot", _taken_over(world, fail=True))
+    with world.session() as session:
+        session.execute(update(DriftProfile).values(attempts=MAX_ATTEMPTS - 1))
+        session.commit()
+        drift_phase.profile_own_markers(session, _engine(world), task_run)
+        (marker,) = _profiles(session)
+        assert (marker.state, marker.attempts) == ("due", MAX_ATTEMPTS + 1)
+    assert _signals(world) == []
+
+
+def test_a_claim_the_sweep_took_over_records_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A profile that outlived its claim leaves the marker to the sweep that took it."""
+    task_run = _held(world, monkeypatch)
+    monkeypatch.setattr(drift_phase, "_profile_snapshot", _taken_over(world, fail=False))
+    with world.session() as session:
+        drift_phase.profile_own_markers(session, _engine(world), task_run)
+        (marker,) = _profiles(session)
+        assert (marker.state, marker.attempts, marker.profile) == ("due", 2, None)
+    assert _signals(world) == []
+
+
+def test_a_marker_gone_during_its_profile_is_finished(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_run = _held(world, monkeypatch)
+
+    def dropped(*_args: object, **_kwargs: object) -> None:
+        """Delete the marker, as a retention sweep would, then fail.
+
+        Parameters
+        ----------
+        *_args
+            Ignored.
+        **_kwargs
+            Ignored.
+
+        Raises
+        ------
+        OSError
+            Always.
+        """
+        with world.session() as other:
+            other.execute(delete(DriftProfile))
+            other.commit()
+        raise OSError("query failed")
+
+    monkeypatch.setattr(drift_phase, "_profile_snapshot", dropped)
+    with world.session() as session:
+        (row,) = claim_due(session, limit=1, now=datetime.now(UTC), task_run_id=task_run)
+        session.commit()
+        assert drift_phase.handle_marker(session, _engine(world), row) is True
+        assert _profiles(session) == []
+
+
+def test_a_last_attempt_of_a_table_without_drift_records_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _held(world, monkeypatch)
+    with world.session() as session:
+        session.execute(update(Table).values(drift_config=None))
+        session.execute(update(DriftProfile).values(attempts=MAX_ATTEMPTS + 1))
+        session.commit()
+        (row,) = _profiles(session)
+        assert drift_phase.handle_marker(session, _engine(world), row) is True
+        (marker,) = _profiles(session)
+        assert marker.state == "failed"
+    assert _signals(world) == []
+
+
+def test_the_first_build_of_a_drift_table_profiles_its_first_snapshot(world: World) -> None:
+    drift = entry_drift(DriftConfig(columns=("amount",)))
+    world.set_manifest(
+        _entry("silver.clean", "SELECT range AS amount FROM range(1000)", drift=drift)
+    )
+    _start(world, Selection(patterns=("silver.clean",)))
+    run_claimed(_engine(world), _claim(world))
+    assert _task(world, "silver.clean").status is TaskStatus.SUCCEEDED
+    with world.session() as session:
+        (marker,) = _profiles(session)
+        assert marker.state == "done"
+    assert _signals(world) == [("amount", "no_history")]
+
+
+def test_a_listing_out_of_time_is_unreadable(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The deadline covers the listing of the snapshot's files as well as the query."""
+    task_run = _held(world, monkeypatch)
+    monkeypatch.setattr(field_ids, "_clock", lambda: math.inf)
+    with world.session() as session:
+        session.execute(update(DriftProfile).values(attempts=MAX_ATTEMPTS - 1))
+        session.commit()
+        drift_phase.profile_own_markers(session, _engine(world), task_run)
+        (marker,) = _profiles(session)
+        assert marker.state == "failed"
+        (row,) = session.scalars(
+            select(TableHealthSignal).where(TableHealthSignal.signal == "drift")
+        ).all()
+        assert row.observed is not None and row.observed["reason"] == "unreadable"

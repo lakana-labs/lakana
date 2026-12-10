@@ -41913,7 +41913,7 @@
           "signal": {
             "type": "string",
             "title": "Signal",
-            "description": "``freshness``, ``volume``, ``null_rate``, ``range`` or ``schema``."
+            "description": "``freshness``, ``volume``, ``null_rate``, ``range``, ``schema`` or ``drift``."
           },
           "column": {
             "anyOf": [

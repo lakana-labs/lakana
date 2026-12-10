@@ -1283,7 +1283,8 @@ def health(
     signal: Annotated[
         str | None,
         typer.Option(
-            "--signal", help="Only this signal: freshness, volume, null_rate, range or schema."
+            "--signal",
+            help="Only this signal: freshness, volume, null_rate, range, schema or drift.",
         ),
     ] = None,
     column: Annotated[str | None, typer.Option("--column", help="Only this column.")] = None,

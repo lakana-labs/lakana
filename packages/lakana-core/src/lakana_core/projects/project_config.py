@@ -1395,7 +1395,7 @@ def pydantic_issues(
     Returns
     -------
     list of ProjectIssue
-        ``<dotted field>: <message>`` per error.
+        ``<dotted field>: <message>`` per error, with the code of a refusal that has one.
     """
     issues = []
     for error in exc.errors():
@@ -1410,11 +1410,14 @@ def pydantic_issues(
             where = lines.line(parts)
         elif where is None and text is not None:
             where = key_line(text, parts)
+        # A validator's refusal may carry a stable code (`lakana_core.projects.drift.DriftRefusal`).
+        code = getattr(error.get("ctx", {}).get("error"), "code", None)
         issues.append(
             ProjectIssue(
                 path=path,
                 line=where,
                 message=f"{'.'.join(_loc_part(part) for part in parts)}: {message}",
+                code=code if isinstance(code, str) else None,
             )
         )
     return issues

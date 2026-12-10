@@ -31,6 +31,7 @@ from lakana_core.projects.asset_model import (
     tracking_names,
 )
 from lakana_core.projects.dag import ProjectGraph
+from lakana_core.projects.drift import entry_drift
 from lakana_core.projects.health import resolve_effects
 from lakana_core.projects.history_columns import HistorySpec, added_column_descriptions
 from lakana_core.projects.layers import LayersConfig
@@ -119,7 +120,10 @@ of a manifest written before them as versions), a scoring set is in `scoring_set
 its features are the producer's training set's, and an optional `pointed` lists the other
 recorded tables of every version a pointer of the model names), and the columns Lakana adds
 to its rows in `predictions` (``{"model": "<parameter>", "columns": {"version", "pointer",
-"act", "scored_at"}}``, read with `entry_predictions`).
+"act", "scored_at"}}``, read with `entry_predictions`). An asset that declares `drift:` is
+version 17 as well (`DRIFT_VERSION`): its entry carries `drift` (``{"columns": [...] | "all",
+"reference", "threshold", "every", "by"}``, read with
+`lakana_core.projects.drift.entry_drift_config`).
 """
 
 VERSION_WITHOUT_CHECKS = 3
@@ -191,6 +195,12 @@ one (a model input, a pin or a scoring set), or `lakana.yaml` says what models t
 (`models:`); a worker of an earlier release refuses it, because it would run a model asset
 without storing its training record, or hand a scoring asset a path instead of its model. Only
 a project that trains, reads or configures models needs the workers upgraded first."""
+
+DRIFT_VERSION = ML_MODELS_VERSION
+"""The version of a manifest in which an asset declares `drift:`; such an entry carries `drift`
+(read with `lakana_core.projects.drift.entry_drift_config`). Release 0.25.0, which first writes
+version 17, is not out yet, so the key comes under that version rather than a new one; a worker
+of an earlier release refuses the manifest instead of leaving the table unprofiled."""
 
 LISTS_CHECKS = (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17)
 """The versions whose manifest always carries a `checks` list (version 4 a non-empty one). A
@@ -409,6 +419,8 @@ def _entry(
             entry["yields"] = True
     if health:
         entry["health"] = dict(health)
+    if asset.metadata.drift is not None:
+        entry["drift"] = entry_drift(asset.metadata.drift)
     if declares_model(asset.metadata):
         model: dict[str, Any] = {
             "kind": asset.metadata.kind,
@@ -590,6 +602,7 @@ def _version(
     uses_features: bool = False,
     uses_batches: bool = False,
     uses_ml_models: bool = False,
+    uses_drift: bool = False,
 ) -> int:
     """Pick the lowest manifest version that carries everything the project declares.
 
@@ -621,10 +634,13 @@ def _version(
         Whether a Python asset reads an input in batches or yields its result.
     uses_ml_models
         Whether a Python asset trains a model, or `models:` is not empty.
+    uses_drift
+        Whether an asset declares `drift:`.
 
     Returns
     -------
     int
+        `DRIFT_VERSION` when an asset declares `drift:`, else
         `ML_MODELS_VERSION` when a Python asset trains a model or `models:` is not empty, else
         `BATCHES_VERSION` when a Python asset uses batches, else
         `FEATURES_VERSION` when an asset declares `kind: feature`, `time:` or a training set,
@@ -640,6 +656,8 @@ def _version(
         `JOBS_VERSION` with jobs, `CHECKS_VERSION` with checks, `VERSION_WITHOUT_CHECKS`
         otherwise.
     """
+    if uses_drift:
+        return DRIFT_VERSION
     if uses_ml_models:
         return ML_MODELS_VERSION
     if uses_batches:
@@ -841,6 +859,7 @@ def build_manifest(
         uses_ml_models=not config.models.is_default()
         or reads_models
         or any(asset.kind == "python" and asset.output == "model" for asset in assets),
+        uses_drift=any(asset.metadata.drift is not None for asset in assets),
     )
     manifest: dict[str, Any] = {
         "version": version,

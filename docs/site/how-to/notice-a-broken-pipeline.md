@@ -110,19 +110,21 @@ silver.orders  pending
 bronze.orders  succeeded  attempt 1/3  0.0s
 silver.orders  failed  attempt 1/3  1.0s  failed: check_blocked. Next: Read the failed checks with 'lakana runs show RUN_ID', fix the data or the check, then run again.
 Run 012bda68-6af7-4dc7-a3a8-17d6a1b7db40 failed
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ asset         ┃ status    ┃ attempt ┃ error                                                                          ┃
-┡━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ bronze.orders │ succeeded │ 1/3     │                                                                                │
-│ silver.orders │ failed    │ 1/3     │ Check `silver.orders/health_schema` failed: health signal schema fired at      │
-│               │           │         │ snapshot 5033228317085625887; `lakana table health silver.orders --env dev     │
-│               │           │         │ --signals` shows its usual band and new value to readers who may see them; fix │
-│               │           │         │ the data the asset reads, or let such data through with health: {schema: warn} │
-│               │           │         │ in the asset header (assets/silver/orders.sql). The table was set back to what │
-│               │           │         │ it was before this run, and nothing downstream was built. After a fix, deploy  │
-│               │           │         │ and run again; if the project did not change: `lakana runs resume              │
-│               │           │         │ 012bda68-6af7-4dc7-a3a8-17d6a1b7db40 --env dev`.                               │
-└───────────────┴───────────┴─────────┴────────────────────────────────────────────────────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ asset           ┃ status    ┃ attempt ┃ error                                                                        ┃
+┡━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ bronze.orders   │ succeeded │ 1/3     │                                                                              │
+│ bronze.payments │ succeeded │ 1/3     │                                                                              │
+│ silver.orders   │ failed    │ 1/3     │ Check `silver.orders/health_schema` failed: health signal schema fired at    │
+│                 │           │         │ snapshot 1025827076188612312; `lakana table health silver.orders --env dev   │
+│                 │           │         │ --signals` shows its usual band and new value to readers who may see them;   │
+│                 │           │         │ fix the data the asset reads, or let such data through with health: {schema: │
+│                 │           │         │ warn} in the asset header (assets/silver/orders.sql). The table was set back │
+│                 │           │         │ to what it was before this run, and nothing downstream was built. After a    │
+│                 │           │         │ fix, deploy and run again; if the project did not change: `lakana runs       │
+│                 │           │         │ resume c0b1a592-5b48-4fef-809e-515c5d36b0d1 --env dev`.                      │
+│ silver.payments │ succeeded │ 1/3     │                                                                              │
+└─────────────────┴───────────┴─────────┴──────────────────────────────────────────────────────────────────────────────┘
 Not shown: duration, rows. Use --output json to see them.
 
 silver.orders failed: check_blocked
@@ -216,6 +218,45 @@ health: {null_rate: off}
 
 `freshness` can warn or be off, but it cannot block: it fires between runs, when there is no
 write to stop.
+
+## Notice a change in what a column holds
+
+The signals above read each snapshot's metadata. They see that a column has more nulls or a
+wider range, but not that its values moved inside the range: amounts that are suddenly in cents,
+or a country that was rare and is now most of the load. For that, a table opts into drift with a
+key of its own. The example's `silver/payments.sql` watches its `amount`:
+
+<!-- source: docs/examples/notice-a-broken-pipeline/project/assets/silver/payments.sql -->
+```sql
+/* lakana
+drift: {columns: [amount]}
+*/
+SELECT id, amount FROM bronze.payments
+```
+
+After each write that adds data, the worker profiles the rows it added: per column the rows and
+nulls and, for a number, its percentiles. It compares the profile with the table's previous one
+and records a signal `drift` per column. It does so at most once an hour (`every: 1h`), so a table
+written every few minutes is not scanned each time. The first profile has nothing to compare
+with:
+
+<!-- source: docs/examples/notice-a-broken-pipeline/run.sh#drift -->
+```bash
+lakana table health silver.payments --env dev --signals --signal drift
+```
+
+Its state is `no_history`. The next profile, an hour or more later, is compared with it. When a
+column moved (its population stability index reached 0.2, or its share of nulls moved by 10
+points), the signal fires, and the history and the `notify:` of the building jobs get an alert
+that names the new and the usual values:
+
+> gold.orders: drift of amount: median 42.1, usually 18.5; middle 80 % 30–80, usually 12–40 (PSI 4.02, alerts from 0.20; snapshot 4711 against snapshot 4690, 03 Nov 06:00 UTC); check the source for changed units, meaning or mix of amount; if the change is expected, the next load is compared with this one
+
+If the change is expected, there is nothing to do: the load after it is compared with the new
+values. To compare every load with the data of a fixed time instead, which also catches a slow
+creep, set `reference:` to that time, such as `drift: {columns: [amount], reference:
+2026-11-01T00:00:00Z}`. Drift never blocks a run; it warns. The keys, the measure and what a
+reader under a mask sees are in [Table health](../reference/table-health.md#drift).
 
 ## Get told
 

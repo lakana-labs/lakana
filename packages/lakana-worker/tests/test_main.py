@@ -1012,6 +1012,7 @@ def _housekeeping(
     credentials: mock.MagicMock | None = None,
     uploads: mock.MagicMock | None = None,
     parts: mock.MagicMock | None = None,
+    drift: mock.MagicMock | None = None,
 ) -> None:
     """Run `main`, then the housekeeping callable it gave the scheduler, once.
 
@@ -1051,6 +1052,8 @@ def _housekeeping(
         Stands in for `sweep_table_uploads`; a mock that succeeds when `None`.
     parts
         Stands in for `sweep_task_result_parts`; a mock that succeeds when `None`.
+    drift
+        Stands in for `sweep_drift`; a mock that succeeds when `None`.
     """
     monkeypatch.setenv("LAKANA_DATABASE__URL", f"sqlite:///{tmp_path}/lakana.db")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
@@ -1070,6 +1073,7 @@ def _housekeeping(
         mock.patch("lakana_worker.__main__.sweep_table_locations", locations or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.measure_table_sizes", sizes or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.sweep_health", health or mock.MagicMock()),
+        mock.patch("lakana_worker.__main__.sweep_drift", drift or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.bind_legacy_policies", policies or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.backfill_health_keys", health_keys or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.signal.signal"),
@@ -1262,6 +1266,7 @@ def test_the_housekeeping_limit_leaves_room_for_the_temporary_file_sweep(
     from lakana_core.catalog.usage import MEASURE_MAX_SECONDS
     from lakana_core.projects.code_sweep import CODE_SWEEP_MAX_SECONDS
     from lakana_core.storage.temp_sweep import TEMP_SWEEP_MAX_SECONDS
+    from lakana_worker.drift_sweep import DRIFT_SWEEP_MAX_SECONDS
 
     scheduler_mock, _ = _run_main(tmp_path, monkeypatch, LAKANA_RUN__SWEEP_INTERVAL="90")
     limit = scheduler_mock.call_args.kwargs["housekeeping_limit"]
@@ -1272,7 +1277,8 @@ def test_the_housekeeping_limit_leaves_room_for_the_temporary_file_sweep(
         + CODE_SWEEP_MAX_SECONDS
         + TEMP_SWEEP_MAX_SECONDS
         + MEASURE_MAX_SECONDS
-        + HEALTH_SWEEP_MAX_SECONDS,
+        + HEALTH_SWEEP_MAX_SECONDS
+        + DRIFT_SWEEP_MAX_SECONDS,
     )
 
 
@@ -1381,6 +1387,29 @@ def test_a_failing_table_health_sweep_is_logged_and_the_others_still_run(
         )
     assert "The table health sweep failed (RuntimeError)." in caplog.text
     assert "sweep_failed" in {getattr(r, "event", None) for r in caplog.records}
+    assert columns.call_count == 1
+
+
+def test_housekeeping_also_profiles_the_drift_markers_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from lakana_worker.tasks import RunEngine
+
+    drift, columns = mock.MagicMock(), mock.MagicMock()
+    _housekeeping(tmp_path, monkeypatch, mock.MagicMock(), mock.MagicMock(), drift=drift)
+    assert drift.call_count == 1
+    assert isinstance(drift.call_args.args[1], RunEngine)
+    assert drift.call_args.kwargs["should_stop"]() is False
+    with caplog.at_level(logging.WARNING):
+        _housekeeping(
+            tmp_path,
+            monkeypatch,
+            mock.MagicMock(),
+            mock.MagicMock(),
+            columns=columns,
+            drift=mock.MagicMock(side_effect=RuntimeError),
+        )
+    assert "The drift profile sweep failed (RuntimeError)." in caplog.text
     assert columns.call_count == 1
 
 

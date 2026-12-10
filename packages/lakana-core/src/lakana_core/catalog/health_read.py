@@ -1,6 +1,6 @@
 """Reading a table's health signals: the current state, the history, and what a reader sees.
 
-A `null_rate` or `range` row is **hidden** — `observed`, `band` and `alert` are `None`,
+A `null_rate`, `range` or `drift` row is **hidden** — `observed`, `band` and `alert` are `None`,
 `values_hidden` is `True` — when a row filter applies to the reader (every column), or when a
 column mask applies to the reader on that column (compared case-insensitively, because the query
 engine reads names that way), or when the reader's policies cannot be read (fail closed).
@@ -40,7 +40,13 @@ from sqlalchemy.orm import Session
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.catalog.health_record import NEWEST_COMMIT, NOT_SET_BACK, ranked
-from lakana_core.catalog.health_signals import COLUMN_SIGNALS, COMMIT_SIGNALS, SIGNALS, alert_text
+from lakana_core.catalog.health_signals import (
+    COLUMN_SIGNALS,
+    COMMIT_SIGNALS,
+    SIGNALS,
+    VALUE_SIGNALS,
+    alert_text,
+)
 from lakana_core.errors import ValidationError
 from lakana_core.identifiers import TableRef, shown
 from lakana_core.models import TableHealthSignal
@@ -54,7 +60,8 @@ HISTORY_KIND = "health_signals"
 """The cursor kind of the history (`pagination.encode_cursor`)."""
 
 UNKNOWN_SIGNAL_MESSAGE = (
-    "There is no health signal `{signal}`; use freshness, volume, null_rate, range or schema."
+    "There is no health signal `{signal}`; use freshness, volume, null_rate, range, schema or "
+    "drift."
 )
 
 
@@ -139,10 +146,10 @@ class Visibility:
         Returns
         -------
         bool
-            True for a ``null_rate`` or ``range`` row under a row filter, of a masked column, or
-            of a column `columns` does not list.
+            True for a ``null_rate``, ``range`` or ``drift`` row under a row filter, of a masked
+            column, or of a column `columns` does not list.
         """
-        if signal not in COLUMN_SIGNALS:
+        if signal not in VALUE_SIGNALS:
             return False
         if self.filtered:
             return True
@@ -430,7 +437,10 @@ def newest_freshness(session: Session, table_id: uuid.UUID) -> TableHealthSignal
 
 
 def _commit_rows(
-    session: Session, table_id: uuid.UUID, anchors: list[TableHealthSignal]
+    session: Session,
+    table_id: uuid.UUID,
+    anchors: list[TableHealthSignal],
+    signals: Iterable[str] = COLUMN_SIGNALS,
 ) -> list[TableHealthSignal]:
     """Read the column rows of the newest commit that wrote any.
 
@@ -441,13 +451,16 @@ def _commit_rows(
     table_id
         The table.
     anchors
-        The newest row of each column signal.
+        The newest row of each of `signals`.
+    signals
+        The signals read: ``null_rate`` and ``range`` by default, or ``drift``, whose rows a
+        profile of the snapshot writes after the commit.
 
     Returns
     -------
     list of TableHealthSignal
-        Every ``null_rate`` and ``range`` row of the newest anchor's commit: its sequence
-        number, snapshot and time.
+        Every row of `signals` of the newest anchor's commit: its sequence number, snapshot and
+        time.
     """
     if not anchors:
         return []
@@ -456,7 +469,7 @@ def _commit_rows(
         session.scalars(
             select(TableHealthSignal).where(
                 TableHealthSignal.table_id == table_id,
-                TableHealthSignal.signal.in_(COLUMN_SIGNALS),
+                TableHealthSignal.signal.in_(tuple(signals)),
                 TableHealthSignal.sequence_number == newest.sequence_number,
                 TableHealthSignal.snapshot_id == newest.snapshot_id,
                 TableHealthSignal.observed_at == newest.observed_at,
@@ -466,18 +479,21 @@ def _commit_rows(
     )
 
 
-def current_rows(session: Session, table_id: uuid.UUID) -> list[TableHealthSignal]:
+def current_rows(
+    session: Session, table_id: uuid.UUID, *, drift: bool = True
+) -> list[TableHealthSignal]:
     """Read the rows that show a table's current state of each signal.
 
     Schema and volume are each the row of the newest commit to record them, freshness its newest
     row by time (`newest_freshness`: the hourly sweep writes it). Null rate and range are the rows
     of the newest commit that wrote any of them, which a commit reading the added files does for
     every column it observed: a signal switched off there shows as its off row, and a column it
-    no longer observed (a dropped one, say) is left out. A compaction or a commit that adds no
-    data files (a delete) writes none, so the commit before it is shown. "Newest" is
-    `NEWEST_COMMIT`: by the snapshot's sequence number, then time, so two commits that share a
-    time never mix. Each is found with one ordered seek, so the work does not grow with the
-    table's history. A row a set-back marked takes no part.
+    no longer observed (a dropped one, say) is left out. Drift is the rows of the newest profile
+    of the table, which the worker writes after the commit, in the same way. A compaction or a
+    commit that adds no data files (a delete) writes none, so the commit before it is shown.
+    "Newest" is `NEWEST_COMMIT`: by the snapshot's sequence number, then time, so two commits
+    that share a time never mix. Each is found with one ordered seek, so the work does not grow
+    with the table's history. A row a set-back marked takes no part.
 
     Parameters
     ----------
@@ -485,6 +501,9 @@ def current_rows(session: Session, table_id: uuid.UUID) -> list[TableHealthSigna
         Database session.
     table_id
         The table.
+    drift
+        Whether the table has `drift:` (`Table.drift_config`). Without it, drift rows a former
+        setting left take no part, and nobody pays for looking them up.
 
     Returns
     -------
@@ -512,12 +531,19 @@ def current_rows(session: Session, table_id: uuid.UUID) -> list[TableHealthSigna
     freshness = newest_freshness(session, table_id)
     rows += [] if freshness is None else [freshness]
     rows += _commit_rows(session, table_id, newest(COLUMN_SIGNALS))
+    if drift:
+        rows += _commit_rows(session, table_id, newest(("drift",)), ("drift",))
     rows.sort(key=lambda row: (SIGNALS.index(row.signal), row.column_name or ""))
     return rows
 
 
 def current_signals(
-    session: Session, table_id: uuid.UUID, table: str, visibility: Visibility
+    session: Session,
+    table_id: uuid.UUID,
+    table: str,
+    visibility: Visibility,
+    *,
+    drift: bool = True,
 ) -> list[SignalView]:
     """Show the current state of each signal of a table, with the last time each fired.
 
@@ -533,13 +559,15 @@ def current_signals(
         Its dotted name, for the alerts.
     visibility
         What the reader may not see.
+    drift
+        Whether the table has `drift:`; see `current_rows`.
 
     Returns
     -------
     list of SignalView
         In the order of `SIGNALS`, then by column.
     """
-    rows = current_rows(session, table_id)
+    rows = current_rows(session, table_id, drift=drift)
     fired = _last_fired(session, table_id)
     return [
         _view(
