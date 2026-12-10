@@ -645,6 +645,15 @@ def test_renaming_a_path_parameter_passes_against_the_base(tmp_path: Path) -> No
     assert (tmp_path / BASELINE).read_text() == known
 
 
+def test_a_rule_the_base_branch_had_and_this_one_removed_passes(tmp_path: Path) -> None:
+    """The base's entries of a rule that no longer exists cannot be new; they are ignored."""
+    _write_inputs(tmp_path)
+    (tmp_path / BASELINE).write_text(render_baseline(set()))
+    base = tmp_path / "base.json"
+    base.write_text(json.dumps({"rest-retired-rule": ["GET /api/v1/x"]}))
+    assert main(["--base", str(base)], root=tmp_path) == 0
+
+
 @pytest.mark.parametrize(
     ("name", "text"),
     [

@@ -705,7 +705,9 @@ def render_baseline(found: set[Violation]) -> str:
     return json.dumps(grouped, indent=2, ensure_ascii=False) + "\n"
 
 
-def read_baseline(path: Path, name: str | None = None) -> set[Violation]:
+def read_baseline(
+    path: Path, name: str | None = None, *, other_rules: bool = False
+) -> set[Violation]:
     """Read a baseline.
 
     Parameters
@@ -714,6 +716,9 @@ def read_baseline(path: Path, name: str | None = None) -> set[Violation]:
         Its file.
     name
         How a message names the file; defaults to `path`.
+    other_rules
+        Skip the entries of a rule this script does not know instead of refusing them: the
+        base branch's baseline may hold a rule this pull request removes or renames.
 
     Returns
     -------
@@ -727,12 +732,14 @@ def read_baseline(path: Path, name: str | None = None) -> set[Violation]:
         message that names the file.
     """
     label = name or str(path)
-    grouped = _load(path, label)
-    for rule, places in grouped.items():
-        if rule not in RULES:
-            raise ValueError(f"{label}: {rule!r} is not a rule of scripts/house_rules.py.")
+    grouped = dict(_load(path, label))
+    for rule, places in list(grouped.items()):
         if not isinstance(places, list) or not all(isinstance(p, str) for p in places):
             raise ValueError(f"{label}: the places of {rule!r} are not a list of strings.")
+        if rule not in RULES:
+            if not other_rules:
+                raise ValueError(f"{label}: {rule!r} is not a rule of scripts/house_rules.py.")
+            del grouped[rule]
     return {Violation(rule, where) for rule, places in grouped.items() for where in places}
 
 
@@ -880,7 +887,9 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT) -> int:
         baseline = read_baseline(baseline_path, BASELINE)
         base = None
         if args.base is not None and Path(args.base).exists():
-            base = read_baseline(Path(args.base), f"{args.base} (the base branch's baseline)")
+            base = read_baseline(
+                Path(args.base), f"{args.base} (the base branch's baseline)", other_rules=True
+            )
     except ValueError as error:
         print(f"::error::{error}", file=sys.stderr)
         return 1
