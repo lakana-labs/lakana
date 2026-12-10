@@ -85,8 +85,9 @@ file](access-file.md) (read by `lakana access apply`) and the templates `lakana 
 **Breaking:** a key, a value or a file that Lakana accepted is refused or means something else; a
 default changes; a template is removed or renamed.
 
-**Additive:** a new optional key or value; a new kind of project file, read only when
-`lakana.yaml` asks for it ([Reserved for Lakana](#reserved-for-lakana)).
+**Additive:** a new optional key or value (so the default of a section may gain a key, every
+key it had keeping its value); a new kind of project file, read only when `lakana.yaml` asks for
+it ([Reserved for Lakana](#reserved-for-lakana)).
 
 ### Settings
 
