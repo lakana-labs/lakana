@@ -967,7 +967,9 @@ _PREDICTIONS = (
 run, as an append table holds them."""
 
 
-def _predicted(world: World, by: tuple[str, ...]) -> list[MlDriftResult]:
+def _predicted(
+    world: World, by: tuple[str, ...], pointers: dict[int, str | None] | None = None
+) -> list[MlDriftResult]:
     """Build `silver.preds` and profile the run's predictions of `silver.m` versions 1 and 2.
 
     Parameters
@@ -976,6 +978,8 @@ def _predicted(world: World, by: tuple[str, ...]) -> list[MlDriftResult]:
         The world.
     by
         The segment columns of its `drift:`.
+    pointers
+        The versions the run scored, with their pointers; 1 and 2 when `None`.
 
     Returns
     -------
@@ -1007,7 +1011,7 @@ def _predicted(world: World, by: tuple[str, ...]) -> list[MlDriftResult]:
             columns={"version": "model_version", "scored_at": "scored_at"},
             scored_at=_SCORED_AT,
             model="silver.m",
-            pointers={1: "champion", 2: "challenger"},
+            pointers={1: "champion", 2: "challenger"} if pointers is None else pointers,
         ),
     )
     with world.session() as session:
@@ -1053,6 +1057,48 @@ def test_too_many_segments_says_so(world: World) -> None:
     assert sorted((r.version, r.column_name, r.state, r.observed) for r in results) == [
         (version, "q50", "no_metrics", {"reason": "too_many_segments"}) for version in (1, 2)
     ]
+
+
+def test_a_scored_version_without_a_record_is_left_out(world: World) -> None:
+    """A version number the run named but no model record has gets no result."""
+    results = _predicted(world, ("id",), pointers={1: "champion", 2: None, 3: None})
+    assert sorted({r.version for r in results}) == [1, 2]
+
+
+def test_a_model_profile_whose_claim_was_taken_over_records_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A profile that outlived its claim records no result: the sweep that took it does."""
+    task = _load(world)
+    _queue_and_profile(world, _trained(world, task))
+    monkeypatch.setattr(model_drift_phase, "finish_profile", lambda *_a, **_k: False)
+    with world.session() as session:
+        pins = {"silver.clean": _clean_snapshot(session)}
+    assert _scoring(world, task, pins) == []
+    assert _scoring(world, task, None) == []
+    with world.session() as session:
+        (marker,) = session.scalars(
+            select(DriftProfile).where(DriftProfile.subject == SCORING).limit(1)
+        )
+        model_drift_phase.fail_model_marker(
+            session, marker, now=datetime.now(UTC), attempt=marker.attempts, reason="error"
+        )
+        assert session.scalars(select(MlDriftResult)).all() == []
+
+
+def test_a_prediction_profile_whose_claim_was_taken_over_records_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A prediction profile that outlived its claim records no result either."""
+    monkeypatch.setattr(model_drift_phase, "finish_profile", lambda *_a, **_k: False)
+    assert _predicted(world, ("horizon",)) == []
+
+
+def test_a_principal_gone_reads_nothing(world: World) -> None:
+    """A run principal that is gone or deactivated cannot read again."""
+    with world.session() as session, pytest.raises(ValueError) as caught:
+        model_drift_phase._principal(session, uuid.uuid4())
+    assert str(caught.value) == model_drift_phase.NO_PRINCIPAL
 
 
 def test_a_failed_prediction_profile_says_so_per_version_and_column(

@@ -193,6 +193,8 @@ def test_a_restricted_versions_message_is_value_free(
     marker.profile = Profile(rows=1_000, sampled=None, columns=(counted,)).to_json()
     session.commit()
     assert values_withheld(session, result) is True
+    marker.profile = {"rows": "many"}
+    assert values_withheld(session, result) is True
     marker.profile = None
     assert values_withheld(session, result) is True
     result.profile_id = None

@@ -595,8 +595,8 @@ def fail_model_marker(
         ]
     elif row.subject == SCORING:
         version = session.get(MlModelVersion, row.model_version_id)
-        if version is not None:
-            results = unjudged(row, version, _columns(row), kind=FEATURE, reason=reason, now=now)
+        assert version is not None  # nosec B101 -- the marker goes with its version
+        results = unjudged(row, version, _columns(row), kind=FEATURE, reason=reason, now=now)
     if finish_profile(session, row, None, failed=True, now=now, attempt=attempt):
         _record(session, results, environment_id=row.environment_id)
 

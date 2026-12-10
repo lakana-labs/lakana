@@ -42,6 +42,7 @@ from lakana_core.drift.queue import (
     mark_scoring_due,
     mark_table_due,
     mark_training_due,
+    model_version,
     tables_behind_each,
     training_reads,
 )
@@ -482,6 +483,7 @@ def test_drift_false_profiles_nothing(
     )
     gone = dataclasses.replace(off, version=7, drift=True)
     unknown = dataclasses.replace(off, model="gold.nothing", drift=True)
+    assert model_version(session, "dev", "no-namespace", 1) is None
     assert (
         mark_scoring_due(
             session, task_run=task, reads=[off, gone, unknown], principal_id=principal.id, now=_NOW
