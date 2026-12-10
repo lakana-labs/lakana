@@ -237,7 +237,8 @@ webhook request is received"), not the older Office 365 connector.
 - **`drift`:** a model's features or predictions in a scoring run moved from its training data or
   its earlier runs, and the job builds the scoring asset (its selection holds it). It names the
   model, the version, the pointer, the run and the alert; a column that keeps drifting sends one
-  message. Which columns, and when an alert leaves its values out: [Models](../reference/models.md#drift).
+  message. It is sent after the run, so the notifications of the run (below) do not list it. Which
+  columns, and when an alert leaves its values out: [Models](../reference/models.md#drift).
 - **Nothing:** an ad-hoc `lakana run` (it has no job), a job whose version had no `notify:`, and a
   scheduled start that never becomes a run (it was dropped, or the environment has no run
   principal bound): a team that relies on `notify:` hears nothing when a job never starts. The
