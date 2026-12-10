@@ -8,6 +8,7 @@ from churn.clip import Clip
 from lakana import asset
 
 FEATURES = ["tenure_days", "orders_90d", "plan_price"]
+C = 1.0
 
 
 @asset(
@@ -21,8 +22,10 @@ FEATURES = ["tenure_days", "orders_90d", "plan_price"]
 )
 def churn_model(train: pl.DataFrame) -> lakana.Model:
     """Who is likely to stop ordering in the next 30 days."""
-    x, y = train.select(FEATURES).to_numpy(), train["churned"].to_numpy()
-    model = make_pipeline(Clip(upper=500.0), StandardScaler(), LogisticRegression(C=1.0))
-    model.fit(x, y)
-    lakana.log_metrics(train_accuracy=float(model.score(x, y)))
-    return lakana.Model(model, params={"C": 1.0, "clip": 500.0}, features=FEATURES)
+    held_out = pl.col("customer_id").str.ends_with("0")
+    fit, holdout = train.filter(~held_out), train.filter(held_out)
+    model = make_pipeline(Clip(upper=500.0), StandardScaler(), LogisticRegression(C=C))
+    model.fit(fit.select(FEATURES).to_numpy(), fit["churned"].to_numpy())
+    scores = model.predict_proba(holdout.select(FEATURES).to_numpy())[:, 1]
+    lakana.log_metrics(lakana.evaluate(holdout["churned"], scores, task="classification"))
+    return lakana.Model(model, params={"C": C, "clip": 500.0}, features=FEATURES)
