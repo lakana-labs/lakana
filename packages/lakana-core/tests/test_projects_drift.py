@@ -457,3 +457,10 @@ def test_by_takes_at_most_two_columns(by: str) -> None:
     assert message.startswith(f"{_PATH}:1: drift: by: takes a list of at most 2 column names")
     assert code == DRIFT_CONFIG_INVALID
     assert _header("{columns: [p], by: [a, b]}").drift == DriftConfig(columns=("p",), by=("a", "b"))
+
+
+def test_whether_a_reference_was_written_is_no_key_of_drift() -> None:
+    """The front matter's schema lists the keys of `drift:` alone, not the parse's own field."""
+    schema = AssetMetadata.model_json_schema()
+    (config,) = (d for name, d in schema["$defs"].items() if name == "DriftConfig")
+    assert sorted(config["properties"]) == ["by", "columns", "every", "reference", "threshold"]

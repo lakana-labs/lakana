@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 from typing import TYPE_CHECKING, Literal
 
+from pydantic.json_schema import SkipJsonSchema
+
 from lakana_core.drift.measures import PSI_THRESHOLD, THRESHOLD_RANGE
 from lakana_core.drift.profile import MAX_PROFILE_COLUMNS
 from lakana_core.projects.issues import ProjectIssue
@@ -142,7 +144,8 @@ class DriftConfig:
         The columns a model's predictions are split by; empty for a table.
     reference_given
         Whether ``reference:`` was written. Left out, prediction drift compares each model
-        version with its first run (`FIRST_RUN`, stored by `entry_drift`); not compared.
+        version with its first run (`FIRST_RUN`, stored by `entry_drift`); not compared, and
+        not a key of `drift:` (left out of the front matter's schema).
     """
 
     columns: tuple[str, ...] | Literal["all"]
@@ -150,7 +153,7 @@ class DriftConfig:
     threshold: float = PSI_THRESHOLD
     every: int = EVERY_DEFAULT
     by: tuple[str, ...] = ()
-    reference_given: bool = field(default=False, compare=False)
+    reference_given: SkipJsonSchema[bool] = field(default=False, compare=False)
 
 
 def _names(value: object, key: str, *, most: int | None) -> tuple[str, ...]:
