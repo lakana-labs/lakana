@@ -316,17 +316,21 @@ Every change is checked against the promise before it lands:
   promise](rest-api.md#how-lakana-keeps-the-promise)).
 - **The Python SDK, the command line, the settings and the project files** each have a list,
   generated from the code, of what this page promises about them: every documented name of the
-  SDK with its parameters (their order, kind, whether required, default) and the fields of its
-  data classes; every command with its arguments and options (each spelling, whether required,
-  default, allowed values, whether it is a flag or can be repeated) and the exit codes; every
-  setting with its type, default, bounds, allowed values and old names; and every key of the
-  project files with the types, values and bounds it accepts. Every change compares its lists
-  with those of the branch it merges into, by the rules of this page, and a breaking difference
-  in them cannot land unless the change is marked breaking.
-- **What the lists do not hold yet is checked by review:** the types of the SDK's parameters and
-  return values, the type of a command option's value (text or a whole number, say), the shape
-  of `--output json`, and a setting's type beyond its name (any change to it is treated as
-  breaking).
+  SDK with its parameters (their order, kind, whether required, default, type) and what it
+  returns, and the fields of its data classes with their types; every command with its arguments
+  and options (each spelling, whether required, default, allowed values, whether it is a flag or
+  can be repeated) and the exit codes; every setting with its type, default, bounds, allowed
+  values and old names; and every key of the project files with the types, values and bounds it
+  accepts. Every change compares its lists with those of the branch it merges into, by the rules
+  of this page, and a breaking difference in them cannot land unless the change is marked
+  breaking.
+- **A changed type in the SDK is shown for review.** A parameter's, a field's or a return
+  value's type that changes (`str` to `str | None`, say) or is dropped is listed in the check's
+  output as needing review, neither breaking nor additive: a wider parameter breaks no caller, a
+  wider return value may, and the reviewer decides by the rules of this page.
+- **What the lists do not hold yet is checked by review:** the type of a command option's value
+  (text or a whole number, say), the shape of `--output json`, and a setting's type beyond its
+  name (any change to it is treated as breaking).
 - **The stored formats and the exit codes** are also pinned in Lakana's tests, so a change to one
   is a deliberate edit that says whether it breaks.
 
