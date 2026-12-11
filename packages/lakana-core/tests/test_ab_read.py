@@ -8,14 +8,14 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from core_test_helpers import ensure_table
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from test_ab_tests import _changed, _deploy, _test, _versions
 from test_ml_pointer_reads import _REF, _service
 from test_ml_pointers import _grant_model
 from test_projects_deploys import _read_environment_only, _repo, env
 
-from lakana_core.ab.read import RUNS_KIND, AbTestStatus
+from lakana_core.ab.read import RUNS_KIND, AbTestStatus, _newest_sizes, _Tables
 from lakana_core.auth import PrincipalRef
 from lakana_core.errors import NotFoundError, PermissionDenied, ValidationError
 from lakana_core.grants.authorization import GrantAuthorization
@@ -36,6 +36,7 @@ def _sizes(
     recorded_at: datetime,
     *,
     period: MlAbTest | None = None,
+    ids: tuple[uuid.UUID, uuid.UUID] | None = None,
 ) -> uuid.UUID:
     """Store the group sizes one scoring run reported, as the worker does.
 
@@ -51,6 +52,8 @@ def _sizes(
         When the worker recorded the attempt.
     period
         The test period the run saw; the newest period when `None`.
+    ids
+        The run's and its task run's ids; new random ones when `None`.
 
     Returns
     -------
@@ -62,7 +65,8 @@ def _sizes(
     if period is None:
         period = session.scalars(select(MlAbTest).order_by(MlAbTest.seq.desc())).first()
     assert period is not None
-    run_id, task_run_id = uuid.uuid4(), uuid.uuid4()
+    run_id, task_run_id = ids or (uuid.uuid4(), uuid.uuid4())
+    seq = (session.scalar(select(func.max(MlAbTestRun.seq))) or 0) + 1
     for arm, (entities, rows) in arms.items():
         session.add(
             MlAbTestRun(
@@ -75,6 +79,7 @@ def _sizes(
                 entities=entities,
                 rows=rows,
                 recorded_at=recorded_at,
+                seq=seq,
             )
         )
     session.commit()
@@ -292,7 +297,7 @@ def test_runs_are_paged_newest_first_across_periods(
     assert pages == list(every)
     with pytest.raises(ValidationError):
         service.ab_test_history(principal, _REF, "retention_jan", cursor=cursor or "x")
-    for odd in ("not-a-cursor", encode_tuple_cursor(RUNS_KIND, ("yesterday", "x"))):
+    for odd in ("not-a-cursor", encode_tuple_cursor(RUNS_KIND, ("yesterday", "x", "y"))):
         with pytest.raises(ValidationError):
             service.ab_test_runs(principal, _REF, "retention_jan", cursor=odd)
 
@@ -319,3 +324,45 @@ def test_a_reader_without_read_gets_the_same_answer_for_missing_and_existing(
         assert str(real.value).replace("gold.m", "x") == str(missing.value).replace(
             "gold.ghost", "x"
         )
+
+
+def test_runs_recorded_in_one_second_keep_the_order_they_were_recorded_in(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """Two runs at one `recorded_at`, the older with the larger ids: the later one is newest."""
+    _versions(session, 3, 5)
+    _deploy(session, principal, _repo(session), "a" * 40, {_MODEL: _test()})
+    high, low = uuid.UUID("f" * 32), uuid.UUID("0" * 32)
+    older = _sizes(
+        session, "gold.scores", {"champion": (9, 9), "challenger": (1, 1)}, _T0, ids=(high, high)
+    )
+    newer = _sizes(
+        session, "gold.scores", {"champion": (8, 8), "challenger": (2, 2)}, _T0, ids=(low, low)
+    )
+    service = _service(session)
+    test = service.get_ab_test(principal, _REF, "retention_jan")
+    assert test.sizes is not None
+    assert (test.sizes.run_id, {s.entities for s in test.sizes.arms}) == (newer, {8, 2})
+    every = service.ab_test_runs(principal, _REF, "retention_jan").items
+    assert [r.run_id for r in every] == [newer, newer, older, older]
+    pages, cursor = [], None
+    while True:
+        part = service.ab_test_runs(principal, _REF, "retention_jan", limit=1, cursor=cursor)
+        pages.extend(part.items)
+        if part.next_cursor is None:
+            break
+        cursor = part.next_cursor
+    assert pages == list(every)
+
+
+def test_sizes_of_a_table_deleted_meanwhile_are_none(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """A table read as readable whose rows are gone by the next statement shows no sizes."""
+    _versions(session, 3, 5)
+    _deploy(session, principal, _repo(session), "a" * 40, {_MODEL: _test()})
+    periods = session.scalars(select(MlAbTest)).all()
+    tables = _Tables.__new__(_Tables)
+    tables.names = {uuid.uuid4(): "gold.gone"}
+    tables.hidden = 0
+    assert _newest_sizes(session, periods, tables) is None

@@ -51,7 +51,7 @@ from itertools import accumulate
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -882,6 +882,7 @@ def _group_sizes(
         # One success per task run; a recording that is tried again must not meet its own rows.
         session.execute(delete(MlAbTestRun).where(MlAbTestRun.task_run_id == claimed.task_run_id))
         now = db_now(session)
+        seq = (session.scalar(select(func.max(MlAbTestRun.seq))) or 0) + 1
         for arm, entities, rows in sizes.arms:
             session.add(
                 MlAbTestRun(
@@ -894,6 +895,7 @@ def _group_sizes(
                     entities=entities,
                     rows=rows,
                     recorded_at=now,
+                    seq=seq,
                 )
             )
 

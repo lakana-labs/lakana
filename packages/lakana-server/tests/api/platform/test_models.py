@@ -10,7 +10,7 @@ from typing import Any, cast
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from lakana_core.models import (
@@ -815,6 +815,7 @@ def _sized(
     run_id, task_run_id = uuid.uuid4(), uuid.uuid4()
     with Session(app.state.engine) as session:
         table_id = session.scalars(select(Table.id).where(Table.name == table)).one()
+        seq = (session.scalar(select(func.max(MlAbTestRun.seq))) or 0) + 1
         for arm, count in (("champion", entities), ("challenger", entities // 10)):
             session.add(
                 MlAbTestRun(
@@ -827,6 +828,7 @@ def _sized(
                     entities=count,
                     rows=count * 2,
                     recorded_at=recorded_at,
+                    seq=seq,
                 )
             )
         session.commit()

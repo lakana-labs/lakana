@@ -10969,6 +10969,22 @@ def test_a_recording_tried_again_replaces_the_sizes_of_its_task_run(py: PyWorld)
                 entities=7,
                 rows=7,
                 recorded_at=datetime(2026, 1, 1, tzinfo=UTC),
+                seq=41,
+            )
+        )
+        # Another run's recording, earlier: the new recording's number comes after it.
+        session.add(
+            MlAbTestRun(
+                id=uuid.uuid4(),
+                ab_test_id=test_id,
+                run_id=uuid.uuid4(),
+                task_run_id=uuid.uuid4(),
+                table_id=table_id,
+                arm="earlier",
+                entities=1,
+                rows=1,
+                recorded_at=datetime(2026, 1, 1, tzinfo=UTC),
+                seq=40,
             )
         )
         session.commit()
@@ -10976,4 +10992,10 @@ def test_a_recording_tried_again_replaces_the_sizes_of_its_task_run(py: PyWorld)
     assert _stored_sizes(py) == [
         (test_id, "challenger", 1, 1, "scores"),
         (test_id, "champion", 2, 2, "scores"),
+        (test_id, "earlier", 1, 1, "scores"),
     ]
+    # The stale row of the task run went before the number was taken; the recording's rows
+    # share one, after the earlier recording's.
+    with py.world.session() as session:
+        numbered = session.execute(select(MlAbTestRun.arm, MlAbTestRun.seq)).all()
+    assert sorted(numbered) == [("challenger", 41), ("champion", 41), ("earlier", 40)]

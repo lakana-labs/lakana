@@ -35,7 +35,6 @@ from lakana_core.pagination import (
     check_list_limit,
     decode_tuple_cursor,
     encode_tuple_cursor,
-    instant_key,
     page_in_order,
 )
 
@@ -51,6 +50,9 @@ AB_TEST_NOT_FOUND = (
     "{environment}` lists its tests."
 )
 """Why a test is not shown: no period of that name stood on the model in the environment."""
+
+_NEWEST_FIRST = (MlAbTestRun.seq.desc(), MlAbTestRun.task_run_id.desc(), MlAbTestRun.id.desc())
+"""The order of a test's group sizes: the latest recording first, each recording's rows together."""
 
 CanRead = Callable[[Sequence[str]], Sequence[bool]]
 """Whether the reader may read each of some tables, by dotted name, in order."""
@@ -355,7 +357,7 @@ def _view(
 def _newest_sizes(
     session: Session, periods: Collection[MlAbTest], tables: _Tables
 ) -> AbTestSizes | None:
-    """Read the sizes of the newest run that wrote a table the reader may read.
+    """Read the sizes of the newest recorded run that wrote a table the reader may read.
 
     Parameters
     ----------
@@ -378,11 +380,10 @@ def _newest_sizes(
         MlAbTestRun.table_id.in_(list(tables.names)),
     )
     newest = session.scalars(
-        select(MlAbTestRun)
-        .where(mine)
-        .order_by(MlAbTestRun.recorded_at.desc(), MlAbTestRun.id.desc())
-        .limit(1)
-    ).one()
+        select(MlAbTestRun).where(mine).order_by(*_NEWEST_FIRST).limit(1)
+    ).first()
+    if newest is None:  # a table deleted since `tables` was read took its rows along
+        return None
     rows = session.scalars(select(MlAbTestRun).where(mine, MlAbTestRun.run_id == newest.run_id))
     arms = sorted(
         (
@@ -759,8 +760,9 @@ def ab_test_runs(
 ) -> AbTestRunPage:
     """List the group sizes of every run of one A/B test, newest recorded first.
 
-    One item is one arm of one run in one prediction table. Items recorded at the same time
-    follow their ids, so a page never skips or repeats one.
+    One item is one arm of one run in one prediction table. The order is the order the worker
+    recorded the runs in (`MlAbTestRun.seq`), not their times, which one second can share; the
+    rows of one recording stay together.
 
     Parameters
     ----------
@@ -802,26 +804,29 @@ def ab_test_runs(
     )
     if cursor is not None:
         try:
-            raw_at, raw_id = decode_tuple_cursor(RUNS_KIND, cursor)
-            at, row_id = datetime.fromisoformat(raw_at), uuid.UUID(raw_id)
+            raw_seq, raw_task_run, raw_id = decode_tuple_cursor(RUNS_KIND, cursor)
+            seq, task_run_id, row_id = int(raw_seq), uuid.UUID(raw_task_run), uuid.UUID(raw_id)
         except ValueError as exc:
             raise ValidationError(BAD_CURSOR) from exc
         query = query.where(
             or_(
-                MlAbTestRun.recorded_at < at,
-                and_(MlAbTestRun.recorded_at == at, MlAbTestRun.id < row_id),
+                MlAbTestRun.seq < seq,
+                and_(MlAbTestRun.seq == seq, MlAbTestRun.task_run_id < task_run_id),
+                and_(
+                    MlAbTestRun.seq == seq,
+                    MlAbTestRun.task_run_id == task_run_id,
+                    MlAbTestRun.id < row_id,
+                ),
             )
         )
-    rows = list(
-        session.scalars(
-            query.order_by(MlAbTestRun.recorded_at.desc(), MlAbTestRun.id.desc()).limit(limit + 1)
-        )
-    )
+    rows = list(session.scalars(query.order_by(*_NEWEST_FIRST).limit(limit + 1)))
     page = rows[:limit]
     next_cursor = None
     if len(rows) > limit:
         last = page[-1]
-        next_cursor = encode_tuple_cursor(RUNS_KIND, (instant_key(last.recorded_at), str(last.id)))
+        next_cursor = encode_tuple_cursor(
+            RUNS_KIND, (str(last.seq), str(last.task_run_id), str(last.id))
+        )
     return AbTestRunPage(
         items=[
             AbTestRunView(

@@ -25,7 +25,8 @@ class MlAbTestRun(Base):
     __tablename__ = "ml_ab_test_runs"
     __table_args__ = (
         UniqueConstraint("task_run_id", "arm"),
-        Index("ix_ml_ab_test_runs_ab_test_id_recorded_at_id", "ab_test_id", "recorded_at", "id"),
+        Index("ix_ml_ab_test_runs_ab_test_id_seq_id", "ab_test_id", "seq", "id"),
+        Index("ix_ml_ab_test_runs_seq", "seq"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
@@ -45,3 +46,8 @@ class MlAbTestRun(Base):
     """The arm's acted-on rows: more than `entities` when an entity has a row per horizon."""
     recorded_at: Mapped[datetime] = mapped_column(UTCDateTime)
     """When the worker recorded the attempt (the database's clock)."""
+    seq: Mapped[int] = mapped_column(Integer)
+    """The order of the recordings: the same for every row of one recording, larger for a later
+    one (one more than the largest stored, in the recording's transaction). Times alone cannot
+    order them: SQLite's clock has one-second resolution. Two recordings that commit at the same
+    moment on Postgres may share a number; the reads then keep each run's rows together."""

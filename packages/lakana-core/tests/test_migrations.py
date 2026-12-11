@@ -7886,3 +7886,80 @@ def test_0105_creates_and_drops_the_ab_test_runs(migrated_db: MigratedDb) -> Non
         assert "ml_ab_test_runs" not in inspect(engine).get_table_names()
     finally:
         engine.dispose()
+
+
+_REVISION_0106 = "2d6f9a3c7e41"
+
+
+def test_0106_numbers_the_recordings_of_group_sizes(migrated_db: MigratedDb) -> None:
+    """Revision `0106`: `ml_ab_test_runs.seq`, one number per recording, and its indexes.
+
+    Existing rows are numbered by `recorded_at`, then by task run, so two recordings of one
+    second keep apart and each one's arms share a number; a downgrade drops `seq` and restores
+    the index by time.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0105)
+    config = Config(str(ALEMBIC_INI))
+    engine = create_engine(f"sqlite:///{db_path}")
+    insert = sa.text(
+        "INSERT INTO ml_ab_test_runs (id, ab_test_id, run_id, task_run_id, table_id, arm,"
+        " entities, rows, recorded_at) VALUES (:id, :t, :tr, :tr, :t, :arm, 1, 1, :at)"
+    )
+    test_id = uuid.uuid4().hex
+    # Two recordings in one second (the larger task run id sorts after), and one before them.
+    recordings = [
+        ("b" * 32, "2026-12-11 12:00:00"),
+        ("a" * 32, "2026-12-11 12:00:00"),
+        ("f" * 32, "2026-12-11 11:00:00"),
+    ]
+
+    def indexes() -> dict[str, list[str | None]]:
+        return {
+            i["name"]: i["column_names"] for i in inspect(engine).get_indexes("ml_ab_test_runs")
+        }
+
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            for task_run, at in recordings:
+                for arm in ("champion", "challenger"):
+                    conn.execute(
+                        insert,
+                        {
+                            "id": uuid.uuid4().hex,
+                            "t": test_id,
+                            "tr": task_run,
+                            "arm": arm,
+                            "at": at,
+                        },
+                    )
+        command.upgrade(config, _REVISION_0106)
+        columns = {c["name"]: c for c in inspect(engine).get_columns("ml_ab_test_runs")}
+        assert not columns["seq"]["nullable"]
+        assert indexes() == {
+            "ix_ml_ab_test_runs_ab_test_id_seq_id": ["ab_test_id", "seq", "id"],
+            "ix_ml_ab_test_runs_seq": ["seq"],
+            "ix_ml_ab_test_runs_table_id": ["table_id"],
+        }
+        with engine.connect() as conn:
+            numbered = conn.execute(
+                sa.text("SELECT DISTINCT task_run_id, seq FROM ml_ab_test_runs ORDER BY seq")
+            ).all()
+        assert [(str(r[0]).replace("-", ""), r[1]) for r in numbered] == [
+            ("f" * 32, 1),
+            ("a" * 32, 2),
+            ("b" * 32, 3),
+        ]
+        command.downgrade(config, _REVISION_0105)
+        assert "seq" not in {c["name"] for c in inspect(engine).get_columns("ml_ab_test_runs")}
+        assert indexes() == {
+            "ix_ml_ab_test_runs_ab_test_id_recorded_at_id": ["ab_test_id", "recorded_at", "id"],
+            "ix_ml_ab_test_runs_table_id": ["table_id"],
+        }
+    finally:
+        engine.dispose()
