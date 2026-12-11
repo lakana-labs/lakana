@@ -658,50 +658,36 @@ lakana run --env dev --select gold.customer_features --select gold.churn_holdout
 ```
 
 The run succeeds, and the scores are written: drift never stops a run. The scoring run judged
-each feature against the training data, and `tenure_days` fired an alert. The scores moved with
-it, so the predictions fired too, against the version's first run:
+each feature against the training data, and `tenure_days` fired an alert:
 
 <!-- source: docs/examples/model-registry/run.sh#drift -->
 ```bash
-lakana model drift list gold.churn_model --env dev --state fired
+lakana model drift list gold.churn_model --env dev --state fired --kind feature
 ```
 
 <!-- output: model-registry#drift -->
 ```text
-┏━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ state ┃ version ┃ pointer  ┃ kind       ┃ column      ┃ segment ┃ value    ┃ alert                                   ┃
-┡━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━╇━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ fired │ 3       │ champion │ feature    │ tenure_days │         │ PSI 3.69 │ gold.churn_model version 3 (champion):  │
-│       │         │          │            │             │         │          │ feature tenure_days drifted from its    │
-│       │         │          │            │             │         │          │ training data: median 3,500, at         │
-│       │         │          │            │             │         │          │ training 348; middle 80 % 690–6,210, at │
-│       │         │          │            │             │         │          │ training 69.9–629 (PSI 3.69, alerts     │
-│       │         │          │            │             │         │          │ from 0.20; run                          │
-│       │         │          │            │             │         │          │ e255bb94-1b44-4e3a-9580-0682cc9f8420,   │
-│       │         │          │            │             │         │          │ 11 Dec 07:45 UTC); check what fills     │
-│       │         │          │            │             │         │          │ tenure_days upstream, or train a new    │
-│       │         │          │            │             │         │          │ version on recent data and move the     │
-│       │         │          │            │             │         │          │ pointer to it                           │
-│ fired │ 3       │ champion │ prediction │ churn_score │         │ PSI 0.91 │ gold.churn_model version 3 (champion):  │
-│       │         │          │            │             │         │          │ predictions in churn_score drifted from │
-│       │         │          │            │             │         │          │ its first run: median 0.0270436,        │
-│       │         │          │            │             │         │          │ usually 0.0749553; middle 80 %          │
-│       │         │          │            │             │         │          │ 0.00716339–0.120611, usually            │
-│       │         │          │            │             │         │          │ 0.0121067–0.394547 (PSI 0.91, alerts    │
-│       │         │          │            │             │         │          │ from 0.20; run                          │
-│       │         │          │            │             │         │          │ e255bb94-1b44-4e3a-9580-0682cc9f8420,   │
-│       │         │          │            │             │         │          │ 11 Dec 07:45 UTC); `lakana model drift  │
-│       │         │          │            │             │         │          │ list gold.churn_model --env dev --run   │
-│       │         │          │            │             │         │          │ e255bb94-1b44-4e3a-9580-0682cc9f8420    │
-│       │         │          │            │             │         │          │ --kind feature` shows which features    │
-│       │         │          │            │             │         │          │ moved; train a new version if they did  │
-└───────┴─────────┴──────────┴────────────┴─────────────┴─────────┴──────────┴─────────────────────────────────────────┘
+┏━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ state ┃ version ┃ pointer  ┃ kind    ┃ column      ┃ segment ┃ value    ┃ alert                                      ┃
+┡━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ fired │ 3       │ champion │ feature │ tenure_days │         │ PSI 3.69 │ gold.churn_model version 3 (champion):     │
+│       │         │          │         │             │         │          │ feature tenure_days drifted from its       │
+│       │         │          │         │             │         │          │ training data: median 3,500, at training   │
+│       │         │          │         │             │         │          │ 348; middle 80 % 690–6,210, at training    │
+│       │         │          │         │             │         │          │ 69.9–629 (PSI 3.69, alerts from 0.20; run  │
+│       │         │          │         │             │         │          │ 67cf0401-6f7e-48c6-a4f7-0a83e4823382, 11   │
+│       │         │          │         │             │         │          │ Dec 09:55 UTC); check what fills           │
+│       │         │          │         │             │         │          │ tenure_days upstream, or train a new       │
+│       │         │          │         │             │         │          │ version on recent data and move the        │
+│       │         │          │         │             │         │          │ pointer to it                              │
+└───────┴─────────┴──────────┴─────────┴─────────────┴─────────┴──────────┴────────────────────────────────────────────┘
 ```
 
-`lakana model version show` shows the same on the version's `drift` line: the worst state of its
-latest scoring run. Leave out `--state` to see every result, `ok` ones included. Who may read the
-results, how long they are kept and every value they can hold:
-[Model drift](../reference/models.md#drift).
+The scores moved with it: `--kind prediction` lists `churn_score` fired too, against the version's
+first run. `lakana model version show` shows the same on the version's `drift` line: the worst state
+of its latest scoring run. Leave out `--state` to see every result, `ok` ones included. Who may read
+the results, how long they are kept and every value they can hold: [Model
+drift](../reference/models.md#drift).
 
 ## What to know next
 

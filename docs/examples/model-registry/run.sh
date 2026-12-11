@@ -361,7 +361,7 @@ shifted=$(grep -Eo '^Run [0-9a-f-]{36} succeeded$' "$captured" | cut -d' ' -f2)
 
 capture_start
 # docs:start drift
-lakana model drift list gold.churn_model --env dev --state fired
+lakana model drift list gold.churn_model --env dev --state fired --kind feature
 # docs:end drift
 capture_end
 out=$(lakana --output json model drift list gold.churn_model --env dev --state fired --run "$shifted")
@@ -377,6 +377,13 @@ assert tenure["alert"].startswith(
 assert tenure["run_id"] == sys.argv[2] and tenure["observed"]["psi"] >= 0.2, tenure
 assert tenure["snapshots"]["gold.customer_features"], tenure
 assert "orders_90d" not in features and "plan_price" not in features, features
+predictions = [r for r in page["items"] if r["kind"] == "prediction"]
+assert [(r["column"], r["version"], r["measure"]) for r in predictions] == [
+    ("churn_score", 3, "psi")
+], predictions
+assert predictions[0]["alert"].startswith(
+    "gold.churn_model version 3 (champion): predictions in churn_score drifted from its first run: "
+), predictions
 ' "$out" "$shifted"
 out=$(lakana --output json model version show gold.churn_model --env dev)
 python3 -c '
