@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import time
 import uuid
@@ -9,22 +10,60 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from drift_test_helpers import _load, _older, _opt_in, _profiles, _signals
+from drift_test_helpers import (
+    TRAINING_SQL,
+    TrainingMarks,
+    _clean_snapshot,
+    _load,
+    _older,
+    _opt_in,
+    _profiles,
+    _signals,
+    _trained,
+)
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 from task_run_helpers import World, _claim, _engine, _entry, _start, _task
 
 import lakana_core.catalog.field_ids as field_ids
 import lakana_worker.drift_phase as drift_phase
+import lakana_worker.model_drift_phase as model_drift_phase
 import lakana_worker.tasks as tasks_module
+from lakana_core.auth import AllowAllAuthorization
+from lakana_core.catalog.json_schema import ColumnSpec
 from lakana_core.catalog.metadata import read_metadata
-from lakana_core.drift.profile import Profile
-from lakana_core.drift.queue import CLAIM_SECONDS, MAX_ATTEMPTS, claim_due
-from lakana_core.models import DriftProfile, Table, TableHealthSignal, TaskStatus
+from lakana_core.catalog.service import CatalogService
+from lakana_core.drift.profile import Profile, parse_profile
+from lakana_core.drift.queue import (
+    CLAIM_SECONDS,
+    MAX_ATTEMPTS,
+    SCORING,
+    TRAINING,
+    ScoringRead,
+    claim_due,
+    model_version,
+)
+from lakana_core.errors import ValidationError
+from lakana_core.identifiers import TableRef
+from lakana_core.models import (
+    DriftProfile,
+    MlDriftResult,
+    Table,
+    TableHealthSignal,
+    TaskRun,
+    TaskStatus,
+)
+from lakana_core.policy.column_masks import ColumnMaskService
+from lakana_core.policy.row_filters import RowFilterService
 from lakana_core.projects.drift import DriftConfig, entry_drift
 from lakana_core.runs.selection import Selection
+from lakana_core.runs.store import scheduler_tick
 from lakana_core.storage.resolver import StorageResolver
+from lakana_worker.activity import ACTIVITY, Activity, TaskClaim
+from lakana_worker.drift_phase import profile_own_markers
 from lakana_worker.drift_sweep import sweep_drift
+from lakana_worker.memory import Limit, record_memory_failure
+from lakana_worker.pipeline import _pinned_snapshot
 from lakana_worker.tasks import run_claimed
 
 
@@ -516,3 +555,622 @@ def test_a_listing_out_of_time_is_unreadable(world: World, monkeypatch: pytest.M
             select(TableHealthSignal).where(TableHealthSignal.signal == "drift")
         ).all()
         assert row.observed is not None and row.observed["reason"] == "unreadable"
+
+
+def _training(world: World) -> DriftProfile:
+    """Read `silver.m`'s one training profile.
+
+    Parameters
+    ----------
+    world
+        The world.
+
+    Returns
+    -------
+    DriftProfile
+        The row.
+    """
+    with world.session() as session:
+        return session.scalars(select(DriftProfile).where(DriftProfile.subject == TRAINING)).one()
+
+
+def _queue_and_profile(world: World, marks: TrainingMarks) -> None:
+    """Queue a stored version's training profile and profile it, as the attempt's worker does.
+
+    Parameters
+    ----------
+    world
+        The world.
+    marks
+        What the attempt queues.
+    """
+    with world.session() as session:
+        marks(session)
+        profile_own_markers(session, _engine(world), marks.task_run_id)
+
+
+def test_a_trained_version_gets_its_training_profile(world: World) -> None:
+    """The worker reads the training set again, as the run's principal, and stores its profile."""
+    _queue_and_profile(world, _trained(world, _load(world)))
+    row = _training(world)
+    assert (row.state, row.parameter, row.attempts, row.read) == ("done", "train", 1, None)
+    profile = parse_profile(row.profile)
+    assert profile.rows == 1000
+    (amount,) = profile.columns
+    assert (amount.name, amount.kind, amount.counts_only) == ("amount", "number", False)
+    assert amount.quantiles is not None and amount.quantiles[-1] == pytest.approx(96.0)
+
+
+def test_the_profile_is_read_at_the_recorded_snapshots(world: World) -> None:
+    """A write after training changes nothing: the read is pinned at the training's snapshots."""
+    marks = _trained(world, _load(world))
+    _load(world, scale=10.0)
+    _queue_and_profile(world, marks)
+    (amount,) = parse_profile(_training(world).profile).columns
+    assert amount.quantiles is not None and amount.quantiles[-1] == pytest.approx(96.0)
+
+
+def test_features_of_a_table_restricted_for_the_training_reads_are_counts_only(
+    world: World,
+) -> None:
+    """A table a policy restricted for the training reads keeps no values in the profile."""
+    _queue_and_profile(world, _trained(world, _load(world), restricted=("silver.clean",)))
+    (amount,) = parse_profile(_training(world).profile).columns
+    assert (amount.counts_only, amount.quantiles, amount.rows, amount.nulls) == (
+        True,
+        None,
+        1000,
+        0,
+    )
+
+
+@pytest.mark.parametrize("policy", ["mask", "filter"])
+@pytest.mark.parametrize("spine", ["silver.clean", "silver.clean_view"])
+def test_a_policy_on_the_table_or_behind_a_view_counts_its_features_only(
+    world: World, policy: str, spine: str
+) -> None:
+    """A real mask or row filter on the table, read directly or through a view: no values (D11)."""
+    task = _load(world)
+    with world.session() as session:
+        admin, ref = world.admin, TableRef.from_dotted("dev", "silver.clean")
+        catalog = CatalogService(session, StorageResolver(session), AllowAllAuthorization())
+        if spine == "silver.clean_view":
+            catalog.create_or_replace_view(
+                admin,
+                TableRef.from_dotted("dev", spine),
+                sql="SELECT id, amount FROM silver.clean",
+                references=catalog.resolve_lineage_sources(admin, "dev", ["silver.clean"]),
+                columns=[
+                    ColumnSpec(name="id", type="long", nullable=True),
+                    ColumnSpec(name="amount", type="double", nullable=True),
+                ],
+            )
+        if policy == "mask":
+            ColumnMaskService(session, AllowAllAuthorization(), catalog).create(
+                admin,
+                principal=admin.name,
+                environment="dev",
+                namespace="silver",
+                table=ref.name,
+                column="amount",
+                expression="0.0",
+            )
+        else:
+            RowFilterService(session, AllowAllAuthorization(), catalog).create(
+                admin,
+                principal=admin.name,
+                environment="dev",
+                namespace="silver",
+                table=ref.name,
+                expression="id < 500",
+            )
+        session.commit()
+    _queue_and_profile(world, _trained(world, task, spine=spine))
+    profile = parse_profile(_training(world).profile)
+    (amount,) = profile.columns
+    assert (amount.counts_only, amount.quantiles) == (True, None)
+    assert profile.rows == (1000 if policy == "mask" else 500)
+
+
+def test_a_failed_training_profile_leaves_the_version_usable(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A profile that fails three times is failed; the version stays as it was."""
+    monkeypatch.setattr(model_drift_phase, "execute_query", _raise)
+    _queue_and_profile(world, _trained(world, _load(world)))
+    engine = _engine(world)
+    for _ in range(MAX_ATTEMPTS - 1):
+        with world.session() as session:
+            session.execute(
+                update(DriftProfile).values(
+                    claimed_at=datetime.now(UTC) - timedelta(seconds=CLAIM_SECONDS + 5)
+                )
+            )
+            session.commit()
+            assert sweep_drift(session, engine, should_stop=lambda: False) in (0, 1)
+    row = _training(world)
+    assert (row.state, row.attempts, row.profile, row.read) == ("failed", MAX_ATTEMPTS, None, None)
+    with world.session() as session:
+        version = model_version(session, "dev", "silver.m", 1)
+        assert version is not None and version.features_json == [{"name": "amount", "type": None}]
+
+
+def test_queueing_a_models_profiles_never_raises(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A failure to queue rolls back its own savepoint only; the recording goes on."""
+    task = _load(world)
+    marks = model_drift_phase.ModelMarks(
+        task_run_id=task, principal_id=world.admin.id, environment="dev", asset="silver.clean"
+    )
+    monkeypatch.setattr(model_drift_phase, "mark_scoring_due", _raise)
+    with world.session() as session:
+        session.execute(update(TaskRun).where(TaskRun.id == task).values(error_message="kept"))
+        marks(session)
+        session.commit()
+        assert _profiles(session) == []
+        kept = session.get(TaskRun, task)
+        assert kept is not None and kept.error_message == "kept"
+    assert [r.getMessage() for r in caplog.records if r.name == model_drift_phase.__name__] == [
+        f"The drift profiles of task run {task} could not be queued (OSError)."
+    ]
+
+
+def test_a_pinned_read_reads_only_a_recorded_snapshot_still_in_the_history(world: World) -> None:
+    """An earlier snapshot is read; a table not recorded, or a snapshot gone, is refused."""
+    _load(world)
+    with world.session() as session:
+        first = _clean_snapshot(session)
+    _load(world)
+    with world.session() as session:
+        table = session.scalars(select(Table).where(Table.name == "clean")).one()
+        assert table.metadata_location is not None
+        storage = StorageResolver(session).for_environment("dev")
+        metadata = read_metadata(storage.file_io, table.metadata_location)
+    assert _pinned_snapshot("silver.clean", metadata, {"silver.clean": first}) == first
+    assert _pinned_snapshot("silver.clean", metadata, {"silver.clean": None}) is None
+    with pytest.raises(ValidationError) as caught:
+        _pinned_snapshot("silver.clean", metadata, {})
+    assert str(caught.value) == (
+        "silver.clean was not read at a recorded snapshot; a pinned read cannot read it"
+    )
+    with pytest.raises(ValidationError) as caught:
+        _pinned_snapshot("silver.clean", metadata, {"silver.clean": 404})
+    assert str(caught.value) == (
+        "snapshot 404 of silver.clean is no longer in the table's history; it cannot be read again"
+    )
+
+
+def _scoring(
+    world: World, task_run_id: uuid.UUID, pins: dict[str, int] | None
+) -> list[MlDriftResult]:
+    """Queue and profile a scoring run of `silver.m` version 1, with the pins its read recorded.
+
+    Parameters
+    ----------
+    world
+        The world.
+    task_run_id
+        The scoring task run.
+    pins
+        The snapshots the task's read recorded; `None` for a read the task never made.
+
+    Returns
+    -------
+    list of MlDriftResult
+        The results of the run.
+    """
+    read = ScoringRead(
+        parameter="scores", model="silver.m", version=1, pointer="champion", sql=TRAINING_SQL
+    )
+    marks = model_drift_phase.ModelMarks(
+        task_run_id=task_run_id,
+        principal_id=world.admin.id,
+        environment="dev",
+        asset="silver.clean",
+        scoring=(read,),
+    )
+    with world.session() as session:
+        marks(session)
+        session.commit()
+        if pins is not None:
+            marker = session.scalars(
+                select(DriftProfile).where(
+                    DriftProfile.subject == SCORING, DriftProfile.state == "due"
+                )
+            ).one()
+            marker.read = {**(marker.read or {}), "pins": pins}
+            session.commit()
+        profile_own_markers(session, _engine(world), task_run_id)
+        return list(
+            session.scalars(select(MlDriftResult).where(MlDriftResult.task_run_id == task_run_id))
+        )
+
+
+def test_a_shifted_scoring_set_fires_against_the_training_data(world: World) -> None:
+    """The worker reads the scoring set again at the read's snapshots and judges each feature."""
+    task = _load(world)
+    _queue_and_profile(world, _trained(world, task))
+    with world.session() as session:
+        trained_at = _clean_snapshot(session)
+    (same,) = _scoring(world, task, {"silver.clean": trained_at})
+    assert (same.kind, same.column_name, same.state, same.pointer) == (
+        "feature",
+        "amount",
+        "ok",
+        "champion",
+    )
+    shifted = _load(world, scale=10.0)
+    with world.session() as session:
+        now = _clean_snapshot(session)
+    (moved,) = _scoring(world, shifted, {"silver.clean": now})
+    assert (moved.state, moved.snapshots, moved.run_id != same.run_id) == (
+        "fired",
+        {"silver.clean": now},
+        True,
+    )
+    with world.session() as session:
+        clean = session.scalars(select(Table.id).where(Table.name == "clean")).one()
+    assert (moved.table_id, moved.scoring_set) == (clean, "scores")
+
+
+def test_a_read_the_harness_did_not_make_says_not_read(world: World) -> None:
+    """A scoring set the task never read has nothing to read again: no_metrics, not_read."""
+    task = _load(world)
+    _queue_and_profile(world, _trained(world, task))
+    (result,) = _scoring(world, task, None)
+    assert (result.column_name, result.state, result.observed) == (
+        "amount",
+        "no_metrics",
+        {"reason": "not_read"},
+    )
+    with world.session() as session:
+        marker = session.scalars(select(DriftProfile).where(DriftProfile.subject == SCORING)).one()
+        assert (marker.state, marker.read) == ("failed", None)
+
+
+def test_a_failed_scoring_profile_says_so_per_feature(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A scoring profile that fails for good says no_metrics with the reason for each feature."""
+    task = _load(world)
+    _queue_and_profile(world, _trained(world, task))
+    monkeypatch.setattr(model_drift_phase, "execute_query", _raise)
+    with world.session() as session:
+        pins = {"silver.clean": _clean_snapshot(session)}
+        session.execute(update(DriftProfile).values(attempts=MAX_ATTEMPTS - 1))
+        session.commit()
+    assert _scoring(world, task, pins) == []
+    with world.session() as session:
+        session.execute(
+            update(DriftProfile)
+            .where(DriftProfile.subject == SCORING)
+            .values(
+                attempts=MAX_ATTEMPTS,
+                claimed_at=datetime.now(UTC) - timedelta(seconds=CLAIM_SECONDS + 5),
+            )
+        )
+        session.commit()
+        sweep_drift(session, _engine(world), should_stop=lambda: False)
+        (result,) = session.scalars(select(MlDriftResult))
+    assert (result.state, result.observed) == ("no_metrics", {"reason": "error"})
+
+
+def _scoring_marks(world: World, seen: list[TaskStatus]) -> Callable[..., object]:
+    """Give `silver.clean`'s next attempt scoring marks, noting the task's state when they run.
+
+    Parameters
+    ----------
+    world
+        The world.
+    seen
+        Gets the task's state, as the database had it, each time the marks run.
+
+    Returns
+    -------
+    callable
+        A stand-in for `tasks._dispatch`.
+    """
+    dispatch = tasks_module._dispatch
+    read = ScoringRead(
+        parameter="scores", model="silver.m", version=1, pointer=None, sql=TRAINING_SQL
+    )
+
+    def with_marks(*args: object, **kwargs: object) -> object:
+        outcome = dispatch(*args, **kwargs)  # ty: ignore[invalid-argument-type]
+        current = _task(world, "silver.clean")
+        marks = model_drift_phase.ModelMarks(
+            task_run_id=current.id,
+            principal_id=world.admin.id,
+            environment="dev",
+            asset="silver.clean",
+            scoring=(read,),
+        )
+
+        def queue(session: Session) -> None:
+            seen.append(_task(world, "silver.clean").status)
+            marks(session)
+
+        return None if outcome is None else dataclasses.replace(outcome, drift_marks=queue)
+
+    return with_marks
+
+
+def test_a_successful_attempt_queues_its_model_profiles_with_its_outcome(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The marks run inside the recording, and its worker profiles what they queued."""
+    _queue_and_profile(world, _trained(world, _load(world)))
+    seen: list[TaskStatus] = []
+    monkeypatch.setattr(tasks_module, "_dispatch", _scoring_marks(world, seen))
+    _load(world)
+    assert seen == [TaskStatus.RUNNING]
+    with world.session() as session:
+        marker = session.scalars(select(DriftProfile).where(DriftProfile.subject == SCORING)).one()
+        assert (marker.state, marker.task_run_id) == ("failed", _task(world, "silver.clean").id)
+
+
+def test_a_worker_that_dies_after_the_outcome_leaves_the_marks_to_the_sweep(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The success and its marks are one commit: a crash after it loses no profile."""
+    _queue_and_profile(world, _trained(world, _load(world)))
+    seen: list[TaskStatus] = []
+    monkeypatch.setattr(tasks_module, "_dispatch", _scoring_marks(world, seen))
+
+    def died(*_args: object, **_kwargs: object) -> None:
+        raise SystemExit(1)
+
+    monkeypatch.setattr(tasks_module, "profile_own_markers", died)
+    with pytest.raises(SystemExit):
+        _load(world)
+    assert _task(world, "silver.clean").status is TaskStatus.SUCCEEDED
+    with world.session() as session:
+        marker = session.scalars(select(DriftProfile).where(DriftProfile.subject == SCORING)).one()
+        assert marker.state == "due"
+
+
+def test_a_stopping_worker_queues_no_marks_and_its_retry_does(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The watchdog records a stopping worker's attempt as failed; its retry queues the marks.
+
+    Only Python tasks carry marks, and a Python task has no write run (`TaskRun.query_run_id`):
+    the stop never records its attempt a success (`record_attempt`'s `on_committed` needs the
+    write run's evidence), so it queues nothing and the retry, which succeeds, queues them.
+    """
+    _queue_and_profile(world, _trained(world, _load(world)))
+    seen: list[TaskStatus] = []
+    dispatch = _scoring_marks(world, seen)
+
+    def stopping(*args: object, **kwargs: object) -> object:
+        outcome = dispatch(*args, **kwargs)
+        ACTIVITY.stopping = True
+        return outcome
+
+    monkeypatch.setattr(tasks_module, "_dispatch", stopping)
+    world.set_manifest(_entry("silver.clean", "SELECT 1 AS id, 1.0::DOUBLE AS amount"))
+    _start(world, Selection(patterns=("silver.clean",)))
+    claimed = _claim(world)
+    try:
+        run_claimed(_engine(world), claimed)
+    finally:
+        ACTIVITY.stopping = False
+    assert seen == []
+    assert _task(world, "silver.clean").status is TaskStatus.RUNNING
+    with world.session() as session:
+        assert (
+            session.scalars(select(DriftProfile).where(DriftProfile.subject == SCORING)).all() == []
+        )
+        # As a Python task: no write run.
+        session.execute(
+            update(TaskRun).where(TaskRun.id == claimed.task_run_id).values(query_run_id=None)
+        )
+        session.commit()
+    record_memory_failure(
+        world.session,
+        Limit(4 * 1024**3, "4GB", "x"),
+        lambda: 0.5,
+        "w1",
+        Activity(),
+        earlier_tasks=(TaskClaim(claimed.task_run_id, "w1", claimed.claim),),
+    )
+    assert _task(world, "silver.clean").status is TaskStatus.PENDING
+    with world.session() as session:
+        assert (
+            session.scalars(select(DriftProfile).where(DriftProfile.subject == SCORING)).all() == []
+        )
+        session.execute(
+            update(TaskRun)
+            .where(TaskRun.id == claimed.task_run_id)
+            .values(next_attempt_at=datetime.now(UTC) - timedelta(seconds=1))
+        )
+        session.commit()
+        scheduler_tick(session, datetime.now(UTC), lambda: 0.5)
+    monkeypatch.setattr(tasks_module, "_dispatch", dispatch)
+    run_claimed(_engine(world), _claim(world))
+    assert seen == [TaskStatus.RUNNING]
+    with world.session() as session:
+        marker = session.scalars(select(DriftProfile).where(DriftProfile.subject == SCORING)).one()
+        assert marker.task_run_id == claimed.task_run_id
+
+
+_SCORED_AT = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+_PREDICTIONS = (
+    "SELECT id, (id % 2) + 1 AS model_version, "
+    "CASE WHEN id < 600 THEN TIMESTAMPTZ '2026-12-10 12:00:00+00' "
+    "ELSE TIMESTAMPTZ '2026-12-09 12:00:00+00' END AS scored_at, "
+    "(id % 3) + 1 AS horizon, (id % 97)::DOUBLE AS q50 FROM (SELECT range AS id FROM range(1000))"
+)
+"""`silver.preds`: this run's 600 rows of two versions and three horizons, and 400 of an earlier
+run, as an append table holds them."""
+
+
+def _predicted(
+    world: World, by: tuple[str, ...], pointers: dict[int, str | None] | None = None
+) -> list[MlDriftResult]:
+    """Build `silver.preds` and profile the run's predictions of `silver.m` versions 1 and 2.
+
+    Parameters
+    ----------
+    world
+        The world.
+    by
+        The segment columns of its `drift:`.
+    pointers
+        The versions the run scored, with their pointers; 1 and 2 when `None`.
+
+    Returns
+    -------
+    list of MlDriftResult
+        The results of the run.
+    """
+    task = _load(world)
+    _trained(world, task, numbers=(1, 2))
+    world.set_manifest(_entry("silver.preds", _PREDICTIONS))
+    _start(world, Selection(patterns=("silver.preds",)))
+    run_claimed(_engine(world), _claim(world))
+    scoring = _task(world, "silver.preds")
+    assert scoring.status is TaskStatus.SUCCEEDED, scoring.error_message
+    with world.session() as session:
+        table = session.scalars(select(Table).where(Table.name == "preds")).one()
+        storage = StorageResolver(session).for_environment("dev")
+        assert table.metadata_location is not None
+        snapshot = read_metadata(storage.file_io, table.metadata_location).current_snapshot_id
+        assert snapshot is not None
+    marks = model_drift_phase.ModelMarks(
+        task_run_id=scoring.id,
+        principal_id=world.admin.id,
+        environment="dev",
+        asset="silver.preds",
+        predictions=model_drift_phase.PredictionMarks(
+            table="silver.preds",
+            snapshot_id=snapshot,
+            entry_drift=entry_drift(DriftConfig(columns=("q50",), by=by), predictions=True),
+            columns={"version": "model_version", "scored_at": "scored_at"},
+            scored_at=_SCORED_AT,
+            model="silver.m",
+            pointers={1: "champion", 2: "challenger"} if pointers is None else pointers,
+        ),
+    )
+    with world.session() as session:
+        marks(session)
+        session.commit()
+        profile_own_markers(session, _engine(world), scoring.id)
+        return list(
+            session.scalars(select(MlDriftResult).where(MlDriftResult.task_run_id == scoring.id))
+        )
+
+
+def test_only_this_runs_rows_are_profiled(world: World) -> None:
+    """Rows of an earlier run in the table are left out; each version and horizon is its own."""
+    results = _predicted(world, ("horizon",))
+    assert sorted(
+        (r.version, r.pointer, (r.segment or {})["horizon"], r.state) for r in results
+    ) == [
+        (version, pointer, horizon, "no_history")
+        for version, pointer in ((1, "champion"), (2, "challenger"))
+        for horizon in (1, 2, 3)
+    ]
+    with world.session() as session:
+        stored = session.scalars(
+            select(DriftProfile).where(DriftProfile.model_version_id.is_not(None))
+        ).all()
+        marker = session.scalars(
+            select(DriftProfile).where(
+                DriftProfile.subject == "predictions", DriftProfile.model_version_id.is_(None)
+            )
+        ).one()
+    rows = sorted(
+        (row.segment["horizon"], parse_profile(row.profile).rows)
+        for row in stored
+        if row.subject == "predictions" and row.segment is not None
+    )
+    assert rows == [(1, 100), (1, 100), (2, 100), (2, 100), (3, 100), (3, 100)]
+    assert (marker.state, marker.read, marker.profile) == ("done", None, None)
+
+
+def test_too_many_segments_says_so(world: World) -> None:
+    """More segments than a profile holds: each scored version says so for each column."""
+    results = _predicted(world, ("id",))
+    assert sorted((r.version, r.column_name, r.state, r.observed) for r in results) == [
+        (version, "q50", "no_metrics", {"reason": "too_many_segments"}) for version in (1, 2)
+    ]
+
+
+def test_a_scored_version_without_a_record_is_left_out(world: World) -> None:
+    """A version number the run named but no model record has gets no result."""
+    results = _predicted(world, ("id",), pointers={1: "champion", 2: None, 3: None})
+    assert sorted({r.version for r in results}) == [1, 2]
+
+
+def test_a_model_profile_whose_claim_was_taken_over_records_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A profile that outlived its claim records no result: the sweep that took it does."""
+    task = _load(world)
+    _queue_and_profile(world, _trained(world, task))
+    monkeypatch.setattr(model_drift_phase, "finish_profile", lambda *_a, **_k: False)
+    with world.session() as session:
+        pins = {"silver.clean": _clean_snapshot(session)}
+    assert _scoring(world, task, pins) == []
+    assert _scoring(world, task, None) == []
+    with world.session() as session:
+        (marker,) = session.scalars(
+            select(DriftProfile).where(DriftProfile.subject == SCORING).limit(1)
+        )
+        model_drift_phase.fail_model_marker(
+            session, marker, now=datetime.now(UTC), attempt=marker.attempts, reason="error"
+        )
+        assert session.scalars(select(MlDriftResult)).all() == []
+
+
+def test_a_prediction_profile_whose_claim_was_taken_over_records_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A prediction profile that outlived its claim records no result either."""
+    monkeypatch.setattr(model_drift_phase, "finish_profile", lambda *_a, **_k: False)
+    assert _predicted(world, ("horizon",)) == []
+
+
+def test_a_principal_gone_reads_nothing(world: World) -> None:
+    """A run principal that is gone or deactivated cannot read again."""
+    with world.session() as session, pytest.raises(ValueError) as caught:
+        model_drift_phase._principal(session, uuid.uuid4())
+    assert str(caught.value) == model_drift_phase.NO_PRINCIPAL
+
+
+def test_a_failed_prediction_profile_says_so_per_version_and_column(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A prediction profile that fails for good says no_metrics for each version scored."""
+    monkeypatch.setattr(model_drift_phase, "execute_query", _raise)
+    monkeypatch.setattr(drift_phase, "MAX_ATTEMPTS", 1)
+    results = _predicted(world, ("horizon",))
+    assert sorted((r.version, r.column_name, r.state, r.observed) for r in results) == [
+        (version, "q50", "no_metrics", {"reason": "error"}) for version in (1, 2)
+    ]
+
+
+def test_a_prediction_profile_of_a_table_gone_queues_nothing(world: World) -> None:
+    """Without the prediction table, or with a damaged `drift:`, no marker is queued."""
+    task = _load(world)
+    for table, drift in (("silver.gone", {"columns": ["q50"]}), ("silver.clean", {"columns": 5})):
+        marks = model_drift_phase.ModelMarks(
+            task_run_id=task,
+            principal_id=world.admin.id,
+            environment="dev",
+            asset=table,
+            predictions=model_drift_phase.PredictionMarks(
+                table=table,
+                snapshot_id=1,
+                entry_drift=drift,
+                columns={"version": "model_version", "scored_at": "scored_at"},
+                scored_at=_SCORED_AT,
+                model="silver.m",
+                pointers={1: None},
+            ),
+        )
+        with world.session() as session:
+            marks(session)
+            assert _profiles(session) == []

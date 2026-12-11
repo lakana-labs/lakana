@@ -508,6 +508,7 @@ def _resolve_sources(
     check_result_id: uuid.UUID | None = None,
     withheld: dict[str, str] | None = None,
     prefixes: list[str] | None = None,
+    at_snapshots: Mapping[str, int | None] | None = None,
 ) -> dict[str, TableSource]:
     """Authorize and resolve every table a query references to readable URLs.
 
@@ -556,6 +557,13 @@ def _resolve_sources(
         When given, filled with the read prefix of every table (`Storage.read_url_prefix`
         of an Iceberg table's location, or of an external table's ``raw/`` claim): the only
         locations the query process may open.
+    at_snapshots
+        For a read pinned to the snapshots an earlier read recorded (a model's drift profile,
+        `prepare_pinned_read`): each base Iceberg table's dotted name to the snapshot to read,
+        `None` for a table that had none. The files of that snapshot are read under the table's
+        current schema, with the reader's grants and policies of today; a table it does not
+        name, or a snapshot that is no longer in the table's current history, is refused
+        (`_pinned_snapshot`). `None` reads every table as it is now.
 
     Returns
     -------
@@ -807,6 +815,8 @@ def _resolve_sources(
                 metadata = loaded.metadata
                 snapshot_id = metadata.current_snapshot_id
                 fields = metadata.schema().fields
+                if at_snapshots is not None:
+                    snapshot_id = _pinned_snapshot(ref.dotted(), metadata, at_snapshots)
             else:
                 read_at_check = True
                 metadata = loaded_at.metadata
@@ -863,7 +873,10 @@ def _resolve_sources(
                 try:
                     paths = (
                         list_data_files(
-                            metadata, resolved_storage.file_io, is_valid_path=within_table
+                            metadata,
+                            resolved_storage.file_io,
+                            is_valid_path=within_table,
+                            snapshot_id=None if at_snapshots is None else snapshot_id,
                         )
                         if loaded_at is None
                         else loaded_at.data_files(
@@ -1060,6 +1073,7 @@ def _resolve_sources_opaquely(
     check_result_id: uuid.UUID | None = None,
     withheld: dict[str, str] | None = None,
     prefixes: list[str] | None = None,
+    at_snapshots: Mapping[str, int | None] | None = None,
 ) -> dict[str, TableSource]:
     # jscpd:ignore-end
     """Call `_resolve_sources`, replacing any failure's message with a safe one.
@@ -1120,6 +1134,8 @@ def _resolve_sources_opaquely(
         Passed through to `_resolve_sources`.
     prefixes
         Passed through to `_resolve_sources`.
+    at_snapshots
+        Passed through to `_resolve_sources`.
 
     Returns
     -------
@@ -1169,6 +1185,7 @@ def _resolve_sources_opaquely(
             check_result_id=check_result_id,
             withheld=withheld,
             prefixes=prefixes,
+            at_snapshots=at_snapshots,
         )
     except (
         UnsupportedTableError,
@@ -1513,6 +1530,7 @@ def _resolve_and_rewrite(
     root: str | None = None,
     check_result_id: uuid.UUID | None = None,
     preview_table_id: uuid.UUID | None = None,
+    at_snapshots: Mapping[str, int | None] | None = None,
 ) -> _Prepared:
     """Expand views, then authorize and resolve every base table, and rewrite.
 
@@ -1546,6 +1564,8 @@ def _resolve_and_rewrite(
     preview_table_id
         The table or view a preview shows (`QueryRun.preview_table_id`); `None` for every
         other query.
+    at_snapshots
+        The snapshots a pinned read reads (`prepare_pinned_read`); see `_resolve_sources`.
 
     Returns
     -------
@@ -1592,6 +1612,7 @@ def _resolve_and_rewrite(
         check_result_id=check_result_id,
         withheld=withheld,
         prefixes=prefixes,
+        at_snapshots=at_snapshots,
     )
     locations.extend(url for source in sources.values() for url in source.urls)
     locations.extend(prefixes)
@@ -1629,6 +1650,164 @@ def _resolve_and_rewrite(
         ),
         bind_sql="" if bind_sources is None else expanded.sql,
         bind_sources=bind_sources or {},
+    )
+
+
+PINNED_TABLE_NOT_READ = "{table} was not read at a recorded snapshot; a pinned read cannot read it"
+PINNED_SNAPSHOT_GONE = (
+    "snapshot {snapshot} of {table} is no longer in the table's history; it cannot be read again"
+)
+
+
+def snapshot_ancestors(metadata: TableMetadata) -> set[int]:
+    """List the snapshots the table's current data descends from.
+
+    Parameters
+    ----------
+    metadata
+        The table's metadata.
+
+    Returns
+    -------
+    set of int
+        The current snapshot and its known parents.
+    """
+    found: set[int] = set()
+    current = metadata.current_snapshot_id
+    while current is not None and current not in found:
+        found.add(current)
+        snapshot = metadata.snapshot_by_id(current)
+        current = None if snapshot is None else snapshot.parent_snapshot_id
+    return found
+
+
+def _pinned_snapshot(
+    dotted: str, metadata: TableMetadata, at: Mapping[str, int | None]
+) -> int | None:
+    """Find the snapshot a pinned read reads of one table.
+
+    Parameters
+    ----------
+    dotted
+        The base table's dotted name.
+    metadata
+        The table's current metadata.
+    at
+        The pinned read's snapshots.
+
+    Returns
+    -------
+    int or None
+        The snapshot; `None` for a table that had none when it was read.
+
+    Raises
+    ------
+    ValidationError
+        For a table `at` does not name (`PINNED_TABLE_NOT_READ`), and for a snapshot that is not
+        the current one or one of its ancestors any more: expired, or set back after a failed
+        check (`PINNED_SNAPSHOT_GONE`).
+    """
+    if dotted not in at:
+        raise ValidationError(PINNED_TABLE_NOT_READ.format(table=shown(dotted)))
+    wanted = at[dotted]
+    if wanted is None:
+        return None
+    if wanted not in snapshot_ancestors(metadata):
+        raise ValidationError(PINNED_SNAPSHOT_GONE.format(snapshot=wanted, table=shown(dotted)))
+    return wanted
+
+
+@dataclass(frozen=True)
+class PinnedRead:
+    """A worker's own read, rewritten for a principal and pinned to recorded snapshots.
+
+    Parameters
+    ----------
+    sql
+        The rewritten SQL.
+    parameters
+        The variables it reads (`RewrittenQuery.parameters`).
+    read_prefixes
+        The locations the query process may open.
+    restricted
+        The dotted base tables on which a row filter or a column mask of the principal applied.
+    spill
+        Whether the query may spill to disk (local ``file://`` storage only).
+    """
+
+    sql: str
+    parameters: Mapping[str, object]
+    read_prefixes: tuple[str, ...]
+    restricted: frozenset[str]
+    spill: bool
+
+
+def prepare_pinned_read(
+    session: Session,
+    environment_name: str,
+    principal: PrincipalRef,
+    sql: str,
+    authz: AuthorizationService,
+    key_provider: KeyProvider | None,
+    *,
+    snapshots: Mapping[str, int | None],
+) -> PinnedRead:
+    """Rewrite a read the worker built, as a principal, at the snapshots an earlier read recorded.
+
+    For a model's drift profiles (`lakana_worker.drift_phase`): the training or scoring set's SQL
+    is read again at the snapshots the task's own reads recorded, or a prediction table at the
+    task's write, so a write since changes nothing. Views are expanded and every base table is
+    authorized and resolved as for any query of the principal, with its row filters and column
+    masks; nothing is recorded as a query run.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    environment_name
+        The environment.
+    principal
+        The principal whose grants and policies apply: the run's.
+    sql
+        The worker's own SQL (`point_in_time_sql`, or a ``SELECT *`` of one table).
+    authz
+        Authorization for every check.
+    key_provider
+        Decrypts a secret-backed environment's storage credentials.
+    snapshots
+        Each base table's dotted name to the snapshot to read (`None` for none).
+
+    Returns
+    -------
+    PinnedRead
+        The rewritten read, its variables, prefixes and restricted tables.
+
+    Raises
+    ------
+    ValidationError
+        From `_pinned_snapshot`, the view expansion or the rewrite.
+    _ResolutionFailed
+        As `_resolve_sources_opaquely` raises it.
+    """
+    root = session.execute(
+        select(Environment.storage_root).where(Environment.name == environment_name)
+    ).scalar_one()
+    prepared = _resolve_and_rewrite(
+        session,
+        environment_name,
+        principal,
+        sql,
+        authz,
+        key_provider,
+        [],
+        at_snapshots=snapshots,
+    )
+    return PinnedRead(
+        sql=prepared.rewritten.sql,
+        parameters=dict(prepared.rewritten.parameters),
+        read_prefixes=prepared.read_prefixes,
+        restricted=prepared.restricted,
+        spill=root.startswith("file://"),
     )
 
 

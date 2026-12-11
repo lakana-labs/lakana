@@ -432,6 +432,23 @@ column (`drift_profiles`), and records a `drift` health signal per column. Agent
   scanned hourly, each scan reading the rows of one write; a write that replaces a large table is
   scanned whole, within the worker's query limits.
 
+## Model drift (M8)
+
+A model version's training sets, the scoring sets of each scoring run, and a scoring asset's
+predictions are profiled by the worker and judged into `ml_drift_results`; a fired result is sent
+as the event `drift`. Agent-facing detail: `docs/agent/security.md`, "Drift (M8)", "Model drift".
+User-facing statement: `docs/site/reference/models.md`, "Drift".
+
+| Threat | Control | Pinned by |
+|---|---|---|
+| Task code hides or forges drift with a profile of its own | Profiles come only from the worker's own read of its own SQL; a model record with a `profile` is refused | `test_task_code_cannot_supply_a_profile` |
+| The profile read sees more than the run could | It runs as the run's principal, through the query path's authorization, row filters and column masks, at the snapshots the attempt's reads recorded; other tables and snapshots are refused | `test_a_pinned_read_reads_only_a_recorded_snapshot_still_in_the_history`, `test_the_profile_is_read_at_the_recorded_snapshots` |
+| A restricted column's values are stored in a profile | Every feature of a table a policy restricted, for the training reads or the profile read, is counted only; a view is resolved to every table behind it, and one that cannot be resolved counts its features only | `test_a_policy_on_the_table_or_behind_a_view_counts_its_features_only`, `test_features_of_a_restricted_table_or_a_view_over_it_are_counts_only` |
+| A webhook channel learns values a policy restricted | The message names no value or segment for a restricted version or a counts-only column | `test_a_restricted_versions_message_is_value_free` |
+| A profile that fails breaks the run | Queued in the outcome's transaction, in a savepoint that catches every error | `test_queueing_a_models_profiles_never_raises`, `test_a_failed_training_profile_leaves_the_version_usable` |
+| A profile is lost, so a version is never judged | Training profiles are queued in the version's commit; scoring and prediction profiles in the same transaction as the recorded success | `test_a_stored_version_queues_its_training_profile_with_it`, `test_a_worker_that_dies_after_the_outcome_leaves_the_marks_to_the_sweep` |
+| An external table read for a profile is not what the task read | Accepted: an external table has no snapshot to pin; the profile reads its files as they are | `docs/site/reference/models.md`, "Drift" |
+
 ## Table writes sent in parts (#22)
 ## Table writes sent in parts (#22)
 

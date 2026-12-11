@@ -1384,6 +1384,7 @@ def _scoring(model: str = '"gold.churn_model"', rows: str = '"gold.c"') -> str:
     [
         'lakana.scoring_set(spine="gold.c", model="model")',
         'lakana.scoring_set(spine="gold.c", model="model", time="as_of")',
+        'lakana.scoring_set(spine="gold.c", model="model", drift=False)',
         'lakana.batched(lakana.scoring_set(spine="gold.c", model="model"), rows=2000)',
     ],
 )
@@ -1399,7 +1400,7 @@ def test_a_scoring_set_is_read_alike_by_deploy_and_the_decorator(rows: str) -> N
         assert parsed.batched == BatchedDecl("rows", declared.rows)
         declared = declared.source
     assert parsed.scoring_sets == (
-        ("rows", ScoringSetDecl(declared.spine, declared.model, declared.time)),
+        ("rows", ScoringSetDecl(declared.spine, declared.model, declared.time, declared.drift)),
     )
     chosen = sdk_assets.selected(cast("str", spec.inputs["model"]))
     assert chosen.version is not None
@@ -1420,6 +1421,11 @@ _SCORING_REFUSALS = {
         True,
     ),
     "model-not-an-input": ('"gold.m"', 'lakana.scoring_set(spine="gold.c", model="x")', False),
+    "drift-not-a-bool": (
+        '"gold.m"',
+        'lakana.scoring_set(spine="gold.c", model="model", drift="off")',
+        True,
+    ),
     "pin-word": ('"gold.m@Champion"', '"gold.c"', False),
     "pin-reserved": ('"gold.m@latest"', '"gold.c"', False),
     "pin-zero": ('"gold.m@0"', '"gold.c"', False),

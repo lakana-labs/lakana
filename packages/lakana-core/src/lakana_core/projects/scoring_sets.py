@@ -100,6 +100,9 @@ class ResolvedScoringSet:
         The other feature tables of the versions the model input's pointers name in the
         environment, frozen at this deploy, sorted: a champion trained on older features still
         scores.
+    drift
+        Whether each run compares the scoring set with the training data of the model version
+        that scores it (`lakana.scoring_set(drift=...)`).
     """
 
     parameter: str
@@ -109,6 +112,7 @@ class ResolvedScoringSet:
     model: str
     features: tuple[FeatureJoin, ...]
     pointed: tuple[str, ...] = ()
+    drift: bool = True
 
     def tables(self) -> tuple[str, ...]:
         """Name every table the scoring set may read.
@@ -327,6 +331,7 @@ def resolve_scoring_sets(
                 declared.model,
                 model,
                 training.features,
+                drift=declared.drift,
             )
         )
     return tuple(found), problems

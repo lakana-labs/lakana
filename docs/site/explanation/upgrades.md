@@ -252,6 +252,16 @@ Migration `0103` adds the empty table `ml_ab_tests` and the column
 (`hidden_ab_test_models`). A project with A/B tests deploys manifest version 17, as one with any
 `models:` does. Going back drops the table and the column, with every test and its history.
 
+### Watch a model for drift
+
+A version's training data is profiled when the version is stored. Each scoring run's features
+and predictions are then compared with it, and a job's `notify:` hears a `drift` message when a
+column drifts ([Drift](../reference/models.md#drift)). Migration `0104` adds the empty table
+`ml_drift_results` and the column `notification_deliveries.ml_drift_result_id`; nothing has to
+be filled. A version stored before the upgrade has no training profile, so its features are
+compared from its next training on. Going back drops the table and the column, with every
+result.
+
 ### Score with a pointer, and shadow-score a challenger
 
 A scoring asset can read the version a pointer names, `"gold.churn_model@champion"`, and score

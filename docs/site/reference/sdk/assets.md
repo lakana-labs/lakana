@@ -139,7 +139,7 @@ Returns: `PredictionColumns`. What was given.
 
 ## `lakana.scoring_set`
 
-Signature: `lakana.scoring_set(*, spine: str, model: str, time: str | None = None) -> ScoringSet`
+Signature: `lakana.scoring_set(*, spine: str, model: str, time: str | None = None, drift: bool = True) -> ScoringSet`
 
 Declare a scoring set: the rows a model input scores, joined with exactly its features.
 
@@ -152,12 +152,13 @@ Write it as the value of an input of `asset`, with literals only, next to the mo
 | `spine` | `str` | required | The table or view with one row to score per row, such as ``gold.customers``: it has the entity key columns of the model's feature tables. |
 | `model` | `str` | required | The parameter of the model input, such as ``"model"``. |
 | `time` | `str | None` | `None` | The spine's column that holds each row's time; leave it out to score every row as of the run's time (when it was scheduled, else when it started). |
+| `drift` | `bool` | `True` | Whether each run compares the scoring set's features with the training data of the model version that scores them, and alerts when a feature drifted (feature drift). `False` switches it off for this scoring set. |
 
 Returns: `ScoringSet`. What was given.
 
 | Error | When |
 |---|---|
-| `ValueError` | For a `spine` that is not a dotted name of two or more parts, a `model` that is not a parameter name, and a `time` that is not a string, is empty or holds a character deploy refuses. |
+| `ValueError` | For a `spine` that is not a dotted name of two or more parts, a `model` that is not a parameter name, a `time` that is not a string, is empty or holds a character deploy refuses, and a `drift` that is not `True` or `False`. |
 
 ## `lakana.training_set`
 

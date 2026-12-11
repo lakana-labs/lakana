@@ -729,6 +729,128 @@ none is renamed or removed without a major release. The parameters and errors ar
 [SDK reference](sdk/evaluation.md); a comparison asset that writes the table, and the promotion
 after it: [Promote a challenger](../how-to/train-and-score-a-model.md#promote-a-challenger).
 
+## Drift
+
+A model learns what its training data held. When the rows it scores stop looking like that data,
+or its predictions stop looking like its usual ones, its scores may no longer mean what they did.
+Lakana watches both, with the measure of [table drift](table-health.md#drift): the population
+stability index (PSI) of each column, which fires from 0.2, or a null rate that moved by 10
+percentage points or more.
+
+**The training profile.** When a model asset stores a version, the version's commit queues a
+profile of each training set with it, so a worker that stops or dies after the commit loses
+none. The worker that ran the task, or the workers' sweep, reads each training set again, as the
+run's principal and at the snapshots the training reads recorded, and stores a profile of the
+version's features: for each, its rows and nulls and, as for a table, its
+percentiles or its most common values. The profile is frozen with the version and kept as long as
+its record. It comes from Lakana's own read of the data, never from the task: a model record that
+carries a profile is refused like any field it does not have. A version trained from several
+training sets is judged against the largest. A training profile that fails 3 times leaves the
+version as usable as before; its scoring runs then say `no_metrics` with reason
+`no_training_profile`, as do those of a version stored before this release.
+
+An [external table](../how-to/register-files-as-an-external-table.md) has no snapshots to pin, so
+a training or scoring profile reads it as its files are when the profile runs, not as the task
+read them.
+
+**Feature drift.** After a scoring run succeeds, the worker reads each [scoring
+set](#scoring-sets) again for every version the run scored (a [shadow](#shadow-scoring) pointer's
+too), as the run's principal and at the snapshots the task's own read of it recorded, and
+compares each feature with that version's training profile. The run's success and these profiles
+are recorded together. It is on for every scoring set;
+`lakana.scoring_set(spine=..., model=..., drift=False)` switches it off for one. A scoring set the
+task never read (it did not take its parameter) gives `no_metrics` with reason `not_read`.
+
+**Prediction drift.** An asset that adds [prediction columns](#prediction-columns) opts in with
+`drift=` on its predictions, and each version's predictions are then compared with that version's
+usual ones:
+
+```python
+import polars as pl
+
+import lakana
+from lakana import asset
+
+
+@asset(
+    inputs={
+        "model": "gold.churn_model",
+        "rows": lakana.scoring_set(spine="silver.customers", model="model"),
+    },
+    predictions=lakana.prediction_columns(),
+    drift={"columns": ["churn_score"]},
+)
+def churn_scores(model: lakana.Model, rows: pl.DataFrame) -> pl.DataFrame:
+    """Each customer's chance to stop ordering, watched for drift."""
+    x = rows.select(model.feature_names).to_numpy()
+    return rows.select("customer_id").with_columns(
+        churn_score=pl.Series(model.model.predict_proba(x)[:, 1]),
+    )
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `columns` | required | The prediction columns to watch, or `all` for every column the asset returns. A column Lakana adds is refused. |
+| `reference` | the version's first run | What a run is compared with: leave it out for each version's first run in the environment, or `previous` for its run before. A time is refused. |
+| `threshold` | `0.2` | The PSI from which a column fires, from 0.05 to 2.0. |
+| `by` | none | At most 2 columns that split the rows into segments, such as `["horizon"]` for a forecast; each segment is compared with the same segment of the reference. At most 100 segments per run: more give `no_metrics` with reason `too_many_segments`. |
+
+The rows of a run are those whose `scored_at` is the run's time, so an append table that keeps
+earlier runs is read for this run alone, at the snapshot its write made. They are grouped by
+`model_version`: the champion's and a challenger's are judged each against its own. Each scoring
+asset is compared with its own earlier runs, so two assets that score one version never mix. A
+version's first run gives `no_history`; a version that keeps scoring unusually from its first run keeps that
+as its usual until a new version is trained. Rows of a version number that has no model record are
+left out. A failed prediction profile with `columns: all` records no result, as its columns are
+not known; until `lakana model drift` shows the profiles themselves, the failure shows only in the
+worker's log.
+
+**Columns a policy restricts.** A feature of a table on which a row filter or column mask applied
+to the training reads, or applies to the profile's read, is profiled as counts and nulls only: no
+value of it is stored, and it is judged on its null rate alone. The rule is per table, so a mask
+on one column counts the table's other features too. A feature of a view counts as coming from
+every table behind the view, so a policy on any of them counts it only; so does a feature whose
+view cannot be resolved. A prediction table that a policy restricts
+for the run's principal is profiled the same way.
+
+**Results.** Each judgement is one result per version, run, scoring asset, scoring set (for a
+feature), kind (`feature` or `prediction`), column and segment, which names the version, the
+pointer the run read it by, the run, the scoring asset's table, the scoring set, and the snapshots
+the data was read at. Its states are those of table drift:
+
+| State | When | `observed.reason` |
+|---|---|---|
+| `ok` | The column is within `threshold`, and its null rate moved less than 10 points. | |
+| `fired` | It is not. | |
+| `no_history` | A version's first run of its predictions in a segment, or a column its reference does not have. | |
+| `no_metrics` | Nothing can be said. | `too_few_rows`, `retyped`, `not_finite` (as for a table); `no_training_profile`, `not_read`, `too_many_segments`; `error` (the profile failed 3 times) or `unreadable` (it ran out of its 2 minutes) |
+
+The worker that ran the task profiles right after it, and the workers' sweep takes what is left. A
+profile never fails the run. Results, scoring profiles and prediction profiles are kept for
+`LAKANA_HEALTH__RETENTION_DAYS` (90 days by default), but each version's first and newest
+prediction profile of each scoring asset and segment, which later runs are compared with.
+
+**Messages.** A fired result is sent as the event `drift` to the `notify:` of every job whose
+selection holds the scoring asset ([Get told when a job fails](../how-to/get-told-when-a-job-fails.md#when-a-message-is-sent)),
+once: a column of a scoring asset's scoring set that keeps drifting sends one message until a run
+in which it did not. A drift message belongs to no run, so a run's list of notifications does not
+show it; it names the run. The alert names the version, the pointer, the column and its values:
+
+> gold.churn_model version 3 (champion): feature tenure_days drifted from its training data: median 600, at training 60; middle 80 % 200–1,000, at training 20–100 (PSI 8.28, alerts from 0.20; run 8cc95c0e-7402-4015-9757-c07aec0153bc, 10 Dec 12:00 UTC); check what fills tenure_days upstream, or train a new version on recent data and move the pointer to it
+
+It names no value, and no segment, for a version trained on a table a policy restricted and for a
+column profiled as counts only; then the segments of one column send one message.
+
+**The deploy refuses:**
+
+| Text | Cause |
+|---|---|
+| ``drift: compares each run's predictions per model version, so it needs the version column of lakana.prediction_columns(...); keep it there (do not set it to None), or remove drift:`` | `prediction_columns(version=None)` or `scored_at=None` with `drift=`. |
+| ``drift: columns: names model_version, a column Lakana adds to the predictions; name the predictions the asset returns`` | A column of `columns` or `by` that Lakana adds. |
+| ``drift: reference: on predictions takes previous, or leave it out to compare each model version with its first run; not 2026-11-01T00:00:00Z`` | A reference time on predictions. |
+| ``drift: by: splits a model's predictions into segments and needs predictions=lakana.prediction_columns(...) on the asset; remove by:`` | `by` on an asset without prediction columns. |
+| ``drift= must be True or False: False stops comparing the scoring set with the model's training data`` | `scoring_set(drift=...)` that is not a boolean. |
+
 ## What a version records
 
 Every field is written when the version is stored and never changes afterwards.

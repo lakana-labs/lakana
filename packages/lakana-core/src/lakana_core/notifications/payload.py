@@ -1,11 +1,13 @@
 """The messages a webhook receives, in `json`, `slack` and `teams`, and their signature.
 
-The builders are pure: facts in, bytes out. `facts_for_run` and `facts_for_health` are the
-functions here that read the database. A message carries names and metadata only: never table data,
-secrets, or the error text of a task, an attempt or a check, because those can quote row values. The
-one exception is a ``health`` message's alert, which says a signal's usual band and new value; for a
-table with any row filter, and for a column signal of a table with any column mask, it says neither
-(`_values_withheld`).
+The builders are pure: facts in, bytes out. `facts_for_run`, `facts_for_health` and
+`facts_for_drift` are the functions here that read the database. A message carries names and
+metadata only: never table data, secrets, or the error text of a task, an attempt or a check,
+because those can quote row values. The one exception is a ``health`` message's alert, which says a
+signal's usual band and new value; for a table with any row filter, and for a column signal of a
+table with any column mask, it says neither (`_values_withheld`). A ``drift`` message's alert says a
+model column's usual and new values the same way, and neither for a version trained on a restricted
+table or a column profiled as counts only (`lakana_core.drift.notify.values_withheld`).
 """
 
 from __future__ import annotations
@@ -28,6 +30,8 @@ from lakana_core.catalog.health_signals import (
     unjudged_text,
     value_free_alert,
 )
+from lakana_core.drift.alerts import DriftSubject, stored_drift_alert, value_free_drift_alert
+from lakana_core.drift.notify import values_withheld
 from lakana_core.identifiers import NOTIFY_FORMATS, NamespacePath
 from lakana_core.models import (
     CheckOutcome,
@@ -35,6 +39,7 @@ from lakana_core.models import (
     ColumnMask,
     Environment,
     JobVersion,
+    MlDriftResult,
     Namespace,
     NotificationDelivery,
     Repository,
@@ -68,6 +73,7 @@ _TITLES = {
     "columns_changed": "Lakana: job {job} changed table columns in {environment}",
     "test": "Lakana: test message for job {job} in {environment}",
     "health": "Lakana: table {table} needs a look in {environment}",
+    "drift": "Lakana: model {model} needs a look in {environment}",
 }
 
 
@@ -114,7 +120,13 @@ class Facts:
     table
         For the ``health`` event: the table whose signal fired; empty otherwise.
     alert
-        For the ``health`` event: the alert text; empty otherwise.
+        For the ``health`` and ``drift`` events: the alert text; empty otherwise.
+    model
+        For the ``drift`` event: the model whose drift fired; empty otherwise.
+    version
+        For the ``drift`` event: the model version; `None` otherwise.
+    pointer
+        For the ``drift`` event: the pointer the run scored through, if it named one.
     """
 
     job: str
@@ -133,17 +145,25 @@ class Facts:
     checks_unfinished: tuple[str, ...] = ()
     table: str = ""
     alert: str = ""
+    model: str = ""
+    version: int | None = None
+    pointer: str | None = None
 
     @property
     def command(self) -> str:
-        """The command that shows the run, or the table's health.
+        """The command that shows the run, the table's health, or the run's model drift.
 
         Returns
         -------
         str
             ``lakana runs show RUN --env ENV``; ``lakana table health TABLE --env ENV`` when
-            `table` is set.
+            `table` is set; ``lakana model drift list MODEL --env ENV --run RUN`` when `model`
+            is set.
         """
+        if self.model:
+            return (
+                f"lakana model drift list {self.model} --env {self.environment} --run {self.run_id}"
+            )
         if self.table:
             return f"lakana table health {self.table} --env {self.environment}"
         return f"lakana runs show {self.run_id} --env {self.environment}"
@@ -393,6 +413,78 @@ def facts_for_health(
     )
 
 
+def facts_for_drift(
+    session: Session, row: NotificationDelivery, environment: str, delivery_id: UUID | str
+) -> Facts:
+    """Read the facts of a fired model drift result's message.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    row
+        The delivery; its `ml_drift_result_id` is set.
+    environment
+        The environment's name.
+    delivery_id
+        The delivery's id.
+
+    Returns
+    -------
+    Facts
+        Facts with `model`, `version`, `pointer`, the scoring run and the alert; the alert
+        names no value where `values_withheld` says so, nor when the stored values are damaged.
+    """
+    # The delivery is deleted with its result (ON DELETE CASCADE), so the result exists.
+    result = session.scalars(
+        select(MlDriftResult).where(MlDriftResult.id == row.ml_drift_result_id)
+    ).one()
+    path, name = session.execute(
+        select(Namespace.path, Table.name)
+        .join(Table, Table.namespace_id == Namespace.id)
+        .where(Table.id == result.artifact_id)
+    ).one()
+    model = f"{NamespacePath.parse(path)}.{name}"
+    repository = session.get(Repository, row.repository_id)
+    band = result.band if isinstance(result.band, dict) else {}
+    subject = DriftSubject(
+        environment=environment,
+        observed_at=result.observed_at,
+        reference=str(band.get("reference") or "first_run"),
+        model=model,
+        version=result.version,
+        pointer=result.pointer,
+        kind=result.kind,
+        segment=result.segment,
+        run_id=str(result.run_id),
+    )
+    alert = None
+    if not values_withheld(session, result):
+        try:
+            alert = stored_drift_alert(subject, result.column_name, result.observed or {}, band)
+        except (KeyError, TypeError, ValueError):
+            alert = None
+    if alert is None:
+        alert = value_free_drift_alert(subject, result.column_name)
+    return Facts(
+        job=row.job,
+        environment=environment,
+        repository=repository.name if repository is not None else "",
+        commit="",
+        run_id=str(result.run_id),
+        trigger="",
+        finished_at=result.observed_at,
+        status="",
+        failed_tasks=(),
+        failed_checks=(),
+        delivery_id=str(delivery_id),
+        alert=alert,
+        model=model,
+        version=result.version,
+        pointer=result.pointer,
+    )
+
+
 def sample_facts(delivery_id: UUID | str) -> Facts:
     """Build clearly fake facts, for `notify-test`.
 
@@ -454,7 +546,7 @@ def build(fmt: str, event: str, facts: Facts) -> tuple[bytes, dict[str, str]]:
     fmt
         `json`, `slack` or `teams`.
     event
-        `failed`, `recovered`, `columns_changed`, `health` or `test`.
+        `failed`, `recovered`, `columns_changed`, `health`, `drift` or `test`.
     facts
         What the message says.
 
@@ -517,6 +609,16 @@ def _json(event: str, facts: Facts) -> dict[str, Any]:
         | ({"columns_changed": list(facts.columns_changed)} if facts.columns_changed else {})
         | ({"checks_unfinished": list(facts.checks_unfinished)} if facts.checks_unfinished else {})
         | ({"table": facts.table, "alert": facts.alert} if event == "health" else {})
+        | (
+            {
+                "model": facts.model,
+                "version": facts.version,
+                "pointer": facts.pointer,
+                "alert": facts.alert,
+            }
+            if event == "drift"
+            else {}
+        )
     )
 
 
@@ -535,7 +637,9 @@ def _title(event: str, facts: Facts) -> str:
     str
         The title.
     """
-    return _TITLES[event].format(job=facts.job, environment=facts.environment, table=facts.table)
+    return _TITLES[event].format(
+        job=facts.job, environment=facts.environment, table=facts.table, model=facts.model
+    )
 
 
 def _slack_escape(text: str) -> str:
@@ -590,9 +694,12 @@ def _slack(event: str, facts: Facts) -> str:
         The text.
     """
     title = _TITLES[event].format(
-        job=_code(facts.job), environment=_code(facts.environment), table=_code(facts.table)
+        job=_code(facts.job),
+        environment=_code(facts.environment),
+        table=_code(facts.table),
+        model=_code(facts.model),
     )
-    if event == "health":
+    if event in ("health", "drift"):
         return "\n".join(
             [
                 title,
@@ -691,6 +798,30 @@ def _run_pairs(facts: Facts) -> list[tuple[str, str]]:
     return pairs
 
 
+def _drift_pairs(facts: Facts) -> list[tuple[str, str]]:
+    """List the facts of a model drift message's Teams card, before its details and delivery.
+
+    Parameters
+    ----------
+    facts
+        The facts.
+
+    Returns
+    -------
+    list of tuple
+        (title, value) pairs.
+    """
+    pointer = "" if facts.pointer is None else f" ({facts.pointer})"
+    return [
+        ("Model", f"{facts.model} version {facts.version}{pointer}"),
+        ("Alert", facts.alert),
+        ("Job", facts.job),
+        ("Environment", facts.environment),
+        ("Repository", facts.repository),
+        ("Run", facts.run_id),
+    ]
+
+
 def _teams(event: str, facts: Facts) -> dict[str, Any]:
     """Build the payload of a Teams webhook created with Workflows.
 
@@ -720,6 +851,8 @@ def _teams(event: str, facts: Facts) -> dict[str, Any]:
             ("Repository", facts.repository),
         ]
         if event == "health"
+        else _drift_pairs(facts)
+        if event == "drift"
         else _run_pairs(facts)
     )
     pairs += [("Details", facts.command), ("Delivery", facts.delivery_id)]

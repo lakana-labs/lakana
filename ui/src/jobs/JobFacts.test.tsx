@@ -165,7 +165,7 @@ describe("JobFacts", () => {
           job={aJob({
             notify: {
               format: "slack",
-              events: ["failed", "recovered", "columns_changed", "health"],
+              events: ["failed", "recovered", "columns_changed", "health", "drift"],
               secret: "alerts-webhook",
             },
           })}
@@ -173,7 +173,7 @@ describe("JobFacts", () => {
       </MemoryRouter>,
     );
     expect(fact("Notifies")).toHaveTextContent(
-      "Notifies on failure, recovery, column changes and health signals · Slack · via secret alerts-webhook",
+      "Notifies on failure, recovery, column changes, health signals and model drift · Slack · via secret alerts-webhook",
     );
     unmount();
 

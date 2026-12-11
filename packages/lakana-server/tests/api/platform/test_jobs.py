@@ -603,7 +603,7 @@ def test_notify_lists_format_and_events(client: TestClient) -> None:
     body = client.get(f"{_ENV}/jobs/alerting", headers=AUTH_HEADER).json()
     assert body["notify"] == {
         "format": "slack",
-        "events": ["failed", "recovered", "columns_changed", "health"],
+        "events": ["failed", "recovered", "columns_changed", "health", "drift"],
         "secret": "team-alerts",
     }
     assert body["commit_sha"] == "a" * 40

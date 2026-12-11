@@ -23,7 +23,11 @@ never goes, and so are the ``volume`` rows of the newest `HISTORY` + 1 commits t
 which freshness is judged from; a marked row goes once it is older than the kept period.
 The slice's drift profiles past the kept period go too (`_delete_old_profiles`), but each
 table's newest done profile and every reference profile, which later profiles are compared
-with; a reference no setting names any more loses its flag at the next deploy.
+with; a reference no setting names any more loses its flag at the next deploy. A model's
+scoring and prediction profiles and its drift results past the kept period go as well
+(`_delete_old_model_drift`), but each version's first and newest prediction profile per
+segment, which its later runs are compared with; a training profile lives as long as its
+version.
 """
 
 from __future__ import annotations
@@ -35,7 +39,19 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import Integer, Select, and_, cast, delete, exists, func, literal, or_, select
+from sqlalchemy import (
+    Delete,
+    Integer,
+    Select,
+    and_,
+    cast,
+    delete,
+    exists,
+    func,
+    literal,
+    or_,
+    select,
+)
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, aliased
 
@@ -58,7 +74,14 @@ from lakana_core.catalog.health_signals import (
 from lakana_core.catalog.health_summary import refresh_health_key
 from lakana_core.db import rowcount
 from lakana_core.identifiers import NamespacePath, shown
-from lakana_core.models import DriftProfile, JobSchedule, Namespace, Table, TableHealthSignal
+from lakana_core.models import (
+    DriftProfile,
+    JobSchedule,
+    MlDriftResult,
+    Namespace,
+    Table,
+    TableHealthSignal,
+)
 from lakana_core.runs.pools import on_postgres
 
 logger = logging.getLogger(__name__)
@@ -94,12 +117,15 @@ class HealthSweep:
         Rows deleted past the kept period.
     profiles
         Drift profiles deleted past the kept period.
+    results
+        Model drift results deleted past the kept period.
     """
 
     evaluated: int
     recorded: int
     deleted: int
     profiles: int = 0
+    results: int = 0
 
 
 @dataclass(frozen=True)
@@ -384,19 +410,111 @@ def _delete_old_profiles(
         )
         .limit(RETENTION_BATCH)
     )
+    return _delete_batches(session, delete(DriftProfile).where(DriftProfile.id.in_(batch)), stopped)
+
+
+def _delete_batches(session: Session, statement: Delete, stopped: Callable[[], bool]) -> int:
+    """Run a batched delete until it deletes less than a batch, committing after each.
+
+    Parameters
+    ----------
+    session
+        Database session; committed here.
+    statement
+        The delete of one batch.
+    stopped
+        Asked after each full batch.
+
+    Returns
+    -------
+    int
+        How many rows were deleted.
+    """
     deleted = 0
     while True:
-        gone = rowcount(
-            session.execute(
-                delete(DriftProfile)
-                .where(DriftProfile.id.in_(batch))
-                .execution_options(synchronize_session=False)
-            )
-        )
+        gone = rowcount(session.execute(statement.execution_options(synchronize_session=False)))
         session.commit()
         deleted += gone
         if gone < RETENTION_BATCH or stopped():
             return deleted
+
+
+def _delete_old_model_drift(
+    session: Session, cutoff: datetime, stopped: Callable[[], bool]
+) -> tuple[int, int]:
+    """Delete the model drift results and the model profiles from before the kept period.
+
+    A scoring profile goes when it is older than `cutoff`; so does a prediction marker and a
+    prediction profile that is neither its version's first nor its newest done one of its
+    prediction table and segment (`DriftProfile.parameter`), which later runs of that table are
+    compared with (``first_run`` and ``previous``). Training profiles go with their version.
+    Results go when they are older.
+
+    Parameters
+    ----------
+    session
+        Database session; committed here.
+    cutoff
+        What was observed or queued before this goes.
+    stopped
+        Asked after each full batch.
+
+    Returns
+    -------
+    tuple of int
+        How many profiles and how many results were deleted.
+    """
+    old, other = aliased(DriftProfile), aliased(DriftProfile)
+    same = (
+        other.table_id == old.table_id,
+        other.model_version_id == old.model_version_id,
+        other.subject == old.subject,
+        other.parameter == old.parameter,
+        other.state == "done",
+    )
+    earlier = exists().where(
+        *same,
+        or_(
+            other.created_at < old.created_at,
+            and_(other.created_at == old.created_at, other.id < old.id),
+        ),
+    )
+    later = exists().where(
+        *same,
+        or_(
+            other.created_at > old.created_at,
+            and_(other.created_at == old.created_at, other.id > old.id),
+        ),
+    )
+    batch = (
+        select(old.id)
+        .where(
+            old.created_at < cutoff,
+            or_(
+                old.subject == "scoring",
+                and_(
+                    old.subject == "predictions",
+                    or_(
+                        old.state != "done",
+                        old.model_version_id.is_(None),
+                        and_(earlier, later),
+                    ),
+                ),
+            ),
+        )
+        .limit(RETENTION_BATCH)
+    )
+    profiles = _delete_batches(
+        session, delete(DriftProfile).where(DriftProfile.id.in_(batch)), stopped
+    )
+    if stopped():
+        return profiles, 0
+    results = (
+        select(MlDriftResult.id).where(MlDriftResult.observed_at < cutoff).limit(RETENTION_BATCH)
+    )
+    return profiles, _delete_batches(
+        session, delete(MlDriftResult).where(MlDriftResult.id.in_(results)), stopped
+    )
 
 
 def _check_freshness(
@@ -584,4 +702,14 @@ def sweep_health(
         deleted += _delete_old(session, table_id, cutoff, stopped)
         if not stopped():
             profiles += _delete_old_profiles(session, table_id, cutoff, stopped)
-    return HealthSweep(evaluated=evaluated, recorded=recorded, deleted=deleted, profiles=profiles)
+    results = 0
+    if not stopped():
+        models, results = _delete_old_model_drift(session, cutoff, stopped)
+        profiles += models
+    return HealthSweep(
+        evaluated=evaluated,
+        recorded=recorded,
+        deleted=deleted,
+        profiles=profiles,
+        results=results,
+    )

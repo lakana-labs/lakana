@@ -1330,6 +1330,8 @@ def test_scoring_set_keeps_what_it_was_given() -> None:
         "gold.customers", "model", None
     )
     assert lakana.scoring_set(spine="gold.c", model="m", time="as_of").time == "as_of"
+    assert lakana.scoring_set(spine="gold.c", model="m").drift is True
+    assert lakana.scoring_set(spine="gold.c", model="m", drift=False).drift is False
     assert "scoring_set" in lakana.__all__
     assert lakana.scoring_set is lakana.assets.scoring_set
 
@@ -1355,6 +1357,11 @@ def test_scoring_set_keeps_what_it_was_given() -> None:
         (
             {"spine": "gold.c", "model": "m", "time": "a\u200bb"},
             "time= must not contain a control, format or surrogate character or a line separator",
+        ),
+        (
+            {"spine": "gold.c", "model": "m", "drift": "off"},
+            "drift= must be True or False: False stops comparing the scoring set with the "
+            "model's training data",
         ),
     ],
 )

@@ -313,6 +313,10 @@ class TaskOutcome:
         Whether the attempt built an asset whose project version declares `drift:` (#341): its
         commits may have queued drift profiles, which its worker computes after the outcome. A
         task of any other asset looks for none.
+    drift_marks
+        For a successful Python attempt that scored a model: queues the drift profiles of its
+        scoring sets and predictions in the transaction that records the success
+        (`lakana_worker.model_drift_phase.ModelMarks`); `None` otherwise.
     """
 
     kind: FailureKind | None
@@ -337,3 +341,4 @@ class TaskOutcome:
     check_state: dict[str, Any] | None = None
     resources: AttemptResources | None = None
     drift: bool = False
+    drift_marks: Callable[[Session], None] | None = None

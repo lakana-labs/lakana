@@ -62,6 +62,7 @@ from lakana_core.auth import (
 )
 from lakana_core.catalog.identity import resolve_environment_id, resolve_table_id
 from lakana_core.catalog.service import CatalogService
+from lakana_core.drift.queue import mark_training_due, training_reads
 from lakana_core.errors import (
     ConflictError,
     LakanaError,
@@ -839,7 +840,8 @@ class MlModelService:
 
         One transaction: the artifact version (every rule of an artifact commit: the lock, the
         numbering, the guard, `keep_versions`, `ARTIFACT_VERSION_ADDED`), the `MlModelVersion`
-        row and `MODEL_VERSION_ADDED`. Then, after the artifact's lock is released, the
+        row, its due training profiles (`lakana_core.drift.queue.mark_training_due`) and
+        `MODEL_VERSION_ADDED`. Then, after the artifact's lock is released, the
         version's params and metrics are appended to the model's two tables
         (`lakana_core.ml.tracking.write_tracking`); when that fails, the version is stored all
         the same and its record says it is not tracked yet.
@@ -986,7 +988,7 @@ class MlModelService:
         restricted: Sequence[str],
         now: datetime,
     ) -> None:
-        """Add a version's record and its audit event, inside the commit's transaction.
+        """Add a version's record, its due training profiles and its audit event, in the commit.
 
         Parameters
         ----------
@@ -1008,41 +1010,54 @@ class MlModelService:
             The commit's time.
         """
         runs_code = record.format in RUNS_CODE_FORMATS
-        self._session.add(
-            MlModelVersion(
-                id=uuid.uuid4(),
-                artifact_version_id=version.id,
-                artifact_id=version.artifact_id,
-                version=version.version,
-                format=record.format,
-                runs_code=runs_code,
-                library=record.library,
-                library_version=record.library_version,
-                model_class=record.model_class,
-                features_json=[{"name": f.name, "type": f.type} for f in record.features],
-                training_json=[
-                    {
-                        "parameter": t.parameter,
-                        "spine": t.spine,
-                        "time": t.time,
-                        "tables": [
-                            {
-                                "table": table.table,
-                                "key": list(table.key),
-                                "time": table.time,
-                                "columns": list(table.columns),
-                            }
-                            for table in t.tables
-                        ],
-                    }
-                    for t in record.training_sets
-                ],
-                inputs_json=dict(inputs),
-                restricted_json=list(restricted),
-                params_json=dict(record.params),
-                metrics_json=dict(record.metrics),
-                created_at=now,
-                tracking_due=True,
+        model = MlModelVersion(
+            id=uuid.uuid4(),
+            artifact_version_id=version.id,
+            artifact_id=version.artifact_id,
+            version=version.version,
+            format=record.format,
+            runs_code=runs_code,
+            library=record.library,
+            library_version=record.library_version,
+            model_class=record.model_class,
+            features_json=[{"name": f.name, "type": f.type} for f in record.features],
+            training_json=[
+                {
+                    "parameter": t.parameter,
+                    "spine": t.spine,
+                    "time": t.time,
+                    "tables": [
+                        {
+                            "table": table.table,
+                            "key": list(table.key),
+                            "time": table.time,
+                            "columns": list(table.columns),
+                        }
+                        for table in t.tables
+                    ],
+                }
+                for t in record.training_sets
+            ],
+            inputs_json=dict(inputs),
+            restricted_json=list(restricted),
+            params_json=dict(record.params),
+            metrics_json=dict(record.metrics),
+            created_at=now,
+            tracking_due=True,
+        )
+        self._session.add(model)
+        task_run = self._session.get(TaskRun, bound.task_run_id)
+        assert task_run is not None  # nosec B101 -- the bound attempt is running
+        # Queued with the version, so that no stop, lost lease or crash of the worker after the
+        # commit leaves a version that is never profiled (#341).
+        self._session.add_all(
+            mark_training_due(
+                self._session,
+                model,
+                task_run=task_run,
+                principal_id=p.id,
+                reads=training_reads(model),
+                now=now,
             )
         )
         AuditService(self._session).record(

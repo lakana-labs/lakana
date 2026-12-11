@@ -46,7 +46,7 @@ from lakana_core.projects.dag import build_graph
 from lakana_core.projects.deploys import DeployService
 from lakana_core.projects.diff import DeployDiff
 from lakana_core.projects.frontmatter import AssetMetadata
-from lakana_core.projects.manifest import build_manifest
+from lakana_core.projects.manifest import build_manifest, entry_scoring_sets
 from lakana_core.projects.model import TargetInfo
 from lakana_core.projects.point_in_time import FeatureJoin
 from lakana_core.projects.project_config import AbTestConfig, ResolvedProjectConfig
@@ -175,6 +175,36 @@ def test_a_scoring_set_takes_the_producers_feature_tables() -> None:
     assert _SCORED.tables() == ("gold.c", "gold.f")
     with_time = _resolve(_scorer(time="as_of"))[0][0]
     assert with_time.time == "as_of"
+
+
+def test_scoring_set_drift_false_is_recorded_and_parity_holds() -> None:
+    """`scoring_set(drift=False)` resolves, is written as ``drift: false`` and read back.
+
+    The SDK's and deploy's readings of the call are pinned alike in
+    `lakana-worker/tests/test_discovery_harness_parity.py`.
+    """
+    scorer = _scorer()
+    off = dataclasses.replace(
+        scorer, scoring_sets=(("rows", ScoringSetDecl("gold.c", "model", None, drift=False)),)
+    )
+    (resolved,), problems = _resolve(off)
+    assert problems == []
+    assert resolved == dataclasses.replace(_SCORED, drift=False)
+    assets = [_model(), off, dataclasses.replace(scorer, table="gold.on", path="assets/on.py")]
+    manifest = build_manifest(
+        assets,
+        build_graph(assets),
+        ResolvedProjectConfig(),
+        training_sets={"gold.m": (_TRAINED,)},
+        scoring_sets={"gold.scores": (resolved,), "gold.on": (_SCORED,)},
+    )
+    entries = {entry["table"]: entry for entry in manifest["assets"]}
+    assert entries["gold.scores"]["scoring_sets"]["rows"]["drift"] is False
+    assert "drift" not in entries["gold.on"]["scoring_sets"]["rows"]
+    assert entry_scoring_sets(entries["gold.scores"]) == {"rows": resolved}
+    assert entry_scoring_sets(entries["gold.on"]) == {"rows": _SCORED}
+    damaged = {**entries["gold.scores"]["scoring_sets"]["rows"], "drift": True}
+    assert entry_scoring_sets({**entries["gold.scores"], "scoring_sets": {"rows": damaged}}) is None
 
 
 @pytest.mark.parametrize(

@@ -83,7 +83,7 @@ test("an administrator sees the job's facts, starts a run that stays queued with
   await openJob(page, address);
   await expect(
     page.getByText(
-      `Notifies on failure, recovery, column changes and health signals · Slack · via secret ${JOB.secret}`,
+      `Notifies on failure, recovery, column changes, health signals and model drift · Slack · via secret ${JOB.secret}`,
     ),
   ).toBeVisible();
   await expect(page.getByText(/^daily 02:00 Europe\/Berlin · next run /)).toBeVisible();
@@ -154,9 +154,12 @@ test("a reader of the environment sees the job with no control and no secret's n
 
   await openJob(page, address);
   await expect(
-    page.getByText("Notifies on failure, recovery, column changes and health signals · Slack", {
-      exact: true,
-    }),
+    page.getByText(
+      "Notifies on failure, recovery, column changes, health signals and model drift · Slack",
+      {
+        exact: true,
+      },
+    ),
   ).toBeVisible();
   await expect(page.getByText(JOB.secret)).toHaveCount(0);
   await expect(page.getByText(/^daily 02:00 Europe\/Berlin · next run /)).toBeVisible();

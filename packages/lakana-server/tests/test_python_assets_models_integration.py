@@ -14,6 +14,7 @@ import json
 import re
 import threading
 import time
+import uuid
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass, replace
 from datetime import timedelta
@@ -43,6 +44,7 @@ from lakana_core.models import (
     AuditEventType,
     Environment,
     LineageEdge,
+    MlDriftResult,
     Namespace,
     Table,
 )
@@ -1675,3 +1677,118 @@ def test_promotion_is_a_deploy(stack: Stack, shadowed: _Shadowed) -> None:
         ("moved", 1, 2, promoted),
         ("set", None, 1, shadowed.commit),
     ]
+
+
+_DRIFT_SPINE = """\
+/* lakana
+description: Two hundred customers at one moment, and whether each churned.
+kind: fact
+grain: One row per customer and moment.
+key: [customer_id, as_of]
+time: as_of
+*/
+SELECT 'C-' || i AS customer_id, DATE '2026-01-10' AS as_of, i % 2 = 0 AS churned
+FROM range(200) AS t(i)
+"""
+
+
+def _drift_revenue(expression: str) -> str:
+    """Write a feature table of 200 customers' revenue, computed from each customer's number.
+
+    Parameters
+    ----------
+    expression
+        The revenue, in SQL, of the customer's number ``i``.
+
+    Returns
+    -------
+    str
+        The asset's SQL, known the day before the spine's moment.
+    """
+    return (
+        "/* lakana\ndescription: Each customer's revenue.\nkind: feature\n"
+        "grain: One row per customer.\nkey: customer_id\ntime: known_at\n*/\n"
+        f"SELECT 'C-' || i AS customer_id, TIMESTAMP '2026-01-09' AS known_at, "
+        f"CAST({expression} AS DOUBLE) AS revenue FROM range(200) AS t(i)\n"
+    )
+
+
+_DRIFT_SCORES = _SHADOW_SCORES.replace("shadow_scores", "drift_scores").replace(
+    "    predictions=lakana.prediction_columns(),\n",
+    '    predictions=lakana.prediction_columns(),\n    drift={"columns": ["score"]},\n',
+)
+"""The shadow-scoring asset, watching its `score` for drift."""
+
+
+def _drift(stack: Stack, run_id: str) -> dict[tuple[str, str, int, str | None], str]:
+    """Read one run's drift results.
+
+    Parameters
+    ----------
+    stack
+        The stack.
+    run_id
+        The run.
+
+    Returns
+    -------
+    dict
+        Each result's state by its kind, column, version and pointer.
+    """
+    with Session(stack.db) as session:
+        results = session.scalars(
+            select(MlDriftResult).where(MlDriftResult.run_id == uuid.UUID(run_id))
+        ).all()
+        return {(r.kind, r.column_name, r.version, r.pointer): r.state for r in results}
+
+
+@pytest.mark.integration
+def test_a_shifted_scoring_set_raises_feature_and_prediction_drift(
+    stack: Stack, wheelhouse: Path
+) -> None:
+    """Each version is judged against its training data and its first run's predictions."""
+    files = {
+        path.relative_to(TRAINING_SET_EXAMPLE).as_posix(): path.read_text()
+        for path in sorted((TRAINING_SET_EXAMPLE / "assets").rglob("*"))
+        if path.is_file()
+    }
+    files["assets/gold/churn_spine.sql"] = _DRIFT_SPINE
+    files["assets/gold/customer_revenue.sql"] = _drift_revenue("i")
+    files["assets/gold/churn_model.py"] = _CHURN_MODEL
+    project = deploy_project(stack, wheelhouse, files, config=_LOAD_PICKLE)
+    admin, env, repo = stack.admin, project.environment, project.repository
+    for _ in range(2):
+        stack.succeed(env, admin.runs.start(env, repo).id)
+    config = _pointers(env, "{champion: 1, challenger: 2}")
+    _redeploy(stack, project, {"assets/gold/drift_scores.py": _DRIFT_SCORES}, config)
+
+    first = admin.runs.start(env, repo, select=["gold.drift_scores"]).id
+    stack.succeed(env, first)
+    assert _drift(stack, first) == {
+        ("feature", "revenue", 1, "champion"): "ok",
+        ("feature", "revenue", 2, "challenger"): "ok",
+        ("prediction", "score", 1, "champion"): "no_history",
+        ("prediction", "score", 2, "challenger"): "no_history",
+    }
+
+    shifted = {"assets/gold/customer_revenue.sql": _drift_revenue("10000 + i * 10")}
+    _redeploy(stack, project, shifted, config)
+    run = admin.runs.start(env, repo, select=["gold.customer_revenue", "gold.drift_scores"]).id
+    stack.succeed(env, run)
+    assert _drift(stack, run) == {
+        ("feature", "revenue", 1, "champion"): "fired",
+        ("feature", "revenue", 2, "challenger"): "fired",
+        ("prediction", "score", 1, "champion"): "fired",
+        ("prediction", "score", 2, "challenger"): "fired",
+    }
+    revenue = admin.tables.get(env, "gold.customer_revenue").snapshot_id
+    scores = admin.tables.get(env, "gold.drift_scores").snapshot_id
+    with Session(stack.db) as session:
+        snapshots = {
+            (r.kind, r.version): r.snapshots
+            for r in session.scalars(
+                select(MlDriftResult).where(MlDriftResult.run_id == uuid.UUID(run))
+            )
+        }
+    assert snapshots["prediction", 1] == {"gold.drift_scores": scores}
+    assert snapshots["feature", 2]["gold.customer_revenue"] == revenue

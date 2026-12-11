@@ -121,7 +121,7 @@ Press **Send a test** to try again.
 
 `lakana job show daily_bronze --env dev` has a line `notify`: the format, the events the job
 receives and the name of the secret that holds the webhook, for example `slack, on failed,
-recovered, columns_changed, health; via secret team-alerts`. A job without a `notify:` in the
+recovered, columns_changed, health, drift; via secret team-alerts`. A job without a `notify:` in the
 environment shows `none`. With `--output json` the `notify` object has the keys `format`, `events`
 and `secret`; the same job also reports the `commit_sha` that is deployed and a `source_url` that
 points at `lakana.yaml` at that commit on the repository's git host (empty for a host Lakana does
@@ -153,7 +153,8 @@ with the values of a test project:
 {"command":"lakana runs show 11111111-2222-3333-4444-555555555555 --env prod","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","delivery_id":"99999999-8888-7777-6666-555555555555","environment":"prod","event":"failed","failed_checks":["silver.clean/no_nulls"],"failed_tasks":["silver.clean"],"finished_at":"2026-10-14T06:05:00+00:00","job":"daily","repository":"analytics","run_id":"11111111-2222-3333-4444-555555555555","status":"failed","trigger":"schedule","version":1}
 ```
 
-`event` is `failed`, `recovered`, `columns_changed`, `health` or, from `notify-test`, `test`.
+`event` is `failed`, `recovered`, `columns_changed`, `health`, `drift` or, from `notify-test`,
+`test`.
 
 A `health` message has no run, so its `run_id`, `commit`, `trigger` and `status` are empty
 (`failed_tasks` and `failed_checks` are empty lists), and its `finished_at` is when the signal was
@@ -166,6 +167,14 @@ repository, ``Details: `lakana table health silver.orders --env prod` `` and the
 table with a row filter, or a `null_rate` or `range` signal of a table with a column mask, the alert
 leaves out the usual band and the new value, because nobody can ask whether a policy applies to
 whoever reads the channel; `lakana table health` shows them to those who may see them.
+
+A `drift` message is about a scoring run, so its `run_id` is set; its `commit`, `trigger` and
+`status` are empty, and its `finished_at` is when the run's data was judged. Four keys are added:
+`model`, `version` (a number), `pointer` (the pointer the run read the version by, or `null`) and
+`alert`. Its `command` is ``lakana model drift list MODEL --env ENV --run RUN``. In **slack** and
+**teams** it has the title ``Lakana: model `gold.churn_model` needs a look in `prod` ``, the alert,
+the job and repository, the command and the delivery id. The alert leaves out the values for a
+version trained on a table a policy restricted, and for a column profiled as counts only.
 
 A failed reference check, the `ref_<column>` check Lakana generates from a `references:` entry in
 an asset's header, is never named in a message: whether it failed, and how many rows it found, says
@@ -225,6 +234,11 @@ webhook request is received"), not the older Office 365 connector.
   the table, the alert and `lakana table health TABLE --env ENV` instead of a run; a signal that
   keeps firing sends one message. Which signals, and when an alert leaves its values out:
   [Table health](../reference/table-health.md#notifications).
+- **`drift`:** a model's features or predictions in a scoring run moved from its training data or
+  its earlier runs, and the job builds the scoring asset (its selection holds it). It names the
+  model, the version, the pointer, the run and the alert; a column that keeps drifting sends one
+  message. It is sent after the run, so the notifications of the run (below) do not list it. Which
+  columns, and when an alert leaves its values out: [Models](../reference/models.md#drift).
 - **Nothing:** an ad-hoc `lakana run` (it has no job), a job whose version had no `notify:`, and a
   scheduled start that never becomes a run (it was dropped, or the environment has no run
   principal bound): a team that relies on `notify:` hears nothing when a job never starts. The

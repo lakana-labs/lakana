@@ -1353,6 +1353,58 @@ claim, so the sweep (`drift_sweep.sweep_drift`, 50 markers and 300 s per sweep) 
 deploy that changes or drops `reference:` clears the flags (`forget_references`), and so does
 removing the asset or undeploying its repository (`model_metadata.clear_health_effects`).
 
+**Model drift (PR D).** A model's profiles are read as the run's principal, never as the
+platform: `lakana_worker/model_drift_phase.py` rewrites the worker's own SQL (the training set's
+or scoring set's `point_in_time_sql`, or a quoted ``SELECT *`` of the prediction table) through
+`pipeline.prepare_pinned_read`, which expands views and authorizes, resolves and applies the row
+filters and column masks of every base table as for any query of that principal, at the snapshots
+the attempt's own reads recorded (`QueryRun.read_snapshots` of the task token's claim whose
+`sql_text` equals that SQL) or the prediction write made; a table the pins do not name, or a
+snapshot no longer the current one or its ancestor, is refused (`_pinned_snapshot`;
+`test_a_pinned_read_reads_only_a_recorded_snapshot_still_in_the_history`). A principal that is
+gone or deactivated reads nothing. The read is not a query run and is not audited as one. An
+external table has no snapshots, so it is read as it is when the profile runs. Task code supplies
+no profile and no SQL: a training marker's SQL is `queue.training_reads`, built in the version's
+commit from the record's training sets, which `commit_model` has checked against the deployed
+ones and their read columns; scoring and prediction markers are built by the worker from its
+prepared attempt (`python_tasks._model_marks`). A model record with a `profile` key is refused
+as an unknown field (`test_task_code_cannot_supply_a_profile`). The
+scoring time of a prediction read is a bound variable (`getvariable`), and every name is quoted.
+
+**Values a policy restricts (D11).** Per table, failing closed, judged on the base tables read:
+`restricted_json`, `QueryRun.restricted_tables` and `PinnedRead.restricted` name base tables, so
+each feature's declared source (feature table or spine, possibly a view) is resolved at profile
+time to itself and every table behind it with `identity.task_tokens.tables_behind`, the reach a
+task token's reads are bound by (`queue.tables_behind_each`). A feature counts only when one of
+those tables was restricted for the training reads, the task's scoring read or the profile read,
+when its reach was cut at `MAX_TABLES_BEHIND`, or when `training_json` is unreadable
+(`queue.features_of`), so no value of it is stored. Real masks and row filters, on the table and
+behind a view, are pinned by
+`test_a_policy_on_the_table_or_behind_a_view_counts_its_features_only`; a prediction table restricted for the
+principal is counted only, whole. A `drift` message (`payload.facts_for_drift`) names no value and
+no segment when the version's `restricted_json` is not empty, when the column was profiled counts
+only, and when the profile is gone or unreadable (`drift.notify.values_withheld`;
+`test_a_restricted_versions_message_is_value_free`); the value-free messages of one column's
+segments collapse into one. It goes only to the `notify:` of the jobs that build the scoring
+asset, like `health`. `ml_drift_results` have no read route in this PR; PR E adds them under
+`READ_TABLE` on the model.
+
+**Never fails a run, never lost.** Training markers are added in the version's commit
+(`MlModelService._add_record`), so a stop, a lost lease or a crash after it loses none.
+`ModelMarks` runs inside `record_attempt`'s transaction (`tasks._finish`), in a savepoint that
+rolls back and logs any error (`test_queueing_a_models_profiles_never_raises`): the scoring and
+prediction markers commit with the success or not at all
+(`test_a_worker_that_dies_after_the_outcome_leaves_the_marks_to_the_sweep`); an attempt whose
+outcome is dropped is retried and queues them then. The memory stop records attempts itself and
+queues no marks, and needs none: marks come only from Python tasks, which have no write run, so
+`record_attempt`'s `on_committed` never turns their stopped attempt into a success; it is a
+failure and the retry queues them (`test_a_stopping_worker_queues_no_marks_and_its_retry_does`). The profiles follow the table markers'
+attempts, claims and sweep. Results are filed per scoring asset (`table_id`) and scoring set, and
+a prediction column is compared only with the same asset's runs. Retention:
+`health_sweep._delete_old_model_drift` deletes results and scoring and prediction profiles past
+`LAKANA_HEALTH__RETENTION_DAYS`, keeping each version's first and newest prediction profile per
+prediction table and segment; training profiles go with their version (FK cascade).
+
 ## Search: what a result may reveal
 
 `GET .../environments/{env}/search` (`catalog/search.py`, `CatalogSearch`) ranks candidates in one SQL
