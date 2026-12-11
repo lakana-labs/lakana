@@ -125,7 +125,12 @@ also have a pinned list in a test.
     their import path, or `data class X` for one without), each with its parameters (name, kind,
     whether required, default) or fields, and the deprecation marker. A documented class that is
     no data class and has its own constructor (`lakana.Model`) has the constructor's parameters
-    and an item per attribute the constructor sets (`lakana.Model.pointer`).
+    and an item per attribute the constructor sets (`lakana.Model.pointer`). The documented
+    modules `lakana.ml` and `lakana.ingest`'s `connections`, `files`, `rest` and `sql`
+    (`DOCUMENTED_MODULES` in `scripts/reference/sdk.py`) add every function and class their
+    `__all__` lists, by its full name (`lakana.ingest.files.read`); a name the package exports
+    too is an `alias` of the export (`lakana.ml.log_metrics`). A documented module without
+    `__all__` fails the generator; `lakana init` templates stay in `cli.json` by name only.
   - `cli.json`: every command, hidden aliases included (`lakana runs list`), with its arguments
     (required, default, `repeatable`, allowed values) and its options (every spelling, required,
     default, allowed values, `flag`, `repeatable`, hidden, deprecated), and each exit code of
@@ -136,7 +141,8 @@ also have a pinned list in a test.
   - `project-files.json`: every key of `lakana.yaml`, an asset's header, a check's header, a
     translation and a glossary file, from the JSON schema of the model that reads it
     (`lakana.yaml:jobs.*.schedule`: types, required, default, values, bounds, pattern), and the
-    keys and fixed values of the access file, read from `lakana_core.access.file`'s own lists. A
+    keys and fixed values of the access file, read from `lakana_core.access.file`'s public lists
+    (`TOP_KEYS`, `GRANT_KEYS`, `POLICY_KINDS`, `SUBJECT_PREFIXES`, …), the ones its reader uses. A
     key in `DEPRECATED_KEYS` carries a `deprecated` marker; a path no model reads fails the
     generator by name.
 

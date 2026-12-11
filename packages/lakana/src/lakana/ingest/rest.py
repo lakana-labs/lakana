@@ -47,6 +47,8 @@ from lakana.ingest._errors import (
 from lakana.ingest._formats import MAX_NESTING, nested_deeper
 from lakana.ingest.files import DEFAULT_MAX_BYTES, DEFAULT_MAX_ROWS, _positive
 
+__all__ = ["Cursor", "NextLink", "PageNumber", "read"]
+
 if TYPE_CHECKING:
     import httpx
     import pyarrow as pa

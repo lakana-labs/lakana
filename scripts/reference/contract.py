@@ -30,6 +30,7 @@ from typer.core import TyperArgument, TyperGroup, TyperOption
 
 from lakana._deprecation import DEPRECATED_ATTR
 from scripts.reference.sdk import (
+    DOCUMENTED_MODULES,
     SdkApi,
     fields_of,
     import_path,
@@ -297,9 +298,12 @@ def sdk_items(api: SdkApi, package: str, client_cls: type) -> dict[str, Item]:
     Returns
     -------
     dict of str to dict
-        Every exported name as ``lakana.X``; the client's attributes, members and resources as
-        ``lakana.Client.x``, a resource's methods as ``lakana.Client.tables.get``; every data
-        class by its import path, or as ``data class X`` when it has none, with its members.
+        Every exported name as ``lakana.X``; every function and class of a documented module by
+        its full name (``lakana.ingest.files.read``), and one the package exports as an
+        ``alias`` of the export (``lakana.ml.log_metrics``); the client's attributes, members
+        and resources as ``lakana.Client.x``, a resource's methods as
+        ``lakana.Client.tables.get``; every data class by its import path, or as
+        ``data class X`` when it has none, with its members.
     """
     items: dict[str, Item] = {}
     client = next(f"{package}.{name}" for name, obj in api.exported if obj is client_cls)
@@ -322,6 +326,14 @@ def sdk_items(api: SdkApi, package: str, client_cls: type) -> dict[str, Item]:
             )
         elif not isinstance(obj, type):
             items[key] = {"kind": "value"}
+    for path, func in api.module_functions:
+        items[path] = _deprecated(
+            {"kind": "function", "parameters": _parameters(func, bound=False)}, func
+        )
+    for path, cls in api.module_classes:
+        items |= _class_items(path, cls)
+    for path, name in api.module_aliases:
+        items[path] = {"kind": "alias", "of": name}
     for attribute in api.attributes:
         items[f"{client}.{attribute.name}"] = {"kind": "attribute"}
     items |= _member_items(client, client_cls)
@@ -704,30 +716,29 @@ def access_file_items() -> dict[str, Item]:
         reader allows where it allows a fixed list.
     """
     from lakana_core.access import file as access
-    from lakana_core.access.model import SUBJECT_KINDS
     from lakana_core.auth import Action
     from lakana_core.grants.roles import Role
 
     root = "access file:"
-    items: dict[str, Item] = {f"{root}{key}": {} for key in access._TOP_KEYS}
+    items: dict[str, Item] = {f"{root}{key}": {} for key in access.TOP_KEYS}
     items[f"{root}version"] = {"values": [1]}
     items[f"{root}manages[]"] = {}
     items[f"{root}groups.*"] = {}
     items[f"{root}groups.*.members"] = {}
     items[f"{root}groups.*.members[]"] = {}
     items[f"{root}service_accounts[]"] = {}
-    for key in access._GRANT_KEYS:
+    for key in access.GRANT_KEYS:
         items[f"{root}grants[].{key}"] = {}
     items[f"{root}grants[].role"] = {"values": [role.value for role in Role]}
     items[f"{root}grants[].action"] = {"values": [action.value for action in Action]}
-    for key in (*access._ROW_FILTER_KEYS, *access._COLUMN_MASK_KEYS):
+    for key in (*access.ROW_FILTER_KEYS, *access.COLUMN_MASK_KEYS):
         items[f"{root}policies[].{key}"] = {}
-    items[f"{root}policies[].kind"] = {"values": ["row_filter", "column_mask"]}
-    for key in access._CI_KEYS:
+    items[f"{root}policies[].kind"] = {"values": list(access.POLICY_KINDS)}
+    for key in access.CI_KEYS:
         items[f"{root}ci_trust[].{key}"] = {}
-    items[f"{root}ci_trust[].kinds[]"] = {"values": list(access._CI_KINDS)}
+    items[f"{root}ci_trust[].kinds[]"] = {"values": list(access.CI_KINDS)}
     for key in (f"{root}grants[].to", f"{root}policies[].to"):
-        items[key] = {"values": [f"{kind}:NAME" for kind in SUBJECT_KINDS]}
+        items[key] = {"values": [f"{prefix}NAME" for prefix in access.SUBJECT_PREFIXES]}
     return items
 
 
@@ -809,7 +820,7 @@ def real_snapshot(surface: str) -> str:
         import lakana
         from lakana.client import Client
 
-        api = sdk_api(lakana, Client, "lakana.resources")
+        api = sdk_api(lakana, Client, "lakana.resources", DOCUMENTED_MODULES)
         return render_snapshot(surface, sdk_items(api, "lakana", Client))
     if surface == "cli":
         from lakana.cli.app import EXIT_CODES, build_app

@@ -975,6 +975,8 @@ The code is a stable string; the sentences may be reworded. A newer server may s
 
 Import: `lakana.Feature`
 
+Also `lakana.ml.Feature`.
+
 One feature of a model: a column it was trained on.
 
 | Field | Type | Description |
@@ -1495,6 +1497,8 @@ A freshly minted task token, shown here exactly once.
 ## `Model`
 
 Import: `lakana.Model`
+
+Also `lakana.ml.Model`.
 
 A trained model, as an asset declared ``@asset(output="model")`` returns it.
 

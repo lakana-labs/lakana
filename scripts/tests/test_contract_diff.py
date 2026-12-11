@@ -444,6 +444,20 @@ def test_a_changed_kind_or_base_is_breaking() -> None:
     ) == ["E: base lakana.A is now Exception"]
 
 
+def test_an_alias_removed_retargeted_or_turned_into_a_function_is_breaking() -> None:
+    """``lakana.ml.log_metrics`` names ``lakana.log_metrics``; a caller relies on that."""
+    alias = {"kind": "alias", "of": "lakana.log_metrics"}
+    key = "lakana.ml.log_metrics"
+    assert _breaking({key: alias}, {}) == [f"{key}: removed"]
+    retargeted = {"kind": "alias", "of": "lakana.log_params"}
+    assert _breaking({key: alias}, {key: retargeted}) == [
+        f"{key}: of lakana.log_metrics is now lakana.log_params"
+    ]
+    function = {"kind": "function", "parameters": []}
+    assert _breaking({key: alias}, {key: function}) == [f"{key}: kind alias is now function"]
+    assert compare(_doc({key: alias}), _doc({key: dict(alias)})) == []
+
+
 def test_a_deprecation_is_additive() -> None:
     """Marking a name deprecated changes no call."""
     marker = {"since": "2026-12-07", "removed_in": "1.0.0", "instead": "y"}
