@@ -51,7 +51,7 @@ from itertools import accumulate
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -342,6 +342,13 @@ AB_TEST_DAMAGED = (
     "deploy the repository that trains the model again"
 )
 """Why a split task whose test's stored arms do not read fails (code changed)."""
+AB_ACTS_ON_ARM = (
+    "{asset} acts on `{pointer}` of {name}, which is an arm of A/B test `{test}` in {env}, so "
+    "the entities outside the test have no other pointer to be acted on with; set act= on input "
+    '{parameter!r} to the pointer they are acted on with, such as act="champion", or remove '
+    "split="
+)
+"""Why a split task that acts on one of its test's arms fails (code changed)."""
 MAX_AB_ARMS = 16
 """The most arms a stored A/B test may have: a model has at most 16 pointers."""
 MAX_AB_SHARE = 5000
@@ -839,7 +846,7 @@ def _group_sizes(
     callable or None
         Writes one `MlAbTestRun` per arm in the recording's session; `None` when the task splits
         by no test or reports no sizes, and, with a log line, when they name another test or an
-        arm the test does not have.
+        arm the test does not have, or count more rows than the attempt reports writing.
     """
     sizes = outcome.ab_sizes
     predictions = prepared.predictions
@@ -853,15 +860,23 @@ def _group_sizes(
             claimed.task_run_id,
         )
         return None
+    if outcome.rows is None or sum(rows for _, _, rows in sizes.arms) > outcome.rows:
+        logger.warning(
+            "Task run %s reports A/B group sizes of more rows than it wrote; dropped.",
+            claimed.task_run_id,
+        )
+        return None
 
     def store(session: Session) -> None:
-        """Write the sizes.
+        """Write the sizes, in place of any an earlier recording of the task run wrote.
 
         Parameters
         ----------
         session
             The session of `record_attempt`.
         """
+        # One success per task run; a recording that is tried again must not meet its own rows.
+        session.execute(delete(MlAbTestRun).where(MlAbTestRun.task_run_id == claimed.task_run_id))
         now = db_now(session)
         for arm, entities, rows in sizes.arms:
             session.add(
@@ -912,6 +927,7 @@ def _stored_arms(value: object) -> dict[str, int] | None:
 def _resolve_split(
     session: Session,
     *,
+    asset: str,
     environment: str,
     run: Run,
     inputs: Mapping[str, str],
@@ -928,6 +944,8 @@ def _resolve_split(
     ----------
     session
         The supervisor's session.
+    asset
+        The asset's name, for the messages.
     environment
         Environment name.
     run
@@ -952,7 +970,8 @@ def _resolve_split(
     ------
     TaskFailure
         Permanent: `ARM_NOT_SET` (upstream missing) for an arm whose pointer did not stand,
-        `AB_TEST_DAMAGED` (code changed) for arms that do not read, and the failures of
+        `AB_TEST_DAMAGED` (code changed) for arms that do not read, `AB_ACTS_ON_ARM` (code
+        changed) for an input whose act pointer is an arm, and the failures of
         `_pointed_record` for the arm's version.
     """
     found: dict[str, SplitPlan] = {}
@@ -973,6 +992,20 @@ def _resolve_split(
                 FailureCode.CODE_CHANGED,
             )
         named = list(pointed[parameter])
+        acted = next((item.pointer for item in named if item.act), None)
+        if acted in arms:
+            raise TaskFailure(
+                FailureKind.PERMANENT,
+                AB_ACTS_ON_ARM.format(
+                    asset=asset,
+                    pointer=acted,
+                    name=name,
+                    test=test.name,
+                    env=environment,
+                    parameter=parameter,
+                ),
+                FailureCode.CODE_CHANGED,
+            )
         for arm in sorted(arms):
             if any(item.pointer == arm for item in named):
                 continue
@@ -2144,6 +2177,7 @@ class PythonRuntime:
             error_type: str | None = None,
             failure_connection: str | None = None,
             drift_marks: Callable[[Session], None] | None = None,
+            group_sizes: Callable[[Session], None] | None = None,
         ) -> TaskOutcome:
             """Build the outcome, with the output captured so far.
 
@@ -2177,6 +2211,8 @@ class PythonRuntime:
                 The declared connection the failure concerns.
             drift_marks
                 Queues a successful attempt's model drift profiles (`_model_marks`).
+            group_sizes
+                Stores a successful attempt's A/B group sizes (`_group_sizes`).
 
             Returns
             -------
@@ -2202,6 +2238,7 @@ class PythonRuntime:
                 failure_connection=failure_connection,
                 wrote_nothing=wrote_nothing,
                 drift_marks=drift_marks,
+                group_sizes=group_sizes,
             )
 
         try:
@@ -2575,7 +2612,7 @@ class PythonRuntime:
                         else None
                     ),
                     drift_marks=_model_marks(claimed, prepared, snapshot_id=after.snapshot_id),
-                    in_transaction=_group_sizes(claimed, prepared, outcome, after.table_id),
+                    group_sizes=_group_sizes(claimed, prepared, outcome, after.table_id),
                 )
             if after == before and nothing_new:
                 # Nothing new since the last run: an append, merge or history write that writes
@@ -2913,6 +2950,7 @@ class PythonRuntime:
         )
         split = _resolve_split(
             session,
+            asset=claimed.asset,
             environment=env.name,
             run=run,
             inputs=inputs,
