@@ -10,7 +10,6 @@ you by the server: a table you may not read is not named.
 
 from __future__ import annotations
 
-import builtins
 import dataclasses
 import os
 from collections.abc import Iterator, Mapping
@@ -34,12 +33,14 @@ from lakana._models import (
 )
 from lakana._routes import ROUTES
 from lakana.errors import InvalidResponse
+from lakana.resources._model_json import _maybe_number, _maybe_text, _number, _page, _text
 from lakana.resources.artifacts import (
     Artifacts,
     _object,
     _require_version,
     version_from_json,
 )
+from lakana.resources.model_ab_tests import ModelAbTests
 from lakana.resources.model_drift import (
     ModelDrift,
     drift_summary_from_json,
@@ -83,68 +84,6 @@ def model_from_json(data: object) -> ModelInfo:
         )
     except (AssertionError, AttributeError, KeyError, TypeError, ValueError):
         raise InvalidResponse(_ODD.format(what="a model")) from None
-
-
-def _number(value: object) -> int:
-    """Check a version number the server sent.
-
-    Parameters
-    ----------
-    value
-        The decoded value.
-
-    Returns
-    -------
-    int
-        `value`.
-
-    Raises
-    ------
-    TypeError
-        If it is not a whole number (a boolean is none).
-    """
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(value)
-    return value
-
-
-def _maybe_number(value: object) -> int | None:
-    """Check a version number the server sent, or its absence.
-
-    Parameters
-    ----------
-    value
-        The decoded value.
-
-    Returns
-    -------
-    int or None
-        `value`.
-    """
-    return None if value is None else _number(value)
-
-
-def _maybe_text(value: object) -> str | None:
-    """Check a text the server sent, or its absence.
-
-    Parameters
-    ----------
-    value
-        The decoded value.
-
-    Returns
-    -------
-    str or None
-        `value`.
-
-    Raises
-    ------
-    TypeError
-        If it is neither text nor null.
-    """
-    if value is None or isinstance(value, str):
-        return value
-    raise TypeError(value)
 
 
 def pointer_from_json(data: object) -> ModelPointer:
@@ -299,59 +238,6 @@ def model_version_from_json(data: dict[str, Any]) -> ModelVersion:
         )
     except (KeyError, TypeError, ValueError, AttributeError):
         raise InvalidResponse(_ODD.format(what="a model version")) from None
-
-
-def _text(value: object) -> str:
-    """Check a name the server sent.
-
-    Parameters
-    ----------
-    value
-        The decoded value.
-
-    Returns
-    -------
-    str
-        `value`.
-
-    Raises
-    ------
-    TypeError
-        If it is not text.
-    """
-    if not isinstance(value, str):
-        raise TypeError(value)
-    return value
-
-
-def _page(response: Any, what: str) -> tuple[builtins.list[Any], str | None]:  # ruff: ignore[any-type]
-    """Read the items and the next cursor of a page the server answered.
-
-    Parameters
-    ----------
-    response
-        The `httpx.Response`.
-    what
-        What the page lists, for the error message.
-
-    Returns
-    -------
-    tuple
-        The items, still JSON, and the next cursor (`None` on the last page).
-
-    Raises
-    ------
-    InvalidResponse
-        If the answer is not ``{items: [...], next_cursor: str | null}``.
-    """
-    body = _object(response, what)
-    items = body.get("items")
-    next_cursor = body.get("next_cursor")
-    if not isinstance(items, builtins.list) or not (
-        next_cursor is None or isinstance(next_cursor, str)
-    ):
-        raise InvalidResponse(_ODD.format(what=what))
-    return items, next_cursor
 
 
 class ModelVersions:
@@ -776,6 +662,7 @@ class Models:
         self.pointers = ModelPointers(transport, artifacts)
         """Each method takes the environment, then the model's name."""
         self.drift = ModelDrift(transport, artifacts)
+        self.ab_tests = ModelAbTests(transport, artifacts)
         """Each method takes the environment, then the model's name."""
 
     # jscpd:ignore-start

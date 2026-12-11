@@ -5985,6 +5985,268 @@ class ModelPointerMovePage:
         return len(self.items)
 
 
+@dataclass(frozen=True, kw_only=True)
+class AbTestArmSize:
+    """How many entities and rows one scoring run acted on in one arm, in one prediction table.
+
+    Parameters
+    ----------
+    arm
+        The arm's pointer: an arm of the test, or the pointer the scoring asset acts on.
+    table
+        The prediction table's dotted name.
+    entities
+        The distinct keys of the arm's acted-on rows.
+    rows
+        The arm's acted-on rows: more than `entities` when an entity has a row per horizon.
+    """
+
+    arm: str
+    table: str
+    entities: int
+    rows: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class AbTestSizes:
+    """The group sizes of the newest scoring run of an A/B test that you may see.
+
+    Parameters
+    ----------
+    run_id
+        The run; `None` for a task token.
+    recorded_at
+        When the worker recorded it, ISO 8601.
+    arms
+        Each arm of each prediction table you may read, by table and arm.
+    """
+
+    run_id: str | None
+    recorded_at: str
+    arms: list[AbTestArmSize]
+
+
+@dataclass(frozen=True, kw_only=True)
+class AbTest:
+    """An A/B test of a model in one environment.
+
+    Parameters
+    ----------
+    name
+        The test's name.
+    status
+        ``running`` or ``ended``; an open list, so a value this release does not know is kept
+        as it came.
+    arms
+        Its arms now, or when it ended: pointer → share in basis points (``1000`` is 10 %).
+        Every other entity goes to the pointer a scoring asset acts on.
+    started_at
+        When the deploy that first started it ran, ISO 8601; a change of share or a resume
+        keeps it.
+    started_commit
+        That deploy's commit.
+    started_by
+        Who ran it; `None` once that principal is deleted, and for a task token.
+    ended_at
+        When it ended; `None` while it runs.
+    sizes
+        The group sizes of the newest scoring run that wrote a prediction table you may read;
+        `None` when there is none.
+    hidden_tables
+        How many prediction tables of the test you may not read: their sizes are left out.
+    """
+
+    name: str
+    status: str
+    arms: dict[str, int]
+    started_at: str
+    started_commit: str
+    started_by: str | None = None
+    ended_at: str | None = None
+    sizes: AbTestSizes | None = None
+    hidden_tables: int = 0
+
+
+@dataclass(frozen=True, kw_only=True)
+class AbTestHistoryEntry:
+    """One change of an A/B test: a deploy that started, changed, ended or resumed it.
+
+    Parameters
+    ----------
+    change
+        ``started``, ``share_changed``, ``ended`` or ``resumed``; an open list, so a value this
+        release does not know is kept as it came.
+    before
+        Its arms before: pointer → share in basis points; `None` when it did not stand.
+    after
+        Its arms after; `None` when it ended.
+    moved_share
+        The share of entities, in basis points, whose arm the change moved.
+    at
+        When the deploy ran, ISO 8601.
+    commit_sha
+        Its commit; `None` for an undeploy, and for an ending whose project version is gone.
+    deployed_by
+        Who ran it; `None` once that principal is deleted, and for a task token.
+    """
+
+    change: str
+    before: dict[str, int] | None
+    after: dict[str, int] | None
+    moved_share: int
+    at: str
+    commit_sha: str | None = None
+    deployed_by: str | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class AbTestRun:
+    """The size of one arm of one scoring run of an A/B test, in one prediction table.
+
+    Parameters
+    ----------
+    run_id
+        The run; `None` for a task token.
+    recorded_at
+        When the worker recorded it, ISO 8601.
+    table
+        The prediction table's dotted name.
+    arm
+        The arm's pointer.
+    entities
+        The distinct keys of the arm's acted-on rows.
+    rows
+        The arm's acted-on rows.
+    """
+
+    run_id: str | None
+    recorded_at: str
+    table: str
+    arm: str
+    entities: int
+    rows: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class AbTestPage:
+    """One page of the A/B tests of a model, the newest started first.
+
+    The page is iterable and sized over its items; `client.models.ab_tests.iter` walks every page.
+
+    Parameters
+    ----------
+    items
+        The tests on this page.
+    next_cursor
+        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
+    """
+
+    items: list[AbTest]
+    next_cursor: str | None
+
+    def __iter__(self) -> Iterator[AbTest]:
+        """Walk the tests of this page.
+
+        Returns
+        -------
+        Iterator of AbTest
+            Each of the page's tests, in the list's order.
+        """
+        return iter(self.items)
+
+    def __len__(self) -> int:
+        """Count the tests of this page.
+
+        Returns
+        -------
+        int
+            How many tests the page holds.
+        """
+        return len(self.items)
+
+
+@dataclass(frozen=True, kw_only=True)
+class AbTestHistoryPage:
+    """One page of the changes of an A/B test, newest first.
+
+    The page is iterable and sized over its items; `client.models.ab_tests.iter_history` walks
+    every page.
+
+    Parameters
+    ----------
+    items
+        The changes on this page.
+    next_cursor
+        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
+    """
+
+    items: list[AbTestHistoryEntry]
+    next_cursor: str | None
+
+    def __iter__(self) -> Iterator[AbTestHistoryEntry]:
+        """Walk the changes of this page.
+
+        Returns
+        -------
+        Iterator of AbTestHistoryEntry
+            Each of the page's changes, in the list's order.
+        """
+        return iter(self.items)
+
+    def __len__(self) -> int:
+        """Count the changes of this page.
+
+        Returns
+        -------
+        int
+            How many changes the page holds.
+        """
+        return len(self.items)
+
+
+@dataclass(frozen=True, kw_only=True)
+class AbTestRunPage:
+    """One page of the group sizes of an A/B test's scoring runs, newest recorded first.
+
+    The page is iterable and sized over its items; `client.models.ab_tests.runs.iter` walks
+    every page.
+
+    Parameters
+    ----------
+    items
+        The sizes on this page.
+    next_cursor
+        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
+    hidden_tables
+        How many prediction tables of the test you may not read: their rows are left out of
+        every page.
+    """
+
+    items: list[AbTestRun]
+    next_cursor: str | None
+    hidden_tables: int = 0
+
+    def __iter__(self) -> Iterator[AbTestRun]:
+        """Walk the sizes of this page.
+
+        Returns
+        -------
+        Iterator of AbTestRun
+            Each of the page's sizes, in the list's order.
+        """
+        return iter(self.items)
+
+    def __len__(self) -> int:
+        """Count the sizes of this page.
+
+        Returns
+        -------
+        int
+            How many sizes the page holds.
+        """
+        return len(self.items)
+
+
 @dataclass(frozen=True)
 class ArtifactUpload:
     """An open upload of yours: begun and not yet committed or withdrawn.

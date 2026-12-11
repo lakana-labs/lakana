@@ -287,8 +287,6 @@ Returns: `Iterator of ModelPointerMove`. Each move, once.
 
 ## `client.models.drift`
 
-Each method takes the environment, then the model's name.
-
 A model's drift results: how each scoring run compared, newest first.
 
 ### `client.models.drift.list`
@@ -340,3 +338,155 @@ Yield every drift result of a model, newest first, fetching pages as needed.
 | `page_size` | `int` | `100` | Results per request (1 to 1,000). |
 
 Returns: `Iterator of ModelDriftResult`. Each result, once.
+
+## `client.models.ab_tests`
+
+Each method takes the environment, then the model's name.
+
+A model's A/B tests, every change a deploy made to one, and their group sizes.
+
+### `client.models.ab_tests.list`
+
+Signature: `client.models.ab_tests.list(environment: str, qualified_name: str, *, status: str | None = None, limit: int | None = None, cursor: str | None = None) -> AbTestPage`
+
+List one page of a model's A/B tests, the newest started first.
+
+`iter` walks every page.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | The model, dot-joined ``"namespace.name"``. |
+| `status` | `str | None` | `None` | Only ``"running"`` or only ``"ended"`` tests; every test when `None`. |
+| `limit` | `int | None` | `None` | Most tests returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`; send the same `status`. |
+
+Returns: `AbTestPage`. Each test with its arms, its start, and the group sizes of its newest scoring run; and the cursor of the next page (`None` on the last).
+
+| Error | When |
+|---|---|
+| `lakana.PermissionDenied` | Without read access to the model (the same whether it exists or not). |
+| `lakana.NotFound` | When the name is no model's. |
+| `lakana.ValidationError` | For a `status` or a `cursor` the server does not take. |
+| `lakana.InvalidResponse` | When the answer is not a page of tests as a Lakana server sends it. |
+
+### `client.models.ab_tests.iter`
+
+Signature: `client.models.ab_tests.iter(environment: str, qualified_name: str, *, status: str | None = None, page_size: int = 100) -> Iterator[AbTest]`
+
+Yield every A/B test of a model, the newest started first, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | The model, dot-joined ``"namespace.name"``. |
+| `status` | `str | None` | `None` | Only ``"running"`` or only ``"ended"`` tests; every test when `None`. |
+| `page_size` | `int` | `100` | Tests per request (1 to 1,000). |
+
+Returns: `Iterator of AbTest`. Each test, once.
+
+### `client.models.ab_tests.get`
+
+Signature: `client.models.ab_tests.get(environment: str, qualified_name: str, test: str) -> AbTest`
+
+Show one A/B test of a model, with the group sizes of its newest scoring run.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | The model, dot-joined ``"namespace.name"``. |
+| `test` | `str` | required | The test's name, such as ``"retention_jan"``. |
+
+Returns: `AbTest`. The test.
+
+| Error | When |
+|---|---|
+| `lakana.PermissionDenied` | If you may not read the model. |
+| `lakana.NotFound` | If no model has this name, or no test of that name ever ran on it in the environment (`code` ``ab_test_not_found``). |
+| `lakana.InvalidResponse` | If the server's answer is not what a Lakana server sends. |
+
+### `client.models.ab_tests.history`
+
+Signature: `client.models.ab_tests.history(environment: str, qualified_name: str, test: str, *, limit: int | None = None, cursor: str | None = None) -> AbTestHistoryPage`
+
+List one page of the changes of an A/B test, newest first.
+
+`iter_history` walks every page.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | The model, dot-joined ``"namespace.name"``. |
+| `test` | `str` | required | The test's name. |
+| `limit` | `int | None` | `None` | Most changes returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
+
+Returns: `AbTestHistoryPage`. Each change: what, the arms before and after, the share of entities that changed arm, when, the commit and who; and the cursor of the next page (`None` on the last).
+
+| Error | When |
+|---|---|
+| `lakana.PermissionDenied` | Without read access to the model (the same whether it exists or not). |
+| `lakana.NotFound` | When the name is no model's, or no test of that name ever ran on it (`code` ``ab_test_not_found``). |
+| `lakana.ValidationError` | For a `cursor` the server did not issue. |
+| `lakana.InvalidResponse` | When the answer is not a page of changes as a Lakana server sends it. |
+
+### `client.models.ab_tests.iter_history`
+
+Signature: `client.models.ab_tests.iter_history(environment: str, qualified_name: str, test: str, *, page_size: int = 100) -> Iterator[AbTestHistoryEntry]`
+
+Yield every change of an A/B test, newest first, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | The model, dot-joined ``"namespace.name"``. |
+| `test` | `str` | required | The test's name. |
+| `page_size` | `int` | `100` | Changes per request (1 to 1,000). |
+
+Returns: `Iterator of AbTestHistoryEntry`. Each change, once.
+
+## `client.models.ab_tests.runs`
+
+Each method takes the environment, the model's name, then the test's.
+
+The group sizes of each scoring run of a model's A/B test.
+
+### `client.models.ab_tests.runs.list`
+
+Signature: `client.models.ab_tests.runs.list(environment: str, qualified_name: str, test: str, *, limit: int | None = None, cursor: str | None = None) -> AbTestRunPage`
+
+List one page of a test's group sizes, newest recorded first.
+
+One item is one arm of one scoring run in one prediction table. `iter` walks every page.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | The model, dot-joined ``"namespace.name"``. |
+| `test` | `str` | required | The test's name, such as ``"retention_jan"``. |
+| `limit` | `int | None` | `None` | Most items returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
+
+Returns: `AbTestRunPage`. The sizes of the prediction tables you may read, the cursor of the next page (`None` on the last), and how many tables you may not read (`hidden_tables`).
+
+| Error | When |
+|---|---|
+| `lakana.PermissionDenied` | Without read access to the model (the same whether it exists or not). |
+| `lakana.NotFound` | When the name is no model's, or no test of that name ever ran on it (`code` ``ab_test_not_found``). |
+| `lakana.ValidationError` | For a `cursor` the server did not issue. |
+| `lakana.InvalidResponse` | When the answer is not a page of sizes as a Lakana server sends it. |
+
+### `client.models.ab_tests.runs.iter`
+
+Signature: `client.models.ab_tests.runs.iter(environment: str, qualified_name: str, test: str, *, page_size: int = 100) -> Iterator[AbTestRun]`
+
+Yield every group size of a test, newest recorded first, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | The model, dot-joined ``"namespace.name"``. |
+| `test` | `str` | required | The test's name. |
+| `page_size` | `int` | `100` | Items per request (1 to 1,000). |
+
+Returns: `Iterator of AbTestRun`. Each size, once.

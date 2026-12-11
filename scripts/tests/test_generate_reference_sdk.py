@@ -234,11 +234,30 @@ class Alphas:
         yield Alpha("a")
 
 
+class Deltas:
+    """The deltas of a gamma."""
+
+    def __init__(self, transport: _Transport) -> None:
+        self._transport = transport
+
+    def first(self) -> int:
+        """Read the first delta.
+
+        Returns
+        -------
+        int
+            It.
+        """
+        return 0
+
+
 class Gammas:
     """The gammas of a beta."""
 
     def __init__(self, transport: _Transport) -> None:
         self._transport = transport
+        self.deltas = Deltas(transport)
+        """A gamma's deltas."""
 
     def count_all(self) -> int:
         """Count the gammas.
@@ -396,6 +415,7 @@ def helper(path: str) -> str:
 Alphas.__module__ = "fake.resources.alpha"
 Betas.__module__ = "fake.resources.beta_gamma"
 Gammas.__module__ = "fake.resources.beta_gamma"
+Deltas.__module__ = "fake.resources.beta_gamma"
 helper.__module__ = "fake.helpers"
 
 FAKE = types.ModuleType("lakana")
@@ -624,7 +644,15 @@ def test_a_resource_of_a_resource_has_its_section_on_the_same_page() -> None:
         in (pages["reference/sdk/index.md"])
     )
     assert "client.betas.label" not in beta
-    assert client_resources(Gammas, "fake.resources") == []
+    assert client_resources(Deltas, "fake.resources") == []
+
+
+def test_a_resource_of_a_resource_of_a_resource_follows_its_parent() -> None:
+    """`client.models.ab_tests.runs` is documented after `client.models.ab_tests`."""
+    beta = render_sdk_pages(FAKE, FakeClient, "fake.resources")["reference/sdk/beta-gamma.md"]
+    assert "## `client.betas.gammas.deltas`\n\nA gamma's deltas.\n" in beta
+    assert "### `client.betas.gammas.deltas.first`\n" in beta
+    assert beta.index("## `client.betas.gammas`") < beta.index("## `client.betas.gammas.deltas`")
 
 
 def test_a_signature_spells_out_private_aliases_and_leaves_out_a_sentinel_s_type() -> None:

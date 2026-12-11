@@ -30,6 +30,8 @@ Usage: `lakana model show [OPTIONS] {name}`
 
 Show model NAME (namespace.name): its current version and its newest version's format.
 
+A line below names the A/B test that runs on it, if one does (`lakana model ab-test show`).
+
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `NAME` | text | required | The model, as namespace.name: gold.churn_model. |
@@ -167,3 +169,77 @@ The profile holds what each feature held in the training data, frozen when the v
 | `NAME` | text | required | The model, as namespace.name: gold.churn_model. |
 | `--env` | text | none | Environment (default: the profile's). |
 | `--version` | whole number, 1 or more | none | Only this version (show: the current one when left out). |
+
+## `lakana model ab-test`
+
+Usage: `lakana model ab-test [OPTIONS] COMMAND [ARGS]...`
+
+Show a model's A/B tests: their arms and shares, every deploy that started, changed, ended or resumed one, and how many entities each arm acted on. A project starts them in lakana.yaml.
+
+### `lakana model ab-test list`
+
+Usage: `lakana model ab-test list [OPTIONS] {name}`
+
+List the A/B tests of model NAME (namespace.name), the newest started first.
+
+Each line shows the test's state, its arms and shares, and when, by which commit and by whom it first started. `lakana model ab-test show NAME TEST` adds the newest group sizes. The last line names the command for the next page when there is one. `--output json` prints the page: `{"items": [...], "next_cursor": ...}`, each test with its sizes.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `NAME` | text | required | The model, as namespace.name: gold.churn_model. |
+| `--status` | text | none | Only running or only ended tests. |
+| `--env` | text | none | Environment (default: the profile's). |
+| `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
+| `--cursor` | text | none | Continue after the page that printed this cursor. |
+
+### `lakana model ab-test show`
+
+Usage: `lakana model ab-test show [OPTIONS] {name} {test}`
+
+Show A/B test TEST of model NAME (namespace.name), with its newest group sizes.
+
+Shows the test's state, arms and shares, its start, and how many entities and rows each arm acted on in the newest scoring run, per prediction table. Sizes of tables you may not read are left out and counted. `--output json` prints the test.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `NAME` | text | required | The model, as namespace.name: gold.churn_model. |
+| `TEST` | text | required | The test's name, such as retention_jan. |
+| `--env` | text | none | Environment (default: the profile's). |
+
+### `lakana model ab-test history`
+
+Usage: `lakana model ab-test history [OPTIONS] {name} {test}`
+
+List every change of A/B test TEST of model NAME (namespace.name), newest first.
+
+Each line is a deploy, rollback or undeploy that started the test, changed its share, ended it or resumed it: when, the change, the arms before and after, the share of entities that changed arm, the commit and who. The last line names the command for the next page when there is one. `--output json` prints the page: `{"items": [...], "next_cursor": ...}`.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `NAME` | text | required | The model, as namespace.name: gold.churn_model. |
+| `TEST` | text | required | The test's name, such as retention_jan. |
+| `--env` | text | none | Environment (default: the profile's). |
+| `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
+| `--cursor` | text | none | Continue after the page that printed this cursor. |
+
+### `lakana model ab-test run`
+
+Usage: `lakana model ab-test run [OPTIONS] COMMAND [ARGS]...`
+
+List the group sizes of each scoring run of an A/B test.
+
+#### `lakana model ab-test run list`
+
+Usage: `lakana model ab-test run list [OPTIONS] {name} {test}`
+
+List the group sizes of each scoring run of A/B test TEST of model NAME, newest first.
+
+Each line is one arm of one run in one prediction table: when the run was recorded, the run, the table, the arm, and the distinct entities and rows it acted on there. Sizes of tables you may not read are left out and counted. The last line names the command for the next page when there is one. `--output json` prints the page: `{"items": [...], "next_cursor": ..., "hidden_tables": ...}`.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `NAME` | text | required | The model, as namespace.name: gold.churn_model. |
+| `TEST` | text | required | The test's name, such as retention_jan. |
+| `--env` | text | none | Environment (default: the profile's). |
+| `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
+| `--cursor` | text | none | Continue after the page that printed this cursor. |

@@ -319,6 +319,152 @@ Answer fields: `ModelPointerMovePage`
 | `items` | list of `ModelPointerMoveOut` | yes | The moves on this page. |
 | `next_cursor` | text or null | yes | Pass back as `?cursor=` to fetch the next page; `None` on the last page. |
 
+## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/ab-tests`
+
+List the A/B tests of a model in this environment, the newest started first
+
+A project starts, widens and ends a test of a model it trains in `lakana.yaml` (`environments.<env>.models.ab_tests`); each deploy that changes one is recorded. Each test shows its arms and shares, when and by which commit it first started, whether it still runs, and the group sizes of its newest scoring run: the entities and rows each arm acted on, per prediction table. Sizes are shown only for the prediction tables the caller may read; the others are counted in `hidden_tables`. A task token sees no one who deployed and no run identifiers. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model exists, 404 when the caller may read the name and no model has it, and 422 when the cursor is not one this list issued.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | The environment the tests run in. |
+| `path` | path | yes | text | The model's namespace, dot-joined. |
+| `name` | path | yes | text | The model's name. |
+| `status` | query | no | `AbTestStatus` or null | Only tests in this state. |
+| `limit` | query | no | whole number | Most tests returned (1 to 1,000). |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page; send the same `status`. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `200` | This page of tests and the cursor of the next. | `AbTestPage` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+
+Answer fields: `AbTestPage`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `AbTestOut` | yes | The tests on this page. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` to fetch the next page; `None` on the last page. |
+
+## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/ab-tests/{test}`
+
+Show one A/B test of a model, with the group sizes of its newest scoring run
+
+Answers the test as the list does. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model or the test exists, and 404 (`ab_test_not_found`) when the caller may read the name and no test of that name ever ran on the model in this environment.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | The environment. |
+| `path` | path | yes | text | The model's namespace, dot-joined. |
+| `name` | path | yes | text | The model's name. |
+| `test` | path | yes | text | The test's name, such as `retention_jan`. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `200` | The test. | `AbTestOut` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+
+Answer fields: `AbTestOut`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | text | yes | The test's name. |
+| `status` | `AbTestStatus` | yes | `running` (scoring runs split by it) or `ended` (its rows and history stay); an open list: keep a value you do not know. |
+| `arms` | mapping of text to whole number | yes | Its arms now, or when it ended: pointer → share in basis points (`1000` is 10 %). Every other entity goes to the pointer a scoring asset acts on. |
+| `started_at` | text (date-time) | yes | When the deploy that first started it ran; a change of share or a resume keeps it. |
+| `started_commit` | text | yes | That deploy's commit. |
+| `started_by` | text or null | yes | Who ran it; null once that principal is deleted, and for a task token. |
+| `ended_at` | text (date-time) or null | yes | When it ended; null while it runs. |
+| `sizes` | `AbTestSizesOut` or null | yes | The group sizes of the newest scoring run that wrote a prediction table the caller may read; null when there is none. |
+| `hidden_tables` | whole number | yes | How many prediction tables of the test the caller may not read: their sizes are left out. |
+
+## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/ab-tests/{test}/history`
+
+List every change of one A/B test of a model, newest first
+
+Each change is a deploy, rollback or undeploy that started the test, changed its share, ended it or resumed it: the arms before and after, the share of entities that changed arm, when, the commit and who. A task token sees no one who deployed. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model or the test exists, 404 (`ab_test_not_found`) when the caller may read the name and no test of that name ever ran on the model in this environment, and 422 when the cursor is not one this list issued.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | The environment. |
+| `path` | path | yes | text | The model's namespace, dot-joined. |
+| `name` | path | yes | text | The model's name. |
+| `test` | path | yes | text | The test's name. |
+| `limit` | query | no | whole number | Most changes returned (1 to 1,000). |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `200` | This page of changes and the cursor of the next. | `AbTestHistoryPage` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+
+Answer fields: `AbTestHistoryPage`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `AbTestHistoryEntryOut` | yes | The changes on this page. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` to fetch the next page; `None` on the last page. |
+
+## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/ab-tests/{test}/runs`
+
+List the group sizes of each scoring run of an A/B test, newest recorded first
+
+One item is one arm of one run in one prediction table: the distinct entities and the rows the run acted on in that arm, as the run's task reported them. Items of prediction tables the caller may not read are left out, and `hidden_tables` counts those tables. A task token sees no run identifiers. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model or the test exists, 404 (`ab_test_not_found`) when the caller may read the name and no test of that name ever ran on the model in this environment, and 422 when the cursor is not one this list issued.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | The environment. |
+| `path` | path | yes | text | The model's namespace, dot-joined. |
+| `name` | path | yes | text | The model's name. |
+| `test` | path | yes | text | The test's name. |
+| `limit` | query | no | whole number | Most items returned (1 to 1,000). |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `200` | This page of sizes, the cursor of the next, and how many tables are hidden. | `AbTestRunPage` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+
+Answer fields: `AbTestRunPage`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `AbTestRunOut` | yes | The sizes on this page, of the prediction tables the caller may read. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` to fetch the next page; `None` on the last page. |
+| `hidden_tables` | whole number | yes | How many prediction tables of the test the caller may not read: their rows are left out of every page. |
+
 ## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/drift`
 
 List a model's drift results, newest judged first, then by version, kind and column

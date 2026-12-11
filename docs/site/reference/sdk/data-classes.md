@@ -5,6 +5,33 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 
 What the methods of the client return, and take besides plain values: each class with its fields, by name. Part of the [Python SDK reference](index.md). A class with an import line can be imported by that name, for an annotation or a comparison; one without is read from what a method returns, and its module is not public.
 
+## `AbTest`
+
+An A/B test of a model in one environment.
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `str` | The test's name. |
+| `status` | `str` | ``running`` or ``ended``; an open list, so a value this release does not know is kept as it came. |
+| `arms` | `dict[str, int]` | Its arms now, or when it ended: pointer → share in basis points (``1000`` is 10 %). Every other entity goes to the pointer a scoring asset acts on. |
+| `started_at` | `str` | When the deploy that first started it ran, ISO 8601; a change of share or a resume keeps it. |
+| `started_commit` | `str` | That deploy's commit. |
+| `started_by` | `str | None` | Who ran it; `None` once that principal is deleted, and for a task token. |
+| `ended_at` | `str | None` | When it ended; `None` while it runs. |
+| `sizes` | `AbTestSizes | None` | The group sizes of the newest scoring run that wrote a prediction table you may read; `None` when there is none. |
+| `hidden_tables` | `int` | How many prediction tables of the test you may not read: their sizes are left out. |
+
+## `AbTestArmSize`
+
+How many entities and rows one scoring run acted on in one arm, in one prediction table.
+
+| Field | Type | Description |
+|---|---|---|
+| `arm` | `str` | The arm's pointer: an arm of the test, or the pointer the scoring asset acts on. |
+| `table` | `str` | The prediction table's dotted name. |
+| `entities` | `int` | The distinct keys of the arm's acted-on rows. |
+| `rows` | `int` | The arm's acted-on rows: more than `entities` when an entity has a row per horizon. |
+
 ## `AbTestChange`
 
 An A/B test of a model that a deploy started, changed, ended or resumed, or a dry run would.
@@ -17,6 +44,77 @@ An A/B test of a model that a deploy started, changed, ended or resumed, or a dr
 | `before` | `dict[str, int] | None` | Its arms before: pointer → share in basis points (``1000`` is 10 %); `None` when no test of this name stood. |
 | `after` | `dict[str, int] | None` | Its arms after; `None` when the test ends. |
 | `moved_share` | `int` | The share of entities, in basis points, that the change moves to another arm. |
+
+## `AbTestHistoryEntry`
+
+One change of an A/B test: a deploy that started, changed, ended or resumed it.
+
+| Field | Type | Description |
+|---|---|---|
+| `change` | `str` | ``started``, ``share_changed``, ``ended`` or ``resumed``; an open list, so a value this release does not know is kept as it came. |
+| `before` | `dict[str, int] | None` | Its arms before: pointer → share in basis points; `None` when it did not stand. |
+| `after` | `dict[str, int] | None` | Its arms after; `None` when it ended. |
+| `moved_share` | `int` | The share of entities, in basis points, whose arm the change moved. |
+| `at` | `str` | When the deploy ran, ISO 8601. |
+| `commit_sha` | `str | None` | Its commit; `None` for an undeploy, and for an ending whose project version is gone. |
+| `deployed_by` | `str | None` | Who ran it; `None` once that principal is deleted, and for a task token. |
+
+## `AbTestHistoryPage`
+
+One page of the changes of an A/B test, newest first.
+
+The page is iterable and sized over its items; `client.models.ab_tests.iter_history` walks every page.
+
+| Field | Type | Description |
+|---|---|---|
+| `items` | `list[AbTestHistoryEntry]` | The changes on this page. |
+| `next_cursor` | `str | None` | Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page. |
+
+## `AbTestPage`
+
+One page of the A/B tests of a model, the newest started first.
+
+The page is iterable and sized over its items; `client.models.ab_tests.iter` walks every page.
+
+| Field | Type | Description |
+|---|---|---|
+| `items` | `list[AbTest]` | The tests on this page. |
+| `next_cursor` | `str | None` | Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page. |
+
+## `AbTestRun`
+
+The size of one arm of one scoring run of an A/B test, in one prediction table.
+
+| Field | Type | Description |
+|---|---|---|
+| `run_id` | `str | None` | The run; `None` for a task token. |
+| `recorded_at` | `str` | When the worker recorded it, ISO 8601. |
+| `table` | `str` | The prediction table's dotted name. |
+| `arm` | `str` | The arm's pointer. |
+| `entities` | `int` | The distinct keys of the arm's acted-on rows. |
+| `rows` | `int` | The arm's acted-on rows. |
+
+## `AbTestRunPage`
+
+One page of the group sizes of an A/B test's scoring runs, newest recorded first.
+
+The page is iterable and sized over its items; `client.models.ab_tests.runs.iter` walks every page.
+
+| Field | Type | Description |
+|---|---|---|
+| `items` | `list[AbTestRun]` | The sizes on this page. |
+| `next_cursor` | `str | None` | Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page. |
+| `hidden_tables` | `int` | How many prediction tables of the test you may not read: their rows are left out of every page. |
+
+## `AbTestSizes`
+
+The group sizes of the newest scoring run of an A/B test that you may see.
+
+| Field | Type | Description |
+|---|---|---|
+| `run_id` | `str | None` | The run; `None` for a task token. |
+| `recorded_at` | `str` | When the worker recorded it, ISO 8601. |
+| `arms` | `list[AbTestArmSize]` | Each arm of each prediction table you may read, by table and arm. |
 
 ## `AccessApplyResult`
 

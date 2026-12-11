@@ -13,6 +13,8 @@ from typing import Any
 
 import httpx
 import pytest
+from test_model_ab_tests_resource import CHANGES as AB_TEST_CHANGES
+from test_model_ab_tests_resource import RUNNING as AB_TEST
 from test_model_drift_resource import FIRED, PROFILE
 from test_models_resource import _VERSION
 from test_resources_connections import _ANSWER as _CONNECTION
@@ -29,6 +31,7 @@ from lakana.resources.connections import _connection_from_json
 from lakana.resources.deploys import deploy_from_json
 from lakana.resources.graph import _page_from_json as _graph_page_from_json
 from lakana.resources.jobs import job_from_json
+from lakana.resources.model_ab_tests import ab_test_change_from_json, ab_test_from_json
 from lakana.resources.model_drift import drift_result_from_json, model_profile_from_json
 from lakana.resources.models import model_version_from_json, pointer_move_from_json
 from lakana.resources.queries import _status_from_json
@@ -203,6 +206,14 @@ _CASES: dict[str, tuple[Callable[[], object], Callable[[Any], object]]] = {
             }
         ),
         lambda d: d.ab_test_changes[0].change,
+    ),
+    "A/B test status": (
+        lambda: ab_test_from_json({**AB_TEST, "status": _UNKNOWN}),
+        lambda t: t.status,
+    ),
+    "A/B test history change": (
+        lambda: ab_test_change_from_json({**AB_TEST_CHANGES[0], "change": _UNKNOWN}),
+        lambda e: e.change,
     ),
     "health signal name": (
         lambda: _health_from_json(

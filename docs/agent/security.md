@@ -3300,6 +3300,24 @@ and never feed a decision. Pins: `test_a_run_sees_the_test_of_its_creation`,
 `test_sizes_are_stored_when_passing_checks_clear_the_note_of_a_kept_table`, `test_sizes_are_stored_only_when_the_checks_pass`,
 `test_a_recording_tried_again_replaces_the_sizes_of_its_task_run`, `test_acting_on_an_arm_fails_in_words`.
 
+**Reading tests (`MlModelService.list_ab_tests`, `get_ab_test`, `ab_test_history`,
+`ab_test_runs`; `lakana_core.ab.read`, #859).** Every read goes through `_model_row` first
+(`READ_TABLE` on the model, 403 with one text whether or not the model exists), so a test, a
+change or the 404 `ab_test_not_found` is only ever said to a reader of the model. A test's group
+sizes name a prediction table, so they follow that table's grant (D11): `_can_read` asks
+`READ_TABLE` for every table of the test in one batch, the sizes of a table it refuses are left
+out without its name, and only their count is said (`hidden_tables`), as deploy answers count
+`hidden_pointer_models`. The view's newest sizes are the newest run among the readable tables,
+so a hidden table's newer run neither shows nor shifts what is shown. A task token, which may read
+a model it scores with, sees no deployer and no run identifiers, as for pointers. The history is
+read back from the periods in `seq` order (written under the model's lock), never from times, and
+a change of share is a period opened by the project version that closed the one before. Pins:
+`test_sizes_of_a_table_the_reader_cannot_read_are_hidden_and_counted`,
+`test_sizes_of_no_readable_table_are_null`,
+`test_a_reader_without_read_gets_the_same_answer_for_missing_and_existing_ab_tests`,
+`test_a_task_token_sees_no_one_who_deployed_and_no_run_of_an_ab_test`,
+`test_history_is_the_audit_trail_newest_first`.
+
 **Reading pointers (`MlModelService.list_pointers`, `get_pointer`, `pointer_history`).** Every read
 of a pointer is per model and goes through `_model_row` first (`READ_TABLE` on the name, 403 with
 one text whether or not the model exists), so a pointer, a move or a missing pointer's 404

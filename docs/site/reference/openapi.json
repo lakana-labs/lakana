@@ -15303,6 +15303,671 @@
         }
       }
     },
+    "/api/v1/environments/{env}/namespaces/{path}/models/{name}/ab-tests": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "List the A/B tests of a model in this environment, the newest started first",
+        "description": "A project starts, widens and ends a test of a model it trains in `lakana.yaml` (`environments.<env>.models.ab_tests`); each deploy that changes one is recorded. Each test shows its arms and shares, when and by which commit it first started, whether it still runs, and the group sizes of its newest scoring run: the entities and rows each arm acted on, per prediction table. Sizes are shown only for the prediction tables the caller may read; the others are counted in `hidden_tables`. A task token sees no one who deployed and no run identifiers. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model exists, 404 when the caller may read the name and no model has it, and 422 when the cursor is not one this list issued.",
+        "operationId": "list_model_ab_tests_api_v1_environments__env__namespaces__path__models__name__ab_tests_get",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "The environment the tests run in."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            },
+            "description": "The model's namespace, dot-joined."
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            },
+            "description": "The model's name."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AbTestStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only tests in this state.",
+              "title": "Status"
+            },
+            "description": "Only tests in this state."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            },
+            "description": "Most tests returned (1 to 1,000)."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 12964
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            },
+            "description": "The `next_cursor` of the previous page; send the same `status`."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "This page of tests and the cursor of the next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbTestPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before asking again.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/environments/{env}/namespaces/{path}/models/{name}/ab-tests/{test}": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Show one A/B test of a model, with the group sizes of its newest scoring run",
+        "description": "Answers the test as the list does. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model or the test exists, and 404 (`ab_test_not_found`) when the caller may read the name and no test of that name ever ran on the model in this environment.",
+        "operationId": "get_model_ab_test_api_v1_environments__env__namespaces__path__models__name__ab_tests__test__get",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "The environment."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            },
+            "description": "The model's namespace, dot-joined."
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            },
+            "description": "The model's name."
+          },
+          {
+            "name": "test",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Test"
+            },
+            "description": "The test's name, such as `retention_jan`."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The test.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbTestOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before asking again.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/environments/{env}/namespaces/{path}/models/{name}/ab-tests/{test}/history": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "List every change of one A/B test of a model, newest first",
+        "description": "Each change is a deploy, rollback or undeploy that started the test, changed its share, ended it or resumed it: the arms before and after, the share of entities that changed arm, when, the commit and who. A task token sees no one who deployed. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model or the test exists, 404 (`ab_test_not_found`) when the caller may read the name and no test of that name ever ran on the model in this environment, and 422 when the cursor is not one this list issued.",
+        "operationId": "list_model_ab_test_history_api_v1_environments__env__namespaces__path__models__name__ab_tests__test__history_get",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "The environment."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            },
+            "description": "The model's namespace, dot-joined."
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            },
+            "description": "The model's name."
+          },
+          {
+            "name": "test",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Test"
+            },
+            "description": "The test's name."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            },
+            "description": "Most changes returned (1 to 1,000)."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 12964
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            },
+            "description": "The `next_cursor` of the previous page."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "This page of changes and the cursor of the next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbTestHistoryPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before asking again.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/environments/{env}/namespaces/{path}/models/{name}/ab-tests/{test}/runs": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "List the group sizes of each scoring run of an A/B test, newest recorded first",
+        "description": "One item is one arm of one run in one prediction table: the distinct entities and the rows the run acted on in that arm, as the run's task reported them. Items of prediction tables the caller may not read are left out, and `hidden_tables` counts those tables. A task token sees no run identifiers. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model or the test exists, 404 (`ab_test_not_found`) when the caller may read the name and no test of that name ever ran on the model in this environment, and 422 when the cursor is not one this list issued.",
+        "operationId": "list_model_ab_test_runs_api_v1_environments__env__namespaces__path__models__name__ab_tests__test__runs_get",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "The environment."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            },
+            "description": "The model's namespace, dot-joined."
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            },
+            "description": "The model's name."
+          },
+          {
+            "name": "test",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Test"
+            },
+            "description": "The test's name."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            },
+            "description": "Most items returned (1 to 1,000)."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 12964
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            },
+            "description": "The `next_cursor` of the previous page."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "This page of sizes, the cursor of the next, and how many tables are hidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbTestRunPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before asking again.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/environments/{env}/namespaces/{path}/models/{name}/drift": {
       "get": {
         "tags": [
@@ -36486,6 +37151,39 @@
   },
   "components": {
     "schemas": {
+      "AbTestArmSizeOut": {
+        "properties": {
+          "arm": {
+            "type": "string",
+            "title": "Arm",
+            "description": "The arm's pointer: an arm of the test, or the pointer the scoring asset acts on."
+          },
+          "table": {
+            "type": "string",
+            "title": "Table",
+            "description": "The prediction table's dotted name."
+          },
+          "entities": {
+            "type": "integer",
+            "title": "Entities",
+            "description": "The distinct keys of the arm's acted-on rows."
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows",
+            "description": "The arm's acted-on rows: more than `entities` when an entity has a row per horizon."
+          }
+        },
+        "type": "object",
+        "required": [
+          "arm",
+          "table",
+          "entities",
+          "rows"
+        ],
+        "title": "AbTestArmSizeOut",
+        "description": "How many entities and rows one scoring run acted on in one arm, in one prediction table."
+      },
       "AbTestChangeKind": {
         "type": "string",
         "enum": [
@@ -36560,6 +37258,379 @@
         ],
         "title": "AbTestChangeOut",
         "description": "An A/B test of a model that a deploy started, changed, ended or resumed, or a dry run would."
+      },
+      "AbTestHistoryEntryOut": {
+        "properties": {
+          "change": {
+            "$ref": "#/components/schemas/AbTestChangeKind",
+            "description": "`started`, `share_changed`, `ended` or `resumed`; an open list: keep a value you do not know."
+          },
+          "before": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before",
+            "description": "Its arms before, pointer → share in basis points; null when it did not stand."
+          },
+          "after": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After",
+            "description": "Its arms after; null when it ended."
+          },
+          "moved_share": {
+            "type": "integer",
+            "title": "Moved Share",
+            "description": "The share of entities, in basis points, whose arm the change moved, in either direction."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At",
+            "description": "When the deploy ran."
+          },
+          "commit_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit Sha",
+            "description": "Its commit; null for an undeploy, and for an ending whose project version is gone."
+          },
+          "deployed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployed By",
+            "description": "Who ran it; null once that principal is deleted, and for a task token."
+          }
+        },
+        "type": "object",
+        "required": [
+          "change",
+          "before",
+          "after",
+          "moved_share",
+          "at",
+          "commit_sha",
+          "deployed_by"
+        ],
+        "title": "AbTestHistoryEntryOut",
+        "description": "One change of an A/B test: a deploy that started, changed, ended or resumed it."
+      },
+      "AbTestHistoryPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AbTestHistoryEntryOut"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "The changes on this page."
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Pass back as `?cursor=` to fetch the next page; `None` on the last page."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "AbTestHistoryPage",
+        "description": "One page of the changes of an A/B test, newest first."
+      },
+      "AbTestOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "The test's name."
+          },
+          "status": {
+            "$ref": "#/components/schemas/AbTestStatus",
+            "description": "`running` (scoring runs split by it) or `ended` (its rows and history stay); an open list: keep a value you do not know."
+          },
+          "arms": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Arms",
+            "description": "Its arms now, or when it ended: pointer → share in basis points (`1000` is 10 %). Every other entity goes to the pointer a scoring asset acts on."
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At",
+            "description": "When the deploy that first started it ran; a change of share or a resume keeps it."
+          },
+          "started_commit": {
+            "type": "string",
+            "title": "Started Commit",
+            "description": "That deploy's commit."
+          },
+          "started_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started By",
+            "description": "Who ran it; null once that principal is deleted, and for a task token."
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At",
+            "description": "When it ended; null while it runs."
+          },
+          "sizes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AbTestSizesOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The group sizes of the newest scoring run that wrote a prediction table the caller may read; null when there is none."
+          },
+          "hidden_tables": {
+            "type": "integer",
+            "title": "Hidden Tables",
+            "description": "How many prediction tables of the test the caller may not read: their sizes are left out."
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "status",
+          "arms",
+          "started_at",
+          "started_commit",
+          "started_by",
+          "ended_at",
+          "sizes",
+          "hidden_tables"
+        ],
+        "title": "AbTestOut",
+        "description": "An A/B test of a model in one environment."
+      },
+      "AbTestPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AbTestOut"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "The tests on this page."
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Pass back as `?cursor=` to fetch the next page; `None` on the last page."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "AbTestPage",
+        "description": "One page of a model's A/B tests, the newest started first."
+      },
+      "AbTestRunOut": {
+        "properties": {
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id",
+            "description": "The run; null for a task token, which sees no run identifiers."
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Recorded At",
+            "description": "When the worker recorded it."
+          },
+          "table": {
+            "type": "string",
+            "title": "Table",
+            "description": "The prediction table's dotted name."
+          },
+          "arm": {
+            "type": "string",
+            "title": "Arm",
+            "description": "The arm's pointer."
+          },
+          "entities": {
+            "type": "integer",
+            "title": "Entities",
+            "description": "The distinct keys of the arm's acted-on rows."
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows",
+            "description": "The arm's acted-on rows."
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id",
+          "recorded_at",
+          "table",
+          "arm",
+          "entities",
+          "rows"
+        ],
+        "title": "AbTestRunOut",
+        "description": "The size of one arm of one scoring run of an A/B test, in one prediction table."
+      },
+      "AbTestRunPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AbTestRunOut"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "The sizes on this page, of the prediction tables the caller may read."
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Pass back as `?cursor=` to fetch the next page; `None` on the last page."
+          },
+          "hidden_tables": {
+            "type": "integer",
+            "title": "Hidden Tables",
+            "description": "How many prediction tables of the test the caller may not read: their rows are left out of every page."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "hidden_tables"
+        ],
+        "title": "AbTestRunPage",
+        "description": "One page of the group sizes of an A/B test's scoring runs, newest recorded first."
+      },
+      "AbTestSizesOut": {
+        "properties": {
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id",
+            "description": "The run; null for a task token, which sees no run identifiers."
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Recorded At",
+            "description": "When the worker recorded it."
+          },
+          "arms": {
+            "items": {
+              "$ref": "#/components/schemas/AbTestArmSizeOut"
+            },
+            "type": "array",
+            "title": "Arms",
+            "description": "Each arm of each prediction table the caller may read, by table and arm."
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id",
+          "recorded_at",
+          "arms"
+        ],
+        "title": "AbTestSizesOut",
+        "description": "The group sizes of the newest scoring run of an A/B test that the caller may see."
+      },
+      "AbTestStatus": {
+        "type": "string",
+        "enum": [
+          "running",
+          "ended"
+        ],
+        "title": "AbTestStatus",
+        "description": "Whether an A/B test stands.\n\nAn open list (#964): a reader keeps a value it does not know."
       },
       "AccessApplyIn": {
         "properties": {

@@ -273,7 +273,8 @@ These are the open lists most likely to grow, as examples:
 | Notification event types and states | `event` and `state` of a job's notification |
 | Connection kinds | `kind` of a connection |
 | Model formats and input kinds | `format` of a model version; `kind` of each of its `inputs` |
-| A/B test changes | `change` of each of a deploy's `ab_test_changes` (`started`, `share_changed`, `ended`, `resumed` today) |
+| A/B test changes | `change` of each of a deploy's `ab_test_changes` and of each change of a test's history (`started`, `share_changed`, `ended`, `resumed` today) |
+| A/B test states | `status` of a model's A/B test (`running`, `ended` today) |
 | Health signals and their words | `signal` and `state` of a health signal; `state` of a health summary |
 | Model drift | `kind` (`feature`, `prediction`), `state`, `measure` (`psi`, `null_rate`) and `observed.reason` of a model's drift result, and `state` of a version's `drift` summary; the notification event `drift` |
 | Training profile states | `state` of a model version's training profile (`ready`, `due`, `failed`, `none` today) |
