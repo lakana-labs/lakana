@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from core_test_helpers import ensure_table
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from test_ab_tests import _changed, _deploy, _test, _versions
 from test_ml_pointer_reads import _REF, _service
@@ -16,6 +16,7 @@ from test_ml_pointers import _grant_model
 from test_projects_deploys import _read_environment_only, _repo, env
 
 from lakana_core.ab.read import RUNS_KIND, AbTestStatus, _newest_sizes, _Tables
+from lakana_core.ab.tests import next_sizes_seq
 from lakana_core.auth import PrincipalRef
 from lakana_core.errors import NotFoundError, PermissionDenied, ValidationError
 from lakana_core.grants.authorization import GrantAuthorization
@@ -66,7 +67,7 @@ def _sizes(
         period = session.scalars(select(MlAbTest).order_by(MlAbTest.seq.desc())).first()
     assert period is not None
     run_id, task_run_id = ids or (uuid.uuid4(), uuid.uuid4())
-    seq = (session.scalar(select(func.max(MlAbTestRun.seq))) or 0) + 1
+    seq = next_sizes_seq(session, period.id)
     for arm, (entities, rows) in arms.items():
         session.add(
             MlAbTestRun(
@@ -366,3 +367,16 @@ def test_sizes_of_a_table_deleted_meanwhile_are_none(
     tables.names = {uuid.uuid4(): "gold.gone"}
     tables.hidden = 0
     assert _newest_sizes(session, periods, tables) is None
+
+
+def test_a_recording_is_numbered_after_every_recording_before_it(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """The next number is one more than the largest, whichever test recorded it."""
+    _versions(session, 3, 5)
+    _deploy(session, principal, _repo(session), "a" * 40, {_MODEL: _test()})
+    period = session.scalars(select(MlAbTest)).one()
+    assert next_sizes_seq(session, period.id) == 1
+    _sizes(session, "gold.scores", {"champion": (1, 1)}, _T0)
+    _sizes(session, "gold.scores", {"champion": (1, 1)}, _T0)
+    assert next_sizes_seq(session, period.id) == 3

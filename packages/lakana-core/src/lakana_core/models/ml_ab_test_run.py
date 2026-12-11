@@ -48,6 +48,6 @@ class MlAbTestRun(Base):
     """When the worker recorded the attempt (the database's clock)."""
     seq: Mapped[int] = mapped_column(Integer)
     """The order of the recordings: the same for every row of one recording, larger for a later
-    one (one more than the largest stored, in the recording's transaction). Times alone cannot
-    order them: SQLite's clock has one-second resolution. Two recordings that commit at the same
-    moment on Postgres may share a number; the reads then keep each run's rows together."""
+    recording of the same test (one more than the largest stored, numbered under a lock on the
+    test's rows, `lakana_core.ab.tests.next_sizes_seq`). Times alone cannot order them: SQLite's
+    clock has one-second resolution. Recordings of different tests may share a number."""
