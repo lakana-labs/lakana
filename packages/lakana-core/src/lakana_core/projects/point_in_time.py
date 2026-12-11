@@ -480,6 +480,8 @@ def outcome_window_sql(
 
     - ``open`` while `evaluated_at` is before the window's end plus `settle` (in `at` mode, the
       target time plus `settle`): an outcome may still arrive, so "nothing yet" is not "no";
+      an outcome after `evaluated_at` is never taken, so an open row shows only what had
+      happened by then;
     - ``known`` after it: in `within` mode a null ``<name>_at`` then means nothing happened;
     - ``missing`` for a spine row without a time (or target), and in `at` mode for a known row
       with no outcome row at its target time: not zero, but not there.
@@ -554,6 +556,10 @@ def outcome_window_sql(
         target = cast("str", at)
         match = f"{happened} = {_epoch('s', target)}"
         when, end = target, f"{_epoch('s', target)} + {settle // _MICROSECOND}"
+    if evaluated_at is not None:
+        # An outcome stored after the run's time stays out: an open row says "nothing yet, as of
+        # the run", and every attempt of the run reads the same values.
+        match += f" AND {happened} <= epoch_us({_instant(evaluated_at)})"
     values = [outcome_time, *columns]
     picked = ", ".join(f'"v{i}" := o.{quote_identifier(c)}' for i, c in enumerate(values))
     order = ", ".join(

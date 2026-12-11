@@ -11,7 +11,10 @@ columns, else from the spine's declared key and time, and the columns the set ad
 with the spine's. It imports nothing from `python_assets` or `deploys`.
 
 Column names are compared case-folded, as `outcome_window_sql` and DuckDB bind them. Checks that
-need a table's columns run only when its columns are known; otherwise the run checks them.
+need a table's columns run only when its columns are known, as for a spine deployed in the same
+change before its first run. Then the read itself refuses a missing column, and the harness
+refuses a spine column with the name of one the set adds, in the clash's words
+(`lakana.runner.OUTCOME_SET_DUPLICATE`).
 """
 
 from __future__ import annotations
@@ -563,6 +566,8 @@ def _column_problems(
         *(f"{declared.name}_{c}" for c in declared.columns),
         f"{declared.name}_state",
     )
+    # Unknown spine columns: only the ones named here are checked now; the harness refuses a
+    # clash with any other spine column when it reads the rows (`OUTCOME_SET_DUPLICATE`).
     spine_columns = spine.columns if spine.columns is not None else spine_named
     told.extend(
         _Told(

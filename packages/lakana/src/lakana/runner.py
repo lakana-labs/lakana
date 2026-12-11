@@ -298,6 +298,12 @@ TRAINING_SET_DUPLICATE = (
     "(`table.column`), or rename one in its asset"
 )
 """Why a training set whose read gives one column name twice (ignoring case) is refused."""
+OUTCOME_SET_DUPLICATE = (
+    "Outcome set `{parameter}`: it adds the column `{column}`, which the spine already has "
+    "(names are compared ignoring case); choose another `name=`, or rename the spine's column"
+)
+"""Why an outcome set whose spine holds a column it adds is refused at run time: the deploy
+checks this only when it knows the spine's columns (outcome_column_clash)."""
 _TRAINING_SETS_SHAPE = (
     "task description: training_sets must map each training set's parameter to its read "
     "(sql and the tables it reads)"
@@ -355,6 +361,10 @@ class TrainingSetRefused(InputError):
 
 class ScoringSetRefused(InputError):
     """A scoring set's read gave a column twice: every attempt repeats it. Not retryable."""
+
+
+class OutcomeSetRefused(InputError):
+    """An outcome set's read gave a column twice: every attempt repeats it. Not retryable."""
 
 
 class ModelRefused(InputError):
@@ -432,6 +442,7 @@ def _retryable(phase: str, cause: BaseException) -> bool:
         WorkspaceError,
         TrainingSetRefused,
         ScoringSetRefused,
+        OutcomeSetRefused,
         ModelRefused,
     )
     if isinstance(cause, permanent) or phase == "validate":
@@ -2298,6 +2309,7 @@ def _frame(
     *,
     training_set: bool,
     ordered: tuple[str, ...] = (),
+    outcome: bool = False,
 ) -> pl.DataFrame:
     """Convert a read's rows, or one part of them, into what the function gets.
 
@@ -2315,6 +2327,9 @@ def _frame(
     ordered
         A scoring set's feature columns: they come last, in this order, after the spine's. A
         column the rows hold twice (ignoring case) is refused in words.
+    outcome
+        Whether the read is an outcome set's: a column the rows hold twice (ignoring case), a
+        spine column with the name of one the outcome set adds, is refused in words.
 
     Returns
     -------
@@ -2327,13 +2342,19 @@ def _frame(
         If a training set's rows hold a column name twice.
     ScoringSetRefused
         If a scoring set's rows hold a column name twice.
+    OutcomeSetRefused
+        If an outcome set's rows hold a column name twice.
     """
     import polars as pl  # lazy: the SDK works without the assets extra
 
-    if training_set or ordered:
+    if training_set or ordered or outcome:
         seen: set[str] = set()
         for name in arrow.column_names:
             if name.casefold() in seen:
+                if outcome:
+                    raise OutcomeSetRefused(
+                        OUTCOME_SET_DUPLICATE.format(parameter=parameter, column=name)
+                    )
                 if ordered:
                     raise ScoringSetRefused(
                         SCORING_SET_DUPLICATE.format(parameter=parameter, column=name)
@@ -2383,6 +2404,7 @@ def _read_query(
     training_set: bool = False,
     log: _ReadLog | None = None,
     ordered: tuple[str, ...] = (),
+    outcome: bool = False,
 ) -> pl.DataFrame | _Batches:
     """Run one read through the query API, with the task's token, and convert the result.
 
@@ -2407,6 +2429,8 @@ def _read_query(
         Where to note the query run and the schema it gave; `None` notes nothing.
     ordered
         A scoring set's feature columns, put last in this order (`_frame`).
+    outcome
+        Whether the read is an outcome set's (`_frame`).
 
     Returns
     -------
@@ -2440,7 +2464,9 @@ def _read_query(
     if rows is None:
         if log is not None:
             log.schemas[parameter] = arrow.schema
-        return _frame(arrow, parameter, decimals, training_set=training_set, ordered=ordered)
+        return _frame(
+            arrow, parameter, decimals, training_set=training_set, ordered=ordered, outcome=outcome
+        )
 
     def parts() -> Iterator[pl.DataFrame]:
         """Fetch and convert each part in turn; a status without parts is one whole result.
@@ -2466,7 +2492,14 @@ def _read_query(
                 _raise_input_error(exc, parameter, what, training_set=training_set, batched=True)
             if log is not None:
                 log.schemas.setdefault(parameter, arrow.schema)
-            yield _frame(arrow, parameter, decimals, training_set=training_set, ordered=ordered)
+            yield _frame(
+                arrow,
+                parameter,
+                decimals,
+                training_set=training_set,
+                ordered=ordered,
+                outcome=outcome,
+            )
 
     return _Batches(parameter, parts())
 
@@ -2635,10 +2668,14 @@ def _read_outcome_set(
     ------
     InputError
         If the query is refused, fails or times out.
+    OutcomeSetRefused
+        If the spine has a column with the name of one the outcome set adds.
     """
     read = description.outcome_sets[parameter]
     what = "outcome set of " + ", ".join(read.tables)
-    return _read_query(client, description, parameter, what, read.sql, decimals, log=log)
+    return _read_query(
+        client, description, parameter, what, read.sql, decimals, log=log, outcome=True
+    )
 
 
 def _load_model_input(

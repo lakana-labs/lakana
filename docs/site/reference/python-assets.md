@@ -294,7 +294,9 @@ else when it started; every attempt of a run reads the same states):
 - `missing`: the spine row has no time (or no target time), or, with `at`, the target time has
   passed and the outcome table has no row for it: not zero, but not there.
 
-Compare only `known` rows, or a judgement made too early counts every open row as a miss. New
+An outcome is taken only if it happened by the run's time, so an `open` row shows what was known
+then, and every attempt of a run reads the same rows. Compare only `known` rows, or a judgement
+made too early counts every open row as a miss. New
 states may come in later releases; treat one you do not know as not `known`
 ([Open lists](stability.md#open-lists)).
 
@@ -370,6 +372,11 @@ the written table's lineage names both.
 | ``Outcome set `<parameter>`: say which column of `<spine>` holds each row's time: …`` | `outcome_set_invalid` | No `time` with `within`, and the spine gives none. |
 | ``Outcome set `<parameter>`: the spine `<spine>` has no column `<column>`; name one of its columns.`` (and `the outcome table`) | `outcome_set_invalid` | A key, time, `at` or outcome column the table lacks, when the deploy knows its columns. |
 | ``Outcome set `<parameter>`: it adds the column `<column>`, which the spine `<spine>` already has (names are compared ignoring case); …`` | `outcome_column_clash` | An added column has the name of a spine column. |
+
+When the deploy does not know the spine's columns yet (a spine deployed in the same change, before
+its first run), a clash with a spine column fails the task for good at phase `inputs`:
+``Outcome set `<parameter>`: it adds the column `<column>`, which the spine already has (names are
+compared ignoring case); choose another `name=`, or rename the spine's column``.
 
 A failed read names the outcome set's tables:
 `reading input 'rows' (outcome set of gold.churn_scores, gold.fact_cancellations) failed: ...`.

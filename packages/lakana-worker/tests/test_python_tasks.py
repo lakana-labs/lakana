@@ -11024,7 +11024,11 @@ _OUTCOME_ENTRY: dict[str, object] = {
 
 
 def test_the_read_is_pinned_and_evaluated_at_the_runs_time(py: PyWorld) -> None:
-    """The read says when it is evaluated: the run's time, the same on every attempt."""
+    """The read is evaluated at the run's scheduled time, written into its SQL.
+
+    Every attempt of the run gets the same time
+    (`test_every_attempt_judges_at_the_runs_start_without_a_schedule`).
+    """
     py.deploy(outcome_sets=_OUTCOME_ENTRY)
     engine = py.engine(_refused)
     claimed = py.claim_python(engine)
@@ -11043,6 +11047,42 @@ def test_the_read_is_pinned_and_evaluated_at_the_runs_time(py: PyWorld) -> None:
     }
     assert "TIMESTAMPTZ '2026-03-01 06:30:00.000000+00'" in task.outcome_sets["rows"].sql
     assert task.training_sets == {} and task.inputs == {"clean": "silver.clean"}
+
+
+def _retried(_task: PythonTask, _log: Callable[[bytes], None], _stop: StopSignal) -> RunOutcome:
+    """Fail the attempt so that it is tried again.
+
+    Returns
+    -------
+    RunOutcome
+        A failure that may be retried.
+    """
+    return RunOutcome(succeeded=False, error_message="x", retryable=True)
+
+
+def test_every_attempt_judges_at_the_runs_start_without_a_schedule(py: PyWorld) -> None:
+    """No `scheduled_for`: the run's start; a second attempt an hour later reads the same SQL."""
+    py.deploy(outcome_sets=_OUTCOME_ENTRY)
+    engine = py.engine(_retried)
+    claimed = py.claim_python(engine)
+    started = datetime(2026, 3, 2, 8, 15, tzinfo=UTC)
+    with py.world.session() as session:
+        run = session.get(Run, claimed.run_id)
+        assert run is not None
+        run.scheduled_for, run.started_at = None, started
+        session.commit()
+    run_claimed(engine, claimed)
+    with py.world.session() as session:
+        scheduler_tick(session, datetime.now(UTC) + timedelta(hours=1), lambda: 0.5)
+    second = _claim(py.world)
+    assert (second.task_run_id, second.claim) == (claimed.task_run_id, 2)
+    run_claimed(engine, second)
+    first, again = py.runner.tasks
+    stored = entry_outcome_sets({"outcome_sets": _OUTCOME_ENTRY})
+    assert stored is not None
+    expected = OutcomeSetRead(stored["rows"].sql(started), ("bronze.outcomes", "bronze.spine"))
+    assert first.outcome_sets == again.outcome_sets == {"rows": expected}
+    assert "TIMESTAMPTZ '2026-03-02 08:15:00.000000+00'" in expected.sql
 
 
 def test_a_task_without_an_outcome_set_gets_none(py: PyWorld) -> None:

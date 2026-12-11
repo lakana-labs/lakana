@@ -364,8 +364,9 @@ def _outcome_rows(
     at: str | None = None,
     columns: tuple[str, ...] = (),
     settle: timedelta = timedelta(0),
+    evaluated_at: datetime = _JUDGED,
 ) -> list[dict[str, object]]:
-    """Join `gold.o` to `gold.spine` on `customer_id`, judged at `_JUDGED`, and run it.
+    """Join `gold.o` to `gold.spine` on `customer_id`, judged at `evaluated_at`, and run it.
 
     Parameters
     ----------
@@ -381,6 +382,8 @@ def _outcome_rows(
         The value columns.
     settle
         The wait for late outcomes.
+    evaluated_at
+        The run's time; `_JUDGED` by default.
 
     Returns
     -------
@@ -398,7 +401,7 @@ def _outcome_rows(
         name="o",
         columns=columns,
         settle=settle,
-        evaluated_at=_JUDGED,
+        evaluated_at=evaluated_at,
     )
     return _run(tmp_path, sql, {"gold.spine": spine, "gold.o": outcome})
 
@@ -520,3 +523,78 @@ def test_a_spine_row_without_a_time_is_missing(tmp_path: Path) -> None:
     outcome = pa.table({"customer_id": [1], "happened": pa.array([_JUDGED], TZ)})
     rows = _outcome_rows(tmp_path, spine, outcome)
     assert [(r["o_at"], r["o_state"]) for r in rows] == [(None, "missing")]
+
+
+_MICRO = timedelta(microseconds=1)
+
+
+def test_the_window_holds_its_end_and_not_its_start(tmp_path: Path) -> None:
+    """``(t, t + 30d]``: exactly the end counts, a microsecond later, the start or before do not."""
+    t = _at(2026, 1, 10)
+    end = t + timedelta(days=30)
+    spine = pa.table({"customer_id": [1, 2, 3, 4], "as_of": pa.array([t] * 4, TZ)})
+    outcome = pa.table(
+        {
+            "customer_id": [1, 2, 3, 4],
+            "happened": pa.array([end, end + _MICRO, t, t - timedelta(days=1)], TZ),
+        }
+    )
+    rows = _outcome_rows(tmp_path, spine, outcome)
+    assert [(r["customer_id"], r["o_at"], r["o_state"]) for r in rows] == [
+        (1, end, "known"),
+        (2, None, "known"),
+        (3, None, "known"),
+        (4, None, "known"),
+    ]
+
+
+def test_a_row_is_known_exactly_at_the_end_plus_settle(tmp_path: Path) -> None:
+    """Open a microsecond before the window's end plus `settle`, known from that instant on."""
+    t = _at(2026, 1, 10)
+    settle = timedelta(days=2)
+    settled = t + timedelta(days=30) + settle
+    spine = pa.table({"customer_id": [1], "as_of": pa.array([t], TZ)})
+    outcome = pa.table({"customer_id": [1], "happened": pa.array([t + _MICRO], TZ)})
+    states = [
+        _outcome_rows(tmp_path, spine, outcome, settle=settle, evaluated_at=when)[0]["o_state"]
+        for when in (settled - _MICRO, settled)
+    ]
+    assert states == ["open", "known"]
+
+
+def test_an_outcome_after_the_runs_time_is_not_shown(tmp_path: Path) -> None:
+    """An open row says "nothing yet, as of the run": an outcome stored later stays out."""
+    t = _at(2026, 2, 20)
+    spine = pa.table({"customer_id": [1, 2], "as_of": pa.array([t, t], TZ)})
+    outcome = pa.table(
+        {
+            "customer_id": [1, 2],
+            "happened": pa.array([_JUDGED, _JUDGED + _MICRO], TZ),
+            "churned": [True, True],
+        }
+    )
+    rows = _outcome_rows(tmp_path, spine, outcome, columns=("churned",))
+    assert [(r["o_at"], r["o_churned"], r["o_state"]) for r in rows] == [
+        (_JUDGED, True, "open"),
+        (None, None, "open"),
+    ]
+
+
+def test_ties_go_to_the_earliest_time_then_each_column_in_order(tmp_path: Path) -> None:
+    """An earlier outcome beats a smaller value; at one time, the first column, then the next."""
+    t = _at(2026, 1, 10)
+    spine = pa.table({"customer_id": [1, 2], "as_of": pa.array([t, t], TZ)})
+    first, later = _at(2026, 1, 12), _at(2026, 1, 13)
+    outcome = pa.table(
+        {
+            "customer_id": [1, 1, 2, 2, 2],
+            "happened": pa.array([later, first, first, first, first], TZ),
+            "reason": ["a", "z", "price", "price", "service"],
+            "amount": [1, 9, 7, 3, 1],
+        }
+    )
+    rows = _outcome_rows(tmp_path, spine, outcome, columns=("reason", "amount"))
+    assert [(r["o_at"], r["o_reason"], r["o_amount"]) for r in rows] == [
+        (first, "z", 9),
+        (first, "price", 3),
+    ]

@@ -7947,3 +7947,23 @@ def test_a_batched_outcome_set_arrives_in_parts(world: _World) -> None:
     world.client.queries.results[_OUTCOME_SQL] = [_OUTCOME_ROWS, _OUTCOME_ROWS]
     assert world.run(**overrides) == 0, world.record()
     assert world.client.queries.batch_rows[-1] == 1000
+
+
+@pytest.mark.parametrize("second", ["outcome_state", "OUTCOME_STATE"])
+def test_a_spine_column_named_like_an_added_one_is_refused_for_good(
+    world: _World, second: str
+) -> None:
+    """A spine the deploy could not see yet: the outcome set's words, never Polars', for good."""
+    overrides = _outcome_world(world, "return rows")
+    world.client.queries.results[_OUTCOME_SQL] = pa.Table.from_arrays(
+        [pa.array([1]), pa.array(["known"]), pa.array(["open"])],
+        names=["customer_id", "outcome_state", second],
+    )
+    assert world.run(**overrides) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("inputs", False)
+    assert record["message"] == (
+        f"Outcome set `rows`: it adds the column `{second}`, which the spine already has (names "
+        "are compared ignoring case); choose another `name=`, or rename the spine's column"
+    )
+    assert world.client.tables.calls == []

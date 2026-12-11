@@ -564,6 +564,13 @@ A prediction table is the natural spine of an [outcome set](python-assets.md#out
 takes its time from `scored_at` and its key from the model input's `split=` columns when it has
 them, and gives each prediction the outcome that followed it, `known` once the window has passed.
 
+An outcome set can also give a model asset its labels: did the customer leave within 30 days of
+each row? Train only on `known` rows. An `open` row is unlabelled, not a negative: its outcome
+may still come. An outcome set joins only the outcome, with no point-in-time join of features;
+take the features from a `lakana.training_set(...)` on the same spine, so that the model's
+scoring sets know them ([Training sets](features.md#training-sets)). The outcome columns never
+become features of a scoring set.
+
 ## A/B tests
 
 An A/B test puts a share of your entities (customers, accounts, stores) in the group of one

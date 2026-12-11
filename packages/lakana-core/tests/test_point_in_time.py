@@ -360,7 +360,8 @@ def test_value_columns_and_the_state_are_the_sql_the_plan_gives() -> None:
         ' FROM "gold"."fact_churn_outcome" AS o'
         ' WHERE o."customer_id" = s."customer_id"'
         ' AND epoch_us(o."churned_at") > epoch_us(s."scored_at")'
-        f' AND epoch_us(o."churned_at") <= epoch_us(s."scored_at") + {window})'
+        f' AND epoch_us(o."churned_at") <= epoch_us(s."scored_at") + {window}'
+        " AND epoch_us(o.\"churned_at\") <= epoch_us(TIMESTAMPTZ '2026-02-01 00:00:00.000000+00'))"
         ' AS "__lakana_outcome" FROM "gold"."scores" AS s) AS s\n'
         "ORDER BY ALL"
     )
@@ -378,7 +379,10 @@ def test_at_mode_matches_the_target_time_only() -> None:
         columns=["units"],
         evaluated_at=_EVALUATED,
     )
-    assert ' AND epoch_us(o."day") = epoch_us(s."target_date"))' in sql
+    assert (
+        ' AND epoch_us(o."day") = epoch_us(s."target_date")'
+        " AND epoch_us(o.\"day\") <= epoch_us(TIMESTAMPTZ '2026-02-01 00:00:00.000000+00'))"
+    ) in sql
     assert (
         " CASE WHEN s.\"target_date\" IS NULL THEN 'missing'"
         " WHEN epoch_us(TIMESTAMPTZ '2026-02-01 00:00:00.000000+00')"
