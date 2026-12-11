@@ -1685,7 +1685,7 @@ class MlModelService:
         cursor: str | None = None,
         withhold_run: bool = False,
     ) -> Page[ModelDriftView]:
-        """List a model's drift results, newest first; one run's by version, kind and column.
+        """List a model's drift results, newest judged first, then by version, kind and column.
 
         Each scoring run judges every version it scored: each feature against the version's
         training data, and each prediction column a scoring asset's `drift:` names against the

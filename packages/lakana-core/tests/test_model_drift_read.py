@@ -8,7 +8,14 @@ from pathlib import Path
 
 import pytest
 from core_test_helpers import artifact_document, artifact_service, ensure_table, python_task_run
-from model_drift_test_helpers import NOW, amounts, profile_row, scoring_marker
+from model_drift_test_helpers import (
+    NOW,
+    amounts,
+    forecast,
+    predictions_marker,
+    profile_row,
+    scoring_marker,
+)
 from model_drift_test_helpers import versions as stored_versions
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -21,7 +28,7 @@ from lakana_core.auth import (
     PrincipalRef,
     Securable,
 )
-from lakana_core.drift.model_drift import judge_features
+from lakana_core.drift.model_drift import judge_features, judge_predictions
 from lakana_core.drift.profile import ColumnProfile, Profile
 from lakana_core.drift.read import DriftFilter, drift_summaries, training_profile_view
 from lakana_core.errors import PermissionDenied, ValidationError
@@ -282,7 +289,7 @@ def test_drift_is_listed_newest_first_and_filtered(
     )
 
 
-def test_the_results_of_one_run_are_listed_by_version_kind_and_column(
+def test_results_judged_together_are_listed_by_version_kind_and_column(
     session: Session, artifacts: ArtifactService, principal: PrincipalRef
 ) -> None:
     first, second = versions(session, 1, 2)
@@ -311,6 +318,45 @@ def test_the_results_of_one_run_are_listed_by_version_kind_and_column(
         (2, "feature", "amount"),
         (2, "feature", "tenure"),
         (2, "prediction", "p"),
+    ]
+
+
+def test_one_runs_results_come_in_the_order_its_markers_were_judged(
+    session: Session, artifacts: ArtifactService, principal: PrincipalRef
+) -> None:
+    """Each marker is judged at its own time: newest first, then version, kind and column."""
+    first, second = versions(session, 1, 2)
+    for version in (first, second):
+        profile_row(session, version, amounts())
+    task = python_task_run(session, principal.id)
+    # The challenger's scoring set is judged first, then the champion's, then the predictions.
+    for version, minutes in ((second, 3), (first, 2)):
+        marker = scoring_marker(session, version, task)
+        session.add_all(
+            judge_features(session, marker, amounts(), now=NOW - timedelta(minutes=minutes))
+        )
+        session.commit()
+    _, scores = ensure_table(session, "dev", "gold", "scores")
+    marker = predictions_marker(
+        session, scores, task, pointers={"1": "champion", "2": "challenger"}
+    )
+    stored, results = judge_predictions(
+        session,
+        marker,
+        {(1,): forecast(), (2,): forecast()},
+        environment="dev",
+        now=NOW - timedelta(minutes=1),
+    )
+    session.add_all([*stored, *results])
+    session.commit()
+    models = _models(session, artifacts)
+
+    page = models.list_drift(principal, _MODEL, DriftFilter(since=_SINCE, run_id=task.run_id))
+    assert [(r.observed_at, r.version, r.kind) for r in page.items] == [
+        (NOW - timedelta(minutes=1), 1, "prediction"),
+        (NOW - timedelta(minutes=1), 2, "prediction"),
+        (NOW - timedelta(minutes=2), 1, "feature"),
+        (NOW - timedelta(minutes=3), 2, "feature"),
     ]
 
 

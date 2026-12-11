@@ -829,17 +829,18 @@ profile never fails the run. Results, scoring profiles and prediction profiles a
 `LAKANA_HEALTH__RETENTION_DAYS` (90 days by default), but each version's first and newest
 prediction profile of each scoring asset and segment, which later runs are compared with.
 
-**Reading drift.** `lakana model drift list` lists a model's results, newest first and one run's by
-version, kind and column, for the last 30 days unless `--days` says otherwise (1 to
-`LAKANA_HEALTH__RETENTION_DAYS`); `--version`, `--kind`, `--column`, `--state` and `--run` narrow
-it, as in `lakana model drift list gold.churn_model --env prod --state fired`. Each line gives the
-state, the version and its pointer, the kind, the column and segment, the measure's value (`PSI
-3.69` or `null rate 12.0 %`, or the reason of a `no_metrics` result) and, for a fired result, the
-alert. `--output json` prints the page, each result with `observed` and `band` (the new and the
-usual values), `measure`, `alert`, the scoring asset's `table`, the `scoring_set`, the `snapshots`
-it read, `run_id` and `observed_at`. `lakana model version show` sums up the version's newest
-scoring run in a `drift` line: its worst state, how many columns fired, the run and when, or `not
-scored yet`.
+**Reading drift.** `lakana model drift list` lists a model's results for the last 30 days unless
+`--days` says otherwise (1 to `LAKANA_HEALTH__RETENTION_DAYS`); `--version`, `--kind`, `--column`,
+`--state` and `--run` narrow it, as in `lakana model drift list gold.churn_model --env prod --state
+fired`. A scoring run judges its results in steps, each scoring set and version and then the
+predictions, each step at its own time; the list shows the newest step first and the results of one
+step by version, kind and column. Each line gives the state, the version and its pointer, the kind,
+the column and segment, the measure's value (`PSI 3.69` or `null rate 12.0 %`, or the reason of a
+`no_metrics` result) and, for a fired result, the alert. `--output json` prints the page, each
+result with `observed` and `band` (the new and the usual values), `measure`, `alert`, the scoring
+asset's `table`, the `scoring_set`, the `snapshots` it read, `run_id` and `observed_at`. `lakana
+model version show` sums up the version's newest scoring run in a `drift` line: its worst state, how
+many columns fired, the run and when, or `not scored yet`.
 
 `lakana model profile show` prints a version's training profile (the current version's unless
 `--version` names one): each training set with its rows, and each feature with its kind, rows,
@@ -1100,7 +1101,7 @@ The file's begin, blobs and download are the [artifact routes](artifacts.md#rest
 | `GET /namespaces/{path}/models/{name}/versions` (optional `limit`, `cursor` queries) | List the versions with their records, newest first, deleted ones included, without files and features: `{items: [...], next_cursor}`. `limit` is 1 to 1,000 (default 100). | `READ_TABLE` |
 | `GET /namespaces/{path}/models/{name}/versions/{version}` | Show one version with its files, features and record; `{version}` is a number or `current` (the highest live model version). | `READ_TABLE` |
 | `GET /namespaces/{path}/models/{name}/versions/{version}/profile` | The version's [training profile](#drift): `{version, state, profiled_at, training_sets: [{parameter, rows, sampled, columns}]}`, each column as in a [table's profile](table-health.md#read-a-tables-profiles). `state` is `ready`, `due`, `failed` or `none`, an open list. | `READ_TABLE` |
-| `GET /namespaces/{path}/models/{name}/drift` (optional `version`, `kind`, `column`, `state`, `run_id`, `days`, `limit`, `cursor` queries) | The model's [drift](#drift) results, newest first and one run's by version, kind and column: `{items: [{id, version, pointer, run_id, kind, column, segment, state, measure, observed, band, alert, table, scoring_set, snapshots, observed_at}], next_cursor}`. `days` is 1 to `LAKANA_HEALTH__RETENTION_DAYS` (default 30), `limit` 1 to 1,000 (default 100). `kind`, `state`, `measure` and `observed.reason` are open lists. | `READ_TABLE` |
+| `GET /namespaces/{path}/models/{name}/drift` (optional `version`, `kind`, `column`, `state`, `run_id`, `days`, `limit`, `cursor` queries) | The model's [drift](#drift) results, newest judged first, then by version, kind and column: `{items: [{id, version, pointer, run_id, kind, column, segment, state, measure, observed, band, alert, table, scoring_set, snapshots, observed_at}], next_cursor}`. `days` is 1 to `LAKANA_HEALTH__RETENTION_DAYS` (default 30), `limit` 1 to 1,000 (default 100). `kind`, `state`, `measure` and `observed.reason` are open lists. | `READ_TABLE` |
 | `GET /namespaces/{path}/models/{name}/pointers` (optional `limit`, `cursor` queries) | List the [pointers](#pointers) that stand, by name: `{items: [{pointer, version, set_at, commit_sha, deployed_by, project_version_id}], next_cursor}`. `limit` is 1 to 1,000 (default 100). | `READ_TABLE` |
 | `GET /namespaces/{path}/models/{name}/pointers/{pointer}` | Show one pointer as the list does, plus `version_record`: the version it names, with its files and record, without features. 404 `model_pointer_not_found` when it does not stand. | `READ_TABLE` |
 | `GET /namespaces/{path}/models/{name}/pointers/{pointer}/history` (optional `limit`, `cursor` queries) | Every move of one pointer, newest first: `{items: [{pointer, from, to, change, at, commit_sha, deployed_by, project_version_id}], next_cursor}`. `change` is `set`, `moved`, `claimed` or `removed`, an open list as in a deploy's `pointer_moves`. 404 `model_pointer_not_found` when it never stood. | `READ_TABLE` |

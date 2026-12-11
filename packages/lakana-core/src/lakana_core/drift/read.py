@@ -574,7 +574,7 @@ def list_model_drift(
     limit: int,
     cursor: str | None,
 ) -> tuple[list[MlDriftResult], str | None]:
-    """List a model's drift results, newest first; one run's by version, kind and column.
+    """List a model's drift results, newest judged first, then by version, kind and column.
 
     Parameters
     ----------
@@ -640,8 +640,9 @@ def list_model_drift(
                 ),
             )
         )
-    # One run's results share their time; within it they follow version, kind and column, so a
-    # page reads the same on every call.
+    # A run's results are judged in steps (each scoring set and version, then the predictions),
+    # each at its own time; the results of one step follow version, kind and column, so a page
+    # reads the same on every call.
     order = (
         MlDriftResult.observed_at.desc(),
         MlDriftResult.version,
