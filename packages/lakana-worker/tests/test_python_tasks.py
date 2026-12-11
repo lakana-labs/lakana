@@ -10561,7 +10561,7 @@ _SPLIT_COLUMNS = {
 }
 
 
-def _splitting(py: PyWorld, selectors: dict[str, object] = _SPLITTING) -> None:
+def _splitting(py: PyWorld, selectors: dict[str, object] = _SPLITTING, **entry: object) -> None:
     """Deploy `gold.scores` with a split model input and Lakana's columns.
 
     Parameters
@@ -10570,12 +10570,15 @@ def _splitting(py: PyWorld, selectors: dict[str, object] = _SPLITTING) -> None:
         The world.
     selectors
         The entry's `model_selectors`.
+    **entry
+        More items of the entry, such as its write mode.
     """
     py.deploy(
         entry={
             **_SCORING_ENTRY,
             "model_selectors": selectors,
             "predictions": {"model": "model", "columns": _SPLIT_COLUMNS},
+            **entry,
         }
     )
 
@@ -10881,17 +10884,37 @@ def test_sizes_are_stored_only_when_the_checks_pass(py: PyWorld, passes: bool) -
         assert _stored_sizes(py) == []
 
 
-def test_sizes_pass_a_rebuild_with_checks_on_a_table_with_a_clean_record(py: PyWorld) -> None:
-    """The second run's checks pass on a table the first run's checks recorded clean."""
+def test_sizes_are_stored_when_passing_checks_clear_the_note_of_a_kept_table(
+    py: PyWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check phase's own work for a noted table (`clear`) leaves the sizes in place."""
     test_id = _sized_split(py)
-    _with_checks(py, _NO_NULLS)
     engine = py.engine(_sized_writer(py, _FITTING))
     run_claimed(engine, py.claim_python(engine))
     with py.world.session() as session:
+        session.execute(sqlalchemy_delete(MlAbTestRun))
+        session.execute(
+            update(Table)
+            .where(Table.name == "scores")
+            .values(kept_run_id=uuid.uuid4(), kept_task_run_id=uuid.uuid4(), kept_check="x")
+        )
+        session.commit()
         scheduler_tick(session, datetime.now(UTC), lambda: 0.5)
+    _with_checks(py, _NO_NULLS)
+    cleared: list[uuid.UUID] = []
+    real = task_checks_module.clear_kept_in_attempt
+
+    def spy(attempt: Session, **kwargs: object) -> bool:
+        cleared.append(cast("uuid.UUID", kwargs["task_run_id"]))
+        return real(attempt, **kwargs)  # ty: ignore[invalid-argument-type]
+
+    monkeypatch.setattr(task_checks_module, "clear_kept_in_attempt", spy)
     engine = py.engine(_sized_writer(py, _FITTING))
     second = py.claim_python(engine)
+    assert second.has_checks
     run_claimed(engine, second)
+    assert cleared == [second.task_run_id]
+    assert _task(py.world, "gold.scores").status is TaskStatus.SUCCEEDED
     with py.world.session() as session:
         stored = session.scalars(
             select(MlAbTestRun.arm).where(
@@ -10900,6 +10923,26 @@ def test_sizes_pass_a_rebuild_with_checks_on_a_table_with_a_clean_record(py: PyW
             )
         ).all()
     assert sorted(stored) == ["challenger", "champion"]
+
+
+def test_a_merge_that_changes_fewer_rows_than_it_acted_on_keeps_its_sizes(py: PyWorld) -> None:
+    """A merge reports the rows it changed: an unchanged rescore is acted on but not counted."""
+    test_id = _sized_split(py)
+    _splitting(py, _SPLITTING, write="merge", key=["id"], write_mode="merge")
+
+    def merged(task: PythonTask, on_log: Callable[[bytes], None], stop: StopSignal) -> RunOutcome:
+        written = _upload(py.world, task, 3)
+        return RunOutcome(
+            succeeded=True, snapshot_id=written.snapshot_id, rows=1, ab_sizes=_FITTING
+        )
+
+    engine = py.engine(merged)
+    run_claimed(engine, py.claim_python(engine))
+    assert _task(py.world, "gold.scores").status is TaskStatus.SUCCEEDED
+    assert _stored_sizes(py) == [
+        (test_id, "challenger", 1, 1, "scores"),
+        (test_id, "champion", 2, 2, "scores"),
+    ]
 
 
 def test_a_recording_tried_again_replaces_the_sizes_of_its_task_run(py: PyWorld) -> None:

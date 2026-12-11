@@ -3270,8 +3270,8 @@ the `ab_test` and `ab_group` columns it writes: like every prediction column the
 task wrote, as trusted as the task's code (a task can already write any `act`). The group
 sizes it reports (`ab_sizes` of the result record) are the same: `runners.ab_sizes_of` drops a
 record that does not read (at most 16 arms, non-negative counts) with a log line, and
-`_group_sizes` keeps only the run's own test and arms, counting no more rows than the attempt
-reports writing. They travel as `TaskOutcome.group_sizes`, which `tasks._finish` runs in the
+`_group_sizes` keeps only the run's own test and arms, and for a replace or an append no more
+rows than the attempt reports writing (a merge or history write reports the rows it changed). They travel as `TaskOutcome.group_sizes`, which `tasks._finish` runs in the
 recording's transaction only for a success, after the check phase, as it does `drift_marks`:
 an attempt whose checks fail, and whose table is set back, stores none. They are rows of
 `ml_ab_test_runs` keyed by the task run (unique per arm); a recording replaces the rows of its
@@ -3280,7 +3280,8 @@ test fails before it scores (`AB_ACTS_ON_ARM`). They are counts of the table's o
 and never feed a decision. Pins: `test_a_run_sees_the_test_of_its_creation`,
 `test_an_arm_pointer_not_set_fails_in_words`, `test_damaged_arms_fail_in_words`,
 `test_sizes_of_another_test_or_arm_are_dropped`, `test_sizes_that_do_not_read_are_dropped_with_a_log_line`,
-`test_sizes_of_more_rows_than_written_are_dropped`, `test_sizes_are_stored_only_when_the_checks_pass`,
+`test_sizes_of_more_rows_than_written_are_dropped`, `test_a_merge_that_changes_fewer_rows_than_it_acted_on_keeps_its_sizes`,
+`test_sizes_are_stored_when_passing_checks_clear_the_note_of_a_kept_table`, `test_sizes_are_stored_only_when_the_checks_pass`,
 `test_a_recording_tried_again_replaces_the_sizes_of_its_task_run`, `test_acting_on_an_arm_fails_in_words`.
 
 **Reading pointers (`MlModelService.list_pointers`, `get_pointer`, `pointer_history`).** Every read

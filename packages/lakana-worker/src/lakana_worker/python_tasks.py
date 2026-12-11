@@ -846,7 +846,8 @@ def _group_sizes(
     callable or None
         Writes one `MlAbTestRun` per arm in the recording's session; `None` when the task splits
         by no test or reports no sizes, and, with a log line, when they name another test or an
-        arm the test does not have, or count more rows than the attempt reports writing.
+        arm the test does not have, or, for a replace or an append, count more rows than the
+        attempt reports writing.
     """
     sizes = outcome.ab_sizes
     predictions = prepared.predictions
@@ -860,7 +861,10 @@ def _group_sizes(
             claimed.task_run_id,
         )
         return None
-    if outcome.rows is None or sum(rows for _, _, rows in sizes.arms) > outcome.rows:
+    # Only a replace or an append reports the rows it sent; a merge or a history write reports
+    # the rows it changed, which an unchanged score does not count.
+    bounded = prepared.write in ("replace", "append")
+    if bounded and (outcome.rows is None or sum(rows for _, _, rows in sizes.arms) > outcome.rows):
         logger.warning(
             "Task run %s reports A/B group sizes of more rows than it wrote; dropped.",
             claimed.task_run_id,
