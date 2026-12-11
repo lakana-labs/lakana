@@ -51,10 +51,12 @@ from itertools import accumulate
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from lakana_core.ab.assign import BUCKETS
+from lakana_core.ab.tests import ab_test_at
 from lakana_core.artifacts.store import attempt_version, kind_of, run_input_version
 from lakana_core.auth import PrincipalRef, RunContext
 from lakana_core.catalog.attempt_stamp import created_by_task_run, written_by_attempt
@@ -66,6 +68,7 @@ from lakana_core.catalog.writes import SnapshotPin, target_changed_message
 from lakana_core.connections.endpoints import MOUNT_KINDS, PROXY_KINDS, endpoints
 from lakana_core.connections.fetch import connection_secret
 from lakana_core.connections.kinds import ConnectionKind
+from lakana_core.db import db_now
 from lakana_core.drift.queue import ScoringRead
 from lakana_core.errors import (
     ConflictError,
@@ -83,6 +86,7 @@ from lakana_core.models import (
     Connection,
     Environment,
     JobVersion,
+    MlAbTestRun,
     MlModelVersion,
     Principal,
     Run,
@@ -131,6 +135,7 @@ from lakana_core.projects.point_in_time import (
     point_in_time_sql,
     whole_table_columns,
 )
+from lakana_core.projects.project_config import POINTER_PATTERN
 from lakana_core.projects.scoring_sets import ResolvedScoringSet
 from lakana_core.projects.sql_names import quote_identifier
 from lakana_core.projects.training_sets import ResolvedTrainingSet
@@ -185,6 +190,7 @@ from lakana_worker.runners import (
     Runner,
     RunOutcome,
     ScoringSetRead,
+    SplitPlan,
     StopReason,
     StopSignal,
     TrainingSetRead,
@@ -324,6 +330,29 @@ POINTER_NOT_SET = (
 )
 """Why a task whose acted-on pointer did not stand when its run was created fails (upstream
 missing) [D3]."""
+ARM_NOT_SET = (
+    "{name} has no pointer `{pointer}` in {env}, which A/B test `{test}` scores its arm with; set "
+    "it under environments.{env}.models.pointers in the lakana.yaml of the repository that trains "
+    "it, and deploy that repository"
+)
+"""Why a split task whose test's arm pointer did not stand when its run was created fails
+(upstream missing)."""
+AB_TEST_DAMAGED = (
+    "the A/B test `{test}` of {name} in {env} is stored in a shape this worker does not read; "
+    "deploy the repository that trains the model again"
+)
+"""Why a split task whose test's stored arms do not read fails (code changed)."""
+AB_ACTS_ON_ARM = (
+    "{asset} acts on `{pointer}` of {name}, which is an arm of A/B test `{test}` in {env}, so "
+    "the entities outside the test have no other pointer to be acted on with; set act= on input "
+    '{parameter!r} to the pointer they are acted on with, such as act="champion", or remove '
+    "split="
+)
+"""Why a split task that acts on one of its test's arms fails (code changed)."""
+MAX_AB_ARMS = 16
+"""The most arms a stored A/B test may have: a model has at most 16 pointers."""
+MAX_AB_SHARE = 5000
+"""The largest share of one arm, in basis points (50 %)."""
 POINTED_SPINE_NO_KEY = (
     "Scoring set `{parameter}`: `{spine}` has no column `{column}`, the key of the feature table "
     "`{table}` that `{name}` version {version} was trained on; give the spine the column."
@@ -736,26 +765,274 @@ def _resolve_pointers(
                 environment,
             )
             continue
-        if version not in records:
-            live = resolve_version(session, environment, name, pin=version, run_id=run.id)
-            if live is None:
-                raise TaskFailure(
-                    FailureKind.PERMANENT,
-                    POINTER_VERSION_GONE.format(
-                        name=name, version=version, pointer=pointer, env=environment
-                    ),
-                    FailureCode.CODE_CHANGED,
-                )
-            record = _record_of(session, environment, name, version)
-            if record is None:
-                raise TaskFailure(
-                    FailureKind.PERMANENT,
-                    VERSION_NOT_A_MODEL.format(name=name, version=version),
-                    FailureCode.UPSTREAM_MISSING,
-                )
-            records[version] = record
+        _pointed_record(session, environment, name, pointer, version, run, records)
         named.append(PointedModel(pointer, version, act))
     return tuple(named), records
+
+
+def _pointed_record(
+    session: Session,
+    environment: str,
+    name: str,
+    pointer: str,
+    version: int,
+    run: Run,
+    records: dict[int, MlModelVersion],
+) -> None:
+    """Check that a version a pointer named is live and a model, and keep its record.
+
+    Parameters
+    ----------
+    session
+        The supervisor's session.
+    environment
+        Environment name.
+    name
+        The model's dotted name.
+    pointer
+        The pointer, for the message.
+    version
+        The version it named.
+    run
+        The run.
+    records
+        Each version's record so far; the version's is added unless it is there.
+
+    Raises
+    ------
+    TaskFailure
+        Permanent: `POINTER_VERSION_GONE` (code changed) for a version deleted since, and
+        `VERSION_NOT_A_MODEL` (upstream missing) for one without a model record.
+    """
+    if version in records:
+        return
+    live = resolve_version(session, environment, name, pin=version, run_id=run.id)
+    if live is None:
+        raise TaskFailure(
+            FailureKind.PERMANENT,
+            POINTER_VERSION_GONE.format(
+                name=name, version=version, pointer=pointer, env=environment
+            ),
+            FailureCode.CODE_CHANGED,
+        )
+    record = _record_of(session, environment, name, version)
+    if record is None:
+        raise TaskFailure(
+            FailureKind.PERMANENT,
+            VERSION_NOT_A_MODEL.format(name=name, version=version),
+            FailureCode.UPSTREAM_MISSING,
+        )
+    records[version] = record
+
+
+def _group_sizes(
+    claimed: ClaimedTask, prepared: _Prepared, outcome: RunOutcome, table_id: uuid.UUID
+) -> Callable[[Session], None] | None:
+    """Store the group sizes a split scoring task reports, with its attempt's record [D11].
+
+    Parameters
+    ----------
+    claimed
+        The claim.
+    prepared
+        The prepared attempt, with its `split`.
+    outcome
+        What the runner reported; its `ab_sizes` are the task's own word.
+    table_id
+        The prediction table the attempt wrote.
+
+    Returns
+    -------
+    callable or None
+        Writes one `MlAbTestRun` per arm in the recording's session; `None` when the task splits
+        by no test or reports no sizes, and, with a log line, when they name another test or an
+        arm the test does not have, or, for a replace or an append, count more rows than the
+        attempt reports writing.
+    """
+    sizes = outcome.ab_sizes
+    predictions = prepared.predictions
+    plan = None if predictions is None else prepared.split.get(predictions.model)
+    if sizes is None or plan is None or predictions is None:
+        return None
+    arms = {*plan.arms, prepared.models[predictions.model][0].pointer}
+    if sizes.test != plan.test or not {arm for arm, _, _ in sizes.arms} <= arms:
+        logger.warning(
+            "Task run %s reports A/B group sizes of another test or arm; dropped.",
+            claimed.task_run_id,
+        )
+        return None
+    # Only a replace or an append reports the rows it sent; a merge or a history write reports
+    # the rows it changed, which an unchanged score does not count.
+    bounded = prepared.write in ("replace", "append")
+    if bounded and (outcome.rows is None or sum(rows for _, _, rows in sizes.arms) > outcome.rows):
+        logger.warning(
+            "Task run %s reports A/B group sizes of more rows than it wrote; dropped.",
+            claimed.task_run_id,
+        )
+        return None
+
+    def store(session: Session) -> None:
+        """Write the sizes, in place of any an earlier recording of the task run wrote.
+
+        Parameters
+        ----------
+        session
+            The session of `record_attempt`.
+        """
+        # One success per task run; a recording that is tried again must not meet its own rows.
+        session.execute(delete(MlAbTestRun).where(MlAbTestRun.task_run_id == claimed.task_run_id))
+        now = db_now(session)
+        for arm, entities, rows in sizes.arms:
+            session.add(
+                MlAbTestRun(
+                    id=uuid.uuid4(),
+                    ab_test_id=plan.test_id,
+                    run_id=claimed.run_id,
+                    task_run_id=claimed.task_run_id,
+                    table_id=table_id,
+                    arm=arm,
+                    entities=entities,
+                    rows=rows,
+                    recorded_at=now,
+                )
+            )
+
+    return store
+
+
+def _stored_arms(value: object) -> dict[str, int] | None:
+    """Read a stored A/B test's arms, as the deploy wrote them.
+
+    Parameters
+    ----------
+    value
+        `MlAbTest.arms`; read defensively.
+
+    Returns
+    -------
+    dict or None
+        Pointer → basis points; `None` unless it maps 1 to 16 pointer names to whole numbers
+        from 1 to 5000 that add up to at most 10000.
+    """
+    if not isinstance(value, dict) or not 1 <= len(value) <= MAX_AB_ARMS:
+        return None
+    for pointer, share in value.items():
+        if (
+            not isinstance(pointer, str)
+            or POINTER_PATTERN.match(pointer) is None
+            or isinstance(share, bool)
+            or not isinstance(share, int)
+            or not 1 <= share <= MAX_AB_SHARE
+        ):
+            return None
+    return dict(value) if sum(value.values()) <= BUCKETS else None
+
+
+def _resolve_split(
+    session: Session,
+    *,
+    asset: str,
+    environment: str,
+    run: Run,
+    inputs: Mapping[str, str],
+    selectors: Mapping[str, ModelSelector],
+    pointed: dict[str, tuple[PointedModel, ...]],
+    pointed_records: dict[str, dict[int, MlModelVersion]],
+) -> dict[str, SplitPlan]:
+    """Find the A/B test each split model input takes part in, as it stood when the run began.
+
+    A test's arm the input does not shadow is scored as a shadow all the same [D5]: every
+    entity is scored by every arm, and only the rows of its arm are acted on.
+
+    Parameters
+    ----------
+    session
+        The supervisor's session.
+    asset
+        The asset's name, for the messages.
+    environment
+        Environment name.
+    run
+        The run, whose creation fixes which test stood (`ab_test_at`), as it fixes the pointers.
+    inputs
+        Parameter → dotted name.
+    selectors
+        Parameter → a model input's selector (`entry_model_selectors`).
+    pointed
+        Each model input that names pointers → its versions (`_resolve_pointers`); an arm it
+        does not name yet is added after them, not acted on.
+    pointed_records
+        Each such input → each version's record; an added arm's is added.
+
+    Returns
+    -------
+    dict
+        Parameter → its test, for each input with ``split=`` while a test stood; no entry when
+        none did, so its rows get no arm and `act` follows its act pointer.
+
+    Raises
+    ------
+    TaskFailure
+        Permanent: `ARM_NOT_SET` (upstream missing) for an arm whose pointer did not stand,
+        `AB_TEST_DAMAGED` (code changed) for arms that do not read, `AB_ACTS_ON_ARM` (code
+        changed) for an input whose act pointer is an arm, and the failures of
+        `_pointed_record` for the arm's version.
+    """
+    found: dict[str, SplitPlan] = {}
+    for parameter, selector in selectors.items():
+        if not selector.split or parameter not in pointed:
+            continue
+        name = inputs[parameter]
+        ref = TableRef.from_dotted(environment, name)
+        table_id = resolve_table_id(session, environment, ref.namespace.joined(), ref.name)
+        test = None if table_id is None else ab_test_at(session, table_id, run.created_at)
+        if table_id is None or test is None:
+            continue
+        arms = _stored_arms(test.arms)
+        if arms is None:
+            raise TaskFailure(
+                FailureKind.PERMANENT,
+                AB_TEST_DAMAGED.format(name=name, test=test.name, env=environment),
+                FailureCode.CODE_CHANGED,
+            )
+        named = list(pointed[parameter])
+        acted = next((item.pointer for item in named if item.act), None)
+        if acted in arms:
+            raise TaskFailure(
+                FailureKind.PERMANENT,
+                AB_ACTS_ON_ARM.format(
+                    asset=asset,
+                    pointer=acted,
+                    name=name,
+                    test=test.name,
+                    env=environment,
+                    parameter=parameter,
+                ),
+                FailureCode.CODE_CHANGED,
+            )
+        for arm in sorted(arms):
+            if any(item.pointer == arm for item in named):
+                continue
+            version = pointer_at(session, table_id, arm, run.created_at)
+            if version is None:
+                raise TaskFailure(
+                    FailureKind.PERMANENT,
+                    ARM_NOT_SET.format(name=name, pointer=arm, env=environment, test=test.name),
+                    FailureCode.UPSTREAM_MISSING,
+                )
+            _pointed_record(
+                session, environment, name, arm, version, run, pointed_records[parameter]
+            )
+            named.append(PointedModel(arm, version, False))
+        pointed[parameter] = tuple(named)
+        found[parameter] = SplitPlan(
+            test=test.name,
+            salt_model=name.lower(),
+            arms=arms,
+            key=selector.split,
+            test_id=test.id,
+        )
+    return found
 
 
 def _placed_features(
@@ -1177,6 +1454,8 @@ class _Prepared:
     prediction_drift
         The stored `drift:` of an asset with `predictions`, which watches its predictions
         (#341); `None` otherwise.
+    split
+        Model input's parameter → the A/B test it splits by (`_resolve_split`).
     """
 
     environment: str
@@ -1210,6 +1489,7 @@ class _Prepared:
     models: dict[str, tuple[PointedModel, ...]] = field(default_factory=dict)
     predictions: Predictions | None = None
     prediction_drift: object = None
+    split: dict[str, SplitPlan] = field(default_factory=dict)
 
     @property
     def connections(self) -> dict[str, dict[str, object]]:
@@ -1901,6 +2181,7 @@ class PythonRuntime:
             error_type: str | None = None,
             failure_connection: str | None = None,
             drift_marks: Callable[[Session], None] | None = None,
+            group_sizes: Callable[[Session], None] | None = None,
         ) -> TaskOutcome:
             """Build the outcome, with the output captured so far.
 
@@ -1934,6 +2215,8 @@ class PythonRuntime:
                 The declared connection the failure concerns.
             drift_marks
                 Queues a successful attempt's model drift profiles (`_model_marks`).
+            group_sizes
+                Stores a successful attempt's A/B group sizes (`_group_sizes`).
 
             Returns
             -------
@@ -1959,6 +2242,7 @@ class PythonRuntime:
                 failure_connection=failure_connection,
                 wrote_nothing=wrote_nothing,
                 drift_marks=drift_marks,
+                group_sizes=group_sizes,
             )
 
         try:
@@ -2155,6 +2439,7 @@ class PythonRuntime:
                     load_pickle=prepared.load_pickle,
                     models=prepared.models,
                     predictions=prepared.predictions,
+                    split=prepared.split,
                 ),
                 sink,
                 stop,
@@ -2331,6 +2616,7 @@ class PythonRuntime:
                         else None
                     ),
                     drift_marks=_model_marks(claimed, prepared, snapshot_id=after.snapshot_id),
+                    group_sizes=_group_sizes(claimed, prepared, outcome, after.table_id),
                 )
             if after == before and nothing_new:
                 # Nothing new since the last run: an append, merge or history write that writes
@@ -2666,6 +2952,16 @@ class PythonRuntime:
             pointed=pointed,
             pointed_records=pointed_records,
         )
+        split = _resolve_split(
+            session,
+            asset=claimed.asset,
+            environment=env.name,
+            run=run,
+            inputs=inputs,
+            selectors=selectors,
+            pointed=pointed,
+            pointed_records=pointed_records,
+        )
         at = run.scheduled_for or run.started_at or run.created_at
         catalog = CatalogService(session, StorageResolver(session, engine.key_provider), authz)
         reads = self._training_set_reads(
@@ -2748,6 +3044,7 @@ class PythonRuntime:
             prediction_drift=None
             if declared is None or declared.model is None
             else entry.get("drift"),
+            split=split,
         )
         return prepared, tarball
 

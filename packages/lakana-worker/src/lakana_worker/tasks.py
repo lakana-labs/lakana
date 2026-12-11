@@ -703,6 +703,7 @@ def _finish(
     claimed: ClaimedTask,
     outcome: TaskOutcome,
     marks: Callable[[Session], None] | None = None,
+    sizes: Callable[[Session], None] | None = None,
 ) -> None:
     """Append the attempt's log block and record the attempt, in that order.
 
@@ -722,11 +723,15 @@ def _finish(
     marks
         Queues a successful attempt's model drift profiles (`TaskOutcome.drift_marks`), in the
         recording's transaction: with the success, or not at all (#341).
+    sizes
+        Stores a successful attempt's A/B group sizes (`TaskOutcome.group_sizes`), the same way:
+        with the success, or not at all (#859).
     """
     session.rollback()
     in_transaction = outcome.in_transaction
     if outcome.kind is not None:
         marks = None
+        sizes = None
 
     def store_log_then(recording: Session) -> None:
         """Append the attempt's log block, then do the outcome's own work and queue its marks.
@@ -753,6 +758,8 @@ def _finish(
             in_transaction(recording)
         if marks is not None:
             marks(recording)
+        if sizes is not None:
+            sizes(recording)
 
     record_attempt(
         session,
@@ -1309,6 +1316,7 @@ def _run_claimed(
             checked = claimed.has_checks or claimed.kind == SOURCE_CHECK
             drift = False
             marks = None
+            sizes = None
             try:
                 if claimed.setting_back:
                     # The task's worker was lost after it may have written its table: nothing
@@ -1332,6 +1340,7 @@ def _run_claimed(
                         or (outcome.version_of == "model" and outcome.artifact_version is not None)
                     )
                     marks = None if outcome is None else outcome.drift_marks
+                    sizes = None if outcome is None else outcome.group_sizes
             finally:
                 keeper.stop()
             if outcome is None or keeper.lost:
@@ -1373,7 +1382,7 @@ def _run_claimed(
                     if outcome.built_snapshot_id is not None
                     else outcome.snapshot_id,
                 )
-            _finish(session, engine, claimed, outcome, marks)
+            _finish(session, engine, claimed, outcome, marks, sizes)
             if outcome.kind is None and (drift or marks is not None):
                 # Outside the lease, which `_finish` ended; never fails the recorded task. A task
                 # of an asset without `drift:` and without a model queued nothing and pays

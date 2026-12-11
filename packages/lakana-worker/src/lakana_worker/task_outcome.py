@@ -317,6 +317,10 @@ class TaskOutcome:
         For a successful Python attempt that scored a model: queues the drift profiles of its
         scoring sets and predictions in the transaction that records the success
         (`lakana_worker.model_drift_phase.ModelMarks`); `None` otherwise.
+    group_sizes
+        For a successful Python attempt that scored in an A/B test: stores the group sizes it
+        reported, in the transaction that records the success, and not at all for an attempt
+        that fails, its checks included (`python_tasks._group_sizes`); `None` otherwise.
     """
 
     kind: FailureKind | None
@@ -342,3 +346,4 @@ class TaskOutcome:
     resources: AttemptResources | None = None
     drift: bool = False
     drift_marks: Callable[[Session], None] | None = None
+    group_sizes: Callable[[Session], None] | None = None

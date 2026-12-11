@@ -668,12 +668,16 @@ class ModelSelector:
         The version it pins; `None` for none.
     shadow
         The pointers also scored, in order; only with `act`.
+    split
+        The key columns that put each entity in an arm of the model's A/B test; only with
+        `act`, empty when the input takes part in no test.
     """
 
     parameter: str
     act: str | None = None
     version: int | None = None
     shadow: tuple[str, ...] = ()
+    split: tuple[str, ...] = ()
 
     def pointers(self) -> tuple[str, ...]:
         """Name every pointer the input reads, the acted-on one first.
@@ -684,6 +688,13 @@ class ModelSelector:
             `act` and then `shadow`; empty without `act`.
         """
         return () if self.act is None else (self.act, *self.shadow)
+
+
+DEFAULT_TEST_COLUMN = "ab_test"
+"""The column of the A/B test's name an asset with ``split=`` gets unless it renames it, a promise
+(#966); `lakana.assets` has the same."""
+DEFAULT_GROUP_COLUMN = "ab_group"
+"""The column of the entity's arm an asset with ``split=`` gets unless it renames it."""
 
 
 # The deploy's reading of `lakana.assets.PredictionColumns`: the SDK cannot import core, and the
@@ -703,6 +714,11 @@ class PredictionsDecl:
         The column that marks the rows to act on; `None` leaves it out.
     scored_at
         The column of the run's time; `None` leaves it out.
+    test
+        The column of the A/B test's name; `None` adds it only with ``split=`` (as
+        ``ab_test``).
+    group
+        The column of the entity's arm; `None` adds it only with ``split=`` (as ``ab_group``).
     model
         The parameter of the model input the rows come from, as written; `None` when left out.
     """
@@ -711,21 +727,32 @@ class PredictionsDecl:
     pointer: str | None = "model_pointer"
     act: str | None = "act"
     scored_at: str | None = "scored_at"
+    test: str | None = None
+    group: str | None = None
     model: str | None = None
 
-    def names(self) -> dict[str, str]:
+    def names(self, *, split: bool = False) -> dict[str, str]:
         """Name the columns Lakana adds.
+
+        Parameters
+        ----------
+        split
+            Whether the model input the rows come from has ``split=``: then ``test`` and
+            ``group`` are added under their default names when not renamed.
 
         Returns
         -------
         dict
-            ``version``, ``pointer``, ``act`` and ``scored_at`` to its column, for each kept.
+            ``version``, ``pointer``, ``act``, ``scored_at``, ``test`` and ``group`` to its
+            column, for each added.
         """
         given = {
             "version": self.version,
             "pointer": self.pointer,
             "act": self.act,
             "scored_at": self.scored_at,
+            "test": self.test or (DEFAULT_TEST_COLUMN if split else None),
+            "group": self.group or (DEFAULT_GROUP_COLUMN if split else None),
         }
         return {role: column for role, column in given.items() if column is not None}
         # jscpd:ignore-end
@@ -830,3 +857,25 @@ class ParsedAsset:
     scoring_sets: tuple[tuple[str, ScoringSetDecl], ...] = ()
     model_selectors: tuple[ModelSelector, ...] = ()
     predictions: PredictionsDecl | None = None
+
+
+def predicted_split(asset: ParsedAsset) -> bool:
+    """Say whether the model input a scoring asset's rows come from has ``split=``.
+
+    Parameters
+    ----------
+    asset
+        A parsed Python asset.
+
+    Returns
+    -------
+    bool
+        True when `predictions` names (or, left out, the asset has one) a model input with
+        ``split=``.
+    """
+    if asset.predictions is None:
+        return False
+    model = asset.predictions.model
+    return any(
+        selector.split and model in (None, selector.parameter) for selector in asset.model_selectors
+    )

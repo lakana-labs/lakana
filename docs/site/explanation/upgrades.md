@@ -252,6 +252,19 @@ Migration `0103` adds the empty table `ml_ab_tests` and the column
 (`hidden_ab_test_models`). A project with A/B tests deploys manifest version 17, as one with any
 `models:` does. Going back drops the table and the column, with every test and its history.
 
+### Score in an A/B test
+
+A scoring asset takes part in its model's A/B test with
+`lakana.model_input("gold.churn_model", act="champion", split=["customer_id"])`: both versions
+score every row, `act` follows each entity's group, and `prediction_columns()` adds `ab_test` and
+`ab_group` ([Scoring in an A/B test](../reference/models.md#scoring-in-an-ab-test)). Such a
+project deploys manifest version 17 and its tasks get task description version 7, as other model
+readers do: upgrade the server and every worker first, and lock the project with the `lakana` of
+this release. An asset without `split=` is unchanged; one that acts on a pointer of a model with
+a standing test is deployed with a warning. Migration `0105` adds the empty table
+`ml_ab_test_runs`, the group sizes of each run; nothing has to be filled. Going back drops it,
+with every size.
+
 ### Watch a model for drift
 
 A version's training data is profiled when the version is stored. Each scoring run's features

@@ -33,6 +33,7 @@ from lakana.cli.app import build_app
 from lakana.errors import Conflict as SdkConflict
 from lakana.errors import NotFound, QueryFailed
 from lakana.errors import PermissionDenied as SdkPermissionDenied
+from lakana_core.ab.assign import arm_of, bucket
 from lakana_core.catalog.result_parts_sweep import sweep_task_result_parts
 from lakana_core.catalog.table_uploads import sweep_table_uploads
 from lakana_core.db import db_now
@@ -44,6 +45,7 @@ from lakana_core.models import (
     AuditEventType,
     Environment,
     LineageEdge,
+    MlAbTestRun,
     MlDriftResult,
     Namespace,
     Table,
@@ -1792,3 +1794,60 @@ def test_a_shifted_scoring_set_raises_feature_and_prediction_drift(
         }
     assert snapshots["prediction", 1] == {"gold.drift_scores": scores}
     assert snapshots["feature", 2]["gold.customer_revenue"] == revenue
+
+
+_SPLIT_SCORES = _SHADOW_SCORES.replace("shadow_scores", "split_scores").replace(
+    'act="champion", shadow=["challenger"])', 'act="champion", split=["customer_id"])'
+)
+"""The scoring asset, taking part in the model's A/B test by customer (the arm not shadowed)."""
+
+
+@pytest.mark.integration
+def test_an_entity_keeps_its_arm_across_runs(stack: Stack, models: Project) -> None:
+    """At 50 %, two runs put each customer in the same arm, the one the hash gives."""
+    admin, env, repo = stack.admin, models.environment, models.repository
+    for _ in range(2):
+        stack.succeed(env, admin.runs.start(env, repo).id)
+    config = _pointers(env, "{champion: 1, challenger: 2}") + (
+        "      ab_tests:\n"
+        "        gold.churn_model: {name: retention_jan, split: {challenger: 50%}}\n"
+    )
+    _redeploy(stack, models, {"assets/gold/split_scores.py": _SPLIT_SCORES}, config)
+    runs: list[str] = []
+    seen: list[set[tuple[object, object]]] = []
+    for _ in range(2):
+        run = admin.runs.start(env, repo, select=["gold.split_scores"]).id
+        stack.succeed(env, run)
+        runs.append(run)
+        rows = stack.sql(
+            "SELECT customer_id, as_of, model_pointer, act, ab_test, ab_group "
+            "FROM gold.split_scores",
+            env,
+        )
+        seen.append({(r["customer_id"], r["ab_group"]) for r in rows})
+    expected = {
+        customer: arm_of(
+            bucket("gold.churn_model", "retention_jan", [customer]),
+            {"challenger": 5000},
+            "champion",
+        )
+        for customer, _ in seen[0]
+    }
+    # The same arm in both runs, the one the documented hash gives.
+    assert seen[0] == seen[1] == set(expected.items())
+    assert {r["ab_test"] for r in rows} == {"retention_jan"}
+    # Both pointers score every row; one acted-on row per customer and moment, from its arm.
+    acted = [r for r in rows if r["act"]]
+    assert all(r["model_pointer"] == r["ab_group"] for r in acted)
+    assert len(acted) * 2 == len(rows)
+    assert len({(r["customer_id"], r["as_of"]) for r in acted}) == len(acted)
+    with Session(stack.db) as session:
+        sizes = session.execute(
+            select(MlAbTestRun.run_id, MlAbTestRun.arm, MlAbTestRun.entities, MlAbTestRun.rows)
+        ).all()
+    per_run = {(str(run_id), arm): (entities, count) for run_id, arm, entities, count in sizes}
+    arms = ("champion", "challenger")
+    assert set(per_run) == {(run, arm) for run in runs for arm in arms}
+    for run in runs:
+        assert sum(per_run[run, arm][1] for arm in arms) == len(acted)
+        assert sum(per_run[run, arm][0] for arm in arms) == len(expected)

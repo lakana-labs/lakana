@@ -128,6 +128,8 @@ from lakana_core.models import (
     EnvironmentDeployment,
     IncrementalFileRead,
     JobVersion,
+    MlAbTest,
+    MlAbTestRun,
     MlModelPointer,
     MlModelVersion,
     Namespace,
@@ -202,6 +204,7 @@ from lakana_worker.python_tasks import KeeperStop, PythonRuntime
 from lakana_worker.runners import (
     MAX_ERROR_MESSAGE_CHARS,
     MAX_TASK_OUTPUT_BYTES,
+    AbSizes,
     CodeUnpackFailed,
     DockerRunner,
     FeatureColumns,
@@ -211,6 +214,7 @@ from lakana_worker.runners import (
     PythonTask,
     RunOutcome,
     ScoringSetRead,
+    SplitPlan,
     StopReason,
     StopSignal,
     TrainingSetRead,
@@ -10488,3 +10492,488 @@ def test_a_version_trained_on_a_table_the_run_principal_may_not_read_does_not_na
         "deploy the repository of gold.scores again so that its scoring set reads the features of "
         "this version"
     )
+
+
+def _stand(
+    py: PyWorld,
+    name: str,
+    arms: dict[str, int],
+    *,
+    started_at: datetime = datetime(2020, 1, 1, tzinfo=UTC),
+    ended_at: datetime | None = None,
+    seq: int = 1,
+) -> uuid.UUID:
+    """Store one period of an A/B test of `models.churn` in `dev`.
+
+    Parameters
+    ----------
+    py
+        The world.
+    name
+        The test's name.
+    arms
+        Pointer → basis points.
+    started_at
+        When the period opened.
+    ended_at
+        When it closed; `None` while it stands.
+    seq
+        Its place in the model's test history.
+
+    Returns
+    -------
+    uuid.UUID
+        The period's id.
+    """
+    with py.world.session() as session:
+        environment_id = session.scalars(
+            select(Environment.id).where(Environment.name == "dev")
+        ).one()
+        artifact_id = session.scalars(select(ArtifactVersion.artifact_id)).first()
+        assert artifact_id is not None
+        row = MlAbTest(
+            id=uuid.uuid4(),
+            environment_id=environment_id,
+            artifact_id=artifact_id,
+            name=name,
+            seq=seq,
+            arms=arms,
+            job_version_id=uuid.uuid4(),
+            commit_sha="f" * 40,
+            started_at=started_at,
+            ended_at=ended_at,
+        )
+        session.add(row)
+        session.commit()
+        return row.id
+
+
+_SPLITTING: dict[str, object] = {
+    "model": {"act": "champion", "version": None, "shadow": ["challenger"], "split": ["cid"]}
+}
+_SPLIT_COLUMNS = {
+    "version": "model_version",
+    "pointer": "model_pointer",
+    "act": "act",
+    "scored_at": "scored_at",
+    "test": "ab_test",
+    "group": "ab_group",
+}
+
+
+def _splitting(py: PyWorld, selectors: dict[str, object] = _SPLITTING, **entry: object) -> None:
+    """Deploy `gold.scores` with a split model input and Lakana's columns.
+
+    Parameters
+    ----------
+    py
+        The world.
+    selectors
+        The entry's `model_selectors`.
+    **entry
+        More items of the entry, such as its write mode.
+    """
+    py.deploy(
+        entry={
+            **_SCORING_ENTRY,
+            "model_selectors": selectors,
+            "predictions": {"model": "model", "columns": _SPLIT_COLUMNS},
+            **entry,
+        }
+    )
+
+
+@pytest.mark.parametrize("change", ["ended", "share_changed"])
+def test_a_run_sees_the_test_of_its_creation(py: PyWorld, change: str) -> None:
+    """A deploy between the run's creation and its claim changes nothing for that run."""
+    _model_version(py, count=2)
+    _point(py, "champion", 1)
+    _point(py, "challenger", 2)
+    now = datetime.now(UTC)
+    deployed = now - timedelta(hours=1)
+    test_id = _stand(py, "retention_jan", {"challenger": 1000}, ended_at=deployed)
+    if change == "ended":
+        _stand(py, "later", {"challenger": 2000}, started_at=deployed, seq=2)
+    else:
+        _stand(py, "retention_jan", {"challenger": 2000}, started_at=deployed, seq=2)
+    _stand(py, "earlier", {"challenger": 500}, ended_at=datetime(2021, 1, 1, tzinfo=UTC), seq=0)
+    _splitting(py)
+    engine = py.engine(_refused)
+    claimed = py.claim_python(engine)
+    with py.world.session() as session:
+        run = session.get(Run, claimed.run_id)
+        assert run is not None
+        run.created_at = now - timedelta(hours=2)
+        run.scheduled_for = None
+        session.commit()
+    run_claimed(engine, claimed)
+    (task,) = py.runner.tasks
+    assert dict(task.split) == {
+        "model": SplitPlan(
+            test="retention_jan",
+            salt_model="models.churn",
+            arms={"challenger": 1000},
+            key=("cid",),
+            test_id=test_id,
+        )
+    }
+    assert task.predictions is not None
+    assert dict(task.predictions.columns) == _SPLIT_COLUMNS
+
+
+def test_no_test_no_split_key(py: PyWorld) -> None:
+    _model_version(py, count=2)
+    _point(py, "champion", 1)
+    _point(py, "challenger", 2)
+    _stand(py, "over", {"challenger": 1000}, ended_at=datetime(2021, 1, 1, tzinfo=UTC))
+    _splitting(py)
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert dict(task.split) == {}
+    assert dict(task.models) == {
+        "model": (PointedModel("champion", 1, True), PointedModel("challenger", 2, False))
+    }
+
+
+def test_an_arm_not_in_shadow_is_scored_as_one(py: PyWorld) -> None:
+    _model_version(py, count=2)
+    _point(py, "champion", 1)
+    _point(py, "challenger", 2)
+    _stand(py, "retention_jan", {"challenger": 1000})
+    _splitting(py, {"model": {"act": "champion", "version": None, "shadow": [], "split": ["cid"]}})
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert dict(task.models) == {
+        "model": (PointedModel("champion", 1, True), PointedModel("challenger", 2, False))
+    }
+    assert task.split["model"].arms == {"challenger": 1000}
+
+
+def test_an_arm_pointer_not_set_fails_in_words(py: PyWorld) -> None:
+    _model_version(py)
+    _point(py, "champion", 1)
+    _stand(py, "retention_jan", {"challenger": 1000})
+    _splitting(py)
+    task, message = _fails(py, py.engine(_refused))
+    assert (task.status, task.failure_code) == (TaskStatus.FAILED, "upstream_missing")
+    assert message == (
+        "models.churn has no pointer `challenger` in dev, which A/B test `retention_jan` scores "
+        "its arm with; set it under environments.dev.models.pointers in the lakana.yaml of the "
+        "repository that trains it, and deploy that repository"
+    )
+    assert py.runner.tasks == []
+
+
+def test_acting_on_an_arm_fails_in_words(py: PyWorld) -> None:
+    """The training repository may start a test on the pointer a split asset acts on."""
+    _model_version(py, count=2)
+    _point(py, "champion", 1)
+    _point(py, "challenger", 2)
+    _stand(py, "retention_jan", {"challenger": 1000})
+    _splitting(
+        py, {"model": {"act": "challenger", "version": None, "shadow": [], "split": ["cid"]}}
+    )
+    task, message = _fails(py, py.engine(_refused))
+    assert (task.status, task.failure_code) == (TaskStatus.FAILED, "code_changed")
+    assert message == (
+        "gold.scores acts on `challenger` of models.churn, which is an arm of A/B test "
+        "`retention_jan` in dev, so the entities outside the test have no other pointer to be "
+        "acted on with; set act= on input 'model' to the pointer they are acted on with, such as "
+        'act="champion", or remove split='
+    )
+    assert py.runner.tasks == []
+
+
+def test_an_asset_without_split_ignores_the_test(py: PyWorld) -> None:
+    _model_version(py, count=2)
+    _point(py, "champion", 1)
+    _point(py, "challenger", 2)
+    _stand(py, "retention_jan", {"challenger": 1000})
+    py.deploy(entry={**_SCORING_ENTRY, "model_selectors": _SHADOWING})
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert dict(task.split) == {}
+
+
+@pytest.mark.parametrize(
+    "arms",
+    [
+        [],
+        {},
+        {"Challenger": 1000},
+        {"challenger": True},
+        {"challenger": 5001},
+        {"a": 5000, "b": 5000, "c": 1},
+    ],
+    ids=repr,
+)
+def test_damaged_arms_fail_in_words(py: PyWorld, arms: object) -> None:
+    _model_version(py, count=2)
+    _point(py, "champion", 1)
+    _point(py, "challenger", 2)
+    _stand(py, "retention_jan", cast("dict[str, int]", arms))
+    _splitting(py)
+    task, message = _fails(py, py.engine(_refused))
+    assert task.failure_code == "code_changed"
+    assert message == (
+        "the A/B test `retention_jan` of models.churn in dev is stored in a shape this worker "
+        "does not read; deploy the repository that trains the model again"
+    )
+
+
+def _sized_writer(py: PyWorld, sizes: AbSizes) -> Script:
+    """Build a script that writes the table and reports group sizes.
+
+    Parameters
+    ----------
+    py
+        The world.
+    sizes
+        The sizes it reports.
+
+    Returns
+    -------
+    Script
+        Replaces the table and reports success with `sizes`.
+    """
+
+    def script(task: PythonTask, on_log: Callable[[bytes], None], stop: StopSignal) -> RunOutcome:
+        written = _upload(py.world, task, 3)
+        return RunOutcome(
+            succeeded=True, snapshot_id=written.snapshot_id, rows=written.rows, ab_sizes=sizes
+        )
+
+    return script
+
+
+def _stored_sizes(py: PyWorld) -> list[tuple[object, ...]]:
+    """Read every stored group size.
+
+    Parameters
+    ----------
+    py
+        The world.
+
+    Returns
+    -------
+    list
+        ``(ab_test_id, arm, entities, rows, table)`` per row, by arm.
+    """
+    with py.world.session() as session:
+        rows = session.execute(
+            select(MlAbTestRun, Table.name)
+            .join(Table, Table.id == MlAbTestRun.table_id)
+            .order_by(MlAbTestRun.arm)
+        ).all()
+        return [(r.ab_test_id, r.arm, r.entities, r.rows, name) for r, name in rows]
+
+
+_FITTING = AbSizes("retention_jan", (("challenger", 1, 1), ("champion", 2, 2)))
+"""Sizes that fit the 3 rows `_sized_writer` writes."""
+
+
+def test_sizes_are_reported_and_stored(py: PyWorld) -> None:
+    _model_version(py, count=2)
+    _point(py, "champion", 1)
+    _point(py, "challenger", 2)
+    test_id = _stand(py, "retention_jan", {"challenger": 1000})
+    _splitting(py)
+    engine = py.engine(_sized_writer(py, _FITTING))
+    run_claimed(engine, py.claim_python(engine))
+    assert _stored_sizes(py) == [
+        (test_id, "challenger", 1, 1, "scores"),
+        (test_id, "champion", 2, 2, "scores"),
+    ]
+    with py.world.session() as session:
+        (stored,) = session.scalars(select(MlAbTestRun).where(MlAbTestRun.arm == "champion"))
+        (task_run,) = session.scalars(select(TaskRun).where(TaskRun.asset == "gold.scores"))
+        assert (stored.run_id, stored.task_run_id) == (task_run.run_id, task_run.id)
+
+
+@pytest.mark.parametrize(
+    "sizes",
+    [
+        AbSizes("other_test", (("champion", 2, 2),)),
+        AbSizes("retention_jan", (("next", 2, 2),)),
+    ],
+    ids=["another-test", "another-arm"],
+)
+def test_sizes_of_another_test_or_arm_are_dropped(
+    py: PyWorld, sizes: AbSizes, caplog: pytest.LogCaptureFixture
+) -> None:
+    _model_version(py, count=2)
+    _point(py, "champion", 1)
+    _point(py, "challenger", 2)
+    _stand(py, "retention_jan", {"challenger": 1000})
+    _splitting(py)
+    engine = py.engine(_sized_writer(py, sizes))
+    with caplog.at_level(logging.WARNING, logger="lakana_worker.python_tasks"):
+        run_claimed(engine, py.claim_python(engine))
+    assert _stored_sizes(py) == []
+    assert "reports A/B group sizes of another test or arm; dropped" in caplog.text
+    with py.world.session() as session:
+        (task_run,) = session.scalars(select(TaskRun).where(TaskRun.asset == "gold.scores"))
+        assert task_run.status == TaskStatus.SUCCEEDED
+
+
+def test_sizes_without_a_test_are_not_stored(py: PyWorld) -> None:
+    _model_version(py, count=2)
+    _point(py, "champion", 1)
+    _point(py, "challenger", 2)
+    _splitting(py)
+    engine = py.engine(_sized_writer(py, _FITTING))
+    run_claimed(engine, py.claim_python(engine))
+    assert _stored_sizes(py) == []
+
+
+def _sized_split(py: PyWorld) -> uuid.UUID:
+    """Stand `retention_jan` and deploy `gold.scores` splitting by it.
+
+    Parameters
+    ----------
+    py
+        The world.
+
+    Returns
+    -------
+    uuid.UUID
+        The test's id.
+    """
+    _model_version(py, count=2)
+    _point(py, "champion", 1)
+    _point(py, "challenger", 2)
+    test_id = _stand(py, "retention_jan", {"challenger": 1000})
+    _splitting(py)
+    return test_id
+
+
+def test_sizes_of_more_rows_than_written_are_dropped(
+    py: PyWorld, caplog: pytest.LogCaptureFixture
+) -> None:
+    _sized_split(py)
+    sizes = AbSizes("retention_jan", (("challenger", 1, 2), ("champion", 2, 2)))
+    engine = py.engine(_sized_writer(py, sizes))
+    with caplog.at_level(logging.WARNING, logger="lakana_worker.python_tasks"):
+        run_claimed(engine, py.claim_python(engine))
+    assert _stored_sizes(py) == []
+    assert "reports A/B group sizes of more rows than it wrote; dropped" in caplog.text
+    assert _task(py.world, "gold.scores").status is TaskStatus.SUCCEEDED
+
+
+@pytest.mark.parametrize("passes", [True, False], ids=["checks-pass", "check-fails"])
+def test_sizes_are_stored_only_when_the_checks_pass(py: PyWorld, passes: bool) -> None:
+    """A passing check phase keeps the sizes; a failing one, which sets back, drops them."""
+    test_id = _sized_split(py)
+    _with_checks(py, _NO_NULLS if passes else _NO_ROWS)
+    engine = py.engine(_sized_writer(py, _FITTING))
+    claimed = py.claim_python(engine)
+    assert claimed.has_checks
+    run_claimed(engine, claimed)
+    task = _task(py.world, "gold.scores")
+    if passes:
+        assert task.status is TaskStatus.SUCCEEDED
+        assert [row[:2] for row in _stored_sizes(py)] == [
+            (test_id, "challenger"),
+            (test_id, "champion"),
+        ]
+    else:
+        assert task.status is TaskStatus.FAILED
+        assert _stored_sizes(py) == []
+
+
+def test_sizes_are_stored_when_passing_checks_clear_the_note_of_a_kept_table(
+    py: PyWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check phase's own work for a noted table (`clear`) leaves the sizes in place."""
+    test_id = _sized_split(py)
+    engine = py.engine(_sized_writer(py, _FITTING))
+    run_claimed(engine, py.claim_python(engine))
+    with py.world.session() as session:
+        session.execute(sqlalchemy_delete(MlAbTestRun))
+        session.execute(
+            update(Table)
+            .where(Table.name == "scores")
+            .values(kept_run_id=uuid.uuid4(), kept_task_run_id=uuid.uuid4(), kept_check="x")
+        )
+        session.commit()
+        scheduler_tick(session, datetime.now(UTC), lambda: 0.5)
+    _with_checks(py, _NO_NULLS)
+    cleared: list[uuid.UUID] = []
+    real = task_checks_module.clear_kept_in_attempt
+
+    def spy(attempt: Session, **kwargs: object) -> bool:
+        cleared.append(cast("uuid.UUID", kwargs["task_run_id"]))
+        return real(attempt, **kwargs)  # ty: ignore[invalid-argument-type]
+
+    monkeypatch.setattr(task_checks_module, "clear_kept_in_attempt", spy)
+    engine = py.engine(_sized_writer(py, _FITTING))
+    second = py.claim_python(engine)
+    assert second.has_checks
+    run_claimed(engine, second)
+    assert cleared == [second.task_run_id]
+    assert _task(py.world, "gold.scores").status is TaskStatus.SUCCEEDED
+    with py.world.session() as session:
+        stored = session.scalars(
+            select(MlAbTestRun.arm).where(
+                MlAbTestRun.task_run_id == second.task_run_id,
+                MlAbTestRun.ab_test_id == test_id,
+            )
+        ).all()
+    assert sorted(stored) == ["challenger", "champion"]
+
+
+def test_a_merge_that_changes_fewer_rows_than_it_acted_on_keeps_its_sizes(py: PyWorld) -> None:
+    """A merge reports the rows it changed: an unchanged rescore is acted on but not counted."""
+    test_id = _sized_split(py)
+    _splitting(py, _SPLITTING, write="merge", key=["id"], write_mode="merge")
+
+    def merged(task: PythonTask, on_log: Callable[[bytes], None], stop: StopSignal) -> RunOutcome:
+        written = _upload(py.world, task, 3)
+        return RunOutcome(
+            succeeded=True, snapshot_id=written.snapshot_id, rows=1, ab_sizes=_FITTING
+        )
+
+    engine = py.engine(merged)
+    run_claimed(engine, py.claim_python(engine))
+    assert _task(py.world, "gold.scores").status is TaskStatus.SUCCEEDED
+    assert _stored_sizes(py) == [
+        (test_id, "challenger", 1, 1, "scores"),
+        (test_id, "champion", 2, 2, "scores"),
+    ]
+
+
+def test_a_recording_tried_again_replaces_the_sizes_of_its_task_run(py: PyWorld) -> None:
+    """Sizes an earlier recording of the same task run left are replaced, never met."""
+    test_id = _sized_split(py)
+    engine = py.engine(_sized_writer(py, _FITTING))
+    run_claimed(engine, py.claim_python(engine))
+    with py.world.session() as session:
+        session.execute(sqlalchemy_delete(MlAbTestRun))
+        session.commit()
+        scheduler_tick(session, datetime.now(UTC), lambda: 0.5)
+    engine = py.engine(_sized_writer(py, _FITTING))
+    claimed = py.claim_python(engine)
+    with py.world.session() as session:
+        table_id = session.execute(select(Table.id).where(Table.name == "scores")).scalar_one()
+        session.add(
+            MlAbTestRun(
+                id=uuid.uuid4(),
+                ab_test_id=test_id,
+                run_id=claimed.run_id,
+                task_run_id=claimed.task_run_id,
+                table_id=table_id,
+                arm="champion",
+                entities=7,
+                rows=7,
+                recorded_at=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+        )
+        session.commit()
+    run_claimed(engine, claimed)
+    assert _stored_sizes(py) == [
+        (test_id, "challenger", 1, 1, "scores"),
+        (test_id, "champion", 2, 2, "scores"),
+    ]

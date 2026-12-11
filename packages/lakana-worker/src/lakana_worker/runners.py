@@ -29,6 +29,7 @@ import errno
 import hashlib
 import io
 import json
+import logging
 import math
 import os
 import re
@@ -70,6 +71,8 @@ from lakana_worker.processes import (
 )
 from lakana_worker.resources import from_rusage, peak_memory
 from lakana_worker.trust import install_trust
+
+logger = logging.getLogger(__name__)
 
 MAX_ERROR_MESSAGE_CHARS = 2000
 """Longest task error message stored; the value `lakana.runner` truncates to as well."""
@@ -129,8 +132,10 @@ _ML_DESCRIPTION_VERSION = 7
 release refuses it, so a project that pins an older `lakana` fails with the harness's own message
 instead of storing a model without its record, or handing a scoring function a path. An asset whose
 model input names pointers also gets ``models`` (each pointer's version, the acted-on one first)
-and a scoring set ``versions`` (its read per version), and one that asks for Lakana's columns
-``predictions``; each is sent only when it applies, so a description without them is unchanged."""
+and a scoring set ``versions`` (its read per version), one that asks for Lakana's columns
+``predictions``, and one that splits by an A/B test that stood when its run was created ``split``
+(``{"<parameter>": {"test", "salt_model", "arms", "key"}}``); each is sent only when it applies,
+so a description without them is unchanged."""
 DESCRIPTION_SINCE: dict[int, str] = dict.fromkeys(
     (
         _DESCRIPTION_VERSION,
@@ -351,6 +356,32 @@ class PointedModel:
 
 
 @dataclass(frozen=True)
+class SplitPlan:
+    """The A/B test that stood when a scoring task's run was created, for its split model input.
+
+    Parameters
+    ----------
+    test
+        The test's name.
+    salt_model
+        The model's dotted name, lower case: with `test`, the assignment's salt.
+    arms
+        Each arm's pointer → its share in basis points.
+    key
+        The key columns of the rows the function returns, which the hash reads (``split=``).
+    test_id
+        The test's period (`MlAbTest.id`), which the run's group sizes are stored under; not
+        sent to the task.
+    """
+
+    test: str
+    salt_model: str
+    arms: Mapping[str, int]
+    key: tuple[str, ...]
+    test_id: uuid.UUID
+
+
+@dataclass(frozen=True)
 class Predictions:
     """The columns Lakana adds to a scoring asset's rows.
 
@@ -484,6 +515,9 @@ class PythonTask:
         for an input that names pointers.
     predictions
         The columns Lakana adds to the rows; `None` for none.
+    split
+        Model input's parameter → the A/B test it splits by; only for an input with ``split=``
+        while a test stood when the run was created.
     """
 
     code_dir: Path
@@ -528,6 +562,77 @@ class PythonTask:
     load_pickle: tuple[str, ...] = ()
     models: Mapping[str, tuple[PointedModel, ...]] = field(default_factory=dict)
     predictions: Predictions | None = None
+    split: Mapping[str, SplitPlan] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class AbSizes:
+    """The group sizes a split scoring task reports: per arm, what it marked to act on.
+
+    Parameters
+    ----------
+    test
+        The test's name, as the task says.
+    arms
+        ``(arm, entities, rows)`` per arm, as the task says.
+    """
+
+    test: str
+    arms: tuple[tuple[str, int, int], ...]
+
+
+MAX_AB_SIZE_ARMS = 16
+"""The most arms a result record may report sizes of; more are dropped with a log line."""
+_ARM_NAME = re.compile(r"\A[a-z][a-z0-9_]{0,31}\Z")
+_TEST_NAME = re.compile(r"\A[a-z][a-z0-9_]{0,62}\Z")
+_MAX_INT32 = 2**31 - 1
+
+
+def ab_sizes_of(record: Mapping[str, object]) -> AbSizes | None:
+    """Read the group sizes of a ``succeeded`` result record, which task code may have written.
+
+    Parameters
+    ----------
+    record
+        The record.
+
+    Returns
+    -------
+    AbSizes or None
+        The sizes; `None` without ``ab_sizes``, and, with a log line, for a value that is not a
+        test name with 1 to `MAX_AB_SIZE_ARMS` distinct arms, each a pointer name with entities
+        and rows from 0 to 2147483647, entities no more than rows.
+    """
+    raw = record.get("ab_sizes")
+    if raw is None:
+        return None
+    arms: list[tuple[str, int, int]] = []
+    test = raw.get("test") if isinstance(raw, dict) else None
+    listed = raw.get("arms") if isinstance(raw, dict) else None
+    if (
+        isinstance(test, str)
+        and _TEST_NAME.match(test) is not None
+        and isinstance(listed, list)
+        and 1 <= len(listed) <= MAX_AB_SIZE_ARMS
+    ):
+        for item in listed:
+            if not isinstance(item, dict) or set(item) != {"arm", "entities", "rows"}:
+                break
+            arm, entities, rows = item["arm"], item["entities"], item["rows"]
+            if (
+                not isinstance(arm, str)
+                or _ARM_NAME.match(arm) is None
+                or not _is_count(entities)
+                or not _is_count(rows)
+                or not entities <= rows <= _MAX_INT32
+            ):
+                break
+            arms.append((arm, entities, rows))
+        else:
+            if len({arm for arm, _, _ in arms}) == len(arms):
+                return AbSizes(test, tuple(arms))
+    logger.warning("A task's result record reports A/B group sizes that do not read; dropped.")
+    return None
 
 
 @dataclass(frozen=True)
@@ -573,6 +678,9 @@ class RunOutcome:
     resources
         The process's peak memory, processor time and bytes read; unknown figures are `None`. Not
         part of a comparison: two outcomes of the same kind are equal whatever they measured.
+    ab_sizes
+        The group sizes a split scoring task reports (`ab_sizes_of`); `None` otherwise. Not part
+        of a comparison.
     """
 
     succeeded: bool
@@ -587,6 +695,7 @@ class RunOutcome:
     conflict: bool = False
     failure_code: FailureCode | None = None
     resources: AttemptResources = field(default_factory=AttemptResources, compare=False)
+    ab_sizes: AbSizes | None = field(default=None, compare=False)
 
 
 class Runner(Protocol):
@@ -976,6 +1085,7 @@ def _outcome_from(
             succeeded=True,
             snapshot_id=snapshot if isinstance(snapshot, int) else None,
             rows=rows if isinstance(rows, int) else None,
+            ab_sizes=ab_sizes_of(record),
         )
     if timed_out:
         return RunOutcome(
@@ -1217,8 +1327,8 @@ def _model_description(document: dict[str, object], task: PythonTask) -> None:
     Version 6's keys all present (the write keys, ``batched`` and ``yields``), each training set
     with its spine, time and the feature columns its read takes, ``skops_trusted``,
     ``scoring_sets`` (each scoring set's read: ``sql``, ``tables``, ``model``, ``columns`` and,
-    for a model input that names pointers, ``versions``), ``load_pickle``, and ``models`` and
-    ``predictions`` when the task has them.
+    for a model input that names pointers, ``versions``), ``load_pickle``, and ``models``,
+    ``predictions`` and ``split`` when the task has them.
 
     Parameters
     ----------
@@ -1274,6 +1384,16 @@ def _model_description(document: dict[str, object], task: PythonTask) -> None:
             "model": task.predictions.model,
             "columns": dict(task.predictions.columns),
             "scored_at": task.predictions.scored_at.astimezone(UTC).isoformat(),
+        }
+    if task.split:
+        document["split"] = {
+            parameter: {
+                "test": plan.test,
+                "salt_model": plan.salt_model,
+                "arms": dict(plan.arms),
+                "key": list(plan.key),
+            }
+            for parameter, plan in task.split.items()
         }
 
 

@@ -1027,7 +1027,13 @@ def _deploy(
             pointers=config.models.pointers,
         )
         selector_problems, selector_warnings = service.selector_issues(
-            principal, environment_name, repository_id, assets, models, config.models.pointers
+            principal,
+            environment_name,
+            repository_id,
+            assets,
+            models,
+            config.models.pointers,
+            ab_tests=config.models.ab_tests,
         )
         assets = with_scoring_set_reads(assets, scoring_sets)
         graph = build_graph(assets)
