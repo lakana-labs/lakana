@@ -104,7 +104,28 @@ def _additive(base: dict, head: dict, surface: str = "sdk") -> list[str]:
     list of str
         Each additive difference, as printed.
     """
-    return [str(c) for c in compare(_doc(base, surface), _doc(head, surface)) if not c.breaking]
+    changes = compare(_doc(base, surface), _doc(head, surface))
+    return [str(c) for c in changes if not c.breaking and not c.review]
+
+
+def _review(base: dict, head: dict, surface: str = "sdk") -> list[str]:
+    """Compare two snapshots' items and list the differences that need a person's review.
+
+    Parameters
+    ----------
+    base
+        The base's items.
+    head
+        The head's items.
+    surface
+        The surface.
+
+    Returns
+    -------
+    list of str
+        Each difference that is neither breaking nor additive, as printed.
+    """
+    return [str(c) for c in compare(_doc(base, surface), _doc(head, surface)) if c.review]
 
 
 def test_a_removed_name_is_breaking() -> None:
@@ -213,6 +234,96 @@ def test_an_object_default_that_loses_or_changes_a_key_is_breaking(
     breaking = _breaking({"k": before}, {"k": {**before, "default": new}}, "project-files")
     assert len(breaking) == 1
     assert "is now" in breaking[0]
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (1, True),
+        (1, 1.0),
+        (0, False),
+        (True, 1.0),
+        ([1], [True]),
+        ({"a": 1}, {"a": True}),
+        ({"a": {"x": 0}}, {"a": {"x": False}}),
+    ],
+)
+def test_a_default_that_changes_its_json_type_is_breaking(old: object, new: object) -> None:
+    """``1``, ``true`` and ``1.0`` are equal in Python but not in JSON, nested too (#1056)."""
+    before = {"type": ["object", "integer", "array"], "required": False, "default": old}
+    breaking = _breaking({"k": before}, {"k": {**before, "default": new}}, "project-files")
+    assert breaking == [f"k: default {json.dumps(old)} is now {json.dumps(new)}"]
+    param = _f(_p("a", required=False, default=old))
+    assert _breaking({"f": param}, {"f": _f(_p("a", required=False, default=new))}) == [
+        f"f: parameter `a`: default {json.dumps(old)} is now {json.dumps(new)}"
+    ]
+
+
+def test_a_default_that_gains_keys_but_changes_a_type_inside_is_breaking() -> None:
+    """`_gained_keys` compares the kept keys type-aware as well."""
+    before = {"type": ["object"], "required": False, "default": {"a": 1, "n": {"x": 1}}}
+    for changed in ({"a": True, "b": 2}, {"a": 1, "n": {"x": 1.0, "y": 2}}):
+        breaking = _breaking({"k": before}, {"k": {**before, "default": changed}}, "project-files")
+        assert len(breaking) == 1 and "is now" in breaking[0]
+    same = {"a": 1, "n": {"x": 1}, "b": 2}
+    assert _additive({"k": before}, {"k": {**before, "default": same}}, "project-files") == [
+        "k: default gains `b`"
+    ]
+
+
+def test_an_allowed_value_that_changes_its_json_type_is_a_removal_and_an_addition() -> None:
+    """``1`` → ``true`` among the allowed values is not the same value either."""
+    before = {"type": ["integer", "boolean"], "required": False, "values": [1, 2]}
+    after = {**before, "values": [True, 2]}
+    items = ({"k": before}, {"k": after}, "project-files")
+    assert _breaking(*items) == ["k: value `1` removed"]
+    assert _additive(*items) == ["k: value `true` added"]
+
+
+def test_a_changed_annotation_needs_review() -> None:
+    """``X`` → ``X | None`` may widen or narrow: neither breaking nor additive (#1044)."""
+    before = {
+        "kind": "method",
+        "parameters": [_p("a", annotation="int"), _p("b", annotation="str")],
+        "returns": "Table",
+    }
+    after = {
+        "kind": "method",
+        "parameters": [_p("a", annotation="int | None"), _p("b", annotation="str")],
+        "returns": "Table | None",
+    }
+    assert _breaking({"f": before}, {"f": after}) == []
+    assert _additive({"f": before}, {"f": after}) == []
+    assert _review({"f": before}, {"f": after}) == [
+        "f: returns `Table` is now `Table | None`",
+        "f: parameter `a`: type `int` is now `int | None`",
+    ]
+    fields = {"kind": "data class", "fields": [_p("x", "keyword only", annotation="int")]}
+    changed = {"kind": "data class", "fields": [_p("x", "keyword only", annotation="float")]}
+    assert _review({"D": fields}, {"D": changed}) == ["D: field `x`: type `int` is now `float`"]
+    prop = {"kind": "property", "returns": "str"}
+    assert _review({"p": prop}, {"p": {**prop, "returns": "bytes"}}) == [
+        "p: returns `str` is now `bytes`"
+    ]
+
+
+def test_an_annotation_only_the_head_holds_is_not_compared() -> None:
+    """A snapshot from before #1044 holds no annotation; adding them is no change of type."""
+    before = _f(_p("a"))
+    after = {**_f(_p("a", annotation="int")), "returns": "None"}
+    assert compare(_doc({"f": before}), _doc({"f": after})) == []
+
+
+def test_an_annotation_only_the_base_holds_needs_review_as_removed() -> None:
+    """Once the snapshot holds types, one that disappears is a change a person checks."""
+    before = {**_f(_p("a", annotation="int")), "returns": "None"}
+    after = _f(_p("a"))
+    assert _breaking({"f": before}, {"f": after}) == []
+    assert _additive({"f": before}, {"f": after}) == []
+    assert _review({"f": before}, {"f": after}) == [
+        "f: returns `None` removed",
+        "f: parameter `a`: type `int` removed",
+    ]
 
 
 def test_a_field_of_a_data_class_is_compared_by_name_not_position() -> None:
@@ -535,6 +646,24 @@ def test_an_additive_difference_passes_and_no_difference_says_so(
     assert "No breaking change" in capsys.readouterr().out
     assert main([head, head]) == 0
     assert "The command line did not change." in capsys.readouterr().out
+
+
+def test_a_change_that_needs_review_is_shown_and_never_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CI shows each changed type; the title needs no `!` for it."""
+    method = {"kind": "method", "parameters": [_p("a", annotation="int")], "returns": "int"}
+    base = _write(tmp_path / "base.json", {"f": method})
+    head = _write(tmp_path / "head.json", {"f": {**method, "returns": "int | None"}})
+    assert main([base, head, "--require-breaking-title"], environ={"PR_TITLE": "feat: x"}) == 0
+    out = capsys.readouterr().out
+    assert "Changes of the Python SDK that need review (1):\n  - f: returns `int` is now" in out
+    assert "::notice::1 change(s) to the Python SDK need review" in out
+    assert "No breaking change" not in out
+    assert out.rstrip().endswith(
+        "Nothing breaking by the rules the check knows; the snapshot is all this needs once a "
+        "reviewer has judged the type change(s) above against the stability page."
+    )
 
 
 def test_a_missing_base_is_not_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -4,12 +4,13 @@ Each surface the stability promise covers besides the REST API gets one file in
 ``docs/contract/``, ``{"surface": ..., "items": {key: {...}}}`` with the items sorted and one
 item per line, so that a pull request's diff of the file reads as a list of what changed.
 ``scripts/contract_diff.py`` compares a pull request's snapshot with the base branch's in the
-``conventional`` check and calls each difference breaking or additive.
+``conventional`` check and calls each difference breaking, additive or, for a changed SDK
+type, in need of review.
 
 A snapshot holds what a caller relies on and no text: names, parameters and their kind, order,
-whether they are required and their defaults; options and every spelling; types, defaults,
-bounds and allowed values; deprecation markers. Help texts and docstrings are left out, so
-rewording one never touches a snapshot.
+whether they are required, their defaults and (in the SDK) their annotations and what a call
+returns; options and every spelling; types, defaults, bounds and allowed values; deprecation
+markers. Help texts and docstrings are left out, so rewording one never touches a snapshot.
 """
 
 from __future__ import annotations
@@ -32,6 +33,8 @@ from lakana._deprecation import DEPRECATED_ATTR
 from scripts.reference.sdk import (
     DOCUMENTED_MODULES,
     SdkApi,
+    annotation_text,
+    class_namespace,
     fields_of,
     import_path,
     members,
@@ -153,10 +156,13 @@ def _parameters(func: Callable[..., Any], *, bound: bool) -> list[Item]:
     Returns
     -------
     list of dict
-        In order, each parameter's ``name``, ``kind`` and ``required``, and its ``default``
-        (written as the reference writes it) when it has one.
+        In order, each parameter's ``name``, ``kind`` and ``required``, its ``default``
+        (written as the reference writes it) when it has one, and its ``annotation`` as the
+        reference writes it, when it has one.
     """
-    params = list(inspect.signature(inspect.unwrap(func)).parameters.values())
+    func = inspect.unwrap(func)
+    namespace = getattr(func, "__globals__", {})
+    params = list(inspect.signature(func).parameters.values())
     found: list[Item] = []
     for param in params[1:] if bound else params:
         variadic = param.kind in {param.VAR_POSITIONAL, param.VAR_KEYWORD}
@@ -167,8 +173,35 @@ def _parameters(func: Callable[..., Any], *, bound: bool) -> list[Item]:
         }
         if param.default is not param.empty:
             entry["default"] = sdk_default(param.default)
+        shown = annotation_text(param.annotation, namespace, default=param.default)
+        if shown:
+            entry["annotation"] = shown
         found.append(entry)
     return found
+
+
+def _returns(item: Item, func: Callable[..., Any]) -> Item:
+    """Copy what a function or a property gives into its item.
+
+    Parameters
+    ----------
+    item
+        The item, changed in place.
+    func
+        The function, or a property's getter; a deprecated alias is read through.
+
+    Returns
+    -------
+    dict
+        `item`, with ``returns``, the return annotation as the reference writes it, when the
+        function has one.
+    """
+    func = inspect.unwrap(func)
+    returns = inspect.signature(func).return_annotation
+    shown = annotation_text(returns, getattr(func, "__globals__", {}))
+    if shown:
+        item["returns"] = shown
+    return item
 
 
 def _member_items(prefix: str, cls: type) -> dict[str, Item]:
@@ -184,15 +217,45 @@ def _member_items(prefix: str, cls: type) -> dict[str, Item]:
     Returns
     -------
     dict of str to dict
-        One item per member: its ``kind`` and, for one that is called, its ``parameters``.
+        One item per member: its ``kind``, what it ``returns`` and, for one that is called, its
+        ``parameters``.
     """
     items: dict[str, Item] = {}
     for name, kind, func in members(cls):
         item: Item = {"kind": kind}
         if kind != "property":
             item["parameters"] = _parameters(func, bound=kind != "static")
-        items[f"{prefix}.{name}"] = _deprecated(item, func)
+        items[f"{prefix}.{name}"] = _deprecated(_returns(item, func), func)
     return items
+
+
+def _attribute_names(target: ast.expr) -> list[str]:
+    """Name the public attributes of ``self`` an assignment target sets.
+
+    Parameters
+    ----------
+    target
+        One target: ``self.a``, or a tuple or list of targets (``self.a, self.b``), with
+        ``*self.rest`` among them.
+
+    Returns
+    -------
+    list of str
+        The public names; an attribute of another object (``self.model.x``) or an item
+        (``self.params["a"]``) names none.
+    """
+    if isinstance(target, ast.Tuple | ast.List):
+        return [name for element in target.elts for name in _attribute_names(element)]
+    if isinstance(target, ast.Starred):
+        return _attribute_names(target.value)
+    if (
+        isinstance(target, ast.Attribute)
+        and isinstance(target.value, ast.Name)
+        and target.value.id == "self"
+        and not target.attr.startswith("_")
+    ):
+        return [target.attr]
+    return []
 
 
 def _init_attributes(cls: type) -> list[str]:
@@ -206,7 +269,8 @@ def _init_attributes(cls: type) -> list[str]:
     Returns
     -------
     list of str
-        Each ``self.<name> = ...`` (annotated or not) of a public name, sorted.
+        Each ``self.<name> = ...`` (annotated or not, or among the targets of a tuple
+        assignment such as ``self.a, self.b = ...``) of a public name, sorted.
     """
     init = ast.parse(textwrap.dedent(inspect.getsource(cls.__init__))).body[0]
     names: set[str] = set()
@@ -219,13 +283,7 @@ def _init_attributes(cls: type) -> list[str]:
             else []
         )
         for target in targets:
-            if (
-                isinstance(target, ast.Attribute)
-                and isinstance(target.value, ast.Name)
-                and target.value.id == "self"
-                and not target.attr.startswith("_")
-            ):
-                names.add(target.attr)
+            names.update(_attribute_names(target))
     return sorted(names)
 
 
@@ -271,6 +329,7 @@ def _data_class_item(cls: type) -> Item:
     if issubclass(cls, enum.Enum):
         return {"kind": "enum", "values": [member.value for member in cls]}
     fields: list[Item] = []
+    namespace = class_namespace(cls)
     for field in sorted(fields_of(cls), key=lambda f: f.name):
         entry: Item = {"name": field.name}
         if field.default is not dataclasses.MISSING:
@@ -279,6 +338,7 @@ def _data_class_item(cls: type) -> Item:
             entry |= {"required": False, "default": "(made per object)"}
         else:
             entry["required"] = True
+        entry["annotation"] = annotation_text(field.type, namespace, default=field.default)
         fields.append(entry)
     return {"kind": "data class", "fields": fields}
 
@@ -322,13 +382,15 @@ def sdk_items(api: SdkApi, package: str, client_cls: type) -> dict[str, Item]:
             items[key] = item
         elif inspect.isfunction(obj):
             items[key] = _deprecated(
-                {"kind": "function", "parameters": _parameters(obj, bound=False)}, obj
+                _returns({"kind": "function", "parameters": _parameters(obj, bound=False)}, obj),
+                obj,
             )
         elif not isinstance(obj, type):
             items[key] = {"kind": "value"}
     for path, func in api.module_functions:
         items[path] = _deprecated(
-            {"kind": "function", "parameters": _parameters(func, bound=False)}, func
+            _returns({"kind": "function", "parameters": _parameters(func, bound=False)}, func),
+            func,
         )
     for path, cls in api.module_classes:
         items |= _class_items(path, cls)
