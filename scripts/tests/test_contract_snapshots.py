@@ -660,3 +660,6 @@ def test_the_functions_of_the_documented_modules_are_in_the_sdk_snapshot() -> No
     ):
         assert committed[key]["kind"] == "function", key
     assert committed["lakana.ingest.rest.PageNumber"]["kind"] == "data class"
+    assert committed["lakana.ingest.connections.Endpoint"]["kind"] == "data class"
+    assert "data class Endpoint" not in committed
+    assert "lakana.ml.check_param" not in committed  # a helper `__all__` leaves out

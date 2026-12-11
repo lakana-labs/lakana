@@ -1090,6 +1090,12 @@ def sdk_api(
     SdkApi
         The exports, the client's resources and attributes, the documented modules' functions
         and the data classes.
+
+    Raises
+    ------
+    ValueError
+        When a documented module has no ``__all__``, or lists a name that is neither a function
+        nor a class that is no error: the reference could not document what it promises.
     """
     exported = [(name, getattr(package, name)) for name in package.__all__]
     public = {obj: name for name, obj in exported if isinstance(obj, type)}
@@ -1126,6 +1132,15 @@ def sdk_api(
         for path, obj in own
         if isinstance(obj, type) and not issubclass(obj, BaseException)
     ]
+    documented_names = {path for path, _ in [*module_functions, *module_classes]}
+    for path, obj in own:
+        if path not in documented_names:
+            raise ValueError(
+                f"{path} is listed in __all__, but the reference documents only functions and "
+                f"classes that are no errors of a documented module, not {type(obj).__name__}: "
+                "a listed name is promised, so the snapshot must hold it. Leave it out of "
+                "__all__, or teach scripts/reference/sdk.py to document it (#1068)."
+            )
     attributes = client_attributes(client_cls)
     client_namespace = vars(sys.modules[client_cls.__module__])
     named = [

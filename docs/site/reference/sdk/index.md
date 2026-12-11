@@ -56,6 +56,7 @@ Every set of values in an answer is open, unless the stability promise names it 
 | `lakana.ingest.rest.read` | function | [Ingest](ingest.md) |
 | `lakana.ingest.sql.read` | function | [Ingest](ingest.md) |
 | `lakana.ingest.connections.Connection` | class | [Ingest](ingest.md) |
+| `lakana.ingest.connections.Endpoint` | class | [Ingest](ingest.md) |
 | `lakana.ingest.connections.MaskedMapping` | class | [Ingest](ingest.md) |
 | `lakana.ingest.rest.Cursor` | class | [Ingest](ingest.md) |
 | `lakana.ingest.rest.NextLink` | class | [Ingest](ingest.md) |
@@ -121,4 +122,4 @@ Every set of values in an answer is open, unless the stability promise names it 
 
 ## Data classes
 
-[Data classes](data-classes.md): the 245 classes the methods return or take besides plain values, with their fields.
+[Data classes](data-classes.md): the 244 classes the methods return or take besides plain values, with their fields.

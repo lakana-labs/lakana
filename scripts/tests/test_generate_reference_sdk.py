@@ -15,6 +15,7 @@ from typing import Literal
 import pytest
 
 from lakana._deprecation import deprecated, deprecated_alias
+from lakana.ingest import files
 from scripts.reference.sdk import (
     DOCUMENTED_MODULES,
     _classes_in,
@@ -23,6 +24,7 @@ from scripts.reference.sdk import (
     format_signature,
     import_path,
     render_sdk_pages,
+    sdk_api,
 )
 from scripts.reference.text import DocEntry, NumpyDoc, parse_numpydoc
 
@@ -883,9 +885,12 @@ def test_no_sdk_page_takes_the_url_of_another_page_or_shows_maintainer_text() ->
         r"lakana_(?:core|server|worker)|install_exception_handlers|NotFoundError|ConflictError"
     )
     assert leak.findall(text) == []
-    # No private name, not even bare; `_source_modified` is the column `files.read` adds.
-    private = set(re.findall(r"(?<![\w.])_[A-Za-z]\w*", text))
-    assert private - {"_source_modified"} == set()
+    # No private name, not even bare; only the ingest page may name the column `files.read`
+    # adds, `_source_modified`.
+    column = files.SOURCE_MODIFIED
+    for path, page in pages.items():
+        allowed = {column} if path == "reference/sdk/ingest.md" else set()
+        assert set(re.findall(r"(?<![\w.])_[A-Za-z]\w*", page)) <= allowed, path
 
 
 def test_the_data_classes_the_methods_return_have_a_page() -> None:
@@ -1101,28 +1106,58 @@ def fetch(name: str, *, limit: int = 10) -> Alpha:
     return Alpha(name, [])
 
 
-fetch.__module__ = "fake.tools"
+fetch.__module__ = "fake.kit.tools"
 
 
-def _tools(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
-    """Register a documented module ``fake.tools`` that also lists the exported `helper`.
+def unlisted(name: str) -> str:
+    """Help `fetch`; public-looking, but its module does not list it.
+
+    Parameters
+    ----------
+    name
+        A name.
+
+    Returns
+    -------
+    str
+        The same name.
+    """
+    return name
+
+
+unlisted.__module__ = "fake.kit.tools"
+
+
+def _tools(monkeypatch: pytest.MonkeyPatch, *more: str) -> types.ModuleType:
+    """Register a documented module ``fake.kit.tools`` in the package ``fake.kit``.
+
+    The module lists `fetch` and the exported `helper` and holds `unlisted` without listing it;
+    the package lists `ToolError`, as `lakana.ingest` lists its errors.
 
     Parameters
     ----------
     monkeypatch
-        Registers the module for the test only.
+        Registers the modules for the test only.
+    *more
+        Further names the module lists, each set to a value of its own.
 
     Returns
     -------
     types.ModuleType
         The module.
     """
-    tools = types.ModuleType("fake.tools")
-    tools.__all__ = ["ToolError", "fetch", "helper"]
-    tools.ToolError = ToolError
+    kit = types.ModuleType("fake.kit")
+    kit.__all__ = ["ToolError"]
+    kit.ToolError = ToolError
+    tools = types.ModuleType("fake.kit.tools")
+    tools.__all__ = ["fetch", "helper", *more]
     tools.fetch = fetch
     tools.helper = helper
-    monkeypatch.setitem(sys.modules, "fake.tools", tools)
+    tools.unlisted = unlisted
+    for name in more:
+        setattr(tools, name, 42)
+    monkeypatch.setitem(sys.modules, "fake.kit", kit)
+    monkeypatch.setitem(sys.modules, "fake.kit.tools", tools)
     return tools
 
 
@@ -1131,24 +1166,45 @@ def test_the_functions_of_a_documented_module_have_a_page(
 ) -> None:
     """`lakana.ingest.files.read` and the like are part of the reference (#1046)."""
     _tools(monkeypatch)
-    pages = render_sdk_pages(FAKE, FakeClient, "fake.resources", modules=["fake.tools"])
-    tools = pages["reference/sdk/tools.md"]
-    assert tools.startswith("# Python SDK: Tools\n")
+    pages = render_sdk_pages(FAKE, FakeClient, "fake.resources", modules=["fake.kit.tools"])
+    tools = pages["reference/sdk/kit.md"]
+    assert tools.startswith("# Python SDK: Kit\n")
     assert (
-        "\n## `fake.tools.fetch`\n\nSignature: `fake.tools.fetch(name: str, *, limit: int = 10)"
-        " -> Alpha`\n"
+        "\n## `fake.kit.tools.fetch`\n\nSignature: `fake.kit.tools.fetch(name: str, *,"
+        " limit: int = 10) -> Alpha`\n"
     ) in tools
-    assert "| `fake.tools.ToolError` | When it cannot be fetched. |" in tools
-    assert "## `fake.tools.helper`" not in tools  # the export's own section names it
+    assert "| `fake.kit.ToolError` | When it cannot be fetched. |" in tools
+    assert "## `fake.kit.tools.helper`" not in tools  # the export's own section names it
     helpers = pages["reference/sdk/helpers.md"]
-    assert "## `lakana.helper`\n\nAlso `fake.tools.helper`.\n\nSignature:" in helpers
+    assert "## `lakana.helper`\n\nAlso `fake.kit.tools.helper`.\n\nSignature:" in helpers
     index = pages["reference/sdk/index.md"]
     assert "## Names of the documented modules" in index
-    assert "| `fake.tools.fetch` | function | [Tools](tools.md) |" in index
+    assert "| `fake.kit.tools.fetch` | function | [Kit](kit.md) |" in index
     assert (
-        "| `fake.tools.helper` | function, also `lakana.helper` | [Helpers](helpers.md) |" in index
+        "| `fake.kit.tools.helper` | function, also `lakana.helper` | [Helpers](helpers.md) |"
+        in index
     )
     assert "## `Alpha`" in pages["reference/sdk/data-classes.md"]
+
+
+def test_a_helper_its_module_does_not_list_stays_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`__all__` is the promise: `lakana.ml.check_param` stays out like `unlisted` here."""
+    _tools(monkeypatch)
+    pages = render_sdk_pages(FAKE, FakeClient, "fake.resources", modules=["fake.kit.tools"])
+    assert "unlisted" not in "\n".join(pages.values())
+    api = sdk_api(FAKE, FakeClient, "fake.resources", ["fake.kit.tools"])
+    names = [path for path, _ in [*api.module_functions, *api.module_classes]]
+    assert names == ["fake.kit.tools.fetch"]
+    assert [path for path, _ in api.module_aliases] == ["fake.kit.tools.helper"]
+
+
+def test_a_listed_name_the_reference_cannot_document_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A constant, an error or anything else listed in `__all__` is promised but unguarded."""
+    _tools(monkeypatch, "LIMIT")
+    with pytest.raises(ValueError, match=r"fake\.kit\.tools\.LIMIT is listed in __all__"):
+        render_sdk_pages(FAKE, FakeClient, "fake.resources", modules=["fake.kit.tools"])
 
 
 def test_a_documented_module_without_a_list_of_names_is_refused(

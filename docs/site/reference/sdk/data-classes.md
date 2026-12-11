@@ -875,16 +875,6 @@ One page of the dropped tables of an environment, newest drop first.
 | `items` | `list[DroppedTable]` | The dropped tables on this page. |
 | `next_cursor` | `str | None` | Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page. |
 
-## `Endpoint`
-
-One host and port the connection reaches.
-
-| Field | Type | Description |
-|---|---|---|
-| `host` | `str` | The host, lower case. |
-| `port` | `int` | The port. |
-| `role` | `str` | ``service`` (the data) or ``token`` (where an OAuth2 token is fetched). |
-
 ## `Environment`
 
 A platform environment.
