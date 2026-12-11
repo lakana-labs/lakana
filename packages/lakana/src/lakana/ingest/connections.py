@@ -28,6 +28,8 @@ from lakana import context
 from lakana.ingest._connections import Endpoint, fetch
 from lakana.ingest._errors import names_connection
 
+__all__ = ["Connection", "MaskedMapping", "get"]
+
 _PROXY_KINDS = frozenset({"http", "s3", "gcs", "azure"})
 """Kinds an isolated task reaches through the egress proxy (`LAKANA_EGRESS_PROXY`)."""
 _RELAY_HOST = "lakana-relay"

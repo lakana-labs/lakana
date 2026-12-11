@@ -626,3 +626,37 @@ def test_the_access_file_items_come_from_the_reader_s_public_lists(
     assert items[f"{root}policies[].kind"]["values"] == ["row_filter", "column_mask", "row_limit"]
     for key in (f"{root}grants[].to", f"{root}policies[].to"):
         assert items[key]["values"] == ["user:NAME", "group:NAME", "service:NAME", "team:NAME"]
+
+
+def test_the_functions_of_the_documented_modules_are_in_the_sdk_snapshot() -> None:
+    """`lakana.ml` and `lakana.ingest` are promised, so the check guards them too (#1046)."""
+    api = SdkApi(
+        exported=[("Client", _Client), ("new", _new)],
+        public={_Client: "Client"},
+        errors=[],
+        functions={},
+        modules={},
+        attributes=[],
+        classes=[],
+        module_functions=[("tiny.tools.old", _old)],
+        module_classes=[("tiny.tools.Row", _Row)],
+        module_aliases=[("tiny.tools.new", "tiny.new")],
+    )
+    items = sdk_items(api, "tiny", _Client)
+    assert items["tiny.tools.old"]["kind"] == "function"
+    assert items["tiny.tools.old"]["deprecated"]["instead"] == "tiny.new"
+    assert items["tiny.tools.new"] == {"kind": "alias", "of": "tiny.new"}
+    assert items["tiny.tools.Row"]["kind"] == "data class"
+    assert items["tiny.tools.Row.label"] == {"kind": "property"}
+    committed = _committed("sdk")
+    assert committed["lakana.ml.log_metrics"] == {"kind": "alias", "of": "lakana.log_metrics"}
+    assert committed["lakana.ml.Model"] == {"kind": "alias", "of": "lakana.Model"}
+    for key in (
+        "lakana.ingest.connections.get",
+        "lakana.ingest.files.read",
+        "lakana.ingest.files.list",
+        "lakana.ingest.rest.read",
+        "lakana.ingest.sql.read",
+    ):
+        assert committed[key]["kind"] == "function", key
+    assert committed["lakana.ingest.rest.PageNumber"]["kind"] == "data class"

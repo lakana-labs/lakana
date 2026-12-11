@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import dataclasses
 import enum
+import importlib
 import re
+import sys
 import types
 from datetime import date
 from pathlib import Path, PurePosixPath
@@ -14,6 +16,7 @@ import pytest
 
 from lakana._deprecation import deprecated, deprecated_alias
 from scripts.reference.sdk import (
+    DOCUMENTED_MODULES,
     _classes_in,
     client_resources,
     data_classes,
@@ -826,12 +829,15 @@ def test_a_page_produced_twice_is_refused() -> None:
 
 def test_the_real_sdk_pages_name_only_public_errors() -> None:
     import lakana
+    import lakana.ingest
     from lakana.client import Client
 
-    pages = render_sdk_pages(lakana, Client, "lakana.resources")
+    pages = render_sdk_pages(lakana, Client, "lakana.resources", DOCUMENTED_MODULES)
     text = "\n".join(pages.values())
     assert not re.search(r"lakana\._[A-Za-z]", text) and "(not documented)" not in text
     public = {f"lakana.{n}" for n in lakana.__all__}
+    public |= {f"lakana.ingest.{n}" for n in lakana.ingest.__all__}
+    public |= {f"{m}.{n}" for m in DOCUMENTED_MODULES for n in importlib.import_module(m).__all__}
     for error in re.findall(r"^\| `([\w.]+)` \|", text, flags=re.MULTILINE):
         if "." in error and not error.startswith("client."):
             assert error in public, error
@@ -864,7 +870,7 @@ def test_no_sdk_page_takes_the_url_of_another_page_or_shows_maintainer_text() ->
     import lakana
     from lakana.client import Client
 
-    pages = render_sdk_pages(lakana, Client, "lakana.resources")
+    pages = render_sdk_pages(lakana, Client, "lakana.resources", DOCUMENTED_MODULES)
     others = {
         _url(page.relative_to(SITE).as_posix())
         for page in SITE.rglob("*.md")
@@ -877,7 +883,9 @@ def test_no_sdk_page_takes_the_url_of_another_page_or_shows_maintainer_text() ->
         r"lakana_(?:core|server|worker)|install_exception_handlers|NotFoundError|ConflictError"
     )
     assert leak.findall(text) == []
-    assert re.findall(r"(?<![\w.])_[A-Za-z]\w*", text) == []  # no private name, not even bare
+    # No private name, not even bare; `_source_modified` is the column `files.read` adds.
+    private = set(re.findall(r"(?<![\w.])_[A-Za-z]\w*", text))
+    assert private - {"_source_modified"} == set()
 
 
 def test_the_data_classes_the_methods_return_have_a_page() -> None:
@@ -1062,3 +1070,91 @@ def test_a_deprecated_name_says_so() -> None:
     ) in olds
     assert "**Deprecated**" not in olds.split("### `client.olds.get`")[0]
     assert "class Alpha" not in olds and "data-classes.md" in olds
+
+
+class ToolError(Exception):
+    """A tool failed."""
+
+
+def fetch(name: str, *, limit: int = 10) -> Alpha:
+    """Fetch a thing by name.
+
+    Parameters
+    ----------
+    name
+        Its name.
+    limit
+        The most parts read.
+
+    Returns
+    -------
+    Alpha
+        The thing.
+
+    Raises
+    ------
+    ToolError
+        When it cannot be fetched.
+    """
+    if limit < 0:
+        raise ToolError(name)
+    return Alpha(name, [])
+
+
+fetch.__module__ = "fake.tools"
+
+
+def _tools(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
+    """Register a documented module ``fake.tools`` that also lists the exported `helper`.
+
+    Parameters
+    ----------
+    monkeypatch
+        Registers the module for the test only.
+
+    Returns
+    -------
+    types.ModuleType
+        The module.
+    """
+    tools = types.ModuleType("fake.tools")
+    tools.__all__ = ["ToolError", "fetch", "helper"]
+    tools.ToolError = ToolError
+    tools.fetch = fetch
+    tools.helper = helper
+    monkeypatch.setitem(sys.modules, "fake.tools", tools)
+    return tools
+
+
+def test_the_functions_of_a_documented_module_have_a_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`lakana.ingest.files.read` and the like are part of the reference (#1046)."""
+    _tools(monkeypatch)
+    pages = render_sdk_pages(FAKE, FakeClient, "fake.resources", modules=["fake.tools"])
+    tools = pages["reference/sdk/tools.md"]
+    assert tools.startswith("# Python SDK: Tools\n")
+    assert (
+        "\n## `fake.tools.fetch`\n\nSignature: `fake.tools.fetch(name: str, *, limit: int = 10)"
+        " -> Alpha`\n"
+    ) in tools
+    assert "| `fake.tools.ToolError` | When it cannot be fetched. |" in tools
+    assert "## `fake.tools.helper`" not in tools  # the export's own section names it
+    helpers = pages["reference/sdk/helpers.md"]
+    assert "## `lakana.helper`\n\nAlso `fake.tools.helper`.\n\nSignature:" in helpers
+    index = pages["reference/sdk/index.md"]
+    assert "## Names of the documented modules" in index
+    assert "| `fake.tools.fetch` | function | [Tools](tools.md) |" in index
+    assert (
+        "| `fake.tools.helper` | function, also `lakana.helper` | [Helpers](helpers.md) |" in index
+    )
+    assert "## `Alpha`" in pages["reference/sdk/data-classes.md"]
+
+
+def test_a_documented_module_without_a_list_of_names_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Its `__all__` says which names are promised; without one the reference cannot tell."""
+    monkeypatch.setitem(sys.modules, "fake.bare", types.ModuleType("fake.bare"))
+    with pytest.raises(ValueError, match=r"fake\.bare has no __all__"):
+        render_sdk_pages(FAKE, FakeClient, "fake.resources", modules=["fake.bare"])

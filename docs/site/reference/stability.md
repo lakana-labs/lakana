@@ -48,6 +48,8 @@ methods, the data classes those methods return and take, and the documented modu
 
 - Other names in the modules `lakana.cli`, `lakana.runner`, `lakana.context` and
   `lakana.resources`. They are internal; reach the resources through the client.
+- Names of `lakana.ml` and of the modules of `lakana.ingest` that the SDK reference does not
+  list: each module promises the names in its `__all__`, the rest are its helpers.
 - Building a data class by position. Build one by keyword (`ModelFeature(name="amount", type="BIGINT")`,
   not `ModelFeature("amount", "BIGINT")`): a new field may come in any position.
 - Where a data class is imported from, when the reference does not name a public module for it.

@@ -46,6 +46,25 @@ Every set of values in an answer is open, unless the stability promise names it 
 | `lakana.scoring_set` | function | [Assets](assets.md) |
 | `lakana.training_set` | function | [Assets](assets.md) |
 
+## Names of the documented modules
+
+| Name | Kind | Page |
+|---|---|---|
+| `lakana.ingest.connections.get` | function | [Ingest](ingest.md) |
+| `lakana.ingest.files.list` | function | [Ingest](ingest.md) |
+| `lakana.ingest.files.read` | function | [Ingest](ingest.md) |
+| `lakana.ingest.rest.read` | function | [Ingest](ingest.md) |
+| `lakana.ingest.sql.read` | function | [Ingest](ingest.md) |
+| `lakana.ingest.connections.Connection` | class | [Ingest](ingest.md) |
+| `lakana.ingest.connections.MaskedMapping` | class | [Ingest](ingest.md) |
+| `lakana.ingest.rest.Cursor` | class | [Ingest](ingest.md) |
+| `lakana.ingest.rest.NextLink` | class | [Ingest](ingest.md) |
+| `lakana.ingest.rest.PageNumber` | class | [Ingest](ingest.md) |
+| `lakana.ml.Feature` | class, also `lakana.Feature` | [Data classes](data-classes.md) |
+| `lakana.ml.Model` | class, also `lakana.Model` | [Data classes](data-classes.md) |
+| `lakana.ml.log_metrics` | function, also `lakana.log_metrics` | [ML](ml.md) |
+| `lakana.ml.log_params` | function, also `lakana.log_params` | [ML](ml.md) |
+
 ## Resources of the client
 
 | Attribute | Page | Description |
@@ -102,4 +121,4 @@ Every set of values in an answer is open, unless the stability promise names it 
 
 ## Data classes
 
-[Data classes](data-classes.md): the 244 classes the methods return or take besides plain values, with their fields.
+[Data classes](data-classes.md): the 245 classes the methods return or take besides plain values, with their fields.

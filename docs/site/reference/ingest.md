@@ -14,6 +14,9 @@ asset uses `files`, `sql` or `rest`. [Load data from a source](../how-to/load-da
 walks through each, with a tested recipe, and shows a source no helper reads, with
 `connections.get` and your own client.
 
+Every helper's signature, parameters and errors, and the classes they take and return, are
+also in the [Python SDK reference](sdk/ingest.md), generated from the code.
+
 ## files
 
 `lakana.ingest.files` reads flat files (CSV, Parquet, JSON, spreadsheets) and returns a

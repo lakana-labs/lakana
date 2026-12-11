@@ -46,6 +46,8 @@ from lakana.ingest._errors import (
     safe_name,
 )
 
+__all__ = ["list", "read"]
+
 if TYPE_CHECKING:
     import httpx
     import pyarrow as pa

@@ -18,7 +18,13 @@ from scripts.reference.rest import (
     render_rest_pages,
     rest_index,
 )
-from scripts.reference.sdk import SDK_DIR, client_resources, render_sdk_pages, sdk_stem
+from scripts.reference.sdk import (
+    DOCUMENTED_MODULES,
+    SDK_DIR,
+    client_resources,
+    render_sdk_pages,
+    sdk_stem,
+)
 from scripts.reference.settings import SETTINGS_PAGE, render_settings
 from scripts.reference.text import REGENERATE, ROOT, SITE_PREFIX
 
@@ -120,7 +126,7 @@ def real_pages(root: Path = ROOT) -> dict[str, str]:
     openapi = render_openapi([router for router in ROUTERS if router is not iceberg_router])
     doc = json.loads(openapi)
     rest = render_rest_pages(doc)
-    sdk = render_sdk_pages(lakana, Client, "lakana.resources")
+    sdk = render_sdk_pages(lakana, Client, "lakana.resources", DOCUMENTED_MODULES)
     resource_pages = {
         f"{SDK_DIR}/{sdk_stem(resource.cls.__module__)}.md"
         for resource in client_resources(Client, "lakana.resources")
