@@ -276,7 +276,8 @@ These are the open lists most likely to grow, as examples:
 | A/B test changes | `change` of each of a deploy's `ab_test_changes` and of each change of a test's history (`started`, `share_changed`, `ended`, `resumed` today) |
 | A/B test states | `status` of a model's A/B test (`running`, `ended` today) |
 | Health signals and their words | `signal` and `state` of a health signal; `state` of a health summary |
-| Model drift | `kind` (`feature`, `prediction`), `state` and `observed.reason` of a model's drift result; the notification event `drift` |
+| Model drift | `kind` (`feature`, `prediction`), `state`, `measure` (`psi`, `null_rate`) and `observed.reason` of a model's drift result, and `state` of a version's `drift` summary; the notification event `drift` |
+| Training profile states | `state` of a model version's training profile (`ready`, `due`, `failed`, `none` today) |
 | Why a signal has no values | `observed.reason` of a health signal (`error`, `no_rows`, `not_finite`, `not_recorded`, `paused`, `reference_gone`, `retyped`, `too_few_rows` and `unreadable` today) |
 | Outcome states | `<name>_state` of an [outcome set](python-assets.md#outcome-sets)'s rows (`known`, `open`, `missing` today) |
 | Profile column kinds | `kind` of a column of a table's drift profile (`number`, `date`, `timestamp`, `category`, `other` today) |

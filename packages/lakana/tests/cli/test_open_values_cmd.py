@@ -18,6 +18,8 @@ from test_connections_cmd import _BASE as _CONNECTIONS
 from test_connections_cmd import _CONNECTION
 from test_model_ab_tests_resource import CHANGES as _AB_CHANGES
 from test_model_ab_tests_resource import RUNNING as _AB_TEST
+from test_model_drift_cmd import _FIRED as _DRIFT
+from test_model_drift_cmd import _PROFILE as _MODEL_PROFILE
 from test_models_cmd import _CHURN, _VERSION
 from test_runs_cmd import _run, _task
 from test_table_profile_cmd import _AMOUNT as _PROFILE_COLUMN
@@ -69,6 +71,34 @@ _LISTINGS = {
         ("table", "profile", "show", "bronze.sales", "4711", "--env", "dev"),
         f"{_TABLES}/sales/profiles/4711",
         {**_PROFILE, "columns": [{**_PROFILE_COLUMN, "kind": "geometry"}]},
+        "geometry",
+    ),
+    "model drift list": (
+        ("model", "drift", "list", "gold.churn_model", "--env", "dev"),
+        f"{_CHURN}/drift",
+        {"items": [{**_DRIFT, "kind": "seasonal", "state": "drifting"}], "next_cursor": None},
+        "seasonal",
+    ),
+    "model drift state": (
+        ("model", "drift", "list", "gold.churn_model", "--env", "dev"),
+        f"{_CHURN}/drift",
+        {"items": [{**_DRIFT, "state": "drifting"}], "next_cursor": None},
+        "drifting",
+    ),
+    "model profile show": (
+        ("model", "profile", "show", "gold.churn_model", "--env", "dev"),
+        f"{_CHURN}/versions/current/profile",
+        {
+            **_MODEL_PROFILE,
+            "training_sets": [
+                {
+                    "parameter": "train",
+                    "rows": 9,
+                    "sampled": None,
+                    "columns": [{**_PROFILE_COLUMN, "kind": "geometry"}],
+                }
+            ],
+        },
         "geometry",
     ),
     "model ab-test list": (

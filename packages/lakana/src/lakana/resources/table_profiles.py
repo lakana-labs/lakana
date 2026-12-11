@@ -43,7 +43,7 @@ def _json(response: Any, what: str) -> object:  # ruff: ignore[any-type]
         raise InvalidResponse(_ODD.format(what=what)) from None
 
 
-def _column_from_json(data: dict[str, Any]) -> ColumnProfile:
+def column_profile_from_json(data: dict[str, Any]) -> ColumnProfile:
     """Build a `ColumnProfile` from one `ColumnProfileOut` object.
 
     Parameters
@@ -102,7 +102,9 @@ def table_profile_from_json(data: object) -> TableProfile:
             rows=data.get("rows"),
             sampled=data.get("sampled"),
             reference=bool(data.get("reference")),
-            columns=None if columns is None else tuple(_column_from_json(c) for c in columns),
+            columns=None
+            if columns is None
+            else tuple(column_profile_from_json(c) for c in columns),
         )
     except (AssertionError, AttributeError, KeyError, TypeError, ValueError):
         raise InvalidResponse(_ODD.format(what="a table profile")) from None

@@ -159,6 +159,26 @@ Returns: `ModelVersion`. The version. Check `runs_code` before you load its file
 | `lakana.NotFound` | If the model, or the version, does not exist, or the model has no version yet. |
 | `lakana.InvalidResponse` | If the server's answer is not what a Lakana server sends. |
 
+### `client.models.versions.profile`
+
+Signature: `client.models.versions.profile(environment: str, qualified_name: str, *, version: int | None = None) -> ModelProfile`
+
+Show a model version's training profile: what its features held when it was trained.
+
+The profile is frozen when the version is stored, and every scoring run's features are judged against it. A feature from a table a policy restricted for the training read holds counts only (`counts_only`), with no value.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | Dot-joined ``"namespace.name"``. |
+| `version` | `int | None` | `None` | The number; the current model version (the highest live one) when `None`. |
+
+Returns: `ModelProfile`. The profile, one entry per profiled training set; `state` ``none`` for a version trained before profiles were kept.
+
+| Error | When |
+|---|---|
+| `lakana.ValidationError` | As `get` does; so do `PermissionDenied`, `NotFound` and `InvalidResponse`. |
+
 ## `client.models.pointers`
 
 Each method takes the environment, then the model's name.
@@ -264,6 +284,60 @@ Yield every move of a pointer, newest first, fetching pages as needed.
 | `page_size` | `int` | `100` | Moves per request (1 to 1,000). |
 
 Returns: `Iterator of ModelPointerMove`. Each move, once.
+
+## `client.models.drift`
+
+A model's drift results: how each scoring run compared, newest first.
+
+### `client.models.drift.list`
+
+Signature: `client.models.drift.list(environment: str, qualified_name: str, *, version: int | None = None, kind: str | None = None, column: str | None = None, state: str | None = None, run_id: str | uuid.UUID | None = None, days: int | None = None, limit: int | None = None, cursor: str | None = None) -> ModelDriftPage`
+
+List one page of a model's drift results, newest first.
+
+`iter` walks every page.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | Dot-joined ``"namespace.name"``. |
+| `version` | `int | None` | `None` | Only this version's results. |
+| `kind` | `str | None` | `None` | Only ``feature`` or only ``prediction`` results. |
+| `column` | `str | None` | `None` | Only this feature or prediction column. |
+| `state` | `str | None` | `None` | Only results in this state: ``ok``, ``fired``, ``no_history`` or ``no_metrics``. |
+| `run_id` | `str | uuid.UUID | None` | `None` | Only this scoring run's results. |
+| `days` | `int | None` | `None` | How far back, from 1 to the period the server keeps (90 days by default); `None` leaves it to the server (30). |
+| `limit` | `int | None` | `None` | Most results returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`; pass the same filters. |
+
+Returns: `ModelDriftPage`. The results and the cursor of the next page (`None` on the last).
+
+| Error | When |
+|---|---|
+| `lakana.PermissionDenied` | If you may not read the name. |
+| `lakana.NotFound` | If no model has this name. |
+| `lakana.ValidationError` | If `days` is outside its range, a filter is not one the server knows, or `cursor` is not one the server issued for this list. |
+| `lakana.InvalidResponse` | If the server's answer is not what a Lakana server sends. |
+
+### `client.models.drift.iter`
+
+Signature: `client.models.drift.iter(environment: str, qualified_name: str, *, version: int | None = None, kind: str | None = None, column: str | None = None, state: str | None = None, run_id: str | uuid.UUID | None = None, days: int | None = None, page_size: int = 100) -> Iterator[ModelDriftResult]`
+
+Yield every drift result of a model, newest first, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | Dot-joined ``"namespace.name"``. |
+| `version` | `int | None` | `None` | Only this version's results. |
+| `kind` | `str | None` | `None` | Only ``feature`` or only ``prediction`` results. |
+| `column` | `str | None` | `None` | Only this feature or prediction column. |
+| `state` | `str | None` | `None` | Only results in this state. |
+| `run_id` | `str | uuid.UUID | None` | `None` | Only this scoring run's results. |
+| `days` | `int | None` | `None` | How far back; `None` leaves it to the server (30). |
+| `page_size` | `int` | `100` | Results per request (1 to 1,000). |
+
+Returns: `Iterator of ModelDriftResult`. Each result, once.
 
 ## `client.models.ab_tests`
 

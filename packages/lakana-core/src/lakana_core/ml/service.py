@@ -39,7 +39,7 @@ import logging
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -64,7 +64,20 @@ from lakana_core.auth import (
 )
 from lakana_core.catalog.identity import resolve_environment_id, resolve_table_id
 from lakana_core.catalog.service import CatalogService
+from lakana_core.db import db_now
+from lakana_core.drift.alerts import model_result_alert
 from lakana_core.drift.queue import mark_training_due, training_reads
+from lakana_core.drift.read import (
+    DriftFilter,
+    DriftSummary,
+    ModelDriftView,
+    ModelProfileView,
+    drift_summaries,
+    list_model_drift,
+    model_drift_view,
+    stored_snapshot_tables,
+    training_profile_view,
+)
 from lakana_core.errors import (
     ConflictError,
     LakanaError,
@@ -93,6 +106,7 @@ from lakana_core.models import (
     JobVersion,
     MlModelPointer,
     MlModelVersion,
+    Namespace,
     Principal,
     QueryRun,
     Run,
@@ -272,6 +286,9 @@ class ModelVersionView:
         version stored before they went to tables, whose rows are never written.
     pointers
         The pointers that name it now, by name.
+    drift
+        How its newest scoring run compared with its training data and earlier runs; `None`
+        before it was scored, and for a commit's answer.
     """
 
     version: VersionView
@@ -288,6 +305,7 @@ class ModelVersionView:
     metrics: Mapping[str, float]
     tracked: bool | None = None
     pointers: tuple[str, ...] = ()
+    drift: DriftSummary | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1102,12 +1120,36 @@ class MlModelService:
         _Shown
             The filter.
         """
-        names = sorted(set().union(*(_table_names(row) for row in rows)))
+        names = set().union(*(_table_names(row) for row in rows))
+        return _Shown(*self._readable(p, environment, names, with_policies=True))
+
+    def _readable(
+        self, p: PrincipalRef, environment: str, names: Iterable[str], *, with_policies: bool
+    ) -> tuple[set[str], bool]:
+        """Ask in one batch which of some tables the reader may read.
+
+        Parameters
+        ----------
+        p
+            The reader.
+        environment
+            The environment the names are in.
+        names
+            Dotted names, unchecked: one that is no table name is never readable.
+        with_policies
+            Also ask whether the reader may see policies (`MANAGE_POLICY`).
+
+        Returns
+        -------
+        tuple
+            The names the reader may read, and whether it may see policies (`False` when not
+            asked).
+        """
         refs: list[str] = []
-        questions: list[tuple[Action, Securable]] = [
-            (Action.MANAGE_POLICY, Securable.instance_scope())
-        ]
-        for name in names:
+        questions: list[tuple[Action, Securable]] = []
+        if with_policies:
+            questions.append((Action.MANAGE_POLICY, Securable.instance_scope()))
+        for name in sorted(names):
             try:
                 ref = TableRef.from_dotted(environment, name)
             except ValidationError:
@@ -1116,9 +1158,12 @@ class MlModelService:
             questions.append(
                 (Action.READ_TABLE, Securable.table_scope(environment, ref.namespace, ref.name))
             )
+        if not questions:
+            return set(), False
         answers = permits_each(self._authz, p, questions)
-        readable = {name for name, ok in zip(refs, answers[1:], strict=True) if ok}
-        return _Shown(readable, answers[0])
+        skip = 1 if with_policies else 0
+        readable = {name for name, ok in zip(refs, answers[skip:], strict=True) if ok}
+        return readable, bool(with_policies and answers[0])
 
     def _model_row(self, p: PrincipalRef, ref: TableRef) -> Table:
         """Find a model's artifact row, for a reader.
@@ -1334,6 +1379,7 @@ class MlModelService:
         *,
         with_features: bool,
         pointers: Sequence[str] = (),
+        drift: DriftSummary | None = None,
     ) -> ModelVersionView:
         """Present a version with its record, filtered.
 
@@ -1349,6 +1395,8 @@ class MlModelService:
             Include the features (not in a listing).
         pointers
             The pointers that name it now.
+        drift
+            The summary of its newest scoring run's drift.
 
         Returns
         -------
@@ -1374,6 +1422,7 @@ class MlModelService:
             metrics=dict(row.metrics_json),
             tracked=tracked_state(row),
             pointers=tuple(sorted(pointers)),
+            drift=drift,
         )
 
     def commit_view(
@@ -1454,6 +1503,7 @@ class MlModelService:
         )
         shown_to = self._shown(p, ref.environment, [records[v.version] for v in page.items])
         named = self._named_versions(row.id)
+        drift = drift_summaries(self._session, [records[v.version].id for v in page.items])
         return Page(
             [
                 self._view(
@@ -1462,6 +1512,7 @@ class MlModelService:
                     shown_to,
                     with_features=False,
                     pointers=named.get(version.version, ()),
+                    drift=drift.get(records[version.version].id),
                 )
                 for version in page.items
             ],
@@ -1498,6 +1549,43 @@ class MlModelService:
             If the name belongs to a table or a view, or the stored manifest is damaged.
         """
         row = self._model_row(p, ref)
+        found, record = self._version_record(p, ref, row, version)
+        return self._view(
+            found,
+            record,
+            self._shown(p, ref.environment, [record]),
+            with_features=True,
+            pointers=self._named_versions(row.id).get(found.version, ()),
+            drift=drift_summaries(self._session, [record.id]).get(record.id),
+        )
+
+    def _version_record(
+        self, p: PrincipalRef, ref: TableRef, row: Table, version: int | None
+    ) -> tuple[VersionView, MlModelVersion]:
+        """Find a model version and its record, for a reader of the model.
+
+        Parameters
+        ----------
+        p
+            The reader, who may read the model.
+        ref
+            The model.
+        row
+            Its artifact's row.
+        version
+            The number; the current model version when `None`.
+
+        Returns
+        -------
+        tuple
+            The artifact version and its record.
+
+        Raises
+        ------
+        NotFoundError
+            If it has no model version yet, the version does not exist, or it has no training
+            record (`NO_RECORD`).
+        """
         number = version
         if number is None:
             number = self._session.scalar(
@@ -1520,12 +1608,144 @@ class MlModelService:
                 NO_RECORD.format(version=number, name=ref.dotted()),
                 code="model_version_without_record",
             )
-        return self._view(
-            found,
-            record,
-            self._shown(p, ref.environment, [record]),
-            with_features=True,
-            pointers=self._named_versions(row.id).get(number, ()),
+        return found, record
+
+    def training_profile(
+        self, p: PrincipalRef, ref: TableRef, version: int | None = None
+    ) -> ModelProfileView:
+        """Show a model version's training profile: what its features held when it was trained.
+
+        Whoever may read the model sees it whole: a feature from a table a policy restricted for
+        the training read was profiled as counts only, so it holds no value.
+
+        Parameters
+        ----------
+        p
+            The reader.
+        ref
+            The model.
+        version
+            The number; the current model version when `None`.
+
+        Returns
+        -------
+        ModelProfileView
+            The profile; state ``none`` for a version trained before profiles were kept.
+
+        Raises
+        ------
+        PermissionDenied
+            If the reader may not read the name.
+        NotFoundError
+            If no artifact has the name, it is not a model, it has no model version yet, the
+            version does not exist, or it has no training record.
+        ValidationError
+            If the name belongs to a table or a view.
+        """
+        row = self._model_row(p, ref)
+        found, record = self._version_record(p, ref, row, version)
+        return training_profile_view(self._session, record.id, found.version)
+
+    def drift_since(self, days: int) -> datetime:
+        """Say when a period of `days` that ends now began, by the database's clock.
+
+        A drift result's ``observed_at`` is the database's time, so the period is too: a
+        server whose clock is off neither drops nor keeps a result at the period's edge.
+
+        Parameters
+        ----------
+        days
+            The period's length.
+
+        Returns
+        -------
+        datetime
+            Its start.
+        """
+        return db_now(self._session) - timedelta(days=days)
+
+    def list_drift(
+        self,
+        p: PrincipalRef,
+        ref: TableRef,
+        which: DriftFilter,
+        *,
+        limit: int = LIST_LIMIT_DEFAULT,
+        cursor: str | None = None,
+        withhold_run: bool = False,
+    ) -> Page[ModelDriftView]:
+        """List a model's drift results, newest judged first, then by version, kind and column.
+
+        Each scoring run judges every version it scored: each feature against the version's
+        training data, and each prediction column a scoring asset's `drift:` names against the
+        version's earlier runs. Whoever may read the model sees every result with its values; a
+        table the reader may not read is not named, as in a version's record.
+
+        Parameters
+        ----------
+        p
+            The reader.
+        ref
+            The model.
+        which
+            The results kept: since when, and the filters.
+        limit
+            Most results returned (1 to `PAGE_LIMIT_MAX`).
+        cursor
+            The `next_cursor` of the previous page.
+        withhold_run
+            Leave out the runs' ids and the alerts that name them, for a task token.
+
+        Returns
+        -------
+        Page of ModelDriftView
+            One page and the cursor of the next.
+
+        Raises
+        ------
+        ValidationError
+            For a `limit` out of range or a cursor of another list, and for whatever
+            `list_versions` refuses the name for.
+        PermissionDenied
+            As `list_versions` does; so does `NotFoundError`.
+        """
+        row = self._model_row(p, ref)
+        if not 1 <= limit <= PAGE_LIMIT_MAX:
+            raise ValidationError(f"limit must be between 1 and {PAGE_LIMIT_MAX}; got {limit}.")
+        rows, next_cursor = list_model_drift(
+            self._session, row.id, which, limit=limit, cursor=cursor
+        )
+        table_ids = {r.table_id for r in rows if r.table_id is not None}
+        tables = {
+            table_id: f"{NamespacePath.parse(path)}.{name}"
+            for table_id, path, name in self._session.execute(
+                select(Table.id, Namespace.path, Table.name)
+                .join(Namespace, Namespace.id == Table.namespace_id)
+                .where(Table.id.in_(table_ids))
+            )
+        }
+        readable, _ = self._readable(
+            p,
+            ref.environment,
+            {*tables.values(), *stored_snapshot_tables(rows)},
+            with_policies=False,
+        )
+        shown_tables = {table_id: name for table_id, name in tables.items() if name in readable}
+        model = ref.dotted()
+        return Page(
+            [
+                model_drift_view(
+                    r,
+                    alert=None
+                    if r.state != "fired"
+                    else model_result_alert(r, model=model, environment=ref.environment),
+                    table=None if r.table_id is None else shown_tables.get(r.table_id),
+                    readable=readable,
+                    withhold_run=withhold_run,
+                )
+                for r in rows
+            ],
+            next_cursor,
         )
 
     def _named_versions(self, artifact_id: uuid.UUID) -> dict[int, list[str]]:

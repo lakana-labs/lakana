@@ -925,8 +925,7 @@ asset is compared with its own earlier runs, so two assets that score one versio
 version's first run gives `no_history`; a version that keeps scoring unusually from its first run keeps that
 as its usual until a new version is trained. Rows of a version number that has no model record are
 left out. A failed prediction profile with `columns: all` records no result, as its columns are
-not known; until `lakana model drift` shows the profiles themselves, the failure shows only in the
-worker's log.
+not known; the failure shows only in the worker's log.
 
 **Columns a policy restricts.** A feature of a table on which a row filter or column mask applied
 to the training reads, or applies to the profile's read, is profiled as counts and nulls only: no
@@ -952,6 +951,32 @@ The worker that ran the task profiles right after it, and the workers' sweep tak
 profile never fails the run. Results, scoring profiles and prediction profiles are kept for
 `LAKANA_HEALTH__RETENTION_DAYS` (90 days by default), but each version's first and newest
 prediction profile of each scoring asset and segment, which later runs are compared with.
+
+**Reading drift.** `lakana model drift list` lists a model's results for the last 30 days unless
+`--days` says otherwise (1 to `LAKANA_HEALTH__RETENTION_DAYS`); `--version`, `--kind`, `--column`,
+`--state` and `--run` narrow it, as in `lakana model drift list gold.churn_model --env prod --state
+fired`. A scoring run judges its results in steps, each scoring set and version and then the
+predictions, each step at its own time; the list shows the newest step first and the results of one
+step by version, kind and column. Each line gives the state, the version and its pointer, the kind,
+the column and segment, the measure's value (`PSI 3.69` or `null rate 12.0 %`, or the reason of a
+`no_metrics` result) and, for a fired result, the alert. `--output json` prints the page, each
+result with `observed` and `band` (the new and the usual values), `measure`, `alert`, the scoring
+asset's `table`, the `scoring_set`, the `snapshots` it read, `run_id` and `observed_at`. `lakana
+model version show` sums up the version's newest scoring run in a `drift` line: its worst state, how
+many columns fired, the run and when, or `not scored yet`.
+
+`lakana model profile show` prints a version's training profile (the current version's unless
+`--version` names one): each training set with its rows, and each feature with its kind, rows,
+share of nulls and values, or `counts only`. Its `state` is `ready` once a training set is
+profiled and none is still due, `due` while one is, `failed` when every one failed, and `none` for
+a version stored before training profiles were kept.
+
+Whoever may read the model sees every result and the training profile with their values: a value
+a policy restricted for the training or scoring read was never stored. As in a version's record,
+a table you may not read is not named: the scoring asset's `table` is then `null`, and its
+snapshot is left out of `snapshots`. Only the name is hidden: a `prediction` result's `observed`,
+`band` and `segment` still summarise that table's rows. A task token sees no `run_id` and no
+`alert`, which names the run, and may not filter by `run_id` (403).
 
 **Messages.** A fired result is sent as the event `drift` to the `notify:` of every job whose
 selection holds the scoring asset ([Get told when a job fails](../how-to/get-told-when-a-job-fails.md#when-a-message-is-sent)),
@@ -1181,6 +1206,7 @@ json` error shows it too, and the SDK's exceptions have it as `code`. The model'
 | `model_feature_columns_unknown` | 409 | The columns a feature table had at the read cannot be found. |
 | `model_version_pointed` | 409 | A version deleted by hand is the one a [pointer](#pointers) names. |
 | `model_pointer_not_found` | 404 | A [pointer](#pointers) read by name does not stand in the environment, or (for its history) never stood there. |
+| `drift_days_out_of_range` | 422 | `days` of a model's drift list is outside 1 to `LAKANA_HEALTH__RETENTION_DAYS`. |
 | `ab_test_not_found` | 404 | No [A/B test](#reading-a-models-ab-tests) of that name ever ran on the model in the environment. |
 
 Any other refusal has the default code of its kind, such as `not_found`, `permission_denied`,
@@ -1189,7 +1215,7 @@ Any other refusal has the default code of its kind, such as `not_found`, `permis
 
 ## REST
 
-Twelve routes under `/api/v1/environments/{env}`. `{path}` is the namespace and `{name}` the model.
+Fourteen routes under `/api/v1/environments/{env}`. `{path}` is the namespace and `{name}` the model.
 The file's begin, blobs and download are the [artifact routes](artifacts.md#rest).
 
 | Method and path | Action | Required permission |
@@ -1199,6 +1225,8 @@ The file's begin, blobs and download are the [artifact routes](artifacts.md#rest
 | `GET /namespaces/{path}/models/{name}` | Show one model. | `READ_TABLE` |
 | `GET /namespaces/{path}/models/{name}/versions` (optional `limit`, `cursor` queries) | List the versions with their records, newest first, deleted ones included, without files and features: `{items: [...], next_cursor}`. `limit` is 1 to 1,000 (default 100). | `READ_TABLE` |
 | `GET /namespaces/{path}/models/{name}/versions/{version}` | Show one version with its files, features and record; `{version}` is a number or `current` (the highest live model version). | `READ_TABLE` |
+| `GET /namespaces/{path}/models/{name}/versions/{version}/profile` | The version's [training profile](#drift): `{version, state, profiled_at, training_sets: [{parameter, rows, sampled, columns}]}`, each column as in a [table's profile](table-health.md#read-a-tables-profiles). `state` is `ready`, `due`, `failed` or `none`, an open list. | `READ_TABLE` |
+| `GET /namespaces/{path}/models/{name}/drift` (optional `version`, `kind`, `column`, `state`, `run_id`, `days`, `limit`, `cursor` queries) | The model's [drift](#drift) results, newest judged first, then by version, kind and column: `{items: [{id, version, pointer, run_id, kind, column, segment, state, measure, observed, band, alert, table, scoring_set, snapshots, observed_at}], next_cursor}`. `days` is 1 to `LAKANA_HEALTH__RETENTION_DAYS` (default 30), `limit` 1 to 1,000 (default 100). `kind`, `state`, `measure` and `observed.reason` are open lists. | `READ_TABLE` |
 | `GET /namespaces/{path}/models/{name}/pointers` (optional `limit`, `cursor` queries) | List the [pointers](#pointers) that stand, by name: `{items: [{pointer, version, set_at, commit_sha, deployed_by, project_version_id}], next_cursor}`. `limit` is 1 to 1,000 (default 100). | `READ_TABLE` |
 | `GET /namespaces/{path}/models/{name}/pointers/{pointer}` | Show one pointer as the list does, plus `version_record`: the version it names, with its files and record, without features. 404 `model_pointer_not_found` when it does not stand. | `READ_TABLE` |
 | `GET /namespaces/{path}/models/{name}/pointers/{pointer}/history` (optional `limit`, `cursor` queries) | Every move of one pointer, newest first: `{items: [{pointer, from, to, change, at, commit_sha, deployed_by, project_version_id}], next_cursor}`. `change` is `set`, `moved`, `claimed` or `removed`, an open list as in a deploy's `pointer_moves`. 404 `model_pointer_not_found` when it never stood. | `READ_TABLE` |
@@ -1213,14 +1241,17 @@ SQL](#params-and-metrics-in-sql)): `true` or `false` (`null` only for a version 
 before this was added). A commit answers the version; when it says `tracked: false`,
 the same commit again writes what is missing. `current_version` of a model is its highest live version that
 carries a record. A model has `pointers` (`{"champion": 3}`), and a version the pointers that
-name it (`["champion"]`); both are empty when none stands. `deployed_by` is a principal's name,
+name it (`["champion"]`); both are empty when none stands. A version has `drift`, the summary of
+its newest scoring run (`{state, fired, checked_at, run_id}`), or `null` before it was scored and
+in a commit's answer. `deployed_by` is a principal's name,
 `null` once it is deleted and for a task token. The request body is limited like every JSON body
 (1 MiB by default).
 
 ## SDK
 
-`client.models`, `client.models.versions`, `client.models.pointers` and `client.models.ab_tests`, in the Python SDK. Every method takes the
-environment first, then the model's name; every optional argument is a keyword:
+`client.models`, `client.models.versions`, `client.models.pointers`, `client.models.drift` and
+`client.models.ab_tests`, in the Python SDK. Every method takes the environment first, then the
+model's name; every optional argument is a keyword:
 
 | Method | What it does |
 |---|---|
@@ -1230,6 +1261,9 @@ environment first, then the model's name; every optional argument is a keyword:
 | `models.versions.list(environment, qualified_name, *, limit=None, cursor=None)` | One page of the versions, newest first: a `ModelVersionPage` of `ModelVersion` without features and files. |
 | `models.versions.iter(environment, qualified_name, *, page_size=100)` | Every version, newest first, page after page. |
 | `models.versions.get(environment, qualified_name, *, version=None)` | One version with its files, features and record; the current one when `version` is `None`. |
+| `models.versions.profile(environment, qualified_name, *, version=None)` | The version's training profile, as `ModelProfile` (`version`, `state`, `profiled_at`, `training_sets` of `ModelTrainingProfile` with `ColumnProfile` columns); the current version's when `version` is `None`. |
+| `models.drift.list(environment, qualified_name, *, version=None, kind=None, column=None, state=None, run_id=None, days=None, limit=None, cursor=None)` | One page of the drift results, newest first: a `ModelDriftPage` of `ModelDriftResult`. A `kind`, `state` or `measure` the SDK does not know is kept as text. |
+| `models.drift.iter(environment, qualified_name, *, version=None, kind=None, column=None, state=None, run_id=None, days=None, page_size=100)` | Every drift result, newest first, page after page. |
 | `models.pointers.list(environment, qualified_name, *, limit=None, cursor=None)` | One page of the pointers that stand, by name: a `ModelPointerPage` of `ModelPointer`. |
 | `models.pointers.iter(environment, qualified_name, *, page_size=100)` | Every pointer, page after page. |
 | `models.pointers.get(environment, qualified_name, pointer)` | One pointer, as `ModelPointer` with `version_record`, the `ModelVersion` it names (without features). |
@@ -1243,8 +1277,8 @@ environment first, then the model's name; every optional argument is a keyword:
 
 A `ModelVersion` has `artifact` (the `ArtifactVersion`, with its files and run), `version`,
 `format`, `runs_code`, `library`, `library_version`, `model_class`, `features`,
-`feature_names`, `training_sets`, `inputs`, `restricted`, `params`, `metrics`, `tracked` and
-`pointers`; a `ModelInfo` has `pointers` too. Every method is
+`feature_names`, `training_sets`, `inputs`, `restricted`, `params`, `metrics`, `tracked`,
+`pointers` and `drift` (a `ModelDriftSummary`, or `None`); a `ModelInfo` has `pointers` too. Every method is
 listed with its parameters and errors in the [SDK reference](sdk/models.md).
 
 ## Audit events

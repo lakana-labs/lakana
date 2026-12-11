@@ -60,6 +60,7 @@ Every set of values in an answer is open, unless the stability promise names it 
 | `client.models` | [Models](models.md) | Trained models and their versions, stored in the artifact store. |
 | `client.models.versions` | [Models](models.md) | The versions of a model, each with its training record. |
 | `client.models.pointers` | [Models](models.md) | The pointers of a model (``champion``, ``challenger``, ...) and every move they made. |
+| `client.models.drift` | [Models](models.md) | A model's drift results: how each scoring run compared, newest first. |
 | `client.models.ab_tests` | [Models](models.md) | A model's A/B tests, every change a deploy made to one, and their group sizes. |
 | `client.models.ab_tests.runs` | [Models](models.md) | The group sizes of each scoring run of a model's A/B test. |
 | `client.queries` | [Queries](queries.md) | The `queries` resource of the platform API. |
@@ -102,4 +103,4 @@ Every set of values in an answer is open, unless the stability promise names it 
 
 ## Data classes
 
-[Data classes](data-classes.md): the 240 classes the methods return or take besides plain values, with their fields.
+[Data classes](data-classes.md): the 245 classes the methods return or take besides plain values, with their fields.

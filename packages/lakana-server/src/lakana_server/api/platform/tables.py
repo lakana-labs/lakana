@@ -53,7 +53,7 @@ from lakana_core.catalog.writes import (
     parse_expected_snapshot,
     parse_source_versions,
 )
-from lakana_core.drift.read import TableProfileView
+from lakana_core.drift.read import ColumnProfileView, TableProfileView
 from lakana_core.errors import LakanaError, ValidationError
 from lakana_core.heap import trim_heap
 from lakana_core.identifiers import NamespacePath, TableRef
@@ -1659,24 +1659,37 @@ def _profile_out(view: TableProfileView) -> TableProfileOut:
         reference=view.reference,
         columns=None
         if view.columns is None
-        else [
-            ColumnProfileOut(
-                name=column.name,
-                kind=column.kind,
-                rows=column.rows,
-                nulls=column.nulls,
-                counts_only=column.counts_only,
-                quantiles=None if column.quantiles is None else list(column.quantiles),
-                mean=column.mean,
-                top=None
-                if column.top is None
-                else [TopValueOut(value=value, count=count) for value, count in column.top],
-                other=column.other,
-                distinct=column.distinct,
-                values_hidden=column.values_hidden,
-            )
-            for column in view.columns
-        ],
+        else [column_profile_out(column) for column in view.columns],
+    )
+
+
+def column_profile_out(column: ColumnProfileView) -> ColumnProfileOut:
+    """Map one profiled column to the response model.
+
+    Parameters
+    ----------
+    column
+        The column, as the caller may see it.
+
+    Returns
+    -------
+    ColumnProfileOut
+        The response body.
+    """
+    return ColumnProfileOut(
+        name=column.name,
+        kind=column.kind,
+        rows=column.rows,
+        nulls=column.nulls,
+        counts_only=column.counts_only,
+        quantiles=None if column.quantiles is None else list(column.quantiles),
+        mean=column.mean,
+        top=None
+        if column.top is None
+        else [TopValueOut(value=value, count=count) for value, count in column.top],
+        other=column.other,
+        distinct=column.distinct,
+        values_hidden=column.values_hidden,
     )
 
 

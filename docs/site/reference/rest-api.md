@@ -168,7 +168,7 @@ route with its parameters, its request body and its answers.
 - [Glossary](rest/glossary.md): 2 routes
 - [Graph](rest/graph.md): 4 routes
 - [Artifacts](rest/artifacts.md): 12 routes
-- [Models](rest/models.md): 12 routes
+- [Models](rest/models.md): 14 routes
 - [Principals](rest/principals.md): 16 routes
 - [Groups](rest/groups.md): 6 routes
 - [Tokens](rest/tokens.md): 4 routes

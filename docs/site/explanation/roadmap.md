@@ -211,8 +211,11 @@ interface.
     training record, loaded by a scoring asset with exactly their features (`lakana.scoring_set`)
     and pinned by number; pointers such as `champion` and `challenger` per environment, set in
     git and moved by a deploy; a challenger scored in shadow beside the champion in the same run;
-    and `lakana.evaluate` and `lakana.compare`, which compute the usual metrics for comparing
-    versions in the team's own tables.
+    `lakana.evaluate` and `lakana.compare`, which compute the usual metrics for comparing
+    versions in the team's own tables; and drift: a table that opts in is profiled after each
+    write and compared with its earlier loads, and each scoring run compares its features with
+    the version's training data and its predictions with the version's earlier runs, with an
+    alert when they moved (`lakana model drift list`).
 8. **M12, stable contract.** The written stability promise for every public surface (#966), and
     every surface brought to it before v1.0.0. The first phase runs beside M8: the rules, reserved
     names, open value lists, the rule for a client and a server of different versions, and room

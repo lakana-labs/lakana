@@ -25,6 +25,7 @@ from lakana._models import (
     ModelPointerMove,
     ModelPointerMovePage,
     ModelPointerPage,
+    ModelProfile,
     ModelTrainingSet,
     ModelTrainingTable,
     ModelVersion,
@@ -40,6 +41,11 @@ from lakana.resources.artifacts import (
     version_from_json,
 )
 from lakana.resources.model_ab_tests import ModelAbTests
+from lakana.resources.model_drift import (
+    ModelDrift,
+    drift_summary_from_json,
+    model_profile_from_json,
+)
 from lakana.resources.tables import defined_by_from_json
 
 _ODD = "The server's answer is not {what} as a Lakana server sends it."
@@ -228,6 +234,7 @@ def model_version_from_json(data: dict[str, Any]) -> ModelVersion:
             metrics={str(k): float(v) for k, v in data.get("metrics", {}).items()},
             tracked=tracked,
             pointers=tuple(_text(name) for name in data.get("pointers", [])),
+            drift=drift_summary_from_json(data.get("drift")),
         )
     except (KeyError, TypeError, ValueError, AttributeError):
         raise InvalidResponse(_ODD.format(what="a model version")) from None
@@ -351,16 +358,64 @@ class ModelVersions:
         lakana.errors.InvalidResponse
             If the server's answer is not what a Lakana server sends.
         """
+        response = self._version_request(
+            "models.versions.get", environment, qualified_name, version
+        )
+        return model_version_from_json(_object(response, "a model version"))
+
+    def _version_request(
+        self, route: str, environment: str, qualified_name: str, version: int | None
+    ) -> object:
+        """Ask for one version, or for the current one when `version` is `None`.
+
+        Returns
+        -------
+        object
+            The server's answer, not yet checked.
+        """
         if version is not None:
             _require_version(version)
-        response = self._transport.request(
-            ROUTES["models.versions.get"],
+        return self._transport.request(
+            ROUTES[route],
             path_params={
                 **self._artifacts._path_params(environment, qualified_name),
                 "version": "current" if version is None else str(version),
             },
         )
-        return model_version_from_json(_object(response, "a model version"))
+
+    def profile(
+        self, environment: str, qualified_name: str, *, version: int | None = None
+    ) -> ModelProfile:
+        """Show a model version's training profile: what its features held when it was trained.
+
+        The profile is frozen when the version is stored, and every scoring run's features are
+        judged against it. A feature from a table a policy restricted for the training read
+        holds counts only (`counts_only`), with no value.
+
+        Parameters
+        ----------
+        environment
+            The environment name.
+        qualified_name
+            Dot-joined ``"namespace.name"``.
+        version
+            The number; the current model version (the highest live one) when `None`.
+
+        Returns
+        -------
+        ModelProfile
+            The profile, one entry per profiled training set; `state` ``none`` for a version
+            trained before profiles were kept.
+
+        Raises
+        ------
+        lakana.errors.ValidationError
+            As `get` does; so do `PermissionDenied`, `NotFound` and `InvalidResponse`.
+        """
+        response = self._version_request(
+            "models.versions.profile", environment, qualified_name, version
+        )
+        return model_profile_from_json(_object(response, "a model version's training profile"))
 
 
 class ModelPointers:
@@ -606,6 +661,7 @@ class Models:
         """Each method takes the environment, then the model's name."""
         self.pointers = ModelPointers(transport, artifacts)
         """Each method takes the environment, then the model's name."""
+        self.drift = ModelDrift(transport, artifacts)
         self.ab_tests = ModelAbTests(transport, artifacts)
         """Each method takes the environment, then the model's name."""
 

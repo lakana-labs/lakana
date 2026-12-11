@@ -15,6 +15,7 @@ import httpx
 import pytest
 from test_model_ab_tests_resource import CHANGES as AB_TEST_CHANGES
 from test_model_ab_tests_resource import RUNNING as AB_TEST
+from test_model_drift_resource import FIRED, PROFILE
 from test_models_resource import _VERSION
 from test_resources_connections import _ANSWER as _CONNECTION
 from test_resources_data import _HEALTH_BODY, _SIGNAL_BODY
@@ -31,6 +32,7 @@ from lakana.resources.deploys import deploy_from_json
 from lakana.resources.graph import _page_from_json as _graph_page_from_json
 from lakana.resources.jobs import job_from_json
 from lakana.resources.model_ab_tests import ab_test_change_from_json, ab_test_from_json
+from lakana.resources.model_drift import drift_result_from_json, model_profile_from_json
 from lakana.resources.models import model_version_from_json, pointer_move_from_json
 from lakana.resources.queries import _status_from_json
 from lakana.resources.runs import run_from_json
@@ -240,6 +242,42 @@ _CASES: dict[str, tuple[Callable[[], object], Callable[[Any], object]]] = {
             }
         ),
         lambda h: h.signals[0].observed["reason"],
+    ),
+    "model drift kind": (
+        lambda: drift_result_from_json({**FIRED, "kind": _UNKNOWN}),
+        lambda r: r.kind,
+    ),
+    "model drift state": (
+        lambda: drift_result_from_json({**FIRED, "state": _UNKNOWN}),
+        lambda r: r.state,
+    ),
+    "model drift measure": (
+        lambda: drift_result_from_json({**FIRED, "measure": _UNKNOWN}),
+        lambda r: r.measure,
+    ),
+    "model drift reason": (
+        lambda: drift_result_from_json(
+            {**FIRED, "state": "no_metrics", "observed": {"reason": _UNKNOWN}}
+        ),
+        lambda r: r.observed["reason"],
+    ),
+    "model drift summary state": (
+        lambda: model_version_from_json(
+            {
+                **_VERSION,
+                "drift": {
+                    "state": _UNKNOWN,
+                    "fired": 0,
+                    "checked_at": "2026-12-10T06:00:00Z",
+                    "run_id": None,
+                },
+            }
+        ),
+        lambda v: v.drift.state,
+    ),
+    "model profile state": (
+        lambda: model_profile_from_json({**PROFILE, "state": _UNKNOWN}),
+        lambda p: p.state,
     ),
     "table profile column kind": (
         lambda: table_profile_from_json({**SHOWN, "columns": [{**AMOUNT, "kind": _UNKNOWN}]}),
