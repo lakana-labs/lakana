@@ -286,9 +286,7 @@ def _moved(entry: AbTestHistoryEntry) -> str:
     return _share(entry.moved_share)
 
 
-# jscpd:ignore-start
-# Each read documents its own parameters, answers and refusals in the reference, in the same
-# words as its neighbours'; the code each one runs differs.
+# jscpd:ignore-start -- documented in the words of `lakana model` reads; the code differs
 @ab_test_app.command("history")
 def ab_test_history(
     ctx: typer.Context,
@@ -347,6 +345,9 @@ def ab_test_history(
         {"--env": env, "--limit": limit},
         page.next_cursor,
     )
+
+
+# jscpd:ignore-end
 
 
 @run_app.command("list")
@@ -410,9 +411,6 @@ def list_ab_test_runs(
         {"--env": env, "--limit": limit},
         page.next_cursor,
     )
-
-
-# jscpd:ignore-end
 
 
 def running_line(test: AbTest) -> str:

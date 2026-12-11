@@ -213,9 +213,6 @@ class ModelAbTestRuns:
         self._transport = transport
         self._artifacts = artifacts
 
-    # jscpd:ignore-start
-    # Each read documents its own parameters, answers and refusals in the reference, in the same
-    # words as its neighbours'; the code each one runs differs.
     def list(
         self,
         environment: str,
@@ -458,6 +455,7 @@ class ModelAbTests:
         )
         return ab_test_from_json(_object(response, "a model's A/B test"))
 
+    # jscpd:ignore-start -- documented in the words of ModelAbTestRuns.list; the code differs
     def history(
         self,
         environment: str,
@@ -512,6 +510,8 @@ class ModelAbTests:
             items=[ab_test_change_from_json(item) for item in items], next_cursor=next_cursor
         )
 
+    # jscpd:ignore-end
+
     def iter_history(
         self, environment: str, qualified_name: str, test: str, *, page_size: int = 100
     ) -> Iterator[AbTestHistoryEntry]:
@@ -538,6 +538,3 @@ class ModelAbTests:
                 environment, qualified_name, test, limit=page_size, cursor=cursor
             )
         )
-
-
-# jscpd:ignore-end

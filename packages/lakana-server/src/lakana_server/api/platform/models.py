@@ -762,9 +762,7 @@ def ab_test_change_out(entry: AbTestHistoryEntry, *, withhold: bool) -> AbTestHi
     )
 
 
-# jscpd:ignore-start
-# Each read documents its own parameters, answers and refusals in the reference, in the same
-# words as its neighbours'; the code each one runs differs.
+# jscpd:ignore-start -- documented in the words of list_model_pointers; the code differs
 @router.get("/{name}/ab-tests", response_model=AbTestPage, responses=errors(403, 404))
 def list_model_ab_tests(
     env: str,
@@ -830,6 +828,9 @@ def list_model_ab_tests(
         items=[ab_test_out(view, withhold=withhold) for view in page.items],
         next_cursor=page.next_cursor,
     )
+
+
+# jscpd:ignore-end
 
 
 @router.get("/{name}/ab-tests/{test}", response_model=AbTestOut, responses=errors(403, 404))
@@ -946,6 +947,7 @@ def list_model_ab_test_history(
     )
 
 
+# jscpd:ignore-start -- documented in the words of list_model_ab_test_history; the code differs
 @router.get(
     "/{name}/ab-tests/{test}/runs",
     response_model=AbTestRunPage,

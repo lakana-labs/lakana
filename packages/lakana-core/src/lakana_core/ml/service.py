@@ -1765,9 +1765,7 @@ class MlModelService:
 
         return can_read
 
-    # jscpd:ignore-start
-    # Each read documents its own parameters, answers and refusals in the reference, in the same
-    # words as its neighbours'; the code each one runs differs.
+    # jscpd:ignore-start -- documented in the words of list_pointers; the code differs
     def list_ab_tests(
         self,
         p: PrincipalRef,
@@ -1818,6 +1816,8 @@ class MlModelService:
             cursor=cursor,
             limit_max=PAGE_LIMIT_MAX,
         )
+
+    # jscpd:ignore-end
 
     def get_ab_test(self, p: PrincipalRef, ref: TableRef, test: str) -> AbTestView:
         """Show one A/B test of a model.
@@ -1896,6 +1896,7 @@ class MlModelService:
             self._session, ref, row.id, test, limit=limit, cursor=cursor, limit_max=PAGE_LIMIT_MAX
         )
 
+    # jscpd:ignore-start -- documented in the words of ab_test_history; the code differs
     def ab_test_runs(
         self,
         p: PrincipalRef,
