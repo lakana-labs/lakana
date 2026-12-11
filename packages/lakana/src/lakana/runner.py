@@ -3531,10 +3531,17 @@ AB_KEY_NULL = (
 """A key column with a null (ab_key_null, phase ``validate``)."""
 
 
+_ARM_CACHE = 100_000
+"""How many keys' arms `_AbTally` remembers before it forgets them all: a cache, so a batched
+run's memory does not grow with the arms of every key it has seen."""
+
+
 class _AbTally:
     """Assign rows to the arms of a split's test, and count the acted-on rows of each arm.
 
-    Each distinct key is hashed once per run, however many calls, horizons or batches hold it.
+    A key's arm is remembered while the cache holds fewer than `_ARM_CACHE` keys, so the calls
+    and horizons of one batch hash it once. The distinct keys acted on in each arm are kept for
+    the whole run: the sizes count each entity once, whatever batch it comes in.
 
     Parameters
     ----------
@@ -3591,6 +3598,8 @@ class _AbTally:
         for key in keys:
             arm = self._arm.get(key)
             if arm is None:
+                if len(self._arm) >= _ARM_CACHE:
+                    self._arm.clear()
                 bucket = _ab.bucket(self.split.salt_model, self.split.test, key)
                 arm = self._arm[key] = _ab.arm_of(bucket, self.split.arms, self.split.default)
             found.append(arm)

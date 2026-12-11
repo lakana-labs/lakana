@@ -7778,3 +7778,23 @@ def test_split_is_for_version_7_only(world: _World) -> None:
     overrides = {**_v6("replace", batched={}, yields=False), "split": {}}
     with pytest.raises(ValueError, match="split is for a version 7 document only"):
         parse_description(world.description(**overrides))
+
+
+def test_a_full_arm_cache_is_forgotten_without_changing_the_sizes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The cache of arms is bounded; the distinct entities are still counted once each."""
+    monkeypatch.setattr(runner, "_ARM_CACHE", 2)
+    split = runner.SplitRead(
+        "retention_jan", "gold.churn_model", {"challenger": 5000}, ("customer_id",), "champion"
+    )
+    tally = runner._AbTally(split)
+    frame = pa.table({"customer_id": pa.array([1, 2, 3, 4, 5], pa.int64())})
+    first = tally.arms(frame, "champion")
+    assert tally.arms(frame, "champion") == first
+    assert len(tally._arm) <= 2
+    champion = first.count("champion")
+    assert tally.record()["arms"] == [
+        {"arm": "challenger", "entities": 0, "rows": 0},
+        {"arm": "champion", "entities": champion, "rows": 2 * champion},
+    ]
