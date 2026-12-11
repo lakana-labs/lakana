@@ -29,6 +29,7 @@ import errno
 import hashlib
 import io
 import json
+import logging
 import math
 import os
 import re
@@ -70,6 +71,8 @@ from lakana_worker.processes import (
 )
 from lakana_worker.resources import from_rusage, peak_memory
 from lakana_worker.trust import install_trust
+
+logger = logging.getLogger(__name__)
 
 MAX_ERROR_MESSAGE_CHARS = 2000
 """Longest task error message stored; the value `lakana.runner` truncates to as well."""
@@ -563,6 +566,76 @@ class PythonTask:
 
 
 @dataclass(frozen=True)
+class AbSizes:
+    """The group sizes a split scoring task reports: per arm, what it marked to act on.
+
+    Parameters
+    ----------
+    test
+        The test's name, as the task says.
+    arms
+        ``(arm, entities, rows)`` per arm, as the task says.
+    """
+
+    test: str
+    arms: tuple[tuple[str, int, int], ...]
+
+
+MAX_AB_SIZE_ARMS = 16
+"""The most arms a result record may report sizes of; more are dropped with a log line."""
+_ARM_NAME = re.compile(r"\A[a-z][a-z0-9_]{0,31}\Z")
+_TEST_NAME = re.compile(r"\A[a-z][a-z0-9_]{0,62}\Z")
+_MAX_INT32 = 2**31 - 1
+
+
+def ab_sizes_of(record: Mapping[str, object]) -> AbSizes | None:
+    """Read the group sizes of a ``succeeded`` result record, which task code may have written.
+
+    Parameters
+    ----------
+    record
+        The record.
+
+    Returns
+    -------
+    AbSizes or None
+        The sizes; `None` without ``ab_sizes``, and, with a log line, for a value that is not a
+        test name with 1 to `MAX_AB_SIZE_ARMS` distinct arms, each a pointer name with entities
+        and rows from 0 to 2147483647, entities no more than rows.
+    """
+    raw = record.get("ab_sizes")
+    if raw is None:
+        return None
+    arms: list[tuple[str, int, int]] = []
+    test = raw.get("test") if isinstance(raw, dict) else None
+    listed = raw.get("arms") if isinstance(raw, dict) else None
+    if (
+        isinstance(test, str)
+        and _TEST_NAME.match(test) is not None
+        and isinstance(listed, list)
+        and 1 <= len(listed) <= MAX_AB_SIZE_ARMS
+    ):
+        for item in listed:
+            if not isinstance(item, dict) or set(item) != {"arm", "entities", "rows"}:
+                break
+            arm, entities, rows = item["arm"], item["entities"], item["rows"]
+            if (
+                not isinstance(arm, str)
+                or _ARM_NAME.match(arm) is None
+                or not _is_count(entities)
+                or not _is_count(rows)
+                or not entities <= rows <= _MAX_INT32
+            ):
+                break
+            arms.append((arm, entities, rows))
+        else:
+            if len({arm for arm, _, _ in arms}) == len(arms):
+                return AbSizes(test, tuple(arms))
+    logger.warning("A task's result record reports A/B group sizes that do not read; dropped.")
+    return None
+
+
+@dataclass(frozen=True)
 class RunOutcome:
     """How a task process ended.
 
@@ -605,6 +678,9 @@ class RunOutcome:
     resources
         The process's peak memory, processor time and bytes read; unknown figures are `None`. Not
         part of a comparison: two outcomes of the same kind are equal whatever they measured.
+    ab_sizes
+        The group sizes a split scoring task reports (`ab_sizes_of`); `None` otherwise. Not part
+        of a comparison.
     """
 
     succeeded: bool
@@ -619,6 +695,7 @@ class RunOutcome:
     conflict: bool = False
     failure_code: FailureCode | None = None
     resources: AttemptResources = field(default_factory=AttemptResources, compare=False)
+    ab_sizes: AbSizes | None = field(default=None, compare=False)
 
 
 class Runner(Protocol):
@@ -1008,6 +1085,7 @@ def _outcome_from(
             succeeded=True,
             snapshot_id=snapshot if isinstance(snapshot, int) else None,
             rows=rows if isinstance(rows, int) else None,
+            ab_sizes=ab_sizes_of(record),
         )
     if timed_out:
         return RunOutcome(

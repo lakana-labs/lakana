@@ -76,7 +76,7 @@ Returns: `Batched`. What was given.
 
 ## `lakana.model_input`
 
-Signature: `lakana.model_input(name: str, *, act: str | None = None, version: int | None = None, shadow: Sequence[str] = ()) -> ModelSelection`
+Signature: `lakana.model_input(name: str, *, act: str | None = None, version: int | None = None, shadow: Sequence[str] = (), split: Sequence[str] = ()) -> ModelSelection`
 
 Declare a model input: the version a scoring asset acts on, and those it shadow-scores.
 
@@ -92,12 +92,13 @@ Write it as the value of an input of `asset`, with literals only.
 | `act` | `str | None` | `None` | The pointer to score with and act on, such as ``"champion"``, set under ``environments.&lt;env&gt;.models.pointers`` in the `lakana.yaml` of the repository that trains the model. A run fails before it starts when the pointer is not set. |
 | `version` | `int | None` | `None` | One fixed version instead, which must exist in the environment the asset is deployed to. |
 | `shadow` | `Sequence[str]` | `()` | Other pointers scored in the same run, such as ``["challenger"]``; needs `act`. Their rows are marked not to act on. A shadow pointer the environment does not set is skipped, with a line in the task's log. |
+| `split` | `Sequence[str]` | `()` | The key columns of the rows the function returns, such as ``["customer_id"]``, by which the asset takes part in the model's A/B test (``environments.&lt;env&gt;.models.ab_tests`` in the `lakana.yaml` that sets the pointers); needs `act`. Each entity gets an arm from a salted hash of these columns' values, the arm's pointer scores it as well, and only the rows of its arm are acted on. Without it, a test that stands changes nothing for the asset. At most 4 columns, of integers, strings, dates or UUIDs. |
 
 Returns: `ModelSelection`. What was given.
 
 | Error | When |
 |---|---|
-| `ValueError` | For a `name` that is not a dotted name of two or more parts or holds ``@``, both `act` and `version`, an `act` or a `shadow` pointer that is not a pointer name (1 to 32 lowercase letters, digits and underscores, starting with a letter; not ``current`` or ``latest``), a `version` that is not a whole number from 1 to 2147483647, a `shadow` that is not a list of pointer names, is given without `act` or holds more than 15, and a pointer named twice. |
+| `ValueError` | For a `name` that is not a dotted name of two or more parts or holds ``@``, both `act` and `version`, an `act` or a `shadow` pointer that is not a pointer name (1 to 32 lowercase letters, digits and underscores, starting with a letter; not ``current`` or ``latest``), a `version` that is not a whole number from 1 to 2147483647, a `shadow` that is not a list of pointer names, is given without `act` or holds more than 15, a pointer named twice, and a `split` that is not a list of 1 to 4 distinct column names or is given without `act`. |
 
 ## `lakana.output_dir`
 
@@ -117,7 +118,7 @@ Returns: `pathlib.Path`. An empty, private directory of this task attempt.
 
 ## `lakana.prediction_columns`
 
-Signature: `lakana.prediction_columns(*, version: str | None = 'model_version', pointer: str | None = 'model_pointer', act: str | None = 'act', scored_at: str | None = 'scored_at', model: str | None = None) -> PredictionColumns`
+Signature: `lakana.prediction_columns(*, version: str | None = 'model_version', pointer: str | None = 'model_pointer', act: str | None = 'act', scored_at: str | None = 'scored_at', test: str | None = None, group: str | None = None, model: str | None = None) -> PredictionColumns`
 
 Ask Lakana to add, to every row a scoring asset writes, which model version scored it.
 
@@ -129,6 +130,8 @@ Write it as ``predictions=lakana.prediction_columns()`` in `asset`. Lakana adds 
 | `pointer` | `str | None` | `'model_pointer'` | The column of the pointer the version was read by (string); null for a fixed version or the latest version. |
 | `act` | `str | None` | `'act'` | The column that marks the rows to act on (boolean): true for the acted-on pointer's rows, false for a shadow's. Downstream reads the rows where it is true. |
 | `scored_at` | `str | None` | `'scored_at'` | The column of the run's time (timestamp, UTC): when it was scheduled, else when it started. |
+| `test` | `str | None` | `None` | The column of the A/B test's name (string), null on a run while no test stands. Added only when given or when the model input has ``split=`` (then as ``ab_test``), so an asset that takes part in no test gains no column. |
+| `group` | `str | None` | `None` | The column of the entity's arm (string): the pointer whose rows are acted on for it, such as ``champion`` or ``challenger``, null on a run while no test stands. Added as `test` is, as ``ab_group``. |
 | `model` | `str | None` | `None` | The parameter of the model input the rows come from; only needed when the asset reads two or more models. |
 
 Returns: `PredictionColumns`. What was given.

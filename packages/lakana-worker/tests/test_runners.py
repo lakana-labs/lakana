@@ -9,6 +9,7 @@ import gzip
 import hashlib
 import io
 import json
+import logging
 import os
 import signal
 import stat
@@ -39,6 +40,7 @@ from lakana_worker.processes import remove_private_tree
 from lakana_worker.runners import (
     MAX_ERROR_MESSAGE_CHARS,
     RESULT_FILE,
+    AbSizes,
     CodeUnpackError,
     CodeUnpackFailed,
     FeatureColumns,
@@ -54,6 +56,7 @@ from lakana_worker.runners import (
     StopSignal,
     TaskRegistry,
     TrainingSetRead,
+    ab_sizes_of,
     child_environment,
     token_secrets,
     unpack_code,
@@ -2943,3 +2946,78 @@ def test_the_sdk_parses_a_shadow_description(harness: Harness) -> None:
     assert parsed.predictions is not None
     assert parsed.predictions.columns == {"version": "model_version", "act": "act"}
     assert parsed.predictions.scored_at == datetime(2026, 12, 1, 6, 30, tzinfo=UTC)
+
+
+def _sizes(**changes: object) -> dict[str, object]:
+    """Build a record's ``ab_sizes``.
+
+    Parameters
+    ----------
+    **changes
+        Keys to replace.
+
+    Returns
+    -------
+    dict
+        Two arms of `retention_jan`, with `changes`.
+    """
+    arms = [
+        {"arm": "challenger", "entities": 1, "rows": 3},
+        {"arm": "champion", "entities": 9, "rows": 27},
+    ]
+    return {"test": "retention_jan", "arms": arms, **changes}
+
+
+def test_reported_sizes_are_read() -> None:
+    record: dict[str, object] = {
+        "status": "succeeded",
+        "snapshot_id": 4,
+        "rows": 30,
+        "ab_sizes": _sizes(),
+    }
+    assert ab_sizes_of(record) == AbSizes(
+        "retention_jan", (("challenger", 1, 3), ("champion", 9, 27))
+    )
+    assert ab_sizes_of({"status": "succeeded"}) is None
+    outcome = runners_module._outcome_from(
+        record,
+        code=0,
+        stopped=False,
+        timed_out=False,
+        timeout_seconds=60,
+        stop=StopSignal(),
+        secrets_to_hide=[],
+    )
+    assert outcome.ab_sizes == ab_sizes_of(record)
+
+
+@pytest.mark.parametrize(
+    "sizes",
+    [
+        "x",
+        _sizes(test="Retention"),
+        _sizes(arms=[]),
+        _sizes(arms="x"),
+        _sizes(arms=[{"arm": f"a{n}", "entities": 0, "rows": 0} for n in range(17)]),
+        _sizes(arms=["x"]),
+        _sizes(arms=[{"arm": "champion", "entities": 1}]),
+        _sizes(arms=[{"arm": "Champion", "entities": 1, "rows": 1}]),
+        _sizes(arms=[{"arm": "champion", "entities": -1, "rows": 1}]),
+        _sizes(arms=[{"arm": "champion", "entities": 2, "rows": 1}]),
+        _sizes(arms=[{"arm": "champion", "entities": 1, "rows": 2**31}]),
+        _sizes(arms=[{"arm": "champion", "entities": True, "rows": 1}]),
+        _sizes(
+            arms=[
+                {"arm": "champion", "entities": 1, "rows": 1},
+                {"arm": "champion", "entities": 1, "rows": 1},
+            ]
+        ),
+    ],
+    ids=repr,
+)
+def test_sizes_that_do_not_read_are_dropped_with_a_log_line(
+    sizes: object, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="lakana_worker.runners"):
+        assert ab_sizes_of({"status": "succeeded", "ab_sizes": sizes}) is None
+    assert "reports A/B group sizes that do not read; dropped" in caplog.text

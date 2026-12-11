@@ -29,7 +29,7 @@ import pyarrow as pa
 import pytest
 from descriptor_watch import watch_opened_descriptors
 
-from lakana import _artifact_harness, _usage, assets, runner
+from lakana import _ab, _artifact_harness, _usage, assets, runner
 from lakana import context as lakana_context
 from lakana._artifact_harness import InvalidResult, WorkspaceError
 from lakana._artifact_manifest import (
@@ -69,6 +69,7 @@ from lakana.runner import (
     AssetLoadError,
     FeatureColumns,
     ScoringSetRead,
+    SplitRead,
     TaskDescription,
     TrainingSetRead,
     _import_dependencies,
@@ -7445,3 +7446,335 @@ def test_a_yielding_shadow_asset_that_returns_is_scored_per_pointer(world: _Worl
         ["champion"] * 2,
         ["challenger"] * 2,
     ]
+
+
+_SPLIT_SHAPE = (
+    'task description: split must map the predicted model input to {"test": <a test name>, '
+    '"salt_model": str, "arms": {<a shadowed pointer>: <basis points from 1 to 5000>, ...}, '
+    '"key": [<1 to 4 distinct column names>]}'
+)
+_SPLIT_COLUMNS = {
+    "version": "model_version",
+    "pointer": "model_pointer",
+    "act": "act",
+    "scored_at": "scored_at",
+    "test": "ab_test",
+    "group": "ab_group",
+}
+
+
+def _split_world(
+    world: _World,
+    body: str,
+    *,
+    share: int = 5000,
+    key: tuple[str, ...] = ("customer_id",),
+    shadow: bool = True,
+    yields: bool = False,
+    batched: int | None = None,
+) -> dict[str, object]:
+    """Write an asset that acts on the champion (3), shadows the challenger (4) and splits.
+
+    At 50 %, customer 1 is in the challenger's arm and customer 2 in the champion's.
+
+    Parameters
+    ----------
+    world
+        The world.
+    body
+        The function's body.
+    share
+        The challenger's share in basis points.
+    key
+        The key columns.
+    shadow
+        Whether the description sends the test at all; `False` sends none (no test stood).
+    yields
+        Whether the function yields.
+    batched
+        The rows of one batch of `rows`, or `None` to read it whole.
+
+    Returns
+    -------
+    dict
+        The description overrides.
+    """
+    overrides = _shadow_world(world, body, yields=yields, batched=batched, columns=_SPLIT_COLUMNS)
+    if shadow:
+        overrides["split"] = {
+            "model": {
+                "test": "retention_jan",
+                "salt_model": "gold.m",
+                "arms": {"challenger": share},
+                "key": list(key),
+            }
+        }
+    return overrides
+
+
+def _data(world: _World) -> pa.Table:
+    """Read the one table the run wrote.
+
+    Parameters
+    ----------
+    world
+        The world.
+
+    Returns
+    -------
+    pa.Table
+        The rows.
+    """
+    (call,) = world.client.tables.calls
+    return cast("pa.Table", call["data"])
+
+
+_SIZES_HALF = {
+    "test": "retention_jan",
+    "arms": [
+        {"arm": "challenger", "entities": 1, "rows": 1},
+        {"arm": "champion", "entities": 1, "rows": 1},
+    ],
+}
+
+
+def test_act_rows_are_one_per_entity_from_its_arm(world: _World) -> None:
+    overrides = _split_world(world, "return rows.select('customer_id', score=pl.lit(0.5))")
+    assert world.run(**overrides) == 0, world.record()
+    data = _data(world)
+    assert data.column_names[-2:] == ["ab_test", "ab_group"]
+    assert data.column("customer_id").to_pylist() == [1, 2, 1, 2]
+    assert data.column("model_pointer").to_pylist() == ["champion"] * 2 + ["challenger"] * 2
+    assert data.column("ab_group").to_pylist() == ["challenger", "champion"] * 2
+    assert data.column("ab_test").to_pylist() == ["retention_jan"] * 4
+    assert data.column("act").to_pylist() == [False, True, True, False]
+    acted = data.filter(data.column("act"))
+    assert sorted(acted.column("customer_id").to_pylist()) == [1, 2]
+    assert world.record()["ab_sizes"] == _SIZES_HALF
+
+
+def test_both_versions_score_every_row(world: _World) -> None:
+    """[D5] Each pointer scores every entity; only `act` follows the arm."""
+    overrides = _split_world(world, "return rows.select('customer_id', seen=pl.lit(model.pointer))")
+    assert world.run(**overrides) == 0, world.record()
+    data = _data(world)
+    for pointer in ("champion", "challenger"):
+        rows = data.to_pylist()
+        assert [row["customer_id"] for row in rows if row["seen"] == pointer] == [1, 2]
+
+
+def test_a_forecast_keeps_one_arm_for_every_horizon(world: _World) -> None:
+    """3 horizons by q10/q50/q90: every row of an entity carries its one arm."""
+    body = (
+        "frame = rows.select('customer_id').join(pl.DataFrame({'horizon': [1, 2, 3]}), "
+        "how='cross')\n"
+        "return frame.with_columns(q10=pl.lit(1.0), q50=pl.lit(2.0), q90=pl.lit(3.0))"
+    )
+    overrides = _split_world(world, body)
+    assert world.run(**overrides) == 0, world.record()
+    data = _data(world)
+    assert data.num_rows == 12
+    acted = data.filter(data.column("act")).to_pylist()
+    assert sorted((r["customer_id"], r["horizon"], r["ab_group"]) for r in acted) == [
+        (1, 1, "challenger"),
+        (1, 2, "challenger"),
+        (1, 3, "challenger"),
+        (2, 1, "champion"),
+        (2, 2, "champion"),
+        (2, 3, "champion"),
+    ]
+    assert {r["model_pointer"] for r in acted if r["customer_id"] == 1} == {"challenger"}
+    assert world.record()["ab_sizes"] == {
+        "test": "retention_jan",
+        "arms": [
+            {"arm": "challenger", "entities": 1, "rows": 3},
+            {"arm": "champion", "entities": 1, "rows": 3},
+        ],
+    }
+
+
+def test_a_shadow_outside_the_test_is_never_acted_on(world: _World) -> None:
+    overrides = _split_world(world, "return rows.select('customer_id')")
+    models = cast("dict[str, list[dict[str, object]]]", overrides["models"])
+    models["model"].append({"pointer": "next", "version": 3, "act": False})
+    read = cast("dict[str, dict[str, object]]", overrides["scoring_sets"])["rows"]
+    assert set(cast("dict[str, object]", read["versions"])) == {"3", "4"}
+    assert world.run(**overrides) == 0, world.record()
+    data = _data(world)
+    nexts = [row for row in data.to_pylist() if row["model_pointer"] == "next"]
+    assert [row["act"] for row in nexts] == [False, False]
+    assert [row["ab_group"] for row in nexts] == ["challenger", "champion"]
+
+
+def test_without_a_standing_test_act_follows_the_act_pointer(world: _World) -> None:
+    overrides = _split_world(world, "return rows.select('customer_id')", shadow=False)
+    assert world.run(**overrides) == 0, world.record()
+    data = _data(world)
+    assert data.column("act").to_pylist() == [True, True, False, False]
+    assert data.column("ab_test").to_pylist() == [None] * 4
+    assert data.column("ab_group").to_pylist() == [None] * 4
+    assert data.schema.field("ab_group").type == pa.string()
+    assert "ab_sizes" not in world.record()
+
+
+def test_a_frame_without_the_key_is_refused(world: _World) -> None:
+    overrides = _split_world(world, "return rows.select(score=pl.lit(1.0))")
+    assert world.run(**overrides) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("validate", False)
+    assert record["message"] == (
+        "The rows of pointer `champion` have no column `customer_id`, which split= names; "
+        "return the key columns with the predictions."
+    )
+    assert world.client.tables.calls == []
+
+
+def test_a_null_key_is_refused(world: _World) -> None:
+    body = (
+        "return rows.select(pl.when(pl.col('customer_id') == 2).then(None)"
+        ".otherwise(pl.col('customer_id')).alias('customer_id'))"
+    )
+    overrides = _split_world(world, body)
+    assert world.run(**overrides) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("validate", False)
+    assert record["message"] == (
+        "Column `customer_id` of the rows of pointer `champion` holds a null; every row needs a "
+        "key to get an arm: drop those rows or fill the key."
+    )
+
+
+@pytest.mark.parametrize(
+    ("cast_to", "shown"), [("pl.Float64", "double"), ("pl.Boolean", "boolean")], ids=str
+)
+def test_a_float_key_is_refused(world: _World, cast_to: str, shown: str) -> None:
+    overrides = _split_world(world, f"return rows.select(pl.col('customer_id').cast({cast_to}))")
+    assert world.run(**overrides) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("validate", False)
+    assert record["message"] == (
+        f"Column `customer_id` of the rows of pointer `champion` is {shown}; split= reads keys "
+        "of integers, strings, dates or UUIDs: cast the column, or split by another."
+    )
+
+
+def test_string_date_and_two_column_keys_get_their_arms(world: _World) -> None:
+    body = (
+        "return rows.select(name=pl.col('customer_id').cast(pl.String), "
+        "day=pl.lit(datetime.date(2027, 1, 1)))"
+    )
+    overrides = _split_world(world, body, key=("name", "day"))
+    assert world.run(**overrides) == 0, world.record()
+    data = _data(world)
+    day = datetime.date(2027, 1, 1)
+    expected = [
+        _ab.arm_of(
+            _ab.bucket("gold.m", "retention_jan", [n, day]), {"challenger": 5000}, "champion"
+        )
+        for n in ("1", "2")
+    ]
+    assert data.column("ab_group").to_pylist() == expected * 2
+
+
+def test_sizes_are_reported_and_stored(world: _World) -> None:
+    """Sizes count the acted-on rows only, and every arm, an empty one too."""
+    overrides = _split_world(world, "return rows.select('customer_id')", share=1)
+    assert world.run(**overrides) == 0, world.record()
+    assert world.record()["ab_sizes"] == {
+        "test": "retention_jan",
+        "arms": [
+            {"arm": "challenger", "entities": 0, "rows": 0},
+            {"arm": "champion", "entities": 2, "rows": 2},
+        ],
+    }
+
+
+def test_batched_sizes_add_up(world: _World) -> None:
+    body = "for frame in rows:\n    yield frame.select('customer_id')"
+    overrides = _split_world(world, body, yields=True, batched=1000)
+    world.client.queries.results[_SCORE_SQL] = [_SCORE_ROWS, _SCORE_ROWS]
+    world.client.queries.results[_CHALLENGER_SQL] = [_CHALLENGER_ROWS]
+    assert world.run(**overrides) == 0, world.record()
+    (upload,) = world.client.tables.uploads
+    assert [part.column("act").to_pylist() for part in upload.parts] == [
+        [False, True],
+        [False, True],
+        [True, False],
+    ]
+    # Customer 2 is acted on twice (two champion batches) but counted once.
+    assert world.record()["ab_sizes"] == {
+        "test": "retention_jan",
+        "arms": [
+            {"arm": "challenger", "entities": 1, "rows": 1},
+            {"arm": "champion", "entities": 1, "rows": 2},
+        ],
+    }
+
+
+def _plan(**changes: object) -> dict[str, object]:
+    """Build a description's split of input `model`.
+
+    Parameters
+    ----------
+    **changes
+        Keys to replace.
+
+    Returns
+    -------
+    dict
+        ``{"model": {...}}``.
+    """
+    plan = {"test": "t", "salt_model": "gold.m", "arms": {"challenger": 1}, "key": ["c"]}
+    return {"model": {**plan, **changes}}
+
+
+@pytest.mark.parametrize(
+    "split",
+    [
+        "x",
+        {"rows": _plan()["model"]},
+        {"model": "x"},
+        {"model": {"test": "t"}},
+        _plan(test="T"),
+        _plan(test=3),
+        _plan(salt_model=""),
+        _plan(arms={"other": 1}),
+        _plan(arms={"champion": 1}),
+        _plan(arms={"challenger": 5001}),
+        _plan(arms={"challenger": True}),
+        _plan(arms={}),
+        _plan(arms="x"),
+        _plan(key=[]),
+        _plan(key="c"),
+        _plan(key=["c", "c"]),
+        _plan(key=[""]),
+        _plan(key=["a", "b", "c", "d", "e"]),
+    ],
+    ids=repr,
+)
+def test_the_description_parses_in_the_harness(world: _World, split: object) -> None:
+    overrides = _split_world(world, "return rows.select('customer_id')")
+    parsed = parse_description(world.description(**overrides))
+    assert parsed.split == {
+        "model": SplitRead(
+            test="retention_jan",
+            salt_model="gold.m",
+            arms={"challenger": 5000},
+            key=("customer_id",),
+            default="champion",
+        )
+    }
+    overrides["split"] = split
+    with pytest.raises(ValueError, match=re.escape(_SPLIT_SHAPE)):
+        parse_description(world.description(**overrides))
+    # A split of an input the rows do not come from, or without predictions, does not read.
+    overrides["split"] = _plan()
+    del overrides["predictions"]
+    with pytest.raises(ValueError, match=re.escape(_SPLIT_SHAPE)):
+        parse_description(world.description(**overrides))
+
+
+def test_split_is_for_version_7_only(world: _World) -> None:
+    overrides = {**_v6("replace", batched={}, yields=False), "split": {}}
+    with pytest.raises(ValueError, match="split is for a version 7 document only"):
+        parse_description(world.description(**overrides))

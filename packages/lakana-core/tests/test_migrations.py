@@ -7834,3 +7834,55 @@ def test_0104_creates_and_drops_the_drift_results(migrated_db: MigratedDb) -> No
         assert "ml_drift_result_id" not in delivery_columns()
     finally:
         engine.dispose()
+
+
+_REVISION_0105 = "8e1c4b7d2a90"
+
+
+def test_0105_creates_and_drops_the_ab_test_runs(migrated_db: MigratedDb) -> None:
+    """Revision `0105`: `ml_ab_test_runs`, one row per run and arm; the downgrade drops it.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0104)
+    config = Config(str(ALEMBIC_INI))
+    engine = create_engine(f"sqlite:///{db_path}")
+    insert = sa.text(
+        "INSERT INTO ml_ab_test_runs (id, ab_test_id, run_id, task_run_id, table_id, arm,"
+        " entities, rows, recorded_at) VALUES (:id, :t, :r, :tr, :tb, 'champion', 9, 27,"
+        " '2026-12-11 12:00:00')"
+    )
+    ids = {k: uuid.uuid4().hex for k in ("t", "r", "tr", "tb")}
+    try:
+        assert "ml_ab_test_runs" not in inspect(engine).get_table_names()
+        command.upgrade(config, _REVISION_0105)
+        columns = {c["name"]: c for c in inspect(engine).get_columns("ml_ab_test_runs")}
+        assert not any(column["nullable"] for column in columns.values())
+        indexes = {
+            i["name"]: i["column_names"] for i in inspect(engine).get_indexes("ml_ab_test_runs")
+        }
+        assert indexes == {
+            "ix_ml_ab_test_runs_ab_test_id_recorded_at_id": ["ab_test_id", "recorded_at", "id"],
+            "ix_ml_ab_test_runs_table_id": ["table_id"],
+        }
+        foreign = {
+            (tuple(fk["constrained_columns"]), fk["referred_table"], fk["options"].get("ondelete"))
+            for fk in inspect(engine).get_foreign_keys("ml_ab_test_runs")
+        }
+        assert foreign == {
+            (("ab_test_id",), "ml_ab_tests", "CASCADE"),
+            (("table_id",), "tables", "CASCADE"),
+        }
+        with engine.begin() as conn:
+            conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            conn.execute(insert, {**ids, "id": uuid.uuid4().hex})
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            conn.execute(insert, {**ids, "id": uuid.uuid4().hex})
+        command.downgrade(config, _REVISION_0104)
+        assert "ml_ab_test_runs" not in inspect(engine).get_table_names()
+    finally:
+        engine.dispose()

@@ -129,6 +129,7 @@ from lakana_core.models import (
     IncrementalFileRead,
     JobVersion,
     MlAbTest,
+    MlAbTestRun,
     MlModelPointer,
     MlModelVersion,
     Namespace,
@@ -203,6 +204,7 @@ from lakana_worker.python_tasks import KeeperStop, PythonRuntime
 from lakana_worker.runners import (
     MAX_ERROR_MESSAGE_CHARS,
     MAX_TASK_OUTPUT_BYTES,
+    AbSizes,
     CodeUnpackFailed,
     DockerRunner,
     FeatureColumns,
@@ -10546,7 +10548,7 @@ def _stand(
         return row.id
 
 
-_SPLITTING = {
+_SPLITTING: dict[str, object] = {
     "model": {"act": "champion", "version": None, "shadow": ["challenger"], "split": ["cid"]}
 }
 _SPLIT_COLUMNS = {
@@ -10684,3 +10686,106 @@ def test_damaged_arms_fail_in_words(py: PyWorld, arms: object) -> None:
         "the A/B test `retention_jan` of models.churn in dev is stored in a shape this worker "
         "does not read; deploy the repository that trains the model again"
     )
+
+
+def _sized_writer(py: PyWorld, sizes: AbSizes) -> Script:
+    """Build a script that writes the table and reports group sizes.
+
+    Parameters
+    ----------
+    py
+        The world.
+    sizes
+        The sizes it reports.
+
+    Returns
+    -------
+    Script
+        Replaces the table and reports success with `sizes`.
+    """
+
+    def script(task: PythonTask, on_log: Callable[[bytes], None], stop: StopSignal) -> RunOutcome:
+        written = _upload(py.world, task, 3)
+        return RunOutcome(
+            succeeded=True, snapshot_id=written.snapshot_id, rows=written.rows, ab_sizes=sizes
+        )
+
+    return script
+
+
+def _stored_sizes(py: PyWorld) -> list[tuple[object, ...]]:
+    """Read every stored group size.
+
+    Parameters
+    ----------
+    py
+        The world.
+
+    Returns
+    -------
+    list
+        ``(ab_test_id, arm, entities, rows, table)`` per row, by arm.
+    """
+    with py.world.session() as session:
+        rows = session.execute(
+            select(MlAbTestRun, Table.name)
+            .join(Table, Table.id == MlAbTestRun.table_id)
+            .order_by(MlAbTestRun.arm)
+        ).all()
+        return [(r.ab_test_id, r.arm, r.entities, r.rows, name) for r, name in rows]
+
+
+def test_sizes_are_reported_and_stored(py: PyWorld) -> None:
+    _model_version(py, count=2)
+    _point(py, "champion", 1)
+    _point(py, "challenger", 2)
+    test_id = _stand(py, "retention_jan", {"challenger": 1000})
+    _splitting(py)
+    sizes = AbSizes("retention_jan", (("challenger", 1, 3), ("champion", 9, 27)))
+    engine = py.engine(_sized_writer(py, sizes))
+    run_claimed(engine, py.claim_python(engine))
+    assert _stored_sizes(py) == [
+        (test_id, "challenger", 1, 3, "scores"),
+        (test_id, "champion", 9, 27, "scores"),
+    ]
+    with py.world.session() as session:
+        (stored,) = session.scalars(select(MlAbTestRun).where(MlAbTestRun.arm == "champion"))
+        (task_run,) = session.scalars(select(TaskRun).where(TaskRun.asset == "gold.scores"))
+        assert (stored.run_id, stored.task_run_id) == (task_run.run_id, task_run.id)
+
+
+@pytest.mark.parametrize(
+    "sizes",
+    [
+        AbSizes("other_test", (("champion", 9, 27),)),
+        AbSizes("retention_jan", (("next", 9, 27),)),
+    ],
+    ids=["another-test", "another-arm"],
+)
+def test_sizes_of_another_test_or_arm_are_dropped(
+    py: PyWorld, sizes: AbSizes, caplog: pytest.LogCaptureFixture
+) -> None:
+    _model_version(py, count=2)
+    _point(py, "champion", 1)
+    _point(py, "challenger", 2)
+    _stand(py, "retention_jan", {"challenger": 1000})
+    _splitting(py)
+    engine = py.engine(_sized_writer(py, sizes))
+    with caplog.at_level(logging.WARNING, logger="lakana_worker.python_tasks"):
+        run_claimed(engine, py.claim_python(engine))
+    assert _stored_sizes(py) == []
+    assert "reports A/B group sizes of another test or arm; dropped" in caplog.text
+    with py.world.session() as session:
+        (task_run,) = session.scalars(select(TaskRun).where(TaskRun.asset == "gold.scores"))
+        assert task_run.status == TaskStatus.SUCCEEDED
+
+
+def test_sizes_without_a_test_are_not_stored(py: PyWorld) -> None:
+    _model_version(py, count=2)
+    _point(py, "champion", 1)
+    _point(py, "challenger", 2)
+    _splitting(py)
+    sizes = AbSizes("retention_jan", (("champion", 9, 27),))
+    engine = py.engine(_sized_writer(py, sizes))
+    run_claimed(engine, py.claim_python(engine))
+    assert _stored_sizes(py) == []

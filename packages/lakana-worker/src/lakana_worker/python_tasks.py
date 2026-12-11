@@ -68,6 +68,7 @@ from lakana_core.catalog.writes import SnapshotPin, target_changed_message
 from lakana_core.connections.endpoints import MOUNT_KINDS, PROXY_KINDS, endpoints
 from lakana_core.connections.fetch import connection_secret
 from lakana_core.connections.kinds import ConnectionKind
+from lakana_core.db import db_now
 from lakana_core.drift.queue import ScoringRead
 from lakana_core.errors import (
     ConflictError,
@@ -85,6 +86,7 @@ from lakana_core.models import (
     Connection,
     Environment,
     JobVersion,
+    MlAbTestRun,
     MlModelVersion,
     Principal,
     Run,
@@ -814,6 +816,69 @@ def _pointed_record(
             FailureCode.UPSTREAM_MISSING,
         )
     records[version] = record
+
+
+def _group_sizes(
+    claimed: ClaimedTask, prepared: _Prepared, outcome: RunOutcome, table_id: uuid.UUID
+) -> Callable[[Session], None] | None:
+    """Store the group sizes a split scoring task reports, with its attempt's record [D11].
+
+    Parameters
+    ----------
+    claimed
+        The claim.
+    prepared
+        The prepared attempt, with its `split`.
+    outcome
+        What the runner reported; its `ab_sizes` are the task's own word.
+    table_id
+        The prediction table the attempt wrote.
+
+    Returns
+    -------
+    callable or None
+        Writes one `MlAbTestRun` per arm in the recording's session; `None` when the task splits
+        by no test or reports no sizes, and, with a log line, when they name another test or an
+        arm the test does not have.
+    """
+    sizes = outcome.ab_sizes
+    predictions = prepared.predictions
+    plan = None if predictions is None else prepared.split.get(predictions.model)
+    if sizes is None or plan is None or predictions is None:
+        return None
+    arms = {*plan.arms, prepared.models[predictions.model][0].pointer}
+    if sizes.test != plan.test or not {arm for arm, _, _ in sizes.arms} <= arms:
+        logger.warning(
+            "Task run %s reports A/B group sizes of another test or arm; dropped.",
+            claimed.task_run_id,
+        )
+        return None
+
+    def store(session: Session) -> None:
+        """Write the sizes.
+
+        Parameters
+        ----------
+        session
+            The session of `record_attempt`.
+        """
+        now = db_now(session)
+        for arm, entities, rows in sizes.arms:
+            session.add(
+                MlAbTestRun(
+                    id=uuid.uuid4(),
+                    ab_test_id=plan.test_id,
+                    run_id=claimed.run_id,
+                    task_run_id=claimed.task_run_id,
+                    table_id=table_id,
+                    arm=arm,
+                    entities=entities,
+                    rows=rows,
+                    recorded_at=now,
+                )
+            )
+
+    return store
 
 
 def _stored_arms(value: object) -> dict[str, int] | None:
@@ -2510,6 +2575,7 @@ class PythonRuntime:
                         else None
                     ),
                     drift_marks=_model_marks(claimed, prepared, snapshot_id=after.snapshot_id),
+                    in_transaction=_group_sizes(claimed, prepared, outcome, after.table_id),
                 )
             if after == before and nothing_new:
                 # Nothing new since the last run: an append, merge or history write that writes

@@ -3258,6 +3258,25 @@ treated differently. Pins: `test_a_test_of_a_model_trained_elsewhere_is_refused`
 `test_another_repositorys_test_is_not_ended`,
 `test_a_reader_who_may_not_read_the_model_is_shown_none_of_its_tests`.
 
+**Scoring with a split (`lakana_worker.python_tasks._resolve_split`, `lakana.runner._AbTally`,
+#859).** The worker, not the task, decides which test a run scores in: `ab_test_at` reads the
+test that stood at `Run.created_at` from `ml_ab_tests` of the run's environment, and the arm's
+pointer is resolved on the server like the act pointer, under the same read checks; a test
+whose stored arms do not read fails the task (`AB_TEST_DAMAGED`, at most 16 arms of at most
+50 %), and an arm without a pointer fails it before it scores (`ARM_NOT_SET`). The description
+hands the task the test's name, the model's name, the arms and the key columns, nothing it could
+use to reach another model. The task process computes each row's group and `act`, and so do
+the `ab_test` and `ab_group` columns it writes: like every prediction column they are what the
+task wrote, as trusted as the task's code (a task can already write any `act`). The group
+sizes it reports (`ab_sizes` of the result record) are the same: `runners.ab_sizes_of` drops a
+record that does not read (at most 16 arms, non-negative counts) with a log line, and
+`_group_sizes` stores only the run's own test and arms, in the attempt's recording
+transaction and only when its snapshot commits, as rows of `ml_ab_test_runs` keyed by the task
+run (unique per arm). They are counts of the table's own act rows, recomputable from the table,
+and never feed a decision. Pins: `test_a_run_sees_the_test_of_its_creation`,
+`test_an_arm_pointer_not_set_fails_in_words`, `test_damaged_arms_fail_in_words`,
+`test_sizes_of_another_test_or_arm_are_dropped`, `test_sizes_that_do_not_read_are_dropped_with_a_log_line`.
+
 **Reading pointers (`MlModelService.list_pointers`, `get_pointer`, `pointer_history`).** Every read
 of a pointer is per model and goes through `_model_row` first (`READ_TABLE` on the name, 403 with
 one text whether or not the model exists), so a pointer, a move or a missing pointer's 404

@@ -1537,6 +1537,7 @@ A model input, as `model_input` returns it: which versions of a model the asset 
 | `act` | `str | None` | The pointer whose version scores the rows to act on, such as ``"champion"``; `None` with no `version` reads the latest version. |
 | `version` | `int | None` | One fixed version; `None` when the input reads a pointer or the latest version. |
 | `shadow` | `tuple[str, ...]` | The pointers also scored, in order: their rows are written beside the acted-on ones and marked not to act on. |
+| `split` | `tuple[str, ...]` | The key columns whose values put each entity in an arm of the model's A/B test; empty when the asset takes part in no test. |
 
 ## `ModelTrainingSet`
 
@@ -1839,15 +1840,21 @@ The columns Lakana adds to a scoring asset's rows, as `prediction_columns` retur
 | `pointer` | `str | None` | The column of the pointer the version was read by; `None` leaves it out. |
 | `act` | `str | None` | The column that says whether the row is to be acted on; `None` leaves it out. |
 | `scored_at` | `str | None` | The column of the run's time; `None` leaves it out. |
+| `test` | `str | None` | The column of the A/B test's name; `None` adds it only to an asset with ``split=``, as ``ab_test``. |
+| `group` | `str | None` | The column of the entity's arm; `None` adds it only to an asset with ``split=``, as ``ab_group``. |
 | `model` | `str | None` | The parameter of the model input the rows come from; `None` when the asset reads one model. |
 
 ### `PredictionColumns.names`
 
-Signature: `PredictionColumns.names() -> dict[str, str]`
+Signature: `PredictionColumns.names(*, split: bool = False) -> dict[str, str]`
 
 Name the columns Lakana adds.
 
-Returns: `dict`. ``version``, ``pointer``, ``act`` and ``scored_at`` to its column, for each kept.
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `split` | `bool` | `False` | Whether the model input the rows come from has ``split=``: then ``test`` and ``group`` are added under their default names when not renamed. |
+
+Returns: `dict`. ``version``, ``pointer``, ``act``, ``scored_at``, ``test`` and ``group`` to its column, for each added.
 
 ## `Principal`
 

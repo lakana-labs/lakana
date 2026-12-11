@@ -204,6 +204,10 @@ shadow-score other pointers beside it ([Scoring by pointer](models.md#scoring-by
   which can be renamed or left out. It is opt-in, except for an asset that shadow-scores a
   pointer, which needs it ([Prediction columns](models.md#prediction-columns)). `model=` names
   the model input when the asset reads more than one.
+- **A/B split.** `lakana.model_input(..., act="champion", split=["customer_id"])` makes the asset
+  take part in its model's A/B test: both versions score every row, `act` follows each entity's
+  group, and `prediction_columns()` adds `ab_test` and `ab_group` (renamed with `test=` and
+  `group=`) ([Scoring in an A/B test](models.md#scoring-in-an-ab-test)).
 - **Metadata.** `description` (default: the first paragraph of the docstring), `label` (a short name,
   one line of at most 100 characters; not for an artifact asset), `owner`, `tags`,
   `columns` (not for an artifact asset; a description, or `{"label": "Store", "description": "The store that sold."}`), `retries`, `retry_delay` and `timeout` work as in SQL front-matter, with the same
