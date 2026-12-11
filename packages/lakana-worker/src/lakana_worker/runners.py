@@ -129,8 +129,10 @@ _ML_DESCRIPTION_VERSION = 7
 release refuses it, so a project that pins an older `lakana` fails with the harness's own message
 instead of storing a model without its record, or handing a scoring function a path. An asset whose
 model input names pointers also gets ``models`` (each pointer's version, the acted-on one first)
-and a scoring set ``versions`` (its read per version), and one that asks for Lakana's columns
-``predictions``; each is sent only when it applies, so a description without them is unchanged."""
+and a scoring set ``versions`` (its read per version), one that asks for Lakana's columns
+``predictions``, and one that splits by an A/B test that stood when its run was created ``split``
+(``{"<parameter>": {"test", "salt_model", "arms", "key"}}``); each is sent only when it applies,
+so a description without them is unchanged."""
 DESCRIPTION_SINCE: dict[int, str] = dict.fromkeys(
     (
         _DESCRIPTION_VERSION,
@@ -348,6 +350,32 @@ class PointedModel:
 
 
 @dataclass(frozen=True)
+class SplitPlan:
+    """The A/B test that stood when a scoring task's run was created, for its split model input.
+
+    Parameters
+    ----------
+    test
+        The test's name.
+    salt_model
+        The model's dotted name, lower case: with `test`, the assignment's salt.
+    arms
+        Each arm's pointer → its share in basis points.
+    key
+        The key columns of the rows the function returns, which the hash reads (``split=``).
+    test_id
+        The test's period (`MlAbTest.id`), which the run's group sizes are stored under; not
+        sent to the task.
+    """
+
+    test: str
+    salt_model: str
+    arms: Mapping[str, int]
+    key: tuple[str, ...]
+    test_id: uuid.UUID
+
+
+@dataclass(frozen=True)
 class Predictions:
     """The columns Lakana adds to a scoring asset's rows.
 
@@ -481,6 +509,9 @@ class PythonTask:
         for an input that names pointers.
     predictions
         The columns Lakana adds to the rows; `None` for none.
+    split
+        Model input's parameter → the A/B test it splits by; only for an input with ``split=``
+        while a test stood when the run was created.
     """
 
     code_dir: Path
@@ -525,6 +556,7 @@ class PythonTask:
     load_pickle: tuple[str, ...] = ()
     models: Mapping[str, tuple[PointedModel, ...]] = field(default_factory=dict)
     predictions: Predictions | None = None
+    split: Mapping[str, SplitPlan] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -1214,8 +1246,8 @@ def _model_description(document: dict[str, object], task: PythonTask) -> None:
     Version 6's keys all present (the write keys, ``batched`` and ``yields``), each training set
     with its spine, time and the feature columns its read takes, ``skops_trusted``,
     ``scoring_sets`` (each scoring set's read: ``sql``, ``tables``, ``model``, ``columns`` and,
-    for a model input that names pointers, ``versions``), ``load_pickle``, and ``models`` and
-    ``predictions`` when the task has them.
+    for a model input that names pointers, ``versions``), ``load_pickle``, and ``models``,
+    ``predictions`` and ``split`` when the task has them.
 
     Parameters
     ----------
@@ -1271,6 +1303,16 @@ def _model_description(document: dict[str, object], task: PythonTask) -> None:
             "model": task.predictions.model,
             "columns": dict(task.predictions.columns),
             "scored_at": task.predictions.scored_at.astimezone(UTC).isoformat(),
+        }
+    if task.split:
+        document["split"] = {
+            parameter: {
+                "test": plan.test,
+                "salt_model": plan.salt_model,
+                "arms": dict(plan.arms),
+                "key": list(plan.key),
+            }
+            for parameter, plan in task.split.items()
         }
 
 

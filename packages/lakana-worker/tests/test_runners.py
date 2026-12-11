@@ -17,6 +17,7 @@ import sys
 import tarfile
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -48,6 +49,7 @@ from lakana_worker.runners import (
     RunningTask,
     RunOutcome,
     ScoringSetRead,
+    SplitPlan,
     StopReason,
     StopSignal,
     TaskRegistry,
@@ -2890,6 +2892,28 @@ def test_a_shadow_task_gets_the_new_description_keys(harness: Harness) -> None:
         "columns": {"version": "model_version", "act": "act"},
         "scored_at": "2026-12-01T06:30:00+00:00",
     }
+
+
+_SPLIT = SplitPlan(
+    test="retention_jan",
+    salt_model="gold.m",
+    arms={"challenger": 1000},
+    key=("customer_id",),
+    test_id=uuid.UUID(int=7),
+)
+
+
+def test_a_split_task_gets_its_test_in_the_description(harness: Harness) -> None:
+    description = _description(harness, **_SHADOWED, split={"model": _SPLIT})
+    assert description["split"] == {
+        "model": {
+            "test": "retention_jan",
+            "salt_model": "gold.m",
+            "arms": {"challenger": 1000},
+            "key": ["customer_id"],
+        }
+    }
+    assert "split" not in _description(harness, **_SHADOWED)
 
 
 def test_a_task_without_pointers_keeps_its_description(harness: Harness) -> None:

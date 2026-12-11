@@ -128,6 +128,7 @@ from lakana_core.models import (
     EnvironmentDeployment,
     IncrementalFileRead,
     JobVersion,
+    MlAbTest,
     MlModelPointer,
     MlModelVersion,
     Namespace,
@@ -211,6 +212,7 @@ from lakana_worker.runners import (
     PythonTask,
     RunOutcome,
     ScoringSetRead,
+    SplitPlan,
     StopReason,
     StopSignal,
     TrainingSetRead,
@@ -10487,4 +10489,198 @@ def test_a_version_trained_on_a_table_the_run_principal_may_not_read_does_not_na
         "models.churn version 1 was trained on a table this deploy of gold.scores does not read; "
         "deploy the repository of gold.scores again so that its scoring set reads the features of "
         "this version"
+    )
+
+
+def _stand(
+    py: PyWorld,
+    name: str,
+    arms: dict[str, int],
+    *,
+    started_at: datetime = datetime(2020, 1, 1, tzinfo=UTC),
+    ended_at: datetime | None = None,
+    seq: int = 1,
+) -> uuid.UUID:
+    """Store one period of an A/B test of `models.churn` in `dev`.
+
+    Parameters
+    ----------
+    py
+        The world.
+    name
+        The test's name.
+    arms
+        Pointer → basis points.
+    started_at
+        When the period opened.
+    ended_at
+        When it closed; `None` while it stands.
+    seq
+        Its place in the model's test history.
+
+    Returns
+    -------
+    uuid.UUID
+        The period's id.
+    """
+    with py.world.session() as session:
+        environment_id = session.scalars(
+            select(Environment.id).where(Environment.name == "dev")
+        ).one()
+        artifact_id = session.scalars(select(ArtifactVersion.artifact_id)).first()
+        assert artifact_id is not None
+        row = MlAbTest(
+            id=uuid.uuid4(),
+            environment_id=environment_id,
+            artifact_id=artifact_id,
+            name=name,
+            seq=seq,
+            arms=arms,
+            job_version_id=uuid.uuid4(),
+            commit_sha="f" * 40,
+            started_at=started_at,
+            ended_at=ended_at,
+        )
+        session.add(row)
+        session.commit()
+        return row.id
+
+
+_SPLITTING = {
+    "model": {"act": "champion", "version": None, "shadow": ["challenger"], "split": ["cid"]}
+}
+_SPLIT_COLUMNS = {
+    "version": "model_version",
+    "pointer": "model_pointer",
+    "act": "act",
+    "scored_at": "scored_at",
+    "test": "ab_test",
+    "group": "ab_group",
+}
+
+
+def _splitting(py: PyWorld, selectors: dict[str, object] = _SPLITTING) -> None:
+    """Deploy `gold.scores` with a split model input and Lakana's columns.
+
+    Parameters
+    ----------
+    py
+        The world.
+    selectors
+        The entry's `model_selectors`.
+    """
+    py.deploy(
+        entry={
+            **_SCORING_ENTRY,
+            "model_selectors": selectors,
+            "predictions": {"model": "model", "columns": _SPLIT_COLUMNS},
+        }
+    )
+
+
+def test_a_run_sees_the_test_of_its_creation(py: PyWorld) -> None:
+    """A deploy that ends the test after the run was created changes nothing for that run."""
+    _model_version(py, count=2)
+    _point(py, "champion", 1)
+    _point(py, "challenger", 2)
+    test_id = _stand(py, "retention_jan", {"challenger": 1000}, ended_at=_FAR)
+    _stand(py, "later", {"challenger": 2000}, started_at=_FAR, seq=2)
+    _stand(py, "earlier", {"challenger": 500}, ended_at=datetime(2021, 1, 1, tzinfo=UTC), seq=0)
+    _splitting(py)
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert dict(task.split) == {
+        "model": SplitPlan(
+            test="retention_jan",
+            salt_model="models.churn",
+            arms={"challenger": 1000},
+            key=("cid",),
+            test_id=test_id,
+        )
+    }
+    assert task.predictions is not None
+    assert dict(task.predictions.columns) == _SPLIT_COLUMNS
+
+
+def test_no_test_no_split_key(py: PyWorld) -> None:
+    _model_version(py, count=2)
+    _point(py, "champion", 1)
+    _point(py, "challenger", 2)
+    _stand(py, "over", {"challenger": 1000}, ended_at=datetime(2021, 1, 1, tzinfo=UTC))
+    _splitting(py)
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert dict(task.split) == {}
+    assert dict(task.models) == {
+        "model": (PointedModel("champion", 1, True), PointedModel("challenger", 2, False))
+    }
+
+
+def test_an_arm_not_in_shadow_is_scored_as_one(py: PyWorld) -> None:
+    _model_version(py, count=2)
+    _point(py, "champion", 1)
+    _point(py, "challenger", 2)
+    _stand(py, "retention_jan", {"challenger": 1000})
+    _splitting(py, {"model": {"act": "champion", "version": None, "shadow": [], "split": ["cid"]}})
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert dict(task.models) == {
+        "model": (PointedModel("champion", 1, True), PointedModel("challenger", 2, False))
+    }
+    assert task.split["model"].arms == {"challenger": 1000}
+
+
+def test_an_arm_pointer_not_set_fails_in_words(py: PyWorld) -> None:
+    _model_version(py)
+    _point(py, "champion", 1)
+    _stand(py, "retention_jan", {"challenger": 1000})
+    _splitting(py)
+    task, message = _fails(py, py.engine(_refused))
+    assert (task.status, task.failure_code) == (TaskStatus.FAILED, "upstream_missing")
+    assert message == (
+        "models.churn has no pointer `challenger` in dev, which A/B test `retention_jan` scores "
+        "its arm with; set it under environments.dev.models.pointers in the lakana.yaml of the "
+        "repository that trains it, and deploy that repository"
+    )
+    assert py.runner.tasks == []
+
+
+def test_an_asset_without_split_ignores_the_test(py: PyWorld) -> None:
+    _model_version(py, count=2)
+    _point(py, "champion", 1)
+    _point(py, "challenger", 2)
+    _stand(py, "retention_jan", {"challenger": 1000})
+    py.deploy(entry={**_SCORING_ENTRY, "model_selectors": _SHADOWING})
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert dict(task.split) == {}
+
+
+@pytest.mark.parametrize(
+    "arms",
+    [
+        [],
+        {},
+        {"Challenger": 1000},
+        {"challenger": True},
+        {"challenger": 5001},
+        {"a": 5000, "b": 5000, "c": 1},
+    ],
+    ids=repr,
+)
+def test_damaged_arms_fail_in_words(py: PyWorld, arms: object) -> None:
+    _model_version(py, count=2)
+    _point(py, "champion", 1)
+    _point(py, "challenger", 2)
+    _stand(py, "retention_jan", cast("dict[str, int]", arms))
+    _splitting(py)
+    task, message = _fails(py, py.engine(_refused))
+    assert task.failure_code == "code_changed"
+    assert message == (
+        "the A/B test `retention_jan` of models.churn in dev is stored in a shape this worker "
+        "does not read; deploy the repository that trains the model again"
     )
