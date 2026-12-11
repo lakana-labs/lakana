@@ -62,6 +62,8 @@ from lakana.ingest._stores import without_variables
 from lakana.ingest._types import mariadb_batch, mariadb_schema, normalize_postgres, postgres_schema
 from lakana.ingest.files import DEFAULT_MAX_BYTES, DEFAULT_MAX_ROWS, _positive
 
+__all__ = ["read"]
+
 if TYPE_CHECKING:
     import pyarrow as pa
     from adbc_driver_manager.dbapi import Connection as AdbcConnection

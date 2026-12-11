@@ -7,6 +7,8 @@ Part of the [Python SDK reference](index.md). The classes its methods return are
 
 ## `lakana.log_metrics`
 
+Also `lakana.ml.log_metrics`.
+
 Signature: `lakana.log_metrics(metrics: Mapping[str, float] | None = None, /, **named: float) -> None`
 
 Record metrics of the model this task trains, such as its AUC on a held-out set.
@@ -24,6 +26,8 @@ Record metrics of the model this task trains, such as its AUC on a held-out set.
 | `ValueError` | For a name or a value the server would refuse, a metric logged twice in the run, or more than 256 metrics. |
 
 ## `lakana.log_params`
+
+Also `lakana.ml.log_params`.
 
 Signature: `lakana.log_params(params: Mapping[str, str | int | float | bool] | None = None, /, **named: object) -> None`
 

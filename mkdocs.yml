@@ -278,6 +278,7 @@ nav:
               - reference/sdk/assets.md
               - reference/sdk/evaluation.md
               - reference/sdk/ml.md
+              - reference/sdk/ingest.md
               - reference/sdk/access.md
               - reference/sdk/artifacts.md
               - reference/sdk/audit-events.md

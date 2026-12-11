@@ -29,6 +29,8 @@ from lakana._model_formats import (
     NAME_PATTERN,
 )
 
+__all__ = ["Feature", "Model", "log_metrics", "log_params"]
+
 FORMAT_UNKNOWN = "format must be one of skops, lightgbm, xgboost or pickle, not {value}"
 NAME_REFUSED = (
     "{what} name {name} must be 1 to 128 letters, digits or _ . : / -, starting with a letter, "

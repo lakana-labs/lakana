@@ -18,6 +18,7 @@ from lakana_core.deprecation import DeprecatedKey, RenamedSetting
 from scripts.reference.contract import (
     CONTRACT_DIR,
     SURFACES,
+    access_file_items,
     cli_items,
     mark_deprecated_keys,
     real_snapshot,
@@ -599,3 +600,66 @@ def test_the_templates_of_lakana_init_are_in_the_cli_snapshot() -> None:
     ]
     assert template["values"] == [t.value for t in Template]
     assert "python" in template["values"]
+
+
+def test_the_access_file_items_come_from_the_reader_s_public_lists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A key, a policy kind or a subject prefix the reader gains shows in the snapshot (#1045)."""
+    from lakana_core.access import file as access
+
+    monkeypatch.setattr(access, "TOP_KEYS", (*access.TOP_KEYS, "extra"))
+    monkeypatch.setattr(access, "GRANT_KEYS", (*access.GRANT_KEYS, "until"))
+    monkeypatch.setattr(access, "ROW_FILTER_KEYS", (*access.ROW_FILTER_KEYS, "note"))
+    monkeypatch.setattr(access, "COLUMN_MASK_KEYS", (*access.COLUMN_MASK_KEYS, "mode"))
+    monkeypatch.setattr(access, "CI_KEYS", (*access.CI_KEYS, "audience"))
+    monkeypatch.setattr(access, "CI_KINDS", (*access.CI_KINDS, "preview"))
+    monkeypatch.setattr(access, "POLICY_KINDS", (*access.POLICY_KINDS, "row_limit"))
+    monkeypatch.setattr(access, "SUBJECT_PREFIXES", (*access.SUBJECT_PREFIXES, "team:"))
+    items = access_file_items()
+    root = "access file:"
+    assert f"{root}extra" in items
+    assert f"{root}grants[].until" in items
+    assert f"{root}policies[].note" in items and f"{root}policies[].mode" in items
+    assert f"{root}ci_trust[].audience" in items
+    assert items[f"{root}ci_trust[].kinds[]"]["values"] == ["deploy", "dry_run", "preview"]
+    assert items[f"{root}policies[].kind"]["values"] == ["row_filter", "column_mask", "row_limit"]
+    for key in (f"{root}grants[].to", f"{root}policies[].to"):
+        assert items[key]["values"] == ["user:NAME", "group:NAME", "service:NAME", "team:NAME"]
+
+
+def test_the_functions_of_the_documented_modules_are_in_the_sdk_snapshot() -> None:
+    """`lakana.ml` and `lakana.ingest` are promised, so the check guards them too (#1046)."""
+    api = SdkApi(
+        exported=[("Client", _Client), ("new", _new)],
+        public={_Client: "Client"},
+        errors=[],
+        functions={},
+        modules={},
+        attributes=[],
+        classes=[],
+        module_functions=[("tiny.tools.old", _old)],
+        module_classes=[("tiny.tools.Row", _Row)],
+        module_aliases=[("tiny.tools.new", "tiny.new")],
+    )
+    items = sdk_items(api, "tiny", _Client)
+    assert items["tiny.tools.old"]["kind"] == "function"
+    assert items["tiny.tools.old"]["deprecated"]["instead"] == "tiny.new"
+    assert items["tiny.tools.new"] == {"kind": "alias", "of": "tiny.new"}
+    assert items["tiny.tools.Row"]["kind"] == "data class"
+    assert items["tiny.tools.Row.label"] == {"kind": "property"}
+    committed = _committed("sdk")
+    assert committed["lakana.ml.log_metrics"] == {"kind": "alias", "of": "lakana.log_metrics"}
+    assert committed["lakana.ml.Model"] == {"kind": "alias", "of": "lakana.Model"}
+    for key in (
+        "lakana.ingest.connections.get",
+        "lakana.ingest.files.read",
+        "lakana.ingest.files.list",
+        "lakana.ingest.rest.read",
+        "lakana.ingest.sql.read",
+    ):
+        assert committed[key]["kind"] == "function", key
+    assert committed["lakana.ingest.rest.PageNumber"]["kind"] == "data class"
+    assert committed["lakana.ingest.connections.Endpoint"]["kind"] == "data class"
+    assert "data class Endpoint" not in committed
+    assert "lakana.ml.check_param" not in committed  # a helper `__all__` leaves out
