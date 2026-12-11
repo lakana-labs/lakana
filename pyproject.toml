@@ -3,10 +3,10 @@ members = ["packages/*"]
 
 [dependency-groups]
 dev = [
-    "hypothesis>=6.170.27",
+    "hypothesis>=6.170.33",
     "polars>=2.2.0",
     "import-linter>=2.17",
-    "pip-licenses>=5",
+    "pip-licenses>=6.0.1",
     "pytest>=9.2.0",
     "pytest-cov>=6",
     "testcontainers[postgres,minio]>=4.15.0",
@@ -16,9 +16,9 @@ dev = [
     "pg8000>=1.31.7",
     "ruff==0.17.6",
     "ty==1.0.0",
-    "uvicorn>=0.55.0",
+    "uvicorn>=0.56.0",
     "httpx>=0.29.0",
-    "mutmut==3.9.0",
+    "mutmut==3.10.0",
     # Already an implicit PEP 517 build dependency of every package
     # (`[build-system].requires`); declared explicitly too so
     # `packages/lakana/hatch_build.py`'s metadata hook is importable from a
@@ -36,7 +36,7 @@ dev = [
     "xlsxwriter>=3.3.5",
     # Test-only here: the spreadsheet reader `lakana[assets]` brings to a task; the tests of
     # `lakana.ingest.files` run without that extra installed. MIT.
-    "fastexcel>=0.21",
+    "fastexcel>=0.22.0",
     # Test-only here: the object-store client `lakana[assets]` brings to a task; the tests of
     # `lakana.ingest.files` run without that extra installed. MIT.
     "obstore>=0.12.1,<0.13",
