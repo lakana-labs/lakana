@@ -21,11 +21,14 @@ from sqlalchemy.orm import Session
 from lakana_core.config import DatabaseConfig, WebhookConfig
 from lakana_core.db import create_engine
 from lakana_core.models import (
+    ArtifactVersion,
     AuditEvent,
     AuditEventType,
     Base,
     Environment,
     JobVersion,
+    MlDriftResult,
+    MlModelVersion,
     Namespace,
     NotificationDelivery,
     NotificationState,
@@ -676,6 +679,99 @@ def test_a_health_delivery_carries_the_table_and_the_alert_of_its_signal(world: 
     )
     assert data["alert"].startswith("silver.orders: volume 3 rows, usually 900")
     assert data["command"] == "lakana table health silver.orders --env prod"
+    assert world.row(row_id).state is NotificationState.DELIVERED
+
+
+def test_a_drift_delivery_carries_the_model_the_version_and_the_run(world: World) -> None:
+    run_id = uuid.uuid4()
+    with Session(world.engine) as session:
+        namespace = Namespace(id=uuid.uuid4(), environment_id=world.env_id, path="gold")
+        session.add(namespace)
+        session.flush()
+        model = Table(
+            id=uuid.uuid4(), namespace_id=namespace.id, name="churn", table_type=TableType.ARTIFACT
+        )
+        session.add(model)
+        session.flush()
+        stored = ArtifactVersion(
+            id=uuid.uuid4(),
+            artifact_id=model.id,
+            version=3,
+            manifest_sha256="0" * 64,
+            manifest_json={},
+            size_bytes=1,
+            file_count=1,
+            is_directory=False,
+            created_at=T0,
+        )
+        session.add(stored)
+        session.flush()
+        version = MlModelVersion(
+            id=uuid.uuid4(),
+            artifact_version_id=stored.id,
+            artifact_id=model.id,
+            version=3,
+            format="skops",
+            runs_code=False,
+            library=None,
+            library_version=None,
+            model_class=None,
+            features_json=[{"name": "tenure_days", "type": None}],
+            training_json=[],
+            inputs_json={},
+            restricted_json=[],
+            params_json={},
+            metrics_json={},
+            created_at=T0,
+        )
+        session.add(version)
+        session.flush()
+        result = MlDriftResult(
+            id=uuid.uuid4(),
+            environment_id=world.env_id,
+            artifact_id=model.id,
+            model_version_id=version.id,
+            version=3,
+            pointer=None,
+            run_id=run_id,
+            task_run_id=uuid.uuid4(),
+            kind="feature",
+            column_name="tenure_days",
+            segment=None,
+            state="fired",
+            observed={"psi": 2.0},
+            band={"reference": "training"},
+            snapshots={"gold.features": 7},
+            profile_id=None,
+            reference_profile_id=None,
+            observed_at=T0,
+        )
+        session.add(result)
+        session.commit()
+        result_id = result.id
+    row_id = world.delivery(event="drift", run=False)
+    with Session(world.engine) as session:
+        session.execute(
+            update(NotificationDelivery)
+            .where(NotificationDelivery.id == row_id)
+            .values(ml_drift_result_id=result_id)
+        )
+        session.commit()
+    sent = Sent()
+    deliver_due(world.engine, T0, settings(sent), limit=10)
+    data = json.loads(sent.requests[0][1])
+    assert {k: data[k] for k in ("event", "model", "version", "pointer", "run_id")} == {
+        "event": "drift",
+        "model": "gold.churn",
+        "version": 3,
+        "pointer": None,
+        "run_id": str(run_id),
+    }
+    # Without its profile nobody can tell the column's values were not restricted: none is said.
+    assert data["alert"].startswith(
+        "gold.churn version 3: feature tenure_days drifted from its training data; seen in run"
+    )
+    assert data["command"] == f"lakana model drift list gold.churn --env prod --run {run_id}"
     assert world.row(row_id).state is NotificationState.DELIVERED
 
 

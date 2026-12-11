@@ -420,7 +420,9 @@ def _entry(
     if health:
         entry["health"] = dict(health)
     if asset.metadata.drift is not None:
-        entry["drift"] = entry_drift(asset.metadata.drift)
+        entry["drift"] = entry_drift(
+            asset.metadata.drift, predictions=asset.predictions is not None
+        )
     if declares_model(asset.metadata):
         model: dict[str, Any] = {
             "kind": asset.metadata.kind,
@@ -514,7 +516,8 @@ def _scoring_set_entry(scoring: ResolvedScoringSet) -> dict[str, Any]:
     dict
         ``spine``, ``time`` (null for the run's time), ``model`` (the model input's parameter)
         and the producer's feature tables, frozen; ``pointed`` (the other tables of the versions
-        the model input's pointers name) only when there are any.
+        the model input's pointers name) only when there are any; ``drift: false`` only when
+        feature drift is switched off.
     """
     entry: dict[str, Any] = {
         "spine": scoring.spine,
@@ -524,6 +527,8 @@ def _scoring_set_entry(scoring: ResolvedScoringSet) -> dict[str, Any]:
     }
     if scoring.pointed:
         entry["pointed"] = list(scoring.pointed)
+    if not scoring.drift:
+        entry["drift"] = False
     return entry
 
 
@@ -1831,12 +1836,15 @@ def _stored_scoring_set(
         The scoring set; `None` unless `parameter` is a string that is no input of the entry and
         `raw` a mapping of exactly `spine` (a non-empty string), `time` (one or null), `model`
         (an input of kind ``model``) and `features` (a non-empty list of stored features), and
-        optionally `pointed` (a non-empty list of distinct non-empty strings).
+        optionally `pointed` (a non-empty list of distinct non-empty strings) and `drift`
+        (``false``).
     """
     if not isinstance(parameter, str) or not isinstance(raw, dict):
         return None
     inputs = entry_inputs(entry)
-    if set(raw.keys()) - {"pointed"} != _SCORING_SET_KEYS or parameter in inputs:
+    if set(raw.keys()) - {"pointed", "drift"} != _SCORING_SET_KEYS or parameter in inputs:
+        return None
+    if "drift" in raw and raw["drift"] is not False:
         return None
     pointed = raw.get("pointed", [])
     if "pointed" in raw and not (
@@ -1864,6 +1872,7 @@ def _stored_scoring_set(
         inputs[model],
         cast("tuple[FeatureJoin, ...]", features),
         tuple(sorted(pointed)),
+        drift="drift" not in raw,
     )
 
 

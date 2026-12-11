@@ -3,7 +3,8 @@
 Both run inside the transaction that finishes the run (`lakana_core.runs.store`), so the
 notification is queued exactly when the run is finished and not otherwise. A fired table health
 signal is queued by the commit that records it
-(`lakana_core.catalog.health_jobs.queue_health_notifications`, #340).
+(`lakana_core.catalog.health_jobs.queue_health_notifications`, #340), and a fired model drift
+result by the worker that judged it (`lakana_core.drift.notify.queue_drift_notifications`, #341).
 """
 
 from __future__ import annotations
@@ -40,7 +41,12 @@ HEALTH = "health"
 """The event of a fired table health signal; its delivery has no run and names the signal
 (`NotificationDelivery.health_signal_id`)."""
 
-JOB_NOTIFY_EVENTS = (FAILED, RECOVERED, COLUMNS_CHANGED, HEALTH)
+DRIFT = "drift"
+"""The event of a fired model drift result (#341): a model version's features or predictions in a
+scoring run moved from its training data or its earlier runs. Its delivery names the result
+(`NotificationDelivery.ml_drift_result_id`) and, through it, the scoring run."""
+
+JOB_NOTIFY_EVENTS = (FAILED, RECOVERED, COLUMNS_CHANGED, HEALTH, DRIFT)
 """The events a job's `notify:` receives, in the order the API lists them."""
 
 
@@ -136,11 +142,11 @@ def new_delivery(
     notify
         The job's `notify:`.
     event
-        ``failed``, ``recovered``, ``columns_changed``, ``health`` or ``test``.
+        ``failed``, ``recovered``, ``columns_changed``, ``health``, ``drift`` or ``test``.
     now
         When the first attempt is due.
     run_id
-        The run; `None` for a test and for ``health``.
+        The run; `None` for a test, for ``health`` and for ``drift`` (whose result names it).
     environment_id
         The environment.
     repository_id

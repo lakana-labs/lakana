@@ -219,6 +219,8 @@ def _declared_inputs(manifest: object, asset: str) -> tuple[str, ...] | None:
 
 _MAX_VIEW_DEPTH = 10
 _MAX_READABLE = 1000
+MAX_TABLES_BEHIND = _MAX_READABLE
+"""The most names `tables_behind` gives: a result this long may have left some out."""
 
 
 def _view_references(session: Session, environment: str, names: list[str]) -> list[str]:

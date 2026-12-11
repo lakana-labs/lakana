@@ -1161,6 +1161,13 @@ def test_the_deploy_stores_drift_config_and_a_redeploy_without_it_clears_it(
     clear_health_effects(session, _env_id(session), with_drift)
     session.commit()
     assert session.scalars(select(Table)).one().drift_config is None
+    # A scoring asset's `drift:` watches its predictions after each run, not its commits.
+    predicted = _manifest()
+    predicted["assets"][0]["drift"] = drift
+    predicted["assets"][0]["predictions"] = {"model": "model", "columns": {}}
+    scanned_descriptions(session, _env_id(session), predicted)
+    session.commit()
+    assert session.scalars(select(Table)).one().drift_config is None
 
 
 def test_a_table_created_after_the_deploy_gets_its_effects_and_its_first_signals_obey_them(

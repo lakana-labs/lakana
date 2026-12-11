@@ -324,3 +324,13 @@ def test_too_many_training_sets_or_tables_are_refused() -> None:
     many_tables = [{"parameter": "p", "spine": "s.a", "time": "t", "tables": [table] * 65}]
     with pytest.raises(ValidationError, match="records 65 feature tables"):
         parse_model_record({"format": "skops", "training_sets": many_tables})
+
+
+def test_task_code_cannot_supply_a_profile() -> None:
+    """A drift profile is the worker's, from the data: a record that carries one is refused."""
+    with pytest.raises(ValidationError) as caught:
+        parse_model_record({**_document(), "profile": {"rows": 1}})
+    assert str(caught.value) == (
+        "A model record has no field profile; it has format, library, library_version, "
+        "model_class, features, training_sets, reads, params and metrics."
+    )

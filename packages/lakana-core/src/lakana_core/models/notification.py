@@ -37,6 +37,10 @@ class NotificationDelivery(Base):
     the signal's id; (`health_signal_id`, `job`) is unique, so a signal is queued once per
     building job, and null ids never collide.
 
+    A delivery of a fired model drift result has no run either (a run's results would collide on
+    (`run_id`, `event`)), the event ``drift`` and the result's id; (`ml_drift_result_id`, `job`)
+    is unique. The run is the result's own.
+
     The row never holds the webhook's URL or a signing key, only the name of the secret.
     """
 
@@ -44,6 +48,7 @@ class NotificationDelivery(Base):
     __table_args__ = (
         UniqueConstraint("run_id", "event"),
         UniqueConstraint("health_signal_id", "job"),
+        UniqueConstraint("ml_drift_result_id", "job"),
         Index("ix_notification_deliveries_state_next_attempt_at", "state", "next_attempt_at"),
     )
 
@@ -56,6 +61,10 @@ class NotificationDelivery(Base):
         ForeignKey("table_health_signals.id", ondelete="CASCADE"), nullable=True
     )
     """The fired health signal this delivery tells of; `None` for a run's event and a test."""
+    ml_drift_result_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("ml_drift_results.id", ondelete="CASCADE"), nullable=True
+    )
+    """The fired model drift result this delivery tells of (event ``drift``); `None` otherwise."""
     environment_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("environments.id", ondelete="CASCADE")
     )

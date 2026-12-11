@@ -22,7 +22,7 @@ import { SendTest } from "./SendTest";
 import { triggerWord } from "./trigger";
 
 /** The events a job's `notify:` can name, which have words of their own. */
-const EVENTS = ["failed", "recovered", "columns_changed", "health"];
+const EVENTS = ["failed", "recovered", "columns_changed", "health", "drift"];
 
 /**
  * Where a job notifies, in words: the events, the format and, when the server sent it, the

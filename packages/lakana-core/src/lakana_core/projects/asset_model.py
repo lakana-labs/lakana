@@ -639,11 +639,15 @@ class ScoringSetDecl:
     time
         The spine's column that holds each row's time; `None` scores every row as of the run's
         time.
+    drift
+        Whether each run compares the scoring set's features with the model version's training
+        data (feature drift).
     """
 
     spine: str
     model: str
     time: str | None = None
+    drift: bool = True
     # jscpd:ignore-end
 
 
