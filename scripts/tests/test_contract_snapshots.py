@@ -718,3 +718,41 @@ def test_a_list_target_in_a_constructor_names_its_attributes() -> None:
     items = sdk_items(api, "tiny", _Client)
     found = sorted(k for k in items if k.startswith("tiny.models._Listed."))
     assert found == [f"tiny.models._Listed.{name}" for name in ("a", "b", "d", "e", "f")]
+
+
+def _bare(x, y=1):  # ruff: ignore[missing-type-function-argument, missing-return-type-private-function]
+    """Take and give anything.
+
+    Parameters
+    ----------
+    x
+        A value.
+    y
+        Another.
+
+    Returns
+    -------
+    object
+        `x`.
+    """
+    return x
+
+
+def test_a_function_without_annotations_records_none() -> None:
+    """No ``annotation`` and no ``returns``: nothing to compare, nothing invented (#1044)."""
+    api = SdkApi(
+        exported=[("Client", _Client), ("bare", _bare)],
+        public={_Client: "Client"},
+        errors=[],
+        functions={},
+        modules={},
+        attributes=[],
+        classes=[],
+    )
+    assert sdk_items(api, "tiny", _Client)["tiny.bare"] == {
+        "kind": "function",
+        "parameters": [
+            {"name": "x", "kind": "positional or keyword", "required": True},
+            {"name": "y", "kind": "positional or keyword", "required": False, "default": "1"},
+        ],
+    }

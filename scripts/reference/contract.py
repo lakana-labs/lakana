@@ -338,9 +338,7 @@ def _data_class_item(cls: type) -> Item:
             entry |= {"required": False, "default": "(made per object)"}
         else:
             entry["required"] = True
-        shown = annotation_text(field.type, namespace, default=field.default)
-        if shown:
-            entry["annotation"] = shown
+        entry["annotation"] = annotation_text(field.type, namespace, default=field.default)
         fields.append(entry)
     return {"kind": "data class", "fields": fields}
 
