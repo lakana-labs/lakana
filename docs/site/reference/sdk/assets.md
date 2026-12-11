@@ -106,10 +106,10 @@ Signature: `lakana.outcome_set(*, spine: str, outcome: str, within: str | None =
 
 Declare an outcome set: every row of a time-stamped table, with the outcome that followed.
 
-Outcomes arrive later through ordinary ingestion, as a table with the entity key and the time each outcome happened (its asset declares ``time``). An outcome set joins them to any table with a key and a time, such as a prediction table: ``within="30d"`` takes the first outcome in the 30 days after each row's time, and ``at="target_date"`` takes the outcome whose time equals a spine column, such as the day a forecast row is for. The function's parameter receives every spine row, plus ``&lt;name&gt;_at`` (the outcome's time, null for none), ``&lt;name&gt;_&lt;column&gt;`` for each column in `columns`, and ``&lt;name&gt;_state``:
+Outcomes arrive later through ordinary ingestion, as a table with the entity key and the time each outcome happened (its asset declares ``time``). An outcome set joins them to any table with a key and a time, such as a prediction table: ``within="30d"`` takes the first outcome in the 30 days after each row's time, and ``at="target_date"`` takes the outcome whose time equals a spine column, such as the day a forecast row is for. The function's parameter receives every spine row plus the added columns, each named after `name` (``"outcome"`` by default): ``outcome_at`` (the outcome's time, null for none), ``outcome_reason`` for a column ``reason`` in `columns`, and ``outcome_state``:
 
 - ``open`` while the window (or the target time) plus `settle` has not passed at the run's time: an outcome may still come, so "nothing yet" is not "no";
-- ``known`` once it has: in ``within`` mode a null ``&lt;name&gt;_at`` then means it did not happen;
+- ``known`` once it has: in ``within`` mode a null ``outcome_at`` then means it did not happen;
 - ``missing`` for a row without a time, and in ``at`` mode for a known row with no outcome row at its target time.
 
 More states may be added; treat a value you do not know like ``open``.
@@ -122,7 +122,7 @@ Write it as the value of an input of `asset`, with literals only, since deploy r
 | `outcome` | `str` | required | The table with the outcomes: it has the key columns and declares its ``time``. |
 | `within` | `str | None` | `None` | A duration such as ``"30d"`` or ``"12h"`` (``s``, ``m``, ``h``, ``d``), up to ``"3660d"``: the first outcome after each row's time and at most this much later counts. |
 | `at` | `str | None` | `None` | The spine's column with each row's target time; the outcome row with exactly that time counts. Give `within` or `at`, not both. |
-| `columns` | `Sequence[str]` | `()` | The outcome table's columns to take, each added as ``&lt;name&gt;_&lt;column&gt;``; at most 32. |
+| `columns` | `Sequence[str]` | `()` | The outcome table's columns to take, each added after `name` (``outcome_reason`` for ``reason``); at most 32. |
 | `name` | `str` | `'outcome'` | The prefix of the added columns: 1 to 32 letters, digits and underscores. |
 | `settle` | `str` | `'1d'` | How long after the window's end an outcome may still arrive late, from ``"0d"`` to ``"3660d"``; until then the row is ``open``. Set ``"0d"`` when outcomes land at once. |
 | `key` | `Sequence[str] | None` | `None` | The entity key columns both tables have, such as ``["customer_id"]``; leave it out to use the spine's split columns, else its declared key. |

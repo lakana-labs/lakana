@@ -830,12 +830,13 @@ def outcome_set(
     table with a key and a time, such as a prediction table: ``within="30d"`` takes the first
     outcome in the 30 days after each row's time, and ``at="target_date"`` takes the outcome
     whose time equals a spine column, such as the day a forecast row is for. The function's
-    parameter receives every spine row, plus ``<name>_at`` (the outcome's time, null for
-    none), ``<name>_<column>`` for each column in `columns`, and ``<name>_state``:
+    parameter receives every spine row plus the added columns, each named after `name`
+    (``"outcome"`` by default): ``outcome_at`` (the outcome's time, null for none),
+    ``outcome_reason`` for a column ``reason`` in `columns`, and ``outcome_state``:
 
     - ``open`` while the window (or the target time) plus `settle` has not passed at the run's
       time: an outcome may still come, so "nothing yet" is not "no";
-    - ``known`` once it has: in ``within`` mode a null ``<name>_at`` then means it did not
+    - ``known`` once it has: in ``within`` mode a null ``outcome_at`` then means it did not
       happen;
     - ``missing`` for a row without a time, and in ``at`` mode for a known row with no outcome
       row at its target time.
@@ -863,7 +864,8 @@ def outcome_set(
         The spine's column with each row's target time; the outcome row with exactly that time
         counts. Give `within` or `at`, not both.
     columns
-        The outcome table's columns to take, each added as ``<name>_<column>``; at most 32.
+        The outcome table's columns to take, each added after `name` (``outcome_reason`` for
+        ``reason``); at most 32.
     name
         The prefix of the added columns: 1 to 32 letters, digits and underscores.
     settle
