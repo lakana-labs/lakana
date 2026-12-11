@@ -813,7 +813,7 @@ def list_model_drift(
     principal: PrincipalRef = Depends(get_principal),
     service: MlModelService = Depends(get_model_service),
 ) -> ModelDriftPage:
-    """List a model's drift results, newest first.
+    """List a model's drift results, newest first; one run's by version, kind and column.
 
     Each scoring run judges every version it scored: each feature of a scoring set against the
     version's training data (kind `feature`), and each prediction column a scoring asset's

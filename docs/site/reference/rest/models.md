@@ -321,7 +321,7 @@ Answer fields: `ModelPointerMovePage`
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/drift`
 
-List a model's drift results, newest first
+List a model's drift results, newest first; one run's by version, kind and column
 
 Each scoring run judges every version it scored: each feature of a scoring set against the version's training data (kind `feature`), and each prediction column a scoring asset's `drift:` names against the version's first run or its previous one (kind `prediction`), per segment of `by:`. A result links the version, the run and the snapshots it judged; a fired one carries its alert. Whoever may read the model sees every result with its values, since a value a policy restricted for the training or scoring read was never stored; a table the caller may not read is not named. A task token sees no run identifiers and no alert.
 

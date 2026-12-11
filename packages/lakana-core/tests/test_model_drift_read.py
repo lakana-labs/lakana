@@ -282,6 +282,38 @@ def test_drift_is_listed_newest_first_and_filtered(
     )
 
 
+def test_the_results_of_one_run_are_listed_by_version_kind_and_column(
+    session: Session, artifacts: ArtifactService, principal: PrincipalRef
+) -> None:
+    first, second = versions(session, 1, 2)
+    stored = [
+        _stored(session, second, minutes=1, kind="prediction", column="p"),
+        _stored(session, second, minutes=1, column="tenure"),
+        _stored(session, first, minutes=1, kind="prediction", column="p"),
+        _stored(session, second, minutes=1, column="amount"),
+        _stored(session, first, minutes=1, column="tenure"),
+    ]
+    models = _models(session, artifacts)
+    listed: list[tuple[int, str, str]] = []
+    cursor = None
+    while True:
+        page = models.list_drift(
+            principal, _MODEL, DriftFilter(since=_SINCE), limit=1, cursor=cursor
+        )
+        listed += [(r.version, r.kind, r.column) for r in page.items]
+        if page.next_cursor is None:
+            break
+        cursor = page.next_cursor
+    assert len(listed) == len(stored)
+    assert listed == [
+        (1, "feature", "tenure"),
+        (1, "prediction", "p"),
+        (2, "feature", "amount"),
+        (2, "feature", "tenure"),
+        (2, "prediction", "p"),
+    ]
+
+
 def test_a_limit_outside_1_to_1000_or_a_foreign_cursor_is_refused(
     session: Session, artifacts: ArtifactService, principal: PrincipalRef
 ) -> None:
@@ -296,6 +328,7 @@ def test_a_limit_outside_1_to_1000_or_a_foreign_cursor_is_refused(
         encode_tuple_cursor("table_profiles", ("1", "x", "y")),
         encode_tuple_cursor("model_drift", ("not a time", "x")),
         encode_tuple_cursor("model_drift", ("x",)),
+        encode_tuple_cursor("model_drift", (NOW.isoformat(), "one", "feature", "a", "x")),
     ):
         with pytest.raises(ValidationError):
             models.list_drift(principal, _MODEL, DriftFilter(since=_SINCE), cursor=cursor)

@@ -671,6 +671,17 @@ lakana model drift list gold.churn_model --env dev --state fired
 ┏━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ state ┃ version ┃ pointer  ┃ kind       ┃ column      ┃ segment ┃ value    ┃ alert                                   ┃
 ┡━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━╇━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ fired │ 3       │ champion │ feature    │ tenure_days │         │ PSI 3.69 │ gold.churn_model version 3 (champion):  │
+│       │         │          │            │             │         │          │ feature tenure_days drifted from its    │
+│       │         │          │            │             │         │          │ training data: median 3,500, at         │
+│       │         │          │            │             │         │          │ training 348; middle 80 % 690–6,210, at │
+│       │         │          │            │             │         │          │ training 69.9–629 (PSI 3.69, alerts     │
+│       │         │          │            │             │         │          │ from 0.20; run                          │
+│       │         │          │            │             │         │          │ e255bb94-1b44-4e3a-9580-0682cc9f8420,   │
+│       │         │          │            │             │         │          │ 11 Dec 07:45 UTC); check what fills     │
+│       │         │          │            │             │         │          │ tenure_days upstream, or train a new    │
+│       │         │          │            │             │         │          │ version on recent data and move the     │
+│       │         │          │            │             │         │          │ pointer to it                           │
 │ fired │ 3       │ champion │ prediction │ churn_score │         │ PSI 0.91 │ gold.churn_model version 3 (champion):  │
 │       │         │          │            │             │         │          │ predictions in churn_score drifted from │
 │       │         │          │            │             │         │          │ its first run: median 0.0270436,        │
@@ -684,17 +695,6 @@ lakana model drift list gold.churn_model --env dev --state fired
 │       │         │          │            │             │         │          │ e255bb94-1b44-4e3a-9580-0682cc9f8420    │
 │       │         │          │            │             │         │          │ --kind feature` shows which features    │
 │       │         │          │            │             │         │          │ moved; train a new version if they did  │
-│ fired │ 3       │ champion │ feature    │ tenure_days │         │ PSI 3.69 │ gold.churn_model version 3 (champion):  │
-│       │         │          │            │             │         │          │ feature tenure_days drifted from its    │
-│       │         │          │            │             │         │          │ training data: median 3,500, at         │
-│       │         │          │            │             │         │          │ training 348; middle 80 % 690–6,210, at │
-│       │         │          │            │             │         │          │ training 69.9–629 (PSI 3.69, alerts     │
-│       │         │          │            │             │         │          │ from 0.20; run                          │
-│       │         │          │            │             │         │          │ e255bb94-1b44-4e3a-9580-0682cc9f8420,   │
-│       │         │          │            │             │         │          │ 11 Dec 07:45 UTC); check what fills     │
-│       │         │          │            │             │         │          │ tenure_days upstream, or train a new    │
-│       │         │          │            │             │         │          │ version on recent data and move the     │
-│       │         │          │            │             │         │          │ pointer to it                           │
 └───────┴─────────┴──────────┴────────────┴─────────────┴─────────┴──────────┴─────────────────────────────────────────┘
 ```
 

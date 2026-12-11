@@ -574,7 +574,7 @@ def list_model_drift(
     limit: int,
     cursor: str | None,
 ) -> tuple[list[MlDriftResult], str | None]:
-    """List a model's drift results, newest first.
+    """List a model's drift results, newest first; one run's by version, kind and column.
 
     Parameters
     ----------
@@ -613,29 +613,56 @@ def list_model_drift(
             query = query.where(column == value)
     if cursor is not None:
         try:
-            raw_at, raw_id = decode_tuple_cursor(MODEL_DRIFT_KIND, cursor)
-            after = (datetime.fromisoformat(raw_at), uuid.UUID(raw_id))
+            raw_at, raw_version, kind, column, raw_id = decode_tuple_cursor(
+                MODEL_DRIFT_KIND, cursor
+            )
+            at, version, row_id = (
+                datetime.fromisoformat(raw_at),
+                int(raw_version),
+                uuid.UUID(raw_id),
+            )
         except ValueError as exc:
             raise ValidationError(BAD_CURSOR) from exc
+        same_run = MlDriftResult.observed_at == at
         query = query.where(
             or_(
-                MlDriftResult.observed_at < after[0],
-                and_(MlDriftResult.observed_at == after[0], MlDriftResult.id < after[1]),
+                MlDriftResult.observed_at < at,
+                and_(same_run, MlDriftResult.version > version),
+                and_(same_run, MlDriftResult.version == version, MlDriftResult.kind > kind),
+                and_(
+                    same_run,
+                    MlDriftResult.version == version,
+                    MlDriftResult.kind == kind,
+                    or_(
+                        MlDriftResult.column_name > column,
+                        and_(MlDriftResult.column_name == column, MlDriftResult.id > row_id),
+                    ),
+                ),
             )
         )
-    rows = list(
-        session.scalars(
-            query.order_by(MlDriftResult.observed_at.desc(), MlDriftResult.id.desc()).limit(
-                limit + 1
-            )
-        )
+    # One run's results share their time; within it they follow version, kind and column, so a
+    # page reads the same on every call.
+    order = (
+        MlDriftResult.observed_at.desc(),
+        MlDriftResult.version,
+        MlDriftResult.kind,
+        MlDriftResult.column_name,
+        MlDriftResult.id,
     )
+    rows = list(session.scalars(query.order_by(*order).limit(limit + 1)))
     page = rows[:limit]
     next_cursor = None
     if len(rows) > limit:
         last = page[-1]
         next_cursor = encode_tuple_cursor(
-            MODEL_DRIFT_KIND, (last.observed_at.isoformat(), str(last.id))
+            MODEL_DRIFT_KIND,
+            (
+                last.observed_at.isoformat(),
+                str(last.version),
+                last.kind,
+                last.column_name,
+                str(last.id),
+            ),
         )
     return page, next_cursor
 
