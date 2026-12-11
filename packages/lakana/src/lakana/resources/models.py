@@ -472,16 +472,30 @@ class ModelVersions:
         lakana.errors.InvalidResponse
             If the server's answer is not what a Lakana server sends.
         """
+        response = self._version_request(
+            "models.versions.get", environment, qualified_name, version
+        )
+        return model_version_from_json(_object(response, "a model version"))
+
+    def _version_request(
+        self, route: str, environment: str, qualified_name: str, version: int | None
+    ) -> object:
+        """Ask for one version, or for the current one when `version` is `None`.
+
+        Returns
+        -------
+        object
+            The server's answer, not yet checked.
+        """
         if version is not None:
             _require_version(version)
-        response = self._transport.request(
-            ROUTES["models.versions.get"],
+        return self._transport.request(
+            ROUTES[route],
             path_params={
                 **self._artifacts._path_params(environment, qualified_name),
                 "version": "current" if version is None else str(version),
             },
         )
-        return model_version_from_json(_object(response, "a model version"))
 
     def profile(
         self, environment: str, qualified_name: str, *, version: int | None = None
@@ -510,22 +524,10 @@ class ModelVersions:
         Raises
         ------
         lakana.errors.ValidationError
-            If `version` is not a positive integer.
-        lakana.errors.PermissionDenied
-            If you may not read the name.
-        lakana.errors.NotFound
-            If the model, or the version, does not exist, or the model has no version yet.
-        lakana.errors.InvalidResponse
-            If the server's answer is not what a Lakana server sends.
+            As `get` does; so do `PermissionDenied`, `NotFound` and `InvalidResponse`.
         """
-        if version is not None:
-            _require_version(version)
-        response = self._transport.request(
-            ROUTES["models.versions.profile"],
-            path_params={
-                **self._artifacts._path_params(environment, qualified_name),
-                "version": "current" if version is None else str(version),
-            },
+        response = self._version_request(
+            "models.versions.profile", environment, qualified_name, version
         )
         return model_profile_from_json(_object(response, "a model version's training profile"))
 

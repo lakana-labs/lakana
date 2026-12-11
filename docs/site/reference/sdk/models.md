@@ -177,10 +177,7 @@ Returns: `ModelProfile`. The profile, one entry per profiled training set; `stat
 
 | Error | When |
 |---|---|
-| `lakana.ValidationError` | If `version` is not a positive integer. |
-| `lakana.PermissionDenied` | If you may not read the name. |
-| `lakana.NotFound` | If the model, or the version, does not exist, or the model has no version yet. |
-| `lakana.InvalidResponse` | If the server's answer is not what a Lakana server sends. |
+| `lakana.ValidationError` | As `get` does; so do `PermissionDenied`, `NotFound` and `InvalidResponse`. |
 
 ## `client.models.pointers`
 

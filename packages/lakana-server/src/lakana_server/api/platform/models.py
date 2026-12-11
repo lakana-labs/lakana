@@ -924,12 +924,8 @@ def get_model_version_profile(
     those snapshots, and every scoring run's features are judged against it. Whoever may read
     the model sees it whole: a feature from a table a row filter or column mask restricted for
     the training read is profiled as counts only (`counts_only`), with no value. A version
-    trained before profiles were kept answers `state: none`.
-
-    `version` is a positive number or `current` (the highest live model version). Needs
-    `READ_TABLE` on the name. Answers 403 with one text whether or not the model or version
-    exists, 404 when the caller may read the name and the model or version is absent, and 422
-    for a version that is not a bounded positive number or `current`.
+    trained before profiles were kept answers `state: none`. Reading it needs what reading the
+    version needs, and the answers are the same: `GET .../versions/{version}`.
 
     Parameters
     ----------
@@ -940,7 +936,7 @@ def get_model_version_profile(
     name
         Model name.
     version
-        A positive number, or ``current``.
+        The version's number, or ``current`` for the highest live one.
     principal
         The authenticated caller.
     service
@@ -954,11 +950,8 @@ def get_model_version_profile(
     Raises
     ------
     lakana_core.errors.ValidationError
-        Mapped to 422, if the version is not a bounded positive number or ``current``.
-    lakana_core.errors.PermissionDenied
-        Mapped to 403, with one text whether or not the model or the version exists.
-    lakana_core.errors.NotFoundError
-        Mapped to 404, if the caller may read the name and the model or version is absent.
+        Mapped to 422, as for the version itself; so are `PermissionDenied` (403) and
+        `NotFoundError` (404).
     """
     number = parse_version(version, allow_current=True)
     return profile_out(service.training_profile(principal, artifact_ref(env, path, name), number))

@@ -26,7 +26,6 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import ColumnElement, Select, and_, func, or_, select, tuple_
 from sqlalchemy.orm import Session
 
-from lakana_core.drift.alerts import DriftSubject, stored_drift_alert, value_free_drift_alert
 from lakana_core.drift.profile import ColumnProfile, Profile, parse_profile
 from lakana_core.drift.queue import DONE, DUE, FAILED, TABLE, TRAINING
 from lakana_core.errors import NotFoundError, ValidationError
@@ -641,49 +640,10 @@ def list_model_drift(
     return page, next_cursor
 
 
-def _alert(row: MlDriftResult, *, model: str, environment: str) -> str | None:
-    """Write the alert of a fired result, as its ``drift`` message would with the values.
-
-    Parameters
-    ----------
-    row
-        The result.
-    model
-        The model's dotted name.
-    environment
-        Its environment's name.
-
-    Returns
-    -------
-    str or None
-        The alert; the value-free one when the stored values cannot be read; `None` unless the
-        result fired.
-    """
-    if row.state != "fired":
-        return None
-    band = row.band if isinstance(row.band, dict) else {}
-    subject = DriftSubject(
-        environment=environment,
-        observed_at=row.observed_at,
-        reference=str(band.get("reference") or "first_run"),
-        model=model,
-        version=row.version,
-        pointer=row.pointer,
-        kind=row.kind,
-        segment=row.segment,
-        run_id=str(row.run_id),
-    )
-    try:
-        return stored_drift_alert(subject, row.column_name, row.observed or {}, band)
-    except (KeyError, TypeError, ValueError):
-        return value_free_drift_alert(subject, row.column_name)
-
-
 def model_drift_view(
     row: MlDriftResult,
     *,
-    model: str,
-    environment: str,
+    alert: str | None,
     table: str | None,
     readable: Collection[str],
     withhold_run: bool = False,
@@ -694,10 +654,8 @@ def model_drift_view(
     ----------
     row
         The result.
-    model
-        The model's dotted name, for the alert.
-    environment
-        Its environment's name, for the alert.
+    alert
+        The alert of a fired result, `None` for any other.
     table
         The scoring asset's table, already left out when the reader may not read it.
     readable
@@ -725,7 +683,7 @@ def model_drift_view(
         measure=measure if isinstance(measure, str) else None,
         observed=observed,
         band=row.band if isinstance(row.band, dict) else None,
-        alert=None if withhold_run else _alert(row, model=model, environment=environment),
+        alert=None if withhold_run else alert,
         table=table,
         scoring_set=row.scoring_set,
         snapshots={

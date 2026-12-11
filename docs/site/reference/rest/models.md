@@ -365,9 +365,7 @@ Answer fields: `ModelDriftPage`
 
 Show a model version's training profile: what its features held when it was trained
 
-The worker profiles each training set right after the training run, at the snapshots the run read, as the run's principal; the profile is frozen with the version, so it outlives those snapshots, and every scoring run's features are judged against it. Whoever may read the model sees it whole: a feature from a table a row filter or column mask restricted for the training read is profiled as counts only (`counts_only`), with no value. A version trained before profiles were kept answers `state: none`.
-
-`version` is a positive number or `current` (the highest live model version). Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model or version exists, 404 when the caller may read the name and the model or version is absent, and 422 for a version that is not a bounded positive number or `current`.
+The worker profiles each training set right after the training run, at the snapshots the run read, as the run's principal; the profile is frozen with the version, so it outlives those snapshots, and every scoring run's features are judged against it. Whoever may read the model sees it whole: a feature from a table a row filter or column mask restricted for the training read is profiled as counts only (`counts_only`), with no value. A version trained before profiles were kept answers `state: none`. Reading it needs what reading the version needs, and the answers are the same: `GET .../versions/{version}`.
 
 Parameters:
 
@@ -376,7 +374,7 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Model name. |
-| `version` | path | yes | text | A positive number, or ``current``. |
+| `version` | path | yes | text | The version's number, or ``current`` for the highest live one. |
 
 Answers:
 
