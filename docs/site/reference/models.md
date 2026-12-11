@@ -851,8 +851,9 @@ a version stored before training profiles were kept.
 Whoever may read the model sees every result and the training profile with their values: a value
 a policy restricted for the training or scoring read was never stored. As in a version's record,
 a table you may not read is not named: the scoring asset's `table` is then `null`, and its
-snapshot is left out of `snapshots`. A task token sees no `run_id` and no `alert`, which names
-the run, and may not filter by `run_id` (403).
+snapshot is left out of `snapshots`. Only the name is hidden: a `prediction` result's `observed`,
+`band` and `segment` still summarise that table's rows. A task token sees no `run_id` and no
+`alert`, which names the run, and may not filter by `run_id` (403).
 
 **Messages.** A fired result is sent as the event `drift` to the `notify:` of every job whose
 selection holds the scoring asset ([Get told when a job fails](../how-to/get-told-when-a-job-fails.md#when-a-message-is-sent)),
