@@ -370,3 +370,49 @@ Yield every change of an A/B test, newest first, fetching pages as needed.
 | `page_size` | `int` | `100` | Changes per request (1 to 1,000). |
 
 Returns: `Iterator of AbTestHistoryEntry`. Each change, once.
+
+## `client.models.ab_tests.runs`
+
+Each method takes the environment, the model's name, then the test's.
+
+The group sizes of each scoring run of a model's A/B test.
+
+### `client.models.ab_tests.runs.list`
+
+Signature: `client.models.ab_tests.runs.list(environment: str, qualified_name: str, test: str, *, limit: int | None = None, cursor: str | None = None) -> AbTestRunPage`
+
+List one page of a test's group sizes, newest recorded first.
+
+One item is one arm of one scoring run in one prediction table. `iter` walks every page.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | The model, dot-joined ``"namespace.name"``. |
+| `test` | `str` | required | The test's name, such as ``"retention_jan"``. |
+| `limit` | `int | None` | `None` | Most items returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
+
+Returns: `AbTestRunPage`. The sizes of the prediction tables you may read, the cursor of the next page (`None` on the last), and how many tables you may not read (`hidden_tables`).
+
+| Error | When |
+|---|---|
+| `lakana.PermissionDenied` | Without read access to the model (the same whether it exists or not). |
+| `lakana.NotFound` | When the name is no model's, or no test of that name ever ran on it (`code` ``ab_test_not_found``). |
+| `lakana.ValidationError` | For a `cursor` the server did not issue. |
+| `lakana.InvalidResponse` | When the answer is not a page of sizes as a Lakana server sends it. |
+
+### `client.models.ab_tests.runs.iter`
+
+Signature: `client.models.ab_tests.runs.iter(environment: str, qualified_name: str, test: str, *, page_size: int = 100) -> Iterator[AbTestRun]`
+
+Yield every group size of a test, newest recorded first, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | The model, dot-joined ``"namespace.name"``. |
+| `test` | `str` | required | The test's name. |
+| `page_size` | `int` | `100` | Items per request (1 to 1,000). |
+
+Returns: `Iterator of AbTestRun`. Each size, once.

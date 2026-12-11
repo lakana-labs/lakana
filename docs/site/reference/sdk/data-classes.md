@@ -81,6 +81,31 @@ The page is iterable and sized over its items; `client.models.ab_tests.iter` wal
 | `items` | `list[AbTest]` | The tests on this page. |
 | `next_cursor` | `str | None` | Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page. |
 
+## `AbTestRun`
+
+The size of one arm of one scoring run of an A/B test, in one prediction table.
+
+| Field | Type | Description |
+|---|---|---|
+| `run_id` | `str | None` | The run; `None` for a task token. |
+| `recorded_at` | `str` | When the worker recorded it, ISO 8601. |
+| `table` | `str` | The prediction table's dotted name. |
+| `arm` | `str` | The arm's pointer. |
+| `entities` | `int` | The distinct keys of the arm's acted-on rows. |
+| `rows` | `int` | The arm's acted-on rows. |
+
+## `AbTestRunPage`
+
+One page of the group sizes of an A/B test's scoring runs, newest recorded first.
+
+The page is iterable and sized over its items; `client.models.ab_tests.runs.iter` walks every page.
+
+| Field | Type | Description |
+|---|---|---|
+| `items` | `list[AbTestRun]` | The sizes on this page. |
+| `next_cursor` | `str | None` | Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page. |
+| `hidden_tables` | `int` | How many prediction tables of the test you may not read: their rows are left out of every page. |
+
 ## `AbTestSizes`
 
 The group sizes of the newest scoring run of an A/B test that you may see.

@@ -760,6 +760,36 @@ the table gives the same numbers; what an entity did afterwards is for your own 
 say ([Comparing versions](#comparing-versions)). To count each entity once, a run keeps the
 distinct keys it acted on in memory until it ends, also in batched mode.
 
+### Reading a model's A/B tests
+
+Anyone who may read the model reads its tests, their history and their group sizes:
+
+| Command | What it shows |
+|---|---|
+| `lakana model ab-test list gold.churn_model --env prod` | Each test, the newest started first: `running` or `ended`, its arms and shares, and when, by which commit and by whom it first started. `--status running` or `--status ended` lists only those. |
+| `lakana model ab-test show gold.churn_model retention_jan --env prod` | One test, with the group sizes of its newest scoring run: per prediction table and arm, the distinct entities and the rows it acted on. |
+| `lakana model ab-test history gold.churn_model retention_jan --env prod` | Every change, newest first: when, `change` (`started`, `share_changed`, `ended`, `resumed`), the arms before and after, the share of entities that changed group, the commit and who. |
+| `lakana model ab-test run list gold.churn_model retention_jan --env prod` | The group sizes of every scoring run, newest recorded first: one line per run, prediction table and arm. |
+
+`lakana model show` adds a line for the test that runs, such as
+`A/B test: retention_jan runs, challenger 10%, since 2026-12-07T12:00:00Z.`
+
+A test is every period of one name on the model in the environment, so widening it or resuming
+it keeps the test, and its start is the first deploy that started it. Shares are written in
+hundredths of a percent in JSON (`{"challenger": 1000}` is 10 %), as in a deploy's answer.
+
+**Group sizes follow the prediction tables.** The sizes of a run name its prediction table, so
+you see them only for the tables you may read: the rest are left out, without their names, and
+`hidden_tables` says how many there are. A test whose every table you may not read shows no
+sizes (`sizes` is `null`). A task token sees no one who deployed and no run identifiers, as for
+pointers.
+
+A test that never ran on the model in the environment answers 404 with the code
+`ab_test_not_found`:
+
+``gold.churn_model has no A/B test `spring` in prod; `lakana model ab-test list gold.churn_model
+--env prod` lists its tests.``
+
 ## Comparing versions
 
 Lakana gives the comparison; a person decides on a promotion. The comparison is data in your own
@@ -1146,6 +1176,7 @@ json` error shows it too, and the SDK's exceptions have it as `code`. The model'
 | `model_feature_columns_unknown` | 409 | The columns a feature table had at the read cannot be found. |
 | `model_version_pointed` | 409 | A version deleted by hand is the one a [pointer](#pointers) names. |
 | `model_pointer_not_found` | 404 | A [pointer](#pointers) read by name does not stand in the environment, or (for its history) never stood there. |
+| `ab_test_not_found` | 404 | No [A/B test](#reading-a-models-ab-tests) of that name ever ran on the model in the environment. |
 
 Any other refusal has the default code of its kind, such as `not_found`, `permission_denied`,
 `invalid` or, for a request that does not fit the route (a `limit` above 1,000),
@@ -1153,7 +1184,7 @@ Any other refusal has the default code of its kind, such as `not_found`, `permis
 
 ## REST
 
-Eight routes under `/api/v1/environments/{env}`. `{path}` is the namespace and `{name}` the model.
+Twelve routes under `/api/v1/environments/{env}`. `{path}` is the namespace and `{name}` the model.
 The file's begin, blobs and download are the [artifact routes](artifacts.md#rest).
 
 | Method and path | Action | Required permission |
@@ -1166,6 +1197,10 @@ The file's begin, blobs and download are the [artifact routes](artifacts.md#rest
 | `GET /namespaces/{path}/models/{name}/pointers` (optional `limit`, `cursor` queries) | List the [pointers](#pointers) that stand, by name: `{items: [{pointer, version, set_at, commit_sha, deployed_by, project_version_id}], next_cursor}`. `limit` is 1 to 1,000 (default 100). | `READ_TABLE` |
 | `GET /namespaces/{path}/models/{name}/pointers/{pointer}` | Show one pointer as the list does, plus `version_record`: the version it names, with its files and record, without features. 404 `model_pointer_not_found` when it does not stand. | `READ_TABLE` |
 | `GET /namespaces/{path}/models/{name}/pointers/{pointer}/history` (optional `limit`, `cursor` queries) | Every move of one pointer, newest first: `{items: [{pointer, from, to, change, at, commit_sha, deployed_by, project_version_id}], next_cursor}`. `change` is `set`, `moved`, `claimed` or `removed`, an open list as in a deploy's `pointer_moves`. 404 `model_pointer_not_found` when it never stood. | `READ_TABLE` |
+| `GET /namespaces/{path}/models/{name}/ab-tests` (optional `status`, `limit`, `cursor` queries) | The model's [A/B tests](#reading-a-models-ab-tests), the newest started first: `{items: [{name, status, arms, started_at, started_commit, started_by, ended_at, sizes, hidden_tables}], next_cursor}`. `status` is `running` or `ended` (an open list); `sizes` is `{run_id, recorded_at, arms: [{arm, table, entities, rows}]}` of the newest run you may see, or `null`. | `READ_TABLE`; sizes need `READ_TABLE` on their table |
+| `GET /namespaces/{path}/models/{name}/ab-tests/{test}` | One test, as the list shows it. 404 `ab_test_not_found` when it never ran. | `READ_TABLE` |
+| `GET /namespaces/{path}/models/{name}/ab-tests/{test}/history` (optional `limit`, `cursor` queries) | Every change, newest first: `{items: [{change, before, after, moved_share, at, commit_sha, deployed_by}], next_cursor}`, the fields of a deploy's `ab_test_changes`. | `READ_TABLE` |
+| `GET /namespaces/{path}/models/{name}/ab-tests/{test}/runs` (optional `limit`, `cursor` queries) | The group sizes of every scoring run, newest recorded first: `{items: [{run_id, recorded_at, table, arm, entities, rows}], next_cursor, hidden_tables}`. | `READ_TABLE`; each item needs `READ_TABLE` on its table |
 
 A version has every field of an artifact version, the fields of [What a version
 records](#what-a-version-records), and `tracked` ([Params and metrics in
@@ -1179,7 +1214,7 @@ name it (`["champion"]`); both are empty when none stands. `deployed_by` is a pr
 
 ## SDK
 
-`client.models`, `client.models.versions` and `client.models.pointers`, in the Python SDK. Every method takes the
+`client.models`, `client.models.versions`, `client.models.pointers` and `client.models.ab_tests`, in the Python SDK. Every method takes the
 environment first, then the model's name; every optional argument is a keyword:
 
 | Method | What it does |
@@ -1195,6 +1230,10 @@ environment first, then the model's name; every optional argument is a keyword:
 | `models.pointers.get(environment, qualified_name, pointer)` | One pointer, as `ModelPointer` with `version_record`, the `ModelVersion` it names (without features). |
 | `models.pointers.history(environment, qualified_name, pointer, *, limit=None, cursor=None)` | One page of the moves of a pointer, newest first: a `ModelPointerMovePage` of `ModelPointerMove` (`from_version`, `to_version`, `change`, `at`, `commit_sha`, `deployed_by`, `project_version_id`). A `change` the SDK does not know is kept as text. |
 | `models.pointers.iter_history(environment, qualified_name, pointer, *, page_size=100)` | Every move, newest first, page after page. |
+| `models.ab_tests.list(environment, qualified_name, *, status=None, limit=None, cursor=None)` / `.iter(...)` | One page of the model's [A/B tests](#reading-a-models-ab-tests), the newest started first: an `AbTestPage` of `AbTest`; `iter` walks every page. |
+| `models.ab_tests.get(environment, qualified_name, test)` | One test, as `AbTest`, with `sizes` (`AbTestSizes`) and `hidden_tables`. |
+| `models.ab_tests.history(environment, qualified_name, test, *, limit=None, cursor=None)` / `.iter_history(...)` | One page of the test's changes, newest first: an `AbTestHistoryPage` of `AbTestHistoryEntry`. |
+| `models.ab_tests.runs.list(environment, qualified_name, test, *, limit=None, cursor=None)` / `.iter(...)` | One page of group sizes, newest recorded first: an `AbTestRunPage` of `AbTestRun`, with `hidden_tables`. |
 | `models.store(environment, qualified_name, path, *, record, sources=None)` | Store a model file with its record. Only the task harness of a model asset calls it; anyone else is refused. When the commit answers `tracked: false`, it sends the same commit once more. |
 
 A `ModelVersion` has `artifact` (the `ArtifactVersion`, with its files and run), `version`,
