@@ -10,5 +10,5 @@ columns:
 SELECT
   customer_id,
   DATE '2026-02-01' AS as_of,
-  (n * 37 % 700 < 200 AND n * 11 % 12 < 4) OR n % 17 = 0 AS churned
+  (n * 37 % 700 < 200 AND n * 11 % 13 < 4) OR n % 17 = 0 AS churned
 FROM silver.customers

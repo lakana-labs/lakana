@@ -10,6 +10,7 @@ from lakana import asset
         "rows": lakana.scoring_set(spine="gold.churn_holdout", model="model", time="as_of"),
     },
     predictions=lakana.prediction_columns(),
+    drift={"columns": ["churn_score"]},
 )
 def churn_holdout_scores(model: lakana.Model, rows: pl.DataFrame) -> pl.DataFrame:
     """Each held-out customer's churn score, by the champion and by the challenger in shadow."""

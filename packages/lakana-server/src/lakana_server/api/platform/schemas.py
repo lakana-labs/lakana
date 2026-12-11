@@ -7369,6 +7369,206 @@ class ModelInputOut(BaseModel):
     version: int | None
 
 
+DRIFT_RESULT_STATES = ("ok", "fired", "no_history", "no_metrics")
+"""The states of a model drift result (`lakana_core.drift.read.RESULT_STATES`); an open list."""
+
+DRIFT_KINDS = ("feature", "prediction")
+"""The kinds of a model drift result (`lakana_core.drift.model_drift.KINDS`); an open list."""
+
+DRIFT_MEASURES = ("psi", "null_rate")
+"""The measures a drift result judged; an open list."""
+
+DRIFT_REASONS = (
+    "error",
+    "no_training_profile",
+    "not_finite",
+    "not_read",
+    "retyped",
+    "too_few_rows",
+    "too_many_segments",
+    "unreadable",
+)
+"""Why a model drift result holds no values (`observed.reason`); an open list."""
+
+MODEL_PROFILE_STATES = ("ready", "due", "failed", "none")
+"""The states of a model version's training profile (`lakana_core.drift.read.PROFILE_STATES`); an
+open list."""
+
+_DriftObserved = Annotated[
+    dict[str, Any],
+    Field(
+        json_schema_extra={
+            "properties": {
+                "reason": {
+                    "type": "string",
+                    "enum": list(DRIFT_REASONS),
+                    "description": (
+                        "Why the result holds no values, with state no_metrics; an open list: "
+                        "keep a value you do not know."
+                    ),
+                }
+            }
+        }
+    ),
+]
+"""What a drift result observed; `reason` declares its open list of values."""
+
+
+class ModelDriftSummaryOut(BaseModel):
+    """How a model version's newest scoring run compared, in one line.
+
+    Parameters
+    ----------
+    state
+        The state of the run's results that most needs a look: ``fired``, ``no_metrics``,
+        ``no_history`` or ``ok``; an open list.
+    fired
+        How many of its columns fired (a column fired in several segments counts once).
+    checked_at
+        When its newest result was judged.
+    run_id
+        The scoring run; `null` for a task token.
+    """
+
+    state: str = Field(json_schema_extra={"enum": list(DRIFT_RESULT_STATES)})
+    fired: int
+    checked_at: datetime
+    run_id: str | None
+
+
+class ModelDriftOut(BaseModel):
+    """How one column of a model version's scoring run compared with what it is judged against.
+
+    A ``feature`` result compares a feature of a scoring set with the version's training data;
+    a ``prediction`` result compares a prediction column of a scoring asset that declares
+    `drift:` with the version's first run (or its previous one, ``reference: previous``), per
+    segment of ``by:``.
+
+    Parameters
+    ----------
+    id
+        The result's id.
+    version
+        The model version judged.
+    pointer
+        The pointer the run scored the version through (``champion``), when it recorded one.
+    run_id
+        The scoring run; `null` for a task token.
+    kind
+        ``feature`` or ``prediction``; an open list.
+    column
+        The feature or the prediction column.
+    segment
+        The segment's values of a prediction column split by ``by:`` (``{"horizon": 3}``);
+        `null` without ``by:``.
+    state
+        ``ok``, ``fired``, ``no_history`` (a version's first run) or ``no_metrics`` (with
+        ``observed.reason``); an open list.
+    measure
+        The measure that fired, else the one judged: ``psi`` or ``null_rate``; `null` when
+        nothing was judged. An open list.
+    observed
+        The new values: the measure, the PSI, the null rate, the counts and, when the values
+        were judged, the median and the 10th and 90th percentile, or the most common value and
+        its share. With state ``no_metrics``, ``reason`` says why (an open list).
+    band
+        The usual values and the thresholds, with ``reference`` (``training``, ``first_run`` or
+        ``previous``); `null` when nothing was compared.
+    alert
+        For a fired result: the new value, the usual value, the measure, where and the next
+        step; `null` otherwise, and for a task token.
+    table
+        The table the scoring asset writes; `null` when it writes none or you may not read it.
+    scoring_set
+        The scoring set's parameter of a ``feature`` result; `null` for a ``prediction`` one.
+    snapshots
+        The snapshot of each table the scoring read or the prediction write used, of the tables
+        you may read.
+    observed_at
+        When it was judged.
+    """
+
+    id: str
+    version: int
+    pointer: str | None
+    run_id: str | None
+    kind: str = Field(json_schema_extra={"enum": list(DRIFT_KINDS)})
+    column: str
+    segment: dict[str, Any] | None
+    state: str = Field(json_schema_extra={"enum": list(DRIFT_RESULT_STATES)})
+    measure: Annotated[str, Field(json_schema_extra={"enum": list(DRIFT_MEASURES)})] | None
+    observed: _DriftObserved | None
+    band: dict[str, Any] | None
+    alert: str | None
+    table: str | None
+    scoring_set: str | None
+    snapshots: dict[str, int | None]
+    observed_at: datetime
+
+
+class ModelDriftPage(BaseModel):
+    """One page of a model's drift results, newest first.
+
+    Parameters
+    ----------
+    items
+        The results on this page.
+    next_cursor
+        Pass back as `?cursor=` to fetch the next page; `None` on the last page.
+    """
+
+    items: list[ModelDriftOut]
+    next_cursor: str | None
+
+
+class ModelTrainingProfileOut(BaseModel):
+    """The profile of one training set of a model version.
+
+    Parameters
+    ----------
+    parameter
+        The training set's parameter.
+    rows
+        The rows profiled; `null` when the stored profile cannot be read.
+    sampled
+        The rows the values come from (at most 1,000,000); `null` when every row was read.
+    columns
+        The features; a feature from a table a policy restricted for the training read is
+        ``counts_only``: its rows and nulls, no value.
+    """
+
+    parameter: str
+    rows: int | None
+    sampled: int | None
+    columns: list[ColumnProfileOut]
+
+
+class ModelProfileOut(BaseModel):
+    """A model version's training profile: what its features held when it was trained.
+
+    Frozen when the version is stored, so it outlives the snapshots it was read at; every
+    scoring run's features are judged against it.
+
+    Parameters
+    ----------
+    version
+        The version.
+    state
+        ``ready`` once a training set is profiled and none is still due, ``due`` while one is,
+        ``failed`` when every one failed, ``none`` for a version trained before profiles were
+        kept; an open list.
+    profiled_at
+        When the newest training set was profiled; `null` before.
+    training_sets
+        The profiled training sets, by parameter.
+    """
+
+    version: int
+    state: str = Field(json_schema_extra={"enum": list(MODEL_PROFILE_STATES)})
+    profiled_at: datetime | None
+    training_sets: list[ModelTrainingProfileOut]
+
+
 class ModelVersionOut(ArtifactVersionOut):
     """One model version: the artifact version with its training record.
 
@@ -7409,6 +7609,9 @@ class ModelVersionOut(ArtifactVersionOut):
         are never written.
     pointers
         The pointers that name this version now, by name; empty when none does.
+    drift
+        How the version's newest scoring run compared with its training data and its earlier
+        runs; `null` before it was scored, and in a commit's answer.
     """
 
     format: str
@@ -7426,6 +7629,7 @@ class ModelVersionOut(ArtifactVersionOut):
     metrics: dict[str, float] = Field(default_factory=dict)
     tracked: bool | None = None
     pointers: list[str] = Field(default_factory=list)
+    drift: ModelDriftSummaryOut | None = None
 
 
 class ModelVersionPage(BaseModel):

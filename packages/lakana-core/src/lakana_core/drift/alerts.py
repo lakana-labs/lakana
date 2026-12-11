@@ -15,6 +15,8 @@ from lakana_core.catalog.health_signals import _bound_text, _percent
 from lakana_core.drift.measures import NULL_RATE_SHIFT, Judgement, _shifted
 from lakana_core.drift.profile import ColumnProfile
 from lakana_core.identifiers import shown
+from lakana_core.models import MlDriftResult
+from lakana_core.projects.drift import FIRST_RUN
 
 _DASH = "\N{EN DASH}"
 _TABLE_STEP = "check the source for changed units, meaning or mix of {column}"
@@ -392,3 +394,44 @@ def value_free_drift_alert(subject: DriftSubject, column: str) -> str:
         f"{_model_command(subject, kind)} shows the usual and new values to readers who may see "
         f"them; {_next_step(subject, column)}"
     )
+
+
+def model_result_alert(
+    result: MlDriftResult, *, model: str, environment: str, with_values: bool = True
+) -> str:
+    """Write the alert of a model's fired drift result, as its message and the read route show it.
+
+    Parameters
+    ----------
+    result
+        The stored result.
+    model
+        The model's dotted name.
+    environment
+        Its environment's name.
+    with_values
+        Name the new and the usual values; `False` writes the value-free alert.
+
+    Returns
+    -------
+    str
+        The alert; the value-free one as well when the stored values cannot be read.
+    """
+    band = result.band if isinstance(result.band, dict) else {}
+    subject = DriftSubject(
+        environment=environment,
+        observed_at=result.observed_at,
+        reference=str(band.get("reference") or FIRST_RUN),
+        model=model,
+        version=result.version,
+        pointer=result.pointer,
+        kind=result.kind,
+        segment=result.segment,
+        run_id=str(result.run_id),
+    )
+    if with_values:
+        try:
+            return stored_drift_alert(subject, result.column_name, result.observed or {}, band)
+        except (KeyError, TypeError, ValueError):
+            pass
+    return value_free_drift_alert(subject, result.column_name)

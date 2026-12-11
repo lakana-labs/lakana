@@ -13,6 +13,7 @@ from lakana.cli import _output
 from lakana.cli._paging import CURSOR, PAGE_LIMIT, more_results
 from lakana.cli._state import CliState, resolve_environment, state_of
 from lakana.cli.model_ab_tests import ab_test_app, running_line
+from lakana.cli.model_drift import drift_app, profile_app, summary_line
 
 model_app = typer.Typer(
     help=(
@@ -34,6 +35,8 @@ pointer_app = typer.Typer(
     no_args_is_help=True,
 )
 model_app.add_typer(pointer_app, name="pointer")
+model_app.add_typer(drift_app, name="drift")
+model_app.add_typer(profile_app, name="profile")
 model_app.add_typer(ab_test_app, name="ab-test")
 
 _ENV = Annotated[str | None, typer.Option("--env", help="Environment (default: the profile's).")]
@@ -343,6 +346,8 @@ class _VersionPanel:
         Its metrics, as ``name=value``.
     restricted
         The tables a row filter or column mask applied to while it was trained.
+    drift
+        How its newest scoring run compared with its training data and earlier runs.
     commit_sha
         The commit of the project that trained it.
     run_id
@@ -362,6 +367,7 @@ class _VersionPanel:
     params: str
     metrics: str
     restricted: str
+    drift: str
     commit_sha: str | None
     run_id: str | None
     deleted_at: str | None
@@ -400,6 +406,7 @@ def _panel(version: ModelVersion) -> _VersionPanel:
         ", ".join(f"{key}={value}" for key, value in sorted(version.params.items())),
         ", ".join(f"{key}={value:g}" for key, value in sorted(version.metrics.items())),
         ", ".join(version.restricted),
+        summary_line(version.drift),
         version.artifact.commit_sha,
         version.artifact.run_id,
         version.artifact.deleted_at,
@@ -419,7 +426,8 @@ def show_version(
     """Show one version of model NAME (namespace.name) with what it was trained on.
 
     Shows its features in the order the model takes them, its training sets, params, metrics,
-    the commit and the run that trained it, and whether loading it runs code. A table you may
+    how its newest scoring run drifted (`lakana model drift list` gives the details), the
+    commit and the run that trained it, and whether loading it runs code. A table you may
     not read is not named. `--output json` gives the whole record, with each input's snapshots.
 
     Parameters

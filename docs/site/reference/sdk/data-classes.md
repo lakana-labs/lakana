@@ -561,7 +561,7 @@ One page of column masks, newest first.
 
 ## `ColumnProfile`
 
-One column of a table's profile, as you may see it.
+One column of a table's profile, or of a model version's training profile, as you see it.
 
 | Field | Type | Description |
 |---|---|---|
@@ -1510,6 +1510,53 @@ Read-only attribute: `tuple[str, ...]`
 
 Name the features in order.
 
+## `ModelDriftPage`
+
+One page of a model's drift results, newest first.
+
+The page is iterable and sized over its items; `client.models.drift.iter` walks every page.
+
+| Field | Type | Description |
+|---|---|---|
+| `items` | `list[ModelDriftResult]` | The results on this page. |
+| `next_cursor` | `str | None` | Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page. |
+
+## `ModelDriftResult`
+
+How one column of a model version's scoring run compared with what it is judged against.
+
+A ``feature`` result compares a feature of a scoring set with the version's training data; a ``prediction`` result compares a prediction column with the version's first run, or its previous one, per segment.
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | `str` | The result's id. |
+| `version` | `int` | The model version judged. |
+| `pointer` | `str | None` | The pointer the run scored the version through (``champion``), when it recorded one. |
+| `run_id` | `str | None` | The scoring run; `None` for a task token. |
+| `kind` | `str` | ``feature`` or ``prediction``; a value a newer server adds is kept as it is sent. |
+| `column` | `str` | The feature or the prediction column. |
+| `segment` | `dict[str, Any] | None` | The segment's values of a prediction column split by ``by:`` (``{"horizon": 3}``). |
+| `state` | `str` | ``ok``, ``fired``, ``no_history`` or ``no_metrics`` (with ``observed["reason"]``); a value a newer server adds is kept as it is sent. |
+| `measure` | `str | None` | The measure that fired, else the one judged: ``psi`` or ``null_rate``; `None` when nothing was judged. |
+| `observed` | `dict[str, Any] | None` | The new values: the measure, the PSI, the null rate, the counts and the median or the most common value; with ``no_metrics``, ``reason``. |
+| `band` | `dict[str, Any] | None` | The usual values and the thresholds, with ``reference``. |
+| `alert` | `str | None` | For a fired result: the new value, the usual value, the measure, where and the next step; `None` otherwise, and for a task token. |
+| `table` | `str | None` | The table the scoring asset writes; `None` when it writes none or you may not read it. |
+| `scoring_set` | `str | None` | The scoring set's parameter of a ``feature`` result. |
+| `snapshots` | `dict[str, int | None]` | The snapshot of each table the scoring read or the prediction write used, of the tables you may read. |
+| `observed_at` | `datetime` | When it was judged. |
+
+## `ModelDriftSummary`
+
+How a model version's newest scoring run compared, in one line.
+
+| Field | Type | Description |
+|---|---|---|
+| `state` | `str` | The state of the run's results that most needs a look: ``fired``, ``no_metrics``, ``no_history`` or ``ok``; a value a newer server adds is kept as it is sent. |
+| `fired` | `int` | How many of its columns fired (a column fired in several segments counts once). |
+| `checked_at` | `datetime` | When its newest result was judged. |
+| `run_id` | `str | None` | The scoring run; `None` for a task token. |
+
 ## `ModelFeature`
 
 One feature of a model: a column it was trained on, in the order it takes them.
@@ -1609,6 +1656,17 @@ The page is iterable and sized over its items; `client.models.pointers.iter` wal
 | `items` | `list[ModelPointer]` | The pointers on this page. |
 | `next_cursor` | `str | None` | Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page. |
 
+## `ModelProfile`
+
+A model version's training profile: what its features held when it was trained.
+
+| Field | Type | Description |
+|---|---|---|
+| `version` | `int` | The version. |
+| `state` | `str` | ``ready`` once a training set is profiled and none is still due, ``due`` while one is, ``failed`` when every one failed, ``none`` for a version trained before profiles were kept; a value a newer server adds is kept as it is sent. |
+| `profiled_at` | `datetime | None` | When the newest training set was profiled; `None` before. |
+| `training_sets` | `tuple[ModelTrainingProfile, ...]` | The profiled training sets, by parameter. |
+
 ## `ModelReference`
 
 One reference a table's asset header declares (`references:`).
@@ -1636,6 +1694,17 @@ A model input, as `model_input` returns it: which versions of a model the asset 
 | `version` | `int | None` | One fixed version; `None` when the input reads a pointer or the latest version. |
 | `shadow` | `tuple[str, ...]` | The pointers also scored, in order: their rows are written beside the acted-on ones and marked not to act on. |
 | `split` | `tuple[str, ...]` | The key columns whose values put each entity in an arm of the model's A/B test; empty when the asset takes part in no test. |
+
+## `ModelTrainingProfile`
+
+The profile of one training set of a model version.
+
+| Field | Type | Description |
+|---|---|---|
+| `parameter` | `str` | The training set's parameter. |
+| `rows` | `int | None` | The rows profiled; `None` when the server cannot read the stored profile. |
+| `sampled` | `int | None` | The rows the values come from (at most 1,000,000); `None` when every row was read. |
+| `columns` | `tuple[ColumnProfile, ...]` | The features; one from a table a policy restricted for the training read is `counts_only`, with no value. |
 
 ## `ModelTrainingSet`
 
@@ -1681,6 +1750,7 @@ A table you may not read is not named anywhere in it, and `restricted` is empty 
 | `metrics` | `dict[str, float]` | Its metrics. |
 | `tracked` | `bool | None` | Whether its params and metrics are rows of the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``, which you query in SQL: `True` once written; `False` while the commit that stored it has not written them; `None` from a server that does not say, or for a version a development build stored before this was added. |
 | `pointers` | `tuple[str, ...]` | The pointers that name this version now; empty when none does, and from a server that predates pointers. |
+| `drift` | `ModelDriftSummary | None` | How the version's newest scoring run compared with its training data and its earlier runs; `None` before it was scored, and from a server that predates model drift. |
 
 ### `ModelVersion.version`
 

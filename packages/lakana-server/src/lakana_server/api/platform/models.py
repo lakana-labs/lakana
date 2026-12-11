@@ -16,12 +16,20 @@ task token sees no run identifiers, as for artifacts.
 from __future__ import annotations
 
 import uuid
+from typing import Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 
 from lakana_core.ab.read import AbTestHistoryEntry, AbTestStatus, AbTestView
 from lakana_core.artifacts.service import ArtifactSource
 from lakana_core.auth import PrincipalRef
+from lakana_core.drift.read import (
+    DriftFilter,
+    DriftSummary,
+    ModelDriftView,
+    ModelProfileView,
+)
+from lakana_core.errors import PermissionDenied, ValidationError
 from lakana_core.identifiers import NamespacePath
 from lakana_core.ml.pointers import PointerHistoryEntry, PointerView
 from lakana_core.ml.record import parse_model_record
@@ -44,6 +52,9 @@ from lakana_server.api.platform.schemas import (
     AbTestSizesOut,
     DefinedByOut,
     ModelCommitIn,
+    ModelDriftOut,
+    ModelDriftPage,
+    ModelDriftSummaryOut,
     ModelFeatureOut,
     ModelInputOut,
     ModelOut,
@@ -53,11 +64,14 @@ from lakana_server.api.platform.schemas import (
     ModelPointerMovePage,
     ModelPointerOut,
     ModelPointerPage,
+    ModelProfileOut,
+    ModelTrainingProfileOut,
     ModelTrainingSetOut,
     ModelTrainingTableOut,
     ModelVersionOut,
     ModelVersionPage,
 )
+from lakana_server.api.platform.tables import column_profile_out
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
 from lakana_server.deps import get_model_service, get_principal
@@ -169,6 +183,94 @@ def model_version_out(
         metrics=dict(view.metrics),
         tracked=view.tracked,
         pointers=list(view.pointers),
+        drift=_summary_out(view.drift, withhold=withhold_producer),
+    )
+
+
+def _summary_out(summary: DriftSummary | None, *, withhold: bool) -> ModelDriftSummaryOut | None:
+    """Map a version's drift summary to the response model.
+
+    Parameters
+    ----------
+    summary
+        The summary of its newest scoring run, or `None`.
+    withhold
+        Leave out the run's id, for a task token.
+
+    Returns
+    -------
+    ModelDriftSummaryOut or None
+        The response body.
+    """
+    if summary is None:
+        return None
+    return ModelDriftSummaryOut(
+        state=summary.state,
+        fired=summary.fired,
+        checked_at=summary.checked_at,
+        run_id=None if withhold else str(summary.run_id),
+    )
+
+
+def drift_out(view: ModelDriftView) -> ModelDriftOut:
+    """Map one drift result to the response model.
+
+    Parameters
+    ----------
+    view
+        The result, as the caller may see it.
+
+    Returns
+    -------
+    ModelDriftOut
+        The response body.
+    """
+    return ModelDriftOut(
+        id=str(view.id),
+        version=view.version,
+        pointer=view.pointer,
+        run_id=None if view.run_id is None else str(view.run_id),
+        kind=view.kind,
+        column=view.column,
+        segment=view.segment,
+        state=view.state,
+        measure=view.measure,
+        observed=view.observed,
+        band=view.band,
+        alert=view.alert,
+        table=view.table,
+        scoring_set=view.scoring_set,
+        snapshots=view.snapshots,
+        observed_at=view.observed_at,
+    )
+
+
+def profile_out(view: ModelProfileView) -> ModelProfileOut:
+    """Map a version's training profile to the response model.
+
+    Parameters
+    ----------
+    view
+        The profile.
+
+    Returns
+    -------
+    ModelProfileOut
+        The response body.
+    """
+    return ModelProfileOut(
+        version=view.version,
+        state=view.state,
+        profiled_at=view.profiled_at,
+        training_sets=[
+            ModelTrainingProfileOut(
+                parameter=t.parameter,
+                rows=t.rows,
+                sampled=t.sampled,
+                columns=[column_profile_out(column) for column in t.columns],
+            )
+            for t in view.training_sets
+        ],
     )
 
 
@@ -1029,3 +1131,180 @@ def list_model_ab_test_runs(
 
 
 # jscpd:ignore-end
+
+
+DRIFT_DEFAULT_DAYS = 30
+"""How far back `GET .../drift` reads when the caller names no `days`."""
+
+TASK_RUN_FILTER = (
+    "A task token sees no run ids, so it may not filter drift results by run_id; leave run_id "
+    "out, or ask with a user's token."
+)
+"""The refusal of `run_id` to a task token."""
+
+
+@router.get("/{name}/drift", response_model=ModelDriftPage, responses=errors(403, 404))
+def list_model_drift(
+    env: str,
+    path: str,
+    name: str,
+    request: Request,
+    version: int | None = Query(default=None, ge=1, le=2**31 - 1),
+    kind: Literal["feature", "prediction"] | None = Query(default=None),
+    column: str | None = Query(default=None, max_length=1024),
+    state: Literal["ok", "fired", "no_history", "no_metrics"] | None = Query(default=None),
+    run_id: uuid.UUID | None = Query(default=None),
+    days: int | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=1000),
+    cursor: str | None = Query(default=None, max_length=256),
+    principal: PrincipalRef = Depends(get_principal),
+    service: MlModelService = Depends(get_model_service),
+) -> ModelDriftPage:
+    """List a model's drift results, newest judged first, then by version, kind and column.
+
+    Each scoring run judges every version it scored: each feature of a scoring set against the
+    version's training data (kind `feature`), and each prediction column a scoring asset's
+    `drift:` names against the version's first run or its previous one (kind `prediction`), per
+    segment of `by:`. A result links the version, the run and the snapshots it judged; a fired
+    one carries its alert. Whoever may read the model sees every result with its values, since
+    a value a policy restricted for the training or scoring read was never stored; a table the
+    caller may not read is not named. A task token sees no run identifiers and no alert, and
+    may not filter by `run_id` (403).
+
+    Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model exists,
+    404 when the caller may read the name and no model has it, and 422 for `days` outside 1 to
+    the kept period (`drift_days_out_of_range`), a `limit` outside 1 to 1,000 or a cursor this
+    list did not issue.
+
+    Parameters
+    ----------
+    env
+        Environment name.
+    path
+        Dot-joined namespace path.
+    name
+        Model name.
+    request
+        The current request, for `LAKANA_HEALTH__RETENTION_DAYS`.
+    version
+        Only this version's results.
+    kind
+        Only `feature` or only `prediction` results.
+    column
+        Only this feature or prediction column.
+    state
+        Only results in this state.
+    run_id
+        Only this scoring run's results.
+    days
+        How far back, from 1 to `LAKANA_HEALTH__RETENTION_DAYS` (90 by default); 30 (or that
+        period, if shorter) when absent.
+    limit
+        Most results returned (1 to 1,000).
+    cursor
+        The `next_cursor` of the previous page; send the same filters.
+    principal
+        The authenticated caller.
+    service
+        The model service for this request.
+
+    Returns
+    -------
+    ModelDriftPage
+        This page of results and the cursor of the next.
+
+    Raises
+    ------
+    lakana_core.errors.PermissionDenied
+        Mapped to 403, with one text whether or not the model exists, and for a task token
+        that names a `run_id`.
+    lakana_core.errors.NotFoundError
+        Mapped to 404, if the caller may read the name and no model has it.
+    lakana_core.errors.ValidationError
+        Mapped to 422, for `days` outside its range or a cursor this list did not issue.
+    """
+    withhold = is_task_caller(principal)
+    if withhold and run_id is not None:
+        # Whether a page came back would tell a task token which runs scored the model.
+        raise PermissionDenied(TASK_RUN_FILTER)
+    keep = request.app.state.settings.health.retention_days
+    if days is None:
+        days = min(DRIFT_DEFAULT_DAYS, keep)
+    elif not 1 <= days <= keep:
+        raise ValidationError(
+            f"days must be between 1 and {keep} (got {days}), the period the platform keeps "
+            "model drift results (LAKANA_HEALTH__RETENTION_DAYS); ask for fewer days.",
+            code="drift_days_out_of_range",
+        )
+    which = DriftFilter(
+        since=service.drift_since(days),
+        version=version,
+        kind=kind,
+        column=column,
+        state=state,
+        run_id=run_id,
+    )
+    page = service.list_drift(
+        principal,
+        artifact_ref(env, path, name),
+        which,
+        limit=limit,
+        cursor=cursor,
+        withhold_run=withhold,
+    )
+    return ModelDriftPage(
+        items=[drift_out(view) for view in page.items], next_cursor=page.next_cursor
+    )
+
+
+@router.get(
+    "/{name}/versions/{version}/profile",
+    response_model=ModelProfileOut,
+    responses=errors(403, 404),
+)
+def get_model_version_profile(
+    env: str,
+    path: str,
+    name: str,
+    version: str,
+    principal: PrincipalRef = Depends(get_principal),
+    service: MlModelService = Depends(get_model_service),
+) -> ModelProfileOut:
+    """Show a model version's training profile: what its features held when it was trained.
+
+    The worker profiles each training set right after the training run, at the snapshots the
+    run read, as the run's principal; the profile is frozen with the version, so it outlives
+    those snapshots, and every scoring run's features are judged against it. Whoever may read
+    the model sees it whole: a feature from a table a row filter or column mask restricted for
+    the training read is profiled as counts only (`counts_only`), with no value. A version
+    trained before profiles were kept answers `state: none`. Reading it needs what reading the
+    version needs, and the answers are the same: `GET .../versions/{version}`.
+
+    Parameters
+    ----------
+    env
+        Environment name.
+    path
+        Dot-joined namespace path.
+    name
+        Model name.
+    version
+        The version's number, or ``current`` for the highest live one.
+    principal
+        The authenticated caller.
+    service
+        The model service for this request.
+
+    Returns
+    -------
+    ModelProfileOut
+        The profile, one entry per profiled training set.
+
+    Raises
+    ------
+    lakana_core.errors.ValidationError
+        Mapped to 422, as for the version itself; so are `PermissionDenied` (403) and
+        `NotFoundError` (404).
+    """
+    number = parse_version(version, allow_current=True)
+    return profile_out(service.training_profile(principal, artifact_ref(env, path, name), number))

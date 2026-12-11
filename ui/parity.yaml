@@ -167,6 +167,8 @@
 "model pointer list": { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
 "model pointer show": { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
 "model pointer history": { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+"model profile show": { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+"model drift list": { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
 "model ab-test list": { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
 "model ab-test show": { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
 "model ab-test history": { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
@@ -503,6 +505,10 @@
 "GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/versions":
   { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
 "GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/versions/{version}":
+  { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+"GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/versions/{version}/profile":
+  { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+"GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/drift":
   { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
 "GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/pointers":
   { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }

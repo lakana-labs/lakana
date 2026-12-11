@@ -1,4 +1,4 @@
-"""Reading a table's stored profiles, as a reader may see them (#341).
+"""Reading stored profiles and model drift results, as a reader may see them (#341).
 
 Only a table's own profiles are read (subject ``table``, state ``done``), newest first. The
 values of a column are hidden by health's rule (`lakana_core.catalog.health_read.Visibility`,
@@ -7,23 +7,29 @@ cannot be read, every column's values are hidden; under a column mask, that colu
 column the current schema does not have. A hidden column keeps its name, kind and row count;
 its null count and every value field are `None`, and `values_hidden` says so. A stored profile
 this code cannot read shows no rows and no columns, never a value.
+
+A model's drift results (`MlDriftResult`) and its versions' training profiles are shown whole to
+whoever may read the model: a value a policy restricted for the training or scoring read was
+never stored (the column is ``counts_only``). Which tables a result names is the caller's
+(`lakana_core.ml.service.MlModelService`), since a reader of the model may not read them all.
 """
 
 from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import ColumnElement, Select, and_, func, or_, select
+from sqlalchemy import ColumnElement, Select, and_, func, or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from lakana_core.drift.profile import ColumnProfile, Profile, parse_profile
-from lakana_core.drift.queue import DONE, TABLE
+from lakana_core.drift.queue import DONE, DUE, FAILED, TABLE, TRAINING
 from lakana_core.errors import NotFoundError, ValidationError
-from lakana_core.models import DriftProfile
+from lakana_core.models import DriftProfile, MlDriftResult
 from lakana_core.pagination import BAD_CURSOR, Page, decode_tuple_cursor, encode_tuple_cursor
 from lakana_core.projects.drift import entry_drift, stored_drift
 
@@ -163,7 +169,7 @@ def _parsed(row: DriftProfile) -> Profile | None:
         return None
 
 
-def _column(column: ColumnProfile, visibility: Visibility) -> ColumnProfileView:
+def _column(column: ColumnProfile, visibility: Visibility | None) -> ColumnProfileView:
     """Show one column, its values left out when the reader may not see them.
 
     Parameters
@@ -171,14 +177,14 @@ def _column(column: ColumnProfile, visibility: Visibility) -> ColumnProfileView:
     column
         The stored column.
     visibility
-        What the reader may not see.
+        What the reader may not see; `None` hides nothing (a model's training profile).
 
     Returns
     -------
     ColumnProfileView
         The column.
     """
-    if visibility.hides(_SIGNAL, column.name):
+    if visibility is not None and visibility.hides(_SIGNAL, column.name):
         return ColumnProfileView(
             name=column.name,
             kind=column.kind,
@@ -385,3 +391,481 @@ def get_table_profile(
             code="table_profile_not_found",
         )
     return _view(row, visibility)
+
+
+MODEL_DRIFT_KIND = "model_drift"
+"""The cursor kind of a model's list of drift results (`pagination.encode_cursor`)."""
+
+RESULT_STATES = ("ok", "fired", "no_history", "no_metrics")
+"""The states of a model drift result; an open list."""
+
+_WORST_FIRST = ("fired", "no_metrics", "no_history", "ok")
+"""The states of a run's results, the one that most needs a look first."""
+
+PROFILE_STATES = ("ready", "due", "failed", "none")
+"""The states of a version's training profile; an open list."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class DriftFilter:
+    """Which of a model's drift results a listing keeps.
+
+    Parameters
+    ----------
+    since
+        The oldest judgement kept.
+    version
+        Only this version's results.
+    kind
+        Only ``feature`` or only ``prediction`` results.
+    column
+        Only this feature or prediction column.
+    state
+        Only results in this state.
+    run_id
+        Only this scoring run's results.
+    """
+
+    since: datetime
+    version: int | None = None
+    kind: str | None = None
+    column: str | None = None
+    state: str | None = None
+    run_id: uuid.UUID | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModelDriftView:
+    """One drift result of a model, as a reader sees it.
+
+    Parameters
+    ----------
+    id
+        The result's id.
+    version
+        The model version judged.
+    pointer
+        The pointer the run scored the version through, when it recorded one.
+    run_id
+        The scoring run; `None` for a task token, which sees no run identifiers.
+    kind
+        ``feature`` or ``prediction``.
+    column
+        The feature or the prediction column.
+    segment
+        The segment's values of a prediction column split by ``by:``, or `None`.
+    state
+        ``ok``, ``fired``, ``no_history`` or ``no_metrics``.
+    measure
+        The measure that fired, else the one judged: ``psi`` or ``null_rate``; `None` when
+        nothing was judged.
+    observed
+        The new values and the measure; with ``no_metrics``, ``reason`` says why.
+    band
+        The usual values and the threshold, with ``reference``; `None` when nothing was
+        compared.
+    alert
+        The new value, the usual value, the measure, where and the next step, for a fired
+        result; `None` otherwise, and for a task token.
+    table
+        The table the scoring asset writes; `None` when it writes none or the reader may not
+        read it.
+    scoring_set
+        The scoring set's parameter of a ``feature`` result; `None` for a ``prediction`` one.
+    snapshots
+        The snapshots the scoring read or the prediction write used, of the tables the reader
+        may read.
+    observed_at
+        When it was judged.
+    """
+
+    id: uuid.UUID
+    version: int
+    pointer: str | None
+    run_id: uuid.UUID | None
+    kind: str
+    column: str
+    segment: dict[str, Any] | None
+    state: str
+    measure: str | None
+    observed: dict[str, Any] | None
+    band: dict[str, Any] | None
+    alert: str | None
+    table: str | None
+    scoring_set: str | None
+    snapshots: dict[str, Any]
+    observed_at: datetime
+
+
+@dataclass(frozen=True, kw_only=True)
+class DriftSummary:
+    """How a model version's newest scoring run compared, in one line.
+
+    Parameters
+    ----------
+    state
+        The state of the run's results that most needs a look: ``fired``, ``no_metrics``,
+        ``no_history`` or ``ok``.
+    fired
+        How many of its columns fired (a column fired in several segments counts once).
+    checked_at
+        When its newest result was judged.
+    run_id
+        The run.
+    """
+
+    state: str
+    fired: int
+    checked_at: datetime
+    run_id: uuid.UUID
+
+
+@dataclass(frozen=True, kw_only=True)
+class TrainingSetProfileView:
+    """The profile of one training set of a model version.
+
+    Parameters
+    ----------
+    parameter
+        The training set's parameter.
+    rows
+        The rows profiled; `None` when the stored profile cannot be read.
+    sampled
+        The rows the values come from, or `None` when every row was read (or unreadable).
+    columns
+        The features, empty when the stored profile cannot be read.
+    """
+
+    parameter: str
+    rows: int | None
+    sampled: int | None
+    columns: tuple[ColumnProfileView, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModelProfileView:
+    """A model version's training profile: what its features held when it was trained.
+
+    Parameters
+    ----------
+    version
+        The version.
+    state
+        ``ready`` once a training set is profiled and none is still due; ``due`` while one is;
+        ``failed`` when every one failed; ``none`` for a version trained before profiles were
+        kept.
+    profiled_at
+        When the newest training set was profiled; `None` before.
+    training_sets
+        The profiled training sets, by parameter.
+    """
+
+    version: int
+    state: str
+    profiled_at: datetime | None
+    training_sets: tuple[TrainingSetProfileView, ...]
+
+
+def list_model_drift(
+    session: Session,
+    artifact_id: uuid.UUID,
+    which: DriftFilter,
+    *,
+    limit: int,
+    cursor: str | None,
+) -> tuple[list[MlDriftResult], str | None]:
+    """List a model's drift results, newest judged first, then by version, kind and column.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    artifact_id
+        The model's catalog row.
+    which
+        The results kept.
+    limit
+        The most results of the page, at least 1.
+    cursor
+        Where the previous page ended.
+
+    Returns
+    -------
+    tuple
+        The page's rows and the cursor of the next page (`None` on the last).
+
+    Raises
+    ------
+    ValidationError
+        If the cursor is not one of this list.
+    """
+    query = select(MlDriftResult).where(
+        MlDriftResult.artifact_id == artifact_id, MlDriftResult.observed_at >= which.since
+    )
+    for column, value in (
+        (MlDriftResult.version, which.version),
+        (MlDriftResult.kind, which.kind),
+        (MlDriftResult.column_name, which.column),
+        (MlDriftResult.state, which.state),
+        (MlDriftResult.run_id, which.run_id),
+    ):
+        if value is not None:
+            query = query.where(column == value)
+    if cursor is not None:
+        try:
+            raw_at, raw_version, kind, column, raw_id = decode_tuple_cursor(
+                MODEL_DRIFT_KIND, cursor
+            )
+            at, version, row_id = (
+                datetime.fromisoformat(raw_at),
+                int(raw_version),
+                uuid.UUID(raw_id),
+            )
+        except ValueError as exc:
+            raise ValidationError(BAD_CURSOR) from exc
+        same_run = MlDriftResult.observed_at == at
+        query = query.where(
+            or_(
+                MlDriftResult.observed_at < at,
+                and_(same_run, MlDriftResult.version > version),
+                and_(same_run, MlDriftResult.version == version, MlDriftResult.kind > kind),
+                and_(
+                    same_run,
+                    MlDriftResult.version == version,
+                    MlDriftResult.kind == kind,
+                    or_(
+                        MlDriftResult.column_name > column,
+                        and_(MlDriftResult.column_name == column, MlDriftResult.id > row_id),
+                    ),
+                ),
+            )
+        )
+    # A run's results are judged in steps (each scoring set and version, then the predictions),
+    # each at its own time; the results of one step follow version, kind and column, so a page
+    # reads the same on every call.
+    order = (
+        MlDriftResult.observed_at.desc(),
+        MlDriftResult.version,
+        MlDriftResult.kind,
+        MlDriftResult.column_name,
+        MlDriftResult.id,
+    )
+    rows = list(session.scalars(query.order_by(*order).limit(limit + 1)))
+    page = rows[:limit]
+    next_cursor = None
+    if len(rows) > limit:
+        last = page[-1]
+        next_cursor = encode_tuple_cursor(
+            MODEL_DRIFT_KIND,
+            (
+                last.observed_at.isoformat(),
+                str(last.version),
+                last.kind,
+                last.column_name,
+                str(last.id),
+            ),
+        )
+    return page, next_cursor
+
+
+def model_drift_view(
+    row: MlDriftResult,
+    *,
+    alert: str | None,
+    table: str | None,
+    readable: Collection[str],
+    withhold_run: bool = False,
+) -> ModelDriftView:
+    """Show one drift result.
+
+    Parameters
+    ----------
+    row
+        The result.
+    alert
+        The alert of a fired result, `None` for any other.
+    table
+        The scoring asset's table, already left out when the reader may not read it.
+    readable
+        The tables the reader may read: the snapshots of the others are left out.
+    withhold_run
+        Leave out the run's id and the alert that names it, for a task token.
+
+    Returns
+    -------
+    ModelDriftView
+        The result.
+    """
+    observed = row.observed if isinstance(row.observed, dict) else None
+    measure = None if observed is None else observed.get("measure")
+    snapshots = row.snapshots if isinstance(row.snapshots, dict) else {}
+    return ModelDriftView(
+        id=row.id,
+        version=row.version,
+        pointer=row.pointer,
+        run_id=None if withhold_run else row.run_id,
+        kind=row.kind,
+        column=row.column_name,
+        segment=row.segment,
+        state=row.state,
+        measure=measure if isinstance(measure, str) else None,
+        observed=observed,
+        band=row.band if isinstance(row.band, dict) else None,
+        alert=None if withhold_run else alert,
+        table=table,
+        scoring_set=row.scoring_set,
+        snapshots={
+            name: snapshot for name, snapshot in sorted(snapshots.items()) if name in readable
+        },
+        observed_at=row.observed_at,
+    )
+
+
+def drift_summaries(
+    session: Session, version_ids: Iterable[uuid.UUID]
+) -> dict[uuid.UUID, DriftSummary]:
+    """Sum up each version's newest scoring run, in two queries.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    version_ids
+        The model versions (`MlModelVersion.id`).
+
+    Returns
+    -------
+    dict
+        Per version that has a result: the worst state of its newest run's results, how many
+        of its columns fired, when and which run; a version without results is left out.
+    """
+    ids = list(version_ids)
+    if not ids:
+        return {}
+    newest = (
+        select(MlDriftResult.model_version_id, func.max(MlDriftResult.observed_at).label("newest"))
+        .where(MlDriftResult.model_version_id.in_(ids))
+        .group_by(MlDriftResult.model_version_id)
+        .subquery()
+    )
+    runs: dict[uuid.UUID, uuid.UUID] = {}
+    for version_id, run_id in session.execute(
+        select(MlDriftResult.model_version_id, MlDriftResult.run_id)
+        .join(
+            newest,
+            and_(
+                newest.c.model_version_id == MlDriftResult.model_version_id,
+                newest.c.newest == MlDriftResult.observed_at,
+            ),
+        )
+        .order_by(MlDriftResult.id)
+    ):
+        runs.setdefault(version_id, run_id)
+    if not runs:
+        return {}
+    found: dict[uuid.UUID, tuple[set[str], set[tuple[str, str]], datetime]] = {}
+    for version_id, kind, column, state, observed_at in session.execute(
+        select(
+            MlDriftResult.model_version_id,
+            MlDriftResult.kind,
+            MlDriftResult.column_name,
+            MlDriftResult.state,
+            MlDriftResult.observed_at,
+        ).where(
+            tuple_(MlDriftResult.model_version_id, MlDriftResult.run_id).in_(list(runs.items()))
+        )
+    ):
+        states, fired, at = found.get(version_id, (set(), set(), observed_at))
+        states.add(state)
+        if state == "fired":
+            fired.add((kind, column))
+        found[version_id] = (states, fired, max(at, observed_at))
+    return {
+        version_id: DriftSummary(
+            state=next((s for s in _WORST_FIRST if s in states), min(states)),
+            fired=len(fired),
+            checked_at=at,
+            run_id=runs[version_id],
+        )
+        for version_id, (states, fired, at) in found.items()
+    }
+
+
+def training_profile_view(
+    session: Session, model_version_id: uuid.UUID, version: int
+) -> ModelProfileView:
+    """Show a model version's training profile, one entry per profiled training set.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    model_version_id
+        The version's record (`MlModelVersion.id`).
+    version
+        Its number.
+
+    Returns
+    -------
+    ModelProfileView
+        The profile; state ``none`` and no training sets for a version without one.
+    """
+    rows = list(
+        session.scalars(
+            select(DriftProfile)
+            .where(
+                DriftProfile.model_version_id == model_version_id,
+                DriftProfile.subject == TRAINING,
+            )
+            .order_by(DriftProfile.parameter, DriftProfile.created_at, DriftProfile.id)
+        )
+    )
+    done = [row for row in rows if row.state == DONE]
+    states = {row.state for row in rows}
+    if not rows:
+        state = "none"
+    elif DUE in states:
+        state = "due"
+    elif done:
+        state = "ready"
+    else:
+        state = FAILED
+    training_sets = []
+    for row in done:
+        profile = _parsed(row)
+        training_sets.append(
+            TrainingSetProfileView(
+                parameter=row.parameter or "",
+                rows=None if profile is None else profile.rows,
+                sampled=None if profile is None else profile.sampled,
+                columns=()
+                if profile is None
+                else tuple(_column(column, None) for column in profile.columns),
+            )
+        )
+    times = [row.done_at for row in done if row.done_at is not None]
+    return ModelProfileView(
+        version=version,
+        state=state,
+        profiled_at=max(times) if times else None,
+        training_sets=tuple(training_sets),
+    )
+
+
+def stored_snapshot_tables(rows: Iterable[MlDriftResult]) -> set[str]:
+    """Collect the tables whose snapshots some results name.
+
+    Parameters
+    ----------
+    rows
+        The results.
+
+    Returns
+    -------
+    set of str
+        Dotted names, unchecked.
+    """
+    names: set[str] = set()
+    for row in rows:
+        names.update(str(name) for name in row.snapshots or {})
+    return names
