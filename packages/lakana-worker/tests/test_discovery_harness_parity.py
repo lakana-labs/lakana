@@ -36,7 +36,7 @@ from lakana_core.batches import DEFAULT_BATCH_ROWS, MAX_BATCH_ROWS, MIN_BATCH_RO
 from lakana_core.connections.kinds import NAME
 from lakana_core.ml import formats as core_formats
 from lakana_core.ml import record as core_record
-from lakana_core.projects import model_selectors
+from lakana_core.projects import asset_model, model_selectors
 from lakana_core.projects.asset_model import (
     EVOLVE_NEEDS_REPLACE,
     FEATURE_KEY_NONE,
@@ -1507,6 +1507,15 @@ def _shadowing(model: str, predictions: str = "lakana.prediction_columns()") -> 
             + "])",
             "lakana.prediction_columns()",
         ),
+        (
+            'lakana.model_input("gold.m", act="champion", split=["customer_id", "day"])',
+            'lakana.prediction_columns(test="t", group="g")',
+        ),
+        (
+            'lakana.model_input("gold.m", act="champion", shadow=["c"], split=["customer_id"])',
+            "lakana.prediction_columns()",
+        ),
+        ('"gold.m@champion"', 'lakana.prediction_columns(group="arm")'),
     ],
 )
 def test_model_input_and_prediction_columns_are_read_alike(model: str, predictions: str) -> None:
@@ -1520,7 +1529,13 @@ def test_model_input_and_prediction_columns_are_read_alike(model: str, predictio
     declared = spec.inputs["model"]
     chosen = sdk_assets.selected(declared) if isinstance(declared, str) else declared
     assert parsed.inputs == (("model", chosen.name), ("rows", "gold.c"))
-    expected = ModelSelector("model", act=chosen.act, version=chosen.version, shadow=chosen.shadow)
+    expected = ModelSelector(
+        "model",
+        act=chosen.act,
+        version=chosen.version,
+        shadow=chosen.shadow,
+        split=chosen.split,
+    )
     assert parsed.model_selectors == (expected,)
     columns = spec.predictions
     assert parsed.predictions == (
@@ -1531,6 +1546,8 @@ def test_model_input_and_prediction_columns_are_read_alike(model: str, predictio
             pointer=columns.pointer,
             act=columns.act,
             scored_at=columns.scored_at,
+            test=columns.test,
+            group=columns.group,
             model=columns.model,
         )
     )
@@ -1585,6 +1602,35 @@ _SELECTOR_REFUSALS = {
         'lakana.prediction_columns(model="rows")',
         False,
     ),
+    "split-no-act": ('lakana.model_input("gold.m", split=["k"])', "None", True),
+    "split-string": ('lakana.model_input("gold.m", act="a", split="k")', "None", True),
+    "split-empty-name": ('lakana.model_input("gold.m", act="a", split=[""])', "None", True),
+    "split-number": ('lakana.model_input("gold.m", act="a", split=[3])', "None", True),
+    "split-unsafe": ('lakana.model_input("gold.m", act="a", split=["a\\u200bb"])', "None", True),
+    "split-twice": ('lakana.model_input("gold.m", act="a", split=["k", "k"])', "None", True),
+    "split-too-many": (
+        'lakana.model_input("gold.m", act="a", split=["a", "b", "c", "d", "e"])',
+        "None",
+        True,
+    ),
+    "split-without-columns": ('lakana.model_input("gold.m", act="a", split=["k"])', "None", False),
+    "split-without-scored-at": (
+        'lakana.model_input("gold.m", act="a", split=["k"])',
+        "lakana.prediction_columns(scored_at=None)",
+        False,
+    ),
+    "split-not-predicted": (
+        'lakana.model_input("gold.m", act="a", split=["k"])',
+        'lakana.prediction_columns(model="rows")',
+        False,
+    ),
+    "split-lakanas": (
+        'lakana.model_input("gold.m", act="a", split=["AB_TEST"])',
+        "lakana.prediction_columns()",
+        False,
+    ),
+    "columns-test-same": ('"gold.m@a"', 'lakana.prediction_columns(test="act")', False),
+    "columns-group-empty": ('"gold.m@a"', 'lakana.prediction_columns(group="")', False),
 }
 """Each refusal of a model input or of `predictions=`, and whether deploy names the input first."""
 
@@ -1610,3 +1656,9 @@ def test_the_model_input_rules_are_the_same_in_core_and_the_sdk() -> None:
         "scored_at": defaults.scored_at,
     } == model_selectors.DEFAULT_PREDICTION_COLUMNS
     assert PredictionsDecl().names() == defaults.names()
+    assert PredictionsDecl().names(split=True) == defaults.names(split=True)
+    assert sdk_assets.MAX_SPLIT_COLUMNS == model_selectors.MAX_SPLIT_COLUMNS == 4
+    assert (sdk_assets.DEFAULT_TEST_COLUMN, sdk_assets.DEFAULT_GROUP_COLUMN) == (
+        asset_model.DEFAULT_TEST_COLUMN,
+        asset_model.DEFAULT_GROUP_COLUMN,
+    )

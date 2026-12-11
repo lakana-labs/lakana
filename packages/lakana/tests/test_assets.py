@@ -1695,3 +1695,118 @@ def test_a_scoring_set_may_name_a_model_input() -> None:
         return None
 
     assert isinstance(getattr(scores, ASSET_ATTRIBUTE).inputs["model"], ModelSelection)
+
+
+_IDENTIFIER = "must not contain a control, format or surrogate character or a line separator"
+
+
+def test_split_needs_act() -> None:
+    with pytest.raises(ValueError) as caught:
+        lakana.model_input("gold.m", split=["customer_id"])
+    assert str(caught.value) == (
+        "split= needs act=: name the pointer the entities outside the A/B test are acted on "
+        'with, such as act="champion"'
+    )
+    with pytest.raises(ValueError) as caught:
+        lakana.model_input("gold.m", version=3, split=["customer_id"])
+    assert "split= needs act=" in str(caught.value)
+    given = lakana.model_input("gold.m", act="champion", split=["customer_id", "region"])
+    assert given == ModelSelection(name="gold.m", act="champion", split=("customer_id", "region"))
+    assert lakana.model_input("gold.m", act="champion").split == ()
+
+
+@pytest.mark.parametrize(
+    ("split", "message"),
+    [
+        ("customer_id", 'split= must be a list of key column names, such as ["customer_id"]'),
+        (["a", "b", "c", "d", "e"], "split= names 5 columns; an A/B split reads at most 4"),
+        ([""], "split= must name columns, got ''"),
+        ([3], "split= must name columns, got int"),
+        (["a​b"], f"split= {_IDENTIFIER}"),
+        (["id", "id"], "split= names column 'id' twice; name each key column once"),
+    ],
+)
+def test_split_columns_are_checked(split: object, message: str) -> None:
+    with pytest.raises(ValueError) as caught:
+        lakana.model_input("gold.m", act="champion", split=cast("list[str]", split))
+    assert str(caught.value) == message
+    four = lakana.model_input("gold.m", act="champion", split=["a", "b", "c", "d"])
+    assert four.split == ("a", "b", "c", "d")
+
+
+_SPLIT_NEEDS_COLUMNS = (
+    "input 'model' splits by customer_id, so its rows need the columns that say which version "
+    "scored them and whether to act on them: add predictions=lakana.prediction_columns() and "
+    "keep its version, pointer, act and scored_at columns"
+)
+
+
+@pytest.mark.parametrize(
+    "predictions",
+    [
+        None,
+        PredictionColumns(version=None),
+        PredictionColumns(pointer=None),
+        PredictionColumns(act=None),
+        PredictionColumns(scored_at=None),
+    ],
+)
+def test_split_needs_the_six_columns(predictions: PredictionColumns | None) -> None:
+    splitting = lakana.model_input("gold.m", act="champion", split=["customer_id"])
+    with pytest.raises(ValueError) as caught:
+        lakana.asset(inputs={"model": splitting}, predictions=predictions)
+    assert str(caught.value) == _SPLIT_NEEDS_COLUMNS
+    kept = lakana.asset(inputs={"model": splitting}, predictions=lakana.prediction_columns())
+    assert callable(kept)
+    with pytest.raises(ValueError) as caught:
+        lakana.asset(
+            inputs={"a": "gold.n@1", "model": splitting},
+            predictions=lakana.prediction_columns(model="a"),
+        )
+    assert str(caught.value) == (
+        "input 'model' splits by key, but the rows come from input 'a'; split only the model "
+        "input predictions= names"
+    )
+
+
+def test_test_and_group_are_renamable_and_clash_checked() -> None:
+    # Off by default: a slice 4 table gains no column.
+    assert PredictionColumns().names() == {
+        "version": "model_version",
+        "pointer": "model_pointer",
+        "act": "act",
+        "scored_at": "scored_at",
+    }
+    # With split=, they are added as ab_test and ab_group unless renamed.
+    assert PredictionColumns().names(split=True) == {
+        "version": "model_version",
+        "pointer": "model_pointer",
+        "act": "act",
+        "scored_at": "scored_at",
+        "test": "ab_test",
+        "group": "ab_group",
+    }
+    renamed = lakana.prediction_columns(test="experiment", group="arm")
+    assert renamed == PredictionColumns(test="experiment", group="arm")
+    assert renamed.names(split=True)["test"] == "experiment"
+    assert renamed.names()["group"] == "arm"
+    with pytest.raises(ValueError) as caught:
+        lakana.prediction_columns(group="act")
+    assert (
+        str(caught.value) == "prediction_columns() names two columns 'act'; give each its own name"
+    )
+    with pytest.raises(ValueError) as caught:
+        lakana.prediction_columns(test="")
+    assert str(caught.value) == "test= must be a column name or None, got ''"
+    splitting = lakana.model_input("gold.m", act="champion", split=["ab_group"])
+    with pytest.raises(ValueError) as caught:
+        lakana.asset(inputs={"model": splitting}, predictions=lakana.prediction_columns())
+    assert str(caught.value) == (
+        "split= names column 'ab_group', which Lakana adds to the rows; split by the entity's "
+        "own key column, or rename Lakana's with lakana.prediction_columns(group=...)"
+    )
+    assert callable(
+        lakana.asset(
+            inputs={"model": splitting}, predictions=lakana.prediction_columns(group="arm")
+        )
+    )

@@ -23,6 +23,7 @@ from lakana_core.projects.asset_model import (
     ParsedAsset,
     PredictionsDecl,
     normalized_write,
+    predicted_split,
 )
 from lakana_core.projects.issues import ProjectIssue
 from lakana_core.projects.project_config import (
@@ -35,6 +36,8 @@ from lakana_core.projects.scoring_sets import PIN_MISSING, PIN_NOT_A_MODEL
 
 MAX_SHADOWS = 15
 """The most pointers one model input shadows; `lakana.assets` has the same."""
+MAX_SPLIT_COLUMNS = 4
+"""The most key columns an A/B split reads; `lakana.assets` has the same."""
 MAX_SELECTED_VERSION = 2**31 - 1
 """The largest version number a selector may name."""
 DEFAULT_PREDICTION_COLUMNS = {
@@ -99,6 +102,27 @@ SHADOW_NEEDS_COLUMNS = (
 SHADOW_NOT_PREDICTED = (
     "input {parameter!r} shadows a pointer, but the rows come from input {model!r}; shadow "
     "only the model input predictions= names"
+)
+SPLIT_SHAPE = 'split= must be a list of key column names, such as ["customer_id"]'
+SPLIT_NEEDS_ACT = (
+    "split= needs act=: name the pointer the entities outside the A/B test are acted on with, "
+    'such as act="champion"'
+)
+TOO_MANY_SPLIT = "split= names {count} columns; an A/B split reads at most 4"
+SPLIT_COLUMN = "split= must name columns, got {value}"
+SPLIT_TWICE = "split= names column {name} twice; name each key column once"
+SPLIT_NEEDS_COLUMNS = (
+    "input {parameter!r} splits by {columns}, so its rows need the columns that say which "
+    "version scored them and whether to act on them: add predictions=lakana.prediction_columns() "
+    "and keep its version, pointer, act and scored_at columns"
+)
+SPLIT_NOT_PREDICTED = (
+    "input {parameter!r} splits by key, but the rows come from input {model!r}; split only the "
+    "model input predictions= names"
+)
+SPLIT_IS_LAKANAS = (
+    "split= names column {name}, which Lakana adds to the rows; split by the entity's own key "
+    "column, or rename Lakana's with lakana.prediction_columns({role}=...)"
 )
 # jscpd:ignore-end
 
@@ -223,7 +247,9 @@ def selected(parameter: str, value: str) -> tuple[str, ModelSelector | None] | N
     return None
 
 
-def model_input_problem(name: object, act: object, version: object, shadow: object) -> str | None:
+def model_input_problem(
+    name: object, act: object, version: object, shadow: object, split: object = ()
+) -> str | None:
     """Apply the checks of `lakana.model_input`, in its order and with its words.
 
     Parameters
@@ -236,6 +262,8 @@ def model_input_problem(name: object, act: object, version: object, shadow: obje
         ``version=``, as written.
     shadow
         ``shadow=``, as written.
+    split
+        ``split=``, as written.
 
     Returns
     -------
@@ -270,7 +298,47 @@ def model_input_problem(name: object, act: object, version: object, shadow: obje
         if pointer in seen:
             return POINTER_TWICE.format(name=said(pointer))
         seen.add(pointer)
+    return _split_problem(act, split)
+
+
+# jscpd:ignore-start
+# `lakana.assets._split_problem` has the same checks.
+def _split_problem(act: object, split: object) -> str | None:
+    """Apply the checks of ``split=``, after those of the pointers.
+
+    Parameters
+    ----------
+    act
+        ``act=``, as written.
+    split
+        ``split=``, as written.
+
+    Returns
+    -------
+    str or None
+        The first refusal, or `None`.
+    """
+    if not isinstance(split, (list, tuple)):
+        return SPLIT_SHAPE
+    if not split:
+        return None
+    if act is None:
+        return SPLIT_NEEDS_ACT
+    if len(split) > MAX_SPLIT_COLUMNS:
+        return TOO_MANY_SPLIT.format(count=len(split))
+    seen: set[str] = set()
+    for column in split:
+        if not isinstance(column, str) or not column:
+            return SPLIT_COLUMN.format(value=said(column))
+        if unsafe_identifier(column):
+            return f"split= {IDENTIFIER_MESSAGE}"
+        if column in seen:
+            return SPLIT_TWICE.format(name=said(column))
+        seen.add(column)
     return None
+
+
+# jscpd:ignore-end
 
 
 # jscpd:ignore-start
@@ -282,7 +350,8 @@ def prediction_columns_problem(columns: Mapping[str, object], model: object) -> 
     Parameters
     ----------
     columns
-        ``version``, ``pointer``, ``act`` and ``scored_at`` to the name written, in that order.
+        ``version``, ``pointer``, ``act``, ``scored_at``, ``test`` and ``group`` to the name
+        written, in that order.
     model
         ``model=``, as written.
 
@@ -351,7 +420,53 @@ def predictions_problem(
             )
         if model not in (None, selector.parameter):
             return SHADOW_NOT_PREDICTED.format(parameter=selector.parameter, model=model)
+    for selector in selectors:
+        problem = _split_columns_problem(predictions, selector.parameter, selector.split)
+        if problem is not None:
+            return problem
     return None
+
+
+# jscpd:ignore-start
+# `lakana.assets.split_problem` has the same checks.
+def _split_columns_problem(
+    predictions: PredictionsDecl | None, parameter: str, split: Sequence[str]
+) -> str | None:
+    """Judge one model input's ``split=`` against `predictions=`, as `lakana.asset` does.
+
+    Parameters
+    ----------
+    predictions
+        The asset's `predictions=`, read.
+    parameter
+        The model input's parameter.
+    split
+        Its ``split=``, checked.
+
+    Returns
+    -------
+    str or None
+        `SPLIT_NEEDS_COLUMNS`, `SPLIT_NOT_PREDICTED` or `SPLIT_IS_LAKANAS`, else `None`.
+    """
+    if not split:
+        return None
+    if predictions is None or None in (
+        predictions.version,
+        predictions.pointer,
+        predictions.act,
+        predictions.scored_at,
+    ):
+        return SPLIT_NEEDS_COLUMNS.format(parameter=parameter, columns=", ".join(split))
+    if predictions.model not in (None, parameter):
+        return SPLIT_NOT_PREDICTED.format(parameter=parameter, model=predictions.model)
+    lakanas = {column.casefold(): role for role, column in predictions.names(split=True).items()}
+    for column in split:
+        if column.casefold() in lakanas:
+            return SPLIT_IS_LAKANAS.format(name=said(column), role=lakanas[column.casefold()])
+    return None
+
+
+# jscpd:ignore-end
 
 
 def prediction_rule_issues(asset: ParsedAsset) -> list[str]:
@@ -390,7 +505,7 @@ def prediction_rule_issues(asset: ParsedAsset) -> list[str]:
     # DuckDB folds names to one case, so `Act` and `act` are one column.
     measures = {name.casefold() for name in asset.metadata.measures}
     references = {name.casefold() for name in asset.metadata.references}
-    for role, column in predictions.names().items():
+    for role, column in predictions.names(split=predicted_split(asset)).items():
         if column.casefold() in measures:
             what = "a measure"
         elif column.casefold() in references:
@@ -425,6 +540,12 @@ LATEST_WITH_CHAMPION = (
     'champion; write "{model}@champion" to score with it.'
 )
 """The deploy's warning for a plain model input when the environment names a champion [D2]."""
+AB_TEST_NOT_JOINED = (
+    "Input `{parameter}` acts on `{pointer}` of `{model}`, where {environment} runs A/B test "
+    "`{test}`; add split=[<key columns>] to take part."
+)
+"""The deploy's warning for a model input that acts on a pointer of a model with a standing A/B
+test but takes no part in it (ab_test_not_joined) [D2]."""
 PREDICTIONS_NOT_A_MODEL = (
     "predictions: input `{parameter}` reads `{name}`, which is not a model, or you may not read "
     "it; name the model input the rows come from with lakana.prediction_columns(model=...)."
@@ -475,6 +596,7 @@ def selector_issues(
     models: Collection[str],
     pointers_of: Callable[[str], Mapping[str, int]],
     version_live: Callable[[str, int], bool],
+    test_of: Callable[[str], str | None] = lambda _: None,
 ) -> tuple[list[ProjectIssue], list[dict[str, object]]]:
     """Check each model input's selector and each `predictions=` against the environment.
 
@@ -492,6 +614,9 @@ def selector_issues(
         deploy's `lakana.yaml` for a model the project trains, else those that stand.
     version_live
         Whether a model has this live model version in the environment.
+    test_of
+        The name of the model's A/B test that will stand in the environment after this deploy;
+        `None` for none.
 
     Returns
     -------
@@ -499,9 +624,11 @@ def selector_issues(
         One issue per refused selector or `predictions=` (`PIN_NOT_A_MODEL`, `PIN_MISSING`,
         `SELECTOR_NOT_A_MODEL`, `MODEL_INPUT_NOT_A_MODEL`, the `predictions` texts and
         `prediction_rule_issues`), and one warning per pointer the environment does not set
-        (`POINTER_NOT_SET`, `SHADOW_NOT_SET`) and per plain model input when the environment
-        names a champion (`LATEST_WITH_CHAMPION`), stored as ``{"warning", "tables": [model]}``
-        so a reader who may not read the model never sees it.
+        (`POINTER_NOT_SET`, `SHADOW_NOT_SET`), per plain model input when the environment
+        names a champion (`LATEST_WITH_CHAMPION`) and per model input that acts on a pointer of
+        a model with a standing A/B test without ``split=`` (`AB_TEST_NOT_JOINED`), stored as
+        ``{"warning", "tables": [model]}`` so a reader who may not read the model never sees
+        it.
     """
     issues: list[ProjectIssue] = []
     warnings: list[dict[str, object]] = []
@@ -545,6 +672,12 @@ def selector_issues(
                     continue
                 template = POINTER_NOT_SET if pointer == selector.act else SHADOW_NOT_SET
                 text = template.format(**said, pointer=pointer, environment=environment)
+                warnings.append({"warning": text, "tables": [name]})
+            test = test_of(name)
+            if test is not None and not selector.split:
+                text = AB_TEST_NOT_JOINED.format(
+                    **said, pointer=selector.act, environment=environment, test=test
+                )
                 warnings.append({"warning": text, "tables": [name]})
         issues.extend(ProjectIssue(asset.path, line, message) for message in problems)
     return issues, warnings

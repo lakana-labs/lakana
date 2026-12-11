@@ -2736,6 +2736,8 @@ class DeployService:
         assets: Sequence[ParsedAsset],
         models: frozenset[str],
         pointers: Mapping[str, Mapping[str, int]] | None = None,
+        *,
+        ab_tests: Mapping[str, AbTestConfig] | None = None,
     ) -> tuple[list[ProjectIssue], list[dict[str, object]]]:
         """Check each model input's version or pointers, and each `predictions=`.
 
@@ -2758,6 +2760,8 @@ class DeployService:
             Every model the project may read: its own model assets and `model_inputs`.
         pointers
             `lakana.yaml`'s `models.pointers` of this deploy, resolved for `environment`.
+        ab_tests
+            `lakana.yaml`'s `models.ab_tests` of this deploy, resolved for `environment`.
 
         Returns
         -------
@@ -2766,6 +2770,7 @@ class DeployService:
             `p` may not read reads as one to a missing version.
         """
         standing = self.environment_pointers(environment, repository_id, pointers)
+        tests = self.environment_tests(environment, repository_id, ab_tests)
 
         def version_live(name: str, version: int) -> bool:
             """Say whether the deployer may read a model that has this live model version.
@@ -2792,7 +2797,47 @@ class DeployService:
             models=models,
             pointers_of=lambda name: standing.get(normalized(environment, name), {}),
             version_live=version_live,
+            test_of=lambda name: tests.get(normalized(environment, name)),
         )
+
+    def environment_tests(
+        self,
+        environment: str,
+        repository_id: uuid.UUID,
+        ab_tests: Mapping[str, AbTestConfig] | None,
+    ) -> dict[str, str]:
+        """Name every model's A/B test as it will stand after this deploy.
+
+        Authorizes nothing: a caller asks only for models the deployer may read.
+
+        Parameters
+        ----------
+        environment
+            Environment name.
+        repository_id
+            The repository being deployed: the tests it started give way to `ab_tests`.
+        ab_tests
+            `lakana.yaml`'s `models.ab_tests` of this deploy, resolved for `environment`.
+
+        Returns
+        -------
+        dict
+            Model (as the catalog names it) → its test's name: the tests another repository
+            started, with this deploy's over them.
+        """
+        env = self._environment(environment)
+        found = {
+            model: test.row.name
+            for model, test in standing_tests(self._session, environment, env.id).items()
+            if test.repository_id != repository_id
+        }
+        found.update(
+            {
+                model: test.name
+                for model, test in normalized_tests(environment, ab_tests or {}).items()
+            }
+        )
+        return found
 
     def environment_pointers(
         self,

@@ -222,13 +222,15 @@ _MODEL_INPUT_FORM = (
 )
 _MODEL_INPUT_PREFIX = "input {p!r}: "
 """Put before each text `lakana.model_input` raises, so the deploy says which input it is."""
-_MODEL_INPUT_KEYWORDS = frozenset({"name", "act", "version", "shadow"})
+_MODEL_INPUT_KEYWORDS = frozenset({"name", "act", "version", "shadow", "split"})
 _PREDICTIONS_FORM = (
     "predictions= is written `lakana.prediction_columns(...)` with `import lakana`, or "
     "`prediction_columns(...)` with `from lakana import prediction_columns`; aliases, variables "
     "and positional arguments are not resolved"
 )
-_PREDICTIONS_KEYWORDS = frozenset({"version", "pointer", "act", "scored_at", "model"})
+_PREDICTIONS_KEYWORDS = frozenset(
+    {"version", "pointer", "act", "scored_at", "test", "group", "model"}
+)
 _TWO_BATCHED = (
     "inputs {first!r} and {second!r} are both batched; only one input can arrive in batches, "
     "read the others whole"
@@ -319,12 +321,15 @@ class _RawModelInput(NamedTuple):
         The value of ``version=``; `None` when not given.
     shadow
         The value of ``shadow=``; ``()`` when not given.
+    split
+        The value of ``split=``; ``()`` when not given.
     """
 
     name: object
     act: object = None
     version: object = None
     shadow: object = ()
+    split: object = ()
 
 
 class _RawPredictions(NamedTuple):
@@ -333,8 +338,8 @@ class _RawPredictions(NamedTuple):
     Parameters
     ----------
     columns
-        ``version``, ``pointer``, ``act`` and ``scored_at`` to the name written, the default for
-        each one left out.
+        ``version``, ``pointer``, ``act``, ``scored_at``, ``test`` and ``group`` to the name
+        written, the default for each one left out (`None` for ``test`` and ``group``).
     model
         The value of ``model=``; `None` when not given.
     """
@@ -826,7 +831,11 @@ def _model_input_call(call: ast.Call, bound: _Bound) -> object:
     if "name" not in given:
         return _UNREADABLE_MODEL_INPUT
     return _RawModelInput(
-        given["name"], given.get("act"), given.get("version"), given.get("shadow", ())
+        given["name"],
+        given.get("act"),
+        given.get("version"),
+        given.get("shadow", ()),
+        given.get("split", ()),
     )
 
 
@@ -860,6 +869,7 @@ def _predictions_value(node: ast.expr, bound: _Bound) -> object:
     if given is None:
         return _UNREADABLE_PREDICTIONS
     columns = {role: given.get(role, name) for role, name in DEFAULT_PREDICTION_COLUMNS.items()}
+    columns.update({role: given.get(role) for role in ("test", "group")})
     return _RawPredictions(columns, given.get("model"))
 
 
@@ -1948,7 +1958,7 @@ def _model_input(
     if not isinstance(value, _RawModelInput):
         issues.append(ProjectIssue(path, line, _MODEL_INPUT_FORM.format(p=name)))
         return
-    problem = model_input_problem(value.name, value.act, value.version, value.shadow)
+    problem = model_input_problem(value.name, value.act, value.version, value.shadow, value.split)
     if problem is not None:
         issues.append(ProjectIssue(path, line, _MODEL_INPUT_PREFIX.format(p=name) + problem))
         return
@@ -1963,6 +1973,7 @@ def _model_input(
         act=cast("str | None", value.act),
         version=cast("int | None", value.version),
         shadow=tuple(cast("list[str]", value.shadow)),
+        split=tuple(cast("list[str]", value.split)),
     )
 
 
@@ -2008,6 +2019,8 @@ def _predictions(
             pointer=cast("str | None", raw.columns["pointer"]),
             act=cast("str | None", raw.columns["act"]),
             scored_at=cast("str | None", raw.columns["scored_at"]),
+            test=cast("str | None", raw.columns["test"]),
+            group=cast("str | None", raw.columns["group"]),
             model=cast("str | None", raw.model),
         )
     problem = predictions_problem(declared, list(inputs), list(found.selectors.values()))

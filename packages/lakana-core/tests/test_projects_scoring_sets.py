@@ -29,6 +29,7 @@ from lakana_core.models import (
     DeployRun,
     Environment,
     JobVersion,
+    MlAbTest,
     MlModelPointer,
     Repository,
     Table,
@@ -48,7 +49,7 @@ from lakana_core.projects.frontmatter import AssetMetadata
 from lakana_core.projects.manifest import build_manifest
 from lakana_core.projects.model import TargetInfo
 from lakana_core.projects.point_in_time import FeatureJoin
-from lakana_core.projects.project_config import ResolvedProjectConfig
+from lakana_core.projects.project_config import AbTestConfig, ResolvedProjectConfig
 from lakana_core.projects.scoring_sets import (
     ResolvedScoringSet,
     own_prediction_issues,
@@ -1046,3 +1047,70 @@ def test_a_plain_model_input_trained_on_these_predictions_is_refused_one_hop_awa
         "model's own predictions cannot be its features: remove `gold.scores` from the training "
         "set."
     ]
+
+
+def _stand(session: Session, model: str, name: str) -> None:
+    """Open an A/B test in `dev` as another repository's deploy would have.
+
+    Parameters
+    ----------
+    session
+        Database session; committed here.
+    model
+        The model's dotted name; it must exist.
+    name
+        The test's name; its arm is `challenger` at 10 %.
+    """
+    environment = session.scalars(select(Environment).where(Environment.name == "dev")).one()
+    artifact = session.scalars(select(Table.id).where(Table.name == model.split(".")[1])).one()
+    session.add(
+        MlAbTest(
+            id=uuid.uuid4(),
+            environment_id=environment.id,
+            artifact_id=artifact,
+            name=name,
+            seq=1,
+            arms={"challenger": 1000},
+            job_version_id=uuid.uuid4(),
+            commit_sha="f" * 40,
+            started_at=datetime(2026, 1, 1, tzinfo=UTC),
+        )
+    )
+    session.commit()
+
+
+_NOT_JOINED = (
+    "Input `model` acts on `champion` of `gold.m`, where dev runs A/B test `{test}`; add "
+    "split=[<key columns>] to take part."
+)
+
+
+def test_a_standing_test_without_split_warns(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    stored_model_version(session, "dev", "gold.m", 1)
+    _point(session, "gold.m", "champion", 1)
+    _point(session, "gold.m", "challenger", 1)
+    reader = _read_environment_only(session, principal, "gold.m")
+    asset = dataclasses.replace(_scorer(selector=_CHAMPION), predictions=PredictionsDecl())
+    assert _selector_issues(session, reader, asset, frozenset({"gold.m"})) == ([], [])
+    _stand(session, "gold.m", "retention_jan")
+    warned = {"warning": _NOT_JOINED.format(test="retention_jan"), "tables": ["gold.m"]}
+    assert _selector_issues(session, reader, asset, frozenset({"gold.m"})) == ([], [warned])
+    # A test this deploy's own lakana.yaml declares is the one that will stand.
+    service = DeployService(session, GrantAuthorization(session))
+    configured = {"gold.m": AbTestConfig(name="spring", split={"challenger": "10%"})}
+    _, warnings = service.selector_issues(
+        reader, "dev", uuid.uuid4(), [asset], frozenset({"gold.m"}), ab_tests=configured
+    )
+    assert warnings == [{"warning": _NOT_JOINED.format(test="spring"), "tables": ["gold.m"]}]
+    # An asset with split= takes part: no warning.
+    splitting = dataclasses.replace(
+        asset,
+        model_selectors=(
+            ModelSelector("model", act="champion", shadow=("challenger",), split=("id",)),
+        ),
+    )
+    assert _selector_issues(session, reader, splitting, frozenset({"gold.m"})) == ([], [])
+    # A pin or the latest version acts on no pointer: no warning about the test.
+    assert _selector_issues(session, reader, _scorer(pin=1), frozenset({"gold.m"})) == ([], [])

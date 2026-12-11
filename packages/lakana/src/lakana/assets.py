@@ -450,6 +450,36 @@ SHADOW_NOT_PREDICTED = (
     "input {parameter!r} shadows a pointer, but the rows come from input {model!r}; shadow "
     "only the model input predictions= names"
 )
+MAX_SPLIT_COLUMNS = 4
+"""The most key columns an A/B split reads; deploy checks the same."""
+DEFAULT_TEST_COLUMN = "ab_test"
+"""The column of the A/B test's name an asset with ``split=`` gets unless it renames it."""
+DEFAULT_GROUP_COLUMN = "ab_group"
+"""The column of the entity's arm an asset with ``split=`` gets unless it renames it."""
+SPLIT_SHAPE = 'split= must be a list of key column names, such as ["customer_id"]'
+SPLIT_NEEDS_ACT = (
+    "split= needs act=: name the pointer the entities outside the A/B test are acted on with, "
+    'such as act="champion"'
+)
+"""Why ``split=`` without ``act=`` is refused (ab_split_needs_act); deploy says the same."""
+TOO_MANY_SPLIT = "split= names {count} columns; an A/B split reads at most 4"
+SPLIT_COLUMN = "split= must name columns, got {value}"
+SPLIT_TWICE = "split= names column {name} twice; name each key column once"
+SPLIT_NEEDS_COLUMNS = (
+    "input {parameter!r} splits by {columns}, so its rows need the columns that say which "
+    "version scored them and whether to act on them: add predictions=lakana.prediction_columns() "
+    "and keep its version, pointer, act and scored_at columns"
+)
+"""Why a splitting asset without Lakana's columns is refused (ab_split_needs_columns); deploy
+says the same."""
+SPLIT_NOT_PREDICTED = (
+    "input {parameter!r} splits by key, but the rows come from input {model!r}; split only the "
+    "model input predictions= names"
+)
+SPLIT_IS_LAKANAS = (
+    "split= names column {name}, which Lakana adds to the rows; split by the entity's own key "
+    "column, or rename Lakana's with lakana.prediction_columns({role}=...)"
+)
 
 
 @dataclass(frozen=True)
@@ -562,12 +592,16 @@ class ModelSelection:
     shadow
         The pointers also scored, in order: their rows are written beside the acted-on ones and
         marked not to act on.
+    split
+        The key columns whose values put each entity in an arm of the model's A/B test; empty
+        when the asset takes part in no test.
     """
 
     name: str
     act: str | None = None
     version: int | None = None
     shadow: tuple[str, ...] = ()
+    split: tuple[str, ...] = ()
 
 
 def model_input(
@@ -576,6 +610,7 @@ def model_input(
     act: str | None = None,
     version: int | None = None,
     shadow: Sequence[str] = (),
+    split: Sequence[str] = (),
 ) -> ModelSelection:
     """Declare a model input: the version a scoring asset acts on, and those it shadow-scores.
 
@@ -605,6 +640,13 @@ def model_input(
         Other pointers scored in the same run, such as ``["challenger"]``; needs `act`. Their
         rows are marked not to act on. A shadow pointer the environment does not set is skipped,
         with a line in the task's log.
+    split
+        The key columns of the rows the function returns, such as ``["customer_id"]``, by which
+        the asset takes part in the model's A/B test (``environments.<env>.models.ab_tests`` in
+        the `lakana.yaml` that sets the pointers); needs `act`. Each entity gets an arm from a
+        salted hash of these columns' values, the arm's pointer scores it as well, and only the
+        rows of its arm are acted on. Without it, a test that stands changes nothing for the
+        asset. At most 4 columns, of integers, strings, dates or UUIDs.
 
     Returns
     -------
@@ -618,16 +660,21 @@ def model_input(
         and `version`, an `act` or a `shadow` pointer that is not a pointer name (1 to 32
         lowercase letters, digits and underscores, starting with a letter; not ``current`` or
         ``latest``), a `version` that is not a whole number from 1 to 2147483647, a `shadow`
-        that is not a list of pointer names, is given without `act` or holds more than 15, and
-        a pointer named twice.
+        that is not a list of pointer names, is given without `act` or holds more than 15, a
+        pointer named twice, and a `split` that is not a list of 1 to 4 distinct column names
+        or is given without `act`.
     """
-    problem = model_input_problem(name, act, version, shadow)
+    problem = model_input_problem(name, act, version, shadow, split)
     if problem is not None:
         raise ValueError(problem)
-    return ModelSelection(name=name, act=act, version=version, shadow=tuple(shadow))
+    return ModelSelection(
+        name=name, act=act, version=version, shadow=tuple(shadow), split=tuple(split)
+    )
 
 
-def model_input_problem(name: object, act: object, version: object, shadow: object) -> str | None:
+def model_input_problem(
+    name: object, act: object, version: object, shadow: object, split: object = ()
+) -> str | None:
     """Apply the checks of `model_input`, in its order and with its words.
 
     Parameters
@@ -640,6 +687,8 @@ def model_input_problem(name: object, act: object, version: object, shadow: obje
         ``version=``, as given.
     shadow
         ``shadow=``, as given.
+    split
+        ``split=``, as given.
 
     Returns
     -------
@@ -674,6 +723,41 @@ def model_input_problem(name: object, act: object, version: object, shadow: obje
         if pointer in seen:
             return POINTER_TWICE.format(name=_said(pointer))
         seen.add(pointer)
+    return _split_problem(act, split)
+
+
+def _split_problem(act: object, split: object) -> str | None:
+    """Apply the checks of ``split=``, after those of the pointers.
+
+    Parameters
+    ----------
+    act
+        ``act=``, as given.
+    split
+        ``split=``, as given.
+
+    Returns
+    -------
+    str or None
+        The first refusal, or `None`.
+    """
+    if not isinstance(split, (list, tuple)):
+        return SPLIT_SHAPE
+    if not split:
+        return None
+    if act is None:
+        return SPLIT_NEEDS_ACT
+    if len(split) > MAX_SPLIT_COLUMNS:
+        return TOO_MANY_SPLIT.format(count=len(split))
+    seen: set[str] = set()
+    for column in split:
+        if not isinstance(column, str) or not column:
+            return SPLIT_COLUMN.format(value=_said(column))
+        if _unsafe(column):
+            return f"split= {_IDENTIFIER_MESSAGE}"
+        if column in seen:
+            return SPLIT_TWICE.format(name=_said(column))
+        seen.add(column)
     return None
 
 
@@ -725,6 +809,12 @@ class PredictionColumns:
         The column that says whether the row is to be acted on; `None` leaves it out.
     scored_at
         The column of the run's time; `None` leaves it out.
+    test
+        The column of the A/B test's name; `None` adds it only to an asset with ``split=``, as
+        ``ab_test``.
+    group
+        The column of the entity's arm; `None` adds it only to an asset with ``split=``, as
+        ``ab_group``.
     model
         The parameter of the model input the rows come from; `None` when the asset reads one
         model.
@@ -734,21 +824,32 @@ class PredictionColumns:
     pointer: str | None = "model_pointer"
     act: str | None = "act"
     scored_at: str | None = "scored_at"
+    test: str | None = None
+    group: str | None = None
     model: str | None = None
 
-    def names(self) -> dict[str, str]:
+    def names(self, *, split: bool = False) -> dict[str, str]:
         """Name the columns Lakana adds.
+
+        Parameters
+        ----------
+        split
+            Whether the model input the rows come from has ``split=``: then ``test`` and
+            ``group`` are added under their default names when not renamed.
 
         Returns
         -------
         dict
-            ``version``, ``pointer``, ``act`` and ``scored_at`` to its column, for each kept.
+            ``version``, ``pointer``, ``act``, ``scored_at``, ``test`` and ``group`` to its
+            column, for each added.
         """
         given = {
             "version": self.version,
             "pointer": self.pointer,
             "act": self.act,
             "scored_at": self.scored_at,
+            "test": self.test or (DEFAULT_TEST_COLUMN if split else None),
+            "group": self.group or (DEFAULT_GROUP_COLUMN if split else None),
         }
         return {role: column for role, column in given.items() if column is not None}
 
@@ -759,6 +860,8 @@ def prediction_columns(
     pointer: str | None = "model_pointer",
     act: str | None = "act",
     scored_at: str | None = "scored_at",
+    test: str | None = None,
+    group: str | None = None,
     model: str | None = None,
 ) -> PredictionColumns:
     """Ask Lakana to add, to every row a scoring asset writes, which model version scored it.
@@ -782,6 +885,14 @@ def prediction_columns(
     scored_at
         The column of the run's time (timestamp, UTC): when it was scheduled, else when it
         started.
+    test
+        The column of the A/B test's name (string), null on a run while no test stands. Added
+        only when given or when the model input has ``split=`` (then as ``ab_test``), so an
+        asset that takes part in no test gains no column.
+    group
+        The column of the entity's arm (string): the pointer whose rows are acted on for it,
+        such as ``champion`` or ``challenger``, null on a run while no test stands. Added as
+        `test` is, as ``ab_group``.
     model
         The parameter of the model input the rows come from; only needed when the asset reads
         two or more models.
@@ -799,12 +910,26 @@ def prediction_columns(
         out; and for a `model` that is not a parameter name.
     """
     problem = prediction_columns_problem(
-        {"version": version, "pointer": pointer, "act": act, "scored_at": scored_at}, model
+        {
+            "version": version,
+            "pointer": pointer,
+            "act": act,
+            "scored_at": scored_at,
+            "test": test,
+            "group": group,
+        },
+        model,
     )
     if problem is not None:
         raise ValueError(problem)
     return PredictionColumns(
-        version=version, pointer=pointer, act=act, scored_at=scored_at, model=model
+        version=version,
+        pointer=pointer,
+        act=act,
+        scored_at=scored_at,
+        test=test,
+        group=group,
+        model=model,
     )
 
 
@@ -814,7 +939,8 @@ def prediction_columns_problem(columns: Mapping[str, object], model: object) -> 
     Parameters
     ----------
     columns
-        ``version``, ``pointer``, ``act`` and ``scored_at`` to the name given, in that order.
+        ``version``, ``pointer``, ``act``, ``scored_at``, ``test`` and ``group`` to the name
+        given, in that order.
     model
         ``model=``, as given.
 
@@ -931,8 +1057,8 @@ def predictions_problem(
         The first refusal, or `None`: `PREDICTIONS_NOT_AN_INPUT` for a ``model=`` that is no
         input, `PREDICTIONS_WHICH` when ``model=`` is left out with two or more inputs named by
         version or pointer, `SHADOW_NEEDS_COLUMNS` for a shadow without the version, pointer
-        and act columns, and `SHADOW_NOT_PREDICTED` for a shadow on another input than the one
-        `predictions` names.
+        and act columns, `SHADOW_NOT_PREDICTED` for a shadow on another input than the one
+        `predictions` names, and `split_problem`'s refusals.
     """
     selectors = model_inputs(inputs)
     model = None if predictions is None else predictions.model
@@ -953,6 +1079,50 @@ def predictions_problem(
             )
         if model not in (None, parameter):
             return SHADOW_NOT_PREDICTED.format(parameter=parameter, model=model)
+    for parameter, chosen in selectors.items():
+        problem = split_problem(predictions, parameter, chosen.split)
+        if problem is not None:
+            return problem
+    return None
+
+
+def split_problem(
+    predictions: PredictionColumns | None, parameter: str, split: Sequence[str]
+) -> str | None:
+    """Judge one model input's ``split=`` against `predictions`.
+
+    Parameters
+    ----------
+    predictions
+        The decorator's `predictions`.
+    parameter
+        The model input's parameter.
+    split
+        Its ``split=``, checked.
+
+    Returns
+    -------
+    str or None
+        `SPLIT_NEEDS_COLUMNS` without the version, pointer, act and scored_at columns,
+        `SPLIT_NOT_PREDICTED` for a split on another input than the one `predictions` names,
+        `SPLIT_IS_LAKANAS` for a key column named like one of Lakana's columns (case folded, as
+        DuckDB reads names), else `None`.
+    """
+    if not split:
+        return None
+    if predictions is None or None in (
+        predictions.version,
+        predictions.pointer,
+        predictions.act,
+        predictions.scored_at,
+    ):
+        return SPLIT_NEEDS_COLUMNS.format(parameter=parameter, columns=", ".join(split))
+    if predictions.model not in (None, parameter):
+        return SPLIT_NOT_PREDICTED.format(parameter=parameter, model=predictions.model)
+    lakanas = {column.casefold(): role for role, column in predictions.names(split=True).items()}
+    for column in split:
+        if column.casefold() in lakanas:
+            return SPLIT_IS_LAKANAS.format(name=_said(column), role=lakanas[column.casefold()])
     return None
 
 
