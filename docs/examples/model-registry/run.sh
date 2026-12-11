@@ -359,11 +359,15 @@ capture_end
 grep -Eq '^Run [0-9a-f-]{36} succeeded$' "$captured"
 shifted=$(grep -Eo '^Run [0-9a-f-]{36} succeeded$' "$captured" | cut -d' ' -f2)
 
+# At 136 columns the run id and the time ("11 Dec 09:55 UTC") of the alert each stay on one
+# line, where the page's check can mask them.
+export COLUMNS=136
 capture_start
 # docs:start drift
 lakana model drift list gold.churn_model --env dev --state fired --kind feature
 # docs:end drift
 capture_end
+export COLUMNS=120
 out=$(lakana --output json model drift list gold.churn_model --env dev --state fired --run "$shifted")
 python3 -c '
 import json, sys

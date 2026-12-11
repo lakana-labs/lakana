@@ -667,20 +667,17 @@ lakana model drift list gold.churn_model --env dev --state fired --kind feature
 
 <!-- output: model-registry#drift -->
 ```text
-┏━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ state ┃ version ┃ pointer  ┃ kind    ┃ column      ┃ segment ┃ value    ┃ alert                                      ┃
-┡━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ fired │ 3       │ champion │ feature │ tenure_days │         │ PSI 3.69 │ gold.churn_model version 3 (champion):     │
-│       │         │          │         │             │         │          │ feature tenure_days drifted from its       │
-│       │         │          │         │             │         │          │ training data: median 3,500, at training   │
-│       │         │          │         │             │         │          │ 348; middle 80 % 690–6,210, at training    │
-│       │         │          │         │             │         │          │ 69.9–629 (PSI 3.69, alerts from 0.20; run  │
-│       │         │          │         │             │         │          │ 67cf0401-6f7e-48c6-a4f7-0a83e4823382, 11   │
-│       │         │          │         │             │         │          │ Dec 09:55 UTC); check what fills           │
-│       │         │          │         │             │         │          │ tenure_days upstream, or train a new       │
-│       │         │          │         │             │         │          │ version on recent data and move the        │
-│       │         │          │         │             │         │          │ pointer to it                              │
-└───────┴─────────┴──────────┴─────────┴─────────────┴─────────┴──────────┴────────────────────────────────────────────┘
+┏━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ state ┃ version ┃ pointer  ┃ kind    ┃ column      ┃ segment ┃ value    ┃ alert                                                      ┃
+┡━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ fired │ 3       │ champion │ feature │ tenure_days │         │ PSI 3.69 │ gold.churn_model version 3 (champion): feature tenure_days │
+│       │         │          │         │             │         │          │ drifted from its training data: median 3,500, at training  │
+│       │         │          │         │             │         │          │ 348; middle 80 % 690–6,210, at training 69.9–629 (PSI      │
+│       │         │          │         │             │         │          │ 3.69, alerts from 0.20; run                                │
+│       │         │          │         │             │         │          │ 49797ea3-f700-4885-88a7-b0a809ce5ce6, 11 Dec 10:40 UTC);   │
+│       │         │          │         │             │         │          │ check what fills tenure_days upstream, or train a new      │
+│       │         │          │         │             │         │          │ version on recent data and move the pointer to it          │
+└───────┴─────────┴──────────┴─────────┴─────────────┴─────────┴──────────┴────────────────────────────────────────────────────────────┘
 ```
 
 The scores moved with it: `--kind prediction` lists `churn_score` fired too, against the version's
