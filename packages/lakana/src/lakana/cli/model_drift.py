@@ -116,7 +116,11 @@ def list_drift(
     days: Annotated[
         int | None,
         typer.Option(
-            "--days", help="How many days back (default 30; at most the kept period, 90)."
+            "--days",
+            help=(
+                "How many days back (default 30; at most the kept period, "
+                "LAKANA_HEALTH__RETENTION_DAYS, 90 by default)."
+            ),
         ),
     ] = None,
     limit: PAGE_LIMIT = None,

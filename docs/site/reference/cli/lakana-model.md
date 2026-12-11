@@ -144,7 +144,7 @@ Each scoring run judges every version it scored: each feature against the versio
 | `--column` | text | none | Only this feature or prediction column. |
 | `--state` | text | none | Only results in this state: ok, fired, no_history or no_metrics. |
 | `--run` | text | none | Only this scoring run's results. |
-| `--days` | whole number | none | How many days back (default 30; at most the kept period, 90). |
+| `--days` | whole number | none | How many days back (default 30; at most the kept period, LAKANA_HEALTH__RETENTION_DAYS, 90 by default). |
 | `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |
 
