@@ -28,7 +28,7 @@ from lakana_core.drift.read import (
     ModelDriftView,
     ModelProfileView,
 )
-from lakana_core.errors import ValidationError
+from lakana_core.errors import PermissionDenied, ValidationError
 from lakana_core.identifiers import NamespacePath
 from lakana_core.ml.pointers import PointerHistoryEntry, PointerView
 from lakana_core.ml.record import parse_model_record
@@ -794,6 +794,12 @@ def list_model_pointer_history(
 DRIFT_DEFAULT_DAYS = 30
 """How far back `GET .../drift` reads when the caller names no `days`."""
 
+TASK_RUN_FILTER = (
+    "A task token sees no run ids, so it may not filter drift results by run_id; leave run_id "
+    "out, or ask with a user's token."
+)
+"""The refusal of `run_id` to a task token."""
+
 
 @router.get("/{name}/drift", response_model=ModelDriftPage, responses=errors(403, 404))
 def list_model_drift(
@@ -820,7 +826,8 @@ def list_model_drift(
     segment of `by:`. A result links the version, the run and the snapshots it judged; a fired
     one carries its alert. Whoever may read the model sees every result with its values, since
     a value a policy restricted for the training or scoring read was never stored; a table the
-    caller may not read is not named. A task token sees no run identifiers and no alert.
+    caller may not read is not named. A task token sees no run identifiers and no alert, and
+    may not filter by `run_id` (403).
 
     Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model exists,
     404 when the caller may read the name and no model has it, and 422 for `days` outside 1 to
@@ -867,12 +874,17 @@ def list_model_drift(
     Raises
     ------
     lakana_core.errors.PermissionDenied
-        Mapped to 403, with one text whether or not the model exists.
+        Mapped to 403, with one text whether or not the model exists, and for a task token
+        that names a `run_id`.
     lakana_core.errors.NotFoundError
         Mapped to 404, if the caller may read the name and no model has it.
     lakana_core.errors.ValidationError
         Mapped to 422, for `days` outside its range or a cursor this list did not issue.
     """
+    withhold = is_task_caller(principal)
+    if withhold and run_id is not None:
+        # Whether a page came back would tell a task token which runs scored the model.
+        raise PermissionDenied(TASK_RUN_FILTER)
     keep = request.app.state.settings.health.retention_days
     if days is None:
         days = min(DRIFT_DEFAULT_DAYS, keep)
@@ -896,7 +908,7 @@ def list_model_drift(
         which,
         limit=limit,
         cursor=cursor,
-        withhold_run=is_task_caller(principal),
+        withhold_run=withhold,
     )
     return ModelDriftPage(
         items=[drift_out(view) for view in page.items], next_cursor=page.next_cursor

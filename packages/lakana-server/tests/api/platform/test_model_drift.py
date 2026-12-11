@@ -265,6 +265,12 @@ def test_a_reader_of_the_model_sees_no_table_it_may_not_read(trained: TestClient
     assert shown["alert"] is not None
 
 
+_TASK_RUN_FILTER = (
+    "A task token sees no run ids, so it may not filter drift results by run_id; leave run_id "
+    "out, or ask with a user's token."
+)
+
+
 def test_a_task_token_sees_no_run_ids(trained: TestClient) -> None:
     _stored(trained, minutes=1, state="fired")
     reader = bound_task_token(trained, "gold.scores", {"inputs": {"m": "models.churn"}})
@@ -273,6 +279,11 @@ def test_a_task_token_sees_no_run_ids(trained: TestClient) -> None:
     version = trained.get(f"{_MODELS}/versions/1", headers=reader.headers).json()
     assert version["drift"]["run_id"] is None
     assert version["drift"]["state"] == "fired"
+    # Whether a page comes back would tell it which runs scored the model.
+    for run in (_RUN_1, _RUN_2):
+        refused = trained.get(f"{_MODELS}/drift?run_id={run}", headers=reader.headers)
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["detail"] == _TASK_RUN_FILTER
 
 
 def test_the_version_view_summarises_its_newest_run(trained: TestClient) -> None:
