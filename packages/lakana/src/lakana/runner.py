@@ -49,7 +49,10 @@ that is open only while it runs. The harness saves the model into a new director
 ``<work_dir>/output`` (which `lakana.output_dir()` does not hand out) in its format, and stores
 that one file with `client.models.store` and the training record: the features with the types of
 the training set's result, each training set's tables and columns, the query runs of each read,
-the params and the metrics.
+the params and the metrics. A version 7 document may also carry ``outcome_sets``: each outcome
+set's parameter (never an input, a training set or a scoring set) to ``{"sql": str, "tables":
+[str, ...]}``, the read the worker built for the run's time and its spine and outcome table; the
+harness runs it as it runs a training set's read and names both tables as sources in lineage.
 A version 3, 4, 5, 6 or 7 document may carry ``files_read_path``: the absolute path of a JSON file
 ``{"files": [...]}`` the worker wrote, the files the asset's table recorded as read within
 30 days of its watermark (`lakana.ingest.files.read` reads late files against it). An append
@@ -112,7 +115,7 @@ import tempfile
 import traceback
 import types
 import unicodedata
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Collection, Generator, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, TextIO, cast
@@ -682,6 +685,22 @@ class ScoringSetRead:
 
 
 @dataclass(frozen=True)
+class OutcomeSetRead:
+    """One outcome set's read, as the worker built it for the run's time.
+
+    Parameters
+    ----------
+    sql
+        The read query, run through the query API with the task's token.
+    tables
+        The spine and the outcome table.
+    """
+
+    sql: str
+    tables: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class PointedVersion:
     """One version a model input's pointer named when the run was created.
 
@@ -842,6 +861,8 @@ class TaskDescription:
     split
         The model input the rows come from to the A/B test it splits by; only a version 7
         document has one, and only while a test stood when the run was created.
+    outcome_sets
+        Each outcome set's parameter to its read; only a version 7 document has any.
     """
 
     server_url: str
@@ -880,6 +901,7 @@ class TaskDescription:
     models: dict[str, tuple[PointedVersion, ...]] = field(default_factory=dict)
     predictions: PredictionsRead | None = None
     split: dict[str, SplitRead] = field(default_factory=dict)
+    outcome_sets: dict[str, OutcomeSetRead] = field(default_factory=dict)
 
 
 def _text(document: dict[str, object], key: str) -> str:
@@ -1520,6 +1542,60 @@ def _scoring_sets(
     return reads
 
 
+_OUTCOME_SETS_SHAPE = (
+    "task description: outcome_sets must map each outcome set's parameter to "
+    '{"sql": str, "tables": [str, ...]}'
+)
+
+
+def _outcome_sets(document: dict[str, object], taken: Collection[str]) -> dict[str, OutcomeSetRead]:
+    """Read the ``outcome_sets`` of a version 7 document.
+
+    Parameters
+    ----------
+    document
+        The decoded description.
+    taken
+        The parameters of its inputs, training sets and scoring sets.
+
+    Returns
+    -------
+    dict
+        Each outcome set's parameter to its read; empty without the key.
+
+    Raises
+    ------
+    ValueError
+        If it is not an object of identifiers (none in `taken`) to ``{"sql", "tables"}`` with a
+        non-empty SQL and at least one table; or another version carries it. The message never
+        contains a value.
+    """
+    if document["version"] != MODEL_DESCRIPTION_VERSION:
+        if "outcome_sets" in document:
+            raise ValueError("task description: outcome_sets is for a version 7 document only")
+        return {}
+    if "outcome_sets" not in document:
+        return {}
+    raw = document["outcome_sets"]
+    if not isinstance(raw, dict):
+        raise ValueError(_OUTCOME_SETS_SHAPE)
+    reads: dict[str, OutcomeSetRead] = {}
+    for parameter, read in raw.items():
+        if not isinstance(read, dict) or set(read) != {"sql", "tables"}:
+            raise ValueError(_OUTCOME_SETS_SHAPE)
+        sql, tables = read["sql"], _texts(read["tables"], empty=False)
+        if (
+            not parameter.isidentifier()
+            or parameter in taken
+            or not isinstance(sql, str)
+            or not sql
+            or tables is None
+        ):
+            raise ValueError(_OUTCOME_SETS_SHAPE)
+        reads[parameter] = OutcomeSetRead(sql, tables)
+    return reads
+
+
 _VERSIONS_SHAPE = (
     "task description: a scoring set's versions must map each version's number to "
     '{"sql": str, "tables": [str, ...], "columns": [str, ...]}'
@@ -1821,7 +1897,7 @@ def _split(
 def _batches(
     document: dict[str, object],
     kinds: dict[str, str],
-    training_sets: dict[str, TrainingSetRead] | dict[str, object],
+    training_sets: Collection[str],
     write: str,
 ) -> tuple[dict[str, int], bool]:
     """Check the ``batched`` and ``yields`` of a version 6 document.
@@ -1833,7 +1909,8 @@ def _batches(
     kinds
         Each input's kind.
     training_sets
-        Its training sets and scoring sets: either may be read in batches.
+        The parameters of its training sets, scoring sets and outcome sets: any may be read in
+        batches.
     write
         Its write mode.
 
@@ -1944,7 +2021,10 @@ def parse_description(text: str) -> TaskDescription:
     models = _models(document, kinds, versions)
     _check_scoring_versions(scoring_sets, models)
     predictions = _predictions(document, kinds)
-    batched, yields = _batches(document, kinds, {**training_sets, **scoring_sets}, writes.write)
+    outcome_sets = _outcome_sets(document, {*inputs, *training_sets, *scoring_sets})
+    batched, yields = _batches(
+        document, kinds, {*training_sets, *scoring_sets, *outcome_sets}, writes.write
+    )
     evolve_schema = document.get("evolve_schema", False)
     if not isinstance(evolve_schema, bool):
         raise ValueError("task description: evolve_schema must be true or false")
@@ -1985,6 +2065,7 @@ def parse_description(text: str) -> TaskDescription:
         models=models,
         predictions=predictions,
         split=_split(document, models, predictions),
+        outcome_sets=outcome_sets,
     )
 
 
@@ -2520,6 +2601,46 @@ def _read_scoring_set(
     )
 
 
+def _read_outcome_set(
+    client: Client,
+    description: TaskDescription,
+    parameter: str,
+    decimals: str,
+    log: _ReadLog | None = None,
+) -> pl.DataFrame | _Batches:
+    """Read one outcome set: the worker's read for the run's time, as the task's token.
+
+    The query API applies the run principal's grants, row filters and masks to the spine and the
+    outcome table, as for a training set.
+
+    Parameters
+    ----------
+    client
+        The SDK client holding the task's token.
+    description
+        The task description.
+    parameter
+        The outcome set's parameter.
+    decimals
+        ``float`` or ``exact``.
+    log
+        Where to note the read's query run and its schema; `None` notes nothing.
+
+    Returns
+    -------
+    pl.DataFrame or _Batches
+        One row per spine row, with its outcome and its state; its parts when batched.
+
+    Raises
+    ------
+    InputError
+        If the query is refused, fails or times out.
+    """
+    read = description.outcome_sets[parameter]
+    what = "outcome set of " + ", ".join(read.tables)
+    return _read_query(client, description, parameter, what, read.sql, decimals, log=log)
+
+
 def _load_model_input(
     client: Client,
     description: TaskDescription,
@@ -2619,8 +2740,9 @@ def _sources(description: TaskDescription) -> dict[str, int | tuple[int, ...] | 
     dict
         Each input's dotted name to the artifact or model version the worker resolved
         for it (each version, sorted, of a model input whose pointers name several), `None`
-        for a table (the harness does not know its snapshot), and every table a training or a
-        scoring set reads (its spine and each feature table, of every version), `None` too.
+        for a table (the harness does not know its snapshot), and every table a training, a
+        scoring or an outcome set reads (its spine and each feature table, of every version, or
+        its outcome table), `None` too.
         The version is the description's, never one the function supplies.
     """
     sources: dict[str, int | tuple[int, ...] | None] = {
@@ -2633,6 +2755,7 @@ def _sources(description: TaskDescription) -> dict[str, int | tuple[int, ...] | 
     for tables in (
         *(read.tables for read in description.training_sets.values()),
         *(read.tables for read in description.scoring_sets.values()),
+        *(read.tables for read in description.outcome_sets.values()),
         *(
             each.tables
             for read in description.scoring_sets.values()
@@ -3422,6 +3545,9 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
                 continue
             with _Phase("inputs"):
                 values[parameter] = _read_scoring_set(client, description, parameter, decimals, log)
+        for parameter in description.outcome_sets:
+            with _Phase("inputs"):
+                values[parameter] = _read_outcome_set(client, description, parameter, decimals, log)
         tally = _tally(description)
         if description.predictions is not None:
             calls = _calls(description, description.predictions)

@@ -661,31 +661,31 @@ class OutcomeSetDecl:
         The dotted name of the table or view whose rows get an outcome.
     outcome
         The dotted name of the table that holds the outcomes.
-    name
-        The prefix of the columns the outcome adds.
     within
         The window after each spine row's time, as written (``"30d"``); `None` in `at` mode.
     at
         The spine's column whose time an outcome row must have; `None` in `within` mode.
-    settle
-        How long after a window's end an outcome may still arrive, as written.
-    columns
-        The outcome table's columns taken, in order.
     key
         The entity key columns both tables have; `None` for the spine's split or declared key.
     time
         The spine's time column; `None` for its ``scored_at`` column or its declared time.
+    columns
+        The outcome table's columns taken, in order.
+    name
+        The prefix of the columns the outcome adds.
+    settle
+        How long after a window's end an outcome may still arrive, as written.
     """
 
     spine: str
     outcome: str
-    name: str = "outcome"
     within: str | None = None
     at: str | None = None
-    settle: str = "1d"
-    columns: tuple[str, ...] = ()
     key: tuple[str, ...] | None = None
     time: str | None = None
+    columns: tuple[str, ...] = ()
+    name: str = "outcome"
+    settle: str = "1d"
 
 
 @dataclass(frozen=True)

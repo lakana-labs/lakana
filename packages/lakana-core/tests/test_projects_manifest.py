@@ -12,6 +12,7 @@ from test_projects_dag import make_asset
 from lakana_core.projects.asset_model import (
     BatchedDecl,
     ModelSelector,
+    OutcomeSetDecl,
     PredictionsDecl,
     ResolvedReference,
     ScoringSetDecl,
@@ -57,6 +58,7 @@ from lakana_core.projects.manifest import (
     entry_keep_versions,
     entry_model,
     entry_model_selectors,
+    entry_outcome_sets,
     entry_output,
     entry_predictions,
     entry_scoring_sets,
@@ -78,6 +80,7 @@ from lakana_core.projects.manifest import (
     read_entry_connections,
 )
 from lakana_core.projects.model_checks import generated_checks
+from lakana_core.projects.outcome_sets import ResolvedOutcomeSet
 from lakana_core.projects.parse import ParsedAsset
 from lakana_core.projects.point_in_time import FeatureJoin
 from lakana_core.projects.project_config import (
@@ -2491,3 +2494,107 @@ def test_a_malformed_split_reads_as_none(split: object) -> None:
 def test_malformed_test_columns_do_not_read(columns: dict[str, object]) -> None:
     tampered = {"model": "model", "columns": columns}
     assert entry_predictions({**_scoring_entry(), "predictions": tampered}) == (False, None)
+
+
+_JUDGED = ResolvedOutcomeSet(
+    parameter="rows",
+    spine="gold.churn_scores",
+    outcome="gold.fact_churn_outcome",
+    key=("customer_id",),
+    time="scored_at",
+    outcome_time="churned_at",
+    within=30 * 86_400,
+    at=None,
+    settle=86_400,
+    columns=("churned",),
+    name="outcome",
+)
+_JUDGED_ENTRY = {
+    "rows": {
+        "spine": "gold.churn_scores",
+        "outcome": "gold.fact_churn_outcome",
+        "key": ["customer_id"],
+        "time": "scored_at",
+        "outcome_time": "churned_at",
+        "within": 2_592_000,
+        "at": None,
+        "settle": 86_400,
+        "columns": ["churned"],
+        "name": "outcome",
+    }
+}
+
+
+def test_an_outcome_set_is_recorded_and_read_back() -> None:
+    asset = dataclasses.replace(
+        _python_asset(),
+        table="gold.churn_result",
+        inputs=(),
+        references=_JUDGED.tables(),
+        outcome_sets=(
+            (
+                "rows",
+                OutcomeSetDecl(
+                    spine="gold.churn_scores", outcome="gold.fact_churn_outcome", within="30d"
+                ),
+            ),
+        ),
+    )
+    manifest = build_manifest(
+        [asset],
+        build_graph([asset]),
+        ResolvedProjectConfig(),
+        outcome_sets={"gold.churn_result": (_JUDGED,)},
+    )
+    entry = manifest["assets"][0]
+    assert manifest["version"] == ML_MODELS_VERSION
+    assert entry["outcome_sets"] == _JUDGED_ENTRY
+    assert entry_outcome_sets(entry) == {"rows": _JUDGED}
+    assert entry_batched({**entry, "batched": {"rows": {"rows": 1000}}}) == {"rows": 1000}
+    assert entry_batched({**entry, "outcome_sets": [], "batched": {"rows": {"rows": 1000}}}) is None
+
+
+def test_an_entry_without_outcome_sets_reads_as_none_of_them() -> None:
+    assert entry_outcome_sets({"kind": "python"}) == {}
+    assert entry_outcome_sets("not an entry") == {}
+
+
+def test_an_at_mode_outcome_set_is_read_back() -> None:
+    stored = {**_JUDGED_ENTRY["rows"], "within": None, "at": "target", "time": None}
+    read = entry_outcome_sets({"outcome_sets": {"rows": stored}})
+    assert read is not None
+    assert (read["rows"].at, read["rows"].within, read["rows"].time) == ("target", None, None)
+
+
+_ROWS = _JUDGED_ENTRY["rows"]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        [],
+        {"rows": []},
+        {3: _ROWS},
+        {"rows": {**_ROWS, "extra": 1}},
+        {"rows": {**_ROWS, "spine": ""}},
+        {"rows": {**_ROWS, "outcome_time": 3}},
+        {"rows": {**_ROWS, "name": "1st"}},
+        {"rows": {**_ROWS, "name": 3}},
+        {"rows": {**_ROWS, "key": []}},
+        {"rows": {**_ROWS, "key": [""]}},
+        {"rows": {**_ROWS, "key": [f"k{i}" for i in range(9)]}},
+        {"rows": {**_ROWS, "columns": "churned"}},
+        {"rows": {**_ROWS, "columns": [f"c{i}" for i in range(33)]}},
+        {"rows": {**_ROWS, "settle": -1}},
+        {"rows": {**_ROWS, "settle": True}},
+        {"rows": {**_ROWS, "settle": 3660 * 86_400 + 1}},
+        {"rows": {**_ROWS, "within": 0}},
+        {"rows": {**_ROWS, "within": "30d"}},
+        {"rows": {**_ROWS, "at": "target"}},
+        {"rows": {**_ROWS, "time": None}},
+        {"rows": {**_ROWS, "within": None}},
+        {"rows": {**_ROWS, "within": None, "at": "target"}},
+    ],
+)
+def test_a_malformed_outcome_set_entry_reads_as_none(raw: object) -> None:
+    assert entry_outcome_sets({"kind": "python", "outcome_sets": raw}) is None

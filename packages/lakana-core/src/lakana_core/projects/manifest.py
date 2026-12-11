@@ -37,6 +37,13 @@ from lakana_core.projects.health import resolve_effects
 from lakana_core.projects.history_columns import HistorySpec, added_column_descriptions
 from lakana_core.projects.layers import LayersConfig
 from lakana_core.projects.measures import MeasureEntry, measure_entries, read_measure_entries
+from lakana_core.projects.outcome_sets import (
+    MAX_OUTCOME_COLUMNS,
+    MAX_OUTCOME_KEY,
+    MAX_OUTCOME_SECONDS,
+    OUTCOME_NAME,
+    ResolvedOutcomeSet,
+)
 from lakana_core.projects.parse import ParsedAsset
 from lakana_core.projects.point_in_time import FeatureJoin
 from lakana_core.projects.project_config import (
@@ -125,7 +132,10 @@ Lakana adds to its rows in `predictions` (``{"model": "<parameter>", "columns": 
 "pointer", "act", "scored_at"}}``, and ``test`` and ``group`` only when added, read with
 `entry_predictions`). An asset that declares `drift:` is version 17 as well (`DRIFT_VERSION`): its
 entry carries `drift` (``{"columns": [...] | "all", "reference", "threshold", "every", "by"}``, read
-with `lakana_core.projects.drift.entry_drift_config`).
+with `lakana_core.projects.drift.entry_drift_config`). So is a Python asset that reads an outcome
+set (`lakana.outcome_set`): its entry carries `outcome_sets` (``{"<parameter>": {"spine",
+"outcome", "key", "time", "outcome_time", "within", "at", "settle", "columns", "name"}}``, the
+durations in seconds, read with `entry_outcome_sets`).
 """
 
 VERSION_WITHOUT_CHECKS = 3
@@ -309,6 +319,7 @@ def _entry(
     training_sets: Sequence[ResolvedTrainingSet] = (),
     models: frozenset[str] = frozenset(),
     scoring_sets: Sequence[ResolvedScoringSet] = (),
+    outcome_sets: Sequence[ResolvedOutcomeSet] = (),
 ) -> dict[str, Any]:
     """Serialize one asset.
 
@@ -334,6 +345,9 @@ def _entry(
         Names of every model the asset may read: its input of one is of kind ``model``.
     scoring_sets
         The asset's resolved scoring sets, in parameter order; recorded as `scoring_sets` on a
+        Python entry that has any.
+    outcome_sets
+        The asset's resolved outcome sets, in parameter order; recorded as `outcome_sets` on a
         Python entry that has any.
 
     Returns
@@ -417,6 +431,8 @@ def _entry(
             entry["tracking"] = {"params": params, "metrics": metrics}
         if training_sets:
             entry["training_sets"] = {t.parameter: _training_set_entry(t) for t in training_sets}
+        if outcome_sets:
+            entry["outcome_sets"] = {o.parameter: _outcome_set_entry(o) for o in outcome_sets}
         if asset.batched is not None:
             entry["batched"] = {asset.batched.parameter: {"rows": asset.batched.rows}}
         if asset.yields:
@@ -556,6 +572,35 @@ def _training_set_entry(training_set: ResolvedTrainingSet) -> dict[str, Any]:
         "spine": training_set.spine,
         "time": training_set.time,
         "features": _feature_entries(training_set.features),
+    }
+
+
+def _outcome_set_entry(outcome: ResolvedOutcomeSet) -> dict[str, Any]:
+    """Serialize one resolved outcome set, without its parameter (the entry's key).
+
+    Parameters
+    ----------
+    outcome
+        The resolved outcome set.
+
+    Returns
+    -------
+    dict
+        ``spine``, ``outcome``, ``key``, ``time`` (null in `at` mode), ``outcome_time``,
+        ``within`` (seconds; null in `at` mode), ``at`` (null in `within` mode), ``settle``
+        (seconds), ``columns`` and ``name``.
+    """
+    return {
+        "spine": outcome.spine,
+        "outcome": outcome.outcome,
+        "key": list(outcome.key),
+        "time": outcome.time,
+        "outcome_time": outcome.outcome_time,
+        "within": outcome.within,
+        "at": outcome.at,
+        "settle": outcome.settle,
+        "columns": list(outcome.columns),
+        "name": outcome.name,
     }
 
 
@@ -762,6 +807,7 @@ def build_manifest(
     training_sets: Mapping[str, Sequence[ResolvedTrainingSet]] | None = None,
     models: frozenset[str] = frozenset(),
     scoring_sets: Mapping[str, Sequence[ResolvedScoringSet]] | None = None,
+    outcome_sets: Mapping[str, Sequence[ResolvedOutcomeSet]] | None = None,
 ) -> dict[str, Any]:
     """Build the manifest stored on a project version.
 
@@ -820,6 +866,9 @@ def build_manifest(
     scoring_sets
         Table → its resolved scoring sets (`resolve_scoring_sets`); `None` when there are none.
         Recorded as `scoring_sets` on each Python entry that has any (`ML_MODELS_VERSION`).
+    outcome_sets
+        Table → its resolved outcome sets (`resolve_outcome_sets`); `None` when there are none.
+        Recorded as `outcome_sets` on each Python entry that has any (`ML_MODELS_VERSION`).
 
     Returns
     -------
@@ -841,6 +890,9 @@ def build_manifest(
     trained = {a.table: tuple(sets.get(a.table, ())) for a in assets if a.kind == "python"}
     scored = {
         a.table: tuple((scoring_sets or {}).get(a.table, ())) for a in assets if a.kind == "python"
+    }
+    judged = {
+        a.table: tuple((outcome_sets or {}).get(a.table, ())) for a in assets if a.kind == "python"
     }
     known_models = models | {a.table for a in assets if a.kind == "python" and a.output == "model"}
     reads_models = any(
@@ -870,6 +922,7 @@ def build_manifest(
         ),
         uses_ml_models=not config.models.is_default()
         or reads_models
+        or any(judged.values())
         or any(asset.kind == "python" and asset.output == "model" for asset in assets),
         uses_drift=any(asset.metadata.drift is not None for asset in assets),
     )
@@ -886,6 +939,7 @@ def build_manifest(
                 trained.get(asset.table, ()),
                 known_models,
                 scored.get(asset.table, ()),
+                judged.get(asset.table, ()),
             )
             for asset in sorted(assets, key=lambda a: a.table)
         ],
@@ -1663,6 +1717,139 @@ def entry_training_sets(entry: object) -> dict[str, ResolvedTrainingSet] | None:
     return read
 
 
+_OUTCOME_SET_KEYS = frozenset(
+    {"spine", "outcome", "key", "time", "outcome_time", "within", "at", "settle", "columns", "name"}
+)
+
+
+def _seconds(raw: object, low: int) -> int | None:
+    """Read a stored duration in seconds.
+
+    Parameters
+    ----------
+    raw
+        The stored value; untrusted.
+    low
+        The fewest seconds allowed.
+
+    Returns
+    -------
+    int or None
+        The seconds; `None` unless an integer from `low` to `MAX_OUTCOME_SECONDS`.
+    """
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return None
+    return raw if low <= raw <= MAX_OUTCOME_SECONDS else None
+
+
+def _named(raw: object) -> bool:
+    """Say whether a stored value is a non-empty string.
+
+    Parameters
+    ----------
+    raw
+        The stored value; untrusted.
+
+    Returns
+    -------
+    bool
+        The answer.
+    """
+    return isinstance(raw, str) and bool(raw)
+
+
+def _stored_outcome_set(parameter: object, raw: object) -> ResolvedOutcomeSet | None:
+    """Read one stored outcome set.
+
+    Parameters
+    ----------
+    parameter
+        Its key in `outcome_sets`; untrusted.
+    raw
+        Its value; untrusted.
+
+    Returns
+    -------
+    ResolvedOutcomeSet or None
+        The outcome set; `None` unless `parameter` is a string and `raw` a mapping of exactly the
+        keys `_outcome_set_entry` writes: `spine`, `outcome`, `outcome_time` and `name` non-empty
+        strings (`name` as `outcome_set` accepts it), `key` 1 to `MAX_OUTCOME_KEY` non-empty
+        strings, `columns` at most `MAX_OUTCOME_COLUMNS` of them, `settle` whole seconds from 0
+        to 3660 days, and either `within` (1 s to 3660 days) with a `time`, or `at` without a
+        `time`.
+    """
+    if not isinstance(parameter, str) or not isinstance(raw, dict):
+        return None
+    if raw.keys() != _OUTCOME_SET_KEYS:
+        return None
+    key, columns = _strings(raw["key"]), _strings(raw["columns"])
+    within, settle = raw["within"], _seconds(raw["settle"], 0)
+    at, time, name = raw["at"], raw["time"], raw["name"]
+    named = all(_named(raw[field]) for field in ("spine", "outcome", "outcome_time"))
+    if (
+        not named
+        or not isinstance(name, str)
+        or OUTCOME_NAME.fullmatch(name) is None
+        or key is None
+        or not 1 <= len(key) <= MAX_OUTCOME_KEY
+        or columns is None
+        or len(columns) > MAX_OUTCOME_COLUMNS
+        or "" in (*key, *columns)
+        or settle is None
+    ):
+        return None
+    if within is not None:
+        if _seconds(within, 1) is None or at is not None or not _named(time):
+            return None
+    elif not _named(at) or time is not None:
+        return None
+    return ResolvedOutcomeSet(
+        parameter=parameter,
+        spine=raw["spine"],
+        outcome=raw["outcome"],
+        key=key,
+        time=time,
+        outcome_time=raw["outcome_time"],
+        within=within,
+        at=at,
+        settle=settle,
+        columns=columns,
+        name=name,
+    )
+
+
+def entry_outcome_sets(entry: object) -> dict[str, ResolvedOutcomeSet] | None:
+    """Read a Python asset's outcome sets from a stored manifest entry.
+
+    What the task's token may read is decided from this, so it reads all or nothing, as
+    `entry_training_sets` does.
+
+    Parameters
+    ----------
+    entry
+        One element of `manifest_json["assets"]`; untrusted.
+
+    Returns
+    -------
+    dict or None
+        Parameter → its outcome set; `{}` for an entry without the key (and for anything that
+        is not a mapping); `None` when the key is there but not exactly the shape
+        `build_manifest` writes (`_stored_outcome_set`).
+    """
+    if not isinstance(entry, Mapping) or "outcome_sets" not in entry:
+        return {}
+    raw = entry["outcome_sets"]
+    if not isinstance(raw, dict):
+        return None
+    read: dict[str, ResolvedOutcomeSet] = {}
+    for parameter, stored in raw.items():
+        outcome = _stored_outcome_set(parameter, stored)
+        if outcome is None:
+            return None
+        read[outcome.parameter] = outcome
+    return read
+
+
 _SELECTOR_KEYS = frozenset({"act", "version", "shadow"})
 _SPLIT_SELECTOR_KEYS = _SELECTOR_KEYS | {"split"}
 _MAX_SHADOWS = 15
@@ -1969,20 +2156,27 @@ def entry_batched(entry: object) -> dict[str, int] | None:
     dict or None
         The parameter to the rows of one batch; `{}` for an entry without the key (and for
         anything that is not a mapping); `None` when the key is there but is not exactly one
-        parameter that is an input or a training set of the entry, to ``{"rows": int}`` from
-        `MIN_BATCH_ROWS` to `MAX_BATCH_ROWS`.
+        parameter that is an input, a training, scoring or outcome set of the entry, to
+        ``{"rows": int}`` from `MIN_BATCH_ROWS` to `MAX_BATCH_ROWS`.
     """
     if not isinstance(entry, Mapping) or "batched" not in entry:
         return {}
     raw = entry["batched"]
     training_sets = entry_training_sets(entry)
     scoring_sets = entry_scoring_sets(entry)
-    if not isinstance(raw, dict) or len(raw) != 1 or training_sets is None or scoring_sets is None:
+    outcome_sets = entry_outcome_sets(entry)
+    if (
+        not isinstance(raw, dict)
+        or len(raw) != 1
+        or training_sets is None
+        or scoring_sets is None
+        or outcome_sets is None
+    ):
         return None
     ((parameter, stored),) = raw.items()
     rows = stored.get("rows") if isinstance(stored, dict) and stored.keys() == {"rows"} else None
     if (
-        parameter not in {*entry_inputs(entry), *training_sets, *scoring_sets}
+        parameter not in {*entry_inputs(entry), *training_sets, *scoring_sets, *outcome_sets}
         or isinstance(rows, bool)
         or not isinstance(rows, int)
         or not MIN_BATCH_ROWS <= rows <= MAX_BATCH_ROWS

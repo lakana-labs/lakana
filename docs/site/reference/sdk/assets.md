@@ -7,7 +7,7 @@ Part of the [Python SDK reference](index.md). The classes its methods return are
 
 ## `lakana.asset`
 
-Signature: `lakana.asset(function: object = None, /, *, inputs: Mapping[str, str | ModelSelection | TrainingSet | ScoringSet | Batched] | None = None, description: str | None = None, label: str | None = None, owner: str | None = None, tags: Iterable[str] = (), materialize: str | None = None, columns: Mapping[str, str | Mapping[str, str]] | None = None, retries: int | None = None, retry_delay: int | str | None = None, timeout: int | str | None = None, output: str = 'table', keep_versions: int | None = None, decimals: str = 'float', connections: Iterable[str] = (), write: str = 'replace', key: Iterable[str] | str = (), watermark: str | None = None, evolve_schema: bool | None = False, valid_from: str | None = None, close_missing: bool | None = None, kind: str | None = None, grain: str | None = None, time: str | None = None, references: Mapping[str, str | Mapping[str, str]] | None = None, checks: Mapping[str, str] | None = None, measures: Mapping[str, Mapping[str, object]] | None = None, health: str | bool | Mapping[str, object] | None = None, drift: str | bool | Mapping[str, object] | None = None, predictions: PredictionColumns | None = None) -> Callable[[F], F]`
+Signature: `lakana.asset(function: object = None, /, *, inputs: Mapping[str, str | ModelSelection | TrainingSet | ScoringSet | OutcomeSet | Batched] | None = None, description: str | None = None, label: str | None = None, owner: str | None = None, tags: Iterable[str] = (), materialize: str | None = None, columns: Mapping[str, str | Mapping[str, str]] | None = None, retries: int | None = None, retry_delay: int | str | None = None, timeout: int | str | None = None, output: str = 'table', keep_versions: int | None = None, decimals: str = 'float', connections: Iterable[str] = (), write: str = 'replace', key: Iterable[str] | str = (), watermark: str | None = None, evolve_schema: bool | None = False, valid_from: str | None = None, close_missing: bool | None = None, kind: str | None = None, grain: str | None = None, time: str | None = None, references: Mapping[str, str | Mapping[str, str]] | None = None, checks: Mapping[str, str] | None = None, measures: Mapping[str, Mapping[str, object]] | None = None, health: str | bool | Mapping[str, object] | None = None, drift: str | bool | Mapping[str, object] | None = None, predictions: PredictionColumns | None = None) -> Callable[[F], F]`
 
 Declare a Python asset; returns the function unchanged with its metadata attached.
 
@@ -16,7 +16,7 @@ Every argument must be a literal in the source file: deploy reads the decorator 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `function` | `object` | `None` | Never pass this. It only catches a bare ``@asset``. |
-| `inputs` | `Mapping[str, str | ModelSelection | TrainingSet | ScoringSet | Batched] | None` | `None` | Parameter name → dotted table name, a `training_set` joined point in time, a `scoring_set` or a `model_input`; each but a model may be wrapped in `batched` to arrive in batches (one input at most). A model input (the name of an asset with ``output="model"``) arrives as a loaded `lakana.Model` of its latest version; ``"gold.churn_model@champion"`` reads the version the pointer ``champion`` names in the environment, and ``"gold.churn_model@7"`` pins version 7, which must exist there. |
+| `inputs` | `Mapping[str, str | ModelSelection | TrainingSet | ScoringSet | OutcomeSet | Batched] | None` | `None` | Parameter name → dotted table name, a `training_set` joined point in time, a `scoring_set`, an `outcome_set` or a `model_input`; each but a model may be wrapped in `batched` to arrive in batches (one input at most). A model input (the name of an asset with ``output="model"``) arrives as a loaded `lakana.Model` of its latest version; ``"gold.churn_model@champion"`` reads the version the pointer ``champion`` names in the environment, and ``"gold.churn_model@7"`` pins version 7, which must exist there. |
 | `description` | `str | None` | `None` | Human description. |
 | `label` | `str | None` | `None` | A short name for the table in the project's main language: one line, at most 100 characters. |
 | `owner` | `str | None` | `None` | Owning team or person. |
@@ -55,7 +55,7 @@ Returns: `callable`. A decorator that sets `ASSET_ATTRIBUTE` on the function.
 
 ## `lakana.batched`
 
-Signature: `lakana.batched(source: str | TrainingSet | ScoringSet, *, rows: int = 100000) -> Batched`
+Signature: `lakana.batched(source: str | TrainingSet | ScoringSet | OutcomeSet, *, rows: int = 100000) -> Batched`
 
 Declare an input that arrives in batches: for an input larger than the task's memory.
 
@@ -65,14 +65,14 @@ Write it as the value of an input of `asset`, with literals only, since deploy r
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `source` | `str | TrainingSet | ScoringSet` | required | The table or view, such as ``"gold.customers"``, a `training_set` or a `scoring_set`. |
+| `source` | `str | TrainingSet | ScoringSet | OutcomeSet` | required | The table or view, such as ``"gold.customers"``, a `training_set`, a `scoring_set` or an `outcome_set`. |
 | `rows` | `int` | `100000` | The most rows of one batch: from 1,000 to 1,000,000, 100,000 by default. A batch of wide rows may hold fewer, so that it stays at most 64 MiB. |
 
 Returns: `Batched`. What was given.
 
 | Error | When |
 |---|---|
-| `ValueError` | For a `source` that is neither a dotted name of two or more parts (without ``@``) nor a `TrainingSet` or `ScoringSet`, and for `rows` that is not an integer from 1,000 to 1,000,000. |
+| `ValueError` | For a `source` that is neither a dotted name of two or more parts (without ``@``) nor a `TrainingSet`, `ScoringSet` or `OutcomeSet`, and for `rows` that is not an integer from 1,000 to 1,000,000. |
 
 ## `lakana.model_input`
 
@@ -99,6 +99,40 @@ Returns: `ModelSelection`. What was given.
 | Error | When |
 |---|---|
 | `ValueError` | For a `name` that is not a dotted name of two or more parts or holds ``@``, both `act` and `version`, an `act` or a `shadow` pointer that is not a pointer name (1 to 32 lowercase letters, digits and underscores, starting with a letter; not ``current`` or ``latest``), a `version` that is not a whole number from 1 to 2147483647, a `shadow` that is not a list of pointer names, is given without `act` or holds more than 15, a pointer named twice, and a `split` that is not a list of 1 to 4 distinct column names or is given without `act`. |
+
+## `lakana.outcome_set`
+
+Signature: `lakana.outcome_set(*, spine: str, outcome: str, within: str | None = None, at: str | None = None, columns: Sequence[str] = (), name: str = 'outcome', settle: str = '1d', key: Sequence[str] | None = None, time: str | None = None) -> OutcomeSet`
+
+Declare an outcome set: every row of a time-stamped table, with the outcome that followed.
+
+Outcomes arrive later through ordinary ingestion, as a table with the entity key and the time each outcome happened (its asset declares ``time``). An outcome set joins them to any table with a key and a time, such as a prediction table: ``within="30d"`` takes the first outcome in the 30 days after each row's time, and ``at="target_date"`` takes the outcome whose time equals a spine column, such as the day a forecast row is for. The function's parameter receives every spine row, plus ``&lt;name&gt;_at`` (the outcome's time, null for none), ``&lt;name&gt;_&lt;column&gt;`` for each column in `columns`, and ``&lt;name&gt;_state``:
+
+- ``open`` while the window (or the target time) plus `settle` has not passed at the run's time: an outcome may still come, so "nothing yet" is not "no";
+- ``known`` once it has: in ``within`` mode a null ``&lt;name&gt;_at`` then means it did not happen;
+- ``missing`` for a row without a time, and in ``at`` mode for a known row with no outcome row at its target time.
+
+More states may be added; treat a value you do not know like ``open``.
+
+Write it as the value of an input of `asset`, with literals only, since deploy reads it without running the file: ``inputs={"rows": lakana.outcome_set(spine="gold.churn_scores", outcome="gold.fact_churn_outcome", within="30d", columns=["churned"])}``. It may be wrapped in `batched`.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `spine` | `str` | required | The table or view whose rows get an outcome. For a table with Lakana's prediction columns, `key` defaults to the columns its model input splits by and `time` to its ``scored_at`` column. |
+| `outcome` | `str` | required | The table with the outcomes: it has the key columns and declares its ``time``. |
+| `within` | `str | None` | `None` | A duration such as ``"30d"`` or ``"12h"`` (``s``, ``m``, ``h``, ``d``), up to ``"3660d"``: the first outcome after each row's time and at most this much later counts. |
+| `at` | `str | None` | `None` | The spine's column with each row's target time; the outcome row with exactly that time counts. Give `within` or `at`, not both. |
+| `columns` | `Sequence[str]` | `()` | The outcome table's columns to take, each added as ``&lt;name&gt;_&lt;column&gt;``; at most 32. |
+| `name` | `str` | `'outcome'` | The prefix of the added columns: 1 to 32 letters, digits and underscores. |
+| `settle` | `str` | `'1d'` | How long after the window's end an outcome may still arrive late, from ``"0d"`` to ``"3660d"``; until then the row is ``open``. Set ``"0d"`` when outcomes land at once. |
+| `key` | `Sequence[str] | None` | `None` | The entity key columns both tables have, such as ``["customer_id"]``; leave it out to use the spine's split columns, else its declared key. |
+| `time` | `str | None` | `None` | The spine's column with each row's time, for `within`; leave it out to use the spine's ``scored_at`` column, else its declared time. |
+
+Returns: `OutcomeSet`. What was given, with `columns` and `key` as tuples.
+
+| Error | When |
+|---|---|
+| `ValueError` | For a `spine` or an `outcome` that is not a dotted name of two or more parts, both or neither of `within` and `at`, a duration out of range, a column name that is empty, repeated or holds a character deploy refuses, too many columns, a `name` that is not 1 to 32 letters, digits and underscores, `time` together with `at`, and an added column whose name another column of the result already has. |
 
 ## `lakana.output_dir`
 

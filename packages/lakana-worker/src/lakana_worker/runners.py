@@ -133,9 +133,10 @@ release refuses it, so a project that pins an older `lakana` fails with the harn
 instead of storing a model without its record, or handing a scoring function a path. An asset whose
 model input names pointers also gets ``models`` (each pointer's version, the acted-on one first)
 and a scoring set ``versions`` (its read per version), one that asks for Lakana's columns
-``predictions``, and one that splits by an A/B test that stood when its run was created ``split``
-(``{"<parameter>": {"test", "salt_model", "arms", "key"}}``); each is sent only when it applies,
-so a description without them is unchanged."""
+``predictions``, one that splits by an A/B test that stood when its run was created ``split``
+(``{"<parameter>": {"test", "salt_model", "arms", "key"}}``), and one with an outcome set
+``outcome_sets`` (``{"<parameter>": {"sql", "tables"}}``); each is sent only when it applies, so
+a description without them is unchanged."""
 DESCRIPTION_SINCE: dict[int, str] = dict.fromkeys(
     (
         _DESCRIPTION_VERSION,
@@ -180,7 +181,7 @@ def description_version(
     batches
         Whether it reads an input in batches or yields its result.
     models
-        Whether it trains a model, reads one or has a scoring set.
+        Whether it trains a model, reads one, or has a scoring set or an outcome set.
 
     Returns
     -------
@@ -307,6 +308,23 @@ class TrainingSetRead:
     spine: str
     time: str
     features: tuple[FeatureColumns, ...] = ()
+
+
+@dataclass(frozen=True)
+class OutcomeSetRead:
+    """The read of one outcome set, as the worker built it for the run's time.
+
+    Parameters
+    ----------
+    sql
+        The read query (`ResolvedOutcomeSet.sql`), evaluated at the run's time, which the
+        harness runs as the task's token.
+    tables
+        The spine and the outcome table, sorted (`ResolvedOutcomeSet.tables`).
+    """
+
+    sql: str
+    tables: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -518,6 +536,9 @@ class PythonTask:
     split
         Model input's parameter → the A/B test it splits by; only for an input with ``split=``
         while a test stood when the run was created.
+    outcome_sets
+        Parameter → the read of each outcome set, evaluated at the run's time; empty for an
+        asset without one.
     """
 
     code_dir: Path
@@ -563,6 +584,7 @@ class PythonTask:
     models: Mapping[str, tuple[PointedModel, ...]] = field(default_factory=dict)
     predictions: Predictions | None = None
     split: Mapping[str, SplitPlan] = field(default_factory=dict)
+    outcome_sets: Mapping[str, OutcomeSetRead] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -1258,7 +1280,10 @@ def task_description(
     """
     batches = bool(task.batched) or task.yields
     models = (
-        task.output == "model" or bool(task.scoring_sets) or "model" in task.input_kinds.values()
+        task.output == "model"
+        or bool(task.scoring_sets)
+        or bool(task.outcome_sets)
+        or "model" in task.input_kinds.values()
     )
     document: dict[str, object] = {
         "version": description_version(
@@ -1328,7 +1353,8 @@ def _model_description(document: dict[str, object], task: PythonTask) -> None:
     with its spine, time and the feature columns its read takes, ``skops_trusted``,
     ``scoring_sets`` (each scoring set's read: ``sql``, ``tables``, ``model``, ``columns`` and,
     for a model input that names pointers, ``versions``), ``load_pickle``, and ``models``,
-    ``predictions`` and ``split`` when the task has them.
+    ``predictions``, ``split`` and ``outcome_sets`` (each outcome set's ``sql`` and ``tables``)
+    when the task has them.
 
     Parameters
     ----------
@@ -1394,6 +1420,11 @@ def _model_description(document: dict[str, object], task: PythonTask) -> None:
                 "key": list(plan.key),
             }
             for parameter, plan in task.split.items()
+        }
+    if task.outcome_sets:
+        document["outcome_sets"] = {
+            parameter: {"sql": read.sql, "tables": list(read.tables)}
+            for parameter, read in task.outcome_sets.items()
         }
 
 

@@ -68,6 +68,7 @@ from lakana.runner import (
     TRAINING_SET_DUPLICATE,
     AssetLoadError,
     FeatureColumns,
+    OutcomeSetRead,
     ScoringSetRead,
     SplitRead,
     TaskDescription,
@@ -3424,6 +3425,7 @@ _ARTIFACT_INPUT = {
         ({"output": "model"}, "output 'model' comes in a version 7 document only"),
         ({"input_kinds": {"obs": "model"}}, "input_kinds must map each input"),
         ({"scoring_sets": {}}, "scoring_sets is for a version 7 document only"),
+        ({"outcome_sets": {}}, "outcome_sets is for a version 7 document only"),
         ({"load_pickle": []}, "load_pickle is for a version 7 document only"),
         ({"output": "models"}, "output must be 'table', 'artifact' or 'model'"),
         ({"output": None}, "output must be 'table', 'artifact' or 'model'"),
@@ -7798,3 +7800,150 @@ def test_a_full_arm_cache_is_forgotten_without_changing_the_sizes(
         {"arm": "challenger", "entities": 0, "rows": 0},
         {"arm": "champion", "entities": champion, "rows": 2 * champion},
     ]
+
+
+# --- Version 7: an outcome set ---------------------------------------------------------------
+
+_OUTCOME_SQL = (
+    'SELECT s.* EXCLUDE ("__lakana_outcome"), s."__lakana_outcome"."v0" AS "outcome_at"\n'
+    'FROM "gold"."predictions" AS s'
+)
+"""The outcome set's read, as the worker would have built it."""
+_OUTCOME_ROWS = pa.table(
+    {
+        "customer_id": pa.array([1, 2], pa.int64()),
+        "outcome_at": pa.array([None, 5], pa.int64()),
+        "outcome_state": pa.array(["open", "known"]),
+    }
+)
+
+
+def _outcome_world(world: _World, body: str, *, batched: int | None = None) -> dict[str, object]:
+    """Write an asset that judges `rows`, an outcome set; script its read.
+
+    Parameters
+    ----------
+    world
+        The world.
+    body
+        The function's body.
+    batched
+        The rows of one batch of `rows`, or `None` to read it whole.
+
+    Returns
+    -------
+    dict
+        The description overrides: version 7 and an outcome set, no input.
+    """
+    rows = (
+        "lakana.outcome_set(spine='gold.predictions', outcome='gold.cancellations', within='30d')"
+    )
+    if batched is not None:
+        rows = f"lakana.batched({rows}, rows={batched})"
+    _write_asset(world, body, signature="rows", inputs=f"inputs={{'rows': {rows}}}")
+    path = world.root / "assets" / "gold" / "scores.py"
+    path.write_text("import lakana\n" + path.read_text())
+    world.client.queries.results[_OUTCOME_SQL] = _OUTCOME_ROWS
+    return {
+        **_v6("replace", batched={} if batched is None else {"rows": batched}, yields=False),
+        "version": 7,
+        "inputs": {},
+        "input_kinds": {},
+        "input_versions": {},
+        "skops_trusted": [],
+        "load_pickle": [],
+        "scoring_sets": {},
+        "outcome_sets": {
+            "rows": {"sql": _OUTCOME_SQL, "tables": ["gold.cancellations", "gold.predictions"]}
+        },
+    }
+
+
+def test_an_outcome_description_is_read(world: _World) -> None:
+    overrides = _outcome_world(world, "return rows")
+    description = parse_description(world.description(**overrides))
+    assert description.outcome_sets == {
+        "rows": OutcomeSetRead(_OUTCOME_SQL, ("gold.cancellations", "gold.predictions"))
+    }
+    del overrides["outcome_sets"]
+    assert parse_description(world.description(**overrides)).outcome_sets == {}
+
+
+_OS_SHAPE = "outcome_sets must map each outcome set's parameter"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        None,
+        [],
+        {"rows": "SELECT 1"},
+        {"rows": {"sql": _OUTCOME_SQL}},
+        {"rows": {"sql": "", "tables": ["gold.predictions"]}},
+        {"rows": {"sql": _OUTCOME_SQL, "tables": []}},
+        {"rows": {"sql": _OUTCOME_SQL, "tables": [""]}},
+        {"rows": {"sql": _OUTCOME_SQL, "tables": ["gold.predictions"], "extra": 1}},
+        {"1rows": {"sql": _OUTCOME_SQL, "tables": ["gold.predictions"]}},
+    ],
+    ids=[
+        "null",
+        "list",
+        "text",
+        "no-tables",
+        "empty-sql",
+        "no-table",
+        "empty-table",
+        "extra-key",
+        "not-an-identifier",
+    ],
+)
+def test_an_outcome_description_checks_its_fields(world: _World, change: object) -> None:
+    overrides = {**_outcome_world(world, "return rows"), "outcome_sets": change}
+    with pytest.raises(ValueError, match=_OS_SHAPE) as caught:
+        parse_description(world.description(**overrides))
+    assert "SELECT" not in str(caught.value)
+
+
+@pytest.mark.parametrize("clash", ["input", "training", "scoring"])
+def test_an_outcome_set_parameter_is_no_other_parameter(world: _World, clash: str) -> None:
+    overrides = _outcome_world(world, "return rows")
+    read = {"sql": _OUTCOME_SQL, "tables": ["gold.predictions"]}
+    if clash == "input":
+        overrides["inputs"] = {"rows": "gold.predictions"}
+        overrides["input_kinds"] = {"rows": "table"}
+    elif clash == "training":
+        overrides["training_sets"] = {
+            "rows": {**read, "spine": "gold.predictions", "time": "at", "features": []}
+        }
+    else:
+        overrides.update(_scoring_world(world, "return rows"))
+        overrides["outcome_sets"] = {"rows": read}
+    with pytest.raises(ValueError, match=_OS_SHAPE):
+        parse_description(world.description(**overrides))
+
+
+def test_an_outcome_set_reaches_the_function_and_lineage_names_both_tables(
+    world: _World,
+) -> None:
+    body = (
+        "assert rows.columns == ['customer_id', 'outcome_at', 'outcome_state'], rows.columns\n"
+        "return rows.select('customer_id', 'outcome_state')"
+    )
+    overrides = _outcome_world(world, body)
+    assert world.run(**overrides) == 0, world.record()
+    assert (_OUTCOME_SQL, "dev") in world.client.queries.submitted
+    (call,) = world.client.tables.calls
+    assert call["data"].to_pydict() == {"customer_id": [1, 2], "outcome_state": ["open", "known"]}  # ty: ignore[missing-attribute]
+    assert call["sources"] == ["gold.cancellations", "gold.predictions"]
+
+
+def test_a_batched_outcome_set_arrives_in_parts(world: _World) -> None:
+    body = (
+        "seen = [frame.height for frame in rows]\n"
+        "assert seen == [2, 2], seen\n"
+        "return pl.DataFrame({'parts': [len(seen)]})"
+    )
+    overrides = _outcome_world(world, body, batched=1000)
+    world.client.queries.results[_OUTCOME_SQL] = [_OUTCOME_ROWS, _OUTCOME_ROWS]
+    assert world.run(**overrides) == 0, world.record()
+    assert world.client.queries.batch_rows[-1] == 1000

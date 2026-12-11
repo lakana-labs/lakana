@@ -278,6 +278,7 @@ These are the open lists most likely to grow, as examples:
 | Health signals and their words | `signal` and `state` of a health signal; `state` of a health summary |
 | Model drift | `kind` (`feature`, `prediction`), `state` and `observed.reason` of a model's drift result; the notification event `drift` |
 | Why a signal has no values | `observed.reason` of a health signal (`error`, `no_rows`, `not_finite`, `not_recorded`, `paused`, `reference_gone`, `retyped`, `too_few_rows` and `unreadable` today) |
+| Outcome states | `<name>_state` of an [outcome set](python-assets.md#outcome-sets)'s rows (`known`, `open`, `missing` today) |
 | Profile column kinds | `kind` of a column of a table's drift profile (`number`, `date`, `timestamp`, `category`, `other` today) |
 | Needs your attention | `kind` of an item of the home page's attention list |
 | Device sign-in | `state` of a poll of `lakana login --device`'s sign-in |

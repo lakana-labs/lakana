@@ -228,7 +228,9 @@ from lakana_core.projects.manifest import (
     entry_history,
     entry_inputs,
     entry_model,
+    entry_model_selectors,
     entry_output,
+    entry_predictions,
     entry_training_sets,
     entry_write,
     job_notify,
@@ -242,6 +244,12 @@ from lakana_core.projects.manifest import (
 )
 from lakana_core.projects.model import TargetInfo, resolve_references
 from lakana_core.projects.model_selectors import selector_issues
+from lakana_core.projects.outcome_sets import (
+    ResolvedOutcomeSet,
+    SpineDefaults,
+    prediction_defaults,
+    resolve_outcome_sets,
+)
 from lakana_core.projects.parse import ParsedAsset, file_references, sql_file_references
 from lakana_core.projects.project_config import AbTestConfig
 from lakana_core.projects.scoring_sets import (
@@ -601,6 +609,7 @@ _HIDDEN_KEYS = (
     "input_kinds",
     "training_sets",
     "scoring_sets",
+    "outcome_sets",
     "model_pins",
     "model_selectors",
     "predictions",
@@ -5099,6 +5108,72 @@ class DeployService:
             environment=environment,
             scorers={name: frozenset(tables) for name, tables in scorers.items()},
         )
+
+    def resolve_outcome_sets(
+        self,
+        p: PrincipalRef,
+        environment: str,
+        repository_id: uuid.UUID,
+        assets: Sequence[ParsedAsset],
+    ) -> tuple[dict[str, tuple[ResolvedOutcomeSet, ...]], list[ProjectIssue]]:
+        """Resolve each Python asset's outcome sets against the project and the environment.
+
+        Tables count as a training set's do (`_feature_lookup`): one `p` may read, or one
+        another repository's current project version produces before its first run. A spine
+        that is a prediction table, here or in another repository's current manifest, gives the
+        key and the time its outcome set leaves out (`prediction_defaults`).
+
+        Parameters
+        ----------
+        p
+            The deploying principal.
+        environment
+            Environment name.
+        repository_id
+            The repository being deployed.
+        assets
+            The parsed assets.
+
+        Returns
+        -------
+        tuple
+            Table → its resolved outcome sets, and the issues (`resolve_outcome_sets` of
+            `lakana_core.projects.outcome_sets`).
+        """
+        if not any(asset.outcome_sets for asset in assets):
+            return {}, []
+        env = self._environment(environment)
+        elsewhere = self._elsewhere_entries(env.id, repository_id)
+        lookup = self._feature_lookup(
+            p, environment, repository_id, assets, default_on_failure=None
+        )
+        own = {asset.table: asset for asset in assets}
+
+        def predicted(name: str) -> SpineDefaults | None:
+            """Read what a prediction table gives an outcome set as its spine.
+
+            Parameters
+            ----------
+            name
+                The spine's dotted name.
+
+            Returns
+            -------
+            SpineDefaults or None
+                Its split columns and its ``scored_at`` column; `None` for a table without
+                Lakana's prediction columns, or an entry that cannot be read.
+            """
+            if name in own:
+                return prediction_defaults(own[name])
+            entry = elsewhere.get(name)
+            read, declared = entry_predictions(entry)
+            selectors = entry_model_selectors(entry)
+            if not read or declared is None or selectors is None:
+                return None
+            selector = selectors.get(declared.model or "")
+            return SpineDefaults(selector.split if selector else (), declared.scored_at)
+
+        return resolve_outcome_sets(assets, lookup, environment=environment, predicted=predicted)
 
     def _feature_lookup(
         self,

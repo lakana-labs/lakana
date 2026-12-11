@@ -644,7 +644,7 @@ def _resolve_one(
         return [*told, chosen]
     key, time = chosen
     told += _column_problems(parameter, declared, spine, outcome, key, time, missing)
-    if told or outcome.time is None:
+    if told:
         return told
     return ResolvedOutcomeSet(
         parameter=parameter,
@@ -652,7 +652,7 @@ def _resolve_one(
         outcome=declared.outcome,
         key=tuple(key),
         time=time,
-        outcome_time=outcome.time,
+        outcome_time=cast("str", outcome.time),
         within=None if declared.within is None else outcome_duration(declared.within, low=1),
         at=declared.at,
         settle=cast("int", outcome_duration(declared.settle, low=0)),

@@ -358,7 +358,7 @@ An input that arrives in batches, as `batched` returns it.
 
 | Field | Type | Description |
 |---|---|---|
-| `source` | `str | TrainingSet | ScoringSet` | The dotted name of the table or view, or the `TrainingSet` or `ScoringSet`, read in batches. |
+| `source` | `str | TrainingSet | ScoringSet | OutcomeSet` | The dotted name of the table or view, or the `TrainingSet`, `ScoringSet` or `OutcomeSet`, read in batches. |
 | `rows` | `int` | The most rows of one batch. |
 
 ## `BrowserSession`
@@ -1820,6 +1820,24 @@ Orphans visible to the caller.
 | `orphans` | `list[Orphan]` | Readable orphans. |
 | `hidden` | `int` | Orphans the caller may not read. |
 | `next_cursor` | `str | None` | Pass back as ``cursor=`` to fetch the next page; `None` on the last page. |
+
+## `OutcomeSet`
+
+Import: `lakana.assets.OutcomeSet`
+
+An outcome set, as `outcome_set` returns it: rows of a table with the outcome joined.
+
+| Field | Type | Description |
+|---|---|---|
+| `spine` | `str` | The dotted name of the table or view whose rows get an outcome, such as a prediction table. |
+| `outcome` | `str` | The dotted name of the table that holds the outcomes, with the entity key and a declared ``time``. |
+| `name` | `str` | The prefix of the columns the outcome adds. |
+| `within` | `str | None` | The window after each spine row's time in which the first outcome counts, such as ``"30d"``; `None` in `at` mode. |
+| `at` | `str | None` | The spine's column whose time an outcome row must have; `None` in `within` mode. |
+| `settle` | `str` | How long after a window's end (or the target time) an outcome may still arrive. |
+| `columns` | `tuple[str, ...]` | The outcome table's columns taken, in order. |
+| `key` | `tuple[str, ...] | None` | The entity key columns both tables have; `None` for the spine's split or declared key. |
+| `time` | `str | None` | The spine's time column; `None` for its ``scored_at`` column or its declared time. |
 
 ## `PackageIndex`
 
