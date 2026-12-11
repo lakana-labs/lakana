@@ -12,6 +12,7 @@ from lakana._models import ModelInfo, ModelPointer, ModelPointerMove, ModelVersi
 from lakana.cli import _output
 from lakana.cli._paging import CURSOR, PAGE_LIMIT, more_results
 from lakana.cli._state import CliState, resolve_environment, state_of
+from lakana.cli.model_ab_tests import ab_test_app, running_line
 
 model_app = typer.Typer(
     help=(
@@ -33,6 +34,7 @@ pointer_app = typer.Typer(
     no_args_is_help=True,
 )
 model_app.add_typer(pointer_app, name="pointer")
+model_app.add_typer(ab_test_app, name="ab-test")
 
 _ENV = Annotated[str | None, typer.Option("--env", help="Environment (default: the profile's).")]
 _NAME = Annotated[str, typer.Argument(help="The model, as namespace.name: gold.churn_model.")]
@@ -159,6 +161,8 @@ def list_models(
 def show(ctx: typer.Context, name: _NAME, env: _ENV = None) -> None:
     """Show model NAME (namespace.name): its current version and its newest version's format.
 
+    A line below names the A/B test that runs on it, if one does (`lakana model ab-test show`).
+
     Parameters
     ----------
     ctx
@@ -169,7 +173,14 @@ def show(ctx: typer.Context, name: _NAME, env: _ENV = None) -> None:
         The environment.
     """
     state = state_of(ctx)
-    _output.emit(state, state.client().models.get(resolve_environment(state, env), name))
+    environment = resolve_environment(state, env)
+    client = state.client()
+    _output.emit(state, client.models.get(environment, name))
+    if state.output == "json":
+        return
+    running = client.models.ab_tests.list(environment, name, status="running", limit=1).items
+    if running:
+        _output.emit(state, running_line(running[0]))
 
 
 @dataclass(frozen=True)
