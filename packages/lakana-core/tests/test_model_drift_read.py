@@ -28,6 +28,7 @@ from lakana_core.auth import (
     PrincipalRef,
     Securable,
 )
+from lakana_core.db import db_now
 from lakana_core.drift.model_drift import judge_features, judge_predictions
 from lakana_core.drift.profile import ColumnProfile, Profile
 from lakana_core.drift.read import DriftFilter, drift_summaries, training_profile_view
@@ -570,3 +571,11 @@ def test_a_damaged_training_profile_shows_no_values(session: Session) -> None:
     session.commit()
     (training,) = training_profile_view(session, version.id, 1).training_sets
     assert (training.rows, training.sampled, training.columns) == (None, None, ())
+
+
+def test_the_period_starts_by_the_database_clock(
+    session: Session, artifacts: ArtifactService
+) -> None:
+    before = db_now(session)
+    since = _models(session, artifacts).drift_since(30)
+    assert before - timedelta(days=30) <= since <= db_now(session) - timedelta(days=30)

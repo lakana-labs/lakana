@@ -16,7 +16,6 @@ task token sees no run identifiers, as for artifacts.
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -884,7 +883,7 @@ def list_model_drift(
             code="drift_days_out_of_range",
         )
     which = DriftFilter(
-        since=datetime.now(UTC) - timedelta(days=days),
+        since=service.drift_since(days),
         version=version,
         kind=kind,
         column=column,

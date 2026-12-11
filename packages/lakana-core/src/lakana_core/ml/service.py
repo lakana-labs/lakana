@@ -39,7 +39,7 @@ import logging
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -62,6 +62,7 @@ from lakana_core.auth import (
 )
 from lakana_core.catalog.identity import resolve_environment_id, resolve_table_id
 from lakana_core.catalog.service import CatalogService
+from lakana_core.db import db_now
 from lakana_core.drift.alerts import model_result_alert
 from lakana_core.drift.queue import mark_training_due, training_reads
 from lakana_core.drift.read import (
@@ -1635,6 +1636,24 @@ class MlModelService:
         row = self._model_row(p, ref)
         found, record = self._version_record(p, ref, row, version)
         return training_profile_view(self._session, record.id, found.version)
+
+    def drift_since(self, days: int) -> datetime:
+        """Say when a period of `days` that ends now began, by the database's clock.
+
+        A drift result's ``observed_at`` is the database's time, so the period is too: a
+        server whose clock is off neither drops nor keeps a result at the period's edge.
+
+        Parameters
+        ----------
+        days
+            The period's length.
+
+        Returns
+        -------
+        datetime
+            Its start.
+        """
+        return db_now(self._session) - timedelta(days=days)
 
     def list_drift(
         self,
