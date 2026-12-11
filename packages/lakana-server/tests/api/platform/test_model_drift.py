@@ -215,6 +215,24 @@ def test_drift_is_listed_newest_first_and_filtered(trained: TestClient) -> None:
     assert ids(days=90) == [newest, middle, oldest, older]
 
 
+def test_the_period_is_counted_by_the_database_clock(
+    trained: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A result 3 days old by the server's clock is 13 by a database ten days ahead."""
+    kept = _stored(trained, minutes=3 * 24 * 60)
+
+    def ids() -> list[str]:
+        page = trained.get(f"{_MODELS}/drift?days=5", headers=AUTH_HEADER).json()
+        return [r["id"] for r in page["items"]]
+
+    assert ids() == [kept]
+    monkeypatch.setattr(
+        "lakana_core.ml.service.db_now",
+        lambda session: datetime.now(UTC) + timedelta(days=10),
+    )
+    assert ids() == []
+
+
 @pytest.mark.parametrize("days", [0, 91])
 def test_days_outside_the_range_is_refused_with_the_setting(trained: TestClient, days: int) -> None:
     refused = trained.get(f"{_MODELS}/drift?days={days}", headers=AUTH_HEADER)
