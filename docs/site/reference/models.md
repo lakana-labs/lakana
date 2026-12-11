@@ -836,15 +836,27 @@ outcome of 0 and 1 (or false and true; any other value is refused, naming the va
 `"mean"` for any number. Give it the rows acted on (`act`): each entity has one set of them, while
 every version scores every entity.
 
-**Which rows count.** Only rows whose outcome is `known` are compared. A known row without an
-outcome value, and a row whose state is `missing`, are counted in `missing`; a row that is `open`
-is counted in `open`, and so is a row of a state this release does not know, since an outcome may
-still come and is not a "no". Rows without a group, scored while no test stood, take part in
-nothing. With `unit=` (the entity's key, such as `"customer_id"`), each entity counts once, by its
+**Which rows count.** Only rows whose outcome is `known` are compared. A row whose state is
+`missing` is counted in `missing`. A row that is `open` is counted in `open`, and so is a row of a
+state this release does not know, since an outcome may still come and is not a "no".
+
+**A known row without a value** (null or NaN) is what an outcome set gives when nothing happened in
+the window. A table that records only the events, such as `gold.fact_cancellations` with one row
+per cancellation, gives every customer who stayed a known row with a null value:
+
+- **For a proportion** it counts as 0, "did not happen": a "no" is not missing. The rate is over
+  every known row.
+- **For a mean** there is no value to average, so it is counted in `missing`, and the mean is over
+  the rows with a value. When no event means a value, such as "no purchase, no revenue", fill it
+  first: `rows.with_columns(pl.col("outcome_amount").fill_null(0))`.
+
+With `state=None` every row is known. Rows without a group, scored while no test stood, take part
+in nothing. With `unit=` (the entity's key, such as `"customer_id"`), each entity counts once, by its
 earliest row by `time` (its first exposure to the test; ties go to the group first in order, then
 to the earlier row), so a customer scored every day counts once. Without `unit=` every row counts,
 and an entity scored many times makes the interval narrower than it should be. A key column with a
-null is refused. `by=` compares each value on its own, such as each horizon of a forecast.
+null is refused, and so is a null `time` with `unit=`. `by=` compares each value on its own, such
+as each horizon of a forecast.
 
 **What it returns.** One row per combination of `by` and group, the control first and then the
 other groups in order:
@@ -852,17 +864,18 @@ other groups in order:
 | Column | Type | What it holds |
 |---|---|---|
 | the columns of `by`, and the group column | as given | The combination and the group. |
-| `rows` | `int64` | The rows compared: known, with an outcome. |
+| `rows` | `int64` | The rows compared: every known row for a proportion, the known rows with a value for a mean. |
 | `open` | `int64` | The rows whose outcome may still come. |
-| `missing` | `int64` | The rows whose outcome will not come. |
+| `missing` | `int64` | The rows of state `missing`, and for a mean the known rows without a value. |
 | `value` | `float64` | The rate of 1 for a proportion, the mean for a mean; null without a compared row. |
 | `difference` | `float64` | The group's value minus the control's; null on the control's row. |
 | `lower`, `upper` | `float64` | The interval of the difference at `level`; null on the control's row and when `state` is `too_few`. |
 | `relative` | `float64` | The difference over the control's value; null when that is 0, and on the control's row. |
-| `state` | `string` | `ok`, or `too_few` when the group or the control has fewer than 30 compared rows, or for a proportion fewer than 5 rows of either outcome. An open list. |
+| `state` | `string` | `ok`, or `too_few` when the group or the control has fewer than 30 compared rows, for a proportion fewer than 5 rows of either outcome, and for a mean when both groups hold a single value each (with no spread, the interval would have no width). An open list. |
 
 The interval of a proportion is Newcombe's hybrid score interval (from the Wilson score interval
-of each group); of a mean, Welch's, with the normal quantile. `level` lies above 0.5 and at most at
+of each group); of a mean, Welch's, with the normal quantile, which makes it slightly narrower than
+the t interval for small groups (about 4 % at 30 rows). `level` lies above 0.5 and at most at
 0.999. There are no p-values and no verdict: the result shows how large the difference may be,
 and a person decides. Decide how long the test runs before it starts: looking at the result every
 day and stopping at the first interval that excludes zero makes a false "win" far more likely than

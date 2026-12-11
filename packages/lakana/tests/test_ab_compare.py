@@ -156,26 +156,66 @@ def test_the_level_sets_the_width() -> None:
 
 
 def test_open_and_missing_rows_are_counted_not_compared() -> None:
-    """Open rows, a missing state and a known row without an outcome are counted, not compared."""
+    """Open rows and rows of state `missing` are counted, not compared."""
     frame = _frame(
         {
-            "champion": [1] * 10 + [0] * 30 + [None, 1, None, 0, float("nan")],
-            "challenger": [1] * 20 + [0] * 30 + [None, None],
+            "champion": [1] * 10 + [0] * 30 + [None, 1, None, 0],
+            "challenger": [1] * 20 + [0] * 30 + [None],
         },
         states={
-            "champion": ["known"] * 40 + ["open", "open", "missing", "missing", "known"],
-            "challenger": ["known"] * 50 + ["known", "open"],
+            "champion": ["known"] * 40 + ["open", "open", "missing", "missing"],
+            "challenger": ["known"] * 50 + ["open"],
         },
     )
 
     rows = _rows(compare_groups(frame, outcome="outcome_churned", kind="proportion"))
 
     assert {arm: (r["rows"], r["open"], r["missing"]) for arm, r in rows.items()} == {
-        "champion": (40, 2, 3),
-        "challenger": (50, 1, 1),
+        "champion": (40, 2, 2),
+        "challenger": (50, 1, 0),
     }
     assert rows["champion"]["value"] == pytest.approx(0.25)
     assert rows["challenger"]["lower"] == pytest.approx(-0.04606337463509047, abs=1e-9)
+
+
+def test_a_known_row_without_an_event_is_a_0_for_a_proportion() -> None:
+    """An outcome table that records only cancellations, like `gold.fact_cancellations`.
+
+    The outcome set gives every customer who did not cancel a known row with a null value: they
+    did not churn, so the rates are 10 of 40 and 20 of 50, as if each "no" had been recorded.
+    """
+    frame = _frame(
+        {
+            "champion": [True] * 10 + [None] * 30,
+            "challenger": [True] * 20 + [None] * 30,
+        }
+    )
+
+    rows = _rows(compare_groups(frame, outcome="outcome_churned", kind="proportion"))
+
+    assert {arm: (r["rows"], r["missing"]) for arm, r in rows.items()} == {
+        "champion": (40, 0),
+        "challenger": (50, 0),
+    }
+    assert rows["champion"]["value"] == pytest.approx(0.25)
+    assert rows["challenger"]["state"] == "ok"
+    assert rows["challenger"]["lower"] == pytest.approx(-0.04606337463509047, abs=1e-9)
+    assert rows["challenger"]["upper"] == pytest.approx(0.32546255043419564, abs=1e-9)
+
+
+def test_a_known_row_without_a_value_is_missing_for_a_mean() -> None:
+    """A mean has nothing to average for a row without an event: it is missing, not 0."""
+    frame = _frame(
+        {
+            "champion": [1, 2, 3, 4, 5] * 6 + [None, float("nan")],
+            "challenger": [2.0, 4.0, 6.0] * 10,
+        },
+    )
+
+    rows = _rows(compare_groups(frame, outcome="outcome_churned", kind="mean"))
+
+    assert (rows["champion"]["rows"], rows["champion"]["missing"]) == (30, 2)
+    assert rows["champion"]["value"] == pytest.approx(3.0)
 
 
 def test_a_state_this_release_does_not_know_is_counted_as_open() -> None:
@@ -302,7 +342,7 @@ def test_unit_ties_on_time_and_arm_keep_the_first_row() -> None:
         {
             "ab_group": ["champion", "champion", "challenger"],
             "customer_id": [1, 1, 2],
-            "day": [1, 1, None],
+            "day": [1, 1, 2],
             "outcome_churned": [1, 0, 0],
         }
     )
@@ -369,14 +409,17 @@ def test_by_compares_per_horizon() -> None:
     got = [(r["horizon"], r["arm"], r["rows"], r["value"], r["state"]) for r in out.to_pylist()]
     assert got == [
         (1, "b", 30, 5.0, "ok"),
-        (1, "a", 40, 5.0, "ok"),
+        (1, "a", 40, 5.0, "too_few"),
         (2, "b", 30, 2.0, "ok"),
         (2, "a", 40, 2.0, "ok"),
         (None, "b", 1, 9.0, "too_few"),
         (None, "a", 1, 1.0, "too_few"),
     ]
+    # Both groups of horizon 1 hold one value each: no spread, so no zero-width interval.
     one = out.to_pylist()[1]
-    assert (one["difference"], one["lower"], one["upper"]) == (0.0, 0.0, 0.0)
+    assert (one["difference"], one["lower"], one["upper"]) == (0.0, None, None)
+    two = out.to_pylist()[3]
+    assert two["lower"] is not None
 
 
 def test_a_dictionary_group_column_is_compared_by_its_values() -> None:
@@ -530,8 +573,8 @@ def test_a_null_unit_is_refused() -> None:
         compare_groups(frame, outcome="outcome_churned", kind="mean", unit="customer_id")
 
     assert str(caught.value) == (
-        "unit column 'customer_id' holds a null in 1 row; each row needs the key of its entity, "
-        "or leave unit= out"
+        "unit column 'customer_id' holds a null in 1 row; with unit= each row needs the key of "
+        "its entity, or leave unit= out"
     )
 
 
@@ -587,3 +630,27 @@ def test_a_frame_it_cannot_read_is_refused() -> None:
         compare_groups({"y": [1]}, outcome="y", kind="mean")  # type: ignore[call-overload]
 
     assert str(caught.value) == "frame must be a pyarrow.Table or a polars.DataFrame, not dict"
+
+
+def test_a_null_time_with_unit_is_refused() -> None:
+    frame = _frame(
+        {"champion": [1, 0, 1]},
+        extra={"champion": {"customer_id": ["a", "a", "b"], "scored_at": [1, None, None]}},
+    )
+
+    with pytest.raises(ValueError) as caught:
+        compare_groups(frame, outcome="outcome_churned", kind="mean", unit="customer_id")
+
+    assert str(caught.value) == (
+        "time column 'scored_at' holds a null in 2 rows; with unit= each row needs its time, to "
+        "find the first one, or leave unit= out"
+    )
+
+
+def test_a_constant_control_beside_a_spread_arm_is_compared() -> None:
+    frame = _frame({"champion": [2.0] * 30, "challenger": [2.0, 4.0, 6.0] * 10})
+
+    rows = _rows(compare_groups(frame, outcome="outcome_churned", kind="mean"))
+
+    assert (rows["champion"]["state"], rows["challenger"]["state"]) == ("ok", "ok")
+    assert rows["challenger"]["lower"] < 2.0 < rows["challenger"]["upper"]

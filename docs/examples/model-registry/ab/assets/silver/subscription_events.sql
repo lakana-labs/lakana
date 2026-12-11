@@ -1,5 +1,5 @@
 /* lakana
-description: Each customer's renewal or cancellation, typed.
+description: Each cancellation or pause of a subscription, typed.
 kind: fact
 grain: One row per customer and event.
 key: [customer_id, event_time]

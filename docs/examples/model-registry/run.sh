@@ -479,6 +479,10 @@ capture_start
 lakana sql "SELECT ab_group, rows, open, round(value, 3) AS churn_rate, round(difference, 3) AS difference, round(lower, 3) AS lower, round(upper, 3) AS upper, state FROM gold.churn_ab_result"
 # docs:end ab-result
 capture_end
+# The outcome table records only cancellations (455) and pauses (137): the other 1,408 customers
+# have no row, and count as "did not churn" in the result below, not as missing.
+out=$(lakana --output json sql "SELECT churned, count(*) AS n FROM gold.fact_churn_outcome GROUP BY ALL ORDER BY ALL")
+python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [{"churned": False, "n": 137}, {"churned": True, "n": 455}], sys.argv[1]' "$out"
 out=$(lakana --output json sql "SELECT * FROM gold.churn_ab_result")
 python3 -c '
 import json, sys

@@ -291,15 +291,16 @@ def _first_rows(
     Raises
     ------
     ValueError
-        For a null unit.
+        For a null unit or a null time.
     """
-    for name in unit:
+    for name in [*unit, time]:
         nulls = table.column(name).null_count
         if nulls:
             noun = "row" if nulls == 1 else "rows"
+            need = "the key of its entity" if name in unit else "its time, to find the first one"
             raise ValueError(
-                f"unit column {name!r} holds a null in {nulls} {noun}; each row needs the key of "
-                "its entity, or leave unit= out"
+                f"{'unit' if name in unit else 'time'} column {name!r} holds a null in {nulls} "
+                f"{noun}; with unit= each row needs {need}, or leave unit= out"
             )
     index = "row"  # the other columns are c0, c1, …, so it cannot clash
     names = [*keys, *unit, time, group]
@@ -514,23 +515,29 @@ def compare_groups(
     kind="proportion", unit="customer_id")``. Give it the rows acted on (``act``), or each
     entity's rows count once per version that scored them.
 
-    Only rows whose `state` is ``known`` are compared; a known row without an outcome (null or
-    NaN) is counted in ``missing``, and so is a row whose state is ``missing``. Every other row,
-    ``open`` or of a state this release does not know (or null), is counted in ``open``: its
-    outcome may still come, and is not a "no". Rows without a group (scored when no test stood)
-    take part in nothing. With `unit`, each entity counts once, by its earliest row by `time`
-    (its first exposure); without it every row counts, and an entity scored many times makes
-    the interval too narrow.
+    Only rows whose `state` is ``known`` are compared. A row whose state is ``missing`` is
+    counted in ``missing``. Every other row, ``open`` or of a state this release does not know
+    (or null), is counted in ``open``: its outcome may still come, and is not a "no". A known
+    row without a value (null or NaN) is what an outcome set gives when nothing happened in the
+    window, as with a table that records only cancellations: for a proportion it counts as 0
+    ("did not happen"); for a mean there is no value to average, so it is counted in
+    ``missing`` (fill it first, such as with 0 for "no purchase, no revenue", when that is what
+    it means). With `state` `None` every row is known. Rows without a group (scored when no
+    test stood) take part in nothing. With `unit`, each entity counts once, by its earliest row
+    by `time` (its first exposure); without it every row counts, and an entity scored many
+    times makes the interval too narrow.
 
     The answer has one row per combination of `by` and group: the columns of `by` and the group
     column (with their types), then ``rows`` (the compared rows), ``open``, ``missing``,
     ``value`` (the rate of 1 for a proportion, the mean for a mean), and for every group but the
     control ``difference`` (its value minus the control's), ``lower`` and ``upper`` (the
     interval of the difference at `level`: Newcombe's hybrid score interval for a proportion,
-    Welch's with the normal quantile for a mean) and ``relative`` (the difference over the
-    control's value; null when that is 0). ``state`` is ``ok``, or ``too_few`` when the group or
-    the control has fewer than 30 compared rows, or for a proportion fewer than 5 rows of either
-    outcome; then ``lower`` and ``upper`` are null. The states are an open list. Combinations
+    Welch's with the normal quantile, slightly narrower than the t interval for small groups,
+    for a mean) and ``relative`` (the difference over the control's value; null when that is
+    0). ``state`` is ``ok``, or ``too_few`` when the group or the control has fewer than 30
+    compared rows, for a proportion fewer than 5 rows of either outcome, and for a mean when
+    both groups hold a single value each (no spread to judge); then ``lower`` and ``upper`` are
+    null. The states are an open list. Combinations
     come in the order of the values of `by`, nulls last; within one, the control first and then
     the other groups in order. A group without a row in one combination has a row with
     ``rows`` 0.
@@ -556,7 +563,7 @@ def compare_groups(
         once; `None` counts every row.
     time
         With `unit`, the column whose earliest value picks each entity's row; ties go to the
-        group first in order, then to the earlier row.
+        group first in order, then to the earlier row. A null time is refused.
     by
         The column or columns to compare by, such as a forecast's horizon; each combination is
         compared on its own.
@@ -578,7 +585,8 @@ def compare_groups(
         For a kind that is not ``proportion`` or ``mean``, a level out of its range, a column
         name that is not text or a column the frame does not have, a group or `by` column named
         like an output column or named twice, an outcome that is not a number, a proportion
-        with a value but 0 and 1 (naming the values found), a null unit, and a frame without a
+        with a value but 0 and 1 (naming the values found), a null unit or (with `unit`) a null
+        time, and a frame without a
         row in the control group (naming the groups found).
     """
     checked_kind, z = _kind(kind), _quantile(level)
@@ -595,6 +603,10 @@ def compare_groups(
     wanted += [*(("unit", n) for n in units), *(("time", time),) * bool(units)]
     _check_columns(table, wanted, state, group, keys)
     outcomes = _outcomes(table, outcome, checked_kind)
+    if checked_kind == "proportion":
+        # A known row without a value did not happen (an outcome set's `within` gives no event a
+        # null): for a rate that is a 0, not a missing value.
+        outcomes = pc.fill_null(outcomes, 0.0)
     states = None if state is None else pc.cast(_decoded(table.column(state)), pa.string())
     keep = pc.is_valid(table.column(group).combine_chunks())
     if units:
@@ -619,6 +631,9 @@ def compare_groups(
         for arm in [control, *(a for a in arms if a != control)]:
             got = found_counts.get(arm, _Counts())
             enough = got.enough(checked_kind) and base.enough(checked_kind)
+            if arm != control and checked_kind == "mean" and not (got.variance or base.variance):
+                # Both groups hold one value each: a zero-width interval would read as certainty.
+                enough = False
             difference = lower = upper = relative = None
             if arm != control and got.value is not None and base.value is not None:
                 difference = got.value - base.value

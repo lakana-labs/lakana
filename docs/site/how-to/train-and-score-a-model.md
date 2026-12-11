@@ -756,20 +756,21 @@ SELECT
 FROM silver.customers
 ```
 
-The outcomes arrive later, as any data does: here the billing system's renewals and cancellations
-land in bronze, are typed in silver, and `gold.fact_churn_outcome` says whether each customer
-churned. Its `time:` says when, which the outcome set needs:
+The outcomes arrive later, as any data does: here the billing system's cancellations and pauses
+land in bronze and are typed in silver. `gold.fact_churn_outcome` has a row for each customer who
+cancelled (`churned` true) or paused (`churned` false). A customer who simply renewed has no row
+at all. Its `time:` says when each event happened, which the outcome set needs:
 
 <!-- source: docs/examples/model-registry/ab/assets/gold/fact_churn_outcome.sql -->
 ```sql
 /* lakana
-description: Whether each customer churned, from the day they cancelled or renewed.
+description: What each customer who cancelled or paused did, and when; a customer who renewed has no row.
 kind: fact
-grain: One row per customer and outcome.
+grain: One row per customer and event.
 key: [customer_id, happened_at]
 time: happened_at
 columns:
-  churned: True when the customer cancelled, false when they renewed.
+  churned: True when the customer cancelled, false when they paused.
 */
 SELECT
   customer_id,
@@ -781,8 +782,9 @@ FROM silver.subscription_events
 The result asset joins each score to the outcome in the 30 days after the offer with
 `lakana.outcome_set(...)`, and compares the groups with `lakana.compare_groups(...)`. Outcomes in
 this example land at once, so `settle="0d"`; a row whose 30 days have not passed is `open` and is
-counted, not compared. `unit="customer_id"` counts each customer once, by their first scored row,
-however often the offer's scores run:
+counted, not compared. A customer with no event in the 30 days gets a known row with no value;
+for a proportion `compare_groups` counts that as 0, did not churn. `unit="customer_id"` counts each
+customer once, by their first scored row, however often the offer's scores run:
 
 <!-- source: docs/examples/model-registry/ab/assets/gold/churn_ab_result.py -->
 ```python
@@ -929,9 +931,13 @@ lakana sql "SELECT ab_group, rows, open, round(value, 3) AS churn_rate, round(di
 2 rows
 ```
 
-Here the interval holds zero: on these customers, acting on the challenger's scores did not change
-the churn rate by more than chance would. `compare_groups` gives intervals, not a verdict; decide
-how long a test runs before it starts, and decide when it has. Anyone can check a customer's group
+Here the interval holds zero, and that is all it says. The change in the churn rate lies
+somewhere between 5.8 points lower and 6.4 points higher. That range includes no change, and it
+also includes a change of about 6 points either way. With 199 customers in its group, this test
+cannot tell a change of that size from none. A narrower interval needs more customers or a longer
+test. (In this example the seeded outcomes do not depend on the group, so acting on the challenger
+cannot change them.) `compare_groups` gives intervals, not a verdict: decide how long a test runs
+before it starts, and decide when it has. Anyone can check a customer's group
 in SQL with the expression from the reference: the customers whose bucket is below 1,000 are in
 `challenger`'s group.
 
