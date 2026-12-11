@@ -1396,9 +1396,14 @@ What a result names is filtered as a version's record is (`MlModelService._reada
 asset's `table` and each table of `snapshots` only when the reader may read that table
 (`test_tables_the_reader_may_not_read_are_not_named`). A task token gets no `run_id` and no
 `alert` (it names the run), in a result and in `ModelVersionOut.drift`
-(`test_a_task_token_sees_no_run_ids` in `test_model_drift.py`). The alert is rebuilt from the
-stored values with `stored_drift_alert`, and a result whose values do not parse gets the
-value-free text, never a partial one.
+(`test_a_task_token_sees_no_run_ids` in `test_model_drift.py`), and its `run_id` filter is
+refused with 403 (`TASK_RUN_FILTER`), since whether a page came back would tell it which runs
+scored the model. Accepted: only the name of a table is hidden, so a `prediction` result's
+`observed`, `band` and `segment` still summarise the rows of a scoring table the reader may not
+read (recorded in `docs/security/threat-model.md`). The alert is rebuilt from the stored values
+with `drift.alerts.model_result_alert`, the builder the drift message uses too, and a result
+whose values do not parse gets the value-free text, never a partial one. The period of `days`
+starts by the database clock (`MlModelService.drift_since`), like `observed_at`.
 
 **Never fails a run, never lost.** Training markers are added in the version's commit
 (`MlModelService._add_record`), so a stop, a lost lease or a crash after it loses none.
