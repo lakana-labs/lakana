@@ -429,5 +429,5 @@ def running_line(test: AbTest) -> str:
         One line, whatever the names hold.
     """
     return _output.inline(
-        f"A/B test: {test.name} runs, {arms_text(test.arms)}, since {test.started_at}.", 500
+        f"A/B test: {test.name} runs, {arms_text(test.arms)}, first started {test.started_at}.", 500
     )

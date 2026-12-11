@@ -208,7 +208,8 @@ def test_model_show_names_the_running_test(tmp_path: Path) -> None:
     result = invoke(make_state(tmp_path, api), "model", "show", "gold.churn_model", "--env", "dev")
     assert result.exit_code == 0, result.stderr
     assert (
-        "A/B test: retention_jan runs, challenger 10%, since 2026-12-07T12:00:00Z." in result.stdout
+        "A/B test: retention_jan runs, challenger 10%, first started 2026-12-07T12:00:00Z."
+        in result.stdout
     )
     assert api.requests[-1].url.params["status"] == "running"
     api.on("GET", _TESTS, json={"items": [], "next_cursor": None})

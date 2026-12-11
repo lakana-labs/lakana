@@ -772,7 +772,7 @@ Anyone who may read the model reads its tests, their history and their group siz
 | `lakana model ab-test run list gold.churn_model retention_jan --env prod` | The group sizes of every scoring run, newest recorded first: one line per run, prediction table and arm. |
 
 `lakana model show` adds a line for the test that runs, such as
-`A/B test: retention_jan runs, challenger 10%, since 2026-12-07T12:00:00Z.`
+`A/B test: retention_jan runs, challenger 10%, first started 2026-12-07T12:00:00Z.`
 
 A test is every period of one name on the model in the environment, so widening it or resuming
 it keeps the test, and its start is the first deploy that started it. Shares are written in
