@@ -960,12 +960,16 @@ def sdk_api(package: types.ModuleType, client_cls: type, resources_package: str)
     modules: dict[str, list[SdkResource]] = {}
     for resource in client_resources(client_cls, resources_package):
         page = modules.setdefault(sdk_stem(resource.cls.__module__), [])
-        page.append(resource)
-        # A resource's own resources (`client.models.versions`) follow it on its page.
-        page += [
-            SdkResource(f"{resource.attribute}.{sub.attribute}", sub.cls, sub.note)
-            for sub in client_resources(resource.cls, resources_package)
-        ]
+        # A resource's own resources (`client.models.versions`, and theirs:
+        # `client.models.ab_tests.runs`) follow it on its page, each after its parent.
+        found = [resource]
+        while found:
+            current = found.pop(0)
+            page.append(current)
+            found[:0] = [
+                SdkResource(f"{current.attribute}.{sub.attribute}", sub.cls, sub.note)
+                for sub in client_resources(current.cls, resources_package)
+            ]
 
     attributes = client_attributes(client_cls)
     client_namespace = vars(sys.modules[client_cls.__module__])

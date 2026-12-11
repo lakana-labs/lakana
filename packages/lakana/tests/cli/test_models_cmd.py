@@ -124,6 +124,7 @@ def test_model_list_of_a_model_nobody_declares(tmp_path: Path) -> None:
 def test_model_show_shows_one_model(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", _CHURN, json=_MODEL)
+    api.on("GET", f"{_CHURN}/ab-tests", json={"items": [], "next_cursor": None})
     result = invoke(make_state(tmp_path, api), "model", "show", "gold.churn_model", "--env", "dev")
     assert result.exit_code == 0, result.stderr
     text = _flat(result.stdout)

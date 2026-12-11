@@ -23,6 +23,7 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
+from lakana_core.ab.read import AbTestStatus
 from lakana_core.ab.tests import AbTestChangeKind
 from lakana_core.auth import Action, SecurableKind
 from lakana_core.catalog.graph_model import ImpactReasonCode
@@ -7545,6 +7546,192 @@ class ModelPointerMovePage(BaseModel):
 
     items: list[ModelPointerMoveOut]
     next_cursor: str | None
+
+
+class AbTestArmSizeOut(BaseModel):
+    """How many entities and rows one scoring run acted on in one arm, in one prediction table.
+
+    Parameters
+    ----------
+    arm
+        The arm's pointer: an arm of the test, or the pointer the scoring asset acts on.
+    table
+        The prediction table's dotted name.
+    entities
+        The distinct keys of the arm's acted-on rows.
+    rows
+        The arm's acted-on rows: more than `entities` when an entity has a row per horizon.
+    """
+
+    arm: str
+    table: str
+    entities: int
+    rows: int
+
+
+class AbTestSizesOut(BaseModel):
+    """The group sizes of the newest scoring run of an A/B test that the caller may see.
+
+    Parameters
+    ----------
+    run_id
+        The run; null for a task token, which sees no run identifiers.
+    recorded_at
+        When the worker recorded it.
+    arms
+        Each arm of each prediction table the caller may read, by table and arm.
+    """
+
+    run_id: uuid.UUID | None
+    recorded_at: datetime
+    arms: list[AbTestArmSizeOut]
+
+
+class AbTestOut(BaseModel):
+    """An A/B test of a model in one environment.
+
+    Parameters
+    ----------
+    name
+        The test's name.
+    status
+        `running` (scoring runs split by it) or `ended` (its rows and history stay); an open
+        list: keep a value you do not know.
+    arms
+        Its arms now, or when it ended: pointer → share in basis points (`1000` is 10 %).
+        Every other entity goes to the pointer a scoring asset acts on.
+    started_at
+        When the deploy that first started it ran; a change of share or a resume keeps it.
+    started_commit
+        That deploy's commit.
+    started_by
+        Who ran it; null once that principal is deleted, and for a task token.
+    ended_at
+        When it ended; null while it runs.
+    sizes
+        The group sizes of the newest scoring run that wrote a prediction table the caller may
+        read; null when there is none.
+    hidden_tables
+        How many prediction tables of the test the caller may not read: their sizes are left
+        out.
+    """
+
+    name: str
+    status: AbTestStatus
+    arms: dict[str, int]
+    started_at: datetime
+    started_commit: str
+    started_by: str | None
+    ended_at: datetime | None
+    sizes: AbTestSizesOut | None
+    hidden_tables: int
+
+
+class AbTestPage(BaseModel):
+    """One page of a model's A/B tests, the newest started first.
+
+    Parameters
+    ----------
+    items
+        The tests on this page.
+    next_cursor
+        Pass back as `?cursor=` to fetch the next page; `None` on the last page.
+    """
+
+    items: list[AbTestOut]
+    next_cursor: str | None
+
+
+class AbTestHistoryEntryOut(BaseModel):
+    """One change of an A/B test: a deploy that started, changed, ended or resumed it.
+
+    Parameters
+    ----------
+    change
+        `started`, `share_changed`, `ended` or `resumed`; an open list: keep a value you do not
+        know.
+    before
+        Its arms before, pointer → share in basis points; null when it did not stand.
+    after
+        Its arms after; null when it ended.
+    moved_share
+        The share of entities, in basis points, whose arm the change moved, in either direction.
+    at
+        When the deploy ran.
+    commit_sha
+        Its commit; null for an undeploy, and for an ending whose project version is gone.
+    deployed_by
+        Who ran it; null once that principal is deleted, and for a task token.
+    """
+
+    change: AbTestChangeKind
+    before: dict[str, int] | None
+    after: dict[str, int] | None
+    moved_share: int
+    at: datetime
+    commit_sha: str | None
+    deployed_by: str | None
+
+
+class AbTestHistoryPage(BaseModel):
+    """One page of the changes of an A/B test, newest first.
+
+    Parameters
+    ----------
+    items
+        The changes on this page.
+    next_cursor
+        Pass back as `?cursor=` to fetch the next page; `None` on the last page.
+    """
+
+    items: list[AbTestHistoryEntryOut]
+    next_cursor: str | None
+
+
+class AbTestRunOut(BaseModel):
+    """The size of one arm of one scoring run of an A/B test, in one prediction table.
+
+    Parameters
+    ----------
+    run_id
+        The run; null for a task token, which sees no run identifiers.
+    recorded_at
+        When the worker recorded it.
+    table
+        The prediction table's dotted name.
+    arm
+        The arm's pointer.
+    entities
+        The distinct keys of the arm's acted-on rows.
+    rows
+        The arm's acted-on rows.
+    """
+
+    run_id: uuid.UUID | None
+    recorded_at: datetime
+    table: str
+    arm: str
+    entities: int
+    rows: int
+
+
+class AbTestRunPage(BaseModel):
+    """One page of the group sizes of an A/B test's scoring runs, newest recorded first.
+
+    Parameters
+    ----------
+    items
+        The sizes on this page, of the prediction tables the caller may read.
+    next_cursor
+        Pass back as `?cursor=` to fetch the next page; `None` on the last page.
+    hidden_tables
+        How many prediction tables of the test the caller may not read: their rows are left
+        out of every page.
+    """
+
+    items: list[AbTestRunOut]
+    next_cursor: str | None
+    hidden_tables: int
 
 
 class SearchHitOut(BaseModel):

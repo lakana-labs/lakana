@@ -19,6 +19,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, Query
 
+from lakana_core.ab.read import AbTestHistoryEntry, AbTestStatus, AbTestView
 from lakana_core.artifacts.service import ArtifactSource
 from lakana_core.auth import PrincipalRef
 from lakana_core.identifiers import NamespacePath
@@ -33,6 +34,14 @@ from lakana_server.api.platform.artifacts import (
 )
 from lakana_server.api.platform.listing import TableCursorParam
 from lakana_server.api.platform.schemas import (
+    AbTestArmSizeOut,
+    AbTestHistoryEntryOut,
+    AbTestHistoryPage,
+    AbTestOut,
+    AbTestPage,
+    AbTestRunOut,
+    AbTestRunPage,
+    AbTestSizesOut,
     DefinedByOut,
     ModelCommitIn,
     ModelFeatureOut,
@@ -687,3 +696,336 @@ def list_model_pointer_history(
         items=[pointer_move_out(move, withhold=withhold) for move in page.items],
         next_cursor=page.next_cursor,
     )
+
+
+def ab_test_out(view: AbTestView, *, withhold: bool) -> AbTestOut:
+    """Map an A/B test to the response model.
+
+    Parameters
+    ----------
+    view
+        The test, its sizes already filtered for the caller.
+    withhold
+        Leave out who started it and the run of its sizes, for a task token.
+
+    Returns
+    -------
+    AbTestOut
+        The response body.
+    """
+    sizes = view.sizes
+    return AbTestOut(
+        name=view.name,
+        status=view.status,
+        arms=dict(view.arms),
+        started_at=view.started_at,
+        started_commit=view.started_commit,
+        started_by=None if withhold else view.started_by,
+        ended_at=view.ended_at,
+        sizes=None
+        if sizes is None
+        else AbTestSizesOut(
+            run_id=None if withhold else sizes.run_id,
+            recorded_at=sizes.recorded_at,
+            arms=[
+                AbTestArmSizeOut(arm=a.arm, table=a.table, entities=a.entities, rows=a.rows)
+                for a in sizes.arms
+            ],
+        ),
+        hidden_tables=view.hidden_tables,
+    )
+
+
+def ab_test_change_out(entry: AbTestHistoryEntry, *, withhold: bool) -> AbTestHistoryEntryOut:
+    """Map one change of an A/B test to the response model.
+
+    Parameters
+    ----------
+    entry
+        The change.
+    withhold
+        Leave out who made it, for a task token.
+
+    Returns
+    -------
+    AbTestHistoryEntryOut
+        The response body.
+    """
+    return AbTestHistoryEntryOut(
+        change=entry.change,
+        before=None if entry.before is None else dict(entry.before),
+        after=None if entry.after is None else dict(entry.after),
+        moved_share=entry.moved_share,
+        at=entry.at,
+        commit_sha=entry.commit_sha,
+        deployed_by=None if withhold else entry.deployed_by,
+    )
+
+
+# jscpd:ignore-start -- documented in the words of list_model_pointers; the code differs
+@router.get("/{name}/ab-tests", response_model=AbTestPage, responses=errors(403, 404))
+def list_model_ab_tests(
+    env: str,
+    path: str,
+    name: str,
+    status: AbTestStatus | None = Query(default=None, description="Only tests in this state."),
+    limit: int = Query(default=100, ge=1, le=1000),
+    cursor: TableCursorParam = None,
+    principal: PrincipalRef = Depends(get_principal),
+    service: MlModelService = Depends(get_model_service),
+) -> AbTestPage:
+    """List the A/B tests of a model in this environment, the newest started first.
+
+    A project starts, widens and ends a test of a model it trains in `lakana.yaml`
+    (`environments.<env>.models.ab_tests`); each deploy that changes one is recorded. Each test
+    shows its arms and shares, when and by which commit it first started, whether it still runs,
+    and the group sizes of its newest scoring run: the entities and rows each arm acted on, per
+    prediction table. Sizes are shown only for the prediction tables the caller may read; the
+    others are counted in `hidden_tables`. A task token sees no one who deployed and no run
+    identifiers. Needs
+    `READ_TABLE` on the name. Answers 403 with one text whether or not the model exists, 404
+    when the caller may read the name and no model has it, and 422 when the cursor is not one
+    this list issued.
+
+    Parameters
+    ----------
+    env
+        The environment the tests run in.
+    path
+        The model's namespace, dot-joined.
+    name
+        The model's name.
+    status
+        Only `running` or only `ended` tests.
+    limit
+        Most tests returned (1 to 1,000).
+    cursor
+        The `next_cursor` of the previous page; send the same `status`.
+    principal
+        The authenticated caller.
+    service
+        The model service for this request.
+
+    Returns
+    -------
+    AbTestPage
+        This page of tests and the cursor of the next.
+
+    Raises
+    ------
+    lakana_core.errors.PermissionDenied
+        Mapped to 403 for a caller without `READ_TABLE`, the same text for a missing model.
+    lakana_core.errors.NotFoundError
+        Mapped to 404 when the caller may read the name and it names no model.
+    lakana_core.errors.ValidationError
+        Mapped to 422 for a cursor this list did not issue.
+    """
+    withhold = is_task_caller(principal)
+    page = service.list_ab_tests(
+        principal, artifact_ref(env, path, name), status=status, limit=limit, cursor=cursor
+    )
+    return AbTestPage(
+        items=[ab_test_out(view, withhold=withhold) for view in page.items],
+        next_cursor=page.next_cursor,
+    )
+
+
+# jscpd:ignore-end
+
+
+@router.get("/{name}/ab-tests/{test}", response_model=AbTestOut, responses=errors(403, 404))
+def get_model_ab_test(
+    env: str,
+    path: str,
+    name: str,
+    test: str,
+    principal: PrincipalRef = Depends(get_principal),
+    service: MlModelService = Depends(get_model_service),
+) -> AbTestOut:
+    """Show one A/B test of a model, with the group sizes of its newest scoring run.
+
+    Answers the test as the list does. Needs `READ_TABLE` on the name. Answers 403 with one
+    text whether or not the model or the test exists, and 404 (`ab_test_not_found`) when the
+    caller may read the name and no test of that name ever ran on the model in this
+    environment.
+
+    Parameters
+    ----------
+    env
+        The environment.
+    path
+        The model's namespace, dot-joined.
+    name
+        The model's name.
+    test
+        The test's name, such as `retention_jan`.
+    principal
+        The authenticated caller.
+    service
+        The model service for this request.
+
+    Returns
+    -------
+    AbTestOut
+        The test.
+
+    Raises
+    ------
+    lakana_core.errors.PermissionDenied
+        Mapped to 403, with one text whether or not the model or the test exists.
+    lakana_core.errors.NotFoundError
+        Mapped to 404, if the caller may read the name and the model or the test is absent.
+    """
+    found = service.get_ab_test(principal, artifact_ref(env, path, name), test)
+    return ab_test_out(found, withhold=is_task_caller(principal))
+
+
+@router.get(
+    "/{name}/ab-tests/{test}/history",
+    response_model=AbTestHistoryPage,
+    responses=errors(403, 404),
+)
+def list_model_ab_test_history(
+    env: str,
+    path: str,
+    name: str,
+    test: str,
+    limit: int = Query(default=100, ge=1, le=1000),
+    cursor: TableCursorParam = None,
+    principal: PrincipalRef = Depends(get_principal),
+    service: MlModelService = Depends(get_model_service),
+) -> AbTestHistoryPage:
+    """List every change of one A/B test of a model, newest first.
+
+    Each change is a deploy, rollback or undeploy that started the test, changed its share,
+    ended it or resumed it: the arms before and after, the share of entities that changed arm,
+    when, the commit and who. A task token sees no one who deployed. Needs `READ_TABLE` on the
+    name. Answers 403 with one text whether or not the model or the test exists, 404
+    (`ab_test_not_found`) when the caller may read the name and no test of that name ever ran
+    on the model in this environment, and 422 when the cursor is not one this list issued.
+
+    Parameters
+    ----------
+    env
+        The environment.
+    path
+        The model's namespace, dot-joined.
+    name
+        The model's name.
+    test
+        The test's name.
+    limit
+        Most changes returned (1 to 1,000).
+    cursor
+        The `next_cursor` of the previous page.
+    principal
+        The authenticated caller.
+    service
+        The model service for this request.
+
+    Returns
+    -------
+    AbTestHistoryPage
+        This page of changes and the cursor of the next.
+
+    Raises
+    ------
+    lakana_core.errors.PermissionDenied
+        Mapped to 403 for a caller without `READ_TABLE`, the same text whatever exists.
+    lakana_core.errors.NotFoundError
+        Mapped to 404 when the caller may read the name and the model or the test is absent.
+    lakana_core.errors.ValidationError
+        Mapped to 422 for a cursor this list did not issue.
+    """
+    withhold = is_task_caller(principal)
+    page = service.ab_test_history(
+        principal, artifact_ref(env, path, name), test, limit=limit, cursor=cursor
+    )
+    return AbTestHistoryPage(
+        items=[ab_test_change_out(entry, withhold=withhold) for entry in page.items],
+        next_cursor=page.next_cursor,
+    )
+
+
+# jscpd:ignore-start -- documented in the words of list_model_ab_test_history; the code differs
+@router.get(
+    "/{name}/ab-tests/{test}/runs",
+    response_model=AbTestRunPage,
+    responses=errors(403, 404),
+)
+def list_model_ab_test_runs(
+    env: str,
+    path: str,
+    name: str,
+    test: str,
+    limit: int = Query(default=100, ge=1, le=1000),
+    cursor: TableCursorParam = None,
+    principal: PrincipalRef = Depends(get_principal),
+    service: MlModelService = Depends(get_model_service),
+) -> AbTestRunPage:
+    """List the group sizes of each scoring run of an A/B test, newest recorded first.
+
+    One item is one arm of one run in one prediction table: the distinct entities and the rows
+    the run acted on in that arm, as the run's task reported them. Items of prediction tables
+    the caller may not read are left out, and `hidden_tables` counts those tables. A task token
+    sees no run identifiers. Needs
+    `READ_TABLE` on the name. Answers 403 with one text whether or not the model or the test
+    exists, 404 (`ab_test_not_found`) when the caller may read the name and no test of that
+    name ever ran on the model in this environment, and 422 when the cursor is not one this
+    list issued.
+
+    Parameters
+    ----------
+    env
+        The environment.
+    path
+        The model's namespace, dot-joined.
+    name
+        The model's name.
+    test
+        The test's name.
+    limit
+        Most items returned (1 to 1,000).
+    cursor
+        The `next_cursor` of the previous page.
+    principal
+        The authenticated caller.
+    service
+        The model service for this request.
+
+    Returns
+    -------
+    AbTestRunPage
+        This page of sizes, the cursor of the next, and how many tables are hidden.
+
+    Raises
+    ------
+    lakana_core.errors.PermissionDenied
+        Mapped to 403 for a caller without `READ_TABLE`, the same text whatever exists.
+    lakana_core.errors.NotFoundError
+        Mapped to 404 when the caller may read the name and the model or the test is absent.
+    lakana_core.errors.ValidationError
+        Mapped to 422 for a cursor this list did not issue.
+    """
+    withhold = is_task_caller(principal)
+    page = service.ab_test_runs(
+        principal, artifact_ref(env, path, name), test, limit=limit, cursor=cursor
+    )
+    return AbTestRunPage(
+        items=[
+            AbTestRunOut(
+                run_id=None if withhold else item.run_id,
+                recorded_at=item.recorded_at,
+                table=item.table,
+                arm=item.arm,
+                entities=item.entities,
+                rows=item.rows,
+            )
+            for item in page.items
+        ],
+        next_cursor=page.next_cursor,
+        hidden_tables=page.hidden_tables,
+    )
+
+
+# jscpd:ignore-end

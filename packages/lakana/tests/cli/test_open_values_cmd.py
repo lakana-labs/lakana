@@ -16,6 +16,8 @@ import pytest
 from conftest import FakeApi, invoke, make_state
 from test_connections_cmd import _BASE as _CONNECTIONS
 from test_connections_cmd import _CONNECTION
+from test_model_ab_tests_resource import CHANGES as _AB_CHANGES
+from test_model_ab_tests_resource import RUNNING as _AB_TEST
 from test_models_cmd import _CHURN, _VERSION
 from test_runs_cmd import _run, _task
 from test_table_profile_cmd import _AMOUNT as _PROFILE_COLUMN
@@ -68,6 +70,18 @@ _LISTINGS = {
         f"{_TABLES}/sales/profiles/4711",
         {**_PROFILE, "columns": [{**_PROFILE_COLUMN, "kind": "geometry"}]},
         "geometry",
+    ),
+    "model ab-test list": (
+        ("model", "ab-test", "list", "gold.churn_model", "--env", "dev"),
+        f"{_CHURN}/ab-tests",
+        {"items": [{**_AB_TEST, "status": "paused"}], "next_cursor": None},
+        "paused",
+    ),
+    "model ab-test history": (
+        ("model", "ab-test", "history", "gold.churn_model", "retention_jan", "--env", "dev"),
+        f"{_CHURN}/ab-tests/retention_jan/history",
+        {"items": [{**_AB_CHANGES[0], "change": "rewound"}], "next_cursor": None},
+        "rewound",
     ),
     "model version list": (
         ("model", "version", "list", "gold.churn_model", "--env", "dev"),

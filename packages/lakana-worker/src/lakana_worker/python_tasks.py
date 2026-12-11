@@ -56,7 +56,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from lakana_core.ab.assign import BUCKETS
-from lakana_core.ab.tests import ab_test_at
+from lakana_core.ab.tests import ab_test_at, next_sizes_seq
 from lakana_core.artifacts.store import attempt_version, kind_of, run_input_version
 from lakana_core.auth import PrincipalRef, RunContext
 from lakana_core.catalog.attempt_stamp import created_by_task_run, written_by_attempt
@@ -882,6 +882,9 @@ def _group_sizes(
         # One success per task run; a recording that is tried again must not meet its own rows.
         session.execute(delete(MlAbTestRun).where(MlAbTestRun.task_run_id == claimed.task_run_id))
         now = db_now(session)
+        # Locks the test after the task row `record_attempt` holds (the order `next_sizes_seq`
+        # states), so that two recordings of one test are numbered one after the other.
+        seq = next_sizes_seq(session, plan.test_id)
         for arm, entities, rows in sizes.arms:
             session.add(
                 MlAbTestRun(
@@ -894,6 +897,7 @@ def _group_sizes(
                     entities=entities,
                     rows=rows,
                     recorded_at=now,
+                    seq=seq,
                 )
             )
 

@@ -265,6 +265,14 @@ a standing test is deployed with a warning. Migration `0105` adds the empty tabl
 `ml_ab_test_runs`, the group sizes of each run; nothing has to be filled. Going back drops it,
 with every size.
 
+A model's tests, every change and the group sizes of each run are read with `lakana model
+ab-test list`, `show`, `history` and `run list`, `client.models.ab_tests` and four new routes
+under `…/models/{name}/ab-tests` ([Reading a model's A/B
+tests](../reference/models.md#reading-a-models-ab-tests)); `lakana model show` names the test
+that runs. Migration `0106` numbers each recording of group sizes, so that runs recorded within one
+second keep the order they were recorded in; it numbers the sizes already stored by the time each
+run recorded them. Going back drops the numbers.
+
 ### Watch a model for drift
 
 A version's training data is profiled when the version is stored. Each scoring run's features

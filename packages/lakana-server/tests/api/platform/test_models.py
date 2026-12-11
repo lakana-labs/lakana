@@ -10,10 +10,18 @@ from typing import Any, cast
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from lakana_core.models import Environment, MlModelPointer, Principal, QueryRun, Table
+from lakana_core.models import (
+    Environment,
+    MlAbTest,
+    MlAbTestRun,
+    MlModelPointer,
+    Principal,
+    QueryRun,
+    Table,
+)
 from lakana_core.models.query_run import QueryOrigin, QueryRunStatus
 from tests.conftest import AUTH_HEADER
 from tests.server_test_helpers import (
@@ -711,3 +719,302 @@ def test_a_task_token_sees_no_deployer(pointed: TestClient) -> None:
         "items"
     ]
     assert {(m["deployed_by"], m["project_version_id"]) for m in history} == {(None, None)}
+
+
+def _period(
+    client: TestClient,
+    name: str,
+    seq: int,
+    arms: dict[str, int],
+    started_at: datetime,
+    *,
+    ended_at: datetime | None = None,
+    opened_by: uuid.UUID | None = None,
+    closed_by: uuid.UUID | None = None,
+    sha: str = "e" * 40,
+) -> uuid.UUID:
+    """Store one period of an A/B test of `models.churn`, as a deploy writes it.
+
+    Parameters
+    ----------
+    client
+        The test client.
+    name
+        The test's name.
+    seq
+        Its place in the model's test history.
+    arms
+        Pointer → basis points.
+    started_at
+        When it opened.
+    ended_at
+        When it closed; open when `None`.
+    opened_by
+        The project version that opened it; a new id when `None`.
+    closed_by
+        The project version that closed it.
+    sha
+        The commit that opened it.
+
+    Returns
+    -------
+    uuid.UUID
+        The period's id.
+    """
+    app = cast("FastAPI", client.app)
+    period_id = uuid.uuid4()
+    with Session(app.state.engine) as session:
+        env_id = session.scalars(select(Environment.id).where(Environment.name == "dev")).one()
+        artifact_id = session.scalars(select(Table.id).where(Table.name == "churn")).one()
+        admin = session.scalars(select(Principal.id).where(Principal.name == "admin")).one()
+        session.add(
+            MlAbTest(
+                id=period_id,
+                environment_id=env_id,
+                artifact_id=artifact_id,
+                name=name,
+                seq=seq,
+                arms=arms,
+                job_version_id=opened_by or uuid.uuid4(),
+                commit_sha=sha,
+                deployed_by=admin,
+                started_at=started_at,
+                ended_at=ended_at,
+                ended_by=admin if ended_at is not None else None,
+                ended_job_version_id=closed_by,
+            )
+        )
+        session.commit()
+    return period_id
+
+
+def _sized(
+    client: TestClient, period_id: uuid.UUID, table: str, recorded_at: datetime, entities: int
+) -> uuid.UUID:
+    """Store the sizes of one scoring run of a test in two arms, as the worker does.
+
+    Parameters
+    ----------
+    client
+        The test client.
+    period_id
+        The test period the run saw.
+    table
+        The prediction table's name in `gold`.
+    recorded_at
+        When the worker recorded it.
+    entities
+        The champion arm's entities; the challenger has a tenth of them.
+
+    Returns
+    -------
+    uuid.UUID
+        The run's id.
+    """
+    app = cast("FastAPI", client.app)
+    run_id, task_run_id = uuid.uuid4(), uuid.uuid4()
+    with Session(app.state.engine) as session:
+        table_id = session.scalars(select(Table.id).where(Table.name == table)).one()
+        seq = (session.scalar(select(func.max(MlAbTestRun.seq))) or 0) + 1
+        for arm, count in (("champion", entities), ("challenger", entities // 10)):
+            session.add(
+                MlAbTestRun(
+                    id=uuid.uuid4(),
+                    ab_test_id=period_id,
+                    run_id=run_id,
+                    task_run_id=task_run_id,
+                    table_id=table_id,
+                    arm=arm,
+                    entities=count,
+                    rows=count * 2,
+                    recorded_at=recorded_at,
+                    seq=seq,
+                )
+            )
+        session.commit()
+    return run_id
+
+
+@pytest.fixture
+def tested(pointed: TestClient) -> TestClient:
+    """Provide a client whose `models.churn` ran `retention_jan` and now runs `winter`.
+
+    `retention_jan` started at 10 %, was widened to 20 % and ended in the deploy that started
+    `winter`; every deploy ran within one second. `winter` has a run on `gold.scores` and a
+    newer one on `gold.secret`.
+
+    Parameters
+    ----------
+    pointed
+        The client with the model's pointers.
+
+    Returns
+    -------
+    TestClient
+        The same client.
+    """
+    widened, renamed = uuid.uuid4(), uuid.uuid4()
+    _period(
+        pointed,
+        "retention_jan",
+        1,
+        {"challenger": 1000},
+        _T0,
+        ended_at=_T0,
+        closed_by=widened,
+        sha="a" * 40,
+    )
+    _period(
+        pointed,
+        "retention_jan",
+        2,
+        {"challenger": 2000},
+        _T0,
+        ended_at=_T0,
+        opened_by=widened,
+        closed_by=renamed,
+    )
+    winter = _period(
+        pointed, "winter", 3, {"challenger": 500}, _T0, opened_by=renamed, sha="c" * 40
+    )
+    create_table(pointed, "dev", "gold", "scores")
+    create_table(pointed, "dev", "gold", "secret")
+    _sized(pointed, winter, "scores", _T0 + timedelta(hours=1), 900)
+    _sized(pointed, winter, "secret", _T0 + timedelta(hours=2), 500)
+    return pointed
+
+
+def test_ab_tests_are_listed_newest_first_and_filtered(tested: TestClient) -> None:
+    page = tested.get(f"{_MODELS}/ab-tests", headers=AUTH_HEADER).json()
+    assert page["next_cursor"] is None
+    assert [(t["name"], t["status"], t["arms"]) for t in page["items"]] == [
+        ("winter", "running", {"challenger": 500}),
+        ("retention_jan", "ended", {"challenger": 2000}),
+    ]
+    winter, jan = page["items"]
+    assert (jan["started_commit"], jan["started_by"], jan["sizes"]) == ("a" * 40, "admin", None)
+    assert jan["ended_at"] is not None and winter["ended_at"] is None
+    assert [(s["table"], s["arm"], s["entities"], s["rows"]) for s in winter["sizes"]["arms"]] == [
+        ("gold.secret", "challenger", 50, 100),
+        ("gold.secret", "champion", 500, 1000),
+    ]
+    assert winter["hidden_tables"] == 0
+    for status, names in (("running", ["winter"]), ("ended", ["retention_jan"])):
+        got = tested.get(f"{_MODELS}/ab-tests", params={"status": status}, headers=AUTH_HEADER)
+        assert [t["name"] for t in got.json()["items"]] == names
+    unknown = tested.get(f"{_MODELS}/ab-tests?status=paused", headers=AUTH_HEADER)
+    assert (unknown.status_code, unknown.json()["code"]) == (422, "invalid_request")
+    first = tested.get(f"{_MODELS}/ab-tests?limit=1", headers=AUTH_HEADER).json()
+    rest = tested.get(
+        f"{_MODELS}/ab-tests",
+        params={"limit": 1, "cursor": first["next_cursor"]},
+        headers=AUTH_HEADER,
+    ).json()
+    assert first["items"] + rest["items"] == page["items"]
+    one = tested.get(f"{_MODELS}/ab-tests/retention_jan", headers=AUTH_HEADER).json()
+    assert one == jan
+    missing = tested.get(f"{_MODELS}/ab-tests/spring", headers=AUTH_HEADER)
+    assert missing.status_code == 404
+    assert missing.json()["code"] == "ab_test_not_found"
+    assert missing.json()["detail"] == (
+        "models.churn has no A/B test `spring` in dev; `lakana model ab-test list models.churn "
+        "--env dev` lists its tests."
+    )
+    refused = tested.get(f"{_MODELS}/ab-tests?limit=1001", headers=AUTH_HEADER)
+    assert (refused.status_code, refused.json()["code"]) == (422, "invalid_request")
+
+
+def test_ab_test_history_pages_with_a_cursor_of_its_own_kind(tested: TestClient) -> None:
+    body = tested.get(f"{_MODELS}/ab-tests/retention_jan/history", headers=AUTH_HEADER).json()
+    assert [(e["change"], e["before"], e["after"], e["moved_share"]) for e in body["items"]] == [
+        ("ended", {"challenger": 2000}, None, 2000),
+        ("share_changed", {"challenger": 1000}, {"challenger": 2000}, 1000),
+        ("started", None, {"challenger": 1000}, 1000),
+    ]
+    assert body["items"][-1]["commit_sha"] == "a" * 40
+    assert {e["deployed_by"] for e in body["items"]} == {"admin"}
+    first = tested.get(
+        f"{_MODELS}/ab-tests/retention_jan/history?limit=1", headers=AUTH_HEADER
+    ).json()
+    rest = tested.get(
+        f"{_MODELS}/ab-tests/retention_jan/history",
+        params={"limit": 2, "cursor": first["next_cursor"]},
+        headers=AUTH_HEADER,
+    ).json()
+    assert (first["items"] + rest["items"], rest["next_cursor"]) == (body["items"], None)
+    other = tested.get(
+        f"{_MODELS}/ab-tests", params={"cursor": first["next_cursor"]}, headers=AUTH_HEADER
+    )
+    assert other.status_code == 422
+    never = tested.get(f"{_MODELS}/ab-tests/spring/history", headers=AUTH_HEADER)
+    assert (never.status_code, never.json()["code"]) == (404, "ab_test_not_found")
+
+
+def test_ab_test_sizes_of_a_table_the_reader_cannot_read_are_hidden_and_counted(
+    tested: TestClient,
+) -> None:
+    reader = _token_for(
+        tested, "reader", [_READ_ENV, _grant("models", "churn"), _grant("gold", "scores")]
+    )
+    winter = tested.get(f"{_MODELS}/ab-tests/winter", headers=reader).json()
+    assert winter["hidden_tables"] == 1
+    assert {s["table"] for s in winter["sizes"]["arms"]} == {"gold.scores"}
+    assert winter["sizes"]["recorded_at"].startswith("2026-12-07T13:00:00")
+    runs = tested.get(f"{_MODELS}/ab-tests/winter/runs", headers=reader).json()
+    assert (runs["hidden_tables"], runs["next_cursor"]) == (1, None)
+    assert {(r["table"], r["arm"], r["entities"]) for r in runs["items"]} == {
+        ("gold.scores", "champion", 900),
+        ("gold.scores", "challenger", 90),
+    }
+    every = tested.get(f"{_MODELS}/ab-tests/winter/runs", headers=AUTH_HEADER).json()
+    assert every["hidden_tables"] == 0
+    assert [r["table"] for r in every["items"]] == ["gold.secret"] * 2 + ["gold.scores"] * 2
+    first = tested.get(f"{_MODELS}/ab-tests/winter/runs?limit=3", headers=AUTH_HEADER).json()
+    rest = tested.get(
+        f"{_MODELS}/ab-tests/winter/runs",
+        params={"limit": 3, "cursor": first["next_cursor"]},
+        headers=AUTH_HEADER,
+    ).json()
+    assert (first["items"] + rest["items"], rest["next_cursor"]) == (every["items"], None)
+    nothing = tested.get(f"{_MODELS}/ab-tests/retention_jan/runs", headers=reader).json()
+    assert nothing == {"items": [], "next_cursor": None, "hidden_tables": 0}
+
+
+@pytest.mark.parametrize("grants", ["none", "environment only"])
+def test_a_reader_without_read_gets_the_same_answer_for_missing_and_existing_ab_tests(
+    tested: TestClient, grants: str
+) -> None:
+    caller = _token_for(tested, "caller", [] if grants == "none" else [_READ_ENV])
+    ghost = _MODELS.replace("churn", "ghost")
+    for suffix in (
+        "/ab-tests",
+        "/ab-tests/winter",
+        "/ab-tests/spring",
+        "/ab-tests/winter/history",
+        "/ab-tests/spring/history",
+        "/ab-tests/winter/runs",
+        "/ab-tests/spring/runs",
+    ):
+        real = tested.get(_MODELS + suffix, headers=caller)
+        missing = tested.get(ghost + suffix, headers=caller)
+        assert real.status_code == 403, suffix
+        assert (real.status_code, real.json()["detail"].replace("churn", "x")) == (
+            missing.status_code,
+            missing.json()["detail"].replace("ghost", "x"),
+        ), suffix
+
+
+def test_a_task_token_sees_no_one_who_deployed_and_no_run_of_an_ab_test(
+    tested: TestClient,
+) -> None:
+    reader = bound_task_token(
+        tested, "gold.scored", {"inputs": {"m": "models.churn", "s": "gold.scores"}}
+    )
+    winter, _ = tested.get(f"{_MODELS}/ab-tests", headers=reader.headers).json()["items"]
+    assert (winter["started_by"], winter["started_commit"]) == (None, "c" * 40)
+    assert (winter["sizes"]["run_id"], winter["hidden_tables"]) == (None, 1)
+    assert {s["table"] for s in winter["sizes"]["arms"]} == {"gold.scores"}
+    history = tested.get(f"{_MODELS}/ab-tests/retention_jan/history", headers=reader.headers)
+    assert {e["deployed_by"] for e in history.json()["items"]} == {None}
+    runs = tested.get(f"{_MODELS}/ab-tests/winter/runs", headers=reader.headers).json()["items"]
+    assert [(r["run_id"], r["table"]) for r in runs] == [(None, "gold.scores")] * 2

@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from lakana_core.ab.assign import moved_share
 from lakana_core.audit.service import AuditService
@@ -35,7 +35,14 @@ from lakana_core.ml.pointers import (
     normalized,
     stored_name,
 )
-from lakana_core.models import AuditEventType, JobVersion, MlAbTest, Namespace, Table
+from lakana_core.models import (
+    AuditEventType,
+    JobVersion,
+    MlAbTest,
+    MlAbTestRun,
+    Namespace,
+    Table,
+)
 from lakana_core.projects.issues import ProjectIssue
 from lakana_core.projects.project_config import AbTestConfig
 
@@ -677,3 +684,43 @@ def ab_test_at(session: Session, artifact_id: uuid.UUID, at: datetime) -> MlAbTe
         .order_by(MlAbTest.seq.desc())
         .limit(1)
     ).first()
+
+
+def next_sizes_seq(session: Session, period_id: uuid.UUID) -> int:
+    """Lock a test against other recordings of its group sizes and number the next recording.
+
+    Every period of the test (the model's rows of the test's name) is locked `FOR UPDATE`, in
+    id order, until the caller's transaction ends, so two recordings of one test are serialised
+    and the second numbers its rows after the first's: the number orders one test's runs
+    exactly, on PostgreSQL as on SQLite, where writes are serialised anyway. Recordings of other
+    tests may share a number; the reads only order runs within one test.
+
+    Lock order: the worker calls this from `record_attempt`'s transaction, which has already
+    locked the task's `task_runs` row; the test's rows come second. A deploy locks the model's
+    artifact, then writes the test's rows, and never locks a task run, so the two cannot wait on
+    each other in a cycle.
+
+    Parameters
+    ----------
+    session
+        The recording's session; nothing is committed.
+    period_id
+        The period the run saw (`MlAbTest.id`).
+
+    Returns
+    -------
+    int
+        One more than the largest number recorded so far.
+    """
+    period = aliased(MlAbTest)
+    session.execute(
+        select(MlAbTest.id)
+        .join(
+            period,
+            (period.artifact_id == MlAbTest.artifact_id) & (period.name == MlAbTest.name),
+        )
+        .where(period.id == period_id)
+        .order_by(MlAbTest.id)
+        .with_for_update(of=MlAbTest)
+    ).all()
+    return (session.scalar(select(func.max(MlAbTestRun.seq))) or 0) + 1

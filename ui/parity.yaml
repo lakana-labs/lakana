@@ -167,6 +167,10 @@
 "model pointer list": { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
 "model pointer show": { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
 "model pointer history": { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+"model ab-test list": { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+"model ab-test show": { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+"model ab-test history": { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+"model ab-test run list": { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
 "ns create": { class: ui, part: 3, done: true, note: "properties are set from the CLI" }
 "ns delete": { class: ui, part: 3, done: true }
 "ns rename":
@@ -505,6 +509,14 @@
 "GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/pointers/{pointer}":
   { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
 "GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/pointers/{pointer}/history":
+  { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+"GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/ab-tests":
+  { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+"GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/ab-tests/{test}":
+  { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+"GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/ab-tests/{test}/history":
+  { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+"GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/ab-tests/{test}/runs":
   { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
 "GET /api/v1/environments/{env}/namespaces/{path}/dropped-tables":
   { class: ui, part: 3, done: true }
