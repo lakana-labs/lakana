@@ -44,6 +44,8 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from lakana_core.ab import read as ab_read
+from lakana_core.ab.read import AbTestHistoryEntry, AbTestRunPage, AbTestStatus, AbTestView
 from lakana_core.artifacts.service import (
     ArtifactService,
     ArtifactSource,
@@ -1735,6 +1737,214 @@ class MlModelService:
             limit_max=PAGE_LIMIT_MAX,
         )
         return Page([move for _, move in page.items], page.next_cursor)
+
+    def _can_read(self, p: PrincipalRef, environment: str) -> ab_read.CanRead:
+        """Build the check of which prediction tables a reader of a model may read.
+
+        Parameters
+        ----------
+        p
+            The reader.
+        environment
+            The model's environment.
+
+        Returns
+        -------
+        CanRead
+            Dotted names → whether the reader has `READ_TABLE` on each, asked in one batch.
+        """
+
+        def can_read(names: Sequence[str]) -> list[bool]:
+            questions: list[tuple[Action, Securable]] = []
+            for name in names:
+                ref = TableRef.from_dotted(environment, name)
+                questions.append(
+                    (Action.READ_TABLE, Securable.table_scope(environment, ref.namespace, ref.name))
+                )
+            return permits_each(self._authz, p, questions)
+
+        return can_read
+
+    def list_ab_tests(
+        self,
+        p: PrincipalRef,
+        ref: TableRef,
+        *,
+        status: AbTestStatus | None = None,
+        limit: int = LIST_LIMIT_DEFAULT,
+        cursor: str | None = None,
+    ) -> Page[AbTestView]:
+        """List the A/B tests of a model in its environment, the newest started first.
+
+        Parameters
+        ----------
+        p
+            The reader.
+        ref
+            The model.
+        status
+            Only running or only ended tests; every test when `None`.
+        limit
+            Most tests returned (1 to `PAGE_LIMIT_MAX`).
+        cursor
+            The `next_cursor` of the previous page.
+
+        Returns
+        -------
+        Page of AbTestView
+            One page; each test with the newest group sizes of the tables the reader may read.
+
+        Raises
+        ------
+        PermissionDenied
+            Without `READ_TABLE` on the model, whether it exists or not.
+        NotFoundError
+            When nothing has the name, or an artifact that is not a model has it.
+        ValidationError
+            For a table's or a view's name, a `limit` out of range, or a `cursor` from
+            elsewhere.
+        """
+        row = self._model_row(p, ref)
+        return ab_read.list_ab_tests(
+            self._session,
+            ref,
+            row.id,
+            self._can_read(p, ref.environment),
+            status=status,
+            limit=limit,
+            cursor=cursor,
+            limit_max=PAGE_LIMIT_MAX,
+        )
+
+    def get_ab_test(self, p: PrincipalRef, ref: TableRef, test: str) -> AbTestView:
+        """Show one A/B test of a model.
+
+        Parameters
+        ----------
+        p
+            The reader.
+        ref
+            The model.
+        test
+            The test's name.
+
+        Returns
+        -------
+        AbTestView
+            The test, with the newest group sizes of the tables the reader may read.
+
+        Raises
+        ------
+        PermissionDenied
+            If the reader may not read the name.
+        NotFoundError
+            If no artifact has the name, it is not a model, or no test of that name ever stood on
+            it in the environment (`ab_test_not_found`).
+        ValidationError
+            If the name belongs to a table or a view.
+        """
+        row = self._model_row(p, ref)
+        return ab_read.get_ab_test(
+            self._session, ref, row.id, test, self._can_read(p, ref.environment)
+        )
+
+    def ab_test_history(
+        self,
+        p: PrincipalRef,
+        ref: TableRef,
+        test: str,
+        *,
+        limit: int = LIST_LIMIT_DEFAULT,
+        cursor: str | None = None,
+    ) -> Page[AbTestHistoryEntry]:
+        """List every change of one A/B test of a model, newest first.
+
+        Parameters
+        ----------
+        p
+            The reader.
+        ref
+            The model.
+        test
+            The test's name.
+        limit
+            Most changes returned (1 to `PAGE_LIMIT_MAX`).
+        cursor
+            The `next_cursor` of the previous page.
+
+        Returns
+        -------
+        Page of AbTestHistoryEntry
+            One page of changes: what, the arms before and after, when, the commit and who.
+
+        Raises
+        ------
+        PermissionDenied
+            If the reader may not read the name.
+        NotFoundError
+            If no artifact has the name, it is not a model, or no test of that name ever stood on
+            it (`ab_test_not_found`).
+        ValidationError
+            If the name belongs to a table or a view, `limit` is out of range, or `cursor` is
+            not one this list issued.
+        """
+        row = self._model_row(p, ref)
+        return ab_read.ab_test_history(
+            self._session, ref, row.id, test, limit=limit, cursor=cursor, limit_max=PAGE_LIMIT_MAX
+        )
+
+    def ab_test_runs(
+        self,
+        p: PrincipalRef,
+        ref: TableRef,
+        test: str,
+        *,
+        limit: int = LIST_LIMIT_DEFAULT,
+        cursor: str | None = None,
+    ) -> AbTestRunPage:
+        """List the group sizes of each scoring run of one A/B test, newest recorded first.
+
+        Parameters
+        ----------
+        p
+            The reader.
+        ref
+            The model.
+        test
+            The test's name.
+        limit
+            Most items returned (1 to `PAGE_LIMIT_MAX`).
+        cursor
+            The `next_cursor` of the previous page.
+
+        Returns
+        -------
+        AbTestRunPage
+            One page of sizes of the prediction tables the reader may read, and how many tables
+            it may not.
+
+        Raises
+        ------
+        PermissionDenied
+            If the reader may not read the name.
+        NotFoundError
+            If no artifact has the name, it is not a model, or no test of that name ever stood on
+            it (`ab_test_not_found`).
+        ValidationError
+            If the name belongs to a table or a view, `limit` is out of range, or `cursor` is
+            not one this list issued.
+        """
+        row = self._model_row(p, ref)
+        return ab_read.ab_test_runs(
+            self._session,
+            ref,
+            row.id,
+            test,
+            self._can_read(p, ref.environment),
+            limit=limit,
+            cursor=cursor,
+            limit_max=PAGE_LIMIT_MAX,
+        )
 
     @staticmethod
     def _no_pointer(ref: TableRef, pointer: str) -> NotFoundError:
