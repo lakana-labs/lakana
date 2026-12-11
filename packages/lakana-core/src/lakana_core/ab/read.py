@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from lakana_core.ab.assign import moved_share
 from lakana_core.ab.tests import AbTestChangeKind
 from lakana_core.errors import NotFoundError, ValidationError
-from lakana_core.identifiers import NamespacePath, TableRef
+from lakana_core.identifiers import NamespacePath, TableRef, shown
 from lakana_core.models import JobVersion, MlAbTest, MlAbTestRun, Namespace, Principal, Table
 from lakana_core.pagination import (
     BAD_CURSOR,
@@ -495,7 +495,9 @@ def _test_periods(
     periods = _periods(session, artifact_id, test)
     if not periods:
         raise NotFoundError(
-            AB_TEST_NOT_FOUND.format(model=ref.dotted(), test=test, environment=ref.environment),
+            AB_TEST_NOT_FOUND.format(
+                model=ref.dotted(), test=shown(test), environment=ref.environment
+            ),
             code="ab_test_not_found",
         )
     return periods
