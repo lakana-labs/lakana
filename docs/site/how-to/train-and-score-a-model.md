@@ -931,9 +931,9 @@ lakana sql "SELECT ab_group, rows, open, round(value, 3) AS churn_rate, round(di
 2 rows
 ```
 
-Here the interval holds zero, and that is all it says. The change in the churn rate lies
-somewhere between 5.8 points lower and 6.4 points higher. That range includes no change, and it
-also includes a change of about 6 points either way. With 199 customers in its group, this test
+Here the interval holds zero, and that is all it says: the data are consistent with a change in
+the churn rate anywhere from 5.8 points lower to 6.4 points higher. That includes no change, and
+also a change of about 6 points either way. With 199 customers in its group, this test
 cannot tell a change of that size from none. A narrower interval needs more customers or a longer
 test. (In this example the seeded outcomes do not depend on the group, so acting on the challenger
 cannot change them.) `compare_groups` gives intervals, not a verdict: decide how long a test runs

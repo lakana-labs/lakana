@@ -72,6 +72,8 @@ class _Counts:
         The sum of the compared outcomes.
     variance
         Their sample variance; `None` for fewer than two rows.
+    spread
+        Whether the compared outcomes hold more than one value.
     """
 
     rows: int = 0
@@ -79,6 +81,7 @@ class _Counts:
     missing: int = 0
     total: float = 0.0
     variance: float | None = None
+    spread: bool = False
 
     @property
     def value(self) -> float | None:
@@ -428,6 +431,8 @@ def _counts(
             ("value", "count"),
             ("value", "sum"),
             ("value", "variance", pc.VarianceOptions(ddof=1)),
+            ("value", "min"),
+            ("value", "max"),
             ("open", "sum"),
             ("missing", "sum"),
         ]
@@ -441,6 +446,7 @@ def _counts(
             missing=item["missing_sum"],
             total=item["value_sum"] or 0.0,
             variance=item["value_variance"],
+            spread=item["value_min"] != item["value_max"],
         )
     arms = sorted(
         rows.column(f"c{len(keys)}").unique().to_pylist(), key=lambda v: (str(type(v)), v)
@@ -568,7 +574,8 @@ def compare_groups(
         The column or columns to compare by, such as a forecast's horizon; each combination is
         compared on its own.
     state
-        The outcome set's state column; `None` compares every row with an outcome.
+        The outcome set's state column. With `None` every row counts as known: for a
+        proportion a null counts as 0, for a mean it is counted in ``missing``.
     level
         The confidence level of the intervals, above 0.5 and at most 0.999.
 
@@ -631,8 +638,9 @@ def compare_groups(
         for arm in [control, *(a for a in arms if a != control)]:
             got = found_counts.get(arm, _Counts())
             enough = got.enough(checked_kind) and base.enough(checked_kind)
-            if arm != control and checked_kind == "mean" and not (got.variance or base.variance):
-                # Both groups hold one value each: a zero-width interval would read as certainty.
+            if arm != control and checked_kind == "mean" and not (got.spread or base.spread):
+                # Both groups hold one value each (their variance may still be a rounding error
+                # above 0): a zero-width interval would read as certainty.
                 enough = False
             difference = lower = upper = relative = None
             if arm != control and got.value is not None and base.value is not None:

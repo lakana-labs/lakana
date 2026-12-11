@@ -29,7 +29,7 @@ There are no p-values: looking every day and stopping at the first good interval
 | `unit` | `str | Sequence[str] | None` | `None` | The column or columns that key an entity, such as ``customer_id``, to count each entity once; `None` counts every row. |
 | `time` | `str` | `'scored_at'` | With `unit`, the column whose earliest value picks each entity's row; ties go to the group first in order, then to the earlier row. A null time is refused. |
 | `by` | `str | Sequence[str]` | `()` | The column or columns to compare by, such as a forecast's horizon; each combination is compared on its own. |
-| `state` | `str | None` | `'outcome_state'` | The outcome set's state column; `None` compares every row with an outcome. |
+| `state` | `str | None` | `'outcome_state'` | The outcome set's state column. With `None` every row counts as known: for a proportion a null counts as 0, for a mean it is counted in ``missing``. |
 | `level` | `float` | `0.95` | The confidence level of the intervals, above 0.5 and at most 0.999. |
 
 Returns: `pyarrow.Table or polars.DataFrame`. One row per combination of `by` and group.

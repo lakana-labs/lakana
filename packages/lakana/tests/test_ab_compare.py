@@ -654,3 +654,18 @@ def test_a_constant_control_beside_a_spread_arm_is_compared() -> None:
 
     assert (rows["champion"]["state"], rows["challenger"]["state"]) == ("ok", "ok")
     assert rows["challenger"]["lower"] < 2.0 < rows["challenger"]["upper"]
+
+
+def test_two_groups_of_one_value_each_are_too_few_even_when_floats_spread_a_little() -> None:
+    """30 times 19.99 against 30 times 20.99: float rounding leaves a variance near 1e-28, not 0.
+
+    Each group still holds a single value, so an interval of width about 4e-15 would read as
+    certainty; the state is `too_few`.
+    """
+    frame = _frame({"champion": [19.99] * 30, "challenger": [20.99] * 30})
+
+    challenger = _rows(compare_groups(frame, outcome="outcome_churned", kind="mean"))["challenger"]
+
+    assert challenger["state"] == "too_few"
+    assert (challenger["lower"], challenger["upper"]) == (None, None)
+    assert challenger["difference"] == pytest.approx(1.0)

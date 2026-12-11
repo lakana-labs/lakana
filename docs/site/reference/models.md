@@ -848,7 +848,9 @@ per cancellation, gives every customer who stayed a known row with a null value:
   every known row.
 - **For a mean** there is no value to average, so it is counted in `missing`, and the mean is over
   the rows with a value. When no event means a value, such as "no purchase, no revenue", fill it
-  first: `rows.with_columns(pl.col("outcome_amount").fill_null(0))`.
+  first: `rows.with_columns(pl.col("outcome_amount").fill_null(0))`. Without filling, a mean covers
+  only the customers who had an event, so the groups it compares are no longer the randomised
+  ones.
 
 With `state=None` every row is known. Rows without a group, scored while no test stood, take part
 in nothing. With `unit=` (the entity's key, such as `"customer_id"`), each entity counts once, by its
