@@ -54,7 +54,8 @@ def _sizes(
     period
         The test period the run saw; the newest period when `None`.
     ids
-        The run's and its task run's ids; new random ones when `None`.
+        The run's and its task run's ids; new random ones when `None`. Given, the rows' ids are
+        the run's with its last bits changed per arm, so they sort as the run's id does.
 
     Returns
     -------
@@ -68,10 +69,12 @@ def _sizes(
     assert period is not None
     run_id, task_run_id = ids or (uuid.uuid4(), uuid.uuid4())
     seq = next_sizes_seq(session, period.id)
-    for arm, (entities, rows) in arms.items():
+    for index, (arm, (entities, rows)) in enumerate(arms.items()):
         session.add(
             MlAbTestRun(
-                id=uuid.uuid4(),
+                # Given ids pin the row ids beside the run's, so an order by id is the same in
+                # every run of the test.
+                id=uuid.uuid4() if ids is None else uuid.UUID(int=run_id.int ^ index),
                 ab_test_id=period.id,
                 run_id=run_id,
                 task_run_id=task_run_id,

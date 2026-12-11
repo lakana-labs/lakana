@@ -27,7 +27,10 @@ depends_on: str | Sequence[str] | None = None
 def upgrade() -> None:
     """Upgrade schema.
 
-    Adds `seq`, numbers the existing recordings, makes it required and indexes it.
+    Adds `seq`, numbers the existing recordings, makes it required and indexes it. A recording
+    is a task run's rows, numbered by when it was recorded. Recordings stored within one second
+    (SQLite's clock has one-second resolution) are numbered in task run id order: arbitrary, as
+    the ids are random, but stable, and each recording keeps one number for all its arms.
     """
     with op.batch_alter_table("ml_ab_test_runs") as batch:
         batch.add_column(sa.Column("seq", sa.Integer(), nullable=True))
