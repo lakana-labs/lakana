@@ -11,6 +11,7 @@ import ast
 import hashlib
 import threading
 import warnings
+from collections.abc import Sequence
 from typing import NamedTuple, cast
 
 import pydantic
@@ -32,6 +33,7 @@ from lakana_core.projects.asset_model import (
     WRITE_CHOICES,
     BatchedDecl,
     ModelSelector,
+    OutcomeSetDecl,
     ParsedAsset,
     PredictionsDecl,
     ScoringSetDecl,
@@ -61,6 +63,12 @@ from lakana_core.projects.model_selectors import (
     prediction_columns_problem,
     predictions_problem,
     selected,
+)
+from lakana_core.projects.outcome_sets import (
+    OUTCOME_CLASH,
+    OUTCOME_COLUMN_CLASH,
+    OUTCOME_SET_INVALID,
+    outcome_set_problem,
 )
 from lakana_core.projects.project_config import AssetDefaults, pydantic_issues
 
@@ -195,8 +203,8 @@ _BATCHED_PREFIX = "input {p!r}: "
 """Put before each text `lakana.batched` raises, so the deploy says which input it is."""
 # `lakana.batched`'s and `lakana.asset`'s texts, word for word (a parity test runs both sides).
 _BATCHED_SOURCE = (
-    'batched() takes a table or view name, such as "gold.customers", lakana.training_set(...) or '
-    "lakana.scoring_set(...)"
+    'batched() takes a table or view name, such as "gold.customers", lakana.training_set(...), '
+    "lakana.scoring_set(...) or lakana.outcome_set(...)"
 )
 _SCORING_SET_FORM = (
     "input {p!r}: write a scoring set as `lakana.scoring_set(spine=..., model=...)` with "
@@ -219,6 +227,16 @@ _SCORING_DRIFT = (
     "training data"
 )
 _SCORING_SET_KEYWORDS = frozenset({"spine", "model", "time", "drift"})
+_OUTCOME_SET_FORM = (
+    "input {p!r}: write an outcome set as `lakana.outcome_set(spine=..., outcome=..., "
+    'within="30d")` with `import lakana`, or as `outcome_set(...)` with `from lakana import '
+    "outcome_set`; aliases, variables and positional arguments are not resolved"
+)
+_OUTCOME_SET_PREFIX = "input {p!r}: "
+"""Put before each text `lakana.outcome_set` raises, so the deploy says which input it is."""
+_OUTCOME_SET_KEYWORDS = frozenset(
+    {"spine", "outcome", "within", "at", "columns", "name", "settle", "key", "time"}
+)
 _MODEL_INPUT_FORM = (
     'input {p!r}: write a model input as `lakana.model_input("<model>", act=..., shadow=[...])` '
     "with `import lakana`, or as `model_input(...)` with `from lakana import model_input`; "
@@ -296,6 +314,11 @@ class _Bound(NamedTuple):
     prediction_aliases
         The names ``from lakana import prediction_columns as <name>`` binds: refused with words
         that say how to write it.
+    outcome_set
+        Whether ``from lakana import outcome_set`` binds `outcome_set` to `lakana.outcome_set`.
+    outcome_aliases
+        The names ``from lakana import outcome_set as <name>`` binds: refused with words that say
+        how to write an outcome set.
     """
 
     asset: bool = False
@@ -310,6 +333,8 @@ class _Bound(NamedTuple):
     model_input_aliases: frozenset[str] = frozenset()
     prediction_columns: bool = False
     prediction_aliases: frozenset[str] = frozenset()
+    outcome_set: bool = False
+    outcome_aliases: frozenset[str] = frozenset()
 
 
 class _RawModelInput(NamedTuple):
@@ -391,6 +416,18 @@ class _RawScoringSet(NamedTuple):
     drift: object = True
 
 
+class _RawOutcomeSet(NamedTuple):
+    """The keywords of an `outcome_set` call, as literals, before the SDK's checks.
+
+    Parameters
+    ----------
+    given
+        Each keyword written to its literal value; ``spine`` and ``outcome`` always among them.
+    """
+
+    given: dict[str, object]
+
+
 class _RawBatched(NamedTuple):
     """A `batched` call, as literals, before the SDK's checks.
 
@@ -417,6 +454,9 @@ _UNREADABLE_BATCHED = object()
 
 _UNREADABLE_SCORING_SET = object()
 """An input whose value is a call the deploy cannot read as `lakana.scoring_set(...)`."""
+
+_UNREADABLE_OUTCOME_SET = object()
+"""An input whose value is a call the deploy cannot read as `lakana.outcome_set(...)`."""
 
 _UNREADABLE_MODEL_INPUT = object()
 """An input whose value is a call the deploy cannot read as `lakana.model_input(...)`."""
@@ -571,7 +611,11 @@ def _bindings(node: ast.stmt, bound: _Bound) -> _Bound:
     model_input_aliases = bound.model_input_aliases - rebound
     prediction_columns = bound.prediction_columns and "prediction_columns" not in rebound
     prediction_aliases = bound.prediction_aliases - rebound
+    outcome_set = bound.outcome_set and "outcome_set" not in rebound
+    outcome_aliases = bound.outcome_aliases - rebound
     if isinstance(node, ast.ImportFrom):
+        outcome_set = outcome_set or _imports_from_lakana(node, "outcome_set")
+        outcome_aliases |= _aliases_of(node, "outcome_set")
         model_input = model_input or _imports_from_lakana(node, "model_input")
         model_input_aliases |= _aliases_of(node, "model_input")
         prediction_columns = prediction_columns or _imports_from_lakana(node, "prediction_columns")
@@ -600,6 +644,8 @@ def _bindings(node: ast.stmt, bound: _Bound) -> _Bound:
         model_input_aliases=model_input_aliases,
         prediction_columns=prediction_columns,
         prediction_aliases=prediction_aliases,
+        outcome_set=outcome_set,
+        outcome_aliases=outcome_aliases,
     )
 
 
@@ -756,6 +802,54 @@ def _names_scoring_set(call: ast.Call, bound: _Bound) -> bool:
     if isinstance(function, ast.Name):
         return function.id == "scoring_set" or function.id in bound.scoring_aliases
     return isinstance(function, ast.Attribute) and function.attr == "scoring_set"
+
+
+def _names_outcome_set(call: ast.Call, bound: _Bound) -> bool:
+    """Say whether a call is meant as an outcome set: its callee is spelled `outcome_set`.
+
+    Parameters
+    ----------
+    call
+        An input's value, a call.
+    bound
+        How the module binds `lakana` and `outcome_set` where the decorator stands.
+
+    Returns
+    -------
+    bool
+        True for ``outcome_set(...)``, ``<anything>.outcome_set(...)`` and a call through a name
+        ``from lakana import outcome_set as <name>`` binds, whether or not the deploy can read it.
+    """
+    function = call.func
+    if isinstance(function, ast.Name):
+        return function.id == "outcome_set" or function.id in bound.outcome_aliases
+    return isinstance(function, ast.Attribute) and function.attr == "outcome_set"
+
+
+def _outcome_set_call(call: ast.Call, bound: _Bound) -> object:
+    """Read an input's call as `lakana.outcome_set(...)`, without evaluating code.
+
+    Parameters
+    ----------
+    call
+        The input's value, a call `_names_outcome_set` accepts.
+    bound
+        How the module binds `lakana` and `outcome_set` where the decorator stands.
+
+    Returns
+    -------
+    object
+        A `_RawOutcomeSet` of the keywords' literal values, which the SDK's checks have yet to
+        judge; `_UNREADABLE_OUTCOME_SET` for any other call: an alias or another function, a
+        positional or unpacked argument, a missing ``spine=`` or ``outcome=``, an unknown
+        keyword, or a value that is not a literal.
+    """
+    if not _is_lakana_call(call, "outcome_set", bound.outcome_set, bound) or call.args:
+        return _UNREADABLE_OUTCOME_SET
+    given = _keyword_literals(call, _OUTCOME_SET_KEYWORDS)
+    if given is None or "spine" not in given or "outcome" not in given:
+        return _UNREADABLE_OUTCOME_SET
+    return _RawOutcomeSet(given)
 
 
 def _names_model_input(call: ast.Call, bound: _Bound) -> bool:
@@ -976,7 +1070,9 @@ def _batched_call(call: ast.Call, bound: _Bound) -> object:
             return _UNREADABLE_BATCHED
     (node,) = call.args
     if isinstance(node, ast.Call):
-        if _names_scoring_set(node, bound):
+        if _names_outcome_set(node, bound):
+            source = _outcome_set_call(node, bound)
+        elif _names_scoring_set(node, bound):
             source = _scoring_set_call(node, bound)
         elif _names_training_set(node, bound):
             source = _training_set_call(node, bound)
@@ -1056,6 +1152,8 @@ def _inputs_literal(node: ast.expr, bound: _Bound) -> object:
             values.append(_training_set_call(value, bound))
         elif isinstance(value, ast.Call) and _names_scoring_set(value, bound):
             values.append(_scoring_set_call(value, bound))
+        elif isinstance(value, ast.Call) and _names_outcome_set(value, bound):
+            values.append(_outcome_set_call(value, bound))
         elif isinstance(value, ast.Call) and _names_model_input(value, bound):
             values.append(_model_input_call(value, bound))
         elif isinstance(value, ast.Constant) and isinstance(value.value, str):
@@ -1737,17 +1835,20 @@ def _batched_problem(raw: _RawBatched) -> str | None:
     Parameters
     ----------
     raw
-        The call's literals; a training set's or a scoring set's source is checked by
-        `_training_set` or `_scoring_set` instead.
+        The call's literals; a training set's, a scoring set's or an outcome set's source is
+        checked by `_training_set`, `_scoring_set` or `_outcome_set` instead.
 
     Returns
     -------
     str or None
         The first text `lakana.batched` would raise, or `None`.
     """
-    if not isinstance(raw.source, (_RawTrainingSet, _RawScoringSet, str)) and raw.source not in (
+    if not isinstance(
+        raw.source, (_RawTrainingSet, _RawScoringSet, _RawOutcomeSet, str)
+    ) and raw.source not in (
         _UNREADABLE_TRAINING_SET,
         _UNREADABLE_SCORING_SET,
+        _UNREADABLE_OUTCOME_SET,
     ):
         return _BATCHED_SOURCE
     if isinstance(raw.source, str) and (not _dotted(raw.source) or "@" in raw.source):
@@ -1778,6 +1879,8 @@ class _Inputs(NamedTuple):
         none, or it has an issue).
     selectors
         Parameter → its selector, for a model input written with ``@`` or `lakana.model_input`.
+    outcome_sets
+        Parameter → outcome set.
     """
 
     tables: dict[str, str]
@@ -1785,6 +1888,7 @@ class _Inputs(NamedTuple):
     scoring_sets: dict[str, ScoringSetDecl]
     batched: BatchedDecl | None
     selectors: dict[str, ModelSelector]
+    outcome_sets: dict[str, OutcomeSetDecl]
 
 
 def _checked_scoring_set(raw: _RawScoringSet) -> ScoringSetDecl | str:
@@ -1871,7 +1975,7 @@ def _inputs(
                     path, function.lineno, f"parameter {_quoted(name)} has no entry in inputs"
                 )
             )
-    found = _Inputs({}, {}, {}, None, {})
+    found = _Inputs({}, {}, {}, None, {}, {})
     wrapped = [
         name
         for name, value in inputs.items()
@@ -1904,6 +2008,9 @@ def _inputs(
         if isinstance(value, _RawScoringSet) or value is _UNREADABLE_SCORING_SET:
             _scoring_set(name, value, path, line, found, issues)
             continue
+        if isinstance(value, _RawOutcomeSet) or value is _UNREADABLE_OUTCOME_SET:
+            _outcome_set(name, value, path, line, found, issues)
+            continue
         if isinstance(value, _RawModelInput) or value is _UNREADABLE_MODEL_INPUT:
             _model_input(name, value, path, line, found, issues)
             continue
@@ -1933,7 +2040,7 @@ def _inputs(
             issues.append(
                 ProjectIssue(path, line, _SCORING_MODEL.format(value=_said(scoring.model)))
             )
-    every = {*found.tables, *found.training_sets, *found.scoring_sets}
+    every = {*found.tables, *found.training_sets, *found.scoring_sets, *found.outcome_sets}
     return found._replace(
         batched=batched if batched is not None and batched.parameter in every else None
     )
@@ -2075,6 +2182,64 @@ def _scoring_set(
         issues.append(ProjectIssue(path, line, _SCORING_SET_PREFIX.format(p=name) + checked))
         return
     found.scoring_sets[name] = checked
+
+
+def _outcome_set(
+    name: str,
+    value: object,
+    path: str,
+    line: int,
+    found: _Inputs,
+    issues: list[ProjectIssue],
+) -> None:
+    """Check one outcome set of `inputs` and file it.
+
+    Parameters
+    ----------
+    name
+        The input's parameter.
+    value
+        `_outcome_set_call`'s result.
+    path
+        Repository-relative path, for issues.
+    line
+        The decorator's line.
+    found
+        Where an outcome set that passes is filed.
+    issues
+        Collects the one issue: the form for a call the deploy cannot read, else the SDK's text
+        after ``input '<name>': ``, with its code.
+    """
+    if not isinstance(value, _RawOutcomeSet):
+        issues.append(
+            ProjectIssue(path, line, _OUTCOME_SET_FORM.format(p=name), code=OUTCOME_SET_INVALID)
+        )
+        return
+    given = value.given
+    problem = outcome_set_problem(**given)
+    if problem is not None:
+        clash = problem.startswith(OUTCOME_CLASH[: OUTCOME_CLASH.index("{")])
+        issues.append(
+            ProjectIssue(
+                path,
+                line,
+                _OUTCOME_SET_PREFIX.format(p=name) + problem,
+                code=OUTCOME_COLUMN_CLASH if clash else OUTCOME_SET_INVALID,
+            )
+        )
+        return
+    columns, key = given.get("columns", ()), given.get("key")
+    found.outcome_sets[name] = OutcomeSetDecl(
+        spine=cast("str", given["spine"]),
+        outcome=cast("str", given["outcome"]),
+        name=cast("str", given.get("name", "outcome")),
+        within=cast("str | None", given.get("within")),
+        at=cast("str | None", given.get("at")),
+        settle=cast("str", given.get("settle", "1d")),
+        columns=tuple(cast("Sequence[str]", columns)),
+        key=None if key is None else tuple(cast("Sequence[str]", key)),
+        time=cast("str | None", given.get("time")),
+    )
 
 
 def _yields_in(nodes: list[ast.AST]) -> bool:
@@ -2277,6 +2442,7 @@ def parse_python_asset(
     parameters = _parameters(function, path, issues)
     found = _inputs(values, parameters, function, path, line, issues)
     inputs, training_sets, scoring_sets = found.tables, found.training_sets, found.scoring_sets
+    outcome_sets = found.outcome_sets
     declared_inputs = values.get("inputs")
     predictions = (
         None
@@ -2352,6 +2518,7 @@ def parse_python_asset(
                 set(inputs.values())
                 | {declared.spine for declared in training_sets.values()}
                 | {declared.spine for declared in scoring_sets.values()}
+                | {t for d in outcome_sets.values() for t in (d.spine, d.outcome)}
             )
         ),
         columns=None,
@@ -2374,4 +2541,7 @@ def parse_python_asset(
             found.selectors[name] for name in parameters if name in found.selectors
         ),
         predictions=predictions,
+        outcome_sets=tuple(
+            (name, outcome_sets[name]) for name in parameters if name in outcome_sets
+        ),
     )

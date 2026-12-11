@@ -295,7 +295,7 @@ Each is one issue of the deploy (and the same `ValueError` when the file is impo
 | Refused | The deploy says |
 |---|---|
 | The call written in a way the deploy cannot read | ``input 'rows': batches are written `lakana.batched("<table>", rows=<n>)` or `lakana.batched(lakana.training_set(...))` with `import lakana`, or `batched(...)` with `from lakana import batched`; aliases, variables and positional rows are not resolved`` |
-| A source that is not a table name, a training set or a scoring set | ``input 'rows': batched() takes a table or view name, such as "gold.customers", lakana.training_set(...) or lakana.scoring_set(...)`` |
+| A source that is not a table name, a training set, a scoring set or an outcome set | ``input 'rows': batched() takes a table or view name, such as "gold.customers", lakana.training_set(...), lakana.scoring_set(...) or lakana.outcome_set(...)`` |
 | `rows` out of range | ``input 'rows': rows= must be from 1000 to 1000000, not 500`` |
 | Two batched inputs | ``inputs 'a' and 'b' are both batched; only one input can arrive in batches, read the others whole`` |
 | A batched artifact | ``input 'model': models.churn is an artifact; only a table, a view or a training set can arrive in batches`` |

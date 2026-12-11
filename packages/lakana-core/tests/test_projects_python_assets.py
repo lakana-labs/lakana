@@ -15,6 +15,7 @@ from lakana_core.projects.asset_model import (
     MAX_FEATURE_NAMES,
     BatchedDecl,
     ModelSelector,
+    OutcomeSetDecl,
     ParsedAsset,
     PredictionsDecl,
     ScoringSetDecl,
@@ -1880,8 +1881,8 @@ def test_a_batched_input_the_deploy_cannot_read_is_refused_in_words(
 
 
 _SOURCE = (
-    'batched() takes a table or view name, such as "gold.customers", lakana.training_set(...) or '
-    "lakana.scoring_set(...)"
+    'batched() takes a table or view name, such as "gold.customers", lakana.training_set(...), '
+    "lakana.scoring_set(...) or lakana.outcome_set(...)"
 )
 
 
@@ -2344,3 +2345,84 @@ def test_a_scoring_set_from_an_import_is_read() -> None:
 def test_a_malformed_scoring_set_is_refused(rows: str, message: str) -> None:
     issues = _issues(_scorer(rows=rows))
     assert message in [i.message for i in issues]
+
+
+_OUTCOME_FORM = (
+    "input 'rows': write an outcome set as `lakana.outcome_set(spine=..., outcome=..., "
+    'within="30d")` with `import lakana`, or as `outcome_set(...)` with `from lakana import '
+    "outcome_set`; aliases, variables and positional arguments are not resolved"
+)
+
+
+def _evaluation(rows: str, imports: str = "import lakana\n") -> str:
+    """Write an evaluation asset whose one input `rows` is the given literal.
+
+    Parameters
+    ----------
+    rows
+        The input's literal.
+    imports
+        The file's imports.
+
+    Returns
+    -------
+    str
+        The file.
+    """
+    return (
+        f"{imports}\n\n@lakana.asset(inputs={{'rows': {rows}}})\n"
+        "def result(rows):\n    return rows\n"
+    )
+
+
+def test_an_outcome_set_is_read_with_both_tables_as_references() -> None:
+    parsed = _parsed(
+        _evaluation(
+            'lakana.outcome_set(spine="gold.scores", outcome="gold.fact_outcome", within="30d", '
+            'columns=["churned"])'
+        )
+    )
+    assert parsed.outcome_sets == (
+        (
+            "rows",
+            OutcomeSetDecl(
+                spine="gold.scores",
+                outcome="gold.fact_outcome",
+                within="30d",
+                columns=("churned",),
+            ),
+        ),
+    )
+    assert parsed.references == ("gold.fact_outcome", "gold.scores")
+    assert parsed.inputs == ()
+
+
+def test_an_outcome_set_from_an_import_is_read_and_a_rebound_name_is_not() -> None:
+    imported = (
+        "import lakana\nfrom lakana import outcome_set\n",
+        'outcome_set(spine="gold.s", outcome="gold.o", at="day")',
+    )
+    parsed = _parsed(_evaluation(imported[1], imported[0]))
+    assert parsed.outcome_sets == (
+        ("rows", OutcomeSetDecl(spine="gold.s", outcome="gold.o", at="day")),
+    )
+    rebound = imported[0] + "outcome_set = print\n"
+    assert _OUTCOME_FORM in [i.message for i in _issues(_evaluation(imported[1], rebound))]
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        'lakana.outcome_set("gold.s", outcome="gold.o", within="1d")',
+        'lakana.outcome_set(spine="gold.s", within="1d")',
+        'lakana.outcome_set(spine="gold.s", outcome="gold.o", within=WITHIN)',
+        'lakana.outcome_set(spine="gold.s", outcome="gold.o", within="1d", other=1)',
+        'os(spine="gold.s", outcome="gold.o", within="1d")',
+        'other.outcome_set(spine="gold.s", outcome="gold.o", within="1d")',
+        'lakana.batched(lakana.outcome_set(spine="gold.s", within="1d"))',
+    ],
+)
+def test_an_outcome_set_deploy_cannot_read_is_refused(rows: str) -> None:
+    imports = "import lakana\nfrom lakana import outcome_set as os\n"
+    issues = _issues(_evaluation(rows, imports))
+    assert [(i.message, i.code) for i in issues] == [(_OUTCOME_FORM, "outcome_set_invalid")]
