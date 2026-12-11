@@ -688,3 +688,30 @@ def test_the_functions_of_the_documented_modules_are_in_the_sdk_snapshot() -> No
     ):
         assert committed[key]["kind"] == "function", key
     assert committed["lakana.ingest.rest.PageNumber"]["kind"] == "data class"
+
+
+class _Listed:
+    """A class whose constructor sets its attributes through a list target."""
+
+    def __init__(self) -> None:
+        [self.a, self.b, self._c] = 1, 2, 3
+        [self.d, [self.e, *self.f]] = 4, [5, 6]
+
+
+_Listed.__module__ = "tiny.models"
+
+
+def test_a_list_target_in_a_constructor_names_its_attributes() -> None:
+    """``[self.a, self.b] = ...`` sets attributes as a tuple target does (#1044)."""
+    api = SdkApi(
+        exported=[("Client", _Client)],
+        public={_Client: "Client"},
+        errors=[],
+        functions={},
+        modules={},
+        attributes=[],
+        classes=[_Listed],
+    )
+    items = sdk_items(api, "tiny", _Client)
+    found = sorted(k for k in items if k.startswith("tiny.models._Listed."))
+    assert found == [f"tiny.models._Listed.{name}" for name in ("a", "b", "d", "e", "f")]

@@ -158,12 +158,13 @@ also have a pinned list in a test.
   longer read by a component or under an old name; a flag turned into a value option or back; an
   option or argument that can no longer be repeated; an exit code that no longer means an error it
   meant; defaults and values compared as JSON, so `1`, `true` and `1.0` differ) and what is
-  additive, and its tests have a case for each. A changed SDK annotation (a parameter's or
-  field's `annotation`, a `returns`) is a third class, **needs review**: listed in its own group
-  with a `::notice::`, it never fails the check and never asks for `!`, since `X` → `X | None`
-  widens a parameter but may break a caller as a return value. The reviewer judges each by the
-  stability page; one that breaks gets the `!` and the `BREAKING CHANGE:` footer like any other.
-  Run it against `main` before opening the PR:
+  additive, and its tests have a case for each. A changed or removed SDK annotation (a
+  parameter's or field's `annotation`, a `returns`; one only the head holds is not compared) is
+  a third class, **needs review**: listed in its own group with a `::notice::`, it never fails
+  the check and never asks for `!`, since `X` → `X | None` widens a parameter but may break a
+  caller as a return value. The reviewer judges each by the stability page; one that breaks gets
+  the `!` and the `BREAKING CHANGE:` footer like any other. Run it against `main` before opening
+  the PR:
 
   ```bash
   git show main:docs/contract/sdk.json > ~/.cache/contract-sdk-main.json

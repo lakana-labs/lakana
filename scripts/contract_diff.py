@@ -39,7 +39,8 @@ A changed type annotation of the SDK (a parameter's or a field's ``annotation``,
 ``returns``) **needs review**: ``X`` → ``X | None`` widens a parameter but may narrow an answer,
 and a text cannot tell which, so it is neither breaking nor additive. It is listed in its own
 group with a ``::notice::`` and never fails the check or asks for ``!``; the reviewer judges it
-by the stability page. An annotation only one snapshot holds is not compared. Not compared
+by the stability page. An annotation the head no longer holds is listed as removed; one only the
+head holds is not compared (a base from before the snapshot held types has none). Not compared
 because no snapshot holds it: the type of a CLI option's value.
 
 Usage: ``python3 scripts/contract_diff.py BASE HEAD [--require-breaking-title]``; the title is
@@ -203,7 +204,7 @@ class _Diff:
         self.changes.append(Change(breaking, where, what))
 
     def annotation(self, where: str, label: str, base: object, head: object) -> None:
-        """Record a changed type annotation for review.
+        """Record a changed or removed type annotation for review.
 
         Parameters
         ----------
@@ -216,8 +217,10 @@ class _Diff:
         head
             The later annotation.
         """
-        if base is not None and head is not None and base != head:
-            self.changes.append(Change(False, where, f"{label} `{base}` is now `{head}`", True))
+        if base is None or base == head:
+            return  # a base from before #1044 holds no annotation: one only the head has is new
+        what = f"{label} `{base}` removed" if head is None else f"{label} `{base}` is now `{head}`"
+        self.changes.append(Change(False, where, what, True))
 
     def listed(self, where: str, label: str, base: Sequence[Any], head: Sequence[Any]) -> None:
         """Compare two lists whose removed members break and whose new members are additive.
@@ -647,7 +650,13 @@ def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = 
             f"(a narrower parameter or a wider answer breaks a caller): {CONTRACT_URL}"
         )
     if not breaking:
-        print("No breaking change: the updated snapshot is all this needs.")
+        if review:
+            print(
+                "Nothing breaking by the rules the check knows; the snapshot is all this needs "
+                "once a reviewer has judged the type change(s) above against the stability page."
+            )
+        else:
+            print("No breaking change: the updated snapshot is all this needs.")
         return 0
     if args.require_breaking_title and not BREAKING_TITLE.match(env.get("PR_TITLE", "")):
         print(

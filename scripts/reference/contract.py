@@ -9,9 +9,8 @@ type, in need of review.
 
 A snapshot holds what a caller relies on and no text: names, parameters and their kind, order,
 whether they are required, their defaults and (in the SDK) their annotations and what a call
-returns; options and every spelling; types, defaults,
-bounds and allowed values; deprecation markers. Help texts and docstrings are left out, so
-rewording one never touches a snapshot.
+returns; options and every spelling; types, defaults, bounds and allowed values; deprecation
+markers. Help texts and docstrings are left out, so rewording one never touches a snapshot.
 """
 
 from __future__ import annotations

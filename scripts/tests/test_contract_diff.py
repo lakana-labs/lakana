@@ -307,11 +307,23 @@ def test_a_changed_annotation_needs_review() -> None:
     ]
 
 
-def test_an_annotation_only_one_snapshot_holds_is_not_compared() -> None:
+def test_an_annotation_only_the_head_holds_is_not_compared() -> None:
     """A snapshot from before #1044 holds no annotation; adding them is no change of type."""
     before = _f(_p("a"))
     after = {**_f(_p("a", annotation="int")), "returns": "None"}
     assert compare(_doc({"f": before}), _doc({"f": after})) == []
+
+
+def test_an_annotation_only_the_base_holds_needs_review_as_removed() -> None:
+    """Once the snapshot holds types, one that disappears is a change a person checks."""
+    before = {**_f(_p("a", annotation="int")), "returns": "None"}
+    after = _f(_p("a"))
+    assert _breaking({"f": before}, {"f": after}) == []
+    assert _additive({"f": before}, {"f": after}) == []
+    assert _review({"f": before}, {"f": after}) == [
+        "f: returns `None` removed",
+        "f: parameter `a`: type `int` removed",
+    ]
 
 
 def test_a_field_of_a_data_class_is_compared_by_name_not_position() -> None:
@@ -633,7 +645,11 @@ def test_a_change_that_needs_review_is_shown_and_never_fails(
     out = capsys.readouterr().out
     assert "Changes of the Python SDK that need review (1):\n  - f: returns `int` is now" in out
     assert "::notice::1 change(s) to the Python SDK need review" in out
-    assert "No breaking change" in out
+    assert "No breaking change" not in out
+    assert out.rstrip().endswith(
+        "Nothing breaking by the rules the check knows; the snapshot is all this needs once a "
+        "reviewer has judged the type change(s) above against the stability page."
+    )
 
 
 def test_a_missing_base_is_not_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
