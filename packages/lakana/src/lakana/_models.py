@@ -1001,7 +1001,7 @@ class TopValue:
 
 @dataclass(frozen=True, kw_only=True)
 class ColumnProfile:
-    """One column of a table's profile, as you may see it.
+    """One column of a table's profile, or of a model version's training profile, as you see it.
 
     Parameters
     ----------
@@ -5538,6 +5538,181 @@ class ModelInput:
     version: int | None = None
 
 
+@dataclass(frozen=True, kw_only=True)
+class ModelDriftSummary:
+    """How a model version's newest scoring run compared, in one line.
+
+    Parameters
+    ----------
+    state
+        The state of the run's results that most needs a look: ``fired``, ``no_metrics``,
+        ``no_history`` or ``ok``; a value a newer server adds is kept as it is sent.
+    fired
+        How many of its columns fired (a column fired in several segments counts once).
+    checked_at
+        When its newest result was judged.
+    run_id
+        The scoring run; `None` for a task token.
+    """
+
+    state: str
+    fired: int
+    checked_at: datetime
+    run_id: str | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModelDriftResult:
+    """How one column of a model version's scoring run compared with what it is judged against.
+
+    A ``feature`` result compares a feature of a scoring set with the version's training data;
+    a ``prediction`` result compares a prediction column with the version's first run, or its
+    previous one, per segment.
+
+    Parameters
+    ----------
+    id
+        The result's id.
+    version
+        The model version judged.
+    pointer
+        The pointer the run scored the version through (``champion``), when it recorded one.
+    run_id
+        The scoring run; `None` for a task token.
+    kind
+        ``feature`` or ``prediction``; a value a newer server adds is kept as it is sent.
+    column
+        The feature or the prediction column.
+    segment
+        The segment's values of a prediction column split by ``by:`` (``{"horizon": 3}``).
+    state
+        ``ok``, ``fired``, ``no_history`` or ``no_metrics`` (with ``observed["reason"]``); a
+        value a newer server adds is kept as it is sent.
+    measure
+        The measure that fired, else the one judged: ``psi`` or ``null_rate``; `None` when
+        nothing was judged.
+    observed
+        The new values: the measure, the PSI, the null rate, the counts and the median or the
+        most common value; with ``no_metrics``, ``reason``.
+    band
+        The usual values and the thresholds, with ``reference``.
+    alert
+        For a fired result: the new value, the usual value, the measure, where and the next
+        step; `None` otherwise, and for a task token.
+    table
+        The table the scoring asset writes; `None` when it writes none or you may not read it.
+    scoring_set
+        The scoring set's parameter of a ``feature`` result.
+    snapshots
+        The snapshot of each table the scoring read or the prediction write used, of the tables
+        you may read.
+    observed_at
+        When it was judged.
+    """
+
+    id: str
+    version: int
+    pointer: str | None
+    run_id: str | None
+    kind: str
+    column: str
+    segment: dict[str, Any] | None
+    state: str
+    measure: str | None
+    observed: dict[str, Any] | None
+    band: dict[str, Any] | None
+    alert: str | None
+    table: str | None
+    scoring_set: str | None
+    snapshots: dict[str, int | None]
+    observed_at: datetime
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModelDriftPage:
+    """One page of a model's drift results, newest first.
+
+    The page is iterable and sized over its items; `client.models.drift.iter` walks every page.
+
+    Parameters
+    ----------
+    items
+        The results on this page.
+    next_cursor
+        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
+    """
+
+    items: list[ModelDriftResult]
+    next_cursor: str | None
+
+    def __iter__(self) -> Iterator[ModelDriftResult]:
+        """Walk the results of this page.
+
+        Returns
+        -------
+        Iterator of ModelDriftResult
+            Each result of the page, newest first.
+        """
+        return iter(self.items)
+
+    def __len__(self) -> int:
+        """Count the results of this page.
+
+        Returns
+        -------
+        int
+            How many results the page holds.
+        """
+        return len(self.items)
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModelTrainingProfile:
+    """The profile of one training set of a model version.
+
+    Parameters
+    ----------
+    parameter
+        The training set's parameter.
+    rows
+        The rows profiled; `None` when the server cannot read the stored profile.
+    sampled
+        The rows the values come from (at most 1,000,000); `None` when every row was read.
+    columns
+        The features; one from a table a policy restricted for the training read is
+        `counts_only`, with no value.
+    """
+
+    parameter: str
+    rows: int | None
+    sampled: int | None
+    columns: tuple[ColumnProfile, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModelProfile:
+    """A model version's training profile: what its features held when it was trained.
+
+    Parameters
+    ----------
+    version
+        The version.
+    state
+        ``ready`` once a training set is profiled and none is still due, ``due`` while one is,
+        ``failed`` when every one failed, ``none`` for a version trained before profiles were
+        kept; a value a newer server adds is kept as it is sent.
+    profiled_at
+        When the newest training set was profiled; `None` before.
+    training_sets
+        The profiled training sets, by parameter.
+    """
+
+    version: int
+    state: str
+    profiled_at: datetime | None
+    training_sets: tuple[ModelTrainingProfile, ...]
+
+
 @dataclass(frozen=True)
 class ModelVersion:
     """One model version: the artifact version and what it was trained on.
@@ -5580,6 +5755,9 @@ class ModelVersion:
     pointers
         The pointers that name this version now; empty when none does, and from a server that
         predates pointers.
+    drift
+        How the version's newest scoring run compared with its training data and its earlier
+        runs; `None` before it was scored, and from a server that predates model drift.
     """
 
     artifact: ArtifactVersion
@@ -5596,6 +5774,7 @@ class ModelVersion:
     metrics: dict[str, float] = field(default_factory=dict)
     tracked: bool | None = None
     pointers: tuple[str, ...] = ()
+    drift: ModelDriftSummary | None = None
 
     @property
     def version(self) -> int:

@@ -242,6 +242,13 @@ ROUTES: dict[str, Route] = {
     "models.versions.get": Route(
         "GET", "/api/v1/environments/{env}/namespaces/{path}/models/{name}/versions/{version}"
     ),
+    "models.versions.profile": Route(
+        "GET",
+        "/api/v1/environments/{env}/namespaces/{path}/models/{name}/versions/{version}/profile",
+    ),
+    "models.drift.list": Route(
+        "GET", "/api/v1/environments/{env}/namespaces/{path}/models/{name}/drift"
+    ),
     "models.pointers.list": Route(
         "GET", "/api/v1/environments/{env}/namespaces/{path}/models/{name}/pointers"
     ),

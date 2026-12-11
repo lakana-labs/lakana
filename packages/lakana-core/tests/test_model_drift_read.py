@@ -258,16 +258,15 @@ def test_drift_is_listed_newest_first_and_filtered(
     )
     assert ([r.id for r in rest.items], rest.next_cursor) == ([oldest.id], None)
 
-    def ids(**which: object) -> list[uuid.UUID]:
-        found = models.list_drift(principal, _MODEL, DriftFilter(since=_SINCE, **which))  # type: ignore[arg-type]
-        return [r.id for r in found.items]
+    def ids(which: DriftFilter) -> list[uuid.UUID]:
+        return [r.id for r in models.list_drift(principal, _MODEL, which).items]
 
-    assert ids(version=1) == [middle.id, oldest.id]
-    assert ids(kind="prediction") == [middle.id]
-    assert ids(column="tenure") == [oldest.id]
-    assert ids(state="fired") == [newest.id]
-    assert ids(run_id=_RUN_2) == [newest.id]
-    assert ids(state="from_a_newer_server") == []
+    assert ids(DriftFilter(since=_SINCE, version=1)) == [middle.id, oldest.id]
+    assert ids(DriftFilter(since=_SINCE, kind="prediction")) == [middle.id]
+    assert ids(DriftFilter(since=_SINCE, column="tenure")) == [oldest.id]
+    assert ids(DriftFilter(since=_SINCE, state="fired")) == [newest.id]
+    assert ids(DriftFilter(since=_SINCE, run_id=_RUN_2)) == [newest.id]
+    assert ids(DriftFilter(since=_SINCE, state="from_a_newer_server")) == []
     shown = models.list_drift(principal, _MODEL, DriftFilter(since=_SINCE), limit=1).items[0]
     assert (shown.version, shown.kind, shown.column, shown.state, shown.measure) == (
         2,

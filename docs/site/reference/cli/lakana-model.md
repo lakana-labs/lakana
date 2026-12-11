@@ -62,7 +62,7 @@ Usage: `lakana model version show [OPTIONS] {name} [number]`
 
 Show one version of model NAME (namespace.name) with what it was trained on.
 
-Shows its features in the order the model takes them, its training sets, params, metrics, the commit and the run that trained it, and whether loading it runs code. A table you may not read is not named. `--output json` gives the whole record, with each input's snapshots.
+Shows its features in the order the model takes them, its training sets, params, metrics, how its newest scoring run drifted (`lakana model drift list` gives the details), the commit and the run that trained it, and whether loading it runs code. A table you may not read is not named. `--output json` gives the whole record, with each input's snapshots.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -120,3 +120,50 @@ Each line is a deploy, rollback or undeploy that set, moved, claimed or removed 
 | `--env` | text | none | Environment (default: the profile's). |
 | `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |
+
+## `lakana model drift`
+
+Usage: `lakana model drift [OPTIONS] COMMAND [ARGS]...`
+
+List a model's drift: how each scoring run's features compared with the version's training data, and its predictions with the version's earlier runs.
+
+### `lakana model drift list`
+
+Usage: `lakana model drift list [OPTIONS] {name}`
+
+List the drift results of model NAME (namespace.name), newest first.
+
+Each scoring run judges every version it scored: each feature against the version's training data (kind `feature`) and each prediction column a scoring asset's drift: names against the version's earlier runs (kind `prediction`). Each line shows the state, the version and the pointer it was scored through, the kind, the column and segment, the measure's value and, when it fired, the alert. The last line names the command for the next page when there is one. `--output json` prints the page: `{"items": [...], "next_cursor": ...}`, each result with its usual and new values and the snapshots it read.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `NAME` | text | required | The model, as namespace.name: gold.churn_model. |
+| `--env` | text | none | Environment (default: the profile's). |
+| `--version` | whole number, 1 or more | none | Only this version (show: the current one when left out). |
+| `--kind` | text | none | Only feature or only prediction results. |
+| `--column` | text | none | Only this feature or prediction column. |
+| `--state` | text | none | Only results in this state: ok, fired, no_history or no_metrics. |
+| `--run` | text | none | Only this scoring run's results. |
+| `--days` | whole number | none | How many days back (default 30; at most the kept period, 90). |
+| `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
+| `--cursor` | text | none | Continue after the page that printed this cursor. |
+
+## `lakana model profile`
+
+Usage: `lakana model profile [OPTIONS] COMMAND [ARGS]...`
+
+Show a model version's training profile: what its features held when it was trained.
+
+### `lakana model profile show`
+
+Usage: `lakana model profile show [OPTIONS] {name}`
+
+Show the training profile of a version of model NAME (namespace.name).
+
+The profile holds what each feature held in the training data, frozen when the version was stored; every scoring run's features are judged against it. Each line gives a feature's kind, rows and share of nulls, and its values: the median and the 10th to 90th percentile, or the three most common values. A feature from a table a policy restricted when the model was trained shows `counts only`. `--output json` prints the whole profile.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `NAME` | text | required | The model, as namespace.name: gold.churn_model. |
+| `--env` | text | none | Environment (default: the profile's). |
+| `--version` | whole number, 1 or more | none | Only this version (show: the current one when left out). |

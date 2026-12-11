@@ -26,6 +26,7 @@ from lakana._models import (
     ModelPointerMove,
     ModelPointerMovePage,
     ModelPointerPage,
+    ModelProfile,
     ModelTrainingSet,
     ModelTrainingTable,
     ModelVersion,
@@ -38,6 +39,11 @@ from lakana.resources.artifacts import (
     _object,
     _require_version,
     version_from_json,
+)
+from lakana.resources.model_drift import (
+    ModelDrift,
+    drift_summary_from_json,
+    model_profile_from_json,
 )
 from lakana.resources.tables import defined_by_from_json
 
@@ -289,6 +295,7 @@ def model_version_from_json(data: dict[str, Any]) -> ModelVersion:
             metrics={str(k): float(v) for k, v in data.get("metrics", {}).items()},
             tracked=tracked,
             pointers=tuple(_text(name) for name in data.get("pointers", [])),
+            drift=drift_summary_from_json(data.get("drift")),
         )
     except (KeyError, TypeError, ValueError, AttributeError):
         raise InvalidResponse(_ODD.format(what="a model version")) from None
@@ -475,6 +482,52 @@ class ModelVersions:
             },
         )
         return model_version_from_json(_object(response, "a model version"))
+
+    def profile(
+        self, environment: str, qualified_name: str, *, version: int | None = None
+    ) -> ModelProfile:
+        """Show a model version's training profile: what its features held when it was trained.
+
+        The profile is frozen when the version is stored, and every scoring run's features are
+        judged against it. A feature from a table a policy restricted for the training read
+        holds counts only (`counts_only`), with no value.
+
+        Parameters
+        ----------
+        environment
+            The environment name.
+        qualified_name
+            Dot-joined ``"namespace.name"``.
+        version
+            The number; the current model version (the highest live one) when `None`.
+
+        Returns
+        -------
+        ModelProfile
+            The profile, one entry per profiled training set; `state` ``none`` for a version
+            trained before profiles were kept.
+
+        Raises
+        ------
+        lakana.errors.ValidationError
+            If `version` is not a positive integer.
+        lakana.errors.PermissionDenied
+            If you may not read the name.
+        lakana.errors.NotFound
+            If the model, or the version, does not exist, or the model has no version yet.
+        lakana.errors.InvalidResponse
+            If the server's answer is not what a Lakana server sends.
+        """
+        if version is not None:
+            _require_version(version)
+        response = self._transport.request(
+            ROUTES["models.versions.profile"],
+            path_params={
+                **self._artifacts._path_params(environment, qualified_name),
+                "version": "current" if version is None else str(version),
+            },
+        )
+        return model_profile_from_json(_object(response, "a model version's training profile"))
 
 
 class ModelPointers:
@@ -719,6 +772,8 @@ class Models:
         self.versions = ModelVersions(transport, artifacts)
         """Each method takes the environment, then the model's name."""
         self.pointers = ModelPointers(transport, artifacts)
+        """Each method takes the environment, then the model's name."""
+        self.drift = ModelDrift(transport, artifacts)
         """Each method takes the environment, then the model's name."""
 
     # jscpd:ignore-start

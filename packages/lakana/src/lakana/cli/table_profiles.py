@@ -180,7 +180,7 @@ class _ColumnLine:
     values: str
 
 
-def _line(column: ColumnProfile) -> _ColumnLine:
+def column_line(column: ColumnProfile) -> _ColumnLine:
     """Turn a profiled column into its line.
 
     Parameters
@@ -271,7 +271,7 @@ def show_profile(
     _output.emit(state, _heading(found))
     _output.emit(
         state,
-        [_line(column) for column in found.columns or ()],
+        [column_line(column) for column in found.columns or ()],
         flexible=["values"],
     )
 
