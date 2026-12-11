@@ -1765,6 +1765,9 @@ class MlModelService:
 
         return can_read
 
+    # jscpd:ignore-start
+    # Each read documents its own parameters, answers and refusals in the reference, in the same
+    # words as its neighbours'; the code each one runs differs.
     def list_ab_tests(
         self,
         p: PrincipalRef,
@@ -1945,6 +1948,8 @@ class MlModelService:
             cursor=cursor,
             limit_max=PAGE_LIMIT_MAX,
         )
+
+    # jscpd:ignore-end
 
     @staticmethod
     def _no_pointer(ref: TableRef, pointer: str) -> NotFoundError:

@@ -264,7 +264,10 @@ def test_sdk_runs_are_a_page_with_the_hidden_tables() -> None:
         ("", {"items": "x", "next_cursor": None}),
         ("/t/history", {"items": [{**CHANGES[0], "moved_share": "1000"}], "next_cursor": None}),
         ("/t/history", {"items": [{**CHANGES[0], "before": [1]}], "next_cursor": None}),
-        ("/t/runs", {"items": [{**RUNS[0], "rows": None}], "next_cursor": None}),
+        (
+            "/t/runs",
+            {"items": [{**RUNS[0], "rows": None}], "next_cursor": None, "hidden_tables": 0},
+        ),
         ("/t/runs", {"items": [], "next_cursor": None, "hidden_tables": "1"}),
         ("/t/runs", {"items": [], "next_cursor": None}),
         ("/t", ["not an object"]),

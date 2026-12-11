@@ -265,8 +265,6 @@ def _principal_names(session: Session, ids: Iterable[uuid.UUID | None]) -> dict[
         Id → name, for each principal that still exists.
     """
     wanted = {i for i in ids if i is not None}
-    if not wanted:
-        return {}
     query = select(Principal.id, Principal.name).where(Principal.id.in_(wanted))
     return {principal_id: name for principal_id, name in session.execute(query)}
 

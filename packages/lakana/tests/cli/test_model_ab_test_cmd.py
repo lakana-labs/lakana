@@ -225,3 +225,20 @@ def test_model_show_names_the_running_test(tmp_path: Path) -> None:
         "dev",
     )
     assert json.loads(as_json.stdout)["name"] == "churn_model"
+
+
+def test_cli_says_nothing_of_hidden_tables_when_there_are_none(tmp_path: Path) -> None:
+    api = FakeApi()
+    api.on("GET", f"{_TESTS}/retention_jan", json=RUNNING)
+    api.on(
+        "GET",
+        f"{_TESTS}/retention_jan/runs",
+        json={"items": RUNS, "next_cursor": None, "hidden_tables": 0},
+    )
+    for argv in (
+        ("show", "gold.churn_model", "retention_jan"),
+        ("run", "list", "gold.churn_model", "retention_jan"),
+    ):
+        result = invoke(make_state(tmp_path, api), "model", "ab-test", *argv, "--env", "dev")
+        assert result.exit_code == 0, result.stderr
+        assert "left out" not in result.stderr

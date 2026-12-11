@@ -213,6 +213,9 @@ class ModelAbTestRuns:
         self._transport = transport
         self._artifacts = artifacts
 
+    # jscpd:ignore-start
+    # Each read documents its own parameters, answers and refusals in the reference, in the same
+    # words as its neighbours'; the code each one runs differs.
     def list(
         self,
         environment: str,
@@ -535,3 +538,6 @@ class ModelAbTests:
                 environment, qualified_name, test, limit=page_size, cursor=cursor
             )
         )
+
+
+# jscpd:ignore-end
