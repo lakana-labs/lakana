@@ -680,17 +680,18 @@ A scoring asset takes part in a test by naming, on its model input, the columns 
 entity, beside the pointer it acts on and the columns Lakana adds:
 
 ```python
-@lakana.asset(
-    name="gold.churn_scores",
+@asset(
     inputs={
-        "model": lakana.model_input(
-            "gold.churn_model", act="champion", split=["customer_id"]
-        ),
+        "model": lakana.model_input("gold.churn_model", act="champion", split=["customer_id"]),
+        "rows": lakana.scoring_set(spine="silver.customers", model="model"),
     },
-    predictions=lakana.prediction_columns(test="ab_test", group="ab_group"),
+    predictions=lakana.prediction_columns(),
 )
-def churn_scores(model, customers):
-    ...
+def churn_scores(model: lakana.Model, rows: pl.DataFrame) -> pl.DataFrame:
+    x = rows.select(model.feature_names).to_numpy()
+    return rows.select("customer_id").with_columns(
+        churn_score=pl.Series(model.model.predict_proba(x)[:, 1])
+    )
 ```
 
 `split=` names one to four key columns and needs `act=`, the pointer that every entity outside
@@ -743,11 +744,21 @@ integers, strings, dates or UUIDs: cast the column, or split by another.``
 
 A run whose arm is not set as a pointer in its environment fails before it scores (``gold.churn_model
 has no pointer `challenger` in prod, which A/B test `retention_jan` scores its arm with; …``).
+So does a run of an asset whose act pointer is itself an arm of the test, which leaves the
+entities outside the test no other pointer to be acted on with; the test may have started after
+the asset was deployed, so this is found at run time, with `code_changed`:
 
-**Group sizes.** Each run that commits its table records, per group, how many distinct entities
-and how many rows it acted on, with the test, the run and the table. They are counts of the
-table's own act rows, so a query over the table gives the same numbers; what an entity did
-afterwards is for your own outcome tables to say ([Comparing versions](#comparing-versions)).
+``gold.churn_scores acts on `challenger` of gold.churn_model, which is an arm of A/B test
+`retention_jan` in prod, so the entities outside the test have no other pointer to be acted on
+with; set act= on input 'model' to the pointer they are acted on with, such as act="champion",
+or remove split=``
+
+**Group sizes.** Each run that succeeds records, per group, how many distinct entities and how
+many rows it acted on, with the test, the run and the table. A run whose checks fail, and whose
+table is set back, records none. They are counts of the table's own act rows, so a query over
+the table gives the same numbers; what an entity did afterwards is for your own outcome tables to
+say ([Comparing versions](#comparing-versions)). To count each entity once, a run keeps the
+distinct keys it acted on in memory until it ends, also in batched mode.
 
 ## Comparing versions
 
