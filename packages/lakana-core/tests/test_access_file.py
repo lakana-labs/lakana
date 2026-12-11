@@ -827,3 +827,22 @@ def test_a_role_with_a_colon_is_refused_until_custom_roles_exist(role: str) -> N
             "DATA_ENGINEER, ADMIN",
         )
     ]
+
+
+def test_the_reader_s_lists_are_public_and_name_what_it_accepts() -> None:
+    """The contract snapshot reads these lists; the reader must read the same ones (#1045)."""
+    assert access_file.TOP_KEYS[:2] == ("version", "manages")
+    assert access_file.POLICY_KINDS == ("row_filter", "column_mask")
+    assert access_file.SUBJECT_PREFIXES == ("user:", "group:", "service:")
+    assert access_file.CI_KINDS == ("deploy", "dry_run")
+    text = (
+        "version: 1\nmanages: [instance]\n"
+        "grants:\n  - {to: alice, role: VIEWER, on: instance, color: red}\n"
+        "policies:\n  - {kind: row_cap, table: prod.a.b, expression: x, to: group:g}\n"
+    )
+    with pytest.raises(AccessFileError) as caught:
+        parse_access_file(text, file_name="access.yaml")
+    problems = "\n".join(caught.value.problems)
+    assert f"the allowed keys are {', '.join(access_file.GRANT_KEYS)}" in problems
+    assert "write user:alice, group:alice or service:alice" in problems
+    assert "unknown kind 'row_cap'; write row_filter or column_mask" in problems

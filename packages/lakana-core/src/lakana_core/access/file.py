@@ -28,6 +28,7 @@ from lakana_core.auth import Action
 from lakana_core.errors import ValidationError
 from lakana_core.grants.roles import CUSTOM_ROLE_MARK, Role
 from lakana_core.identifiers import NamespacePath, TableRef
+from lakana_core.projects.layers import or_list
 from lakana_core.projects.yaml_loader import KeyLines, YamlError, load_yaml_with_lines, shown_key
 
 MAX_FILE_BYTES = 1024 * 1024
@@ -38,11 +39,17 @@ _MAX_PROBLEMS = 50
 """The most problems one refusal lists; the rest are counted."""
 _MAX_NAME = 255
 
-_TOP_KEYS = ("version", "manages", "groups", "service_accounts", "grants", "policies", "ci_trust")
-_GRANT_KEYS = ("to", "role", "action", "on", "table")
-_ROW_FILTER_KEYS = ("kind", "table", "expression", "to")
-_COLUMN_MASK_KEYS = ("kind", "table", "column", "expression", "to")
-_CI_KEYS = (
+TOP_KEYS = ("version", "manages", "groups", "service_accounts", "grants", "policies", "ci_trust")
+"""The keys of the file itself."""
+GRANT_KEYS = ("to", "role", "action", "on", "table")
+"""The keys of a grant."""
+ROW_FILTER_KEYS = ("kind", "table", "expression", "to")
+"""The keys of a row filter."""
+COLUMN_MASK_KEYS = ("kind", "table", "column", "expression", "to")
+"""The keys of a column mask."""
+POLICY_KINDS = ("row_filter", "column_mask")
+"""The kinds of a policy, each with its keys: `ROW_FILTER_KEYS`, `COLUMN_MASK_KEYS`."""
+CI_KEYS = (
     "issuer",
     "repository",
     "as",
@@ -52,7 +59,11 @@ _CI_KEYS = (
     "enabled",
     "start_on_deploy_jobs",
 )
-_CI_KINDS = ("deploy", "dry_run")
+"""The keys of a CI trust rule."""
+CI_KINDS = ("deploy", "dry_run")
+"""The kinds of job a CI trust rule may start."""
+SUBJECT_PREFIXES = tuple(f"{kind}:" for kind in SUBJECT_KINDS)
+"""What a subject starts with: ``user:``, ``group:`` or ``service:``, then its name."""
 _PATH_TOKEN = re.compile(r"\[(\d+)\]|([^.\[\]]+)")
 
 Path = tuple[object, ...]
@@ -492,7 +503,8 @@ class _Reader:
         if not colon:
             self.problem(
                 path,
-                f"'{shown}' names no kind; write user:{shown}, group:{shown} or service:{shown}",
+                f"'{shown}' names no kind; write "
+                + or_list([f"{prefix}{shown}" for prefix in SUBJECT_PREFIXES]),
             )
         elif kind not in SUBJECT_KINDS:
             self.problem(
@@ -787,7 +799,7 @@ def _grants(reader: _Reader, out: _Collector, value: object) -> None:
     ):
         path: Path = ("grants", index)
         before = reader.count
-        body = reader.mapping(item, path, _GRANT_KEYS)
+        body = reader.mapping(item, path, GRANT_KEYS)
         if body is None:
             continue
         to = reader.subject(reader.required(body, "to", path, "to: group:NAME"), (*path, "to"))
@@ -848,19 +860,20 @@ def _policies(reader: _Reader, out: _Collector, value: object) -> None:
         path: Path = ("policies", index)
         before = reader.count
         kind = item.get("kind") if isinstance(item, dict) else None
-        allowed = _ROW_FILTER_KEYS if kind == "row_filter" else _COLUMN_MASK_KEYS
+        allowed = ROW_FILTER_KEYS if kind == "row_filter" else COLUMN_MASK_KEYS
         body = reader.mapping(item, path, allowed)
         if body is None:
             continue
-        if kind not in ("row_filter", "column_mask"):
+        if kind not in POLICY_KINDS:
             if "kind" not in body:
                 reader.problem(
-                    path, "missing key 'kind'; write kind: row_filter or kind: column_mask"
+                    path,
+                    "missing key 'kind'; write " + or_list([f"kind: {k}" for k in POLICY_KINDS]),
                 )
             else:
                 reader.problem(
                     (*path, "kind"),
-                    f"unknown kind '{shown_key(kind)}'; write row_filter or column_mask",
+                    f"unknown kind '{shown_key(kind)}'; write {or_list(POLICY_KINDS)}",
                 )
             continue
         to = reader.subject(reader.required(body, "to", path, "to: group:NAME"), (*path, "to"))
@@ -947,12 +960,12 @@ def _ci_kinds(reader: _Reader, body: Mapping[object, object], path: Path) -> tup
     items = reader.sequence(body["kinds"], (*path, "kinds"), "write [deploy] or [deploy, dry_run]")
     kinds: set[str] = set()
     for index, kind in enumerate(items or []):
-        if isinstance(kind, str) and kind in _CI_KINDS:
+        if isinstance(kind, str) and kind in CI_KINDS:
             kinds.add(kind)
         else:
             reader.problem(
                 (*path, "kinds", index),
-                f"unknown kind '{shown_key(kind)}'; the kinds are {', '.join(_CI_KINDS)}",
+                f"unknown kind '{shown_key(kind)}'; the kinds are {', '.join(CI_KINDS)}",
             )
     if items is not None and not items:
         reader.problem((*path, "kinds"), "needs at least one kind: deploy, dry_run or both")
@@ -1006,7 +1019,7 @@ def _ci_trust(reader: _Reader, out: _Collector, value: object) -> None:
     ):
         path: Path = ("ci_trust", index)
         before = reader.count
-        body = reader.mapping(item, path, _CI_KEYS)
+        body = reader.mapping(item, path, CI_KEYS)
         if body is None:
             continue
         issuer = reader.name(
@@ -1137,7 +1150,7 @@ def parse_access_file(text: str, *, file_name: str) -> AccessFile:
         raise AccessFileError(
             [f"{file_name}: the file is empty; start with version: 1 and manages: [instance]"]
         )
-    document = reader.mapping(raw, (), _TOP_KEYS, "; start with version: 1 and manages: [instance]")
+    document = reader.mapping(raw, (), TOP_KEYS, "; start with version: 1 and manages: [instance]")
     out = _Collector(reader)
     if document is not None:
         _manages(reader, document)

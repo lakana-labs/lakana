@@ -704,30 +704,29 @@ def access_file_items() -> dict[str, Item]:
         reader allows where it allows a fixed list.
     """
     from lakana_core.access import file as access
-    from lakana_core.access.model import SUBJECT_KINDS
     from lakana_core.auth import Action
     from lakana_core.grants.roles import Role
 
     root = "access file:"
-    items: dict[str, Item] = {f"{root}{key}": {} for key in access._TOP_KEYS}
+    items: dict[str, Item] = {f"{root}{key}": {} for key in access.TOP_KEYS}
     items[f"{root}version"] = {"values": [1]}
     items[f"{root}manages[]"] = {}
     items[f"{root}groups.*"] = {}
     items[f"{root}groups.*.members"] = {}
     items[f"{root}groups.*.members[]"] = {}
     items[f"{root}service_accounts[]"] = {}
-    for key in access._GRANT_KEYS:
+    for key in access.GRANT_KEYS:
         items[f"{root}grants[].{key}"] = {}
     items[f"{root}grants[].role"] = {"values": [role.value for role in Role]}
     items[f"{root}grants[].action"] = {"values": [action.value for action in Action]}
-    for key in (*access._ROW_FILTER_KEYS, *access._COLUMN_MASK_KEYS):
+    for key in (*access.ROW_FILTER_KEYS, *access.COLUMN_MASK_KEYS):
         items[f"{root}policies[].{key}"] = {}
-    items[f"{root}policies[].kind"] = {"values": ["row_filter", "column_mask"]}
-    for key in access._CI_KEYS:
+    items[f"{root}policies[].kind"] = {"values": list(access.POLICY_KINDS)}
+    for key in access.CI_KEYS:
         items[f"{root}ci_trust[].{key}"] = {}
-    items[f"{root}ci_trust[].kinds[]"] = {"values": list(access._CI_KINDS)}
+    items[f"{root}ci_trust[].kinds[]"] = {"values": list(access.CI_KINDS)}
     for key in (f"{root}grants[].to", f"{root}policies[].to"):
-        items[key] = {"values": [f"{kind}:NAME" for kind in SUBJECT_KINDS]}
+        items[key] = {"values": [f"{prefix}NAME" for prefix in access.SUBJECT_PREFIXES]}
     return items
 
 

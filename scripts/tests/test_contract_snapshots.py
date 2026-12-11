@@ -18,6 +18,7 @@ from lakana_core.deprecation import DeprecatedKey, RenamedSetting
 from scripts.reference.contract import (
     CONTRACT_DIR,
     SURFACES,
+    access_file_items,
     cli_items,
     mark_deprecated_keys,
     real_snapshot,
@@ -599,3 +600,29 @@ def test_the_templates_of_lakana_init_are_in_the_cli_snapshot() -> None:
     ]
     assert template["values"] == [t.value for t in Template]
     assert "python" in template["values"]
+
+
+def test_the_access_file_items_come_from_the_reader_s_public_lists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A key, a policy kind or a subject prefix the reader gains shows in the snapshot (#1045)."""
+    from lakana_core.access import file as access
+
+    monkeypatch.setattr(access, "TOP_KEYS", (*access.TOP_KEYS, "extra"))
+    monkeypatch.setattr(access, "GRANT_KEYS", (*access.GRANT_KEYS, "until"))
+    monkeypatch.setattr(access, "ROW_FILTER_KEYS", (*access.ROW_FILTER_KEYS, "note"))
+    monkeypatch.setattr(access, "COLUMN_MASK_KEYS", (*access.COLUMN_MASK_KEYS, "mode"))
+    monkeypatch.setattr(access, "CI_KEYS", (*access.CI_KEYS, "audience"))
+    monkeypatch.setattr(access, "CI_KINDS", (*access.CI_KINDS, "preview"))
+    monkeypatch.setattr(access, "POLICY_KINDS", (*access.POLICY_KINDS, "row_limit"))
+    monkeypatch.setattr(access, "SUBJECT_PREFIXES", (*access.SUBJECT_PREFIXES, "team:"))
+    items = access_file_items()
+    root = "access file:"
+    assert f"{root}extra" in items
+    assert f"{root}grants[].until" in items
+    assert f"{root}policies[].note" in items and f"{root}policies[].mode" in items
+    assert f"{root}ci_trust[].audience" in items
+    assert items[f"{root}ci_trust[].kinds[]"]["values"] == ["deploy", "dry_run", "preview"]
+    assert items[f"{root}policies[].kind"]["values"] == ["row_filter", "column_mask", "row_limit"]
+    for key in (f"{root}grants[].to", f"{root}policies[].to"):
+        assert items[key]["values"] == ["user:NAME", "group:NAME", "service:NAME", "team:NAME"]
