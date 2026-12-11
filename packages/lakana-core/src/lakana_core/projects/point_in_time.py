@@ -557,8 +557,9 @@ def outcome_window_sql(
         match = f"{happened} = {_epoch('s', target)}"
         when, end = target, f"{_epoch('s', target)} + {settle // _MICROSECOND}"
     if evaluated_at is not None:
-        # An outcome stored after the run's time stays out: an open row says "nothing yet, as of
-        # the run", and every attempt of the run reads the same values.
+        # The bound is on the outcome's time column, not on when its row was written: an outcome
+        # timed after the run's time stays out, so every attempt reads the same states. A row
+        # timed before it but loaded between attempts can still change a retry's values.
         match += f" AND {happened} <= epoch_us({_instant(evaluated_at)})"
     values = [outcome_time, *columns]
     picked = ", ".join(f'"v{i}" := o.{quote_identifier(c)}' for i, c in enumerate(values))

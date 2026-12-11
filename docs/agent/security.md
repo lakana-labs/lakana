@@ -3333,8 +3333,10 @@ the asset unrunnable at mint and at every verification, never readable in part. 
 builds the SQL from the stored entry with `outcome_window_sql`, which quotes every identifier
 and refuses a name an identifier may not hold; the run's time is written as a `TIMESTAMPTZ`
 literal of digits and separators (the query guard refuses placeholders), and it is the run's
-`scheduled_for`, else `started_at`, else `created_at`, and the lookup takes no outcome after it,
-so every attempt reads the same states and values.
+`scheduled_for`, else `started_at`, else `created_at`, and the lookup takes no outcome whose
+time column is after it. The states depend only on that time, so every attempt reads the same
+states; the bound is on the outcome's time, not on when its row was written, so an outcome timed
+before the run's time but loaded between attempts can still change a retry's values.
 The harness runs the read through the query API as the run principal, so grants, row filters
 and column masks apply inside the correlated lookup (the rewrite masks at the table's CTE): a
 masked value column arrives masked, and an outcome row a filter hides reads as no outcome, a

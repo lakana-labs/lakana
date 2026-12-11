@@ -7967,3 +7967,22 @@ def test_a_spine_column_named_like_an_added_one_is_refused_for_good(
         "are compared ignoring case); choose another `name=`, or rename the spine's column"
     )
     assert world.client.tables.calls == []
+
+
+def test_a_clash_in_a_batched_outcome_set_is_refused_for_good(world: _World) -> None:
+    """A part with a spine column named like an added one: the same words, at the first part."""
+    overrides = _outcome_world(world, "return pl.concat(list(rows))", batched=1000)
+    clash = pa.Table.from_arrays(
+        [pa.array([1]), pa.array(["known"]), pa.array(["open"])],
+        names=["customer_id", "outcome_state", "Outcome_State"],
+    )
+    world.client.queries.results[_OUTCOME_SQL] = [clash, clash]
+    assert world.run(**overrides) == 1
+    assert world.client.queries.batch_rows[-1] == 1000
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("inputs", False)
+    assert record["message"] == (
+        "Outcome set `rows`: it adds the column `Outcome_State`, which the spine already has "
+        "(names are compared ignoring case); choose another `name=`, or rename the spine's column"
+    )
+    assert world.client.tables.calls == []

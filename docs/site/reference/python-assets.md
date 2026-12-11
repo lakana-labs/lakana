@@ -294,8 +294,11 @@ else when it started; every attempt of a run reads the same states):
 - `missing`: the spine row has no time (or no target time), or, with `at`, the target time has
   passed and the outcome table has no row for it: not zero, but not there.
 
-An outcome is taken only if it happened by the run's time, so an `open` row shows what was known
-then, and every attempt of a run reads the same rows. Compare only `known` rows, or a judgement
+An outcome is taken only if its time column is no later than the run's time, so an `open` row
+never shows an outcome timed after the run. The states depend only on the run's time, so every
+attempt of a run reads the same states. The bound is on the outcome's time, not on when its row
+was written: an outcome timed before the run's time but loaded between attempts can still change
+a retry's values. Compare only `known` rows, or a judgement
 made too early counts every open row as a miss. New
 states may come in later releases; treat one you do not know as not `known`
 ([Open lists](stability.md#open-lists)).
