@@ -231,7 +231,7 @@ lakana sql "SELECT model_version, count(*) AS customers, round(avg(churn_score),
 ┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━┓
 ┃ model_version ┃ customers ┃ average ┃
 ┡━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━┩
-│ 1             │ 2000      │ 0.15    │
+│ 1             │ 2000      │ 0.14    │
 └───────────────┴───────────┴─────────┘
 1 rows
 ```
@@ -264,19 +264,20 @@ lakana model version show gold.churn_model --env dev
 ```text
 ┌───────────────┬──────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ version       │ 1                                                                                                    │
-│ created_at    │ 2026-12-09T12:51:19.300331Z                                                                          │
+│ created_at    │ 2026-12-11T07:42:52.119340Z                                                                          │
 │ format        │ skops                                                                                                │
 │ runs_code     │ False                                                                                                │
-│ library       │ scikit-learn 1.9.1                                                                                   │
+│ library       │ scikit-learn 1.10.0                                                                                  │
 │ model_class   │ sklearn.pipeline.Pipeline                                                                            │
 │ features      │ tenure_days (double), orders_90d (double), plan_price (double)                                       │
 │ training_sets │ train: gold.churn_spine with gold.customer_features                                                  │
 │ params        │ C=1.0, clip=500.0                                                                                    │
-│ metrics       │ accuracy=0.905, auc=0.718431, brier=0.0945273, f1=0.612245, log_loss=0.385084, positive_rate=0.095,  │
-│               │ precision=0.789474, recall=0.5                                                                       │
+│ metrics       │ accuracy=0.915, auc=0.691445, brier=0.089859, f1=0.585366, log_loss=0.379216, positive_rate=0.065,   │
+│               │ precision=0.923077, recall=0.428571                                                                  │
 │ restricted    │                                                                                                      │
-│ commit_sha    │ f3fcebedc8c93fd5b32f9f063417da22f65103b5                                                             │
-│ run_id        │ 98dd33bb-b9aa-4846-9a50-9c9c43869cb7                                                                 │
+│ drift         │ ok in run 006919fd-3722-4797-a26e-390136bc9ec6, 2026-12-11 07:43 UTC                                 │
+│ commit_sha    │ 14b2f63592d5579779bfa630a04afce9d1736565                                                             │
+│ run_id        │ 006919fd-3722-4797-a26e-390136bc9ec6                                                                 │
 │ deleted_at    │                                                                                                      │
 └───────────────┴──────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -368,14 +369,14 @@ lakana sql "SELECT name, round(max(value) FILTER (WHERE version = 2), 3) AS vers
 ┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━┓
 ┃ name          ┃ version_2 ┃ version_3 ┃
 ┡━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━┩
-│ accuracy      │ 0.905     │ 0.915     │
-│ auc           │ 0.718     │ 0.718     │
-│ brier         │ 0.095     │ 0.095     │
-│ f1            │ 0.612     │ 0.638     │
-│ log_loss      │ 0.385     │ 0.38      │
-│ positive_rate │ 0.095     │ 0.085     │
-│ precision     │ 0.789     │ 0.882     │
-│ recall        │ 0.5       │ 0.5       │
+│ accuracy      │ 0.915     │ 0.915     │
+│ auc           │ 0.691     │ 0.691     │
+│ brier         │ 0.09      │ 0.091     │
+│ f1            │ 0.585     │ 0.585     │
+│ log_loss      │ 0.379     │ 0.374     │
+│ positive_rate │ 0.065     │ 0.065     │
+│ precision     │ 0.923     │ 0.923     │
+│ recall        │ 0.429     │ 0.429     │
 └───────────────┴───────────┴───────────┘
 8 rows
 ```
@@ -413,7 +414,7 @@ columns:
 SELECT
   customer_id,
   DATE '2026-03-01' AS as_of,
-  (n * 37 % 700 < 220 AND n * 11 % 12 < 4) OR n % 19 = 0 AS churned
+  (n * 37 % 700 < 220 AND n * 11 % 13 < 4) OR n % 19 = 0 AS churned
 FROM silver.customers
 WHERE n % 10 = 0
 ```
@@ -437,6 +438,7 @@ from lakana import asset
         "rows": lakana.scoring_set(spine="gold.churn_holdout", model="model", time="as_of"),
     },
     predictions=lakana.prediction_columns(),
+    drift={"columns": ["churn_score"]},
 )
 def churn_holdout_scores(model: lakana.Model, rows: pl.DataFrame) -> pl.DataFrame:
     """Each held-out customer's churn score, by the champion and by the challenger in shadow."""
@@ -543,14 +545,14 @@ lakana sql "SELECT metric, round(max(value) FILTER (WHERE model_pointer = 'champ
 ┏━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━┓
 ┃ metric        ┃ champion ┃ challenger ┃
 ┡━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━┩
-│ accuracy      │ 0.925    │ 0.935      │
-│ auc           │ 0.908    │ 0.909      │
-│ brier         │ 0.067    │ 0.068      │
-│ f1            │ 0.681    │ 0.711      │
-│ log_loss      │ 0.243    │ 0.247      │
-│ positive_rate │ 0.095    │ 0.085      │
-│ precision     │ 0.842    │ 0.941      │
-│ recall        │ 0.571    │ 0.571      │
+│ accuracy      │ 0.915    │ 0.915      │
+│ auc           │ 0.893    │ 0.894      │
+│ brier         │ 0.071    │ 0.073      │
+│ f1            │ 0.585    │ 0.585      │
+│ log_loss      │ 0.253    │ 0.257      │
+│ positive_rate │ 0.065    │ 0.065      │
+│ precision     │ 0.923    │ 0.923      │
+│ recall        │ 0.429    │ 0.429      │
 └───────────────┴──────────┴────────────┘
 8 rows
 ```
@@ -618,6 +620,88 @@ lakana sql "SELECT model_version, model_pointer, act, count(*) AS customers FROM
 └───────────────┴───────────────┴──────┴───────────┘
 1 rows
 ```
+
+## Watch a model for drift
+
+Each scoring run compares the features it scored with those the version was trained on, and each
+prediction column named in `drift=` with that version's earlier runs. The holdout scoring asset
+above names its prediction column with `drift={"columns": ["churn_score"]}`.
+The comparison with the training data needs no setting: training a version profiles the features
+of its training set. See that profile:
+
+<!-- source: docs/examples/model-registry/run.sh#profile -->
+```bash
+lakana model profile show gold.churn_model --env dev
+```
+
+<!-- output: model-registry#profile -->
+```text
+Version 3, profiled 2026-12-11 07:44 UTC.
+Training set train: 2000 rows, every row read.
+┏━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ column      ┃ kind   ┃ rows ┃ nulls ┃ values                       ┃
+┡━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ tenure_days │ number │ 2000 │ 0.0 % │ median 348, p10–p90 69.9–629 │
+│ orders_90d  │ number │ 2000 │ 0.0 % │ median 6, p10–p90 1–11       │
+│ plan_price  │ number │ 2000 │ 0.0 % │ median 20, p10–p90 10–30     │
+└─────────────┴────────┴──────┴───────┴──────────────────────────────┘
+```
+
+Now the source of `gold.customer_features` starts sending tenure in tenths of a day, ten times the
+values the model was trained on. Commit, deploy and run the features and the scoring asset:
+
+<!-- source: docs/examples/model-registry/run.sh#shift -->
+```bash
+git commit -qam "Tenure in tenths of a day"
+lakana deploy --env dev
+lakana run --env dev --select gold.customer_features --select gold.churn_holdout_scores
+```
+
+The run succeeds, and the scores are written: drift never stops a run. The scoring run judged
+each feature against the training data, and `tenure_days` fired an alert. The scores moved with
+it, so the predictions fired too, against the version's first run:
+
+<!-- source: docs/examples/model-registry/run.sh#drift -->
+```bash
+lakana model drift list gold.churn_model --env dev --state fired
+```
+
+<!-- output: model-registry#drift -->
+```text
+┏━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ state ┃ version ┃ pointer  ┃ kind       ┃ column      ┃ segment ┃ value    ┃ alert                                   ┃
+┡━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━╇━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ fired │ 3       │ champion │ prediction │ churn_score │         │ PSI 0.91 │ gold.churn_model version 3 (champion):  │
+│       │         │          │            │             │         │          │ predictions in churn_score drifted from │
+│       │         │          │            │             │         │          │ its first run: median 0.0270436,        │
+│       │         │          │            │             │         │          │ usually 0.0749553; middle 80 %          │
+│       │         │          │            │             │         │          │ 0.00716339–0.120611, usually            │
+│       │         │          │            │             │         │          │ 0.0121067–0.394547 (PSI 0.91, alerts    │
+│       │         │          │            │             │         │          │ from 0.20; run                          │
+│       │         │          │            │             │         │          │ e255bb94-1b44-4e3a-9580-0682cc9f8420,   │
+│       │         │          │            │             │         │          │ 11 Dec 07:45 UTC); `lakana model drift  │
+│       │         │          │            │             │         │          │ list gold.churn_model --env dev --run   │
+│       │         │          │            │             │         │          │ e255bb94-1b44-4e3a-9580-0682cc9f8420    │
+│       │         │          │            │             │         │          │ --kind feature` shows which features    │
+│       │         │          │            │             │         │          │ moved; train a new version if they did  │
+│ fired │ 3       │ champion │ feature    │ tenure_days │         │ PSI 3.69 │ gold.churn_model version 3 (champion):  │
+│       │         │          │            │             │         │          │ feature tenure_days drifted from its    │
+│       │         │          │            │             │         │          │ training data: median 3,500, at         │
+│       │         │          │            │             │         │          │ training 348; middle 80 % 690–6,210, at │
+│       │         │          │            │             │         │          │ training 69.9–629 (PSI 3.69, alerts     │
+│       │         │          │            │             │         │          │ from 0.20; run                          │
+│       │         │          │            │             │         │          │ e255bb94-1b44-4e3a-9580-0682cc9f8420,   │
+│       │         │          │            │             │         │          │ 11 Dec 07:45 UTC); check what fills     │
+│       │         │          │            │             │         │          │ tenure_days upstream, or train a new    │
+│       │         │          │            │             │         │          │ version on recent data and move the     │
+│       │         │          │            │             │         │          │ pointer to it                           │
+└───────┴─────────┴──────────┴────────────┴─────────────┴─────────┴──────────┴─────────────────────────────────────────┘
+```
+
+`lakana model version show` shows the same on the version's `drift` line: the worst state of its
+latest scoring run. Leave out `--state` to see every result, `ok` ones included. Who may read the
+results, how long they are kept and every value they can hold:
+[Model drift](../reference/models.md#drift).
 
 ## What to know next
 

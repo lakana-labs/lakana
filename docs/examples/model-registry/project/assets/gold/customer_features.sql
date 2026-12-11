@@ -9,6 +9,6 @@ SELECT
   customer_id,
   TIMESTAMP '2026-01-01 00:00:00' AS known_at,
   CAST(n * 37 % 700 AS DOUBLE) AS tenure_days,
-  CAST(n * 11 % 12 AS DOUBLE) AS orders_90d,
+  CAST(n * 11 % 13 AS DOUBLE) AS orders_90d,
   CAST(plan * 10 AS DOUBLE) AS plan_price
 FROM silver.customers

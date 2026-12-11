@@ -5,8 +5,9 @@ set -euo pipefail
 # transformer of the project's own, LightGBM's text, XGBoost's JSON), each scored once by an asset
 # that names the model as an input and reads lakana.scoring_set. Then a challenger: a version
 # trained on its own, pointers in lakana.yaml, a shadow-scoring asset over a labelled holdout, a
-# comparison table from lakana.compare checked against scikit-learn, and a promotion by deploy. The page shows the files and the
-# regions; the lines between regions are the checks. Run by scripts/run_docs_examples.sh, which
+# comparison table from lakana.compare checked against scikit-learn, and a promotion by deploy.
+# Last, drift: a shift injected into a feature raises an alert against the version's training
+# data. The page shows the files and the regions; the lines between regions are the checks. Run by scripts/run_docs_examples.sh, which
 # starts the local instance and sets EXAMPLE_DIR and WORK.
 #
 # As in "Build a training set", the project gets the checkout's lakana wheel from a folder
@@ -312,3 +313,74 @@ python3 -c '
 import json, sys
 assert json.loads(sys.argv[1]) == [{"model_version": 3, "model_pointer": "champion", "act": True, "n": 200}], sys.argv[1]
 ' "$out"
+
+# Drift. The first runs of the holdout scores judged every feature against the training data of
+# the version that scored, and kept each version's first predictions as their usual values.
+out=$(lakana --output json model drift list gold.churn_model --env dev --version 3)
+python3 -c '
+import json, sys
+page = json.loads(sys.argv[1])
+assert page["items"], page
+assert {r["state"] for r in page["items"] if r["kind"] == "feature"} == {"ok"}, page
+assert {(r["kind"], r["column"]) for r in page["items"]} >= {
+    ("feature", "tenure_days"), ("feature", "orders_90d"), ("feature", "plan_price"),
+    ("prediction", "churn_score"),
+}, page
+' "$out"
+
+capture_start
+# docs:start profile
+lakana model profile show gold.churn_model --env dev
+# docs:end profile
+capture_end
+grep -Eq "^Version 3, profiled " "$captured"
+grep -Fq "Training set train: " "$captured"
+out=$(lakana --output json model profile show gold.churn_model --env dev)
+python3 -c '
+import json, sys
+profile = json.loads(sys.argv[1])
+assert (profile["version"], profile["state"]) == (3, "ready"), profile
+(train,) = profile["training_sets"]
+assert [c["name"] for c in train["columns"]] == ["tenure_days", "orders_90d", "plan_price"], train
+assert all(len(c["quantiles"]) == 101 and not c["counts_only"] for c in train["columns"]), train
+' "$out"
+
+# The shift: the source starts sending tenure in tenths of a day, ten times the values the model
+# was trained on.
+sed -i 's/CAST(n \* 37 % 700 AS DOUBLE) AS tenure_days/CAST(n * 37 % 700 * 10 AS DOUBLE) AS tenure_days/' assets/gold/customer_features.sql
+grep -Fq 'CAST(n * 37 % 700 * 10 AS DOUBLE) AS tenure_days' assets/gold/customer_features.sql
+capture_start
+# docs:start shift
+git commit -qam "Tenure in tenths of a day"
+lakana deploy --env dev
+lakana run --env dev --select gold.customer_features --select gold.churn_holdout_scores
+# docs:end shift
+capture_end
+grep -Eq '^Run [0-9a-f-]{36} succeeded$' "$captured"
+shifted=$(grep -Eo '^Run [0-9a-f-]{36} succeeded$' "$captured" | cut -d' ' -f2)
+
+capture_start
+# docs:start drift
+lakana model drift list gold.churn_model --env dev --state fired
+# docs:end drift
+capture_end
+out=$(lakana --output json model drift list gold.churn_model --env dev --state fired --run "$shifted")
+python3 -c '
+import json, sys
+page = json.loads(sys.argv[1])
+features = {r["column"]: r for r in page["items"] if r["kind"] == "feature"}
+tenure = features["tenure_days"]
+assert (tenure["version"], tenure["pointer"], tenure["measure"]) == (3, "champion", "psi"), tenure
+assert tenure["alert"].startswith(
+    "gold.churn_model version 3 (champion): feature tenure_days drifted from its training data: "
+), tenure
+assert tenure["run_id"] == sys.argv[2] and tenure["observed"]["psi"] >= 0.2, tenure
+assert tenure["snapshots"]["gold.customer_features"], tenure
+assert "orders_90d" not in features and "plan_price" not in features, features
+' "$out" "$shifted"
+out=$(lakana --output json model version show gold.churn_model --env dev)
+python3 -c '
+import json, sys
+drift = json.loads(sys.argv[1])["drift"]
+assert (drift["state"], drift["run_id"]) == ("fired", sys.argv[2]) and drift["fired"] >= 1, drift
+' "$out" "$shifted"

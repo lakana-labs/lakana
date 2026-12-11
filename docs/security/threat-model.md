@@ -448,6 +448,9 @@ User-facing statement: `docs/site/reference/models.md`, "Drift".
 | A profile that fails breaks the run | Queued in the outcome's transaction, in a savepoint that catches every error | `test_queueing_a_models_profiles_never_raises`, `test_a_failed_training_profile_leaves_the_version_usable` |
 | A profile is lost, so a version is never judged | Training profiles are queued in the version's commit; scoring and prediction profiles in the same transaction as the recorded success | `test_a_stored_version_queues_its_training_profile_with_it`, `test_a_worker_that_dies_after_the_outcome_leaves_the_marks_to_the_sweep` |
 | An external table read for a profile is not what the task read | Accepted: an external table has no snapshot to pin; the profile reads its files as they are | `docs/site/reference/models.md`, "Drift" |
+| A reader without `READ_TABLE` on a model learns that it, its results or a version's profile exist | `GET …/models/{name}/drift` and `…/versions/{version}/profile` authorize `READ_TABLE` on the name before anything is looked up: a missing and an existing model get the same 403 | `test_a_reader_without_read_gets_the_same_answer_for_missing_and_existing` (`test_model_drift.py`) |
+| A reader of the model learns the name or the snapshot of a table it may not read from a drift result | The scoring asset's `table` and each table of `snapshots` are shown only when the reader may read that table, as in a version's record | `test_tables_the_reader_may_not_read_are_not_named`, `test_a_reader_of_the_model_sees_no_table_it_may_not_read` |
+| A task token learns other runs' identifiers from drift | It gets no `run_id` and no `alert` (which names the run), in a result and in a version's `drift` summary | `test_a_task_token_sees_no_run_ids` (`test_model_drift.py`) |
 
 ## Table writes sent in parts (#22)
 ## Table writes sent in parts (#22)

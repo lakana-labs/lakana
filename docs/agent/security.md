@@ -1386,8 +1386,19 @@ no segment when the version's `restricted_json` is not empty, when the column wa
 only, and when the profile is gone or unreadable (`drift.notify.values_withheld`;
 `test_a_restricted_versions_message_is_value_free`); the value-free messages of one column's
 segments collapse into one. It goes only to the `notify:` of the jobs that build the scoring
-asset, like `health`. `ml_drift_results` have no read route in this PR; PR E adds them under
-`READ_TABLE` on the model.
+asset, like `health`. Results and training profiles are read (PR E) through `GET …/models/{name}/drift` and
+`GET …/models/{name}/versions/{version}/profile` (`MlModelService.list_drift` and
+`training_profile`, `drift/read.py`), under `READ_TABLE` on the model checked before the model is
+looked up (`_model_row`), so a missing and an existing model get the same 403. Every stored value
+is shown to every reader of the model: a value a policy restricted was never stored (D11), so the
+read applies no visibility of its own and a profile column's `values_hidden` is always `false`.
+What a result names is filtered as a version's record is (`MlModelService._readable`): the scoring
+asset's `table` and each table of `snapshots` only when the reader may read that table
+(`test_tables_the_reader_may_not_read_are_not_named`). A task token gets no `run_id` and no
+`alert` (it names the run), in a result and in `ModelVersionOut.drift`
+(`test_a_task_token_sees_no_run_ids` in `test_model_drift.py`). The alert is rebuilt from the
+stored values with `stored_drift_alert`, and a result whose values do not parse gets the
+value-free text, never a partial one.
 
 **Never fails a run, never lost.** Training markers are added in the version's commit
 (`MlModelService._add_record`), so a stop, a lost lease or a crash after it loses none.
