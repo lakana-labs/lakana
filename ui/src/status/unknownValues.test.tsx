@@ -21,6 +21,8 @@ import { allowedBecause } from "../catalog/table/reasons";
 import { observedWords, reasonWord } from "../catalog/table/health";
 import { SIGNAL_NAMES, wordOr, wordText } from "../catalog/table/healthWords";
 import { wordFor } from "../i18n/serverWord";
+import { pageCells } from "../shell/ResultGrid";
+import { result } from "../test/table";
 import { InstanceState } from "./instanceStatus";
 import { ServerState } from "./ServerState";
 import { statusOf } from "./status";
@@ -214,5 +216,23 @@ describe("values the interface does not know", () => {
     expect(said("reference_gone")).toBe("The reference snapshot is gone");
     expect(said("too_many_segments")).toBe("reason too_many_segments");
     expect(reasonWord("constructor", t)).toBeNull();
+  });
+
+  it("shows an outcome or comparison state it does not know as the table holds it", () => {
+    // An outcome set's `<name>_state` and compare_groups' `state` are data in a table: a query
+    // shows a value a newer release writes as it is stored, never as a word or a key.
+    const page = result({
+      columns: [
+        { name: "outcome_state", type: "string" },
+        { name: "state", type: "string" },
+      ],
+      masked_columns: [],
+      rows: [["withdrawn", "underpowered"]],
+      row_count: 1,
+    });
+
+    expect(pageCells(page, i18next.t).map((row) => row.map((cell) => cell.text))).toEqual([
+      ["withdrawn", "underpowered"],
+    ]);
   });
 });

@@ -12,6 +12,7 @@ from collections.abc import Callable
 from typing import Any
 
 import httpx
+import pyarrow as pa
 import pytest
 from test_model_ab_tests_resource import CHANGES as AB_TEST_CHANGES
 from test_model_ab_tests_resource import RUNNING as AB_TEST
@@ -25,6 +26,7 @@ from test_runs_resource import _TASK
 from test_table_profiles_resource import AMOUNT, SHOWN
 
 from lakana._models import SearchHit, known_fields
+from lakana.ab_compare import compare_groups
 from lakana.errors import LakanaError, raise_for_response
 from lakana.resources.audit_events import _audit_event_from_json
 from lakana.resources.connections import _connection_from_json
@@ -297,3 +299,19 @@ def test_unknown_values_pass_through(name: str) -> None:
     """A value this release does not know is kept as the server sent it."""
     parse, value_of = _CASES[name]
     assert value_of(parse()) == _UNKNOWN
+
+
+def test_an_outcome_state_this_release_does_not_know_waits_like_open() -> None:
+    """A state a newer outcome set writes is counted in `open`, not compared, and raises nothing."""
+    frame = pa.table(
+        {
+            "ab_group": ["champion", "champion", "challenger"],
+            "outcome_churned": [1, 0, 1],
+            "outcome_state": ["known", _UNKNOWN, "known"],
+        }
+    )
+
+    out = compare_groups(frame, outcome="outcome_churned", kind="proportion")
+
+    champion = out.to_pylist()[0]
+    assert (champion["ab_group"], champion["rows"], champion["open"]) == ("champion", 1, 1)

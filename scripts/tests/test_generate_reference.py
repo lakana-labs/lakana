@@ -290,6 +290,7 @@ def test_title_from_slug() -> None:
     assert title_from_slug("audit_events") == "Audit events"
     assert title_from_slug("sql") == "SQL"
     assert title_from_slug("ml") == "ML"
+    assert title_from_slug("ab-compare") == "A/B compare"
 
 
 def test_the_settings_page_lists_every_variable_with_type_default_and_text() -> None:

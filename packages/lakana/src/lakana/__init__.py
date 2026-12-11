@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from lakana._models import SavedQuery
 from lakana._version import resolve_version
+from lakana.ab_compare import compare_groups
 from lakana.assets import (
     asset,
     batched,
@@ -75,6 +76,7 @@ __all__ = [
     "asset",
     "batched",
     "compare",
+    "compare_groups",
     "evaluate",
     "log_metrics",
     "log_params",

@@ -189,6 +189,25 @@ def _binary(values: pa.Array, what: str) -> None:
     numeric = pa.types.is_integer(found.type) or pa.types.is_floating(found.type)
     if numeric and pc.all(pc.is_in(found, pa.array([0, 1], found.type))).as_py():
         return
+    raise ValueError(
+        f"{what} must hold 0 and 1 or true and false for a classification, and holds "
+        f'{found_text(found)}; map it to 0 and 1, or use task="regression"'
+    )
+
+
+def found_text(found: pa.Array) -> str:
+    """Write the distinct values of a column for a message, the first eight in order.
+
+    Parameters
+    ----------
+    found
+        The distinct values, none of them null.
+
+    Returns
+    -------
+    str
+        The values, strings quoted and floats short, then how many more there are.
+    """
     shown = sorted(found.to_pylist(), key=lambda v: (str(type(v)), v))
     text = ", ".join(
         repr(v) if isinstance(v, str) else f"{v:g}" if isinstance(v, float) else str(v)
@@ -196,10 +215,7 @@ def _binary(values: pa.Array, what: str) -> None:
     )
     if len(shown) > _SHOWN_VALUES:
         text += f" and {len(shown) - _SHOWN_VALUES} more"
-    raise ValueError(
-        f"{what} must hold 0 and 1 or true and false for a classification, and holds {text}; "
-        'map it to 0 and 1, or use task="regression"'
-    )
+    return text
 
 
 def _usable(label: pa.Array, prediction: pa.Array) -> pa.Array:
