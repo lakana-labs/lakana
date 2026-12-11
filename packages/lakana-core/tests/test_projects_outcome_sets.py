@@ -418,3 +418,12 @@ def test_a_column_name_with_a_control_character_is_refused(argument: str) -> Non
     assert outcome_set_problem(spine="gold.s", outcome="gold.o", within="30d", **given) == (
         f"{argument}= {IDENTIFIER_MESSAGE}"
     )
+
+
+@pytest.mark.parametrize(("argument", "most"), [("columns", 32), ("key", 8)])
+def test_too_many_columns_are_refused(argument: str, most: int) -> None:
+    """The deploy's copy of the count check, with the SDK's words."""
+    given = {argument: [f"c{i}" for i in range(most + 1)]}
+    assert outcome_set_problem(spine="gold.s", outcome="gold.o", within="30d", **given) == (
+        f"{argument}= names {most + 1} columns; an outcome set takes at most {most}"
+    )
