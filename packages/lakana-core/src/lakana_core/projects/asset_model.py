@@ -651,6 +651,43 @@ class ScoringSetDecl:
     # jscpd:ignore-end
 
 
+@dataclass(frozen=True, kw_only=True)
+class OutcomeSetDecl:
+    """An outcome set a Python asset declares as an input (`lakana.outcome_set`).
+
+    Parameters
+    ----------
+    spine
+        The dotted name of the table or view whose rows get an outcome.
+    outcome
+        The dotted name of the table that holds the outcomes.
+    within
+        The window after each spine row's time, as written (``"30d"``); `None` in `at` mode.
+    at
+        The spine's column whose time an outcome row must have; `None` in `within` mode.
+    key
+        The entity key columns both tables have; `None` for the spine's split or declared key.
+    time
+        The spine's time column; `None` for its ``scored_at`` column or its declared time.
+    columns
+        The outcome table's columns taken, in order.
+    name
+        The prefix of the columns the outcome adds.
+    settle
+        How long after a window's end an outcome may still arrive, as written.
+    """
+
+    spine: str
+    outcome: str
+    within: str | None = None
+    at: str | None = None
+    key: tuple[str, ...] | None = None
+    time: str | None = None
+    columns: tuple[str, ...] = ()
+    name: str = "outcome"
+    settle: str = "1d"
+
+
 @dataclass(frozen=True)
 class ModelSelector:
     """Which versions of a model a model input reads, as its code declares them.
@@ -765,8 +802,9 @@ class BatchedDecl:
     Parameters
     ----------
     parameter
-        The input's parameter; its source is in `ParsedAsset.inputs` or
-        `ParsedAsset.training_sets` as if it were not batched.
+        The input's parameter; its source is in `ParsedAsset.inputs`,
+        `ParsedAsset.training_sets`, `ParsedAsset.scoring_sets` or `ParsedAsset.outcome_sets`
+        as if it were not batched.
     rows
         The most rows of one batch, from `MIN_BATCH_ROWS` to `MAX_BATCH_ROWS`
         (`lakana_core.batches`).
@@ -833,6 +871,9 @@ class ParsedAsset:
     predictions
         The columns Lakana adds to the asset's rows (`lakana.prediction_columns`); `None` for
         none.
+    outcome_sets
+        A Python asset's ``(parameter, outcome set)`` pairs in parameter order. Its spine and its
+        outcome table are in `references`.
     """
 
     table: str
@@ -857,6 +898,7 @@ class ParsedAsset:
     scoring_sets: tuple[tuple[str, ScoringSetDecl], ...] = ()
     model_selectors: tuple[ModelSelector, ...] = ()
     predictions: PredictionsDecl | None = None
+    outcome_sets: tuple[tuple[str, OutcomeSetDecl], ...] = ()
 
 
 def predicted_split(asset: ParsedAsset) -> bool:

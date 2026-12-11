@@ -3318,6 +3318,41 @@ a change of share is a period opened by the project version that closed the one 
 `test_a_task_token_sees_no_one_who_deployed_and_no_run_of_an_ab_test`,
 `test_history_is_the_audit_trail_newest_first`.
 
+**Outcome sets (`lakana_core.projects.outcome_sets`, `lakana.outcome_set`, #859).** An outcome
+set reads two tables, so it follows a training set's rules exactly. The parser puts the spine and
+the outcome table into the asset's `references`, so the DAG orders them first and the layer
+rules judge them as inputs (`layer_rules._reads`). `resolve_outcome_sets` resolves both through
+`_feature_lookup`, the same lookup a training set uses: a table the deployer may read, or one
+another repository's current project version produces; a missing or unreadable table gets one
+text that does not say which, an artifact is refused with that text withheld from a reader who
+may not read it (`ProjectIssue.withheld`, per name), and the asset's own table is refused. The manifest stores the resolved set (`outcome_sets`, read back strictly by
+`entry_outcome_sets`: exact keys, bounded lists and durations, `within` xor `at`), hidden with
+the other set keys from a reader who may not read every table (`_HIDDEN_KEYS`). The bound token
+reads the two tables and nothing else (`task_tokens._declared_inputs`); a malformed entry makes
+the asset unrunnable at mint and at every verification, never readable in part. The worker
+builds the SQL from the stored entry with `outcome_window_sql`, which quotes every identifier
+and refuses a name an identifier may not hold; the run's time is written as a `TIMESTAMPTZ`
+literal of digits and separators (the query guard refuses placeholders), and it is the run's
+`scheduled_for`, else `started_at`, else `created_at`, and the lookup takes no outcome whose
+time column is after it. The states depend only on that time, so every attempt reads the same
+states; the bound is on the outcome's time, not on when its row was written, so an outcome timed
+before the run's time but loaded between attempts can still change a retry's values.
+The harness runs the read through the query API as the run principal, so grants, row filters
+and column masks apply inside the correlated lookup (the rewrite masks at the table's CTE): a
+masked value column arrives masked, and an outcome row a filter hides reads as no outcome, a
+`known` row with a null `<name>_at`, which the reference documents. A model task's record files
+an outcome set's reads under its parameter, with its two tables (and those behind them) as the
+reach (`MlModelService._reach`), as for a training set. Pins:
+`test_lineage_and_token_scope_include_both_tables`,
+`test_a_malformed_outcome_set_entry_widens_nothing`,
+`test_a_masked_outcome_column_never_arrives_unmasked`,
+`test_a_filtered_outcome_row_reads_as_no_outcome`,
+`test_the_token_cannot_read_a_table_the_outcome_set_does_not_name`,
+`test_the_upload_names_the_spine_and_the_outcome_table_in_lineage`,
+`test_the_read_is_pinned_and_evaluated_at_the_runs_time`,
+`test_an_outcome_set_read_is_judged_like_an_input`,
+`test_an_outcome_set_read_of_a_model_task_is_filed_under_it`.
+
 **Reading pointers (`MlModelService.list_pointers`, `get_pointer`, `pointer_history`).** Every read
 of a pointer is per model and goes through `_model_row` first (`READ_TABLE` on the name, 403 with
 one text whether or not the model exists), so a pointer, a move or a missing pointer's 404

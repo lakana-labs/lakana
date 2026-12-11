@@ -59,6 +59,7 @@ from lakana_core.pagination import (
 )
 from lakana_core.projects.manifest import (
     entry_keep_versions,
+    entry_outcome_sets,
     entry_output,
     entry_scoring_sets,
     entry_tracking,
@@ -171,9 +172,9 @@ _ATTEMPT_ENDED = "task_attempt_ended"
 def _declared_inputs(manifest: object, asset: str) -> tuple[str, ...] | None:
     """Read a Python asset's declared input tables from a stored manifest.
 
-    The tables of its training sets and its scoring sets (the spine and each feature table) are
-    inputs too: the task reads them as it reads a declared input, and nothing else the manifest
-    does not name.
+    The tables of its training sets and its scoring sets (the spine and each feature table) and of
+    its outcome sets (the spine and the outcome table) are inputs too: the task reads them as it
+    reads a declared input, and nothing else the manifest does not name.
 
     Parameters
     ----------
@@ -185,14 +186,15 @@ def _declared_inputs(manifest: object, asset: str) -> tuple[str, ...] | None:
     Returns
     -------
     tuple of str or None
-        The distinct input tables, training-set and scoring-set tables, sorted; `None` unless the
-        manifest has an entry of kind ``python`` for `asset`.
+        The distinct input tables, training-set, scoring-set and outcome-set tables, sorted;
+        `None` unless the manifest has an entry of kind ``python`` for `asset`.
 
     Raises
     ------
     ValidationError
-        If that entry's `inputs` is not a mapping of strings, or its `training_sets` or
-        `scoring_sets` is there but not readable (`entry_training_sets`, `entry_scoring_sets`).
+        If that entry's `inputs` is not a mapping of strings, or its `training_sets`,
+        `scoring_sets` or `outcome_sets` is there but not readable (`entry_training_sets`,
+        `entry_scoring_sets`, `entry_outcome_sets`).
     """
     entry = python_entry(manifest, asset)
     if entry is None:
@@ -214,7 +216,14 @@ def _declared_inputs(manifest: object, asset: str) -> tuple[str, ...] | None:
             "again to replace them."
         )
     scored = {table for s in scoring_sets.values() for table in s.tables()}
-    return tuple(sorted({*raw.values(), *trained, *scored}))
+    outcome_sets = entry_outcome_sets(entry)
+    if outcome_sets is None:
+        raise ValidationError(
+            f"The manifest's outcome sets for {asset!r} are not readable; deploy the repository "
+            "again to replace them."
+        )
+    judged = {table for o in outcome_sets.values() for table in o.tables()}
+    return tuple(sorted({*raw.values(), *trained, *scored, *judged}))
 
 
 _MAX_VIEW_DEPTH = 10

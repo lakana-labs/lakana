@@ -273,6 +273,16 @@ that runs. Migration `0106` numbers each recording of group sizes, so that runs 
 second keep the order they were recorded in; it numbers the sizes already stored by the time each
 run recorded them. Going back drops the numbers.
 
+### Join outcomes to any time-stamped table
+
+`lakana.outcome_set(spine=..., outcome=..., within="30d")` gives an evaluation asset the rows of a
+table with the first outcome after each row's time, and `at="target_date"` the outcome at a
+forecast's target time; each row says whether its outcome is `known`, still `open` or `missing`
+([Outcome sets](../reference/python-assets.md#outcome-sets)). Such a project deploys manifest
+version 17 and its tasks get task description version 7, as other model assets do: upgrade the
+server and every worker first, and lock the project with the `lakana` of this release. A bound
+task token also reads the two tables of an outcome set. A project without one is unchanged.
+
 ### Watch a model for drift
 
 A version's training data is profiled when the version is stored. Each scoring run's features
@@ -420,7 +430,7 @@ the server and every worker first, and lock the project with the `lakana` of thi
 stored with pickle is loaded only when the reading project lists it under `models.load_pickle` in
 its `lakana.yaml`. An asset that reads a plain artifact keeps its manifest and its description.
 A bound task token now also reads the tables of its scoring sets, and its refusal of another table
-says "the tables of its training and scoring sets". The new `lakana model list` and `lakana model
+says "the tables of its training, scoring and outcome sets". The new `lakana model list` and `lakana model
 show` commands show models, and `lakana model version list` and `lakana model version show` their
 versions.
 

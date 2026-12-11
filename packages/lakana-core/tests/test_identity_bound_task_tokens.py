@@ -901,7 +901,8 @@ def test_a_bound_token_reads_only_its_training_set_tables(
         GrantAuthorization._check_task_scope(p, scope, Action.READ_TABLE, _table(dotted))
     with pytest.raises(
         PermissionDenied,
-        match=r"may read only its declared inputs and the tables of its training and scoring sets, "
+        match=r"may read only its declared inputs and the tables of its training, scoring and "
+        r"outcome sets, "
         r"not 'gold\.other'",
     ):
         GrantAuthorization._check_task_scope(p, scope, Action.READ_TABLE, _table("gold.other"))
@@ -1074,4 +1075,79 @@ def test_a_malformed_scoring_set_entry_widens_nothing(
         _verify(session, minted.token)
     assert _resolve_bound(session, task.id, 1, "dev") is None
     with pytest.raises(ValidationError, match=r"scoring sets for 'gold\.scores'"):
+        _service(session).mint_for_task(task.id, 1, ttl_seconds=60)
+
+
+OUTCOME_SETS: dict[str, Any] = {
+    "judged": {
+        "spine": "gold.churn_scores",
+        "outcome": "silver.cancellations",
+        "key": ["customer_id"],
+        "time": "scored_at",
+        "outcome_time": "cancelled_at",
+        "within": 30 * 86400,
+        "at": None,
+        "settle": 86400,
+        "columns": ["reason"],
+        "name": "churned",
+    }
+}
+"""The manifest's `outcome_sets` of an asset that judges `gold.churn_scores`."""
+
+
+def test_lineage_and_token_scope_include_both_tables(
+    session: Session, dev: None, principal: PrincipalRef
+) -> None:
+    """The spine and the outcome table are read as inputs are; nothing else, and no write."""
+    task = python_task_run(
+        session, principal.id, asset="gold.judged", inputs={}, extra={"outcome_sets": OUTCOME_SETS}
+    )
+    minted = _service(session).mint_for_task(task.id, 1, ttl_seconds=60)
+    tables = ("gold.churn_scores", "silver.cancellations")
+    assert _row(session, minted.key_id).asset_scope == sorted({*tables, "gold.judged"})
+    p = _verify(session, minted.token)
+    scope = p.task_scope
+    assert scope is not None and scope.bound is not None
+    assert scope.bound.inputs == tables
+    for dotted in tables:
+        GrantAuthorization._check_task_scope(p, scope, Action.READ_TABLE, _table(dotted))
+    with pytest.raises(PermissionDenied, match=r"outcome sets, not 'gold\.other'"):
+        GrantAuthorization._check_task_scope(p, scope, Action.READ_TABLE, _table("gold.other"))
+    with pytest.raises(PermissionDenied, match="may write only its own asset"):
+        GrantAuthorization._check_task_scope(
+            p, scope, Action.WRITE_TABLE, _table("silver.cancellations")
+        )
+
+
+@pytest.mark.parametrize(
+    "tampered",
+    [
+        "gold.other",
+        {"judged": "gold.other"},
+        {"judged": {**OUTCOME_SETS["judged"], "outcome": ["gold.other"]}},
+        {"judged": {**OUTCOME_SETS["judged"], "at": "target_date"}},
+        {"judged": {**OUTCOME_SETS["judged"], "key": []}},
+        {"judged": {**OUTCOME_SETS["judged"], "extra": "gold.other"}},
+    ],
+)
+def test_a_malformed_outcome_set_entry_widens_nothing(
+    session: Session, dev: None, principal: PrincipalRef, tampered: object
+) -> None:
+    """Minting refuses it as a tampered manifest; a running token stops working at once."""
+    task = python_task_run(
+        session, principal.id, asset="gold.judged", inputs={}, extra={"outcome_sets": OUTCOME_SETS}
+    )
+    minted = _service(session).mint_for_task(task.id, 1, ttl_seconds=60)
+    run = session.get(Run, task.run_id)
+    assert run is not None
+    version = session.get(JobVersion, run.job_version_id)
+    assert version is not None
+    manifest = dict(version.manifest_json)
+    manifest["assets"] = [{**manifest["assets"][0], "outcome_sets": tampered}]
+    version.manifest_json = manifest
+    session.commit()
+    with pytest.raises(AuthenticationError, match="no longer valid"):
+        _verify(session, minted.token)
+    assert _resolve_bound(session, task.id, 1, "dev") is None
+    with pytest.raises(ValidationError, match=r"outcome sets for 'gold\.judged'"):
         _service(session).mint_for_task(task.id, 1, ttl_seconds=60)

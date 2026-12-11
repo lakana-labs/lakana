@@ -1494,3 +1494,90 @@ def test_a_training_set_reads_as_the_run_principal(stack: Stack, training: Proje
     assert (task.failure.code, task.failure.error_type) == ("permission_denied", "InputError")
     assert len(task_attempts(stack, run.id, "gold.churn_training_frame")) == 1
     assert admin.tables.get(env, "gold.churn_training_frame").snapshot_id == snapshot
+
+
+_SCORES_SQL = """/* lakana
+description: When each customer was scored.
+kind: fact
+grain: One row per customer and score.
+key: [customer_id, scored_at]
+time: scored_at
+*/
+SELECT * FROM (
+  VALUES
+    ('C-1', TIMESTAMP '2020-01-01 00:00:00'),
+    ('C-2', TIMESTAMP '2020-01-01 00:00:00')
+) AS scored(customer_id, scored_at)
+UNION ALL
+SELECT 'C-3', CAST(CURRENT_TIMESTAMP AS TIMESTAMP)
+"""
+_CANCELLATIONS_SQL = """/* lakana
+description: When each customer cancelled, and why.
+kind: fact
+grain: One row per cancellation.
+key: [customer_id, cancelled_at]
+time: cancelled_at
+*/
+SELECT * FROM (
+  VALUES
+    ('C-1', TIMESTAMP '2020-01-05 00:00:00', 'price'),
+    ('C-2', TIMESTAMP '2021-01-01 00:00:00', 'late')
+) AS cancelled(customer_id, cancelled_at, reason)
+"""
+_JUDGED_PY = '''import polars as pl
+
+import lakana
+from lakana import asset
+
+
+@asset(
+    inputs={
+        "rows": lakana.outcome_set(
+            spine="gold.scores",
+            outcome="gold.cancellations",
+            within="30d",
+            settle="0d",
+            key=["customer_id"],
+            columns=["reason"],
+            name="churned",
+        )
+    }
+)
+def judged(rows: pl.DataFrame) -> pl.DataFrame:
+    """Each score with whether the customer cancelled within 30 days."""
+    return rows.select("customer_id", "churned_reason", "churned_state")
+'''
+
+
+@pytest.mark.integration
+def test_an_evaluation_asset_reads_open_and_known_rows(stack: Stack, wheelhouse: Path) -> None:
+    """The real query path judges each score at the run's time.
+
+    C-1 cancelled four days after its score: known, with the reason. C-2 cancelled a year later,
+    outside the window: known, without one. C-3 was scored by this run, so its window is still
+    open. The table's lineage names the spine and the outcome table.
+    """
+    project = deploy_project(
+        stack,
+        wheelhouse,
+        {
+            "assets/gold/scores.sql": _SCORES_SQL,
+            "assets/gold/cancellations.sql": _CANCELLATIONS_SQL,
+            "assets/gold/judged.py": _JUDGED_PY,
+        },
+    )
+    admin, env = stack.admin, project.environment
+    stack.succeed(env, admin.runs.start(env, project.repository).id)
+    assert stack.sql(
+        "SELECT customer_id, churned_reason, churned_state FROM gold.judged ORDER BY ALL", env
+    ) == [
+        {"customer_id": "C-1", "churned_reason": "price", "churned_state": "known"},
+        {"customer_id": "C-2", "churned_reason": None, "churned_state": "known"},
+        {"customer_id": "C-3", "churned_reason": None, "churned_state": "open"},
+    ]
+    lineage = admin.tables.lineage(env, "gold.judged")
+    by_id = {node.id: node.name for node in lineage.nodes}
+    assert {by_id[e.source_id] for e in lineage.edges if e.target_id == lineage.root_id} == {
+        "gold.cancellations",
+        "gold.scores",
+    }

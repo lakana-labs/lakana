@@ -241,6 +241,7 @@ def asset_description_version(asset: ParsedAsset, models: Set[str]) -> int:
         batches=asset.batched is not None or asset.yields,
         models=asset.output == "model"
         or bool(asset.scoring_sets)
+        or bool(asset.outcome_sets)
         or any(table in models for _, table in asset.inputs),
     )
 
@@ -1012,6 +1013,11 @@ def _deploy(
             default_on_failure=config.checks.on_failure,
         )
         assets = with_training_set_reads(assets, training_sets)
+        # Both tables of an outcome set are references from the parse on; only their columns
+        # and the spine's defaults are resolved here.
+        outcome_sets, outcome_set_issues = service.resolve_outcome_sets(
+            principal, environment_name, repository_id, assets
+        )
         # A scoring set's feature tables are the model's training set's: resolved once the
         # training sets are, and added to the references before the DAG is read, like theirs.
         models = service.model_inputs(
@@ -1096,6 +1102,7 @@ def _deploy(
             + reference_issues
             + training_set_issues
             + scoring_set_issues
+            + outcome_set_issues
             + selector_problems
             + service.pointer_issues(principal, environment_name, assets, config.models.pointers)
             + service.ab_test_issues(
@@ -1129,6 +1136,7 @@ def _deploy(
             training_sets=training_sets,
             models=models,
             scoring_sets=scoring_sets,
+            outcome_sets=outcome_sets,
             main_language=project.main_language,
             translations=translation_entries(translations),
             glossary=glossary_entries(glossary, translations) if glossary is not None else None,

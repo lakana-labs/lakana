@@ -41,6 +41,7 @@ Every set of values in an answer is open, unless the stability promise names it 
 | `lakana.log_metrics` | function | [ML](ml.md) |
 | `lakana.log_params` | function | [ML](ml.md) |
 | `lakana.model_input` | function | [Assets](assets.md) |
+| `lakana.outcome_set` | function | [Assets](assets.md) |
 | `lakana.output_dir` | function | [Assets](assets.md) |
 | `lakana.prediction_columns` | function | [Assets](assets.md) |
 | `lakana.scoring_set` | function | [Assets](assets.md) |
@@ -122,4 +123,4 @@ Every set of values in an answer is open, unless the stability promise names it 
 
 ## Data classes
 
-[Data classes](data-classes.md): the 244 classes the methods return or take besides plain values, with their fields.
+[Data classes](data-classes.md): the 245 classes the methods return or take besides plain values, with their fields.

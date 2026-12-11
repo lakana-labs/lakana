@@ -157,7 +157,11 @@ from lakana_core.models import (
 )
 from lakana_core.projects.history_columns import HistorySpec
 from lakana_core.projects.issues import ProjectIssue
-from lakana_core.projects.manifest import MANIFEST_VERSION, VERSION_WITHOUT_CHECKS
+from lakana_core.projects.manifest import (
+    MANIFEST_VERSION,
+    VERSION_WITHOUT_CHECKS,
+    entry_outcome_sets,
+)
 from lakana_core.projects.package_sources import RegisteredIndex
 from lakana_core.projects.point_in_time import FeatureJoin, point_in_time_sql
 from lakana_core.runs.checks import (
@@ -209,6 +213,7 @@ from lakana_worker.runners import (
     DockerRunner,
     FeatureColumns,
     LocalProcessRunner,
+    OutcomeSetRead,
     PointedModel,
     Predictions,
     PythonTask,
@@ -10999,3 +11004,125 @@ def test_a_recording_tried_again_replaces_the_sizes_of_its_task_run(py: PyWorld)
     with py.world.session() as session:
         numbered = session.execute(select(MlAbTestRun.arm, MlAbTestRun.seq)).all()
     assert sorted(numbered) == [("challenger", 41), ("champion", 41), ("earlier", 40)]
+
+
+_OUTCOME_ENTRY: dict[str, object] = {
+    "rows": {
+        "spine": "bronze.spine",
+        "outcome": "bronze.outcomes",
+        "key": ["customer_id"],
+        "time": "at",
+        "outcome_time": "happened_at",
+        "within": 30 * 86400,
+        "at": None,
+        "settle": 86400,
+        "columns": ["amount"],
+        "name": "churned",
+    }
+}
+"""The manifest's `outcome_sets` of `gold.scores`: the outcomes of `bronze.spine`'s rows."""
+
+
+def test_the_read_is_pinned_and_evaluated_at_the_runs_time(py: PyWorld) -> None:
+    """The read is evaluated at the run's scheduled time, written into its SQL.
+
+    Every attempt of the run gets the same time
+    (`test_every_attempt_judges_at_the_runs_start_without_a_schedule`).
+    """
+    py.deploy(outcome_sets=_OUTCOME_ENTRY)
+    engine = py.engine(_refused)
+    claimed = py.claim_python(engine)
+    scheduled = datetime(2026, 3, 1, 6, 30, tzinfo=UTC)
+    with py.world.session() as session:
+        run = session.get(Run, claimed.run_id)
+        assert run is not None
+        run.scheduled_for = scheduled
+        session.commit()
+    run_claimed(engine, claimed)
+    (task,) = py.runner.tasks
+    stored = entry_outcome_sets({"outcome_sets": _OUTCOME_ENTRY})
+    assert stored is not None
+    assert task.outcome_sets == {
+        "rows": OutcomeSetRead(stored["rows"].sql(scheduled), ("bronze.outcomes", "bronze.spine"))
+    }
+    assert "TIMESTAMPTZ '2026-03-01 06:30:00.000000+00'" in task.outcome_sets["rows"].sql
+    assert task.training_sets == {} and task.inputs == {"clean": "silver.clean"}
+
+
+def _retried(_task: PythonTask, _log: Callable[[bytes], None], _stop: StopSignal) -> RunOutcome:
+    """Fail the attempt so that it is tried again.
+
+    Returns
+    -------
+    RunOutcome
+        A failure that may be retried.
+    """
+    return RunOutcome(succeeded=False, error_message="x", retryable=True)
+
+
+def test_every_attempt_judges_at_the_runs_start_without_a_schedule(py: PyWorld) -> None:
+    """No `scheduled_for`: the run's start; a second attempt an hour later reads the same SQL."""
+    py.deploy(outcome_sets=_OUTCOME_ENTRY)
+    engine = py.engine(_retried)
+    claimed = py.claim_python(engine)
+    started = datetime(2026, 3, 2, 8, 15, tzinfo=UTC)
+    with py.world.session() as session:
+        run = session.get(Run, claimed.run_id)
+        assert run is not None
+        run.scheduled_for, run.started_at = None, started
+        session.commit()
+    run_claimed(engine, claimed)
+    with py.world.session() as session:
+        scheduler_tick(session, datetime.now(UTC) + timedelta(hours=1), lambda: 0.5)
+    second = _claim(py.world)
+    assert (second.task_run_id, second.claim) == (claimed.task_run_id, 2)
+    run_claimed(engine, second)
+    first, again = py.runner.tasks
+    stored = entry_outcome_sets({"outcome_sets": _OUTCOME_ENTRY})
+    assert stored is not None
+    expected = OutcomeSetRead(stored["rows"].sql(started), ("bronze.outcomes", "bronze.spine"))
+    assert first.outcome_sets == again.outcome_sets == {"rows": expected}
+    assert "TIMESTAMPTZ '2026-03-02 08:15:00.000000+00'" in expected.sql
+
+
+def test_a_task_without_an_outcome_set_gets_none(py: PyWorld) -> None:
+    engine = py.engine(_refused)
+    run_claimed(engine, py.claim_python(engine))
+    (task,) = py.runner.tasks
+    assert task.outcome_sets == {}
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        "bronze.spine",
+        {"rows": {**cast("dict", _OUTCOME_ENTRY["rows"]), "key": []}},
+        {"rows": {**cast("dict", _OUTCOME_ENTRY["rows"]), "at": "target"}},
+    ],
+    ids=["not-a-mapping", "no-key", "within-and-at"],
+)
+def test_a_malformed_outcome_set_entry_fails_the_task_as_changed_code(
+    py: PyWorld, stored: object
+) -> None:
+    py.deploy(outcome_sets=stored)
+    task, message = _fails(py, py.engine(_refused))
+    assert (task.status, task.attempt, task.failure_code) == (TaskStatus.FAILED, 1, "code_changed")
+    assert message == (
+        "the project version's inputs for gold.scores are not a mapping of parameter names "
+        "to tables; redeploy"
+    )
+    assert py.runner.tasks == [] and py.tokens() == []
+
+
+def test_an_outcome_read_the_builder_refuses_fails_the_task_with_its_text(py: PyWorld) -> None:
+    """A spine column with the name of an added column: the builder's own refusal, no crash."""
+    bad = {"rows": {**cast("dict", _OUTCOME_ENTRY["rows"]), "key": ["churned_at"]}}
+    stored = entry_outcome_sets({"outcome_sets": bad})
+    assert stored is not None
+    with pytest.raises(ValidationError) as refused:
+        stored["rows"].sql(datetime(2026, 3, 1, tzinfo=UTC))
+    py.deploy(outcome_sets=bad)
+    task, message = _fails(py, py.engine(_refused))
+    assert (task.status, task.attempt, task.failure_code) == (TaskStatus.FAILED, 1, "query_invalid")
+    assert message == str(refused.value)
+    assert py.runner.tasks == [] and py.tokens() == []

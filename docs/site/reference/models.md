@@ -559,6 +559,18 @@ one the asset declares as a measure or a reference, in any case, at the deploy. 
 rows per spine row, such as a forecast, or with several prediction columns, such as quantiles, is
 kept as it is: each row gets the columns.
 
+A prediction table is the natural spine of an [outcome set](python-assets.md#outcome-sets):
+`lakana.outcome_set(spine="gold.churn_scores", outcome="gold.fact_cancellations", within="30d")`
+takes its time from `scored_at` and its key from the model input's `split=` columns when it has
+them, and gives each prediction the outcome that followed it, `known` once the window has passed.
+
+An outcome set can also give a model asset its labels: did the customer leave within 30 days of
+each row? Train only on `known` rows. An `open` row is unlabelled, not a negative: its outcome
+may still come. An outcome set joins only the outcome, with no point-in-time join of features;
+take the features from a `lakana.training_set(...)` on the same spine, so that the model's
+scoring sets know them ([Training sets](features.md#training-sets)). The outcome columns never
+become features of a scoring set.
+
 ## A/B tests
 
 An A/B test puts a share of your entities (customers, accounts, stores) in the group of one
@@ -1006,7 +1018,7 @@ Every field is written when the version is stored and never changes afterwards.
 | `model_class` | The model's class, for example `sklearn.pipeline.Pipeline`. For `xgboost` it is one of `xgboost.Booster`, `xgboost.XGBClassifier`, `xgboost.XGBRegressor` and `xgboost.XGBRanker`. |
 | `features` | The columns the model takes, in order, each with its `name` and its `type` in the training data (`null` when not known). At most 2,000. |
 | `training_sets` | Each training set the model learned from: the function `parameter`, the `spine` table and its `time` column, and its feature `tables`, each with its `key`, its `time` column and the `columns` taken. |
-| `inputs` | Each input of the asset that trained it: the `parameter`, the input's `name` (a table, an artifact, or a training set's spine), its `kind` (`table`, `artifact` or `training_set`), the `snapshots` its reads saw and, for an artifact, the `version` read. |
+| `inputs` | Each input of the asset that trained it: the `parameter`, the input's `name` (a table, an artifact, or a training, scoring or outcome set's spine), its `kind` (`table`, `artifact`, `model`, `training_set`, `scoring_set` or `outcome_set`), the `snapshots` its reads saw and, for an artifact, the `version` read. |
 | `restricted` | The tables on which a row filter or column mask applied while the model was trained, so the model learned from part of the data. |
 | `params` | The training settings the run recorded: a text of at most 1,000 characters, a whole number, a finite number or true/false each. At most 256. |
 | `metrics` | The scores the run recorded, each a finite number. At most 256. |

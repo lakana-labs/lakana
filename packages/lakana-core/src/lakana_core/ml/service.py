@@ -120,6 +120,7 @@ from lakana_core.projects.definition import DefiningFile, deployed_entries, owne
 from lakana_core.projects.manifest import (
     entry_input_kinds,
     entry_inputs,
+    entry_outcome_sets,
     entry_scoring_sets,
     entry_training_sets,
     python_entry,
@@ -616,7 +617,7 @@ class MlModelService:
         dict
             A table input: itself and the tables behind it; an artifact or a model input:
             nothing; a training or a scoring set: its spine and feature tables and the tables
-            behind them.
+            behind them; an outcome set: its spine and outcome table and the tables behind them.
         """
         kinds = entry_input_kinds(entry)
         reach = {
@@ -631,6 +632,8 @@ class MlModelService:
             reach[parameter] = tables_behind(self._session, environment, training.tables())
         for parameter, scoring in (entry_scoring_sets(entry) or {}).items():
             reach[parameter] = tables_behind(self._session, environment, scoring.tables())
+        for parameter, judged in (entry_outcome_sets(entry) or {}).items():
+            reach[parameter] = tables_behind(self._session, environment, judged.tables())
         return reach
 
     @staticmethod
@@ -825,6 +828,10 @@ class MlModelService:
             **{
                 parameter: (scoring.spine, "scoring_set")
                 for parameter, scoring in (entry_scoring_sets(entry) or {}).items()
+            },
+            **{
+                parameter: (judged.spine, "outcome_set")
+                for parameter, judged in (entry_outcome_sets(entry) or {}).items()
             },
         }
         inputs: dict[str, dict[str, object]] = {}
