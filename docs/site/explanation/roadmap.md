@@ -215,7 +215,10 @@ interface.
     versions in the team's own tables; and drift: a table that opts in is profiled after each
     write and compared with its earlier loads, and each scoring run compares its features with
     the version's training data and its predictions with the version's earlier runs, with an
-    alert when they moved (`lakana model drift list`).
+    alert when they moved (`lakana model drift list`); and A/B tests: a share of the entities is
+    acted on with a challenger, started and ended by a commit and a deploy, with outcomes joined
+    later by `lakana.outcome_set` and the groups compared with intervals by
+    `lakana.compare_groups`.
 8. **M12, stable contract.** The written stability promise for every public surface (#966), and
     every surface brought to it before v1.0.0. The first phase runs beside M8: the rules, reserved
     names, open value lists, the rule for a client and a server of different versions, and room

@@ -6,8 +6,10 @@ set -euo pipefail
 # that names the model as an input and reads lakana.scoring_set. Then a challenger: a version
 # trained on its own, pointers in lakana.yaml, a shadow-scoring asset over a labelled holdout, a
 # comparison table from lakana.compare checked against scikit-learn, and a promotion by deploy.
-# Last, drift: a shift injected into a feature raises an alert against the version's training
-# data. The page shows the files and the regions; the lines between regions are the checks. Run by scripts/run_docs_examples.sh, which
+# Then drift: a shift injected into a feature raises an alert against the version's training
+# data. Last, an A/B test of a new challenger on 10 % of the customers, started and ended by a
+# deploy, with seeded outcomes joined by lakana.outcome_set and compared by lakana.compare_groups.
+# The page shows the files and the regions; the lines between regions are the checks. Run by scripts/run_docs_examples.sh, which
 # starts the local instance and sets EXAMPLE_DIR and WORK.
 #
 # As in "Build a training set", the project gets the checkout's lakana wheel from a folder
@@ -395,3 +397,144 @@ import json, sys
 drift = json.loads(sys.argv[1])["drift"]
 assert (drift["state"], drift["run_id"]) == ("fired", sys.argv[2]) and drift["fired"] >= 1, drift
 ' "$out" "$shifted"
+
+# An A/B test. A new challenger, version 4, trained on its own as before.
+sed -i 's/^C = 0.1$/C = 0.3/' assets/gold/churn_model.py
+grep -qx 'C = 0.3' assets/gold/churn_model.py
+git commit -qam "Train a new challenger"
+lakana deploy --env dev >/dev/null
+lakana run --env dev --select gold.churn_model >/dev/null
+out=$(lakana --output json model version show gold.churn_model --env dev)
+python3 -c 'import json,sys; v=json.loads(sys.argv[1]); assert (v["artifact"]["version"], v["params"]["C"]) == (4, 0.3), v' "$out"
+
+# The test goes beside the pointers; the page shows the environment's models section. The
+# outcomes arrive through bronze and silver, and the offer's scores and the result are new assets.
+python3 - "$EXAMPLE_DIR/ab/models.yaml" <<'PY'
+import sys
+text = open("lakana.yaml").read()
+old = "    models:\n      pointers:\n        gold.churn_model: {champion: 3}\n"
+assert text.count(old) == 1, text
+open("lakana.yaml", "w").write(text.replace(old, open(sys.argv[1]).read()))
+PY
+cp -R "$EXAMPLE_DIR/ab/assets/." assets/
+capture_start
+# docs:start ab-start
+git add -A
+git commit -qm "Start A/B test retention_jan: the challenger acts for 10% of customers"
+lakana deploy --env dev
+# docs:end ab-start
+capture_end
+grep -Fq "gold.churn_model challenger: set to 4" "$captured"
+grep -Fxq '  A/B test `retention_jan` of `gold.churn_model` starts: challenger 10%; about 10% of entities move from the act pointer to challenger.' "$captured"
+# gold.churn_scores and gold.churn_holdout_scores act on the champion without split=: they score
+# as before, and the deploy says so, once for each.
+test "$(grep -c "warning:" "$captured")" -eq 2
+test "$(grep -Fxc 'warning: Input `model` acts on `champion` of `gold.churn_model`, where dev runs A/B test `retention_jan`; add split=[<key columns>] to take part.' "$captured")" -eq 2
+
+capture_start
+# docs:start ab-run
+lakana run --env dev --select gold.offer_customers --select gold.churn_offer_scores --select '*subscription_events' --select gold.fact_churn_outcome --select gold.churn_ab_result
+# docs:end ab-run
+capture_end
+grep -Eq '^Run [0-9a-f-]{36} succeeded$' "$captured"
+
+capture_start
+# docs:start ab-rows
+lakana sql "SELECT ab_group, model_pointer, act, count(*) AS customers FROM gold.churn_offer_scores GROUP BY ALL ORDER BY ALL"
+# docs:end ab-rows
+capture_end
+out=$(lakana --output json sql "SELECT ab_test, ab_group, model_pointer, model_version, act, count(*) AS n FROM gold.churn_offer_scores GROUP BY ALL ORDER BY ALL")
+python3 -c '
+import json, sys
+rows = json.loads(sys.argv[1])
+assert {r["ab_test"] for r in rows} == {"retention_jan"}, rows
+versions = {r["model_pointer"]: r["model_version"] for r in rows}
+assert versions == {"champion": 3, "challenger": 4}, rows
+acted = {r["ab_group"]: r["n"] for r in rows if r["act"]}
+assert sum(acted.values()) == 2000, rows
+assert 140 <= acted["challenger"] <= 260, acted
+for r in rows:
+    assert r["act"] == (r["ab_group"] == r["model_pointer"]), r
+' "$out"
+
+capture_start
+# docs:start ab-show
+lakana model ab-test show gold.churn_model retention_jan --env dev
+# docs:end ab-show
+capture_end
+out=$(lakana --output json model ab-test show gold.churn_model retention_jan --env dev)
+python3 -c '
+import json, sys
+test = json.loads(sys.argv[1])
+assert (test["name"], test["status"], test["arms"]) == ("retention_jan", "running", {"challenger": 1000}), test
+sizes = {a["arm"]: a for a in test["sizes"]["arms"]}
+assert sorted(sizes) == ["challenger", "champion"], test
+assert {a["table"] for a in sizes.values()} == {"gold.churn_offer_scores"}, test
+assert sizes["challenger"]["entities"] + sizes["champion"]["entities"] == 2000, test
+assert 140 <= sizes["challenger"]["entities"] <= 260, test
+' "$out"
+
+capture_start
+# docs:start ab-result
+lakana sql "SELECT ab_group, rows, open, round(value, 3) AS churn_rate, round(difference, 3) AS difference, round(lower, 3) AS lower, round(upper, 3) AS upper, state FROM gold.churn_ab_result"
+# docs:end ab-result
+capture_end
+# The outcome table records only cancellations (455) and pauses (137): the other 1,408 customers
+# have no row, and count as "did not churn" in the result below, not as missing.
+out=$(lakana --output json sql "SELECT churned, count(*) AS n FROM gold.fact_churn_outcome GROUP BY ALL ORDER BY ALL")
+python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [{"churned": False, "n": 137}, {"churned": True, "n": 455}], sys.argv[1]' "$out"
+out=$(lakana --output json sql "SELECT * FROM gold.churn_ab_result")
+python3 -c '
+import json, sys
+rows = json.loads(sys.argv[1])
+assert [r["ab_group"] for r in rows] == ["champion", "challenger"], rows
+assert [r["state"] for r in rows] == ["ok", "ok"], rows
+assert sum(r["rows"] for r in rows) == 2000 and all(r["open"] == 0 and r["missing"] == 0 for r in rows), rows
+champion, challenger = rows
+assert champion["difference"] is None and challenger["difference"] is not None, rows
+assert challenger["lower"] < challenger["difference"] < challenger["upper"], rows
+# The page says the interval holds zero: the seeded outcomes do not depend on the group.
+assert challenger["lower"] < 0 < challenger["upper"], rows
+assert abs(challenger["difference"] - (challenger["value"] - champion["value"])) < 1e-12, rows
+' "$out"
+
+# The documented DuckDB expression gives every customer the group the run gave it.
+capture_start
+# docs:start ab-sql
+lakana sql "SELECT customer_id, ab_group, ('0x' || substr(sha256('lakana-ab-1' || chr(31) || 'gold.churn_model' || chr(31) || 'retention_jan' || chr(31) || CAST(customer_id AS VARCHAR)), 1, 16))::UBIGINT % 10000 AS bucket FROM gold.churn_offer_scores WHERE act ORDER BY customer_id LIMIT 5"
+# docs:end ab-sql
+capture_end
+out=$(lakana --output json sql "SELECT count(*) AS n, count(*) FILTER (WHERE (('0x' || substr(sha256('lakana-ab-1' || chr(31) || 'gold.churn_model' || chr(31) || 'retention_jan' || chr(31) || CAST(customer_id AS VARCHAR)), 1, 16))::UBIGINT % 10000 < 1000) = (ab_group = 'challenger')) AS agree FROM gold.churn_offer_scores WHERE act")
+python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [{"n": 2000, "agree": 2000}], sys.argv[1]' "$out"
+
+# Ending the test: remove it from lakana.yaml and deploy. The rows stay; the next run has no group.
+python3 - <<'PY'
+text = open("lakana.yaml").read()
+old = "      ab_tests:\n        gold.churn_model: {name: retention_jan, split: {challenger: 10%}}\n"
+assert text.count(old) == 1, text
+open("lakana.yaml", "w").write(text.replace(old, ""))
+PY
+capture_start
+# docs:start ab-end
+git commit -qam "End A/B test retention_jan"
+lakana deploy --env dev
+lakana model ab-test list gold.churn_model --env dev --status ended
+# docs:end ab-end
+capture_end
+grep -Fxq '  A/B test `retention_jan` of `gold.churn_model` ends: challenger 10%; about 10% of entities move from challenger back to the act pointer.' "$captured"
+out=$(lakana --output json model ab-test list gold.churn_model --env dev --status ended)
+python3 -c '
+import json, sys
+page = json.loads(sys.argv[1])
+assert [(t["name"], t["status"]) for t in page["items"]] == [("retention_jan", "ended")], page
+' "$out"
+lakana run --env dev --select gold.churn_offer_scores >/dev/null
+out=$(lakana --output json sql "SELECT ab_test, ab_group, act, count(*) AS n FROM gold.churn_offer_scores GROUP BY ALL ORDER BY ALL")
+python3 -c '
+import json, sys
+rows = json.loads(sys.argv[1])
+ended = [r for r in rows if r["ab_test"] is None]
+assert [(r["ab_group"], r["act"], r["n"]) for r in ended] == [(None, False, 2000), (None, True, 2000)], rows
+kept = [r for r in rows if r["ab_test"] == "retention_jan"]
+assert sum(r["n"] for r in kept) == 4000 and sum(r["n"] for r in kept if r["act"]) == 2000, rows
+' "$out"

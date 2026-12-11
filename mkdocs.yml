@@ -277,6 +277,7 @@ nav:
               - reference/sdk/data-classes.md
               - reference/sdk/assets.md
               - reference/sdk/evaluation.md
+              - reference/sdk/ab-compare.md
               - reference/sdk/ml.md
               - reference/sdk/ingest.md
               - reference/sdk/access.md
