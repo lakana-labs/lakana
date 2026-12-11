@@ -912,3 +912,23 @@ def test_an_outcome_set_read_is_judged_like_an_input() -> None:
         ("assets/gold/churn_judged.py", 5, bronze),
         ("assets/gold/churn_judged.py", 5, source),
     ]
+
+
+def test_a_table_an_outcome_set_reads_twice_gives_one_issue() -> None:
+    """A spine that is also the outcome table, or an input, is one read, judged once."""
+    asset = _python(
+        "gold.churn_judged",
+        'inputs={"raw": "bronze.events", "rows": lakana.outcome_set(spine="bronze.events", '
+        'outcome="bronze.events", within="30d", key=["customer_id"], time="at")}, '
+        'kind="wide", grain="One row per event.", key="none"',
+        "raw: DataFrame, rows: DataFrame",
+    )
+    assert _issues(asset) == [
+        (
+            "assets/gold/churn_judged.py",
+            5,
+            "`gold.churn_judged` reads `bronze.events` (input `raw`), which is in bronze, but "
+            "layers.gold.reads allows only silver and gold. Read the data from silver or gold "
+            "instead, or add bronze to layers.gold.reads in lakana.yaml",
+        )
+    ]

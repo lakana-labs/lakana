@@ -26,10 +26,11 @@ from lakana_core.projects.model import TargetInfo
 from lakana_core.projects.outcome_sets import (
     ResolvedOutcomeSet,
     SpineDefaults,
+    outcome_set_problem,
     prediction_defaults,
     resolve_outcome_sets,
 )
-from lakana_core.projects.project_config import ResolvedProjectConfig
+from lakana_core.projects.project_config import IDENTIFIER_MESSAGE, ResolvedProjectConfig
 
 __all__ = ["env"]  # the fixture, imported for the tests below
 
@@ -408,3 +409,12 @@ def test_a_prediction_table_without_a_split_gives_only_the_time(
     )
     assert issues == []
     assert resolved == {"gold.judged": (_JUDGED_SET,)}
+
+
+@pytest.mark.parametrize("argument", ["columns", "key"])
+def test_a_column_name_with_a_control_character_is_refused(argument: str) -> None:
+    """The deploy's copy of the check refuses it with the SDK's words."""
+    given = {argument: ["churned\u202e"]}
+    assert outcome_set_problem(spine="gold.s", outcome="gold.o", within="30d", **given) == (
+        f"{argument}= {IDENTIFIER_MESSAGE}"
+    )
