@@ -7918,7 +7918,7 @@ def test_0106_numbers_the_recordings_of_group_sizes(migrated_db: MigratedDb) -> 
         ("f" * 32, "2026-12-11 11:00:00"),
     ]
 
-    def indexes() -> dict[str, list[str | None]]:
+    def indexes() -> dict[str | None, list[str | None]]:
         return {
             i["name"]: i["column_names"] for i in inspect(engine).get_indexes("ml_ab_test_runs")
         }
