@@ -543,6 +543,8 @@ need it.
 | `model_pointer` | `string` | The pointer the version was read by; `null` for a pinned or latest version. |
 | `act` | `bool` | Whether the row is to be acted on: true for the `act=` pointer, a pin and the latest version; false for a shadow pointer. |
 | `scored_at` | `timestamp[us, UTC]` | The run's time: the time it was scheduled for, else when it started; the same for every row of the run. |
+| `ab_test` | `string` | Only with `split=`: the A/B test the run scored in ([Scoring in an A/B test](#scoring-in-an-ab-test)). |
+| `ab_group` | `string` | Only with `split=`: the pointer whose group the row's entity is in. |
 
 Each argument renames its column or, with `None`, leaves it out:
 `lakana.prediction_columns(version="scored_by", scored_at=None)`. `model=` names the model input
@@ -565,8 +567,8 @@ on. Both groups are scored by both versions, as in [shadow scoring](#shadow-scor
 prediction is acted on follows the group. Comparing the outcomes of the two groups later says
 whether acting on the challenger does better.
 
-A deploy checks and records a test as described here; scoring assets do not take part in one
-yet, and score as they did.
+A scoring asset takes part when its model input names the entity's key with `split=`
+([Scoring in an A/B test](#scoring-in-an-ab-test)); one that does not scores as it did.
 
 **Starting a test** is a commit and a deploy of the repository that trains the model, beside its
 [pointers](#pointers) and in one environment ([`models.ab_tests`](lakana-yaml.md#models)):
@@ -671,6 +673,92 @@ them cannot be restored, so nothing was rolled back. Deploy a commit that ends o
 test, or roll back to another version.``
 
 followed by the test's own message. Tests are never read from a manifest that a client sends.
+
+### Scoring in an A/B test
+
+A scoring asset takes part in a test by naming, on its model input, the columns that key an
+entity, beside the pointer it acts on and the columns Lakana adds:
+
+```python
+@asset(
+    inputs={
+        "model": lakana.model_input("gold.churn_model", act="champion", split=["customer_id"]),
+        "rows": lakana.scoring_set(spine="silver.customers", model="model"),
+    },
+    predictions=lakana.prediction_columns(),
+)
+def churn_scores(model: lakana.Model, rows: pl.DataFrame) -> pl.DataFrame:
+    x = rows.select(model.feature_names).to_numpy()
+    return rows.select("customer_id").with_columns(
+        churn_score=pl.Series(model.model.predict_proba(x)[:, 1])
+    )
+```
+
+`split=` names one to four key columns and needs `act=`, the pointer that every entity outside
+the test is acted on with. The function returns the key columns with its predictions, as it does
+anyway to say which row is whose. A run reads the test that stood when the run was created, so
+a deploy that starts, widens or ends a test while a run is under way changes the next run, never
+half of one; when no test stands, the asset scores as it would without `split=`.
+
+**Every row is scored by both versions**, as in [shadow scoring](#shadow-scoring): the act
+pointer's and the arm's, whether or not the arm is among the asset's `shadow=` pointers. Only
+`act` follows the group: for each entity it is true on the rows of the version of its group and
+false on the others, so each entity has exactly one set of rows to act on, and a forecast with
+several rows per entity keeps one group for all of them. The pointers the asset shadows besides
+are never acted on. The group comes from the key as described above, so a SQL query over the
+table can recompute it.
+
+**Two more columns** say which test and group each row belongs to; they are added only to an
+asset with `split=`, and only when `prediction_columns()` asks for them by name or by default
+(`test=None` or `group=None` keeps the default name; there is no way to leave them out while the
+asset splits):
+
+| Column | Type | What it holds |
+|---|---|---|
+| `ab_test` | `string` | The name of the test that stood when the run was created; `null` when none stood. |
+| `ab_group` | `string` | The pointer whose group the entity is in: the arm, or the act pointer; `null` when no test stood. |
+
+Both columns are on every row, the shadow rows too, so a comparison can join outcomes to the
+groups directly. They follow the rules of the other prediction columns: a column the function
+returns under one of these names is refused, and they can be renamed
+(`prediction_columns(test="experiment", group="arm")`).
+
+**The deploy checks the asset** as it does a shadow: `split=` without `act=`, more than four
+columns, a column named twice or a column Lakana adds are refused (``split= needs act=: name the
+pointer the entities outside the A/B test are acted on with, such as act="champion"``), and so is
+an asset with `split=` that does not keep its prediction columns (``input 'model' splits by
+['customer_id'], so its rows need the columns that say which version scored them and whether to
+act on them: add predictions=lakana.prediction_columns() and keep its version, pointer, act and
+scored_at columns``). An asset that acts on a pointer of a model with a standing test, without
+`split=`, is deployed with a warning: ``Input `model` acts on `champion` of `gold.churn_model`,
+where prod runs A/B test `retention_jan`; add split=[<key columns>] to take part.``
+
+**At run time** the rows of every pointer must carry each key column, of an integer, string,
+date or UUID type, without nulls; otherwise the run fails in phase `validate`, for example:
+
+``The rows of pointer `challenger` have no column `customer_id`, which split= names; return the
+key columns with the predictions.``
+
+``Column `customer_id` of the rows of pointer `champion` is double; split= reads keys of
+integers, strings, dates or UUIDs: cast the column, or split by another.``
+
+A run whose arm is not set as a pointer in its environment fails before it scores (``gold.churn_model
+has no pointer `challenger` in prod, which A/B test `retention_jan` scores its arm with; …``).
+So does a run of an asset whose act pointer is itself an arm of the test, which leaves the
+entities outside the test no other pointer to be acted on with; the test may have started after
+the asset was deployed, so this is found at run time, with `code_changed`:
+
+``gold.churn_scores acts on `challenger` of gold.churn_model, which is an arm of A/B test
+`retention_jan` in prod, so the entities outside the test have no other pointer to be acted on
+with; set act= on input 'model' to the pointer they are acted on with, such as act="champion",
+or remove split=``
+
+**Group sizes.** Each run that succeeds records, per group, how many distinct entities and how
+many rows it acted on, with the test, the run and the table. A run whose checks fail, and whose
+table is set back, records none. They are counts of the table's own act rows, so a query over
+the table gives the same numbers; what an entity did afterwards is for your own outcome tables to
+say ([Comparing versions](#comparing-versions)). To count each entity once, a run keeps the
+distinct keys it acted on in memory until it ends, also in batched mode.
 
 ## Comparing versions
 

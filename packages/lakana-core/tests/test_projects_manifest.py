@@ -17,6 +17,7 @@ from lakana_core.projects.asset_model import (
     ScoringSetDecl,
     TrainingSetDecl,
     deploy_hints,
+    predicted_split,
 )
 from lakana_core.projects.checks import GeneratedFrom, ParsedCheck, read_manifest_checks
 from lakana_core.projects.dag import build_graph
@@ -2411,3 +2412,82 @@ def test_a_pin_on_a_table_input_reads_as_none() -> None:
     assert entry_model_selectors(entry) is None
     assert entry_scoring_sets(entry) is None
     assert entry_input_kinds({**entry, "input_kinds": {"model": "view"}}) == {"model": "table"}
+
+
+def test_only_the_predicted_input_with_split_counts_as_split() -> None:
+    split = ModelSelector("model", act="champion", split=("customer_id",))
+    assert predicted_split(_scoring_asset(model_selectors=(split,))) is False
+    assert (
+        predicted_split(_scoring_asset(model_selectors=(split,), predictions=PredictionsDecl()))
+        is True
+    )
+    assert (
+        predicted_split(
+            _scoring_asset(model_selectors=(split,), predictions=PredictionsDecl(model="other"))
+        )
+        is False
+    )
+
+
+def test_manifest_records_split_and_parity_holds() -> None:
+    selector = ModelSelector("model", act="champion", split=("customer_id", "region"))
+    asset = _scoring_asset(model_selectors=(selector,), predictions=PredictionsDecl(group="arm"))
+    entry = build_manifest(
+        [asset],
+        build_graph([asset]),
+        ResolvedProjectConfig(),
+        models=frozenset({"gold.churn_model"}),
+        scoring_sets={"gold.scores": (_SCORE,)},
+    )["assets"][0]
+    assert entry["model_selectors"] == {
+        "model": _selector(shadow=[], split=["customer_id", "region"])
+    }
+    assert entry_model_selectors(entry) == {"model": selector}
+    # With split=, the test's columns are recorded under the names the run adds.
+    columns = _columns(test="ab_test", group="arm")
+    assert entry["predictions"] == {"model": "model", "columns": columns}
+    assert entry_predictions(entry) == (
+        True,
+        PredictionsDecl(test="ab_test", group="arm", model="model"),
+    )
+    # Without split= and without test=/group=, an entry keeps slice 4's shape.
+    plain = _scoring_asset(
+        model_selectors=(ModelSelector("model", act="champion"),), predictions=PredictionsDecl()
+    )
+    entry = build_manifest(
+        [plain],
+        build_graph([plain]),
+        ResolvedProjectConfig(),
+        models=frozenset({"gold.churn_model"}),
+        scoring_sets={"gold.scores": (_SCORE,)},
+    )["assets"][0]
+    assert entry["model_selectors"] == {"model": _selector(shadow=[])}
+    assert entry["predictions"]["columns"] == _columns()
+
+
+@pytest.mark.parametrize(
+    "split",
+    [[], "customer_id", [""], [3], ["a", "a"], ["a", "b", "c", "d", "e"], None],
+    ids=repr,
+)
+def test_a_malformed_split_reads_as_none(split: object) -> None:
+    stored = _selector(split=split)
+    assert entry_model_selectors({**_scoring_entry(), "model_selectors": {"model": stored}}) is None
+    no_act = _selector(act=None, shadow=[], version=3, split=["customer_id"])
+    entry = {**_scoring_entry(), "model_selectors": {"model": no_act}}
+    assert entry_model_selectors(entry) is None
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [
+        _columns(test="ab_test"),
+        _columns(test="ab_test", group="act"),
+        _columns(test="", group="ab_group"),
+        _columns(test=None, group=None),
+    ],
+    ids=repr,
+)
+def test_malformed_test_columns_do_not_read(columns: dict[str, object]) -> None:
+    tampered = {"model": "model", "columns": columns}
+    assert entry_predictions({**_scoring_entry(), "predictions": tampered}) == (False, None)

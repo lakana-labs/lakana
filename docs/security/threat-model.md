@@ -380,6 +380,10 @@ could reach a model's tables of params and metrics.
 - **An A/B test's groups are public.** The assignment is a hash of the entity's key, the model
   and the test's name, with no secret: anyone who knows them can tell an entity's group. A test
   measures; it does not hide who is treated differently.
+- **A scoring task labels its own rows.** Which group an entity is in, whether its row is acted
+  on, and the group sizes a run reports are computed in the task process, from the test the
+  worker hands it. A task's code could write other values, as it could write any prediction;
+  the sizes are counts of the table's own rows, so a query over the table checks them.
 - **Undeploying the training repository removes its pointers**, and a consumer that reads one by
   name fails until a deploy sets it again; `lakana undeploy` names them before it asks.
 - **A pointed version is kept beyond `keep_versions`.** Storage grows by one version per pointer

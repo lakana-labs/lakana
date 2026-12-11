@@ -119,7 +119,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, TextIO, cast
 
 import pyarrow as pa
 
-from lakana import _usage, context
+from lakana import _ab, _usage, context
 from lakana._arrow import (
     cast_timestamp_ns_columns_to_us,
     normalize_view_columns,
@@ -720,6 +720,31 @@ class PredictionsRead:
 
 
 @dataclass(frozen=True)
+class SplitRead:
+    """The A/B test a split model input takes part in, as the worker resolved it.
+
+    Parameters
+    ----------
+    test
+        The test's name.
+    salt_model
+        The model's dotted name, lower case: with `test`, the assignment's salt.
+    arms
+        Each arm's pointer → its share in basis points; each a pointer the input scores.
+    key
+        The key columns of the rows the function returns, which the hash reads.
+    default
+        The arm of every entity no arm holds: the input's acted-on pointer.
+    """
+
+    test: str
+    salt_model: str
+    arms: dict[str, int]
+    key: tuple[str, ...]
+    default: str
+
+
+@dataclass(frozen=True)
 class TaskDescription:
     """What the worker tells the harness on stdin.
 
@@ -814,6 +839,9 @@ class TaskDescription:
         first; only a version 7 document has any.
     predictions
         The columns Lakana adds to the rows; only a version 7 document has them.
+    split
+        The model input the rows come from to the A/B test it splits by; only a version 7
+        document has one, and only while a test stood when the run was created.
     """
 
     server_url: str
@@ -851,6 +879,7 @@ class TaskDescription:
     load_pickle: tuple[str, ...] = ()
     models: dict[str, tuple[PointedVersion, ...]] = field(default_factory=dict)
     predictions: PredictionsRead | None = None
+    split: dict[str, SplitRead] = field(default_factory=dict)
 
 
 def _text(document: dict[str, object], key: str) -> str:
@@ -1504,7 +1533,18 @@ _PREDICTIONS_SHAPE = (
     '{"version" | "pointer" | "act" | "scored_at": str}, "scored_at": <an ISO time with its '
     "zone>}"
 )
-_PREDICTION_ROLES = frozenset({"version", "pointer", "act", "scored_at"})
+_PREDICTION_ROLES = frozenset({"version", "pointer", "act", "scored_at", "test", "group"})
+_SPLIT_SHAPE = (
+    'task description: split must map the predicted model input to {"test": <a test name>, '
+    '"salt_model": str, "arms": {<a shadowed pointer>: <basis points from 1 to 5000>, ...}, '
+    '"key": [<1 to 4 distinct column names>]}'
+)
+_TEST_NAME = re.compile(r"\A[a-z][a-z0-9_]{0,62}\Z")
+"""A test's name, as `lakana.yaml` accepts it."""
+_MAX_ARM_SHARE = 5000
+"""The largest share of one arm, in basis points."""
+_MAX_KEY_COLUMNS = 4
+"""The most key columns a split reads."""
 
 
 def _scoring_set_versions(raw: object, model: str) -> dict[int, ScoringSetRead]:
@@ -1706,6 +1746,78 @@ def _predictions(document: dict[str, object], kinds: dict[str, str]) -> Predicti
     return PredictionsRead(model, dict(columns), at.astimezone(dt.UTC))
 
 
+def _split(
+    document: dict[str, object],
+    models: dict[str, tuple[PointedVersion, ...]],
+    predictions: PredictionsRead | None,
+) -> dict[str, SplitRead]:
+    """Read the ``split`` of a version 7 document.
+
+    Parameters
+    ----------
+    document
+        The decoded description.
+    models
+        The pointed model inputs.
+    predictions
+        Its `predictions`.
+
+    Returns
+    -------
+    dict
+        The predicted model input to its test; empty without the key.
+
+    Raises
+    ------
+    ValueError
+        If another version carries it, or it is not exactly the model input `predictions`
+        names, with pointers, to a test name, a non-empty model name, 1 to 16 arms (each a
+        pointer the input scores but does not act on, from 1 to 5000 basis points, at most
+        10000 in all) and 1 to 4 distinct column names.
+    """
+    if "split" not in document:
+        return {}
+    if document["version"] != MODEL_DESCRIPTION_VERSION:
+        raise ValueError("task description: split is for a version 7 document only")
+    raw = document["split"]
+    if (
+        not isinstance(raw, dict)
+        or predictions is None
+        or set(raw) != {predictions.model}
+        or predictions.model not in models
+    ):
+        raise ValueError(_SPLIT_SHAPE)
+    parameter = predictions.model
+    plan = raw[parameter]
+    if not isinstance(plan, dict) or set(plan) != {"test", "salt_model", "arms", "key"}:
+        raise ValueError(_SPLIT_SHAPE)
+    test, model, arms, key = plan["test"], plan["salt_model"], plan["arms"], plan["key"]
+    act, *others = models[parameter]
+    scored = {item.pointer for item in others}
+    if (
+        not isinstance(test, str)
+        or _TEST_NAME.match(test) is None
+        or not isinstance(model, str)
+        or not model
+        or not isinstance(arms, dict)
+        or not 1 <= len(arms) <= MAX_SHADOWS + 1
+        or not all(
+            pointer in scored
+            and not isinstance(share, bool)
+            and isinstance(share, int)
+            and 1 <= share <= _MAX_ARM_SHARE
+            for pointer, share in arms.items()
+        )
+        or sum(arms.values()) > _ab.BUCKETS
+        or not isinstance(key, list)
+        or not 1 <= len(key) <= _MAX_KEY_COLUMNS
+        or not all(isinstance(column, str) and column and not _unsafe(column) for column in key)
+        or len(set(key)) != len(key)
+    ):
+        raise ValueError(_SPLIT_SHAPE)
+    return {parameter: SplitRead(test, model, dict(arms), tuple(key), act.pointer)}
+
+
 def _batches(
     document: dict[str, object],
     kinds: dict[str, str],
@@ -1831,6 +1943,7 @@ def parse_description(text: str) -> TaskDescription:
     scoring_sets = _scoring_sets(document, kinds, training_sets)
     models = _models(document, kinds, versions)
     _check_scoring_versions(scoring_sets, models)
+    predictions = _predictions(document, kinds)
     batched, yields = _batches(document, kinds, {**training_sets, **scoring_sets}, writes.write)
     evolve_schema = document.get("evolve_schema", False)
     if not isinstance(evolve_schema, bool):
@@ -1870,7 +1983,8 @@ def parse_description(text: str) -> TaskDescription:
         scoring_sets=scoring_sets,
         load_pickle=_load_pickle(document),
         models=models,
-        predictions=_predictions(document, kinds),
+        predictions=predictions,
+        split=_split(document, models, predictions),
     )
 
 
@@ -3308,6 +3422,7 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
                 continue
             with _Phase("inputs"):
                 values[parameter] = _read_scoring_set(client, description, parameter, decimals, log)
+        tally = _tally(description)
         if description.predictions is not None:
             calls = _calls(description, description.predictions)
             loaded: dict[int, Model] = {}
@@ -3327,14 +3442,16 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
             ]
             if description.yields:
                 # Inside the workspace: the generator may still read an artifact input's files.
-                return _upload_batches(
+                written = _upload_batches(
                     client,
                     description,
                     _scored_batches(function, description, calls, each),
                     {f"{n}:{k}": v for n, called in enumerate(each) for k, v in called.items()},
                     predicted=True,
+                    tally=tally,
                 )
-            scored = _scored_frames(function, description, calls, each)
+                return _sized(written, tally)
+            scored = _scored_frames(function, description, calls, each, tally)
             result = None
         else:
             scored = None
@@ -3383,7 +3500,7 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
         if description.write == "history":
             _check_history_rows(arrow, description.key, description.table, description.valid_from)
     with _Phase("upload"):
-        return _upload(client, description, arrow)
+        return _sized(_upload(client, description, arrow), tally)
 
 
 PREDICTION_COLUMN_CLASH = (
@@ -3397,6 +3514,154 @@ POINTER_SCHEMAS = (
     "pointer `{first}`: {difference}; return the same columns for every pointer"
 )
 """Frames of two pointers that cannot be stacked into one table (phase ``validate``)."""
+AB_KEY_MISSING = (
+    "The rows of pointer `{pointer}` have no column `{column}`, which split= names; return the "
+    "key columns with the predictions."
+)
+"""Rows without a key column ``split=`` names (ab_key_missing, phase ``validate``)."""
+AB_KEY_TYPE = (
+    "Column `{column}` of the rows of pointer `{pointer}` is {type}; split= reads keys of "
+    "integers, strings, dates or UUIDs: cast the column, or split by another."
+)
+"""A key column of another type (ab_key_type, phase ``validate``)."""
+AB_KEY_NULL = (
+    "Column `{column}` of the rows of pointer `{pointer}` holds a null; every row needs a key "
+    "to get an arm: drop those rows or fill the key."
+)
+"""A key column with a null (ab_key_null, phase ``validate``)."""
+
+
+_ARM_CACHE = 100_000
+"""How many keys' arms `_AbTally` remembers before it forgets them all: a cache, so a batched
+run's memory does not grow with the arms of every key it has seen."""
+
+
+class _AbTally:
+    """Assign rows to the arms of a split's test, and count the acted-on rows of each arm.
+
+    A key's arm is remembered while the cache holds fewer than `_ARM_CACHE` keys, so the calls
+    and horizons of one batch hash it once. The distinct keys acted on in each arm are kept for
+    the whole run: the sizes count each entity once, whatever batch it comes in.
+
+    Parameters
+    ----------
+    split
+        The test.
+    """
+
+    def __init__(self, split: SplitRead) -> None:
+        self.split = split
+        self._arm: dict[tuple[object, ...], str] = {}
+        arms = sorted({*split.arms, split.default})
+        self._entities: dict[str, set[tuple[object, ...]]] = {arm: set() for arm in arms}
+        self._rows: dict[str, int] = dict.fromkeys(arms, 0)
+
+    def arms(self, arrow: pa.Table, pointer: str) -> list[str]:
+        """Assign each row of one call to its arm, and count the rows it acts on.
+
+        Parameters
+        ----------
+        arrow
+            The call's rows, converted.
+        pointer
+            The call's pointer: its rows in its own arm are acted on.
+
+        Returns
+        -------
+        list of str
+            Each row's arm.
+
+        Raises
+        ------
+        InvalidResult
+            For a key column the rows do not have (`AB_KEY_MISSING`), of another type than
+            integer, string, date or UUID (`AB_KEY_TYPE`), or with a null (`AB_KEY_NULL`).
+        """
+        for column in self.split.key:
+            said = {"pointer": shown(pointer), "column": shown(column)}
+            if column not in arrow.column_names:
+                raise InvalidResult(AB_KEY_MISSING.format(**said))
+            field = arrow.schema.field(column)
+            kind = field.type
+            if not (
+                pa.types.is_integer(kind)
+                or pa.types.is_string(kind)
+                or pa.types.is_large_string(kind)
+                or pa.types.is_date(kind)
+                or isinstance(kind, pa.UuidType)
+            ):
+                raise InvalidResult(AB_KEY_TYPE.format(**said, type=_type_name(field)))
+            if arrow.column(column).null_count:
+                raise InvalidResult(AB_KEY_NULL.format(**said))
+        keys = list(zip(*(arrow.column(c).to_pylist() for c in self.split.key), strict=True))
+        found: list[str] = []
+        for key in keys:
+            arm = self._arm.get(key)
+            if arm is None:
+                if len(self._arm) >= _ARM_CACHE:
+                    self._arm.clear()
+                bucket = _ab.bucket(self.split.salt_model, self.split.test, key)
+                arm = self._arm[key] = _ab.arm_of(bucket, self.split.arms, self.split.default)
+            found.append(arm)
+            if arm == pointer:
+                self._entities[arm].add(key)
+                self._rows[arm] += 1
+        return found
+
+    def record(self) -> dict[str, object]:
+        """Report the sizes of the arms, for the result record.
+
+        Returns
+        -------
+        dict
+            ``{"test", "arms": [{"arm", "entities", "rows"}, ...]}``, every arm (the default
+            one too) in name order: the distinct keys and the rows acted on in it.
+        """
+        return {
+            "test": self.split.test,
+            "arms": [
+                {"arm": arm, "entities": len(self._entities[arm]), "rows": self._rows[arm]}
+                for arm in self._rows
+            ],
+        }
+
+
+def _tally(description: TaskDescription) -> _AbTally | None:
+    """Start counting a split run's arms.
+
+    Parameters
+    ----------
+    description
+        The task description.
+
+    Returns
+    -------
+    _AbTally or None
+        For the model input the rows come from, when it splits by a test; `None` otherwise.
+    """
+    predictions = description.predictions
+    split = None if predictions is None else description.split.get(predictions.model)
+    return None if split is None else _AbTally(split)
+
+
+def _sized(record: dict[str, object], tally: _AbTally | None) -> dict[str, object]:
+    """Add the arms' sizes to a result record that wrote rows.
+
+    Parameters
+    ----------
+    record
+        The ``succeeded`` record.
+    tally
+        The run's tally; `None` for a run that splits by no test.
+
+    Returns
+    -------
+    dict
+        `record`, with ``ab_sizes`` when the run split and committed a snapshot.
+    """
+    if tally is None or record.get("snapshot_id") is None:
+        return record
+    return {**record, "ab_sizes": tally.record()}
 
 
 @dataclass(frozen=True)
@@ -3543,7 +3808,12 @@ def _call_values(
     return values
 
 
-def _with_columns(arrow: pa.Table, call: _Call, predictions: PredictionsRead) -> pa.Table:
+def _with_columns(
+    arrow: pa.Table,
+    call: _Call,
+    predictions: PredictionsRead,
+    tally: _AbTally | None = None,
+) -> pa.Table:
     """Add Lakana's columns to the rows of one call.
 
     Parameters
@@ -3554,18 +3824,23 @@ def _with_columns(arrow: pa.Table, call: _Call, predictions: PredictionsRead) ->
         The call they came from.
     predictions
         Which columns to add, and their names.
+    tally
+        The run's A/B test, when the rows' model input splits by one: each row gets its
+        entity's arm and is acted on when the call's pointer is that arm.
 
     Returns
     -------
     pa.Table
-        The rows with the columns, in the order version, pointer, act, scoring time: the version
-        as ``int32``, the pointer as a string (null without one), act as a boolean and the
-        scoring time as a timestamp in UTC.
+        The rows with the columns, in the order version, pointer, act, scoring time, test,
+        group: the version as ``int32``, the pointer as a string (null without one), act as a
+        boolean, the scoring time as a timestamp in UTC, and the test and the arm as strings
+        (null without a test).
 
     Raises
     ------
     InvalidResult
-        For a returned column named like one of them (`PREDICTION_COLUMN_CLASH`).
+        For a returned column named like one of them (`PREDICTION_COLUMN_CLASH`), and the
+        refusals of `_AbTally.arms`.
     """
     # DuckDB folds names to one case: `ACT` would stand for Lakana's `act` in every query.
     returned = {name.casefold(): name for name in arrow.column_names}
@@ -3575,13 +3850,21 @@ def _with_columns(arrow: pa.Table, call: _Call, predictions: PredictionsRead) ->
                 PREDICTION_COLUMN_CLASH.format(column=shown(returned[column.casefold()]), role=role)
             )
     rows = arrow.num_rows
+    if tally is not None and call.pointer is not None:
+        arms: list[str | None] = list(tally.arms(arrow, call.pointer))
+        acts = [arm == call.pointer for arm in arms]
+        test: str | None = tally.split.test
+    else:
+        arms, acts, test = [None] * rows, [call.act] * rows, None
     added = {
         "version": pa.array([call.version] * rows, pa.int32()),
         "pointer": pa.array([call.pointer] * rows, pa.string()),
-        "act": pa.array([call.act] * rows, pa.bool_()),
+        "act": pa.array(acts, pa.bool_()),
         "scored_at": pa.array([predictions.scored_at] * rows, pa.timestamp("us", tz="UTC")),
+        "test": pa.array([test] * rows, pa.string()),
+        "group": pa.array(arms, pa.string()),
     }
-    for role in ("version", "pointer", "act", "scored_at"):
+    for role in ("version", "pointer", "act", "scored_at", "test", "group"):
         if role in predictions.columns:
             arrow = arrow.append_column(predictions.columns[role], added[role])
     return arrow
@@ -3592,6 +3875,7 @@ def _scored_frames(
     description: TaskDescription,
     calls: list[_Call],
     each: list[dict[str, object]],
+    tally: _AbTally | None = None,
 ) -> list[tuple[_Call, pa.Table]]:
     """Call the function once per pointer and add Lakana's columns to each result.
 
@@ -3605,6 +3889,8 @@ def _scored_frames(
         The calls (`_calls`).
     each
         Each call's arguments (`_call_values`).
+    tally
+        The run's A/B test, when it splits by one.
 
     Returns
     -------
@@ -3629,7 +3915,7 @@ def _scored_frames(
     with _Phase("validate"):
         for call, result in kept:
             arrow = _to_arrow(result, columns_optional=description.write != "replace")
-            scored.append((call, _with_columns(arrow, call, predictions)))
+            scored.append((call, _with_columns(arrow, call, predictions, tally)))
     return scored
 
 
@@ -3917,6 +4203,7 @@ def _upload_batches(
     values: dict[str, object],
     *,
     predicted: bool = False,
+    tally: _AbTally | None = None,
 ) -> dict[str, object]:
     """Send each batch the function yields, as it comes, and commit them as one snapshot.
 
@@ -3934,6 +4221,8 @@ def _upload_batches(
         Whether `result` yields ``(call, batch)`` pairs of a function called once per pointer
         (`_scored_batches`): each batch gets Lakana's columns, a batch of a later pointer
         without rows is left out, and one whose columns differ names both pointers.
+    tally
+        The run's A/B test, when `predicted` rows split by one; it counts across batches.
 
     Returns
     -------
@@ -3974,6 +4263,7 @@ def _upload_batches(
                         _to_arrow(value, columns_optional=True),
                         call,
                         cast("PredictionsRead", description.predictions),
+                        tally,
                     )
                     if first is not None and first_call is not None and call != first_call:
                         difference = _schema_difference(converted, first)

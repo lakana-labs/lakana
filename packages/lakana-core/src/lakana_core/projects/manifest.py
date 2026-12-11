@@ -27,6 +27,7 @@ from lakana_core.projects.asset_model import (
     ResolvedReference,
     key_columns,
     normalized_write,
+    predicted_split,
     stores_artifact,
     tracking_names,
 )
@@ -115,12 +116,13 @@ its `pointers` and `ab_tests` only when set, each A/B share written as in `lakan
 ``"10%"``) and a `checks` list. A Python asset that reads a model is version 17 too: its
 `input_kinds` say ``model`` for the model input (read with `entry_input_kinds`), one written with
 ``@`` or `lakana.model_input` is in `model_selectors` (``{"<parameter>": {"act", "version",
-"shadow"}}``, read with `entry_model_selectors`, which still reads the `model_pins` of a manifest
-written before them as versions), a scoring set is in `scoring_sets` (``{"<parameter>": {"spine",
-"time", "model", "features"}}``, read with `entry_scoring_sets`; its features are the producer's
-training set's, and an optional `pointed` lists the other recorded tables of every version a pointer
-of the model names), and the columns Lakana adds to its rows in `predictions` (``{"model":
-"<parameter>", "columns": {"version", "pointer", "act", "scored_at"}}``, read with
+"shadow"}}``, and ``split`` only for one that splits, read with `entry_model_selectors`, which
+still reads the `model_pins` of a manifest written before them as versions), a scoring set is in
+`scoring_sets` (``{"<parameter>": {"spine", "time", "model", "features"}}``, read with
+`entry_scoring_sets`; its features are the producer's training set's, and an optional `pointed`
+lists the other recorded tables of every version a pointer of the model names), and the columns
+Lakana adds to its rows in `predictions` (``{"model": "<parameter>", "columns": {"version",
+"pointer", "act", "scored_at"}}``, and ``test`` and ``group`` only when added, read with
 `entry_predictions`). An asset that declares `drift:` is version 17 as well (`DRIFT_VERSION`): its
 entry carries `drift` (``{"columns": [...] | "all", "reference", "threshold", "every", "by"}``, read
 with `lakana_core.projects.drift.entry_drift_config`).
@@ -399,6 +401,8 @@ def _entry(
                     "act": selector.act,
                     "version": selector.version,
                     "shadow": list(selector.shadow),
+                    # only when set, so an entry without a split keeps its shape
+                    **({"split": list(selector.split)} if selector.split else {}),
                 }
                 for selector in asset.model_selectors
             }
@@ -462,21 +466,24 @@ def _predictions_entry(asset: ParsedAsset, models: frozenset[str]) -> dict[str, 
     dict
         ``{"model": <parameter>, "columns": {"version", "pointer", "act", "scored_at"}}``: the
         parameter `prediction_columns(model=...)` names, else the asset's one model input
-        (the deploy refuses an asset with none or several).
+        (the deploy refuses an asset with none or several). The columns gain ``test`` and
+        ``group`` under the names a run adds them by when either is added (`PredictionsDecl.names`
+        with the model input's ``split=``).
     """
     declared = cast("PredictionsDecl", asset.predictions)
     model = declared.model or next(
         (parameter for parameter, table in asset.inputs if table in models), None
     )
-    return {
-        "model": model,
-        "columns": {
-            "version": declared.version,
-            "pointer": declared.pointer,
-            "act": declared.act,
-            "scored_at": declared.scored_at,
-        },
+    columns: dict[str, str | None] = {
+        "version": declared.version,
+        "pointer": declared.pointer,
+        "act": declared.act,
+        "scored_at": declared.scored_at,
     }
+    added = declared.names(split=predicted_split(asset))
+    if "test" in added or "group" in added:
+        columns.update({"test": added.get("test"), "group": added.get("group")})
+    return {"model": model, "columns": columns}
 
 
 def _feature_entries(features: Sequence[FeatureJoin]) -> list[dict[str, Any]]:
@@ -1657,7 +1664,9 @@ def entry_training_sets(entry: object) -> dict[str, ResolvedTrainingSet] | None:
 
 
 _SELECTOR_KEYS = frozenset({"act", "version", "shadow"})
+_SPLIT_SELECTOR_KEYS = _SELECTOR_KEYS | {"split"}
 _MAX_SHADOWS = 15
+_MAX_SPLIT_COLUMNS = 4
 
 
 def _pointer_name(value: object) -> bool:
@@ -1680,6 +1689,30 @@ def _pointer_name(value: object) -> bool:
     )
 
 
+def _stored_split(act: object, split: object) -> bool:
+    """Say whether a stored selector's ``split`` reads.
+
+    Parameters
+    ----------
+    act
+        The selector's stored ``act``; untrusted.
+    split
+        Its stored ``split``; untrusted.
+
+    Returns
+    -------
+    bool
+        True for 1 to 4 distinct non-empty column names on a selector with `act`.
+    """
+    return (
+        act is not None
+        and isinstance(split, list)
+        and 1 <= len(split) <= _MAX_SPLIT_COLUMNS
+        and all(isinstance(column, str) and column for column in split)
+        and len(set(split)) == len(split)
+    )
+
+
 def _stored_selector(parameter: str, raw: object) -> ModelSelector | None:
     """Read one stored model selector.
 
@@ -1695,9 +1728,13 @@ def _stored_selector(parameter: str, raw: object) -> ModelSelector | None:
     ModelSelector or None
         The selector; `None` unless `raw` is exactly ``{"act", "version", "shadow"}`` with a
         pointer name or null, a version from 1 to 2147483647 or null (not both set), and a list
-        of at most 15 distinct pointer names other than `act`, empty without `act`.
+        of at most 15 distinct pointer names other than `act`, empty without `act`; and, with
+        `act`, perhaps ``split``: 1 to 4 distinct column names.
     """
-    if not isinstance(raw, dict) or raw.keys() != _SELECTOR_KEYS:
+    if not isinstance(raw, dict) or raw.keys() not in (_SELECTOR_KEYS, _SPLIT_SELECTOR_KEYS):
+        return None
+    split = raw.get("split", [])
+    if "split" in raw and not _stored_split(raw["act"], split):
         return None
     act, version, shadow = raw["act"], raw["version"], raw["shadow"]
     if act is not None and not _pointer_name(act):
@@ -1716,7 +1753,9 @@ def _stored_selector(parameter: str, raw: object) -> ModelSelector | None:
         return None
     if len({act, *shadow}) != len(shadow) + 1:
         return None
-    return ModelSelector(parameter, act=act, version=version, shadow=tuple(shadow))
+    return ModelSelector(
+        parameter, act=act, version=version, shadow=tuple(shadow), split=tuple(split)
+    )
 
 
 def entry_model_selectors(entry: object) -> dict[str, ModelSelector] | None:
@@ -1771,6 +1810,7 @@ def entry_model_selectors(entry: object) -> dict[str, ModelSelector] | None:
 
 _PREDICTIONS_KEYS = frozenset({"model", "columns"})
 _PREDICTION_ROLES = frozenset({"version", "pointer", "act", "scored_at"})
+_TEST_PREDICTION_ROLES = _PREDICTION_ROLES | {"test", "group"}
 
 
 def entry_predictions(entry: object) -> tuple[bool, PredictionsDecl | None]:
@@ -1786,8 +1826,9 @@ def entry_predictions(entry: object) -> tuple[bool, PredictionsDecl | None]:
     tuple
         Whether the entry reads, and its columns (`None` without the key, or when it does not
         read). The key reads only as exactly ``{"model", "columns"}`` with a model input of the
-        entry and ``version``, ``pointer``, ``act`` and ``scored_at`` each a non-empty string
-        or null, distinct and not all null.
+        entry and ``version``, ``pointer``, ``act`` and ``scored_at`` (and perhaps both ``test``
+        and ``group``, not both null) each a non-empty string or null, distinct and not all
+        null.
     """
     if not isinstance(entry, Mapping) or "predictions" not in entry:
         return True, None
@@ -1797,7 +1838,12 @@ def entry_predictions(entry: object) -> tuple[bool, PredictionsDecl | None]:
     model, columns = raw["model"], raw["columns"]
     if not isinstance(model, str) or entry_input_kinds(entry).get(model) != "model":
         return False, None
-    if not isinstance(columns, dict) or columns.keys() != _PREDICTION_ROLES:
+    if not isinstance(columns, dict) or columns.keys() not in (
+        _PREDICTION_ROLES,
+        _TEST_PREDICTION_ROLES,
+    ):
+        return False, None
+    if columns.keys() == _TEST_PREDICTION_ROLES and columns["test"] is columns["group"] is None:
         return False, None
     named = [name for name in columns.values() if name is not None]
     if not named or not all(isinstance(name, str) and name for name in named):
@@ -1809,6 +1855,8 @@ def entry_predictions(entry: object) -> tuple[bool, PredictionsDecl | None]:
         pointer=columns["pointer"],
         act=columns["act"],
         scored_at=columns["scored_at"],
+        test=columns.get("test"),
+        group=columns.get("group"),
         model=model,
     )
 
