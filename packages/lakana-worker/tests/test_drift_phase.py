@@ -232,6 +232,34 @@ def test_a_pass_that_fails_still_hands_its_markers_on(
         assert marker.state == "due"
 
 
+def test_a_name_that_cannot_be_cleared_only_logs(caplog: pytest.LogCaptureFixture) -> None:
+    """Clearing `drift_worker` never raises: the run's reader stops waiting with the heartbeat."""
+
+    class _Gone:
+        """A session whose database went away."""
+
+        def rollback(self) -> None:
+            """Roll back nothing."""
+
+        def execute(self, *_args: object) -> None:
+            """Fail as a database that went away.
+
+            Parameters
+            ----------
+            *_args
+                Ignored.
+
+            Raises
+            ------
+            RuntimeError
+                Always.
+            """
+            raise RuntimeError("gone")
+
+    drift_phase._hand_on(_Gone(), uuid.uuid4())  # ty: ignore[invalid-argument-type]
+    assert "could not be marked as done with its drift profiles (RuntimeError)" in caplog.text
+
+
 def test_profiling_own_markers_never_raises(
     world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
