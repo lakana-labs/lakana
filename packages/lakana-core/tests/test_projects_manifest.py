@@ -17,6 +17,7 @@ from lakana_core.projects.asset_model import (
     ScoringSetDecl,
     TrainingSetDecl,
     deploy_hints,
+    predicted_split,
 )
 from lakana_core.projects.checks import GeneratedFrom, ParsedCheck, read_manifest_checks
 from lakana_core.projects.dag import build_graph
@@ -2411,6 +2412,21 @@ def test_a_pin_on_a_table_input_reads_as_none() -> None:
     assert entry_model_selectors(entry) is None
     assert entry_scoring_sets(entry) is None
     assert entry_input_kinds({**entry, "input_kinds": {"model": "view"}}) == {"model": "table"}
+
+
+def test_only_the_predicted_input_with_split_counts_as_split() -> None:
+    split = ModelSelector("model", act="champion", split=("customer_id",))
+    assert predicted_split(_scoring_asset(model_selectors=(split,))) is False
+    assert (
+        predicted_split(_scoring_asset(model_selectors=(split,), predictions=PredictionsDecl()))
+        is True
+    )
+    assert (
+        predicted_split(
+            _scoring_asset(model_selectors=(split,), predictions=PredictionsDecl(model="other"))
+        )
+        is False
+    )
 
 
 def test_manifest_records_split_and_parity_holds() -> None:
