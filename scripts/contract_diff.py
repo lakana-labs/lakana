@@ -18,7 +18,8 @@ may stop working or do something else:
 - a parameter, option, setting or key that becomes required, or a new one that is required
   (a new key of a project file only when the place above it existed);
 - a changed default, except an object default that only gains keys (every earlier key keeps
-  its value), which is additive;
+  its value), which is additive; values are compared as JSON, so ``1``, ``true`` and ``1.0``
+  differ, at any depth;
 - a narrower value: an allowed value removed, a list of allowed values where any value was
   allowed, a JSON type removed, a new or tighter bound or pattern, a setting of another type;
 - a setting no longer read by a component, or under an old name it was read by;
@@ -111,6 +112,31 @@ def _shown(value: object) -> str:
     return value if isinstance(value, str) else json.dumps(value)
 
 
+def _same(base: object, head: object) -> bool:
+    """Compare two JSON values, their types included.
+
+    Parameters
+    ----------
+    base
+        A value from a snapshot.
+    head
+        Another.
+
+    Returns
+    -------
+    bool
+        Whether they are the same JSON value: Python's ``1 == True == 1.0`` is not, here, at any
+        depth of a list or an object.
+    """
+    if type(base) is not type(head):
+        return False
+    if isinstance(base, dict) and isinstance(head, dict):
+        return base.keys() == head.keys() and all(_same(base[k], head[k]) for k in base)
+    if isinstance(base, list) and isinstance(head, list):
+        return len(base) == len(head) and all(map(_same, base, head))
+    return base == head
+
+
 def _gained_keys(base: object, head: object, prefix: str = "") -> list[str] | None:
     """Name the keys an object default gained, when gaining keys is all that changed.
 
@@ -136,7 +162,7 @@ def _gained_keys(base: object, head: object, prefix: str = "") -> list[str] | No
     for key, value in base.items():
         if key not in head:
             return None
-        if head[key] == value:
+        if _same(head[key], value):
             continue
         inner = _gained_keys(value, head[key], f"{prefix}{key}.")
         if not inner:
@@ -181,10 +207,10 @@ class _Diff:
             The later list.
         """
         for value in base:
-            if value not in head:
+            if not any(_same(value, other) for other in head):
                 self.add(True, where, f"{label} `{_shown(value)}` removed")
         for value in head:
-            if value not in base:
+            if not any(_same(value, other) for other in base):
                 self.add(False, where, f"{label} `{_shown(value)}` added")
 
     def values(self, where: str, base: Item, head: Item) -> None:
@@ -204,7 +230,7 @@ class _Diff:
             self.add(True, where, "now required")
         elif was and not now:
             self.add(False, where, "now optional")
-        if not now and not was and base.get("default") != head.get("default"):
+        if not now and not was and not _same(base.get("default"), head.get("default")):
             old, new = base.get("default"), head.get("default")
             gained = _gained_keys(old, new)
             if gained:

@@ -215,6 +215,50 @@ def test_an_object_default_that_loses_or_changes_a_key_is_breaking(
     assert "is now" in breaking[0]
 
 
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (1, True),
+        (1, 1.0),
+        (0, False),
+        (True, 1.0),
+        ([1], [True]),
+        ({"a": 1}, {"a": True}),
+        ({"a": {"x": 0}}, {"a": {"x": False}}),
+    ],
+)
+def test_a_default_that_changes_its_json_type_is_breaking(old: object, new: object) -> None:
+    """``1``, ``true`` and ``1.0`` are equal in Python but not in JSON, nested too (#1056)."""
+    before = {"type": ["object", "integer", "array"], "required": False, "default": old}
+    breaking = _breaking({"k": before}, {"k": {**before, "default": new}}, "project-files")
+    assert breaking == [f"k: default {json.dumps(old)} is now {json.dumps(new)}"]
+    param = _f(_p("a", required=False, default=old))
+    assert _breaking({"f": param}, {"f": _f(_p("a", required=False, default=new))}) == [
+        f"f: parameter `a`: default {json.dumps(old)} is now {json.dumps(new)}"
+    ]
+
+
+def test_a_default_that_gains_keys_but_changes_a_type_inside_is_breaking() -> None:
+    """`_gained_keys` compares the kept keys type-aware as well."""
+    before = {"type": ["object"], "required": False, "default": {"a": 1, "n": {"x": 1}}}
+    for changed in ({"a": True, "b": 2}, {"a": 1, "n": {"x": 1.0, "y": 2}}):
+        breaking = _breaking({"k": before}, {"k": {**before, "default": changed}}, "project-files")
+        assert len(breaking) == 1 and "is now" in breaking[0]
+    same = {"a": 1, "n": {"x": 1}, "b": 2}
+    assert _additive({"k": before}, {"k": {**before, "default": same}}, "project-files") == [
+        "k: default gains `b`"
+    ]
+
+
+def test_an_allowed_value_that_changes_its_json_type_is_a_removal_and_an_addition() -> None:
+    """``1`` → ``true`` among the allowed values is not the same value either."""
+    before = {"type": ["integer", "boolean"], "required": False, "values": [1, 2]}
+    after = {**before, "values": [True, 2]}
+    items = ({"k": before}, {"k": after}, "project-files")
+    assert _breaking(*items) == ["k: value `1` removed"]
+    assert _additive(*items) == ["k: value `true` added"]
+
+
 def test_a_field_of_a_data_class_is_compared_by_name_not_position() -> None:
     """D2: build a data class by keyword; a new field may come in any position."""
     before = {"kind": "data class", "fields": [_p("a", "keyword only"), _p("b", "keyword only")]}
