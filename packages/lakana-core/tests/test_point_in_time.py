@@ -316,3 +316,177 @@ def test_a_hostile_feature_name_is_quoted() -> None:
     )
     assert f"f0.{quote_identifier(hostile)}" in sql
     assert 'f0."a""; DROP TABLE x; --"' in sql
+
+
+_EVALUATED = datetime(2026, 2, 1, tzinfo=UTC)
+
+
+def test_the_existing_shape_is_unchanged() -> None:
+    """`within` alone, with no value column and no state, gives slice 1's query, byte for byte."""
+    plain = outcome_window_sql(
+        "gold.s", "t", ["id"], "gold.o", "at", within=timedelta(days=30), name="churned"
+    )
+    assert plain.startswith('SELECT s.*, (SELECT min(o."at")')
+    assert "arg_min" not in plain
+    assert "_state" not in plain
+
+
+def test_value_columns_and_the_state_are_the_sql_the_plan_gives() -> None:
+    sql = outcome_window_sql(
+        "gold.scores",
+        "scored_at",
+        ["customer_id"],
+        "gold.fact_churn_outcome",
+        "churned_at",
+        within=timedelta(days=30),
+        name="outcome",
+        columns=["churned", "reason"],
+        settle=timedelta(days=1),
+        evaluated_at=_EVALUATED,
+    )
+    window = "2592000000000"
+    assert sql == (
+        'SELECT s.* EXCLUDE ("__lakana_outcome"),'
+        ' s."__lakana_outcome"."v0" AS "outcome_at",'
+        ' s."__lakana_outcome"."v1" AS "outcome_churned",'
+        ' s."__lakana_outcome"."v2" AS "outcome_reason",'
+        " CASE WHEN s.\"scored_at\" IS NULL THEN 'missing'"
+        " WHEN epoch_us(TIMESTAMPTZ '2026-02-01 00:00:00.000000+00')"
+        f" < epoch_us(s.\"scored_at\") + {window} + 86400000000 THEN 'open'"
+        " ELSE 'known' END AS \"outcome_state\"\n"
+        "FROM (SELECT s.*, (SELECT arg_min("
+        'struct_pack("v0" := o."churned_at", "v1" := o."churned", "v2" := o."reason"), '
+        'struct_pack("k0" := epoch_us(o."churned_at"), "k1" := o."churned", "k2" := o."reason"))'
+        ' FROM "gold"."fact_churn_outcome" AS o'
+        ' WHERE o."customer_id" = s."customer_id"'
+        ' AND epoch_us(o."churned_at") > epoch_us(s."scored_at")'
+        f' AND epoch_us(o."churned_at") <= epoch_us(s."scored_at") + {window})'
+        ' AS "__lakana_outcome" FROM "gold"."scores" AS s) AS s\n'
+        "ORDER BY ALL"
+    )
+
+
+def test_at_mode_matches_the_target_time_only() -> None:
+    sql = outcome_window_sql(
+        "gold.forecast",
+        "",
+        ["store_id"],
+        "gold.fact_sales",
+        "day",
+        at="target_date",
+        name="actual",
+        columns=["units"],
+        evaluated_at=_EVALUATED,
+    )
+    assert ' AND epoch_us(o."day") = epoch_us(s."target_date"))' in sql
+    assert (
+        " CASE WHEN s.\"target_date\" IS NULL THEN 'missing'"
+        " WHEN epoch_us(TIMESTAMPTZ '2026-02-01 00:00:00.000000+00')"
+        " < epoch_us(s.\"target_date\") + 0 THEN 'open'"
+        " WHEN s.\"__lakana_outcome\" IS NULL THEN 'missing'"
+        " ELSE 'known' END AS \"actual_state\""
+    ) in sql
+    assert 'AS "actual_units"' in sql
+
+
+def test_without_an_evaluation_time_there_is_no_state() -> None:
+    sql = outcome_window_sql(
+        "gold.s", "t", ["id"], "gold.o", "at", within=timedelta(days=1), name="o", columns=["v"]
+    )
+    assert "_state" not in sql
+    assert 'AS "o_v"' in sql
+
+
+@pytest.mark.parametrize(
+    ("within", "at"),
+    [(None, None), (timedelta(days=1), "target")],
+)
+def test_within_and_at_are_exactly_one(within: timedelta | None, at: str | None) -> None:
+    with pytest.raises(ValidationError) as caught:
+        outcome_window_sql("gold.s", "t", ["id"], "gold.o", "at", within=within, at=at, name="o")
+    assert str(caught.value) == (
+        "an outcome takes `within` or `at`, exactly one: `within` for a window after each "
+        "spine row's time, `at` for the outcome at the time a spine column names"
+    )
+
+
+@pytest.mark.parametrize("settle", [timedelta(seconds=-1), MAX_WITHIN + timedelta(seconds=1)])
+def test_a_settle_out_of_range_is_refused(settle: timedelta) -> None:
+    with pytest.raises(ValidationError) as caught:
+        outcome_window_sql(
+            "gold.s", "t", ["id"], "gold.o", "at", within=MAX_WITHIN, name="o", settle=settle
+        )
+    assert str(caught.value) == (
+        "`settle` must be from zero to 3660 days: set `settle` to zero or more and at most "
+        "3660 days"
+    )
+
+
+def test_a_zero_settle_and_the_longest_are_accepted() -> None:
+    for settle in (timedelta(0), MAX_WITHIN):
+        outcome_window_sql(
+            "gold.s", "t", ["id"], "gold.o", "at", within=MAX_WITHIN, name="o", settle=settle
+        )
+
+
+@pytest.mark.parametrize(
+    ("columns", "at", "message"),
+    [
+        (
+            ["at"],
+            None,
+            "the outcome columns o_at and o_at have one name (names are compared ignoring "
+            "case): give the outcome another name, or take one column fewer",
+        ),
+        (
+            ["State"],
+            None,
+            "the outcome columns o_State and o_state have one name (names are compared ignoring "
+            "case): give the outcome another name, or take one column fewer",
+        ),
+        (
+            ["v", "V"],
+            None,
+            "the outcome columns o_v and o_V have one name (names are compared ignoring "
+            "case): give the outcome another name, or take one column fewer",
+        ),
+        (
+            ["x"],
+            "o_x",
+            "the outcome column o_x has the name of the spine gold.s's column o_x: "
+            "give the outcome another name",
+        ),
+    ],
+)
+def test_name_clashes_are_refused(columns: list[str], at: str | None, message: str) -> None:
+    with pytest.raises(ValidationError) as caught:
+        outcome_window_sql(
+            "gold.s",
+            "t",
+            ["id"],
+            "gold.o",
+            "happened",
+            within=None if at else MAX_WITHIN,
+            at=at,
+            name="o",
+            columns=columns,
+            evaluated_at=_EVALUATED,
+        )
+    assert str(caught.value) == message
+
+
+@pytest.mark.parametrize(("column", "at"), [("v\n", None), ("v", "t\n")])
+def test_an_unsafe_column_or_target_is_refused(column: str, at: str | None) -> None:
+    with pytest.raises(ValidationError) as caught:
+        outcome_window_sql(
+            "gold.s",
+            "t",
+            ["id"],
+            "gold.o",
+            "happened",
+            within=None if at else MAX_WITHIN,
+            at=at,
+            name="o",
+            columns=[column],
+        )
+    assert "must not contain a control, format or surrogate character" in str(caught.value)
