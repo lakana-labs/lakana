@@ -62,7 +62,7 @@ from lakana_core.auth import (
 )
 from lakana_core.catalog.identity import resolve_environment_id, resolve_table_id
 from lakana_core.catalog.service import CatalogService
-from lakana_core.drift.alerts import DriftSubject, stored_drift_alert, value_free_drift_alert
+from lakana_core.drift.alerts import model_result_alert
 from lakana_core.drift.queue import mark_training_due, training_reads
 from lakana_core.drift.read import (
     DriftFilter,
@@ -101,7 +101,6 @@ from lakana_core.models import (
     ArtifactVersion,
     AuditEventType,
     JobVersion,
-    MlDriftResult,
     MlModelPointer,
     MlModelVersion,
     Namespace,
@@ -164,44 +163,6 @@ NO_RECORD = (
     "Version {version} of {name} was stored before {name} became a model and has no training "
     "record; `lakana artifact versions list {name}` shows it."
 )
-
-
-def _drift_alert(row: MlDriftResult, *, model: str, environment: str) -> str | None:
-    """Write the alert of a fired result, as its ``drift`` message would with the values.
-
-    Parameters
-    ----------
-    row
-        The result.
-    model
-        The model's dotted name.
-    environment
-        Its environment's name.
-
-    Returns
-    -------
-    str or None
-        The alert; the value-free one when the stored values cannot be read; `None` unless the
-        result fired.
-    """
-    if row.state != "fired":
-        return None
-    band = row.band if isinstance(row.band, dict) else {}
-    subject = DriftSubject(
-        environment=environment,
-        observed_at=row.observed_at,
-        reference=str(band.get("reference") or "first_run"),
-        model=model,
-        version=row.version,
-        pointer=row.pointer,
-        kind=row.kind,
-        segment=row.segment,
-        run_id=str(row.run_id),
-    )
-    try:
-        return stored_drift_alert(subject, row.column_name, row.observed or {}, band)
-    except (KeyError, TypeError, ValueError):
-        return value_free_drift_alert(subject, row.column_name)
 
 
 @dataclass(frozen=True)
@@ -1747,7 +1708,9 @@ class MlModelService:
             [
                 model_drift_view(
                     r,
-                    alert=_drift_alert(r, model=model, environment=ref.environment),
+                    alert=None
+                    if r.state != "fired"
+                    else model_result_alert(r, model=model, environment=ref.environment),
                     table=None if r.table_id is None else shown_tables.get(r.table_id),
                     readable=readable,
                     withhold_run=withhold_run,

@@ -30,7 +30,7 @@ from lakana_core.catalog.health_signals import (
     unjudged_text,
     value_free_alert,
 )
-from lakana_core.drift.alerts import DriftSubject, stored_drift_alert, value_free_drift_alert
+from lakana_core.drift.alerts import model_result_alert
 from lakana_core.drift.notify import values_withheld
 from lakana_core.identifiers import NOTIFY_FORMATS, NamespacePath
 from lakana_core.models import (
@@ -446,26 +446,12 @@ def facts_for_drift(
     ).one()
     model = f"{NamespacePath.parse(path)}.{name}"
     repository = session.get(Repository, row.repository_id)
-    band = result.band if isinstance(result.band, dict) else {}
-    subject = DriftSubject(
-        environment=environment,
-        observed_at=result.observed_at,
-        reference=str(band.get("reference") or "first_run"),
+    alert = model_result_alert(
+        result,
         model=model,
-        version=result.version,
-        pointer=result.pointer,
-        kind=result.kind,
-        segment=result.segment,
-        run_id=str(result.run_id),
+        environment=environment,
+        with_values=not values_withheld(session, result),
     )
-    alert = None
-    if not values_withheld(session, result):
-        try:
-            alert = stored_drift_alert(subject, result.column_name, result.observed or {}, band)
-        except (KeyError, TypeError, ValueError):
-            alert = None
-    if alert is None:
-        alert = value_free_drift_alert(subject, result.column_name)
     return Facts(
         job=row.job,
         environment=environment,
