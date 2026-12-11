@@ -283,6 +283,19 @@ be filled. A version stored before the upgrade has no training profile, so its f
 compared from its next training on. Going back drops the table and the column, with every
 result.
 
+### `lakana run` waits for the drift its run queued
+
+The worker that ran a task profiles the table and model drift its writes queued right after the
+task, and the run could end before that: a `lakana model drift list` or `lakana table health`
+issued right after `lakana run` could miss the run's results. A run now carries `drift_due`, the
+profiles its workers are still judging (also in lists; 0 from an older server), and `lakana run`,
+`lakana job run` and `client.runs.wait` wait until it is 0, within their `--timeout` or `timeout`;
+the run's status and `finished_at` are unchanged. A run whose drift takes a while prints
+`Judging the drift the run's writes queued  N profiles due` once. Migration `0107` adds the
+nullable column `task_runs.drift_worker`; nothing has to be filled. Going back drops it, and the
+wait with it. Upgrade the workers with the server: an older worker never names itself, so nothing
+waits for its profiles.
+
 ### Score with a pointer, and shadow-score a challenger
 
 A scoring asset can read the version a pointer names, `"gold.churn_model@champion"`, and score

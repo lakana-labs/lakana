@@ -635,6 +635,51 @@ def test_json_output_of_a_run_keeps_every_error(tmp_path: Path) -> None:
     assert [t["error_message"] for t in shown["tasks"]][-1] == "boom-052"
 
 
+def test_run_waits_for_the_drift_its_writes_queued(tmp_path: Path) -> None:
+    """A run that ended while its drift is judged is followed until it is, with one line (#1069)."""
+    api = FakeApi()
+    api.on(
+        "POST",
+        "/api/v1/environments/dev/runs",
+        status=202,
+        json=_run("queued", _task("a.b", "pending", 0)),
+    )
+    judging = {**_run("succeeded", _task("a.b", "succeeded")), "drift_due": 2}
+    _sequence(
+        api,
+        "GET",
+        _RUN_PATH,
+        [judging, judging, {**judging, "drift_due": 0}],
+    )
+    result = invoke(make_state(tmp_path, api), "run", "analytics", "--env", "dev", env=_CI)
+    assert result.exit_code == 0, result.output
+    lines = result.stdout.splitlines()
+    assert lines.count(f"{runs_module.JUDGING_DRIFT}  2 profiles due") == 1
+    assert sum(1 for r in api.requests if r.method == "GET") == 3
+    assert f"Run {_ID} succeeded" in lines
+
+
+def test_a_run_whose_drift_outlasts_the_timeout_says_so(tmp_path: Path) -> None:
+    """The time limit covers the drift too; the error says the run itself ended."""
+    api = FakeApi()
+    api.on(
+        "POST",
+        "/api/v1/environments/dev/runs",
+        status=202,
+        json=_run("queued", _task("a.b", "pending", 0)),
+    )
+    api.on(
+        "GET",
+        _RUN_PATH,
+        json={**_run("succeeded", _task("a.b", "succeeded")), "drift_due": 1},
+    )
+    result = invoke(
+        make_state(tmp_path, api), "run", "analytics", "--env", "dev", "--timeout", "0", env=_CI
+    )
+    assert result.exit_code == 1
+    assert "succeeded, but its drift was still being judged after 0" in _plain(result.stderr)
+
+
 def test_progress_lines_say_plainly_what_each_state_means(tmp_path: Path) -> None:
     """No attempt count before a task starts; a retry says so; running and finished keep it."""
     api = FakeApi()

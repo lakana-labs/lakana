@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 
 from pyiceberg.table.metadata import TableMetadata
 from pyiceberg.table.snapshots import Snapshot
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from lakana_core.catalog.field_ids import ListingTimedOut, added_data_files, read_fields
@@ -50,7 +50,7 @@ from lakana_core.drift.table_drift import (
     reference_snapshot,
 )
 from lakana_core.identifiers import shown
-from lakana_core.models import DriftProfile, Environment, Namespace, Table
+from lakana_core.models import DriftProfile, Environment, Namespace, Table, TaskRun
 from lakana_core.projects.drift import PREVIOUS, DriftConfig, stored_drift
 from lakana_core.query_rewrite import TableSource, rewrite_query
 from lakana_core.storage.resolver import (
@@ -469,7 +469,8 @@ def profile_own_markers(session: Session, engine: RunEngine, task_run_id: uuid.U
 
     Each marker is claimed when its profile starts, one at a time as the sweep does, so no claim
     ages while another marker is profiled. At most `MAX_OWN_MARKERS`; a drain stops before the
-    next claim, and the sweep takes what is left.
+    next claim, and the sweep takes what is left. However the pass ends, it clears the task's
+    `drift_worker`, so a reader of the run stops waiting for the markers (#1069).
 
     Parameters
     ----------
@@ -494,6 +495,35 @@ def profile_own_markers(session: Session, engine: RunEngine, task_run_id: uuid.U
         session.rollback()
         logger.warning(
             "The drift profiles of task run %s could not be computed (%s).",
+            task_run_id,
+            type(exc).__name__,
+            exc_info=True,
+        )
+    finally:
+        _hand_on(session, task_run_id)
+
+
+def _hand_on(session: Session, task_run_id: uuid.UUID) -> None:
+    """Clear a task's `drift_worker`: its worker is done with its markers; never raises.
+
+    A failure only logs: the run's reader then waits for the markers until this worker's
+    heartbeat stops or the reader's time limit ends.
+
+    Parameters
+    ----------
+    session
+        Database session; committed.
+    task_run_id
+        The task run.
+    """
+    try:
+        session.rollback()
+        session.execute(update(TaskRun).where(TaskRun.id == task_run_id).values(drift_worker=None))
+        session.commit()
+    except Exception as exc:
+        session.rollback()
+        logger.warning(
+            "Task run %s could not be marked as done with its drift profiles (%s).",
             task_run_id,
             type(exc).__name__,
             exc_info=True,

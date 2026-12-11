@@ -267,6 +267,7 @@ def run_from_json(data: dict[str, Any]) -> Run:
         actions=tuple(data.get("actions", [])),
         total_tasks=data.get("total_tasks", 0),
         ended_tasks=data.get("ended_tasks", 0),
+        drift_due=data.get("drift_due", 0),
     )
 
 
@@ -938,7 +939,12 @@ class Runs:
         max_interval: float = 5.0,
         on_update: Callable[[Run], None] | None = None,
     ) -> Run:
-        """Poll a run until it finishes.
+        """Poll a run until it finishes and the drift its writes queued is judged.
+
+        The scheduler finishes a run once its tasks have ended; the worker that ran a task
+        profiles the table and model drift the task's writes queued right after it. So a run
+        is waited for until it is finished and `Run.drift_due` is 0, and a drift read that
+        follows sees the run's results.
 
         Parameters
         ----------
@@ -958,14 +964,15 @@ class Runs:
         Returns
         -------
         Run
-            The run, once `succeeded`.
+            The run, once `succeeded` with no drift due.
 
         Raises
         ------
         lakana.errors.RunFailed
-            If it ends `failed` or `cancelled`.
+            If it ends `failed` or `cancelled` (once no drift is due).
         TimeoutError
-            If `timeout` elapses first; the run keeps going server-side.
+            If `timeout` elapses first; the run, or the profiling of its drift, keeps going
+            server-side.
         """
         deadline = None if timeout is None else time.monotonic() + timeout
         interval = poll_interval
@@ -973,11 +980,17 @@ class Runs:
             run = self.get(environment, run_id)
             if on_update is not None:
                 on_update(run)
-            if run.status == "succeeded":
-                return run
-            if run.status in _FINISHED:
+            finished = run.status in _FINISHED
+            if finished and not run.drift_due:
+                if run.status == "succeeded":
+                    return run
                 raise RunFailed(f"Run {run_id} {run.status}", run)
             if deadline is not None and time.monotonic() >= deadline:
+                if finished:
+                    raise TimeoutError(
+                        f"Run {run_id} {run.status}, but its drift was still being judged "
+                        f"after {timeout}s ({run.drift_due} profiles due)"
+                    )
                 raise TimeoutError(f"Run {run_id} still {run.status} after {timeout}s")
             time.sleep(interval)
             interval = min(interval * 2, max_interval)

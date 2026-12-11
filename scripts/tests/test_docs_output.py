@@ -300,6 +300,7 @@ def test_a_difference_outside_the_progress_lines_is_still_found(tmp_path: Path) 
         "silver.clean  warned note",
         "│ silver.clean  │ succeeded │",
         "Run 1 succeeded",
+        "Judging the drift the run's writes queued",
     ],
 )
 def test_only_a_task_line_is_progress(line: str) -> None:
@@ -318,6 +319,7 @@ def test_only_a_task_line_is_progress(line: str) -> None:
         "silver.clean  upstream_failed",
         "silver.clean  cancelled",
         "silver.clean  setting the table back  attempt 1/3",
+        "Judging the drift the run's writes queued  2 profiles due",
     ],
 )
 def test_a_line_of_a_task_that_changed_state_is_progress(line: str) -> None:

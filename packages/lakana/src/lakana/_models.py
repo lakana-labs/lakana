@@ -4604,6 +4604,11 @@ class Run:
     ended_tasks
         How many of them ended (``succeeded``, ``failed``, ``upstream_failed`` or
         ``cancelled``), also in listings; 0 from a server that predates the field.
+    drift_due
+        How many drift profiles the run's writes queued are still being profiled by the worker
+        that ran each task, right after it, also in listings: a finished run's table and model
+        drift is complete once this is 0 (`Runs.wait` waits for it). 0 from a server that
+        predates the field.
     """
 
     id: str
@@ -4632,6 +4637,7 @@ class Run:
     actions: tuple[str, ...] = ()
     total_tasks: int = 0
     ended_tasks: int = 0
+    drift_due: int = 0
 
 
 @dataclass(frozen=True)
